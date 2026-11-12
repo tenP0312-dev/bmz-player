@@ -518,6 +518,10 @@ mod arrange_algorithm;
 mod arrange_lr2;
 #[path = "play_session/arrange/mirror.rs"]
 mod arrange_mirror;
+// Pure calculation; wired to the Decide -> Play transition in a follow-up change.
+#[allow(dead_code)]
+#[path = "play_session/arrange/one_bass.rs"]
+mod arrange_one_bass;
 #[path = "play_session/arrange/permutation.rs"]
 mod arrange_permutation;
 #[path = "play_session/arrange/pipeline.rs"]
@@ -536,6 +540,11 @@ mod seven_to_six;
 mod sp_to_dp;
 
 pub(crate) use arrange_mirror::{CopiedArrangement, mirror_copied_arrangement};
+#[allow(unused_imports)] // wired to the Decide -> Play transition in a follow-up change
+pub(crate) use arrange_one_bass::{
+    OneBassBase, OneBassSide, one_bass_seed, pressed_target, seed_for_permutation,
+    seed_permutation, source_lane, supports_key_mode,
+};
 pub(crate) use arrange_pipeline::second_player_lane_mask;
 pub use arrange_pipeline::{apply_arrange, apply_arrange_pair, generate_arrange_seed};
 pub(crate) use arrange_pipeline::{flipped_dp_lane, preview_arrange_pattern};

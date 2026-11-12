@@ -2378,6 +2378,7 @@ fn session() -> GameSession {
         scoring_closed_at: None,
         natural_result_settled_at: None,
         last_hcn_gauge_at: None,
+        gauge_zero_at: None,
     }
 }
 

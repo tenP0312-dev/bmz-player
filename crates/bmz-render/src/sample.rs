@@ -61,6 +61,7 @@ pub fn sample_select_scene() -> AppSceneSnapshot {
         lane_note_counts: Default::default(),
         selected_score_date_sec: 0,
         last_played_at: None,
+        fail_measure: None,
         lr2_skin_settings: None,
         selected_replay_slot: Some(0),
         selected_title: "Sample BMS".to_string(),

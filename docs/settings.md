@@ -515,6 +515,7 @@ Bokutachiは「APIキー」へ`submit_score`権限のあるキーを入力し、
 
 ## 連携・録画
 
+BMS-IRフォークでは、Discord Rich Presenceは停止しており、有効にしても何も送りません（[BMS-IR専用化](bmsir/BMSIR_ONLY.md)）。
 Discord Rich Presenceは、BMZ PlayerのApplication IDと画像を使います。変更できる項目は、有効にするかどうかと、曲名を表示するかどうかだけです。
 
 ## ツール

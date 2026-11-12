@@ -743,6 +743,7 @@ fn build_rule_session(
         // 表示上のHS値は他のフィールドが揃ってから求める。
         hispeed_change_base: hispeed,
         hispeed_mode,
+        floating_hispeed_used: false,
         base_hispeed_mode: base_hispeed_mode(mode_config.base_hispeed),
         floating_policy: floating_policy(mode_config.floating_policy),
         normal_hispeed_level: crate::config::play::normalize_normal_hispeed_level(

@@ -233,6 +233,7 @@ fn session_with_autoplay_chart(chart: Arc<PlayableChart>) -> GameSession {
         hispeed: 2.0,
         hispeed_change_base: 2.0,
         hispeed_mode: HispeedMode::Classic,
+        floating_hispeed_used: false,
         base_hispeed_mode: HispeedMode::Classic,
         floating_policy: FloatingPolicy::Toggle,
         normal_hispeed_level: 18,
@@ -386,6 +387,8 @@ mod cases_03;
 mod cases_04;
 #[path = "tests/chart_miss_text.rs"]
 mod chart_miss_text;
+#[path = "tests/floating_hispeed_mark.rs"]
+mod floating_hispeed_mark;
 #[path = "tests/hln.rs"]
 mod hln_tests;
 #[path = "tests/judgement_display_time.rs"]

@@ -1560,6 +1560,7 @@ fn battle_as_preload_sends_source_counts_after_forced_ln_policy() {
                 double_option: double.score_bucket(),
                 applied_double_option: prepared.applied_arrange.double_option,
                 arrange_seed: None,
+                floating_hispeed_used: false,
                 random_seed: None,
                 seed_scheme: String::new(),
                 bms_random_choices: Vec::new(),

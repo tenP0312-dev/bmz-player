@@ -105,6 +105,9 @@ fn advance_session_frame_inner<const DEVICE_INPUT: bool>(
 
     session.apply_play_end_request(false);
     if session.state == PlayState::Playing {
+        if session.hispeed_mode == HispeedMode::Floating {
+            session.floating_hispeed_used = true;
+        }
         let full_replay = session.replay_player.is_some() && session.replay_lane_mask.is_none();
         let cutoff =
             session.recorded_replay_end().map(|end| end.scored_through.unwrap_or(end.ended_at));

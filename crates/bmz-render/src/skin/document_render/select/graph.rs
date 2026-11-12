@@ -67,7 +67,11 @@ macro_rules! skin_document_render_select_graph_methods {
                 return Vec::new();
             }
             let data = if select_row_shows_folder_distribution(row) {
-                SelectBarGraph::Distribution(&row.folder_lamp_counts)
+                SelectBarGraph::Distribution(if graph.lr2_rank_distribution {
+                    &row.folder_rank_counts
+                } else {
+                    &row.folder_lamp_counts
+                })
             } else if let Some(progress) = row.task_progress.filter(|_| !graph.lr2_distribution) {
                 SelectBarGraph::TaskProgress(progress)
             } else {
@@ -135,8 +139,9 @@ macro_rules! skin_document_render_select_graph_methods {
             if cell_w <= 0 || cell_h <= 0 {
                 return Vec::new();
             }
+            let distribution_cells: i64 = if graph.lr2_rank_distribution { 28 } else { 11 };
             let animation_frames = if graph.lr2_distribution {
-                i64::from(columns) * i64::from(rows) / 11
+                i64::from(columns) * i64::from(rows) / distribution_cells
             } else {
                 i64::from(rows)
             };
@@ -163,7 +168,7 @@ macro_rules! skin_document_render_select_graph_methods {
             );
             let cell = |bucket: usize, rect: Rect| {
                 let index = animation_frame
-                    * if graph.lr2_distribution { 11 } else { i64::from(columns) }
+                    * if graph.lr2_distribution { distribution_cells } else { i64::from(columns) }
                     + bucket as i64;
                 let source_x = graph
                     .x

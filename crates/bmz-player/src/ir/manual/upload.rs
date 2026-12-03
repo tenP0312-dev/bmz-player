@@ -29,8 +29,11 @@ fn absorb_enqueue(report: &mut IrManualUploadReport, enqueue: &IrLocalUploadRepo
         .skipped_resend_payload_unavailable
         .saturating_add(enqueue.skipped_resend_payload_unavailable);
     report.skipped_busy = report.skipped_busy.saturating_add(enqueue.skipped_busy);
-    report.skipped_missing_chart =
-        report.skipped_missing_chart.saturating_add(enqueue.skipped_missing_chart);
+    // 仮登録の譜面（beatoraja の曲 DB から取り込んだだけ）は、スキャンが終わるまで譜面が無い扱い。
+    report.skipped_missing_chart = report
+        .skipped_missing_chart
+        .saturating_add(enqueue.skipped_missing_chart)
+        .saturating_add(enqueue.skipped_provisional_chart);
     report.skipped_course_stage =
         report.skipped_course_stage.saturating_add(enqueue.skipped_course_stage);
     report.skipped_autoplay = report.skipped_autoplay.saturating_add(enqueue.skipped_autoplay);

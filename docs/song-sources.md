@@ -250,12 +250,13 @@ cacheの実パスを永続的な譜面identityとして使いません。元書�
 ## beatorajaの曲DBの読み取り（`songs import-beatoraja`、段階S1）
 
 beatoraja系の`songdata.db`（あれば`songinfo.db`）を**読み取り専用**で開き、BMZの`library.db`へ
-入れる形に変換して件数を数えます。現在は`--dry-run`だけで、`library.db`にも書きません
-（書き込みは次の段階）。設計は[Issue #34](https://github.com/tenP0312-dev/bmz-player/issues/34)、
+入れる形に変換します。`--dry-run`では件数を数えるだけで、`library.db`に書きません。
+`--dry-run`なしでは、変換した行を**仮登録**として`library.db`へ書きます（S2）。設計は[Issue #34](https://github.com/tenP0312-dev/bmz-player/issues/34)、
 実装は`crates/bmz-player/src/storage/beatoraja_song_import/`です。
 
 ```text
 bmz-player songs import-beatoraja <beatorajaのフォルダ> --dry-run
+bmz-player songs import-beatoraja <beatorajaのフォルダ> [--map FROM=TO]...
 bmz-player songs import-beatoraja ~/beatoraja --dry-run --map /Volumes/BMS/songs=E:/bms --compare
 ```
 
@@ -272,3 +273,24 @@ bmz-player songs import-beatoraja ~/beatoraja --dry-run --map /Volumes/BMS/songs
 - `--compare`は、変換した値を現在の`library.db`（`songs load`の結果）と列ごとに比べて表示します。
 - ノーツ数・長さ・BPM・文字などはbeatorajaの数え方の値なので、BMZの値とは限りません。
   同梱サンプルでの比べ方と差は`storage/beatoraja_song_import/tests.rs`のコメントを参照してください。
+
+### 仮登録（`--dry-run`なし）
+
+- 書く表と順番は普通の取り込みと同じです：`chart_files` → `charts` → `chart_file_links` →
+  `chart_analysis`（`songinfo.db`に行があるときだけ）。500件ずつ1トランザクションで書きます。
+  行数が多く、DBがほぼ空のときは、スキャンと同じ`BulkIndexScan`で検索用インデックスを外し、最後に作り直します。
+- 仮の印は`charts.import_version = -1`（`chart_analysis.analysis_version`も-1）です。今の版（13）より小さいので、
+  次の`songs load`は「版が違う」と見て、仮の行だけをBMZの解析で置き換えます。ほかの行は大きさ・更新時刻・版が
+  合うのでskipのままです。migrationは足していません。
+- 同じパスの登録が既にあるときは上書きしません（本登録の行を仮で潰さない）。成功した行の警告は書きません。
+- 同じsha256の本登録の行があれば、版の大きい本登録の行が選ばれます（`import_version DESC`）。
+- 書庫内の譜面は取り込まず、普通のスキャンに任せます。
+- **仮の間の値はbeatorajaの値のままです。** ノーツ数・長さ・BPM・文字・分布などは、次のスキャンでBMZの値に
+  置き換わります。とくに長さと分布・速度変化の時刻は、BMZが先頭ノーツの余白（`bmz-chart/src/start_margin.rs`）を
+  含めて数えるため、beatorajaの値より長くなることがあります。仮の間は直しません。選曲画面に「仮」の印も出しません。
+- 仮の行の値は、外へ出る前に止めます：
+  - IRの過去スコアの一括送信（`ir/backfill.rs`）は、ライブラリの譜面が今の版でないスコアを送りません
+    （`skipped_provisional_chart`。手動送信の結果では`missing_chart`に数えます）。
+  - beatorajaのスコア取り込みは、仮の行を「曲の確認（スキャン）が終わるまで待ってください」と断ります。
+  - ふだんのIR送信は、遊んだときに読み込んだ譜面から値を作るので、仮の値は混ざりません。
+- スコアを取り込む前に`songs load`でスキャンを終えてください。

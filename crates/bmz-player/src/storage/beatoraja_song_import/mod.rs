@@ -10,6 +10,9 @@ mod path;
 mod source;
 #[cfg(test)]
 mod tests;
+mod write;
+#[cfg(test)]
+mod write_tests;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -22,6 +25,7 @@ pub use compare::{ColumnComparison, LibraryComparison, compare_with_library};
 pub use convert::{ChartFileRow, ChartRow, ConvertedChart};
 pub use path::{PathMapping, SongRoot};
 pub use source::{InformationRow, SongRow};
+pub use write::{WriteReport, write_import};
 
 use crate::paths::normalize_library_path;
 use crate::storage::common::{UNKNOWN_CHART_MTIME, chart_mtime_seconds};
@@ -210,6 +214,17 @@ pub fn plan_import(request: &ImportRequest) -> Result<ImportPlan> {
     Ok(ImportPlan { charts, report })
 }
 
+/// `songdata.db` の行数（取り込む件数の上限）。
+pub fn source_row_count(request: &ImportRequest) -> Result<u64> {
+    let songdata_path = request.beatoraja_dir.join(SONGDATA_DB);
+    anyhow::ensure!(
+        songdata_path.is_file(),
+        "{} がありません（beatoraja のフォルダを指定してください）",
+        songdata_path.display()
+    );
+    source::SongData::open(&songdata_path)?.row_count()
+}
+
 /// 1 行ずつ読んで変換し、取り込める行を `visit` に渡す（全件をメモリに持たない）。
 pub fn plan_import_with(
     request: &ImportRequest,
@@ -332,9 +347,9 @@ fn convert_row(
     Ok(Ok((ConvertedChart { file, chart, analysis }, lane_notes_unusable)))
 }
 
-/// `songs import-beatoraja <DIR> --dry-run [--map FROM=TO]... [--compare]`。
-/// S1 では `--dry-run` だけを受け付ける。
-pub fn run_dry_run_command(
+/// `songs import-beatoraja <DIR> [--dry-run] [--map FROM=TO]... [--compare]`。
+/// `--dry-run` なしは `library.db` へ仮登録として書く（S2）。`--compare` は `--dry-run` のときだけ。
+pub fn run_command(
     app_paths: &crate::paths::AppPaths,
     input: &str,
     dry_run: bool,
@@ -344,8 +359,8 @@ pub fn run_dry_run_command(
     use crate::config::load::load_app_config;
 
     anyhow::ensure!(
-        dry_run,
-        "songs import-beatoraja can only run with --dry-run for now (nothing is written yet)"
+        dry_run || !compare,
+        "--compare reads library.db and works only with --dry-run"
     );
     let mappings =
         mappings.iter().map(|spec| PathMapping::parse(spec)).collect::<Result<Vec<_>>>()?;
@@ -369,6 +384,17 @@ pub fn run_dry_run_command(
         mappings,
         scanned_at,
     };
+    if !dry_run {
+        app_paths.ensure_dirs()?;
+        crate::storage::migration::migrate_library_db(&app_paths.library_db)?;
+        let mut db = crate::storage::library_db::LibraryDatabase::open(&app_paths.library_db)?;
+        println!(
+            "Importing {} into library.db as provisional rows",
+            request.beatoraja_dir.display()
+        );
+        print!("{}", write_import(&mut db, &request)?);
+        return Ok(());
+    }
     println!("Reading {} (read-only; nothing is written)", request.beatoraja_dir.display());
     let report = if compare {
         anyhow::ensure!(

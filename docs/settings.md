@@ -439,6 +439,11 @@ CLIの`songs load` / `songs reload`も、対象を指定しない場合は全体
 - `songs load <PATH>`は部分的な更新です。設定外の場所も、次の全体の同期までは再起動後も使えます。設定ファイルには追加しません。
 - 無効に設定した場所は、部分的な更新の後も選曲の対象外です。
 - 全体の同期の後も残したい場所は、`songs add <PATH>`で設定に登録してください。
+- `songs import-beatoraja <フォルダ> [--dry-run] [--map FROM=TO]...`は、beatorajaの曲DB（`songdata.db`）を読みます。
+  `--dry-run`は件数を数えるだけです。付けないと、曲rootの下にある譜面を**仮登録**として`library.db`へ書きます。
+  仮の行はbeatorajaの値のままで、次の`songs load`でBMZの解析に置き換わります。
+  スコア取り込みとIRの一括送信は、置き換わるまで仮の行を扱いません。
+  詳細は[曲の取得元とスキャン](song-sources.md#beatorajaの曲dbの読み取りsongs-import-beatoraja段階s1s2)を参照してください。
 
 曲root内のZIP / RAR / 7z / tar.gz / LZHは、展開せずにスキャンできます。
 隠しファイル・フォルダもbeatorajaと同じく探索します。常に除外する名前は[曲の取得元とスキャン](song-sources.md#走査と更新)を参照してください。

@@ -222,7 +222,8 @@ pub(super) fn import_chart_metadata(
     };
     anyhow::ensure!(
         crate::storage::library_db::metadata_version(source.import_version) == CHART_IMPORT_VERSION,
-        "outdated chart metadata (version {}, expected {}); rescan the library before importing scores",
+        "outdated chart metadata (version {}, expected {}); rescan the library before importing scores \
+         (曲の確認（スキャン）が終わるまで待ってください)",
         source.import_version,
         CHART_IMPORT_VERSION
     );

@@ -3,6 +3,7 @@ pub mod gauge;
 pub mod hit_error;
 pub mod input;
 pub mod judge;
+pub mod judge_id;
 pub mod replay;
 pub mod result;
 pub mod rule;

@@ -40,6 +40,19 @@ score DB / replay slotでも別条件として扱います。
 DX MODE固有のIR抑制はBMZ公式IR / rianIRには適用しません。
 BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
 
+## 実装上の置き場所（RuleProfile）
+
+ルールごとの違いは `bmz-gameplay` の `RuleProfile`（`crates/bmz-gameplay/src/rule.rs`）に
+集めます。`RuleMode::profile()` で取り出し、判定窓・判定ランク・ゲージ・コンボの計算側は
+`RuleMode` を直接比べず、この束の値を読みます。上の「モードの概要」の表と同じ値で、
+表に当たる項目は `RuleProfile` のテストで確かめます。
+
+新しいルールの違いを足すときは、`RuleProfile` に項目を足し、`match rule_mode` を増やしません。
+3 ルールの判定・ゲージ・スコアの結果は、`crates/bmz-gameplay/testdata/rule_golden/` の
+金のテスト（`session::tests::rule_golden`）で固定しています。挙動を変えない整理でこのテストに
+差分が出たら、挙動が変わった印です。仕様を直したときだけ
+`BMZ_UPDATE_RULE_GOLDEN=1 cargo test -p bmz-gameplay rule_golden` で作り直します。
+
 ## 判定幅
 
 ### リプレイ視聴速度とPractice

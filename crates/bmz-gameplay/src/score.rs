@@ -208,11 +208,7 @@ impl ScoreState {
 }
 
 pub fn empty_poor_breaks_combo_for_rule_mode(key_mode: KeyMode, rule_mode: RuleMode) -> bool {
-    match rule_mode {
-        RuleMode::Beatoraja => matches!(key_mode, KeyMode::K5 | KeyMode::K10 | KeyMode::K9),
-        RuleMode::Dx => key_mode == KeyMode::K9,
-        RuleMode::Lr2Oraja => false,
-    }
+    rule_mode.profile().empty_poor_breaks_combo(key_mode)
 }
 
 fn ghost_judge_code(judge: Judge) -> u8 {

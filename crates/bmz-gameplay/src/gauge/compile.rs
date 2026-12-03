@@ -21,7 +21,7 @@ pub(super) fn compile_gauge_definition_for_rule(
     }
     for value in &mut values {
         *value = if base.modifier == GaugeModifier::ModifyDamage
-            && rule_mode == RuleMode::Beatoraja
+            && rule_mode.profile().beatoraja_damage_scale
             && *value < 0.0
         {
             *value * beatoraja_damage_scale(total, total_notes)

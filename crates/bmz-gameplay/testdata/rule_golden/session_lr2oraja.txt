@@ -1,0 +1,612 @@
+## Lr2Oraja K5 rank=none
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
+total_notes=12 scored=14
+t=1000000 input=Some(("A", true)) state=Playing gauge=31.588572 combo=1 ex=2
+  judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
+t=1050000 input=Some(("A", false)) state=Playing gauge=31.588572 combo=1 ex=2
+t=2035000 input=Some(("A", true)) state=Playing gauge=43.177143 combo=2 ex=3
+  judge note=Some(2) lane=Key1 Great Slow delta=35000 time=2035000 score=true advance=true
+t=2100000 input=Some(("A", false)) state=Playing gauge=43.177143 combo=2 ex=3
+t=2910000 input=Some(("A", true)) state=Playing gauge=48.971428 combo=3 ex=3
+  judge note=Some(3) lane=Key1 Good Fast delta=-90000 time=2910000 score=true advance=true
+t=3000000 input=Some(("A", false)) state=Playing gauge=48.971428 combo=3 ex=3
+t=4150000 input=Some(("A", true)) state=Playing gauge=44.971428 combo=0 ex=3
+  judge note=Some(4) lane=Key1 Bad Slow delta=150000 time=4150000 score=true advance=true
+t=4300000 input=Some(("A", false)) state=Playing gauge=44.971428 combo=0 ex=3
+t=5200000 input=Some(("A", true)) state=Playing gauge=40.971428 combo=0 ex=3
+  judge note=Some(5) lane=Key1 Bad Slow delta=200000 time=5200000 score=true advance=true
+t=5300000 input=Some(("A", false)) state=Playing gauge=40.971428 combo=0 ex=3
+t=5510000 input=Some(("A", true)) state=Playing gauge=52.559998 combo=1 ex=5
+  judge note=Some(6) lane=Key1 PGreat Slow delta=10000 time=5510000 score=true advance=true
+t=5600000 input=Some(("A", false)) state=Playing gauge=52.559998 combo=1 ex=5
+t=6020000 input=Some(("B", true)) state=Playing gauge=52.559998 combo=1 ex=5
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=6020000 score=false advance=false
+t=7080000 input=Some(("B", false)) state=Playing gauge=64.14857 combo=2 ex=6
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=7079999 score=true advance=true
+t=8000000 input=Some(("B", true)) state=Playing gauge=75.73714 combo=3 ex=8
+  judge note=Some(12) lane=Key2 PGreat Slow delta=0 time=8000000 score=true advance=true
+t=8600000 input=Some(("B", false)) state=Playing gauge=69.73714 combo=0 ex=8
+  judge note=Some(13) lane=Key2 Poor Fast delta=-400000 time=8600000 score=true advance=true
+t=10000000 input=Some(("C", true)) state=Playing gauge=81.32571 combo=1 ex=10
+  judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
+t=10150000 input=None state=Playing gauge=81.32571 combo=1 ex=10
+t=10300000 input=Some(("C", false)) state=Playing gauge=81.119995 combo=0 ex=10
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10300000 score=true advance=true
+t=10450000 input=None state=Playing gauge=81.119995 combo=0 ex=10
+t=10550000 input=Some(("C", true)) state=Playing gauge=81.119995 combo=0 ex=10
+t=10800000 input=None state=Playing gauge=81.119995 combo=0 ex=10
+t=11000000 input=Some(("C", false)) state=Playing gauge=86.91428 combo=0 ex=10
+t=11400000 input=Some(("D", true)) state=Playing gauge=84.91428 combo=0 ex=10
+  judge note=None lane=Key4 EmptyPoor Fast delta=-600000 time=11400000 score=true advance=false
+t=11500000 input=Some(("D", false)) state=Playing gauge=84.91428 combo=0 ex=10
+t=12000000 input=Some(("D", true)) state=Playing gauge=96.50285 combo=1 ex=12
+  judge note=Some(30) lane=Key4 PGreat Slow delta=0 time=12000000 score=true advance=true
+t=12100000 input=Some(("D", false)) state=Playing gauge=96.50285 combo=1 ex=12
+t=12300000 input=None state=Playing gauge=96.50285 combo=1 ex=12
+t=12400000 input=Some(("E", true)) state=Playing gauge=96.50285 combo=1 ex=12
+t=12600000 input=Some(("E", false)) state=Playing gauge=86.50285 combo=1 ex=12
+  mine note=40 damage=10 time=12500000
+t=12900000 input=None state=Playing gauge=86.50285 combo=1 ex=12
+t=12950000 input=Some(("Q", true)) state=Playing gauge=92.29714 combo=2 ex=12
+  judge note=Some(60) lane=Scratch Good Fast delta=-50000 time=12950000 score=true advance=true
+t=13100000 input=Some(("Q", false)) state=Playing gauge=86.29714 combo=0 ex=12
+  judge note=Some(50) lane=Key6 Poor Slow delta=299999 time=13099999 score=true advance=true
+t=13200000 input=Some(("A", true)) state=Playing gauge=86.29714 combo=0 ex=12
+t=13500000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+t=14000000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+t=15000000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 1, fast_great: 0, slow_great: 2, fast_good: 2, slow_good: 0, fast_bad: 0, slow_bad: 2, fast_poor: 2, slow_poor: 1, fast_empty_poor: 1, slow_empty_poor: 0 }
+combo=0 max_combo=3 past_notes=14 ex=12 bp=6 ghost=[0, 1, 2, 3, 3, 0, 1, 0, 4, 0, 4, 0, 2, 4]
+gauge AssistEasy = 92.15314
+gauge Easy = 92.15314
+gauge Normal = 86.29714
+gauge Hard = 0.0
+gauge ExHard = 0.0
+gauge Hazard = 0.0
+gauge Class = 75.65
+gauge ExClass = 46.649998
+gauge ExHardClass = 4.64999
+judged=[(1, PGreat), (2, Great), (3, Good), (4, Bad), (5, Bad), (6, PGreat), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor), (60, Good)]
+## Lr2Oraja K5 rank=rank0
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 8000, great_us: 24000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 8000, great_us: 24000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 40000, great_us: 40000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 40000, great_us: 40000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
+total_notes=12 scored=14
+t=1000000 input=Some(("A", true)) state=Playing gauge=31.588572 combo=1 ex=2
+  judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
+t=1050000 input=Some(("A", false)) state=Playing gauge=31.588572 combo=1 ex=2
+t=2035000 input=Some(("A", true)) state=Playing gauge=37.38286 combo=2 ex=2
+  judge note=Some(2) lane=Key1 Good Slow delta=35000 time=2035000 score=true advance=true
+t=2100000 input=Some(("A", false)) state=Playing gauge=37.38286 combo=2 ex=2
+t=2910000 input=Some(("A", true)) state=Playing gauge=33.38286 combo=0 ex=2
+  judge note=Some(3) lane=Key1 Bad Fast delta=-90000 time=2910000 score=true advance=true
+t=3000000 input=Some(("A", false)) state=Playing gauge=33.38286 combo=0 ex=2
+t=4150000 input=Some(("A", true)) state=Playing gauge=29.382858 combo=0 ex=2
+  judge note=Some(4) lane=Key1 Bad Slow delta=150000 time=4150000 score=true advance=true
+t=4300000 input=Some(("A", false)) state=Playing gauge=29.382858 combo=0 ex=2
+t=5200000 input=Some(("A", true)) state=Playing gauge=25.382858 combo=0 ex=2
+  judge note=Some(5) lane=Key1 Bad Slow delta=200000 time=5200000 score=true advance=true
+t=5300000 input=Some(("A", false)) state=Playing gauge=25.382858 combo=0 ex=2
+t=5510000 input=Some(("A", true)) state=Playing gauge=36.971428 combo=1 ex=3
+  judge note=Some(6) lane=Key1 Great Slow delta=10000 time=5510000 score=true advance=true
+t=5600000 input=Some(("A", false)) state=Playing gauge=36.971428 combo=1 ex=3
+t=6020000 input=Some(("B", true)) state=Playing gauge=36.971428 combo=1 ex=3
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=6020000 score=false advance=false
+t=7080000 input=Some(("B", false)) state=Playing gauge=48.559998 combo=2 ex=4
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=7079999 score=true advance=true
+t=8000000 input=Some(("B", true)) state=Playing gauge=60.148567 combo=3 ex=6
+  judge note=Some(12) lane=Key2 PGreat Slow delta=0 time=8000000 score=true advance=true
+t=8600000 input=Some(("B", false)) state=Playing gauge=54.148567 combo=0 ex=6
+  judge note=Some(13) lane=Key2 Poor Fast delta=-400000 time=8600000 score=true advance=true
+t=10000000 input=Some(("C", true)) state=Playing gauge=65.73714 combo=1 ex=8
+  judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
+t=10150000 input=None state=Playing gauge=65.73714 combo=1 ex=8
+t=10300000 input=Some(("C", false)) state=Playing gauge=65.531425 combo=0 ex=8
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10300000 score=true advance=true
+t=10450000 input=None state=Playing gauge=65.531425 combo=0 ex=8
+t=10550000 input=Some(("C", true)) state=Playing gauge=65.531425 combo=0 ex=8
+t=10800000 input=None state=Playing gauge=65.531425 combo=0 ex=8
+t=11000000 input=Some(("C", false)) state=Playing gauge=71.325714 combo=0 ex=8
+t=11400000 input=Some(("D", true)) state=Playing gauge=69.325714 combo=0 ex=8
+  judge note=None lane=Key4 EmptyPoor Fast delta=-600000 time=11400000 score=true advance=false
+t=11500000 input=Some(("D", false)) state=Playing gauge=69.325714 combo=0 ex=8
+t=12000000 input=Some(("D", true)) state=Playing gauge=80.91428 combo=1 ex=10
+  judge note=Some(30) lane=Key4 PGreat Slow delta=0 time=12000000 score=true advance=true
+t=12100000 input=Some(("D", false)) state=Playing gauge=80.91428 combo=1 ex=10
+t=12300000 input=None state=Playing gauge=80.91428 combo=1 ex=10
+t=12400000 input=Some(("E", true)) state=Playing gauge=80.91428 combo=1 ex=10
+t=12600000 input=Some(("E", false)) state=Playing gauge=70.91428 combo=1 ex=10
+  mine note=40 damage=10 time=12500000
+t=12900000 input=None state=Playing gauge=70.91428 combo=1 ex=10
+t=12950000 input=Some(("Q", true)) state=Playing gauge=66.91428 combo=0 ex=10
+  judge note=Some(60) lane=Scratch Bad Fast delta=-50000 time=12950000 score=true advance=true
+t=13100000 input=Some(("Q", false)) state=Playing gauge=60.914284 combo=0 ex=10
+  judge note=Some(50) lane=Key6 Poor Slow delta=299999 time=13099999 score=true advance=true
+t=13200000 input=Some(("A", true)) state=Playing gauge=60.914284 combo=0 ex=10
+t=13500000 input=None state=Playing gauge=60.914284 combo=0 ex=10
+t=14000000 input=None state=Playing gauge=60.914284 combo=0 ex=10
+t=15000000 input=None state=Playing gauge=60.914284 combo=0 ex=10
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 0, fast_great: 0, slow_great: 2, fast_good: 0, slow_good: 1, fast_bad: 2, slow_bad: 2, fast_poor: 2, slow_poor: 1, fast_empty_poor: 1, slow_empty_poor: 0 }
+combo=0 max_combo=3 past_notes=14 ex=10 bp=8 ghost=[0, 2, 3, 3, 3, 1, 1, 0, 4, 0, 4, 0, 3, 4]
+gauge AssistEasy = 82.0
+gauge Easy = 82.0
+gauge Normal = 60.914284
+gauge Hard = 0.0
+gauge ExHard = 0.0
+gauge Hazard = 0.0
+gauge Class = 71.6
+gauge ExClass = 34.599995
+gauge ExHardClass = 0.0
+judged=[(1, PGreat), (2, Good), (3, Bad), (4, Bad), (5, Bad), (6, Great), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor), (60, Bad)]
+## Lr2Oraja K5 rank=rank4
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
+total_notes=12 scored=14
+t=1000000 input=Some(("A", true)) state=Playing gauge=31.588572 combo=1 ex=2
+  judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
+t=1050000 input=Some(("A", false)) state=Playing gauge=31.588572 combo=1 ex=2
+t=2035000 input=Some(("A", true)) state=Playing gauge=43.177143 combo=2 ex=3
+  judge note=Some(2) lane=Key1 Great Slow delta=35000 time=2035000 score=true advance=true
+t=2100000 input=Some(("A", false)) state=Playing gauge=43.177143 combo=2 ex=3
+t=2910000 input=Some(("A", true)) state=Playing gauge=48.971428 combo=3 ex=3
+  judge note=Some(3) lane=Key1 Good Fast delta=-90000 time=2910000 score=true advance=true
+t=3000000 input=Some(("A", false)) state=Playing gauge=48.971428 combo=3 ex=3
+t=4150000 input=Some(("A", true)) state=Playing gauge=44.971428 combo=0 ex=3
+  judge note=Some(4) lane=Key1 Bad Slow delta=150000 time=4150000 score=true advance=true
+t=4300000 input=Some(("A", false)) state=Playing gauge=44.971428 combo=0 ex=3
+t=5200000 input=Some(("A", true)) state=Playing gauge=40.971428 combo=0 ex=3
+  judge note=Some(5) lane=Key1 Bad Slow delta=200000 time=5200000 score=true advance=true
+t=5300000 input=Some(("A", false)) state=Playing gauge=40.971428 combo=0 ex=3
+t=5510000 input=Some(("A", true)) state=Playing gauge=52.559998 combo=1 ex=5
+  judge note=Some(6) lane=Key1 PGreat Slow delta=10000 time=5510000 score=true advance=true
+t=5600000 input=Some(("A", false)) state=Playing gauge=52.559998 combo=1 ex=5
+t=6020000 input=Some(("B", true)) state=Playing gauge=52.559998 combo=1 ex=5
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=6020000 score=false advance=false
+t=7080000 input=Some(("B", false)) state=Playing gauge=64.14857 combo=2 ex=6
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=7079999 score=true advance=true
+t=8000000 input=Some(("B", true)) state=Playing gauge=75.73714 combo=3 ex=8
+  judge note=Some(12) lane=Key2 PGreat Slow delta=0 time=8000000 score=true advance=true
+t=8600000 input=Some(("B", false)) state=Playing gauge=69.73714 combo=0 ex=8
+  judge note=Some(13) lane=Key2 Poor Fast delta=-400000 time=8600000 score=true advance=true
+t=10000000 input=Some(("C", true)) state=Playing gauge=81.32571 combo=1 ex=10
+  judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
+t=10150000 input=None state=Playing gauge=81.32571 combo=1 ex=10
+t=10300000 input=Some(("C", false)) state=Playing gauge=81.119995 combo=0 ex=10
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10300000 score=true advance=true
+t=10450000 input=None state=Playing gauge=81.119995 combo=0 ex=10
+t=10550000 input=Some(("C", true)) state=Playing gauge=81.119995 combo=0 ex=10
+t=10800000 input=None state=Playing gauge=81.119995 combo=0 ex=10
+t=11000000 input=Some(("C", false)) state=Playing gauge=86.91428 combo=0 ex=10
+t=11400000 input=Some(("D", true)) state=Playing gauge=84.91428 combo=0 ex=10
+  judge note=None lane=Key4 EmptyPoor Fast delta=-600000 time=11400000 score=true advance=false
+t=11500000 input=Some(("D", false)) state=Playing gauge=84.91428 combo=0 ex=10
+t=12000000 input=Some(("D", true)) state=Playing gauge=96.50285 combo=1 ex=12
+  judge note=Some(30) lane=Key4 PGreat Slow delta=0 time=12000000 score=true advance=true
+t=12100000 input=Some(("D", false)) state=Playing gauge=96.50285 combo=1 ex=12
+t=12300000 input=None state=Playing gauge=96.50285 combo=1 ex=12
+t=12400000 input=Some(("E", true)) state=Playing gauge=96.50285 combo=1 ex=12
+t=12600000 input=Some(("E", false)) state=Playing gauge=86.50285 combo=1 ex=12
+  mine note=40 damage=10 time=12500000
+t=12900000 input=None state=Playing gauge=86.50285 combo=1 ex=12
+t=12950000 input=Some(("Q", true)) state=Playing gauge=92.29714 combo=2 ex=12
+  judge note=Some(60) lane=Scratch Good Fast delta=-50000 time=12950000 score=true advance=true
+t=13100000 input=Some(("Q", false)) state=Playing gauge=86.29714 combo=0 ex=12
+  judge note=Some(50) lane=Key6 Poor Slow delta=299999 time=13099999 score=true advance=true
+t=13200000 input=Some(("A", true)) state=Playing gauge=86.29714 combo=0 ex=12
+t=13500000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+t=14000000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+t=15000000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 1, fast_great: 0, slow_great: 2, fast_good: 2, slow_good: 0, fast_bad: 0, slow_bad: 2, fast_poor: 2, slow_poor: 1, fast_empty_poor: 1, slow_empty_poor: 0 }
+combo=0 max_combo=3 past_notes=14 ex=12 bp=6 ghost=[0, 1, 2, 3, 3, 0, 1, 0, 4, 0, 4, 0, 2, 4]
+gauge AssistEasy = 92.15314
+gauge Easy = 92.15314
+gauge Normal = 86.29714
+gauge Hard = 0.0
+gauge ExHard = 0.0
+gauge Hazard = 0.0
+gauge Class = 75.65
+gauge ExClass = 46.649998
+gauge ExHardClass = 4.64999
+judged=[(1, PGreat), (2, Great), (3, Good), (4, Bad), (5, Bad), (6, PGreat), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor), (60, Good)]
+## Lr2Oraja K7 rank=none
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
+total_notes=12 scored=14
+t=1000000 input=Some(("A", true)) state=Playing gauge=31.588572 combo=1 ex=2
+  judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
+t=1050000 input=Some(("A", false)) state=Playing gauge=31.588572 combo=1 ex=2
+t=2035000 input=Some(("A", true)) state=Playing gauge=43.177143 combo=2 ex=3
+  judge note=Some(2) lane=Key1 Great Slow delta=35000 time=2035000 score=true advance=true
+t=2100000 input=Some(("A", false)) state=Playing gauge=43.177143 combo=2 ex=3
+t=2910000 input=Some(("A", true)) state=Playing gauge=48.971428 combo=3 ex=3
+  judge note=Some(3) lane=Key1 Good Fast delta=-90000 time=2910000 score=true advance=true
+t=3000000 input=Some(("A", false)) state=Playing gauge=48.971428 combo=3 ex=3
+t=4150000 input=Some(("A", true)) state=Playing gauge=44.971428 combo=0 ex=3
+  judge note=Some(4) lane=Key1 Bad Slow delta=150000 time=4150000 score=true advance=true
+t=4300000 input=Some(("A", false)) state=Playing gauge=44.971428 combo=0 ex=3
+t=5200000 input=Some(("A", true)) state=Playing gauge=40.971428 combo=0 ex=3
+  judge note=Some(5) lane=Key1 Bad Slow delta=200000 time=5200000 score=true advance=true
+t=5300000 input=Some(("A", false)) state=Playing gauge=40.971428 combo=0 ex=3
+t=5510000 input=Some(("A", true)) state=Playing gauge=52.559998 combo=1 ex=5
+  judge note=Some(6) lane=Key1 PGreat Slow delta=10000 time=5510000 score=true advance=true
+t=5600000 input=Some(("A", false)) state=Playing gauge=52.559998 combo=1 ex=5
+t=6020000 input=Some(("B", true)) state=Playing gauge=52.559998 combo=1 ex=5
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=6020000 score=false advance=false
+t=7080000 input=Some(("B", false)) state=Playing gauge=64.14857 combo=2 ex=6
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=7079999 score=true advance=true
+t=8000000 input=Some(("B", true)) state=Playing gauge=75.73714 combo=3 ex=8
+  judge note=Some(12) lane=Key2 PGreat Slow delta=0 time=8000000 score=true advance=true
+t=8600000 input=Some(("B", false)) state=Playing gauge=69.73714 combo=0 ex=8
+  judge note=Some(13) lane=Key2 Poor Fast delta=-400000 time=8600000 score=true advance=true
+t=10000000 input=Some(("C", true)) state=Playing gauge=81.32571 combo=1 ex=10
+  judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
+t=10150000 input=None state=Playing gauge=81.32571 combo=1 ex=10
+t=10300000 input=Some(("C", false)) state=Playing gauge=81.119995 combo=0 ex=10
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10300000 score=true advance=true
+t=10450000 input=None state=Playing gauge=81.119995 combo=0 ex=10
+t=10550000 input=Some(("C", true)) state=Playing gauge=81.119995 combo=0 ex=10
+t=10800000 input=None state=Playing gauge=81.119995 combo=0 ex=10
+t=11000000 input=Some(("C", false)) state=Playing gauge=86.91428 combo=0 ex=10
+t=11400000 input=Some(("D", true)) state=Playing gauge=84.91428 combo=0 ex=10
+  judge note=None lane=Key4 EmptyPoor Fast delta=-600000 time=11400000 score=true advance=false
+t=11500000 input=Some(("D", false)) state=Playing gauge=84.91428 combo=0 ex=10
+t=12000000 input=Some(("D", true)) state=Playing gauge=96.50285 combo=1 ex=12
+  judge note=Some(30) lane=Key4 PGreat Slow delta=0 time=12000000 score=true advance=true
+t=12100000 input=Some(("D", false)) state=Playing gauge=96.50285 combo=1 ex=12
+t=12300000 input=None state=Playing gauge=96.50285 combo=1 ex=12
+t=12400000 input=Some(("E", true)) state=Playing gauge=96.50285 combo=1 ex=12
+t=12600000 input=Some(("E", false)) state=Playing gauge=86.50285 combo=1 ex=12
+  mine note=40 damage=10 time=12500000
+t=12900000 input=None state=Playing gauge=86.50285 combo=1 ex=12
+t=12950000 input=Some(("Q", true)) state=Playing gauge=92.29714 combo=2 ex=12
+  judge note=Some(60) lane=Scratch Good Fast delta=-50000 time=12950000 score=true advance=true
+t=13100000 input=Some(("Q", false)) state=Playing gauge=86.29714 combo=0 ex=12
+  judge note=Some(50) lane=Key6 Poor Slow delta=299999 time=13099999 score=true advance=true
+t=13200000 input=Some(("A", true)) state=Playing gauge=86.29714 combo=0 ex=12
+t=13500000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+t=14000000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+t=15000000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 1, fast_great: 0, slow_great: 2, fast_good: 2, slow_good: 0, fast_bad: 0, slow_bad: 2, fast_poor: 2, slow_poor: 1, fast_empty_poor: 1, slow_empty_poor: 0 }
+combo=0 max_combo=3 past_notes=14 ex=12 bp=6 ghost=[0, 1, 2, 3, 3, 0, 1, 0, 4, 0, 4, 0, 2, 4]
+gauge AssistEasy = 92.15314
+gauge Easy = 92.15314
+gauge Normal = 86.29714
+gauge Hard = 0.0
+gauge ExHard = 0.0
+gauge Hazard = 0.0
+gauge Class = 75.65
+gauge ExClass = 46.649998
+gauge ExHardClass = 4.64999
+judged=[(1, PGreat), (2, Great), (3, Good), (4, Bad), (5, Bad), (6, PGreat), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor), (60, Good)]
+## Lr2Oraja K7 rank=rank0
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 8000, great_us: 24000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 8000, great_us: 24000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 40000, great_us: 40000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 40000, great_us: 40000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
+total_notes=12 scored=14
+t=1000000 input=Some(("A", true)) state=Playing gauge=31.588572 combo=1 ex=2
+  judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
+t=1050000 input=Some(("A", false)) state=Playing gauge=31.588572 combo=1 ex=2
+t=2035000 input=Some(("A", true)) state=Playing gauge=37.38286 combo=2 ex=2
+  judge note=Some(2) lane=Key1 Good Slow delta=35000 time=2035000 score=true advance=true
+t=2100000 input=Some(("A", false)) state=Playing gauge=37.38286 combo=2 ex=2
+t=2910000 input=Some(("A", true)) state=Playing gauge=33.38286 combo=0 ex=2
+  judge note=Some(3) lane=Key1 Bad Fast delta=-90000 time=2910000 score=true advance=true
+t=3000000 input=Some(("A", false)) state=Playing gauge=33.38286 combo=0 ex=2
+t=4150000 input=Some(("A", true)) state=Playing gauge=29.382858 combo=0 ex=2
+  judge note=Some(4) lane=Key1 Bad Slow delta=150000 time=4150000 score=true advance=true
+t=4300000 input=Some(("A", false)) state=Playing gauge=29.382858 combo=0 ex=2
+t=5200000 input=Some(("A", true)) state=Playing gauge=25.382858 combo=0 ex=2
+  judge note=Some(5) lane=Key1 Bad Slow delta=200000 time=5200000 score=true advance=true
+t=5300000 input=Some(("A", false)) state=Playing gauge=25.382858 combo=0 ex=2
+t=5510000 input=Some(("A", true)) state=Playing gauge=36.971428 combo=1 ex=3
+  judge note=Some(6) lane=Key1 Great Slow delta=10000 time=5510000 score=true advance=true
+t=5600000 input=Some(("A", false)) state=Playing gauge=36.971428 combo=1 ex=3
+t=6020000 input=Some(("B", true)) state=Playing gauge=36.971428 combo=1 ex=3
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=6020000 score=false advance=false
+t=7080000 input=Some(("B", false)) state=Playing gauge=48.559998 combo=2 ex=4
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=7079999 score=true advance=true
+t=8000000 input=Some(("B", true)) state=Playing gauge=60.148567 combo=3 ex=6
+  judge note=Some(12) lane=Key2 PGreat Slow delta=0 time=8000000 score=true advance=true
+t=8600000 input=Some(("B", false)) state=Playing gauge=54.148567 combo=0 ex=6
+  judge note=Some(13) lane=Key2 Poor Fast delta=-400000 time=8600000 score=true advance=true
+t=10000000 input=Some(("C", true)) state=Playing gauge=65.73714 combo=1 ex=8
+  judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
+t=10150000 input=None state=Playing gauge=65.73714 combo=1 ex=8
+t=10300000 input=Some(("C", false)) state=Playing gauge=65.531425 combo=0 ex=8
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10300000 score=true advance=true
+t=10450000 input=None state=Playing gauge=65.531425 combo=0 ex=8
+t=10550000 input=Some(("C", true)) state=Playing gauge=65.531425 combo=0 ex=8
+t=10800000 input=None state=Playing gauge=65.531425 combo=0 ex=8
+t=11000000 input=Some(("C", false)) state=Playing gauge=71.325714 combo=0 ex=8
+t=11400000 input=Some(("D", true)) state=Playing gauge=69.325714 combo=0 ex=8
+  judge note=None lane=Key4 EmptyPoor Fast delta=-600000 time=11400000 score=true advance=false
+t=11500000 input=Some(("D", false)) state=Playing gauge=69.325714 combo=0 ex=8
+t=12000000 input=Some(("D", true)) state=Playing gauge=80.91428 combo=1 ex=10
+  judge note=Some(30) lane=Key4 PGreat Slow delta=0 time=12000000 score=true advance=true
+t=12100000 input=Some(("D", false)) state=Playing gauge=80.91428 combo=1 ex=10
+t=12300000 input=None state=Playing gauge=80.91428 combo=1 ex=10
+t=12400000 input=Some(("E", true)) state=Playing gauge=80.91428 combo=1 ex=10
+t=12600000 input=Some(("E", false)) state=Playing gauge=70.91428 combo=1 ex=10
+  mine note=40 damage=10 time=12500000
+t=12900000 input=None state=Playing gauge=70.91428 combo=1 ex=10
+t=12950000 input=Some(("Q", true)) state=Playing gauge=66.91428 combo=0 ex=10
+  judge note=Some(60) lane=Scratch Bad Fast delta=-50000 time=12950000 score=true advance=true
+t=13100000 input=Some(("Q", false)) state=Playing gauge=60.914284 combo=0 ex=10
+  judge note=Some(50) lane=Key6 Poor Slow delta=299999 time=13099999 score=true advance=true
+t=13200000 input=Some(("A", true)) state=Playing gauge=60.914284 combo=0 ex=10
+t=13500000 input=None state=Playing gauge=60.914284 combo=0 ex=10
+t=14000000 input=None state=Playing gauge=60.914284 combo=0 ex=10
+t=15000000 input=None state=Playing gauge=60.914284 combo=0 ex=10
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 0, fast_great: 0, slow_great: 2, fast_good: 0, slow_good: 1, fast_bad: 2, slow_bad: 2, fast_poor: 2, slow_poor: 1, fast_empty_poor: 1, slow_empty_poor: 0 }
+combo=0 max_combo=3 past_notes=14 ex=10 bp=8 ghost=[0, 2, 3, 3, 3, 1, 1, 0, 4, 0, 4, 0, 3, 4]
+gauge AssistEasy = 82.0
+gauge Easy = 82.0
+gauge Normal = 60.914284
+gauge Hard = 0.0
+gauge ExHard = 0.0
+gauge Hazard = 0.0
+gauge Class = 71.6
+gauge ExClass = 34.599995
+gauge ExHardClass = 0.0
+judged=[(1, PGreat), (2, Good), (3, Bad), (4, Bad), (5, Bad), (6, Great), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor), (60, Bad)]
+## Lr2Oraja K7 rank=rank4
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
+total_notes=12 scored=14
+t=1000000 input=Some(("A", true)) state=Playing gauge=31.588572 combo=1 ex=2
+  judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
+t=1050000 input=Some(("A", false)) state=Playing gauge=31.588572 combo=1 ex=2
+t=2035000 input=Some(("A", true)) state=Playing gauge=43.177143 combo=2 ex=3
+  judge note=Some(2) lane=Key1 Great Slow delta=35000 time=2035000 score=true advance=true
+t=2100000 input=Some(("A", false)) state=Playing gauge=43.177143 combo=2 ex=3
+t=2910000 input=Some(("A", true)) state=Playing gauge=48.971428 combo=3 ex=3
+  judge note=Some(3) lane=Key1 Good Fast delta=-90000 time=2910000 score=true advance=true
+t=3000000 input=Some(("A", false)) state=Playing gauge=48.971428 combo=3 ex=3
+t=4150000 input=Some(("A", true)) state=Playing gauge=44.971428 combo=0 ex=3
+  judge note=Some(4) lane=Key1 Bad Slow delta=150000 time=4150000 score=true advance=true
+t=4300000 input=Some(("A", false)) state=Playing gauge=44.971428 combo=0 ex=3
+t=5200000 input=Some(("A", true)) state=Playing gauge=40.971428 combo=0 ex=3
+  judge note=Some(5) lane=Key1 Bad Slow delta=200000 time=5200000 score=true advance=true
+t=5300000 input=Some(("A", false)) state=Playing gauge=40.971428 combo=0 ex=3
+t=5510000 input=Some(("A", true)) state=Playing gauge=52.559998 combo=1 ex=5
+  judge note=Some(6) lane=Key1 PGreat Slow delta=10000 time=5510000 score=true advance=true
+t=5600000 input=Some(("A", false)) state=Playing gauge=52.559998 combo=1 ex=5
+t=6020000 input=Some(("B", true)) state=Playing gauge=52.559998 combo=1 ex=5
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=6020000 score=false advance=false
+t=7080000 input=Some(("B", false)) state=Playing gauge=64.14857 combo=2 ex=6
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=7079999 score=true advance=true
+t=8000000 input=Some(("B", true)) state=Playing gauge=75.73714 combo=3 ex=8
+  judge note=Some(12) lane=Key2 PGreat Slow delta=0 time=8000000 score=true advance=true
+t=8600000 input=Some(("B", false)) state=Playing gauge=69.73714 combo=0 ex=8
+  judge note=Some(13) lane=Key2 Poor Fast delta=-400000 time=8600000 score=true advance=true
+t=10000000 input=Some(("C", true)) state=Playing gauge=81.32571 combo=1 ex=10
+  judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
+t=10150000 input=None state=Playing gauge=81.32571 combo=1 ex=10
+t=10300000 input=Some(("C", false)) state=Playing gauge=81.119995 combo=0 ex=10
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10300000 score=true advance=true
+t=10450000 input=None state=Playing gauge=81.119995 combo=0 ex=10
+t=10550000 input=Some(("C", true)) state=Playing gauge=81.119995 combo=0 ex=10
+t=10800000 input=None state=Playing gauge=81.119995 combo=0 ex=10
+t=11000000 input=Some(("C", false)) state=Playing gauge=86.91428 combo=0 ex=10
+t=11400000 input=Some(("D", true)) state=Playing gauge=84.91428 combo=0 ex=10
+  judge note=None lane=Key4 EmptyPoor Fast delta=-600000 time=11400000 score=true advance=false
+t=11500000 input=Some(("D", false)) state=Playing gauge=84.91428 combo=0 ex=10
+t=12000000 input=Some(("D", true)) state=Playing gauge=96.50285 combo=1 ex=12
+  judge note=Some(30) lane=Key4 PGreat Slow delta=0 time=12000000 score=true advance=true
+t=12100000 input=Some(("D", false)) state=Playing gauge=96.50285 combo=1 ex=12
+t=12300000 input=None state=Playing gauge=96.50285 combo=1 ex=12
+t=12400000 input=Some(("E", true)) state=Playing gauge=96.50285 combo=1 ex=12
+t=12600000 input=Some(("E", false)) state=Playing gauge=86.50285 combo=1 ex=12
+  mine note=40 damage=10 time=12500000
+t=12900000 input=None state=Playing gauge=86.50285 combo=1 ex=12
+t=12950000 input=Some(("Q", true)) state=Playing gauge=92.29714 combo=2 ex=12
+  judge note=Some(60) lane=Scratch Good Fast delta=-50000 time=12950000 score=true advance=true
+t=13100000 input=Some(("Q", false)) state=Playing gauge=86.29714 combo=0 ex=12
+  judge note=Some(50) lane=Key6 Poor Slow delta=299999 time=13099999 score=true advance=true
+t=13200000 input=Some(("A", true)) state=Playing gauge=86.29714 combo=0 ex=12
+t=13500000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+t=14000000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+t=15000000 input=None state=Playing gauge=86.29714 combo=0 ex=12
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 1, fast_great: 0, slow_great: 2, fast_good: 2, slow_good: 0, fast_bad: 0, slow_bad: 2, fast_poor: 2, slow_poor: 1, fast_empty_poor: 1, slow_empty_poor: 0 }
+combo=0 max_combo=3 past_notes=14 ex=12 bp=6 ghost=[0, 1, 2, 3, 3, 0, 1, 0, 4, 0, 4, 0, 2, 4]
+gauge AssistEasy = 92.15314
+gauge Easy = 92.15314
+gauge Normal = 86.29714
+gauge Hard = 0.0
+gauge ExHard = 0.0
+gauge Hazard = 0.0
+gauge Class = 75.65
+gauge ExClass = 46.649998
+gauge ExHardClass = 4.64999
+judged=[(1, PGreat), (2, Great), (3, Good), (4, Bad), (5, Bad), (6, PGreat), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor), (60, Good)]
+## Lr2Oraja K9 rank=none
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
+total_notes=11 scored=13
+t=1000000 input=Some(("A", true)) state=Playing gauge=32.467693 combo=1 ex=2
+  judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
+t=1050000 input=Some(("A", false)) state=Playing gauge=32.467693 combo=1 ex=2
+t=2035000 input=Some(("A", true)) state=Playing gauge=44.935387 combo=2 ex=3
+  judge note=Some(2) lane=Key1 Great Slow delta=35000 time=2035000 score=true advance=true
+t=2100000 input=Some(("A", false)) state=Playing gauge=44.935387 combo=2 ex=3
+t=2910000 input=Some(("A", true)) state=Playing gauge=51.16923 combo=3 ex=3
+  judge note=Some(3) lane=Key1 Good Fast delta=-90000 time=2910000 score=true advance=true
+t=3000000 input=Some(("A", false)) state=Playing gauge=51.16923 combo=3 ex=3
+t=4150000 input=Some(("A", true)) state=Playing gauge=47.16923 combo=0 ex=3
+  judge note=Some(4) lane=Key1 Bad Slow delta=150000 time=4150000 score=true advance=true
+t=4300000 input=Some(("A", false)) state=Playing gauge=47.16923 combo=0 ex=3
+t=5200000 input=Some(("A", true)) state=Playing gauge=43.16923 combo=0 ex=3
+  judge note=Some(5) lane=Key1 Bad Slow delta=200000 time=5200000 score=true advance=true
+t=5300000 input=Some(("A", false)) state=Playing gauge=43.16923 combo=0 ex=3
+t=5510000 input=Some(("A", true)) state=Playing gauge=55.636925 combo=1 ex=5
+  judge note=Some(6) lane=Key1 PGreat Slow delta=10000 time=5510000 score=true advance=true
+t=5600000 input=Some(("A", false)) state=Playing gauge=55.636925 combo=1 ex=5
+t=6020000 input=Some(("B", true)) state=Playing gauge=55.636925 combo=1 ex=5
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=6020000 score=false advance=false
+t=7080000 input=Some(("B", false)) state=Playing gauge=68.104614 combo=2 ex=6
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=7079999 score=true advance=true
+t=8000000 input=Some(("B", true)) state=Playing gauge=80.5723 combo=3 ex=8
+  judge note=Some(12) lane=Key2 PGreat Slow delta=0 time=8000000 score=true advance=true
+t=8600000 input=Some(("B", false)) state=Playing gauge=74.5723 combo=0 ex=8
+  judge note=Some(13) lane=Key2 Poor Fast delta=-400000 time=8600000 score=true advance=true
+t=10000000 input=Some(("C", true)) state=Playing gauge=87.03999 combo=1 ex=10
+  judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
+t=10150000 input=None state=Playing gauge=87.03999 combo=1 ex=10
+t=10300000 input=Some(("C", false)) state=Playing gauge=87.27384 combo=0 ex=10
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10300000 score=true advance=true
+t=10450000 input=None state=Playing gauge=87.27384 combo=0 ex=10
+t=10550000 input=Some(("C", true)) state=Playing gauge=87.27384 combo=0 ex=10
+t=10800000 input=None state=Playing gauge=87.27384 combo=0 ex=10
+t=11000000 input=Some(("C", false)) state=Playing gauge=93.50769 combo=0 ex=10
+t=11400000 input=Some(("D", true)) state=Playing gauge=91.50769 combo=0 ex=10
+  judge note=None lane=Key4 EmptyPoor Fast delta=-600000 time=11400000 score=true advance=false
+t=11500000 input=Some(("D", false)) state=Playing gauge=91.50769 combo=0 ex=10
+t=12000000 input=Some(("D", true)) state=Playing gauge=100.0 combo=1 ex=12
+  judge note=Some(30) lane=Key4 PGreat Slow delta=0 time=12000000 score=true advance=true
+t=12100000 input=Some(("D", false)) state=Playing gauge=100.0 combo=1 ex=12
+t=12300000 input=None state=Playing gauge=100.0 combo=1 ex=12
+t=12400000 input=Some(("E", true)) state=Playing gauge=100.0 combo=1 ex=12
+t=12600000 input=Some(("E", false)) state=Playing gauge=90.0 combo=1 ex=12
+  mine note=40 damage=10 time=12500000
+t=12900000 input=None state=Playing gauge=90.0 combo=1 ex=12
+t=13200000 input=Some(("A", true)) state=Playing gauge=84.0 combo=0 ex=12
+  judge note=Some(50) lane=Key6 Poor Slow delta=399999 time=13199999 score=true advance=true
+t=13500000 input=None state=Playing gauge=84.0 combo=0 ex=12
+t=14000000 input=None state=Playing gauge=84.0 combo=0 ex=12
+t=15000000 input=None state=Playing gauge=84.0 combo=0 ex=12
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 1, fast_great: 0, slow_great: 2, fast_good: 1, slow_good: 0, fast_bad: 0, slow_bad: 2, fast_poor: 2, slow_poor: 1, fast_empty_poor: 1, slow_empty_poor: 0 }
+combo=0 max_combo=3 past_notes=13 ex=12 bp=6 ghost=[0, 1, 2, 3, 3, 0, 1, 0, 4, 0, 4, 0, 4]
+gauge AssistEasy = 85.2
+gauge Easy = 85.2
+gauge Normal = 84.0
+gauge Hard = 0.0
+gauge ExHard = 0.0
+gauge Hazard = 0.0
+gauge Class = 75.6
+gauge ExClass = 46.6
+gauge ExHardClass = 4.599991
+judged=[(1, PGreat), (2, Great), (3, Good), (4, Bad), (5, Bad), (6, PGreat), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor)]
+## Lr2Oraja K9 rank=rank0
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 8000, great_us: 24000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 8000, great_us: 24000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 40000, great_us: 40000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 40000, great_us: 40000, good_us: 40000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
+total_notes=11 scored=13
+t=1000000 input=Some(("A", true)) state=Playing gauge=32.467693 combo=1 ex=2
+  judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
+t=1050000 input=Some(("A", false)) state=Playing gauge=32.467693 combo=1 ex=2
+t=2035000 input=Some(("A", true)) state=Playing gauge=38.701538 combo=2 ex=2
+  judge note=Some(2) lane=Key1 Good Slow delta=35000 time=2035000 score=true advance=true
+t=2100000 input=Some(("A", false)) state=Playing gauge=38.701538 combo=2 ex=2
+t=2910000 input=Some(("A", true)) state=Playing gauge=34.701538 combo=0 ex=2
+  judge note=Some(3) lane=Key1 Bad Fast delta=-90000 time=2910000 score=true advance=true
+t=3000000 input=Some(("A", false)) state=Playing gauge=34.701538 combo=0 ex=2
+t=4150000 input=Some(("A", true)) state=Playing gauge=30.701538 combo=0 ex=2
+  judge note=Some(4) lane=Key1 Bad Slow delta=150000 time=4150000 score=true advance=true
+t=4300000 input=Some(("A", false)) state=Playing gauge=30.701538 combo=0 ex=2
+t=5200000 input=Some(("A", true)) state=Playing gauge=26.701538 combo=0 ex=2
+  judge note=Some(5) lane=Key1 Bad Slow delta=200000 time=5200000 score=true advance=true
+t=5300000 input=Some(("A", false)) state=Playing gauge=26.701538 combo=0 ex=2
+t=5510000 input=Some(("A", true)) state=Playing gauge=39.16923 combo=1 ex=3
+  judge note=Some(6) lane=Key1 Great Slow delta=10000 time=5510000 score=true advance=true
+t=5600000 input=Some(("A", false)) state=Playing gauge=39.16923 combo=1 ex=3
+t=6020000 input=Some(("B", true)) state=Playing gauge=39.16923 combo=1 ex=3
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=6020000 score=false advance=false
+t=7080000 input=Some(("B", false)) state=Playing gauge=51.636925 combo=2 ex=4
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=7079999 score=true advance=true
+t=8000000 input=Some(("B", true)) state=Playing gauge=64.104614 combo=3 ex=6
+  judge note=Some(12) lane=Key2 PGreat Slow delta=0 time=8000000 score=true advance=true
+t=8600000 input=Some(("B", false)) state=Playing gauge=58.104614 combo=0 ex=6
+  judge note=Some(13) lane=Key2 Poor Fast delta=-400000 time=8600000 score=true advance=true
+t=10000000 input=Some(("C", true)) state=Playing gauge=70.5723 combo=1 ex=8
+  judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
+t=10150000 input=None state=Playing gauge=70.5723 combo=1 ex=8
+t=10300000 input=Some(("C", false)) state=Playing gauge=70.80615 combo=0 ex=8
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10300000 score=true advance=true
+t=10450000 input=None state=Playing gauge=70.80615 combo=0 ex=8
+t=10550000 input=Some(("C", true)) state=Playing gauge=70.80615 combo=0 ex=8
+t=10800000 input=None state=Playing gauge=70.80615 combo=0 ex=8
+t=11000000 input=Some(("C", false)) state=Playing gauge=77.04 combo=0 ex=8
+t=11400000 input=Some(("D", true)) state=Playing gauge=75.04 combo=0 ex=8
+  judge note=None lane=Key4 EmptyPoor Fast delta=-600000 time=11400000 score=true advance=false
+t=11500000 input=Some(("D", false)) state=Playing gauge=75.04 combo=0 ex=8
+t=12000000 input=Some(("D", true)) state=Playing gauge=87.50769 combo=1 ex=10
+  judge note=Some(30) lane=Key4 PGreat Slow delta=0 time=12000000 score=true advance=true
+t=12100000 input=Some(("D", false)) state=Playing gauge=87.50769 combo=1 ex=10
+t=12300000 input=None state=Playing gauge=87.50769 combo=1 ex=10
+t=12400000 input=Some(("E", true)) state=Playing gauge=87.50769 combo=1 ex=10
+t=12600000 input=Some(("E", false)) state=Playing gauge=77.50769 combo=1 ex=10
+  mine note=40 damage=10 time=12500000
+t=12900000 input=None state=Playing gauge=77.50769 combo=1 ex=10
+t=13200000 input=Some(("A", true)) state=Playing gauge=71.50769 combo=0 ex=10
+  judge note=Some(50) lane=Key6 Poor Slow delta=399999 time=13199999 score=true advance=true
+t=13500000 input=None state=Playing gauge=71.50769 combo=0 ex=10
+t=14000000 input=None state=Playing gauge=71.50769 combo=0 ex=10
+t=15000000 input=None state=Playing gauge=71.50769 combo=0 ex=10
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 0, fast_great: 0, slow_great: 2, fast_good: 0, slow_good: 1, fast_bad: 1, slow_bad: 2, fast_poor: 2, slow_poor: 1, fast_empty_poor: 1, slow_empty_poor: 0 }
+combo=0 max_combo=3 past_notes=13 ex=10 bp=7 ghost=[0, 2, 3, 3, 3, 1, 1, 0, 4, 0, 4, 0, 4]
+gauge AssistEasy = 85.2
+gauge Easy = 85.2
+gauge Normal = 71.50769
+gauge Hard = 0.0
+gauge ExHard = 0.0
+gauge Hazard = 0.0
+gauge Class = 73.6
+gauge ExClass = 40.599995
+gauge ExHardClass = 0.0
+judged=[(1, PGreat), (2, Good), (3, Bad), (4, Bad), (5, Bad), (6, Great), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor)]
+## Lr2Oraja K9 rank=rank4
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 18000, great_us: 40000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 1000000, empty_poor_slow_us: 0, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 100000, great_us: 100000, good_us: 100000, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
+total_notes=11 scored=13
+t=1000000 input=Some(("A", true)) state=Playing gauge=32.467693 combo=1 ex=2
+  judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
+t=1050000 input=Some(("A", false)) state=Playing gauge=32.467693 combo=1 ex=2
+t=2035000 input=Some(("A", true)) state=Playing gauge=44.935387 combo=2 ex=3
+  judge note=Some(2) lane=Key1 Great Slow delta=35000 time=2035000 score=true advance=true
+t=2100000 input=Some(("A", false)) state=Playing gauge=44.935387 combo=2 ex=3
+t=2910000 input=Some(("A", true)) state=Playing gauge=51.16923 combo=3 ex=3
+  judge note=Some(3) lane=Key1 Good Fast delta=-90000 time=2910000 score=true advance=true
+t=3000000 input=Some(("A", false)) state=Playing gauge=51.16923 combo=3 ex=3
+t=4150000 input=Some(("A", true)) state=Playing gauge=47.16923 combo=0 ex=3
+  judge note=Some(4) lane=Key1 Bad Slow delta=150000 time=4150000 score=true advance=true
+t=4300000 input=Some(("A", false)) state=Playing gauge=47.16923 combo=0 ex=3
+t=5200000 input=Some(("A", true)) state=Playing gauge=43.16923 combo=0 ex=3
+  judge note=Some(5) lane=Key1 Bad Slow delta=200000 time=5200000 score=true advance=true
+t=5300000 input=Some(("A", false)) state=Playing gauge=43.16923 combo=0 ex=3
+t=5510000 input=Some(("A", true)) state=Playing gauge=55.636925 combo=1 ex=5
+  judge note=Some(6) lane=Key1 PGreat Slow delta=10000 time=5510000 score=true advance=true
+t=5600000 input=Some(("A", false)) state=Playing gauge=55.636925 combo=1 ex=5
+t=6020000 input=Some(("B", true)) state=Playing gauge=55.636925 combo=1 ex=5
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=6020000 score=false advance=false
+t=7080000 input=Some(("B", false)) state=Playing gauge=68.104614 combo=2 ex=6
+  judge note=Some(10) lane=Key2 Great Slow delta=20000 time=7079999 score=true advance=true
+t=8000000 input=Some(("B", true)) state=Playing gauge=80.5723 combo=3 ex=8
+  judge note=Some(12) lane=Key2 PGreat Slow delta=0 time=8000000 score=true advance=true
+t=8600000 input=Some(("B", false)) state=Playing gauge=74.5723 combo=0 ex=8
+  judge note=Some(13) lane=Key2 Poor Fast delta=-400000 time=8600000 score=true advance=true
+t=10000000 input=Some(("C", true)) state=Playing gauge=87.03999 combo=1 ex=10
+  judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
+t=10150000 input=None state=Playing gauge=87.03999 combo=1 ex=10
+t=10300000 input=Some(("C", false)) state=Playing gauge=87.27384 combo=0 ex=10
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10300000 score=true advance=true
+t=10450000 input=None state=Playing gauge=87.27384 combo=0 ex=10
+t=10550000 input=Some(("C", true)) state=Playing gauge=87.27384 combo=0 ex=10
+t=10800000 input=None state=Playing gauge=87.27384 combo=0 ex=10
+t=11000000 input=Some(("C", false)) state=Playing gauge=93.50769 combo=0 ex=10
+t=11400000 input=Some(("D", true)) state=Playing gauge=91.50769 combo=0 ex=10
+  judge note=None lane=Key4 EmptyPoor Fast delta=-600000 time=11400000 score=true advance=false
+t=11500000 input=Some(("D", false)) state=Playing gauge=91.50769 combo=0 ex=10
+t=12000000 input=Some(("D", true)) state=Playing gauge=100.0 combo=1 ex=12
+  judge note=Some(30) lane=Key4 PGreat Slow delta=0 time=12000000 score=true advance=true
+t=12100000 input=Some(("D", false)) state=Playing gauge=100.0 combo=1 ex=12
+t=12300000 input=None state=Playing gauge=100.0 combo=1 ex=12
+t=12400000 input=Some(("E", true)) state=Playing gauge=100.0 combo=1 ex=12
+t=12600000 input=Some(("E", false)) state=Playing gauge=90.0 combo=1 ex=12
+  mine note=40 damage=10 time=12500000
+t=12900000 input=None state=Playing gauge=90.0 combo=1 ex=12
+t=13200000 input=Some(("A", true)) state=Playing gauge=84.0 combo=0 ex=12
+  judge note=Some(50) lane=Key6 Poor Slow delta=399999 time=13199999 score=true advance=true
+t=13500000 input=None state=Playing gauge=84.0 combo=0 ex=12
+t=14000000 input=None state=Playing gauge=84.0 combo=0 ex=12
+t=15000000 input=None state=Playing gauge=84.0 combo=0 ex=12
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 1, fast_great: 0, slow_great: 2, fast_good: 1, slow_good: 0, fast_bad: 0, slow_bad: 2, fast_poor: 2, slow_poor: 1, fast_empty_poor: 1, slow_empty_poor: 0 }
+combo=0 max_combo=3 past_notes=13 ex=12 bp=6 ghost=[0, 1, 2, 3, 3, 0, 1, 0, 4, 0, 4, 0, 4]
+gauge AssistEasy = 85.2
+gauge Easy = 85.2
+gauge Normal = 84.0
+gauge Hard = 0.0
+gauge ExHard = 0.0
+gauge Hazard = 0.0
+gauge Class = 75.6
+gauge ExClass = 46.6
+gauge ExHardClass = 4.599991
+judged=[(1, PGreat), (2, Great), (3, Good), (4, Bad), (5, Bad), (6, PGreat), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor)]

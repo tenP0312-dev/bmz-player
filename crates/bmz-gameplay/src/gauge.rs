@@ -2,7 +2,7 @@ use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::judge::Judge;
 use bmz_core::lane::KeyMode;
 
-use crate::rule::RuleMode;
+use crate::rule::{GaugeTable, RuleMode, TotalFormula};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GaugeAutoShiftMode {
@@ -36,7 +36,7 @@ impl GaugeProperty {
     /// Resolves a course override or the selected rule's default property.
     pub fn for_rule_mode(key_mode: KeyMode, rule_mode: RuleMode, explicit: Option<Self>) -> Self {
         explicit.unwrap_or_else(|| {
-            if rule_mode == RuleMode::Lr2Oraja { Self::Lr2 } else { Self::from_keymode(key_mode) }
+            rule_mode.profile().fixed_gauge_property.unwrap_or_else(|| Self::from_keymode(key_mode))
         })
     }
 

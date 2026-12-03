@@ -27,9 +27,11 @@ pub fn gauge_total_for_chart_and_rule_mode(
     total_notes: u32,
     rule_mode: RuleMode,
 ) -> f64 {
-    metadata_total.filter(|total| *total > 0.0).unwrap_or_else(|| match rule_mode {
-        RuleMode::Beatoraja | RuleMode::Dx => default_gauge_total(total_notes),
-        RuleMode::Lr2Oraja => lr2oraja_default_gauge_total(total_notes),
+    metadata_total.filter(|total| *total > 0.0).unwrap_or_else(|| {
+        match rule_mode.profile().total_formula {
+            TotalFormula::Beatoraja => default_gauge_total(total_notes),
+            TotalFormula::Lr2 => lr2oraja_default_gauge_total(total_notes),
+        }
     })
 }
 

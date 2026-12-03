@@ -138,6 +138,9 @@ pub(super) struct PlayRuntimeState {
     /// and `WinitApp` must stay below the stack-size bound.
     pub(super) pending_decide: Option<Box<DecideTransition>>,
     pub(super) pending_play_start: Option<PendingPlayStart>,
+    /// The BMS-IR Arena song being started or played (rule and note policy override).
+    #[cfg(feature = "arena")]
+    pub(super) arena_play: Option<super::arena_flow::ArenaPlayLaunch>,
     pub(super) pending_play_preload: Option<PendingPlayPreload>,
     pub(super) pending_practice_audio: Option<Box<super::play_flow_practice::PendingPracticeAudio>>,
     /// May outlive the draining source handle while the output reaper owns the PCM.
@@ -329,6 +332,9 @@ pub(super) struct IntegrationRuntimeState {
     pub(super) applied_obs_config: ObsConfig,
     /// BMS-IR Arena の箱。利用者が開くまで空で、何も動かさない。
     pub(super) arena: crate::arena::ArenaSlot,
+    /// Arena の選択オプション欄の最後の送信値（開いているときだけ使う）。
+    #[cfg(feature = "arena")]
+    pub(super) arena_option_choice: Option<u32>,
     pub(super) exit_configs_saved: bool,
     /// Sparkle の再起動継続前と通常の `exiting` から共有する終了準備の冪等ガード。
     pub(super) exit_prepared: bool,

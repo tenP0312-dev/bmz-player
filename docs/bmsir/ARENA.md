@@ -95,7 +95,7 @@ G-BATTLE の区分には手を入れていません。
 ## 段階 B2-1：ルームと推薦
 
 ルームの作成・入室、準備 OK、推薦、`chart` と `chart_check` までを入れました。曲の読み込み・`option_ready`・
-`prepare`・`play_ready`・`start_at` までの待機は B2-2（別の PR）です。項目名と型は
+`prepare`・`play_ready`・`start_at` までの待機は、次の「B2-2」の節です。項目名と型は
 [ARENA_SERVER_MESSAGES.md](ARENA_SERVER_MESSAGES.md) を正とします。
 
 ### 閉じているときの扱い
@@ -123,3 +123,5 @@ G-BATTLE の区分には手を入れていません。
 - `match_cancelled` / `match_released` で試合の状態を消し、準備 OK を外します（ルームは残ります）。
 - 切断・`replaced`・拒否でルームと試合の状態を消します。再接続後に自動でルームへ戻る処理はありません（B3 で決めます）。
 - 試合中は新しいルームへ入れません。
+
+

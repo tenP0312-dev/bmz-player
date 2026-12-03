@@ -84,7 +84,11 @@ impl WinitApp {
         self.poll_play_preload();
     }
 
-    pub(super) fn start_chart_with_options(&mut self, chart_id: i64, options: PlayStartOptions) {
+    pub(in crate::app) fn start_chart_with_options(
+        &mut self,
+        chart_id: i64,
+        options: PlayStartOptions,
+    ) {
         let Some(chart_id) = self.resolve_play_chart_id(chart_id) else {
             return;
         };

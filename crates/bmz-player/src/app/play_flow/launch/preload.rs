@@ -20,6 +20,9 @@ impl WinitApp {
     }
 
     pub(super) fn begin_decide_for_chart(&mut self, chart_id: i64, options: PlayStartOptions) {
+        if self.arena_blocks_normal_start() {
+            return;
+        }
         let Some(chart_id) = self.resolve_play_chart_id(chart_id) else {
             return;
         };
@@ -172,15 +175,7 @@ impl WinitApp {
                 .ok()
                 .and_then(|mut charts| charts.pop())
         });
-        let (ln_policy_setting, rule_mode) = self
-            .play
-            .active_course
-            .as_ref()
-            .map(|course| (course.ln_policy_setting, course.rule_mode))
-            .unwrap_or((
-                self.boot.profile_config.play.ln_mode_policy,
-                self.boot.profile_config.play.rule_mode,
-            ));
+        let (ln_policy_setting, rule_mode) = self.effective_ln_policy_and_rule();
         snapshot.rule_mode_index = crate::skin_extension::rule_mode_index(rule_mode);
         snapshot.ln_score_policy_index = chart_metadata.as_ref().map(|chart| {
             crate::skin_extension::ln_score_policy_index(crate::ln_policy::course_score_ln_policy(
@@ -401,12 +396,7 @@ impl WinitApp {
         } else {
             options.double_option.normalize_for_key_mode(source_key_mode)
         };
-        let ln_policy_setting = self
-            .play
-            .active_course
-            .as_ref()
-            .map(|course| course.ln_policy_setting)
-            .unwrap_or(self.boot.profile_config.play.ln_mode_policy);
+        let (ln_policy_setting, _) = self.effective_ln_policy_and_rule();
         let ln_policy = crate::ln_policy::course_score_ln_policy(
             ln_policy_setting,
             options.ln_mode_override,
@@ -546,11 +536,7 @@ impl WinitApp {
         // The worker supplies the selected, transformed chart's facts before Lua runs.
         // Keep the signature independent of whether on_chart has arrived yet.
         apply_chart_length_lua_load_state(state, None);
-        let rule = self
-            .play
-            .active_course
-            .as_ref()
-            .map_or(self.boot.profile_config.play.rule_mode, |course| course.rule_mode);
+        let (_, rule) = self.effective_ln_policy_and_rule();
         apply_scoring_rule_texts(state, rule, None, None);
         let (primary, secondary, fallback) =
             self.table_text_context_for_chart_with_metadata(chart_id, chart.as_ref()).as_tuple();
@@ -590,15 +576,7 @@ impl WinitApp {
         chart: &ChartListItem,
         options: &PlayStartOptions,
     ) -> ScoreKey {
-        let (ln_policy_setting, rule_mode) = self
-            .play
-            .active_course
-            .as_ref()
-            .map(|course| (course.ln_policy_setting, course.rule_mode))
-            .unwrap_or((
-                self.boot.profile_config.play.ln_mode_policy,
-                self.boot.profile_config.play.rule_mode,
-            ));
+        let (ln_policy_setting, rule_mode) = self.effective_ln_policy_and_rule();
         let source_key_mode = KeyMode::from_str_opt(&chart.mode).unwrap_or_default();
         play_skin_score_key(
             chart.sha256,

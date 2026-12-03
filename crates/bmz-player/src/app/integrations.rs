@@ -9,6 +9,7 @@ impl WinitApp {
         let scene_changed = self.integrations.last_scene_kind != Some(scene_kind);
         self.notify_obs_scene(scene_kind);
         self.sync_arena_select(scene_kind);
+        self.sync_arena_play_frame(scene_kind);
         if !scene_changed {
             return;
         }
@@ -126,6 +127,23 @@ impl WinitApp {
                 _ => None,
             }
         });
+    }
+
+    /// 開いている Arena の試合を、プレイの流れに反映する。閉じているときは
+    /// `is_open` の確認だけ（Arena なしのビルドでは常に何もしない）。
+    fn sync_arena_play_frame(&mut self, scene_kind: AppSceneKind) {
+        #[cfg(feature = "arena")]
+        {
+            if self.integrations.arena.is_open() {
+                self.sync_arena_play(scene_kind);
+            } else if self.play.arena_play.is_some() {
+                // 試合の途中で閉じた: 試合の状態を捨てる。
+                self.play.arena_play = None;
+                self.integrations.arena_option_choice = None;
+            }
+        }
+        #[cfg(not(feature = "arena"))]
+        let _ = scene_kind;
     }
 
     /// 画面が変わったときだけ呼ぶ（毎フレームではない）。箱が空なら画面を覚えるだけ。

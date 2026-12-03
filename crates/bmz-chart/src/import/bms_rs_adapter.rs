@@ -412,6 +412,57 @@ fn parse_resolved_with_layout<T: KeyLayoutMapper>(
     Ok(intermediate)
 }
 
+thread_local! {
+    static SKIP_PLAYING_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While alive, imports on this thread skip bms-rs's "can this be played" check
+/// (`Bms::check_playing`). The check only reads the parsed [`Bms`] and adds `Playing*`
+/// warnings, so the imported chart, timing and hashes are identical; a library scan
+/// stores no warnings of successful charts and does not need them. It is a thread-local
+/// so the import entry points keep their signatures.
+pub(super) struct SkipPlayingCheck {
+    previous: bool,
+}
+
+impl SkipPlayingCheck {
+    pub(super) fn enter() -> Self {
+        Self { previous: SKIP_PLAYING_CHECK.with(|flag| flag.replace(true)) }
+    }
+}
+
+impl Drop for SkipPlayingCheck {
+    fn drop(&mut self) {
+        SKIP_PLAYING_CHECK.with(|flag| flag.set(self.previous));
+    }
+}
+
+/// `parse_bms`, without the playing check when [`SkipPlayingCheck`] is active. The steps
+/// are those of `bms_rs::bms::parse_bms` minus its final `check_playing`.
+fn parse_bms_for_import<T: KeyLayoutMapper>(
+    source: &str,
+    config: bms_rs::bms::ParseConfig<
+        T,
+        bms_rs::bms::parse::prompt::AlwaysWarnAndUseNewer,
+        JavaRandom,
+        bms_rs::bms::parse::token_processor::DefaultTokenRelaxer,
+    >,
+) -> BmsOutput {
+    use bms_rs::bms::lex::{LexOutput, TokenStream};
+    use bms_rs::bms::parse::token_processor::{DefaultTokenRelaxer, TokenModifier};
+
+    if !SKIP_PLAYING_CHECK.with(std::cell::Cell::get) {
+        return parse_bms::<T, _, _, _>(source, config);
+    }
+    let LexOutput { mut tokens, lex_warnings } = TokenStream::parse_lex(source);
+    let mut warnings: Vec<BmsWarning> = lex_warnings.into_iter().map(BmsWarning::Lex).collect();
+    // The config's modifier is always the default one (see the parameter type).
+    DefaultTokenRelaxer.modify(&mut tokens);
+    let parsed = Bms::from_token_stream::<'_, T, _, _, _>(&tokens, config);
+    warnings.extend(parsed.parse_warnings.into_iter().map(BmsWarning::Parse));
+    BmsOutput { bms: parsed.bms, warnings }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_prepared_with_layout<T: KeyLayoutMapper>(
     source_path: &Path,
@@ -422,7 +473,7 @@ fn parse_prepared_with_layout<T: KeyLayoutMapper>(
     random_source: &BmsRandomSource,
     warnings: &mut Vec<ImportWarning>,
 ) -> Result<(IntermediateChart, bool), ImportError> {
-    let BmsOutput { bms, warnings: bms_warnings } = parse_bms::<T, _, _, _>(
+    let BmsOutput { bms, warnings: bms_warnings } = parse_bms_for_import::<T>(
         &source.parse_text,
         default_config_with_rng(JavaRandom::new(random_source_seed(random_source) as i64))
             .key_mapper::<T>(),

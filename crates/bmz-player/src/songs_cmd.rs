@@ -340,7 +340,8 @@ fn load_songs(
     println!(
         "Timing: total={}ms discovery={}ms fingerprint={}ms skip={}ms parse={}ms write={}ms \
          archive={}ms folder_flags={}ms prune={}ms scope={scope_ms}ms \
-         analysis_worker={}ms encode_worker={}ms commit={}ms batch_wait={}ms reused={}",
+         analysis_worker={}ms encode_worker={}ms commit={}ms batch_wait={}ms reused={} \
+         index_rebuild={}ms",
         t.total_ms,
         t.discovery_ms,
         t.fingerprint_ms,
@@ -355,6 +356,7 @@ fn load_songs(
         t.commit_ms,
         t.batch_wait_ms,
         s.reused,
+        t.index_rebuild_ms,
     );
     println!(
         "Discovery backends: everything={} native={} fallback={}",

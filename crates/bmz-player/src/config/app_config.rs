@@ -83,6 +83,14 @@ pub struct ScanConfig {
     pub use_everything: bool,
     pub auto_rescan_on_startup: bool,
     pub rescan_missing_files: bool,
+    /// 大量に取り込むスキャンの間だけ、検索用インデックスを外して最後に作り直す。
+    /// ライブラリがほぼ空のとき、または取り込み件数が全体の半分以上のときだけ働く。
+    #[serde(default = "default_true")]
+    pub bulk_index_rebuild: bool,
+    /// スキャンの取り込みで、bms-rs の「再生できるか」の確認（`Playing*` の警告）を省く。
+    /// 譜面・タイミング・ハッシュ・統計は変わらない。
+    #[serde(default = "default_true")]
+    pub skip_playing_check: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -829,6 +837,8 @@ impl Default for AppConfig {
                 use_everything: false,
                 auto_rescan_on_startup: false,
                 rescan_missing_files: true,
+                bulk_index_rebuild: true,
+                skip_playing_check: true,
             },
             audio: AudioConfig {
                 backend: AudioBackend::Auto,

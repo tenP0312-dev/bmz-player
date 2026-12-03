@@ -790,7 +790,7 @@ fn chart_file_fingerprint_reads_imported_file_metadata() {
     );
 }
 #[test]
-fn scan_preserves_unchanged_warning_rows_and_replaces_changed_rows() {
+fn scan_does_not_store_warnings_of_successful_charts_and_clears_old_rows() {
     let mut conn = Connection::open_in_memory().unwrap();
     configure_connection(&conn).unwrap();
     run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
@@ -806,24 +806,84 @@ fn scan_preserves_unchanged_warning_rows_and_replaces_changed_rows() {
             |row| row.get(0),
         )
         .unwrap();
-    let warnings = [ImportWarning::EncodingFallback, ImportWarning::TextReplacementOccurred];
-    let saved = || {
-        let mut stmt = db
-            .conn()
-            .prepare("SELECT code, created_at FROM chart_import_warnings ORDER BY id")
-            .unwrap();
-        stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+    let saved = |db: &LibraryDatabase| -> Vec<String> {
+        let mut stmt =
+            db.conn().prepare("SELECT code FROM chart_import_warnings ORDER BY id").unwrap();
+        stmt.query_map([], |row| row.get::<_, String>(0))
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap()
     };
-    assert_eq!(LibraryDatabase::write_scan_warnings(db.conn(), file_id, &warnings, 10).unwrap(), 2);
-    let first = saved();
+    let warnings = [
+        ImportWarning::EncodingFallback,
+        ImportWarning::TextReplacementOccurred,
+        ImportWarning::EncodingFallback,
+    ];
+    // The explicit replace API still stores (deduplicated) rows.
+    assert_eq!(
+        LibraryDatabase::write_import_warnings(db.conn(), file_id, &warnings, 10).unwrap(),
+        2
+    );
+    assert_eq!(saved(&db).len(), 2);
+    // A scan counts the distinct warnings but stores none, and drops the old rows.
     assert_eq!(LibraryDatabase::write_scan_warnings(db.conn(), file_id, &warnings, 20).unwrap(), 2);
-    assert_eq!(saved(), first);
-    let reversed = [ImportWarning::TextReplacementOccurred, ImportWarning::EncodingFallback];
-    assert_eq!(LibraryDatabase::write_scan_warnings(db.conn(), file_id, &reversed, 30).unwrap(), 2);
-    assert_eq!(saved(), [(first[1].0.clone(), 30), (first[0].0.clone(), 30)]);
-    assert_eq!(LibraryDatabase::write_scan_warnings(db.conn(), file_id, &[], 40).unwrap(), 0);
-    assert!(saved().is_empty());
+    assert!(saved(&db).is_empty());
+    // A failed chart keeps its reason.
+    LibraryDatabase::write_failed_chart(
+        db.conn(),
+        None,
+        Path::new("/songs/broken.bms"),
+        1,
+        1,
+        30,
+        "broken",
+        CHART_IMPORT_VERSION,
+    )
+    .unwrap();
+    assert_eq!(saved(&db), ["ImportFailed"]);
+}
+
+#[test]
+fn imported_kaleid_is_stored_empty_and_read_back_unchanged() {
+    use bmz_chart::kaleid::KaleidProvenance;
+    let mut conn = Connection::open_in_memory().unwrap();
+    configure_connection(&conn).unwrap();
+    run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
+    let mut db = LibraryDatabase { conn };
+    let mut plain = chart("plain kaleid");
+    plain.metadata.kaleid = KaleidProvenance::imported();
+    let plain_id = db.upsert_chart_import(&record_for_chart("/songs/plain.bms", &plain)).unwrap();
+    let mut marked = chart("typed kaleid");
+    marked.metadata.kaleid = KaleidProvenance::imported();
+    marked.metadata.kaleid.source.conditional = true;
+    let marked_id =
+        db.upsert_chart_import(&record_for_chart("/songs/marked.bms", &marked)).unwrap();
+    // Version 0 means "imported before detection": it must not read back as version 1.
+    let mut legacy = chart("legacy kaleid");
+    legacy.metadata.kaleid = KaleidProvenance::default();
+    let legacy_id =
+        db.upsert_chart_import(&record_for_chart("/songs/legacy.bms", &legacy)).unwrap();
+    let raw = |db: &LibraryDatabase, id: i64| -> String {
+        db.conn()
+            .query_row("SELECT kaleid_json FROM charts WHERE id = ?1", [id], |row| row.get(0))
+            .unwrap()
+    };
+    assert_eq!(raw(&db, plain_id), "");
+    assert!(raw(&db, marked_id).contains("\"conditional\":true"));
+    assert!(raw(&db, legacy_id).contains("\"version\":0"));
+    let read =
+        |db: &LibraryDatabase, id: i64| db.list_charts_by_ids(&[id]).unwrap().remove(0).kaleid;
+    assert_eq!(read(&db, plain_id), KaleidProvenance::imported());
+    assert!(read(&db, marked_id).source.conditional);
+    assert_eq!(read(&db, marked_id).version, KaleidProvenance::imported().version);
+    assert_eq!(read(&db, legacy_id).version, 0);
+    // A row an earlier build wrote (the explicit JSON of the same value) reads the same.
+    let explicit = serde_json::to_string(&KaleidProvenance::imported()).unwrap();
+    db.conn()
+        .execute("UPDATE charts SET kaleid_json = ?1 WHERE id = ?2", params![explicit, plain_id])
+        .unwrap();
+    assert_eq!(read(&db, plain_id), KaleidProvenance::imported());
+    // Re-importing the same chart rewrites the row empty again.
+    db.upsert_chart_import(&record_for_chart("/songs/plain.bms", &plain)).unwrap();
+    assert_eq!(raw(&db, plain_id), "");
 }

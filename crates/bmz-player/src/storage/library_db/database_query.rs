@@ -135,29 +135,29 @@ impl LibraryDatabase {
         warnings: &[ImportWarning],
         created_at: i64,
     ) -> Result<usize> {
-        Self::store_import_warnings(conn, chart_file_id, warnings, created_at, false)
+        Self::store_import_warnings(conn, chart_file_id, warnings, created_at)
     }
 
-    /// Scan warnings keep their original rows while their ordered content matches.
+    /// A successful import stores no warnings: nothing reads them, and a failed chart keeps
+    /// its reason in `chart_import_warnings` through [`Self::write_failed_chart`]. Rows an
+    /// earlier scan left for this file are removed. Returns the number of distinct
+    /// warnings, which scan reports count.
     pub(in crate::storage) fn write_scan_warnings(
         conn: &Connection,
         chart_file_id: i64,
         warnings: &[ImportWarning],
-        scanned_at: i64,
+        _scanned_at: i64,
     ) -> Result<usize> {
-        Self::store_import_warnings(conn, chart_file_id, warnings, scanned_at, true)
+        let distinct = Self::distinct_warnings(warnings).len();
+        conn.prepare_cached("DELETE FROM chart_import_warnings WHERE chart_file_id = ?1")?
+            .execute(params![chart_file_id])?;
+        Ok(distinct)
     }
 
-    fn store_import_warnings(
-        conn: &Connection,
-        chart_file_id: i64,
-        warnings: &[ImportWarning],
-        created_at: i64,
-        reuse_existing: bool,
-    ) -> Result<usize> {
-        // 同一 (code, message) の警告は1行にまとめる。
-        // 非対応チャンネル等はオブジェクトごとに警告が出るため、重複排除しないと
-        // warnings テーブルが数千行/チャート規模に膨張する。
+    /// 同一 (code, message) の警告は1行にまとめる。
+    /// 非対応チャンネル等はオブジェクトごとに警告が出るため、重複排除しないと
+    /// warnings テーブルが数千行/チャート規模に膨張する。
+    fn distinct_warnings(warnings: &[ImportWarning]) -> Vec<(String, String)> {
         let mut seen = std::collections::HashSet::new();
         let mut ordered = Vec::new();
         for warning in warnings {
@@ -166,27 +166,16 @@ impl LibraryDatabase {
                 ordered.push((code, message));
             }
         }
-        if reuse_existing && !ordered.is_empty() {
-            let mut select = conn.prepare_cached(
-                "SELECT code, message FROM chart_import_warnings
-                 WHERE chart_file_id = ?1 ORDER BY id",
-            )?;
-            let mut rows = select.query([chart_file_id])?;
-            let mut matches = true;
-            for (code, message) in &ordered {
-                let Some(row) = rows.next()? else {
-                    matches = false;
-                    break;
-                };
-                if row.get_ref(0)?.as_str()? != code || row.get_ref(1)?.as_str()? != message {
-                    matches = false;
-                    break;
-                }
-            }
-            if matches && rows.next()?.is_none() {
-                return Ok(ordered.len());
-            }
-        }
+        ordered
+    }
+
+    fn store_import_warnings(
+        conn: &Connection,
+        chart_file_id: i64,
+        warnings: &[ImportWarning],
+        created_at: i64,
+    ) -> Result<usize> {
+        let ordered = Self::distinct_warnings(warnings);
         conn.prepare_cached("DELETE FROM chart_import_warnings WHERE chart_file_id = ?1")?
             .execute(params![chart_file_id])?;
         if !ordered.is_empty() {

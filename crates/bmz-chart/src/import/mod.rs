@@ -189,6 +189,20 @@ pub fn import_chart_bytes_with_encoding(
     Ok(ImportResult { chart, warnings, bms_random_choices, bms_switch_choices, lr2_random_state })
 }
 
+/// [`import_chart_bytes_with_encoding`] for a library scan: `Playing*` warnings, which only
+/// a failed or warned play would show, are not collected, so bms-rs's playing check is
+/// skipped. The chart, its timing and its hashes are the same as with the check.
+pub fn import_chart_bytes_for_scan(
+    path: &Path,
+    bytes: &[u8],
+    random_source: BmsRandomSource,
+    assets: AssetLookup,
+    encoding: Option<BmsTextEncoding>,
+) -> Result<ImportResult, ImportError> {
+    let _skip = bms_rs_adapter::SkipPlayingCheck::enter();
+    import_chart_bytes_with_encoding(path, bytes, random_source, assets, encoding)
+}
+
 pub fn import_bms_chart(
     path: &Path,
     random_seed: Option<u64>,

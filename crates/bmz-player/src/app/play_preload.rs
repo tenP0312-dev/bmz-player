@@ -124,19 +124,30 @@ impl PlayPreloadSource {
         match self {
             Self::Import { library_db_path, normalization_output_gain } => {
                 let library = LibraryDatabase::open(&library_db_path)?;
-                crate::screens::play_session::load_play_session_for_chart_with_callbacks(
-                    &library,
-                    chart_id,
-                    options,
-                    normalization_output_gain,
-                    |chart| {
-                        let _ = prepared.set(chart.clone());
-                        skin_chart_state
-                            .finish(Ok(Arc::clone(&chart.render_snapshot_cache.skin_chart)));
-                    },
-                    report_progress,
-                    cancelled,
-                )
+                let loaded =
+                    crate::screens::play_session::load_play_session_for_chart_with_callbacks(
+                        &library,
+                        chart_id,
+                        options,
+                        normalization_output_gain,
+                        |chart| {
+                            let _ = prepared.set(chart.clone());
+                            skin_chart_state
+                                .finish(Ok(Arc::clone(&chart.render_snapshot_cache.skin_chart)));
+                        },
+                        report_progress,
+                        cancelled,
+                    );
+                if loaded.is_ok() {
+                    // A provisional row (from a beatoraja song DB) is replaced by BMZ's own
+                    // analysis, off this thread so the play start is not delayed (Issue #66).
+                    crate::app::provisional_refresh::spawn_replace_played_chart(
+                        &library,
+                        &library_db_path,
+                        chart_id,
+                    );
+                }
+                loaded
             }
             Self::Cached { chart, normalization_gain } => {
                 crate::screens::play_session::load_play_session_reloading_audio_with_progress(

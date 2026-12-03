@@ -12,6 +12,7 @@ pub mod migration;
 pub mod network_db;
 pub mod play_result;
 pub mod profile;
+pub mod provisional_refresh;
 pub mod replay;
 pub mod replay_import;
 pub mod scan;

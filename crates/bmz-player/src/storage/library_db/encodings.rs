@@ -82,12 +82,16 @@ impl LibraryDatabase {
             )?;
             // Not 0: an unchanged archive treats 0 as an old failed row already recorded
             // for its generation and skips it. A negative version forces the reimport.
-            tx.execute("UPDATE charts SET import_version = -1 WHERE sha256 = ?1", [&hash])?;
+            // Not -1: that marks a provisional row, which ordinary scans leave alone.
+            tx.execute(
+                "UPDATE charts SET import_version = ?2 WHERE sha256 = ?1",
+                params![hash, REIMPORT_REQUIRED_VERSION],
+            )?;
             // Failed files may have no hash, or a previous successful hash. A negative
             // version makes even an unchanged archive retry its failed entries.
             tx.execute(
-                "UPDATE chart_files SET failed_import_version = -1 WHERE parse_status = 'Failed'",
-                [],
+                "UPDATE chart_files SET failed_import_version = ?1 WHERE parse_status = 'Failed'",
+                [REIMPORT_REQUIRED_VERSION],
             )?;
         }
         tx.commit()?;

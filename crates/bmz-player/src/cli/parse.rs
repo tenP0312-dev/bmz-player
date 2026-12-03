@@ -74,6 +74,18 @@ where
                         label: rest.get(2).cloned(),
                     }))
                 }
+                Some("refresh-provisional") => {
+                    let limit = match &rest[1..] {
+                        [] => None,
+                        [flag, value] if flag == "--limit" => {
+                            Some(value.parse::<u64>().ok().filter(|limit| *limit > 0).ok_or_else(
+                                || anyhow::anyhow!("--limit needs a positive number"),
+                            )?)
+                        }
+                        _ => bail!("Use: songs refresh-provisional [--limit N]"),
+                    };
+                    Ok(Command::Songs(SongsCommand::RefreshProvisional { limit }))
+                }
                 Some("import-beatoraja") => {
                     let (path, dry_run, mappings, compare) =
                         parse_import_beatoraja_args(&rest[1..])?;
@@ -86,11 +98,11 @@ where
                 }
                 Some(sub) => {
                     bail!(
-                        "unknown songs subcommand: {sub}. Use: add, list, load, reload, encoding, import-beatoraja"
+                        "unknown songs subcommand: {sub}. Use: add, list, load, reload, encoding, refresh-provisional, import-beatoraja"
                     )
                 }
                 None => bail!(
-                    "songs requires a subcommand: add, list, load, reload, encoding, import-beatoraja"
+                    "songs requires a subcommand: add, list, load, reload, encoding, refresh-provisional, import-beatoraja"
                 ),
             }
         }

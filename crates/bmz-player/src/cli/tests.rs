@@ -690,6 +690,16 @@ fn parse_command_routes_songs_subcommands() {
             compare: true,
         })
     );
+    assert_eq!(
+        parse_command(["songs", "refresh-provisional"]).unwrap(),
+        Command::Songs(SongsCommand::RefreshProvisional { limit: None })
+    );
+    assert_eq!(
+        parse_command(["songs", "refresh-provisional", "--limit", "5"]).unwrap(),
+        Command::Songs(SongsCommand::RefreshProvisional { limit: Some(5) })
+    );
+    assert!(parse_command(["songs", "refresh-provisional", "--limit"]).is_err());
+    assert!(parse_command(["songs", "refresh-provisional", "--limit", "0"]).is_err());
     assert!(parse_command(["songs", "import-beatoraja"]).is_err());
     assert!(parse_command(["songs", "import-beatoraja", "/b", "--map"]).is_err());
     assert_eq!(

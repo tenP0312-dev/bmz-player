@@ -300,6 +300,7 @@ pub(super) struct AppJobs {
     /// 通常表・rianIR表の取得channel、queue、progress、世代状態。
     pub(super) table_fetch: TableFetchRuntime,
     pub(super) song_scan: SongScanRuntime,
+    pub(super) provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime,
     pub(super) pending_replay_import: Option<PendingReplayImport>,
     pub(super) chart_downloads: crate::song_download::ChartDownloadManager,
     pub(super) bulk_download: crate::song_download::BulkDownloadPreview,

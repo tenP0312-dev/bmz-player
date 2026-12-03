@@ -756,7 +756,10 @@ fn unchanged_file(
         && entry.modified_at != UNKNOWN_CHART_MTIME
         && fp.modified_at != UNKNOWN_CHART_MTIME
         && stored_seconds == entry.modified_at
-        && metadata_version(fp.import_version) == CHART_IMPORT_VERSION
+        && (metadata_version(fp.import_version) == CHART_IMPORT_VERSION
+            // A provisional row (imported from a beatoraja DB) is replaced when played or by
+            // the background refresh, not by an ordinary scan (Issue #66).
+            || fp.import_version == crate::storage::library_db::PROVISIONAL_IMPORT_VERSION)
 }
 
 /// The importer version to record for a failure. Bytes that failed to parse fail the

@@ -22,6 +22,7 @@ fn scan_config(bulk_index_rebuild: bool, skip_playing_check: bool) -> ScanConfig
         rescan_missing_files: true,
         bulk_index_rebuild,
         skip_playing_check,
+        refresh_provisional_in_background: true,
     }
 }
 

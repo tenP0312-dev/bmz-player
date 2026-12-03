@@ -36,9 +36,10 @@ mod sources;
 
 pub(super) use bulk_index::BulkIndexScan;
 pub(super) use encodings::{check_encoding_revision, encoding_revision_matches};
-#[cfg(test)]
 pub(super) use provisional::PROVISIONAL_IMPORT_VERSION;
+pub use provisional::ProvisionalFile;
 pub(super) use provisional::ProvisionalWrite;
+pub(super) use provisional::REIMPORT_REQUIRED_VERSION;
 pub(crate) use scope::configured_song_roots;
 pub(crate) use scope::{RootScope, scope_key};
 pub use sources::ChartSource;

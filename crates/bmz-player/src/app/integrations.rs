@@ -8,6 +8,7 @@ impl WinitApp {
         self.publish_helper_selection(scene_kind);
         let scene_changed = self.integrations.last_scene_kind != Some(scene_kind);
         self.notify_obs_scene(scene_kind);
+        self.sync_arena_select(scene_kind);
         if !scene_changed {
             return;
         }
@@ -108,6 +109,23 @@ impl WinitApp {
             .as_ref()
             .map(DiscordPresenceConfig::show_song_details)
             .unwrap_or(self.boot.app_config.discord.show_song_details)
+    }
+
+    /// 選曲画面で、開いている Arena にカーソルの譜面を渡し、`chart_check` に答える。
+    /// 閉じているときは `is_open` の確認だけで、選曲の状態にも曲 DB にも触らない。
+    fn sync_arena_select(&mut self, scene_kind: AppSceneKind) {
+        if scene_kind != AppSceneKind::Select || !self.integrations.arena.is_open() {
+            return;
+        }
+        let select = &self.select;
+        self.integrations.arena.sync_select(&self.boot.app_paths.library_db, || {
+            match select.select_items.get(select.selected_index)? {
+                SelectItem::Chart(row) => {
+                    row.score_md5().map(|md5| crate::storage::common::hash_to_hex(&md5))
+                }
+                _ => None,
+            }
+        });
     }
 
     /// 画面が変わったときだけ呼ぶ（毎フレームではない）。箱が空なら画面を覚えるだけ。

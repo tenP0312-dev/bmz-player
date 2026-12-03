@@ -12,6 +12,8 @@
 //! `set_screen` 以外に、毎フレームの処理はありません。詳細は `docs/bmsir/ARENA.md`。
 
 #[cfg(feature = "arena")]
+pub mod chart_lookup;
+#[cfg(feature = "arena")]
 mod real;
 #[cfg(not(feature = "arena"))]
 mod stub;

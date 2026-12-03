@@ -22,6 +22,7 @@ BMZ Player の継続開発で常に参照する作業方針です。機能の詳
 | 場所 | 責務と主な入口 |
 |---|---|
 | [bmz-core](crates/bmz-core/src/lib.rs) | Lane、Judge、TimeUs、ChartTick、replay/input/clear等の共通型 |
+| [bmz-judge-plugin](crates/bmz-judge-plugin/src/lib.rs) | WASM判定プラグイン（wasmi、ABI v0）の読み込み・検査・呼び出し。現在 `bmz-gameplay` / `bmz-player` には未接続。仕様は [judge-plugin-abi.md](docs/judge-plugin-abi.md) |
 | [bmz-chart](crates/bmz-chart/src/lib.rs) | BMS/BMSONのimport・normalize・timing。`src/import/`、`src/model.rs` |
 | [bmz-gameplay](crates/bmz-gameplay/src/lib.rs) | 判定、score、gauge、session、autoplay、入力変換 |
 | [bmz-audio](crates/bmz-audio/src/lib.rs) | cpal backend、mixer、sample decode、audio clock |

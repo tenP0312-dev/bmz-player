@@ -229,6 +229,25 @@ Noto commit listed above.
 
 Third-party skins copied under `data/skins/` for manual compatibility testing remain gitignored and must not be committed unless they are intentionally added as a documented bundled asset.
 
+## WASM judge plugin runtime
+
+`crates/bmz-judge-plugin` loads WASM judge plugins (ABI v0, see
+`docs/judge-plugin-abi.md`) with [wasmi](https://github.com/wasmi-labs/wasmi)
+2.0.x. It is not connected to gameplay yet.
+
+| Crate | License | Note |
+|---|---|---|
+| `wasmi`, `wasmi_core`, `wasmi_ir`, `wasmi_collections` | MIT OR Apache-2.0 | Pure Rust interpreter, no JIT. |
+| `wasmparser` | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Used for validation. |
+| `spin`, `libm` | MIT | wasmi dependencies. |
+| `string-interner` | MIT OR Apache-2.0 | wasmi dependency. |
+| `hashbrown`, `foldhash`, `allocator-api2`, `indexmap`, `equivalent`, `bitflags` | MIT OR Apache-2.0, Zlib (`foldhash`) | Transitive dependencies; `Zlib` is already in `about.toml`. |
+| `wat` / `wast` / `wasm-encoder` (dev-dependency only) | Apache-2.0 WITH LLVM-exception | Used only by tests to build `.wasm` from `.wat`; not shipped. |
+
+- All licenses are in the `about.toml` accepted list. Re-run `cargo-about` on the release lockfile.
+- Plugin files (`.wasm`) are user data placed under `data/judges/` (planned). The repository does not bundle any third-party plugin.
+- If wasmtime is adopted later (Apache-2.0 WITH LLVM-exception), add it here and re-check the binary size and macOS signing notes.
+
 ## Third-party Notices
 
 Release artifacts include human-readable license notice files:

@@ -91,6 +91,7 @@ pub(in crate::skin_loader) fn skin_source_asset_cache_key(
     Some(SkinSourceAssetCacheKey {
         frames: None,
         color_key: None,
+        corner_color_key: false,
         path,
         modified: metadata.modified().ok(),
         len: metadata.len(),
@@ -109,6 +110,7 @@ pub(in crate::skin_loader) fn skin_frame_sequence_cache_key(
                 Some(SkinSourceAssetCacheKey {
                     frames: None,
                     color_key: None,
+                    corner_color_key: false,
                     path: path.clone(),
                     modified: None,
                     len: 0,

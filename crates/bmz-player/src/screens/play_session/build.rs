@@ -793,6 +793,7 @@ fn build_rule_session(
         scoring_closed_at: None,
         natural_result_settled_at: None,
         last_hcn_gauge_at: None,
+        gauge_zero_at: None,
     };
     session.hispeed_change_base =
         crate::screens::play_snapshot::display_hispeed_for_session(&session);

@@ -23,11 +23,11 @@ pub fn gauge_definitions_for_rule_mode_and_keymode(
     rule_mode: RuleMode,
     key_mode: KeyMode,
 ) -> Vec<GaugeDefinition> {
-    match rule_mode {
-        RuleMode::Beatoraja => gauge_definitions_for(property),
-        RuleMode::Lr2Oraja if property == GaugeProperty::Lr2 => lr2oraja_gauge_definitions(),
-        RuleMode::Lr2Oraja => gauge_definitions_for(property),
-        RuleMode::Dx => {
+    match rule_mode.profile().gauge_table {
+        GaugeTable::Beatoraja => gauge_definitions_for(property),
+        GaugeTable::Lr2 if property == GaugeProperty::Lr2 => lr2oraja_gauge_definitions(),
+        GaugeTable::Lr2 => gauge_definitions_for(property),
+        GaugeTable::Dx => {
             if key_mode == KeyMode::K9 {
                 dx_pop_gauge_definition_table().to_vec()
             } else {

@@ -375,7 +375,7 @@ impl JudgeEngine {
                 if let Some(pending) = active.pending_release
                     && ((matches!(pending.judge, Judge::Bad | Judge::Poor)
                         && now.0 >= pending.released_at.0 + release_margin_us)
-                        || (self.rule_mode == RuleMode::Beatoraja
+                        || (self.rule_mode.profile().defer_early_ln_release
                             && active.mode == LongNoteMode::Ln
                             && judge_time > active.end.end_time))
                 {
@@ -673,7 +673,7 @@ impl JudgeEngine {
             return JudgeOutcome::default();
         };
         let mut events = Vec::new();
-        if matches!(rule_mode, RuleMode::Lr2Oraja | RuleMode::Dx) {
+        if rule_mode.profile().multi_bad {
             for extra in lr2oraja_multi_bad_candidates(
                 chart,
                 input.lane,
@@ -848,7 +848,7 @@ impl JudgeEngine {
                 };
                 // beatoraja defers an early LN release until the tail, so a regrab
                 // before the tail restores the start judgement.
-                let beatoraja_defer = self.rule_mode == RuleMode::Beatoraja
+                let beatoraja_defer = self.rule_mode.profile().defer_early_ln_release
                     && active.mode == LongNoteMode::Ln
                     && end_delta.0 < 0
                     && delta.0 < 0

@@ -152,7 +152,7 @@ pub(super) fn select_press_candidate(
         let mut judge = if consumed { None } else { classify_normal_delta(delta, windows) };
         if !consumed
             && note.kind == NoteKind::LongStart
-            && matches!(engine.rule_mode, RuleMode::Lr2Oraja | RuleMode::Dx)
+            && engine.rule_mode.profile().suppress_ln_start_late_bad
             && delta > good_width(delta, windows)
         {
             judge = None;
@@ -355,7 +355,7 @@ pub(super) fn bad_judge_vanish_for_keymode_and_rule_mode(
     key_mode: KeyMode,
     rule_mode: RuleMode,
 ) -> bool {
-    !(matches!(rule_mode, RuleMode::Beatoraja | RuleMode::Dx) && key_mode == KeyMode::K9)
+    rule_mode.profile().bad_consumes_note(key_mode)
 }
 
 pub(super) fn side_from_delta(delta_us: i64) -> TimingSide {

@@ -95,6 +95,8 @@ pub(super) struct DecideTransition {
     pub(super) exit: DecideExit,
     pub(super) snapshot: RenderSnapshot,
     pub(super) title_override: Option<DecideTitleOverride>,
+    /// One-bass input is read once, when the decide exit finishes.
+    pub(super) one_bass_checked: bool,
 }
 
 /// How a started decide exit is drawn and how long it waits.
@@ -588,6 +590,17 @@ impl PlayOptionInput {
         self.actions.has_action(control, slot, action)
             || (action == InputActionConfig::E1
                 && self.actions.has_action(control, slot, InputActionConfig::E4))
+    }
+
+    /// Like `is_action`, but E4 does not stand in for E1: only the binding of exactly `action`.
+    pub(super) fn is_exact_action(
+        &self,
+        device: DeviceId,
+        control: &PhysicalControl,
+        action: InputActionConfig,
+    ) -> bool {
+        let slot = self.slot(device, control);
+        self.actions.has_action(control, slot, action)
     }
 
     /// 共通 resolver 用の解決結果。レーンは現在のプレイモードのものを返す。

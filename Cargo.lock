@@ -596,6 +596,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmz-arena"
+version = "0.5.4"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "md5",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+]
+
+[[package]]
 name = "bmz-audio"
 version = "0.5.4"
 dependencies = [
@@ -693,6 +708,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "base64",
+ "bmz-arena",
  "bmz-audio",
  "bmz-chart",
  "bmz-core",

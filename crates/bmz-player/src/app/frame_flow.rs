@@ -343,6 +343,7 @@ impl WinitApp {
                 log_buffer: &self.ui.log_buffer,
                 update_dialog,
                 obs_connection_status: &obs_connection_status,
+                arena: &mut self.integrations.arena,
                 connected_gamepads: &connected_gamepads,
                 active_gamepad_backend: self
                     .gamepad

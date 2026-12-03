@@ -327,6 +327,8 @@ pub(super) struct IntegrationRuntimeState {
     pub(super) obs_config_deferred: bool,
     pub(super) obs_controller: Option<crate::obs::ObsController>,
     pub(super) applied_obs_config: ObsConfig,
+    /// BMS-IR Arena の箱。利用者が開くまで空で、何も動かさない。
+    pub(super) arena: crate::arena::ArenaSlot,
     pub(super) exit_configs_saved: bool,
     /// Sparkle の再起動継続前と通常の `exiting` から共有する終了準備の冪等ガード。
     pub(super) exit_prepared: bool,

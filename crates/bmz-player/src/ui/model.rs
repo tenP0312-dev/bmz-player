@@ -338,6 +338,8 @@ pub struct EguiRunContext<'a, 'practice> {
     pub table_fetch_status: Option<&'a str>,
     pub update_dialog: Option<UpdateDialog<'a>>,
     pub obs_connection_status: &'a crate::obs::ObsConnectionStatus,
+    /// BMS-IR Arena の箱。IR 設定の「Arena を開く／閉じる」だけが使う。
+    pub arena: &'a mut crate::arena::ArenaSlot,
     /// 現在の backend が認識しているゲームパッド一覧。未初期化時は空。
     pub connected_gamepads: &'a [crate::input::gamepad::ConnectedGamepad],
     pub active_gamepad_backend: Option<&'static str>,

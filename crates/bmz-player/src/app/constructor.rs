@@ -494,6 +494,7 @@ impl WinitApp {
                 obs_config_deferred: false,
                 obs_controller,
                 applied_obs_config,
+                arena: crate::arena::ArenaSlot::default(),
                 exit_configs_saved: false,
                 exit_prepared: false,
                 last_scene_kind: None,

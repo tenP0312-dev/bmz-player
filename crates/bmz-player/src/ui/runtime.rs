@@ -339,6 +339,7 @@ impl EguiLayer {
             table_fetch_status,
             update_dialog,
             obs_connection_status,
+            arena,
             connected_gamepads,
             active_gamepad_backend,
             audio_stream_info,
@@ -512,6 +513,7 @@ impl EguiLayer {
                         profile_action = profile_settings_actions.profile_action;
                         // Decide / Play 中は IR 設定と同様に、一括操作・再送信を開かない。
                         if settings_editable {
+                            build_arena_section(ui, arena, profile_config, profile_root, text);
                             build_ir_queue_section(
                                 ui,
                                 &profile_config.ir,

@@ -650,6 +650,8 @@ pub async fn run_with_options_log_buffer_paths_and_profile(
         // The game loop has ended; yield asynchronously while MAIN_END drains.
         obs.shutdown().await;
     }
+    // 開いていれば Arena のスレッドを止めて待つ（閉じていれば何もしない）。
+    app.integrations.arena.shutdown();
     drop(app);
     drop(viewer_cleanup);
     result?;

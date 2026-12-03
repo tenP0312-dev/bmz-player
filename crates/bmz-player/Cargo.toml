@@ -14,7 +14,10 @@ license.workspace = true
 # system PipeWire / SPA headers が必要。Linuxで除外する場合は
 # `--no-default-features --features pulseaudio` を使う。音声AutoはPulseAudio→ALSAを維持する。
 [features]
-default = ["asio", "pulseaudio", "pipewire", "experimental-coreaudio-ioproc"]
+default = ["arena", "asio", "pulseaudio", "pipewire", "experimental-coreaudio-ioproc"]
+# BMS-IR Arena（別 crate bmz-arena）。切ると Arena の依存・コード・UI をビルドから外す。
+# 切ったビルドでは、Arena 用のスレッド・接続・メモリは一切できない。
+arena = ["dep:bmz-arena"]
 asio = ["bmz-audio/asio"]
 pulseaudio = ["bmz-audio/pulseaudio"]
 pipewire = ["bmz-audio/pipewire"]
@@ -80,6 +83,7 @@ tempfile = "3"
 bmz-core = { path = "../bmz-core" }
 bmz-chart = { path = "../bmz-chart" }
 bmz-audio = { path = "../bmz-audio" }
+bmz-arena = { path = "../bmz-arena", optional = true }
 bmz-gameplay = { path = "../bmz-gameplay" }
 bmz-render = { path = "../bmz-render" }
 bmz-skin = { path = "../bmz-skin" }

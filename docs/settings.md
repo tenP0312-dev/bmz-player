@@ -529,6 +529,9 @@ Bokutachiは「APIキー」へ`submit_score`権限のあるキーを入力し、
 
 仕様は[IR](ir.md)を参照してください。
 
+「BMS-IR Arena」では、「Arena を開く」を押したときだけ BMS-IR の Arena サーバーへ接続します。押すまでは何も接続せず、何も動きません（開いたままは保存せず、次の起動では閉じています）。
+「Arena を閉じる」で接続を止めます。ビルドの Cargo feature `arena` を切ると、この項目は出ません。仕様は[BMS-IR Arena](bmsir/ARENA.md)を参照してください。
+
 ## 連携・録画
 
 BMS-IRフォークでは、Discord Rich Presenceは停止しており、有効にしても何も送りません（[BMS-IR専用化](bmsir/BMSIR_ONLY.md)）。

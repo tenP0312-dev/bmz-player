@@ -1552,6 +1552,7 @@ fn measure_position_counts_four_four_measures_not_bar_numbers() {
     let bar = |measure: u32, tick: u64, time: i64| BarLine {
         measure,
         tick: ChartTick(tick),
+        sub_tick: 0,
         time: TimeUs(time),
     };
     let position = super::super::state::measure_position_at_time;

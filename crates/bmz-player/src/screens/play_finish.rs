@@ -975,6 +975,12 @@ fn enqueue_ir_jobs(
     if stored.score_history_id <= 0 {
         return;
     }
+    // 第 1 の門：IR に送れない判定（プラグイン・DX MODE）ではジョブを作らない。
+    let Some(ir_rule_mode) =
+        bmz_gameplay::judge_id::JudgeId::Builtin(snapshot.rule_mode).ir_rule_mode()
+    else {
+        return;
+    };
     let result = &snapshot.result;
     let enabled: Vec<_> = ir_config
         .providers
@@ -1040,7 +1046,7 @@ fn enqueue_ir_jobs(
             },
             bms_random_choices: applied_arrange.bms_random_choices.clone(),
             bms_switch_choices: applied_arrange.bms_switch_choices.clone(),
-            rule_mode: snapshot.rule_mode.as_str().to_string(),
+            rule_mode: ir_rule_mode,
             course_stage: finish_mode == FinishResultMode::CourseStage,
             floating_hispeed_used: snapshot.floating_hispeed_used,
             // 保存時に serialize 済みバイト列から計算した hash。プレイ終了

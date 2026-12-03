@@ -2706,6 +2706,25 @@ fn assist_easy_gauge_play_saves_numeric_score_and_enqueues_every_ir() {
     );
 }
 
+/// 第 1 の門：IR に送れない判定（DX MODE）では、スコアは保存するが IR ジョブを作らない。
+#[test]
+fn rules_that_are_not_ir_eligible_store_the_score_but_enqueue_no_ir_jobs() {
+    use bmz_gameplay::rule::RuleMode;
+    let paths = profile_paths(&make_temp_dir("not-ir-eligible"));
+    let mut score = open_score_db();
+    let mut network = open_network_db();
+    let mut dx = assist_easy_session(assist_easy_gauge());
+    dx.rule_mode = RuleMode::Dx;
+    finish_with_all_providers(&mut score, &mut network, &paths, &dx, 1_700_000_300);
+    assert_eq!(score.recent_history(10, 0).unwrap().len(), 1);
+    assert!(network.pending_ir_score_jobs(1_700_000_300, 10).unwrap().is_empty());
+
+    let mut oraja = assist_easy_session(assist_easy_gauge());
+    oraja.rule_mode = RuleMode::Beatoraja;
+    finish_with_all_providers(&mut score, &mut network, &paths, &oraja, 1_700_000_301);
+    assert!(!network.pending_ir_score_jobs(1_700_000_301, 10).unwrap().is_empty());
+}
+
 #[test]
 fn compared_rules_only_store_and_submit_the_primary_attempt() {
     use bmz_gameplay::rule::RuleMode;
@@ -2714,7 +2733,7 @@ fn compared_rules_only_store_and_submit_the_primary_attempt() {
     let mut score = open_score_db();
     let mut network = open_network_db();
     let mut primary = assist_easy_session(assist_easy_gauge());
-    primary.rule_mode = RuleMode::Dx;
+    primary.rule_mode = RuleMode::Lr2Oraja;
     primary.comparisons.push(RuleComparison::new(session()));
     let mut finished =
         finish_with_all_providers(&mut score, &mut network, &paths, &primary, 1_700_000_200);
@@ -2733,12 +2752,12 @@ fn compared_rules_only_store_and_submit_the_primary_attempt() {
             .is_empty()
     );
     let jobs = network.pending_ir_score_jobs(1_700_000_200, 10).unwrap();
-    assert_eq!(jobs.len(), 2);
+    // 主ルール（Lr2Oraja）の 1 回分が、全プロバイダーに 1 件ずつ。比較ルールの分は作らない。
+    assert_eq!(jobs.len(), 3);
     for job in jobs {
-        assert_ne!(job.provider, "bms-ir");
         let payload: crate::ir::types::IrScoreSubmission =
             serde_json::from_str(&job.payload_json).unwrap();
-        assert_eq!(payload.rule.rule_mode, "Dx");
+        assert_eq!(payload.rule.rule_mode, "Lr2Oraja");
     }
     let prior = assist_easy_session(assist_easy_gauge());
     let baseline =

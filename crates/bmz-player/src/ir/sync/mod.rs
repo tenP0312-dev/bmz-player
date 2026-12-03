@@ -390,9 +390,8 @@ mod tests {
         assert!(ensure_replay_verified("verified").is_ok());
     }
 
-    #[test]
-    fn queued_local_backfill_is_blocked_for_submit_only_legacy_providers() {
-        let payload: IrScoreSubmission = serde_json::from_value(serde_json::json!({
+    fn local_backfill_payload(rule_mode: &str) -> IrScoreSubmission {
+        serde_json::from_value(serde_json::json!({
             "client": { "name": "BMZ", "version": "test", "platform": "test" },
             "chart": {
                 "sha256": "00",
@@ -420,6 +419,7 @@ mod tests {
                 "ln_policy": "ForceCn",
                 "effective_ln_mode": "cn",
                 "judge_algorithm": "bmz_v1",
+                "rule_mode": rule_mode,
                 "scoring": "bms_ex_score_v1"
             },
             "result": {
@@ -438,7 +438,12 @@ mod tests {
             "play_options": { "submission_source": "local_backfill" },
             "idempotency_key": "test"
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn queued_local_backfill_is_blocked_for_submit_only_legacy_providers() {
+        let payload = local_backfill_payload("Beatoraja");
         let rian = IrProviderConfig::rian_ir();
         let bms_ir = IrProviderConfig::bms_ir();
         let bmz = IrProviderConfig::bmz_ir();
@@ -448,6 +453,56 @@ mod tests {
         let error = ensure_score_payload_allowed(&bms_ir, &payload).unwrap_err();
         assert_eq!(error.to_string(), "BMS-IR local score backfill is disabled");
         assert!(ensure_score_payload_allowed(&bmz, &payload).is_ok());
+    }
+
+    /// 最後の門（#5）：IR に送れない判定は、どのプロバイダーでも拒否する。
+    #[test]
+    fn score_payload_gate_rejects_rules_that_are_not_ir_eligible_for_every_provider() {
+        let providers =
+            [IrProviderConfig::rian_ir(), IrProviderConfig::bms_ir(), IrProviderConfig::bmz_ir()];
+        for rule_mode in ["Dx", "osu", "", "beatoraja"] {
+            let payload = local_backfill_payload(rule_mode);
+            for provider in &providers {
+                let error = ensure_score_payload_allowed(provider, &payload).unwrap_err();
+                assert!(
+                    error.to_string().contains("cannot be sent to IR"),
+                    "{rule_mode:?}: {error}"
+                );
+            }
+        }
+        for rule_mode in ["Beatoraja", "Lr2Oraja"] {
+            let payload = local_backfill_payload(rule_mode);
+            assert!(ensure_score_payload_allowed(&IrProviderConfig::bmz_ir(), &payload).is_ok());
+        }
+    }
+
+    /// リプレイのジョブ（#6）：IR に送れない判定では作らない。
+    #[test]
+    fn replay_job_is_not_created_for_rules_that_are_not_ir_eligible() {
+        for (rule_mode, expected) in
+            [("Beatoraja", true), ("Lr2Oraja", true), ("Dx", false), ("osu", false)]
+        {
+            let mut payload = serde_json::to_value(local_backfill_payload(rule_mode)).unwrap();
+            payload["replay"] = serde_json::json!({ "hash": "00", "format": "bmz-replay", "upload_intent": "upload" });
+            let job = IrScoreJobRecord {
+                id: 1,
+                provider: crate::ir::bmz_official::BMZ_IR_PROVIDER.to_string(),
+                account_id: "1".to_string(),
+                kind: IrJobKind::Score,
+                local_score_id: 1,
+                chart_sha256: [1; 32],
+                ln_policy: LnScorePolicy::AutoLn,
+                payload_json: payload.to_string(),
+                status: "sending".to_string(),
+                attempt_count: 0,
+                next_attempt_at: 0,
+                last_error: String::new(),
+                created_at: 0,
+                updated_at: 0,
+            };
+            let created = replay_job_for_score(&job, "remote-score", 1).unwrap();
+            assert_eq!(created.is_some(), expected, "{rule_mode}");
+        }
     }
 
     #[test]

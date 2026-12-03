@@ -107,6 +107,10 @@ pub(super) fn replay_job_for_score(
     if payload.replay.is_none() {
         return Ok(None);
     }
+    // リプレイも、IR に送れない判定では送らない。
+    if bmz_gameplay::judge_id::IrRuleMode::from_wire_name(&payload.rule.rule_mode).is_none() {
+        return Ok(None);
+    }
     if remote_score_id.is_empty() {
         bail!("replay declared but remote score id is missing");
     }
@@ -235,6 +239,10 @@ pub(super) fn ensure_score_payload_allowed(
     provider: &IrProviderConfig,
     payload: &IrScoreSubmission,
 ) -> Result<()> {
+    // 最後の門：IR に送れない判定（プラグイン・DX MODE・未知のルール）は、どの IR でも拒否する。
+    if bmz_gameplay::judge_id::IrRuleMode::from_wire_name(&payload.rule.rule_mode).is_none() {
+        bail!("score rule mode '{}' cannot be sent to IR", payload.rule.rule_mode);
+    }
     if crate::ir::bokutachi::is_config(provider) {
         return crate::ir::bokutachi::context(payload).map(|_| ());
     }

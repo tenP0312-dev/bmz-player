@@ -138,6 +138,10 @@ pub(super) fn spawn_result_ir_task_for_target(
     ir_config: &IrConfig,
     target: ResultIrTarget,
 ) -> Option<ResultIrState> {
+    // IR に送れない判定では、送信もランキング取得もしない。
+    if !bmz_gameplay::judge_id::JudgeId::Builtin(target.rule_mode()).ir_eligible() {
+        return None;
+    }
     // A submit-only provider still needs Result submission feedback, even when
     // no ranking provider is configured. This does not select a ranking primary.
     let primary = crate::ir::provider_key::primary_provider_config(ir_config);

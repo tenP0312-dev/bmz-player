@@ -99,7 +99,8 @@ pub enum SongsCommand {
         chart: String,
         label: Option<String>,
     },
-    /// `songs import-beatoraja <DIR> --dry-run [--compare]` — read beatoraja's song DB; writes nothing.
+    /// `songs import-beatoraja <DIR> [--dry-run] [--compare]` — read beatoraja's song DB.
+    /// Without `--dry-run`, writes provisional rows (`import_version = -1`) to library.db.
     ImportBeatoraja {
         path: String,
         dry_run: bool,

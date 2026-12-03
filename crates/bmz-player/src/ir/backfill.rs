@@ -63,6 +63,9 @@ pub struct IrLocalUploadReport {
     pub skipped_resend_payload_unavailable: u32,
     pub skipped_busy: u32,
     pub skipped_missing_chart: u32,
+    /// beatoraja の曲 DB から仮登録しただけの譜面（`import_version` が今の版でない）。
+    /// ノーツ数などが BMZ の解析の値ではないので、スキャンが終わるまで送らない。
+    pub skipped_provisional_chart: u32,
     pub skipped_course_stage: u32,
     pub skipped_autoplay: u32,
     pub missing_replays: u32,
@@ -243,9 +246,13 @@ pub(crate) fn enqueue_local_score_jobs_with_scan(
 
             let prepared = match prepare_submission_inputs(profile_root, library_db, &row, options)
             {
-                Ok(Some(prepared)) => prepared,
-                Ok(None) => {
+                Ok(SubmissionInputs::Ready(prepared)) => *prepared,
+                Ok(SubmissionInputs::MissingChart) => {
                     report.skipped_missing_chart += 1;
+                    continue;
+                }
+                Ok(SubmissionInputs::ProvisionalChart) => {
+                    report.skipped_provisional_chart += 1;
                     continue;
                 }
                 Err(error) => {
@@ -349,7 +356,14 @@ struct PreparedSubmissionInputs {
     replay_hash: Option<String>,
 }
 
-/// 1履歴分の送信に必要な譜面情報とreplay hashを集める。譜面が無ければ `None`。
+enum SubmissionInputs {
+    Ready(Box<PreparedSubmissionInputs>),
+    MissingChart,
+    /// ライブラリの譜面が beatoraja からの仮登録のまま（BMZ の解析の値ではない）。
+    ProvisionalChart,
+}
+
+/// 1履歴分の送信に必要な譜面情報とreplay hashを集める。
 ///
 /// ここでの失敗（ライブラリの読み取り、replayファイルの読み取り）はその履歴だけを飛ばす。
 fn prepare_submission_inputs(
@@ -357,20 +371,28 @@ fn prepare_submission_inputs(
     library_db: &LibraryDatabase,
     row: &BackfillScoreRow,
     options: &IrLocalUploadOptions,
-) -> Result<Option<PreparedSubmissionInputs>> {
-    let Some(chart) = primary_chart_for_score(library_db, row.chart_sha256)? else {
-        return Ok(None);
+) -> Result<SubmissionInputs> {
+    let sources = library_db.preferred_chart_metadata(row.chart_sha256)?;
+    let Some(source) = sources.into_iter().next() else {
+        return Ok(SubmissionInputs::MissingChart);
     };
+    // 送る値（ノーツ数・地雷数・gauge total）はライブラリの値。BMZ の解析の値だけを使う。
+    // `preferred_chart_metadata` は版の新しいものを先に返すので、先頭が今の版でなければ
+    // 今の版の行はどこにも無い。
+    if !source.is_current_import() {
+        return Ok(SubmissionInputs::ProvisionalChart);
+    }
+    let chart = source.chart;
     if options.dry_run {
         // 件数だけを数える。payload用の解析情報は読まず、replayはhashせず存在だけ確かめる。
         let replay_present = options.include_replay
             && replay_file_path(profile_root, row.replay_path.as_deref())
                 .is_some_and(|path| path.is_file());
-        return Ok(Some(PreparedSubmissionInputs {
+        return Ok(SubmissionInputs::Ready(Box::new(PreparedSubmissionInputs {
             chart,
             analysis: None,
             replay_hash: replay_present.then(String::new),
-        }));
+        })));
     }
     let analysis = library_db.chart_analysis_by_chart_id(chart.chart_id)?;
     let replay_hash = if options.include_replay {
@@ -378,7 +400,7 @@ fn prepare_submission_inputs(
     } else {
         None
     };
-    Ok(Some(PreparedSubmissionInputs { chart, analysis, replay_hash }))
+    Ok(SubmissionInputs::Ready(Box::new(PreparedSubmissionInputs { chart, analysis, replay_hash })))
 }
 
 fn has_score_from_target_ir_source(
@@ -684,13 +706,6 @@ fn score_history_row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Backf
         course_score_id: row.get(32)?,
         source_kind: ScoreSourceKind::from_str_opt(&source_kind).unwrap_or_default(),
     })
-}
-
-fn primary_chart_for_score(
-    library_db: &LibraryDatabase,
-    sha256: [u8; 32],
-) -> Result<Option<ChartListItem>> {
-    Ok(library_db.preferred_chart_metadata(sha256)?.into_iter().next().map(|source| source.chart))
 }
 
 fn replay_file_path(profile_root: &Path, replay_path: Option<&str>) -> Option<std::path::PathBuf> {

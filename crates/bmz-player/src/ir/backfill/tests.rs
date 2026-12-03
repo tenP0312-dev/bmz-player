@@ -887,3 +887,82 @@ fn history_scan_reads_every_row_across_pages_once() {
     assert_eq!(dry_run.candidates as usize, histories);
     assert_eq!(network_db.ir_score_job_status_counts(None, None).unwrap().pending, 0);
 }
+
+#[test]
+fn backfill_does_not_send_scores_for_provisional_charts_until_they_are_rescanned() {
+    // beatoraja の曲 DB から仮登録しただけの譜面（`import_version` が今の版でない）のノーツ数・
+    // 地雷数は beatoraja の数え方。BMZ の解析に置き換わるまで IR へ送らない。
+    let (score_db, library_db, ir_config, _) = paging_fixture(2);
+    library_db.conn().execute("UPDATE charts SET import_version = -1", []).unwrap();
+    let mut network_db = test_network_db();
+    let run = |network_db: &mut NetworkDatabase, dry_run: bool| {
+        enqueue_local_score_jobs(
+            std::path::Path::new("."),
+            &ir_config,
+            &score_db,
+            &library_db,
+            network_db,
+            &IrLocalUploadOptions { dry_run, ..IrLocalUploadOptions::default() },
+            1_800_000_000,
+        )
+        .unwrap()
+    };
+    for dry_run in [true, false] {
+        let report = run(&mut network_db, dry_run);
+        assert_eq!(report.scanned, 2);
+        assert_eq!(
+            (report.candidates, report.enqueued, report.skipped_provisional_chart),
+            (0, 0, 2),
+            "dry_run={dry_run}"
+        );
+        assert_eq!(report.skipped_missing_chart, 0);
+    }
+    assert_eq!(network_db.ir_score_job_status_counts(None, None).unwrap().pending, 0);
+
+    // スキャンで今の版に置き換わったら送れる。
+    library_db
+        .conn()
+        .execute(
+            "UPDATE charts SET import_version = ?1",
+            [crate::storage::library_db::CHART_IMPORT_VERSION],
+        )
+        .unwrap();
+    let report = run(&mut network_db, false);
+    assert_eq!((report.enqueued, report.skipped_provisional_chart), (2, 0));
+}
+
+#[test]
+fn backfill_uses_the_current_copy_when_a_provisional_copy_of_the_same_chart_exists() {
+    let (score_db, mut library_db, ir_config, _) = paging_fixture(1);
+    let chart = test_playable_chart("paged-backfill");
+    // 同じ sha256 の仮の行を別のパスに足す（新しい id）。
+    library_db
+        .upsert_chart_import(&ChartImportRecord {
+            root_id: None,
+            file_path: std::path::Path::new("/fixture/copy.bms"),
+            file_size: 1,
+            modified_at: 1,
+            scanned_at: 1,
+            chart: &chart,
+        })
+        .unwrap();
+    library_db
+        .conn()
+        .execute(
+            "UPDATE charts SET import_version = -1 WHERE id = (SELECT MAX(id) FROM charts)",
+            [],
+        )
+        .unwrap();
+    let mut network_db = test_network_db();
+    let report = enqueue_local_score_jobs(
+        std::path::Path::new("."),
+        &ir_config,
+        &score_db,
+        &library_db,
+        &mut network_db,
+        &IrLocalUploadOptions::default(),
+        1_800_000_000,
+    )
+    .unwrap();
+    assert_eq!((report.enqueued, report.skipped_provisional_chart), (1, 0));
+}

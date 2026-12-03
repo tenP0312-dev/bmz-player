@@ -21,6 +21,12 @@ impl ChartSource {
     pub fn locator(&self) -> Result<ChartLocator> {
         ChartLocator::parse(&self.path)
     }
+    /// BMZ の解析で作った行か。beatoraja の曲 DB から仮登録しただけの行
+    /// （`import_version = -1`）や古い版の行は `false`。ノーツ数などを外へ送る前に確かめる。
+    pub fn is_current_import(&self) -> bool {
+        metadata_version(self.import_version) == CHART_IMPORT_VERSION
+    }
+
     fn active(&self, roots: &scope::SongRootScope) -> bool {
         file_active(&self.path, self.root_id, roots)
     }

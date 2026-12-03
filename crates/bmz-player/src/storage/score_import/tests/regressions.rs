@@ -182,3 +182,19 @@ fn missing_and_unreadable_rows_are_reported_separately() {
     assert!(report.summary().contains("missing chart 1"));
     assert!(report.summary().contains("read failure 1"));
 }
+
+#[test]
+fn provisional_library_rows_are_rejected_until_the_scan_replaces_them() {
+    // beatoraja の曲 DB から仮登録した行（`import_version = -1`）のノーツ数では、
+    // スコアのノーツ数の食い違い確認ができない。スキャンが終わるまで取り込まない。
+    let (library, mut scores, sha, _) = open_test_databases_with_chart(undefined_ln_chart(2, 2));
+    library.conn().execute("UPDATE charts SET import_version = -1", []).unwrap();
+    let source = Connection::open_in_memory().unwrap();
+    create_beatoraja_source(&source, &sha, 1, 1);
+    let report =
+        import_beatoraja_scores(&source, ScoreImportKind::Lr2Oraja, &library, &mut scores, 1)
+            .unwrap();
+    assert_eq!((report.imported, report.failed), (0, 1));
+    assert_eq!(report.issues[0].kind, ScoreImportIssueKind::Metadata);
+    assert!(report.issues[0].example.contains("曲の確認（スキャン）が終わるまで待ってください"));
+}

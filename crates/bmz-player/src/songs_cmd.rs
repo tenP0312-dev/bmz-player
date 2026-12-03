@@ -36,7 +36,7 @@ pub fn run_songs_command_with_paths(cmd: SongsCommand, app_paths: &AppPaths) -> 
             chart_encoding(app_paths, &chart, label.as_deref())
         }
         SongsCommand::ImportBeatoraja { path, dry_run, mappings, compare } => {
-            crate::storage::beatoraja_song_import::run_dry_run_command(
+            crate::storage::beatoraja_song_import::run_command(
                 app_paths, &path, dry_run, &mappings, compare,
             )
         }

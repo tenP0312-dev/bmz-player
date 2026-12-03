@@ -591,6 +591,8 @@ fn sample_chart_columns_compared_with_a_bmz_scan() {
             use_everything: false,
             auto_rescan_on_startup: false,
             rescan_missing_files: true,
+            bulk_index_rebuild: true,
+            skip_playing_check: true,
         };
         scan_song_roots(&mut db, &entries, &config, 1_800_000_000, false).unwrap();
     }

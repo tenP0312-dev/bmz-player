@@ -29,12 +29,16 @@ mod database_query;
 mod database_write;
 mod encodings;
 mod path_helpers;
+mod provisional;
 mod query_helpers;
 mod scope;
 mod sources;
 
 pub(super) use bulk_index::BulkIndexScan;
 pub(super) use encodings::{check_encoding_revision, encoding_revision_matches};
+#[cfg(test)]
+pub(super) use provisional::PROVISIONAL_IMPORT_VERSION;
+pub(super) use provisional::ProvisionalWrite;
 pub(crate) use scope::configured_song_roots;
 pub(crate) use scope::{RootScope, scope_key};
 pub use sources::ChartSource;

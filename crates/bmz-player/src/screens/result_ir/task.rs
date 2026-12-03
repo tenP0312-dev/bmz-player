@@ -902,6 +902,56 @@ mod tests {
         });
     }
 
+    fn chart_target(rule_mode: RuleMode) -> ResultIrTarget {
+        ResultIrTarget::Chart {
+            local_score_id: 42,
+            played_kaleid: None,
+            chart_sha256_hex: "chart".to_string(),
+            chart_md5_hex: None,
+            ln_policy: LnScorePolicy::AutoLn,
+            double_option: DoubleOptionScoreBucket::Off,
+            rule_mode,
+            bokutachi_game: None,
+        }
+    }
+
+    fn course_target(rule_mode: RuleMode) -> ResultIrTarget {
+        ResultIrTarget::Course {
+            entry_kaleid: Vec::new(),
+            local_score_id: 7,
+            course_hash: "course".to_string(),
+            rian_course_hash_v1: String::new(),
+            bms_ir_course_key: None,
+            gauge: "Normal".to_string(),
+            ln_policy: "AutoLn".to_string(),
+            rule_mode,
+        }
+    }
+
+    /// 結果画面の門（#3）：IR に送れない判定では、タスクを起動せず状態も作らない。
+    #[test]
+    fn result_ir_task_is_not_started_for_rules_that_are_not_ir_eligible() {
+        let mut ir_config = IrConfig::default();
+        ir_config.providers = vec![crate::config::profile_config::IrProviderConfig::bms_ir()];
+        let paths = PathBuf::new();
+        for target in [chart_target(RuleMode::Dx), course_target(RuleMode::Dx)] {
+            assert_eq!(target.rule_mode(), RuleMode::Dx,);
+            assert!(
+                spawn_result_ir_task_for_target(
+                    paths.clone(),
+                    paths.clone(),
+                    paths.clone(),
+                    paths.clone(),
+                    &ir_config,
+                    target,
+                )
+                .is_none()
+            );
+        }
+        assert_eq!(chart_target(RuleMode::Lr2Oraja).rule_mode(), RuleMode::Lr2Oraja);
+        assert_eq!(course_target(RuleMode::Beatoraja).rule_mode(), RuleMode::Beatoraja);
+    }
+
     #[test]
     fn current_attempt_selects_every_secondary_provider_and_account_before_backlog() {
         let query = ResultIrTaskQuery {

@@ -931,8 +931,10 @@ mod tests {
     /// 結果画面の門（#3）：IR に送れない判定では、タスクを起動せず状態も作らない。
     #[test]
     fn result_ir_task_is_not_started_for_rules_that_are_not_ir_eligible() {
-        let mut ir_config = IrConfig::default();
-        ir_config.providers = vec![crate::config::profile_config::IrProviderConfig::bms_ir()];
+        let ir_config = IrConfig {
+            providers: vec![crate::config::profile_config::IrProviderConfig::bms_ir()],
+            ..IrConfig::default()
+        };
         let paths = PathBuf::new();
         for target in [chart_target(RuleMode::Dx), course_target(RuleMode::Dx)] {
             assert_eq!(target.rule_mode(), RuleMode::Dx,);

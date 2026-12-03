@@ -512,7 +512,11 @@ mod tests {
             panic!("expected a request for the NEW folder row");
         };
         runtime.list_replaced(&[path.to_owned()]);
-        let summary = SelectFolderSummary { lamp_counts: [3; 11], score_rank_counts: [4; 9] };
+        let summary = SelectFolderSummary {
+            lamp_counts: [3; 11],
+            score_rank_counts: [4; 9],
+            ..SelectFolderSummary::default()
+        };
         results
             .send(SelectFolderSummaryResult {
                 key: request.key,

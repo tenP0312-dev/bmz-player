@@ -1052,7 +1052,19 @@ fn select_folder_summary_counts_recursive_folder_lamps() {
     assert_eq!(summary.lamp_counts[6], 1);
     assert_eq!(summary.lamp_counts.iter().sum::<u32>(), 4);
     assert_eq!(summary.score_rank_counts, [2, 1, 0, 0, 0, 0, 0, 0, 1]);
+    assert_eq!(summary.rank_counts.iter().sum::<u32>(), 4);
+    assert!(summary.rank_counts[0] >= 2, "unplayed charts are counted at index 0");
     assert_eq!(summary.clear_type(), "");
+}
+
+#[test]
+fn rank_distribution_index_splits_ex_rate_into_27_steps() {
+    use crate::screens::select_model::rank_distribution_index;
+    assert_eq!(rank_distribution_index(None, 100), 0);
+    assert_eq!(rank_distribution_index(Some(10), 0), 0);
+    assert_eq!(rank_distribution_index(Some(0), 100), 0);
+    assert_eq!(rank_distribution_index(Some(200), 100), 27);
+    assert_eq!(rank_distribution_index(Some(100), 100), 13);
 }
 
 #[test]

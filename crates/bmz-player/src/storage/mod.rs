@@ -1,4 +1,5 @@
 pub mod beatoraja_replay;
+pub mod beatoraja_song_import;
 pub mod collection_db;
 pub mod common;
 pub mod course_db;

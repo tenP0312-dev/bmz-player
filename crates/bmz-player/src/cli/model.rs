@@ -81,11 +81,31 @@ pub enum TableCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SongsCommand {
-    Add { path: String, recursive: bool, enabled: bool },
+    Add {
+        path: String,
+        recursive: bool,
+        enabled: bool,
+    },
     List,
-    Load { target: Option<String>, use_everything: Option<bool> },
-    Reload { target: Option<String>, use_everything: Option<bool> },
-    Encoding { chart: String, label: Option<String> },
+    Load {
+        target: Option<String>,
+        use_everything: Option<bool>,
+    },
+    Reload {
+        target: Option<String>,
+        use_everything: Option<bool>,
+    },
+    Encoding {
+        chart: String,
+        label: Option<String>,
+    },
+    /// `songs import-beatoraja <DIR> --dry-run [--compare]` — read beatoraja's song DB; writes nothing.
+    ImportBeatoraja {
+        path: String,
+        dry_run: bool,
+        mappings: Vec<String>,
+        compare: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

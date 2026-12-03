@@ -108,6 +108,10 @@ Commands:
   songs reload [PATH|NAME] [--everything|--no-everything]
                                                  Force rescan song roots
   songs encoding <CHART|SHA256> [ENCODING|auto]  Show, set or clear a BMS text encoding override
+  songs import-beatoraja <DIR> --dry-run [--map FROM=TO]... [--compare]
+                                                 Read beatoraja's songdata.db (and songinfo.db) and count
+                                                 what could be imported; writes nothing
+                                                 (--map rewrites beatoraja paths, e.g. /Volumes/X/bms=E:/bms)
 
   course import <PATH>                           Import beatoraja course JSON (file or directory)
   course list                                    List stored courses

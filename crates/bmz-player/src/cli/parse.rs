@@ -74,10 +74,24 @@ where
                         label: rest.get(2).cloned(),
                     }))
                 }
-                Some(sub) => {
-                    bail!("unknown songs subcommand: {sub}. Use: add, list, load, reload, encoding")
+                Some("import-beatoraja") => {
+                    let (path, dry_run, mappings, compare) =
+                        parse_import_beatoraja_args(&rest[1..])?;
+                    Ok(Command::Songs(SongsCommand::ImportBeatoraja {
+                        path,
+                        dry_run,
+                        mappings,
+                        compare,
+                    }))
                 }
-                None => bail!("songs requires a subcommand: add, list, load, reload, encoding"),
+                Some(sub) => {
+                    bail!(
+                        "unknown songs subcommand: {sub}. Use: add, list, load, reload, encoding, import-beatoraja"
+                    )
+                }
+                None => bail!(
+                    "songs requires a subcommand: add, list, load, reload, encoding, import-beatoraja"
+                ),
             }
         }
         Some("course") => {
@@ -254,6 +268,28 @@ fn command_uses_profile(command: &Command) -> bool {
         | Command::Course(CourseCommand::Import { .. } | CourseCommand::List)
         | Command::Profile(_) => false,
     }
+}
+
+fn parse_import_beatoraja_args(args: &[String]) -> Result<(String, bool, Vec<String>, bool)> {
+    let mut path = None;
+    let mut mappings = Vec::new();
+    let mut iter = args.iter();
+    let (mut dry_run, mut compare) = (false, false);
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--map" => mappings.push(
+                iter.next().ok_or_else(|| anyhow::anyhow!("--map requires FROM=TO"))?.clone(),
+            ),
+            "--dry-run" => dry_run = true,
+            "--compare" => compare = true,
+            flag if flag.starts_with('-') => bail!("unknown songs import-beatoraja flag: {flag}"),
+            value if path.is_none() => path = Some(value.to_string()),
+            value => bail!("songs import-beatoraja accepts only one DIR, got: {value}"),
+        }
+    }
+    let path =
+        path.ok_or_else(|| anyhow::anyhow!("songs import-beatoraja requires a beatoraja DIR"))?;
+    Ok((path, dry_run, mappings, compare))
 }
 
 fn parse_songs_scan_args(args: &[String]) -> Result<(Option<String>, Option<bool>)> {

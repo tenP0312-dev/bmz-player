@@ -673,6 +673,26 @@ fn parse_command_routes_songs_subcommands() {
     );
     assert_eq!(parse_command(["songs", "list"]).unwrap(), Command::Songs(SongsCommand::List));
     assert_eq!(
+        parse_command([
+            "songs",
+            "import-beatoraja",
+            "/b",
+            "--dry-run",
+            "--map",
+            "/Volumes/X=E:/x",
+            "--compare"
+        ])
+        .unwrap(),
+        Command::Songs(SongsCommand::ImportBeatoraja {
+            path: "/b".into(),
+            dry_run: true,
+            mappings: vec!["/Volumes/X=E:/x".into()],
+            compare: true,
+        })
+    );
+    assert!(parse_command(["songs", "import-beatoraja"]).is_err());
+    assert!(parse_command(["songs", "import-beatoraja", "/b", "--map"]).is_err());
+    assert_eq!(
         parse_command(["songs", "load"]).unwrap(),
         Command::Songs(SongsCommand::Load { target: None, use_everything: None })
     );

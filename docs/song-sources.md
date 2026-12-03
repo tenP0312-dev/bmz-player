@@ -227,3 +227,29 @@ cacheの実パスを永続的な譜面identityとして使いません。元書�
 内部entryと譜面由来のWAV / BMP / STAGEFILE / BACKBMP / BANNER / PREVIEWは書庫root内に限定します。
 `sub/song.bms`から`../shared/key.wav`へ参照する構成は使えます。絶対パス、root外への`../`、
 代替データストリーム、cache内のリンク経由で外へ出る参照は拒否します。元譜面bytesを書き換える補正は行いません。
+
+## beatorajaの曲DBの読み取り（`songs import-beatoraja`、段階S1）
+
+beatoraja系の`songdata.db`（あれば`songinfo.db`）を**読み取り専用**で開き、BMZの`library.db`へ
+入れる形に変換して件数を数えます。現在は`--dry-run`だけで、`library.db`にも書きません
+（書き込みは次の段階）。設計は[Issue #34](https://github.com/tenP0312-dev/bmz-player/issues/34)、
+実装は`crates/bmz-player/src/storage/beatoraja_song_import/`です。
+
+```text
+bmz-player songs import-beatoraja <beatorajaのフォルダ> --dry-run
+bmz-player songs import-beatoraja ~/beatoraja --dry-run --map /Volumes/BMS/songs=E:/bms --compare
+```
+
+- 対象は beatoraja 0.8.x・Arena oraja・LR2oraja Endless Dream の`song`表です。`preview`・`length`が
+  無い0.7以前の形は理由を出して断ります。知らない列（`parsercompatibility`など）は無視します。
+- `path`は相対でも絶対でも読みます。`--map FROM=TO`（複数可）で、beatoraja側のパスの前半をBMZ側へ
+  置き換えます（曲を移した場合、Macの`/Volumes/...`をWindowsの`E:/...`へ変える場合など）。
+  BMZの曲root（有効なもの）の下に入らない行は数えてskipします。
+- skipの理由は件数で出します：書庫内（BMZの`pack.zip!/entry`の規則と同じ判定。`!`だけでは書庫としない）、
+  曲rootの外、ファイルなし、読めない、更新時刻が合わない、未対応のモード、不正なハッシュ。
+  曲root下のファイルが1つも見つからないときは、ドライブ未接続の疑いを表示します。
+- 更新時刻は±2秒まで同じとみなします。ちょうどN時間ずれている行は、数だけ表示します（自動では直しません）。
+  変換後の`modified_at`は、beatorajaの`date`ではなくこのPCで`stat`した値です。
+- `--compare`は、変換した値を現在の`library.db`（`songs load`の結果）と列ごとに比べて表示します。
+- ノーツ数・長さ・BPM・文字などはbeatorajaの数え方の値なので、BMZの値とは限りません。
+  同梱サンプルでの比べ方と差は`storage/beatoraja_song_import/tests.rs`のコメントを参照してください。

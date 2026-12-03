@@ -201,3 +201,39 @@ async fn shutdown_waits_for_the_thread() {
     assert!(!slot.is_open());
     assert!(!handle.is_alive());
 }
+
+#[test]
+fn a_closed_slot_does_not_even_look_at_the_select_cursor() {
+    let mut slot = ArenaSlot::default();
+    let mut looked = false;
+    slot.sync_select(Path::new("/nonexistent/library.db"), || {
+        looked = true;
+        Some("0".repeat(32))
+    });
+    assert!(!looked, "the closed slot must not evaluate the cursor");
+    assert!(slot.handle().is_none());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_open_slot_passes_the_cursor_chart_to_arena_once() {
+    let (listener, url) = bind().await;
+    let mut slot = ArenaSlot::default();
+    slot.start(url, test_hello(), "p", RuleMode::Lr2Oraja).unwrap();
+    let (_server, _) = accept_and_welcome(&listener).await;
+    let md5 = "0123456789abcdef0123456789abcdef".to_owned();
+    let mut calls = 0;
+    for _ in 0..3 {
+        slot.sync_select(Path::new("/nonexistent/library.db"), || {
+            calls += 1;
+            Some(md5.clone())
+        });
+    }
+    assert_eq!(calls, 3);
+    let handle = slot.handle().unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while handle.panel().selected_chart_md5.as_deref() != Some(md5.as_str()) {
+        assert!(tokio::time::Instant::now() < deadline, "the cursor chart was not handed over");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    slot.close();
+}

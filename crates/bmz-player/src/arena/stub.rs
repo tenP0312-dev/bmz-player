@@ -18,6 +18,13 @@ impl ArenaSlot {
 
     pub fn close_if_stale(&mut self, _profile_id: &str, _rule_mode: RuleMode) {}
 
+    pub fn sync_select(
+        &mut self,
+        _library_db: &std::path::Path,
+        _selected: impl FnOnce() -> Option<String>,
+    ) {
+    }
+
     pub fn close(&mut self) {}
 
     pub fn shutdown(&mut self) {}

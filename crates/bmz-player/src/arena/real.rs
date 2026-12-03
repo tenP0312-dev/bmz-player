@@ -5,8 +5,10 @@
 
 use std::path::Path;
 
+use bmz_arena::session::ChartCheckRequest;
 use bmz_arena::{
-    ArenaController, ArenaLogin, ArenaPanelState, Hello, LoginError, RulesetProfile, ScreenState,
+    ArenaController, ArenaHandle, ArenaLogin, ArenaPanelState, Hello, LoginError, RulesetProfile,
+    ScreenState,
 };
 use bmz_gameplay::rule::RuleMode;
 
@@ -30,6 +32,9 @@ struct Running {
     controller: ArenaController,
     profile_id: String,
     rule_mode: RuleMode,
+    /// 最後に Arena へ渡した選曲カーソルの譜面と、答えた `chart_check`（それぞれ 1 回だけ送る）。
+    selected_md5: Option<String>,
+    answered_check: Option<ChartCheckRequest>,
 }
 
 #[derive(Default)]
@@ -71,6 +76,45 @@ impl ArenaSlot {
     /// 接続の状態。閉じているときは `None`。
     pub fn panel(&self) -> Option<ArenaPanelState> {
         self.running.as_ref().map(|running| running.controller.panel())
+    }
+
+    /// 画面の操作（ルーム・推薦）を送るためのハンドル。閉じているときは `None`。
+    pub fn handle(&self) -> Option<ArenaHandle> {
+        self.running.as_ref().map(|running| running.controller.handle())
+    }
+
+    /// 選曲画面で呼ぶ。開いているときだけ、カーソルの譜面を Arena に渡し、`chart_check` に
+    /// 曲 DB（読み取りのみ）で答える。閉じているときは `selected` も呼ばず、何もしない。
+    pub fn sync_select(&mut self, library_db: &Path, selected: impl FnOnce() -> Option<String>) {
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        let handle = running.controller.handle();
+        let selected = selected();
+        if selected != running.selected_md5 {
+            handle.set_selected_chart(selected.clone());
+            running.selected_md5 = selected;
+        }
+        let Some(request) = handle.panel().pending_chart_check else {
+            running.answered_check = None;
+            return;
+        };
+        if running.answered_check.as_ref() == Some(&request) {
+            return;
+        }
+        running.answered_check = Some(request.clone());
+        let library_db = library_db.to_path_buf();
+        // 答えを引くあいだだけの短いスレッド（確認が来たときだけ作る）。
+        std::thread::spawn(move || {
+            let answer = super::chart_lookup::check_chart(&library_db, &request.md5);
+            handle.report_chart_check(
+                request.match_id,
+                request.md5,
+                answer.available,
+                answer.totalnotes,
+                answer.play_mode,
+            );
+        });
     }
 
     /// 切断・`replaced` のあとの手動の再接続。閉じているときは何もしない。
@@ -150,7 +194,13 @@ impl ArenaSlot {
                 OpenError::StartFailed
             })?;
         tracing::info!("BMS-IR Arena opened");
-        self.running = Some(Running { controller, profile_id: profile_id.to_owned(), rule_mode });
+        self.running = Some(Running {
+            controller,
+            profile_id: profile_id.to_owned(),
+            rule_mode,
+            selected_md5: None,
+            answered_check: None,
+        });
         Ok(())
     }
 

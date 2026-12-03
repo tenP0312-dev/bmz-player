@@ -425,6 +425,9 @@ impl EguiLayer {
                 select_course_builder_action =
                     build_select_course_builder_panel(ui.ctx(), builder, text);
             }
+            if info.scene == "Select" {
+                build_arena_select_panel(ui.ctx(), arena, text);
+            }
             if !*visible_flag && info.scene != "Play" {
                 video_export.progress_overlay(ui.ctx(), text);
             }

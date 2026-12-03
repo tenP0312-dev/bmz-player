@@ -77,6 +77,8 @@ macro_rules! tr {
     }};
 }
 
+#[path = "ui/auxiliary_panels/arena.rs"]
+mod auxiliary_arena;
 #[path = "ui/auxiliary_panels/course.rs"]
 mod auxiliary_course;
 #[path = "ui/auxiliary_panels/debug.rs"]
@@ -129,6 +131,7 @@ mod profile_runtime;
 mod runtime;
 
 use arena_panel::*;
+use auxiliary_arena::*;
 use ir_manual_ui::*;
 use ir_state::*;
 use menu::*;

@@ -31,7 +31,8 @@ cargo build -p bmz-player --no-default-features --features asio,pulseaudio,pipew
 | `crates/bmz-arena/src/session.rs` | 入出力を持たない状態機械（時刻は呼び出し側から渡す） |
 | `crates/bmz-arena/src/connection.rs` | 専用スレッド（tokio の current-thread + tokio-tungstenite）と window スレッド側のハンドル。**スレッドを作るのは `ArenaController::spawn` の 1 か所だけ** |
 | `crates/bmz-arena/src/lib.rs` | 接続先 URL、`hello` の組み立て |
-| `crates/bmz-player/src/arena/` | 差し込み口 `ArenaSlot`。feature ON は `real.rs`、OFF は何もしない `stub.rs` |
+| `crates/bmz-player/src/arena/` | 差し込み口 `ArenaSlot`。feature ON は `real.rs`、OFF は何もしない `stub.rs`。`chart_lookup.rs`（曲 DB を読み取りで引く。feature ON のみ） |
+| `crates/bmz-player/src/ui/auxiliary_panels/arena.rs` | 選曲画面のルーム・推薦のパネル（開いて接続済みのときだけ） |
 | `crates/bmz-player/src/ui/arena_panel.rs` | 「開く／閉じる」と接続状態の表示 |
 | `crates/bmz-player/src/app/integrations.rs` | 画面が変わったときだけ `ArenaSlot::set_screen` / `close_if_stale` を呼ぶ |
 
@@ -40,7 +41,7 @@ BMS-IR のログイン、接続先を BMS-IR に限る確認（`fork_policy::ens
 結果だけを `bmz-arena` に渡します。ゲームプレイのスレッド、スコアの保存、リプレイ、IR の provider、
 G-BATTLE の区分には手を入れていません。
 
-## B1 の範囲
+## B1 の範囲（B2-1 の範囲は後ろの節）
 
 入るもの：ボタンで開く、`hello`、`ping` と時計合わせ、`state` の送信、20 秒の無通信での切断、再接続、
 拒否・`replaced` の扱い、`arena_status` のレートと対戦数の表示。
@@ -90,3 +91,35 @@ G-BATTLE の区分には手を入れていません。
    許可前なら「拒否されました。このビルドは更新が必要です」になり、再接続を繰り返さないこと。
 4. 選曲 → 曲を開始 → 結果、と進んでも、プレイとスコア保存が普通に動くこと。
 5. 「Arena を閉じる」で接続が切れて「閉じています」になり、スレッドが消えること。
+
+## 段階 B2-1：ルームと推薦
+
+ルームの作成・入室、準備 OK、推薦、`chart` と `chart_check` までを入れました。曲の読み込み・`option_ready`・
+`prepare`・`play_ready`・`start_at` までの待機は B2-2（別の PR）です。項目名と型は
+[ARENA_SERVER_MESSAGES.md](ARENA_SERVER_MESSAGES.md) を正とします。
+
+### 閉じているときの扱い
+- パネルは、開いて接続済みのときだけ出ます。閉じていれば何も描かず、何も作りません。
+- 選曲画面の毎フレームの確認（カーソルの譜面を渡す・`chart_check` に答える）は、`ArenaSlot::is_open` が真のときだけです。
+  閉じているときは、選曲の状態にも曲 DB にも触りません（テストあり）。
+- `chart_check` に答えるスレッドは、確認が来たときだけ作る短いスレッドです（曲 DB は読み取りのみ）。
+
+### 画面
+選曲画面の右上に「Arena」のパネル（既定は折りたたみ）を出します。プレイ中・決定画面・結果画面には出ません。
+パネルはゲームのキー入力を取りません（マウス操作）。
+
+| 操作 | 送るもの |
+|---|---|
+| ルームを作る | `room_entry`（`match_mode="private"` と固定設定の全項目：`exscore`・`free`・`free`・`ln_mode=LN`・`allowed_play_modes=[7]` など） |
+| ルームから抜ける | `queue_cancel` |
+| コードで入る | `room_entry`（`room_code`、あれば `room_password`） |
+| 準備 OK | `room_ready` と `state`（選曲画面で、ルームにいて、準備 OK のときだけ `ready=true`） |
+| 選択中の譜面を推薦 | `chart_nominate`（`match_id`、`chart_hash`=MD5）。推薦の時間中に 1 回だけ |
+| スキップ | `chart_nomination_skip` |
+| （自動）候補の確認 | `chart_check`。手元の曲 DB の MD5 で引く。7KEY の譜面だけ `available=true` |
+
+### 状態の扱い
+- 試合 ID と段階で古い応答を捨てます。`chart_check` の答えは、その時点の候補（`match_id` と MD5）と同じときだけ送ります。
+- `match_cancelled` / `match_released` で試合の状態を消し、準備 OK を外します（ルームは残ります）。
+- 切断・`replaced`・拒否でルームと試合の状態を消します。再接続後に自動でルームへ戻る処理はありません（B3 で決めます）。
+- 試合中は新しいルームへ入れません。

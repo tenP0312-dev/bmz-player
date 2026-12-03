@@ -162,7 +162,7 @@ pub(super) fn chart_list_item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Res
             has_defined_hcn: row.get(26)?,
             has_defined_hln: row.get(36)?,
         },
-        kaleid: serde_json::from_str(&row.get::<_, String>(38)?).unwrap_or_default(),
+        kaleid: kaleid_from_storage(&row.get::<_, String>(38)?),
         subartist: row.get(27)?,
         genre: row.get(28)?,
         bms_total: row.get(29)?,
@@ -427,7 +427,7 @@ impl ChartImportAnalysis {
                 source_url: source.source_url.clone(),
                 append_url: source.append_url.clone(),
             },
-            kaleid_json: serde_json::to_string(&source.kaleid)?,
+            kaleid_json: kaleid_json_for_storage(&source.kaleid)?,
             stats,
             summary: ChartAnalysisSummary {
                 normal_notes: analysis.normal_notes,
@@ -525,6 +525,30 @@ struct StoredChartMetadata {
     has_bms_random: bool,
     source_url: String,
     append_url: String,
+}
+
+/// A chart as the importer leaves it, with no Kaleid features and the current
+/// interpretation version, is stored as an empty string instead of ~400 bytes of JSON.
+/// That is nearly every chart. It is not `KaleidProvenance::default()`: version 0 means
+/// "imported before feature detection" and must stay distinguishable.
+pub(super) fn kaleid_json_for_storage(
+    kaleid: &bmz_chart::kaleid::KaleidProvenance,
+) -> serde_json::Result<String> {
+    if *kaleid == bmz_chart::kaleid::KaleidProvenance::imported() {
+        Ok(String::new())
+    } else {
+        serde_json::to_string(kaleid)
+    }
+}
+
+/// The inverse of [`kaleid_json_for_storage`]. Earlier databases hold the explicit JSON,
+/// which reads as before; unparsable text reads as version 0.
+pub(super) fn kaleid_from_storage(raw: &str) -> bmz_chart::kaleid::KaleidProvenance {
+    if raw.is_empty() {
+        bmz_chart::kaleid::KaleidProvenance::imported()
+    } else {
+        serde_json::from_str(raw).unwrap_or_default()
+    }
 }
 
 pub(super) fn write_chart_analysis(

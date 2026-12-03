@@ -31,6 +31,8 @@ fn repeated_discovery_timing() {
         use_everything: false,
         auto_rescan_on_startup: false,
         rescan_missing_files: true,
+        bulk_index_rebuild: true,
+        skip_playing_check: true,
     };
 
     let mut archives = Vec::new();

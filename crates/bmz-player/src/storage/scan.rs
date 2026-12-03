@@ -37,6 +37,8 @@ pub struct ScanSummary {
     pub removed_files: usize,
     /// Chart rows whose shared folder document flag changed.
     pub document_flags_updated: usize,
+    /// The scan dropped the search indexes and rebuilt them (bulk import).
+    pub bulk_index_used: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +134,8 @@ pub struct ScanTiming {
     pub folder_flags_ms: u128,
     /// Post-import archive revalidation, pruning, and root timestamp updates.
     pub prune_ms: u128,
+    /// Rebuilding the search indexes a bulk import dropped. Included in total_ms.
+    pub index_rebuild_ms: u128,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -151,6 +155,8 @@ pub struct ScanProgress {
 }
 
 mod archive;
+#[cfg(test)]
+mod bulk_scan_tests;
 mod content_cache;
 mod discovery;
 #[cfg(test)]
@@ -192,6 +198,8 @@ mod tests {
             use_everything: false,
             auto_rescan_on_startup: false,
             rescan_missing_files: true,
+            bulk_index_rebuild: true,
+            skip_playing_check: true,
         }
     }
 
@@ -588,8 +596,10 @@ mod tests {
         let root = make_temp_dir("scan-failed");
         // 未定義 WAV id (`#00011:99`) を参照させて warning を発生させる。
         // bms-rs はこのケースでもチャート自体は import するので、`imported_with_warnings`
-        // 経路に乗る。
+        // 経路に乗る。成功した譜面の警告は保存せず、件数だけ数える。
         write_file(&root.join("broken.bms"), "#TITLE Broken\n#BPM 120\n#TOTAL 200\n#00011:0199\n");
+        // 読めない譜面は失敗として、理由を保存する。
+        write_file(&root.join("invalid.bmson"), "{ this is not json");
 
         let mut conn = Connection::open_in_memory().unwrap();
         configure_connection(&conn).unwrap();
@@ -604,22 +614,32 @@ mod tests {
         let report =
             scan_song_roots(&mut db, &roots, &scan_config(), 1_700_000_021, false).unwrap();
 
-        assert_eq!(report.summary.files_seen, 1);
+        assert_eq!(report.summary.files_seen, 2);
         assert_eq!(report.summary.imported, 1);
-        assert_eq!(report.summary.failed, 0);
+        assert_eq!(report.summary.failed, 1);
+        assert!(report.summary.warnings >= 1, "the warnings of the imported chart are counted");
 
-        let (status, warning): (String, String) = db
+        let rows: Vec<(String, String, String)> = db
             .conn()
-            .query_row(
-                "SELECT chart_files.parse_status, chart_import_warnings.code
+            .prepare(
+                "SELECT chart_files.path, chart_files.parse_status,
+                        COALESCE(chart_import_warnings.code, '')
                 FROM chart_files
-                JOIN chart_import_warnings ON chart_import_warnings.chart_file_id = chart_files.id",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                LEFT JOIN chart_import_warnings
+                  ON chart_import_warnings.chart_file_id = chart_files.id
+                ORDER BY chart_files.path",
             )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(status, "Parsed");
-        assert_eq!(warning, "MissingWavDefinition");
+        assert_eq!(rows.len(), 2);
+        // No row for the successful chart; the failed one keeps its reason.
+        assert!(rows[0].0.ends_with("broken.bms"));
+        assert_eq!((rows[0].1.as_str(), rows[0].2.as_str()), ("Parsed", ""));
+        assert!(rows[1].0.ends_with("invalid.bmson"));
+        assert_eq!((rows[1].1.as_str(), rows[1].2.as_str()), ("Failed", "ImportFailed"));
 
         std::fs::remove_dir_all(root).unwrap();
     }

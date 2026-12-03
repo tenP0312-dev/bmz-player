@@ -3,7 +3,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use super::content_cache::{ChartContentCache, ImportWork, ScanChart, ScanImportError};
-use crate::storage::library_db::{ChartImportSource, encoding_revision_matches, library_path_key};
+use crate::storage::library_db::{
+    BulkIndexScan, ChartImportSource, encoding_revision_matches, library_path_key,
+};
 
 /// 1回のバッチで並列パースするファイル数
 pub(super) const IMPORT_BATCH_SIZE: usize = 256;
@@ -39,7 +41,31 @@ pub fn scan_song_roots_with_pause(
     scanned_at: i64,
     force: bool,
     pause: &ScanPause,
+    on_progress: impl FnMut(ScanProgress),
+) -> Result<ScanReport> {
+    // A bulk import drops search indexes and rebuilds them; see `bulk_index`.
+    let mut bulk = BulkIndexScan::begin(db, scan.bulk_index_rebuild)?;
+    let result =
+        scan_song_roots_inner(db, roots, scan, scanned_at, force, pause, on_progress, &mut bulk);
+    // Also on failure, so an error does not leave the indexes dropped.
+    let rebuilt = bulk.finish(db);
+    let mut report = result?;
+    rebuilt?;
+    report.timing.index_rebuild_ms = bulk.rebuild_ms();
+    report.summary.bulk_index_used = bulk.used();
+    Ok(report)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_song_roots_inner(
+    db: &mut LibraryDatabase,
+    roots: &[PathEntry],
+    scan: &ScanConfig,
+    scanned_at: i64,
+    force: bool,
+    pause: &ScanPause,
     mut on_progress: impl FnMut(ScanProgress),
+    bulk: &mut BulkIndexScan,
 ) -> Result<ScanReport> {
     struct DiscoveredRoot {
         root_path: PathBuf,
@@ -174,6 +200,7 @@ pub fn scan_song_roots_with_pause(
                     .flat_map(|root| root.entries.iter().map(|(_, entry)| entry.file_size)),
                 encodings.clone(),
             )
+            .skipping_playing_check(scan.skip_playing_check)
         })
     };
     let root_key = |path: &Path| {
@@ -340,6 +367,7 @@ pub fn scan_song_roots_with_pause(
 
         report.timing.archive_ms += archive_start.elapsed().as_millis();
         let new_total = to_import.len();
+        bulk.consider(db, new_total)?;
         tracing::info!(
             new_files = new_total,
             skipped = unchanged_count,
@@ -640,6 +668,8 @@ pub fn scan_song_roots_with_pause(
         }
     }
 
+    // Prune and later scans need the indexes back before the scan reports done.
+    bulk.finish(db)?;
     on_progress(ScanProgress { phase: ScanPhase::Finishing, ..checking(files_total) });
     let prune_start = Instant::now();
     let mut validated = Vec::new();

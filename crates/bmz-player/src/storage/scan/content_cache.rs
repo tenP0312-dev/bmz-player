@@ -50,6 +50,9 @@ pub(super) struct ChartContentCache {
     duplicate_sizes: HashSet<u64>,
     encodings: HashMap<[u8; 32], BmsTextEncoding>,
     entries: Mutex<Entries>,
+    /// Import as a scan: bms-rs's playing check is skipped (see
+    /// `bmz_chart::import::import_chart_bytes_for_scan`).
+    skip_playing_check: bool,
 }
 
 impl ChartContentCache {
@@ -59,7 +62,12 @@ impl ChartContentCache {
     ) -> Self {
         let mut seen = HashSet::new();
         let duplicate_sizes = sizes.into_iter().filter(|size| !seen.insert(*size)).collect();
-        Self { duplicate_sizes, encodings, entries: Mutex::default() }
+        Self { duplicate_sizes, encodings, entries: Mutex::default(), skip_playing_check: false }
+    }
+
+    pub fn skipping_playing_check(mut self, skip: bool) -> Self {
+        self.skip_playing_check = skip;
+        self
     }
 
     pub fn import(
@@ -70,7 +78,7 @@ impl ChartContentCache {
     ) -> Result<Arc<ScanChart>, ScanImportError> {
         let duplicate_size = self.duplicate_sizes.contains(&(bytes.len() as u64));
         if !duplicate_size && self.encodings.is_empty() {
-            return parse_chart(path, bytes, None, work);
+            return parse_chart(path, bytes, None, self.skip_playing_check, work);
         }
 
         // Size only gates the lookup. The bytes must match, and the extension must
@@ -78,7 +86,7 @@ impl ChartContentCache {
         let hash = Sha256::digest(bytes).into();
         let encoding = self.encodings.get(&hash).copied();
         if !duplicate_size {
-            return parse_chart(path, bytes, encoding, work);
+            return parse_chart(path, bytes, encoding, self.skip_playing_check, work);
         }
         let key = (hash, chart_source_format(path), encoding);
         let slot = {
@@ -94,7 +102,7 @@ impl ChartContentCache {
             }
         };
         let Some(slot) = slot else {
-            return parse_chart(path, bytes, encoding, work);
+            return parse_chart(path, bytes, encoding, self.skip_playing_check, work);
         };
         // The first worker produces the result. Other workers with the same key
         // share it without serializing unrelated imports on the map lock.
@@ -103,7 +111,7 @@ impl ChartContentCache {
             work.reused = true;
             return Ok(Arc::clone(chart));
         }
-        let chart = parse_chart(path, bytes, encoding, work)?;
+        let chart = parse_chart(path, bytes, encoding, self.skip_playing_check, work)?;
         let bytes = chart.prepared.heap_bytes()
             + size_of::<ScanChart>()
             + chart.warnings.capacity() * size_of::<ImportWarning>()
@@ -136,17 +144,17 @@ fn parse_chart(
     path: &Path,
     bytes: &[u8],
     encoding: Option<BmsTextEncoding>,
+    skip_playing_check: bool,
     work: &mut ImportWork,
 ) -> Result<Arc<ScanChart>, ScanImportError> {
     let started = Instant::now();
+    let import = if skip_playing_check {
+        bmz_chart::import::import_chart_bytes_for_scan
+    } else {
+        import_chart_bytes_with_encoding
+    };
     let result = catch_unwind(AssertUnwindSafe(|| {
-        import_chart_bytes_with_encoding(
-            path,
-            bytes,
-            BmsRandomSource::Seed(None),
-            AssetLookup::Declared,
-            encoding,
-        )
+        import(path, bytes, BmsRandomSource::Seed(None), AssetLookup::Declared, encoding)
     }));
     work.parse = started.elapsed();
     let imported = result

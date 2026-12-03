@@ -23,6 +23,7 @@ use super::common::{configure_connection, hash_to_hex, hex_to_hash};
 
 mod analysis;
 mod analysis_helpers;
+mod bulk_index;
 mod database_catalog;
 mod database_query;
 mod database_write;
@@ -32,6 +33,7 @@ mod query_helpers;
 mod scope;
 mod sources;
 
+pub(super) use bulk_index::BulkIndexScan;
 pub(super) use encodings::{check_encoding_revision, encoding_revision_matches};
 pub(crate) use scope::configured_song_roots;
 pub(crate) use scope::{RootScope, scope_key};

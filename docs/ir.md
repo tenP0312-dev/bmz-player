@@ -325,6 +325,7 @@ POST /api/v1/scores?include=rankings&ranking_scopes=global,self_and_rivals&ranki
 - D1 migration 0021は、0020の旧採点判定で除外された取り込み記録を復元し、受理済みのBATTLE ASからbestを指標ごとに再構築します。復元した記録は元のスコアIDを維持し、同じidempotency keyで再送した場合も受理済みとして返ります。
 - BMZ IRの本人スコア取得APIは、印付きの記録に`auto_scratch_scoring`を返します。`download-scores`は、この印を返さない旧サーバーから受け取ったBMZプレイ由来のBATTLE ASを取り込み対象から外します。
 - `play_options.option`は初期のpayloadとの互換用で、`arrange_1p`と同じ値です。
+- `play_options.floating_hispeed`（真偽値）は、そのプレイ中（状態がPlayingの間）にFloating HSが1度でも有効だったかを示す表示用の印です。READY中だけの場合は`false`です。途中で基準方式へ戻しても`true`のままで、コースではどれか1曲が`true`なら`true`です。ランキング・ランプ・スコアの受け付け条件には使わず、手元の`score.db`には保存しません。ローカル履歴からのbackfillには含めません。
 - `seed` / `random_seed`は10進数の文字列で送ります。数値も過去のpayloadとの互換のために受け付けます。
 - `result.ghost`には、通常のプレイでbeatoraja形式のghostを入れます。
 - `gauge`は、保存値・返却値を`AssistEasy` / `Easy` / `Normal` / `Hard` / `ExHard` / `Hazard` / `Class` / `ExClass` / `ExHardClass`にそろえます。小文字や旧名称も受け付けます。

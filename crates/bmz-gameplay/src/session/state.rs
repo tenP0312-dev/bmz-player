@@ -254,6 +254,9 @@ pub struct GameSession {
     /// プレイ開始時の表示上のHS値。比率方式のHS変更で、1回の変化量の基準にする。
     pub hispeed_change_base: f32,
     pub hispeed_mode: HispeedMode,
+    /// Set once the session has been `Playing` with `HispeedMode::Floating` at least
+    /// once; never cleared. Sent to the IR as a display-only mark (`floating_hispeed`).
+    pub floating_hispeed_used: bool,
     pub base_hispeed_mode: HispeedMode,
     pub floating_policy: FloatingPolicy,
     pub normal_hispeed_level: u8,

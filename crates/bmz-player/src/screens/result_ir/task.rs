@@ -138,6 +138,10 @@ pub(super) fn spawn_result_ir_task_for_target(
     ir_config: &IrConfig,
     target: ResultIrTarget,
 ) -> Option<ResultIrState> {
+    // IR に送れない判定では、送信もランキング取得もしない。
+    if !bmz_gameplay::judge_id::JudgeId::Builtin(target.rule_mode()).ir_eligible() {
+        return None;
+    }
     // A submit-only provider still needs Result submission feedback, even when
     // no ranking provider is configured. This does not select a ranking primary.
     let primary = crate::ir::provider_key::primary_provider_config(ir_config);
@@ -896,6 +900,58 @@ mod tests {
                 }),
             });
         });
+    }
+
+    fn chart_target(rule_mode: RuleMode) -> ResultIrTarget {
+        ResultIrTarget::Chart {
+            local_score_id: 42,
+            played_kaleid: None,
+            chart_sha256_hex: "chart".to_string(),
+            chart_md5_hex: None,
+            ln_policy: LnScorePolicy::AutoLn,
+            double_option: DoubleOptionScoreBucket::Off,
+            rule_mode,
+            bokutachi_game: None,
+        }
+    }
+
+    fn course_target(rule_mode: RuleMode) -> ResultIrTarget {
+        ResultIrTarget::Course {
+            entry_kaleid: Vec::new(),
+            local_score_id: 7,
+            course_hash: "course".to_string(),
+            rian_course_hash_v1: String::new(),
+            bms_ir_course_key: None,
+            gauge: "Normal".to_string(),
+            ln_policy: "AutoLn".to_string(),
+            rule_mode,
+        }
+    }
+
+    /// 結果画面の門（#3）：IR に送れない判定では、タスクを起動せず状態も作らない。
+    #[test]
+    fn result_ir_task_is_not_started_for_rules_that_are_not_ir_eligible() {
+        let ir_config = IrConfig {
+            providers: vec![crate::config::profile_config::IrProviderConfig::bms_ir()],
+            ..IrConfig::default()
+        };
+        let paths = PathBuf::new();
+        for target in [chart_target(RuleMode::Dx), course_target(RuleMode::Dx)] {
+            assert_eq!(target.rule_mode(), RuleMode::Dx,);
+            assert!(
+                spawn_result_ir_task_for_target(
+                    paths.clone(),
+                    paths.clone(),
+                    paths.clone(),
+                    paths.clone(),
+                    &ir_config,
+                    target,
+                )
+                .is_none()
+            );
+        }
+        assert_eq!(chart_target(RuleMode::Lr2Oraja).rule_mode(), RuleMode::Lr2Oraja);
+        assert_eq!(course_target(RuleMode::Beatoraja).rule_mode(), RuleMode::Beatoraja);
     }
 
     #[test]

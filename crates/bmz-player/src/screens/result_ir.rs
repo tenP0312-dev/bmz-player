@@ -133,6 +133,12 @@ pub struct ResultIrCourseHashes {
 }
 
 impl ResultIrTarget {
+    fn rule_mode(&self) -> RuleMode {
+        match self {
+            Self::Chart { rule_mode, .. } | Self::Course { rule_mode, .. } => *rule_mode,
+        }
+    }
+
     fn supports_scope(&self, scope: IrRankingScope) -> bool {
         match self {
             Self::Chart { .. } => {

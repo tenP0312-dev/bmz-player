@@ -136,6 +136,10 @@ impl WinitApp {
             arrange,
             random_seed,
         } = request;
+        // IR に送れない判定（プラグイン・DX MODE）のコースは、どの IR にも送らない。
+        if !bmz_gameplay::judge_id::JudgeId::Builtin(rule_mode).ir_eligible() {
+            return;
+        }
         // Independent of every single-score policy and of other providers'
         // generic course payloads. Use the captured attempt, not a library reread.
         for provider in

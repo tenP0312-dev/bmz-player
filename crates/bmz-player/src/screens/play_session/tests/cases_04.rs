@@ -1565,7 +1565,9 @@ fn battle_as_preload_sends_source_counts_after_forced_ln_policy() {
                 seed_scheme: String::new(),
                 bms_random_choices: Vec::new(),
                 bms_switch_choices: Vec::new(),
-                rule_mode: RuleMode::Beatoraja.as_str().into(),
+                rule_mode: bmz_gameplay::judge_id::JudgeId::Builtin(RuleMode::Beatoraja)
+                    .ir_rule_mode()
+                    .unwrap(),
                 course_stage: false,
                 replay_hash: None,
             },

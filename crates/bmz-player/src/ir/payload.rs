@@ -77,7 +77,8 @@ pub struct IrSubmissionContext {
     pub seed_scheme: String,
     pub bms_random_choices: Vec<i32>,
     pub bms_switch_choices: Vec<u64>,
-    pub rule_mode: String,
+    /// IR に送れるルールだけを表す型。プラグイン判定と DX MODE では作れない。
+    pub rule_mode: bmz_gameplay::judge_id::IrRuleMode,
     /// コース/Dan進行中の単曲結果。IRごとの互換lamp制約に使う。
     pub course_stage: bool,
     /// Floating HS was active while Playing at least once. Display-only mark.
@@ -139,10 +140,10 @@ pub fn build_score_submission(
             serde_json::json!(context.bms_switch_choices),
         );
     }
-    if !context.rule_mode.is_empty() {
-        play_options
-            .insert("rule_mode".to_string(), serde_json::Value::String(context.rule_mode.clone()));
-    }
+    play_options.insert(
+        "rule_mode".to_string(),
+        serde_json::Value::String(context.rule_mode.as_str().to_string()),
+    );
     if context.course_stage {
         play_options.insert("course_stage".to_string(), serde_json::Value::Bool(true));
     }
@@ -205,7 +206,7 @@ pub fn build_score_submission(
             effective_ln_mode: effective_ln_mode_payload(effective_ln_mode),
             judge_algorithm: "bmz_v1".to_string(),
             scoring: "bms_ex_score_v1".to_string(),
-            rule_mode: context.rule_mode.clone(),
+            rule_mode: context.rule_mode.as_str().to_string(),
         },
         result: IrResultPayload {
             clear: clear.as_str().to_string(),
@@ -476,7 +477,7 @@ mod tests {
             seed_scheme: "beatoraja_24bit_v1".to_string(),
             bms_random_choices: vec![2, 1],
             bms_switch_choices: vec![2_000_000_000_000],
-            rule_mode: "Beatoraja".to_string(),
+            rule_mode: bmz_gameplay::judge_id::IrRuleMode::from_wire_name("Beatoraja").unwrap(),
             course_stage: false,
             replay_hash: Some("ab".repeat(32)),
         };
@@ -768,7 +769,7 @@ mod tests {
             seed_scheme: String::new(),
             bms_random_choices: Vec::new(),
             bms_switch_choices: Vec::new(),
-            rule_mode: "Beatoraja".to_string(),
+            rule_mode: bmz_gameplay::judge_id::IrRuleMode::from_wire_name("Beatoraja").unwrap(),
             course_stage: false,
             replay_hash: None,
         };

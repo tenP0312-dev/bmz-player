@@ -902,11 +902,12 @@ mod tests {
         let imported = import_chart_file(&mut boot.library_db, &chart_path, None, None, 0).unwrap();
         let sha256 = imported.chart.identity.file_sha256;
         let mut current = boot.profile_config.clone();
-        let mut provider = IrProviderConfig::rian_ir();
+        // BMS-IR fork: BMS-IR is the only provider that survives profile normalization.
+        let mut provider = IrProviderConfig::bms_ir();
         provider.enabled = true;
         provider.provider_key = provider.provider.clone();
         provider.account_id = "current".into();
-        current.ir.primary_provider = provider.provider.clone();
+        current.ir.primary_provider = provider.provider_key.clone();
         current.ir.providers = vec![provider];
         let mut other = current.clone();
         other.id = "other".into();

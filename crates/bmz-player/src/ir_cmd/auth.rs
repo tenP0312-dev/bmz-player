@@ -21,6 +21,7 @@ pub(super) async fn login(
         "provider {provider:?} is not available in this build; only BMS-IR can be used"
     );
     let is_bms_ir = true;
+    let is_bokutachi = false;
     let is_rian_ir = false;
     let base_url = resolve_login_base_url(profile, provider, base_url.as_deref())?;
     let origin = credential_origin(&base_url)?;

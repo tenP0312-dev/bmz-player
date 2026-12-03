@@ -442,7 +442,8 @@ CLIの`songs load` / `songs reload`も、対象を指定しない場合は全体
 - 全体の同期の後も残したい場所は、`songs add <PATH>`で設定に登録してください。
 - `songs import-beatoraja <フォルダ> [--dry-run] [--map FROM=TO]...`は、beatorajaの曲DB（`songdata.db`）を読みます。
   `--dry-run`は件数を数えるだけです。付けないと、曲rootの下にある譜面を**仮登録**として`library.db`へ書きます。
-  仮の行はbeatorajaの値のままで、次の`songs load`でBMZの解析に置き換わります。
+  仮の行はbeatorajaの値のままです。普通のスキャンは仮の行を読み直しません。
+  遊んだ譜面、選曲画面で止まっている間の裏の置き換え、`songs refresh-provisional [--limit N]`でBMZの解析に置き換わります。
   スコア取り込みとIRの一括送信は、置き換わるまで仮の行を扱いません。
   詳細は[曲の取得元とスキャン](song-sources.md#beatorajaの曲dbの読み取りsongs-import-beatoraja段階s1s2)を参照してください。
 
@@ -456,6 +457,7 @@ Windowsでの高速なファイル探索は[Everything連携](everything.md)を�
 | キー | 既定 | 内容 |
 |---|---|---|
 | `bulk_index_rebuild` | `true` | 大量に取り込むスキャンの間だけ、検索用インデックスを外して最後に作り直します。`false`で常にインデックスを保ったまま書き込みます。条件は[曲の取得元とスキャン](song-sources.md#走査と更新)を参照してください。 |
+| `refresh_provisional_in_background` | `true` | beatorajaの曲DBから取り込んだ仮の行を、選曲画面で止まっている間に少しずつBMZの解析で置き換えます（1スレッド、プレイ中は止まります）。`false`で止めます。遊んだ譜面と`songs refresh-provisional`はこの設定に関係なく置き換えます。 |
 | `skip_playing_check` | `true` | スキャンの取り込みで、bms-rs の「再生できるか」の確認を省きます。譜面・タイミング・ハッシュ・統計は変わらず、`Playing*`の警告だけが出なくなります。`false`で確認します。 |
 
 ### 譜面取得

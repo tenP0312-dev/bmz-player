@@ -91,6 +91,10 @@ pub struct ScanConfig {
     /// 譜面・タイミング・ハッシュ・統計は変わらない。
     #[serde(default = "default_true")]
     pub skip_playing_check: bool,
+    /// beatoraja の曲 DB から取り込んだ仮の行を、選曲画面で止まっている間に少しずつ
+    /// BMZ の解析で置き換える。`false` なら、遊んだ譜面と `songs refresh-provisional` だけ。
+    #[serde(default = "default_true")]
+    pub refresh_provisional_in_background: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -839,6 +843,7 @@ impl Default for AppConfig {
                 rescan_missing_files: true,
                 bulk_index_rebuild: true,
                 skip_playing_check: true,
+                refresh_provisional_in_background: true,
             },
             audio: AudioConfig {
                 backend: AudioBackend::Auto,

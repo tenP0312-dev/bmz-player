@@ -17,6 +17,18 @@ Windowsリリースの互換ビルドと通常Rustターゲットとの比較は
 [Windows互換ビルドの検証](windows-compat.md)を参照してください。
 Windows 8.1の正式サポートはVM・実機での確認後に判断します。
 
+## macOSのビルド
+
+FFmpegはHomebrewで入れます（[README](../README.md)）。devkitProなどの別の`pkg-config`が先に見つかると、
+FFmpegが見つからずビルドに失敗します。その場合は、HomebrewのFFmpegの`.pc`を探すパスを足します。
+
+```bash
+export PKG_CONFIG_PATH=/opt/homebrew/lib/pkgconfig:/opt/homebrew/opt/ffmpeg/lib/pkgconfig
+```
+
+Intel Macのように`/opt/homebrew`でない場合は、`brew --prefix`の下の`lib/pkgconfig`を指定します。
+（実機での確認結果は[Issue #42](https://github.com/tenP0312-dev/bmz-player/issues/42)）
+
 ## ビルド識別情報
 
 `bmz-player`はGitのHEADとコードのdirty状態をビルド時に記録します。

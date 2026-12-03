@@ -99,6 +99,10 @@ pub enum SongsCommand {
         chart: String,
         label: Option<String>,
     },
+    /// `songs refresh-provisional [--limit N]` — replace provisional rows with BMZ's analysis.
+    RefreshProvisional {
+        limit: Option<u64>,
+    },
     /// `songs import-beatoraja <DIR> [--dry-run] [--compare]` — read beatoraja's song DB.
     /// Without `--dry-run`, writes provisional rows (`import_version = -1`) to library.db.
     ImportBeatoraja {

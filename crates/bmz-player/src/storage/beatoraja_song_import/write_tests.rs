@@ -8,7 +8,7 @@ use super::*;
 use crate::config::app_config::{PathEntry, ScanConfig};
 use crate::storage::common::{chart_mtime_seconds, hash_to_hex};
 use crate::storage::library_db::{
-    CHART_IMPORT_VERSION, LibraryDatabase, PROVISIONAL_IMPORT_VERSION,
+    CHART_IMPORT_VERSION, LibraryDatabase, PROVISIONAL_IMPORT_VERSION, REIMPORT_REQUIRED_VERSION,
 };
 use crate::storage::migration::migrate_library_db;
 use crate::storage::scan::scan_song_roots;
@@ -51,6 +51,7 @@ fn scan_config() -> ScanConfig {
         rescan_missing_files: true,
         bulk_index_rebuild: true,
         skip_playing_check: true,
+        refresh_provisional_in_background: true,
     }
 }
 
@@ -232,10 +233,8 @@ fn importing_twice_registers_each_path_once() {
     assert_eq!(fixture.rows().len(), 1);
 }
 
-#[test]
-fn scan_after_import_replaces_provisional_rows_and_skips_the_others() {
-    let fixture = Fixture::new();
-    // a.bms は本登録済み、b.bms だけを beatoraja の曲 DB から仮登録する。
+/// 仮の行が 1 件ある状態にする。`a.bms` は本登録、`b.bms` は仮の行。
+fn current_a_provisional_b(fixture: &Fixture) -> PathBuf {
     let a = fixture.chart("a.bms");
     fixture.scan(false);
     let b = fixture.chart("b.bms");
@@ -245,10 +244,10 @@ fn scan_after_import_replaces_provisional_rows_and_skips_the_others() {
     let rows = fixture.rows();
     assert_eq!(rows[0].1, CHART_IMPORT_VERSION);
     assert_eq!((rows[1].0.as_str(), rows[1].1), ("b.bms", -1));
+    b
+}
 
-    let scan = fixture.scan(false);
-    // 仮の b.bms だけを解析し直す。a.bms は版も大きさも時刻も合うので skip。
-    assert_eq!((scan.summary.imported, scan.summary.skipped), (1, 1), "{:?}", scan.summary);
+fn assert_all_current(fixture: &Fixture) {
     let rows = fixture.rows();
     assert!(rows.iter().all(|row| row.1 == CHART_IMPORT_VERSION), "{rows:?}");
     assert!(rows.iter().all(|row| row.2 != BEATORAJA_TITLE), "{rows:?}");
@@ -258,10 +257,119 @@ fn scan_after_import_replaces_provisional_rows_and_skips_the_others() {
         stmt.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect()
     };
     assert!(analysis_versions.iter().all(|v| *v == CHART_IMPORT_VERSION), "{analysis_versions:?}");
+}
 
-    // 置き換えたあとの 2 回目のスキャンは全部 skip（全部読み直しにならない）。
+#[test]
+fn scan_skips_provisional_rows_whose_file_is_unchanged() {
+    let fixture = Fixture::new();
+    current_a_provisional_b(&fixture);
+
+    // 普通のスキャンは仮の行を読み直さない（Issue #66）。
+    let scan = fixture.scan(false);
+    assert_eq!((scan.summary.imported, scan.summary.skipped), (0, 2), "{:?}", scan.summary);
+    let rows = fixture.rows();
+    assert_eq!((rows[1].0.as_str(), rows[1].1, rows[1].2.as_str()), ("b.bms", -1, BEATORAJA_TITLE));
+    // 強制スキャンは今までどおり読み直す。
+    let forced = fixture.scan(true);
+    assert_eq!(forced.summary.imported, 2, "{:?}", forced.summary);
+    assert_all_current(&fixture);
+}
+
+#[test]
+fn scan_reparses_a_provisional_row_whose_file_changed() {
+    let fixture = Fixture::new();
+    let b = current_a_provisional_b(&fixture);
+    // 大きさが変わったファイルは、仮の行でも今までどおり解析する。
+    let mut text = std::fs::read_to_string(&b).unwrap();
+    text.push_str("\n*changed\n");
+    std::fs::write(&b, text).unwrap();
+
+    let scan = fixture.scan(false);
+    assert_eq!((scan.summary.imported, scan.summary.skipped), (1, 1), "{:?}", scan.summary);
+    assert_all_current(&fixture);
     let again = fixture.scan(false);
     assert_eq!((again.summary.imported, again.summary.skipped), (0, 2), "{:?}", again.summary);
+}
+
+#[test]
+fn scan_still_reimports_rows_marked_by_an_encoding_change() {
+    let fixture = Fixture::new();
+    let a = fixture.chart("a.bms");
+    fixture.scan(false);
+    let identity = bmz_chart::hash::compute_chart_identity(&std::fs::read(&a).unwrap());
+    fixture
+        .db()
+        .set_chart_encoding(&identity.file_sha256, Some(bmz_chart::import::BmsTextEncoding::Ms949))
+        .unwrap();
+    // 文字コードを変えた行は仮の行（-1）とは別の印で、スキャンが読み直す。
+    assert_eq!(fixture.rows()[0].1, REIMPORT_REQUIRED_VERSION);
+    let scan = fixture.scan(false);
+    assert_eq!((scan.summary.imported, scan.summary.skipped), (1, 0), "{:?}", scan.summary);
+    assert_eq!(fixture.rows()[0].1, CHART_IMPORT_VERSION);
+}
+
+#[test]
+fn playing_a_provisional_chart_replaces_its_row() {
+    let fixture = Fixture::new();
+    current_a_provisional_b(&fixture);
+    let chart_id = |name: &str| -> i64 {
+        fixture
+            .conn()
+            .query_row(
+                "SELECT c.id FROM charts c JOIN chart_file_links l ON l.chart_id = c.id
+                 JOIN chart_files f ON f.id = l.chart_file_id WHERE f.path LIKE ?1",
+                [format!("%/{name}")],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let mut db = fixture.db();
+    // 本登録の譜面は置き換えの対象ではない。
+    assert!(db.provisional_chart_file_for_chart(chart_id("a.bms")).unwrap().is_none());
+    let file = db.provisional_chart_file_for_chart(chart_id("b.bms")).unwrap().unwrap();
+    crate::storage::provisional_refresh::refresh_provisional_file(&mut db, &file).unwrap();
+
+    assert_all_current(&fixture);
+    assert!(db.provisional_chart_file_for_chart(chart_id("b.bms")).unwrap().is_none());
+    assert_eq!(db.count_provisional_charts().unwrap(), 0);
+}
+
+#[test]
+fn background_refresh_can_be_stopped_and_makes_progress() {
+    use crate::storage::provisional_refresh::refresh_provisional_batch;
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    let a = fixture.chart("a.bms");
+    let b = fixture.chart("b.bms");
+    let c = fixture.chart("c.bms");
+    let d = fixture.chart("d.bms");
+    fixture.songdata(&[&a, &b, &c, &d], true);
+    assert_eq!(fixture.import().written, 4);
+    let mut db = fixture.db();
+    assert_eq!(db.count_provisional_charts().unwrap(), 4);
+
+    // 止める合図が出ている間は 1 件も置き換えない。
+    let mut cursor = 0;
+    let stopped =
+        refresh_provisional_batch(&mut db, &mut cursor, 16, Duration::ZERO, &|| true).unwrap();
+    assert!(stopped.stopped && !stopped.finished, "{stopped:?}");
+    assert_eq!((stopped.refreshed, cursor), (0, 0));
+    assert_eq!(db.count_provisional_charts().unwrap(), 4);
+
+    // 合図が消えると、1 回に limit 件ずつ進む。
+    let first =
+        refresh_provisional_batch(&mut db, &mut cursor, 3, Duration::ZERO, &|| false).unwrap();
+    assert_eq!((first.refreshed, first.failed, first.finished), (3, 0, false));
+    assert_eq!(db.count_provisional_charts().unwrap(), 1);
+    // 消えたファイルは失敗として数え、cursor は先へ進む（同じ行を繰り返さない）。
+    std::fs::remove_file(&d).unwrap();
+    let second =
+        refresh_provisional_batch(&mut db, &mut cursor, 3, Duration::ZERO, &|| false).unwrap();
+    assert_eq!((second.refreshed, second.failed), (0, 1));
+    let last =
+        refresh_provisional_batch(&mut db, &mut cursor, 3, Duration::ZERO, &|| false).unwrap();
+    assert!(last.finished, "{last:?}");
 }
 
 #[test]

@@ -28,6 +28,9 @@ impl WinitApp {
     pub(super) fn sync_select_maintenance_gate(&self) {
         self.jobs.song_scan.pause.set_paused(!self.select_maintenance_allowed());
         if !self.select_maintenance_allowed() {
+            self.jobs.provisional_refresh.set_paused(true);
+        }
+        if !self.select_maintenance_allowed() {
             if let Some(progress) = &self.jobs.updates.progress {
                 progress.paused.store(true, Ordering::Relaxed);
                 progress.cancel.store(true, Ordering::Relaxed);
@@ -94,6 +97,7 @@ impl WinitApp {
         self.start_queued_rian_table_fetch_if_idle();
         self.maybe_start_periodic_rian_table_fetch();
         self.start_queued_song_scan_if_idle();
+        self.tick_provisional_refresh();
         self.start_queued_update_check_if_idle();
     }
 

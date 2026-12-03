@@ -17,6 +17,7 @@ fn config(follow_symlinks: bool) -> ScanConfig {
         rescan_missing_files: true,
         bulk_index_rebuild: true,
         skip_playing_check: true,
+        refresh_provisional_in_background: true,
     }
 }
 

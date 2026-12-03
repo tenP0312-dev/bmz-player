@@ -15,6 +15,9 @@ use crate::storage::beatoraja_song_import::ConvertedChart;
 /// 負の値にしているのは、同じ sha256 の本登録の行より優先されないようにするため。
 pub(in crate::storage) const PROVISIONAL_IMPORT_VERSION: i64 = -1;
 
+/// 「次のスキャンで必ず読み直す」印（文字コードの変更など）。仮登録（-1）とは別の値。
+pub(in crate::storage) const REIMPORT_REQUIRED_VERSION: i64 = -2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::storage) enum ProvisionalWrite {
     Written,
@@ -164,4 +167,66 @@ fn write_provisional_analysis(
         PROVISIONAL_IMPORT_VERSION,
     ])?;
     Ok(())
+}
+
+/// 仮登録の行のファイル。置き換えの対象を探すのに使う（Issue #66）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvisionalFile {
+    pub chart_file_id: i64,
+    pub root_id: Option<i64>,
+    pub path: PathBuf,
+}
+
+const PROVISIONAL_FILES_SQL: &str = "SELECT f.id, f.root_id, f.path
+     FROM chart_files f
+     JOIN chart_file_links l ON l.chart_file_id = f.id
+     JOIN charts c ON c.id = l.chart_id
+     WHERE c.import_version = ?1";
+
+fn provisional_file_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProvisionalFile> {
+    Ok(ProvisionalFile {
+        chart_file_id: row.get(0)?,
+        root_id: row.get(1)?,
+        path: PathBuf::from(row.get::<_, String>(2)?),
+    })
+}
+
+impl LibraryDatabase {
+    /// 仮の行のファイルを `chart_file_id` の昇順で最大 `limit` 件返す。
+    /// `after` より大きい id だけを見るので、失敗した行を飛ばして先へ進める。
+    pub fn provisional_chart_files(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<ProvisionalFile>> {
+        let mut stmt = self.conn().prepare_cached(&format!(
+            "{PROVISIONAL_FILES_SQL} AND f.id > ?2 ORDER BY f.id LIMIT ?3"
+        ))?;
+        let rows = stmt.query_map(
+            params![PROVISIONAL_IMPORT_VERSION, after, limit as i64],
+            provisional_file_from_row,
+        )?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// 遊ぶ譜面の行が仮なら、そのファイルを返す。本登録なら `None`。
+    pub fn provisional_chart_file_for_chart(
+        &self,
+        chart_id: i64,
+    ) -> Result<Option<ProvisionalFile>> {
+        self.conn()
+            .prepare_cached(&format!("{PROVISIONAL_FILES_SQL} AND c.id = ?2 LIMIT 1"))?
+            .query_row(params![PROVISIONAL_IMPORT_VERSION, chart_id], provisional_file_from_row)
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn count_provisional_charts(&self) -> Result<u64> {
+        let count: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM charts WHERE import_version = ?1",
+            params![PROVISIONAL_IMPORT_VERSION],
+            |row| row.get(0),
+        )?;
+        Ok(count.max(0) as u64)
+    }
 }

@@ -35,12 +35,48 @@ pub fn run_songs_command_with_paths(cmd: SongsCommand, app_paths: &AppPaths) -> 
         SongsCommand::Encoding { chart, label } => {
             chart_encoding(app_paths, &chart, label.as_deref())
         }
+        SongsCommand::RefreshProvisional { limit } => refresh_provisional(app_paths, limit),
         SongsCommand::ImportBeatoraja { path, dry_run, mappings, compare } => {
             crate::storage::beatoraja_song_import::run_command(
                 app_paths, &path, dry_run, &mappings, compare,
             )
         }
     }
+}
+
+/// 仮の行だけを BMZ の解析で置き換える。曲フォルダは走査しない。
+fn refresh_provisional(app_paths: &AppPaths, limit: Option<u64>) -> Result<()> {
+    use crate::storage::provisional_refresh::{REFRESH_BATCH, refresh_provisional_batch};
+    app_paths.ensure_dirs()?;
+    migrate_library_db(&app_paths.library_db)?;
+    let mut db = LibraryDatabase::open(&app_paths.library_db)?;
+    let total = db.count_provisional_charts()?;
+    println!("provisional rows: {total}");
+    let (mut cursor, mut refreshed, mut failed) = (0_i64, 0_u64, 0_u64);
+    loop {
+        let remaining = limit.map_or(u64::MAX, |limit| limit.saturating_sub(refreshed + failed));
+        if remaining == 0 {
+            break;
+        }
+        let batch = (REFRESH_BATCH as u64).min(remaining) as usize;
+        let report = refresh_provisional_batch(
+            &mut db,
+            &mut cursor,
+            batch,
+            std::time::Duration::ZERO,
+            &|| false,
+        )?;
+        refreshed += report.refreshed;
+        failed += report.failed;
+        if report.finished {
+            break;
+        }
+    }
+    println!(
+        "refreshed: {refreshed}, failed: {failed}, still provisional: {}",
+        db.count_provisional_charts()?
+    );
+    Ok(())
 }
 
 fn chart_encoding(app_paths: &AppPaths, chart: &str, label: Option<&str>) -> Result<()> {

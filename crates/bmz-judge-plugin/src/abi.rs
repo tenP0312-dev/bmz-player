@@ -1,0 +1,612 @@
+//! ABI v0 のデータ形式（`docs/judge-plugin-abi.md` と同じ内容）。
+//!
+//! すべて little-endian・固定長。浮動小数点は使わない（固定小数点の整数のみ）。
+
+use bmz_core::judge::{Judge, TimingSide};
+use bmz_core::lane::Lane;
+
+use crate::error::PluginError;
+
+pub const ABI_VERSION: i32 = 0;
+
+/// プラグインの入出力バッファ（`bmz_io_ptr`）の中の配置。
+pub const REQUEST_OFFSET: usize = 0;
+pub const RESPONSE_OFFSET: usize = 1024;
+pub const MIN_IO_LEN: usize = 2048;
+pub const MAX_IO_LEN: usize = 64 * 1024;
+
+pub const PROFILE_WORDS: usize = 64;
+pub const PROFILE_BYTES: usize = PROFILE_WORDS * 4;
+pub const HOST_INFO_BYTES: usize = 16;
+
+pub const REQUEST_HEADER_BYTES: usize = 64;
+pub const CANDIDATE_BYTES: usize = 32;
+pub const MAX_CANDIDATES: usize = 16;
+
+pub const RESPONSE_HEADER_BYTES: usize = 64;
+pub const EDGE_BYTES: usize = 16;
+pub const MAX_EDGES: usize = 8;
+
+/// 判定の種類は `bmz-core` の 6 つで固定（PG, GR, GD, BAD, POOR, 空 POOR の順）。
+pub const JUDGE_COUNT: usize = 6;
+/// プロファイルの判定窓の数（PG, GR, GD, BAD, POOR）。
+pub const WINDOW_COUNT: usize = 5;
+
+pub const NO_DEADLINE: i64 = -1;
+
+// ---- 出来事の種類 ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum EventKind {
+    /// 生の入力（鍵盤・皿）。プラグインが押下・離しに直す。
+    RawInput = 1,
+    Press = 2,
+    Release = 3,
+    /// ノーツの見逃しの時刻に達した。
+    Miss = 4,
+    /// LN / CN / HCN の終端に達した（離した・押し続けた・猶予切れ）。
+    LongEnd = 5,
+    /// LN / CN / HCN の一定間隔。
+    Tick = 6,
+    Mine = 7,
+    /// 「次の締め切り」の時刻に達した（ノーツの変化は無い）。
+    Deadline = 8,
+}
+
+impl EventKind {
+    pub const ALL: [EventKind; 8] = [
+        EventKind::RawInput,
+        EventKind::Press,
+        EventKind::Release,
+        EventKind::Miss,
+        EventKind::LongEnd,
+        EventKind::Tick,
+        EventKind::Mine,
+        EventKind::Deadline,
+    ];
+
+    pub const fn bit(self) -> u32 {
+        1 << (self as u32)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum NoteKind {
+    Normal = 0,
+    Ln = 1,
+    Cn = 2,
+    Hcn = 3,
+    Mine = 4,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum NoteState {
+    Unjudged = 0,
+    /// LN 系で始点を判定して押している途中。
+    Holding = 1,
+    Judged = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum RawInputKind {
+    Down = 0,
+    Up = 1,
+    /// 皿などの連続入力。`Event::value` に符号つきの動き（向きと量）。
+    Analog = 2,
+}
+
+pub mod event_flags {
+    /// 出来事の時点でそのレーンを押している。
+    pub const HOLDING: u32 = 1 << 0;
+}
+
+// ---- プロファイル（`bmz_init` の答え。64 語の i32）----
+
+pub mod word {
+    pub const ABI_VERSION: usize = 0;
+    pub const RULE_REVISION: usize = 1;
+    pub const CALLBACK_MASK: usize = 2;
+    pub const TIME_MODE: usize = 3;
+    pub const FPS_NUM: usize = 4;
+    pub const FPS_DEN: usize = 5;
+    pub const NOTE_ROUND: usize = 6;
+    pub const INPUT_ROUND: usize = 7;
+    pub const CAND_EARLY_US: usize = 8;
+    pub const CAND_LATE_US: usize = 9;
+    pub const CAND_MAX: usize = 10;
+    pub const TIE_BREAK: usize = 11;
+    pub const INCLUDE_JUDGED: usize = 12;
+    pub const EARLY_BAD_CONSUMES: usize = 13;
+    pub const EMPTY_POOR_FLAGS: usize = 14;
+    /// 15 は予約。
+    pub const WINDOWS: usize = 16; // 5 組 × (early, late) = 10 語（16..26）
+    pub const LONG_END_WINDOWS: usize = 26; // 10 語（26..36）
+    pub const GAUGE_DELTA: usize = 36; // 6 語（36..42）
+    pub const GAUGE_INITIAL: usize = 42;
+    pub const GAUGE_MIN: usize = 43;
+    pub const GAUGE_MAX: usize = 44;
+    pub const GAUGE_BORDER: usize = 45;
+    pub const GAUGE_DEATH: usize = 46;
+    /// 47 は予約。
+    pub const SCORE_TABLE: usize = 48; // 6 語（48..54）
+    pub const COMBO_BREAK_MASK: usize = 54;
+    pub const COMBO_LN_MODE: usize = 55;
+    pub const SCRATCH_MODE: usize = 56;
+    pub const SCRATCH_STOP_US: usize = 57;
+    pub const TICK_INTERVAL_US: usize = 58;
+    pub const TICK_ORIGIN: usize = 59;
+    pub const TICK_HOLD_MASK: usize = 60;
+    pub const HCN_REPRESS_MODE: usize = 61;
+    // 62, 63 は予約。
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeMode {
+    /// 連続の時間（µs）。
+    Continuous,
+    /// 一定の fps の刻みに丸めてから判定する。
+    Frame { fps_num: u32, fps_den: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rounding {
+    Floor,
+    Nearest,
+    Ceil,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Window {
+    pub early_us: i32,
+    pub late_us: i32,
+}
+
+/// プレイ開始時に 1 回だけ読む「規則の束」。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleProfile {
+    pub rule_revision: u32,
+    /// 立っている出来事の種類（`EventKind::bit`）だけプラグインを呼ぶ。立っていない種類は表で処理する。
+    pub callback_mask: u32,
+    pub time_mode: TimeMode,
+    pub note_round: Rounding,
+    pub input_round: Rounding,
+    pub candidate_early_us: u32,
+    pub candidate_late_us: u32,
+    pub candidate_max: u32,
+    /// 同じ距離のとき: false = 古い方、true = 新しい方。
+    pub tie_prefers_newer: bool,
+    pub include_judged: bool,
+    pub early_bad_consumes: bool,
+    pub empty_poor_on_no_candidate: bool,
+    pub windows: [Window; WINDOW_COUNT],
+    pub long_end_windows: [Window; WINDOW_COUNT],
+    pub gauge_delta: [i32; JUDGE_COUNT],
+    pub gauge_initial: i32,
+    pub gauge_min: i32,
+    pub gauge_max: i32,
+    pub gauge_border: i32,
+    pub gauge_death: bool,
+    pub score_table: [i32; JUDGE_COUNT],
+    pub combo_break_mask: u32,
+    pub combo_ln_mode: u32,
+    pub scratch_by_direction: bool,
+    pub scratch_stop_us: u32,
+    pub tick_interval_us: u32,
+    pub tick_origin_absolute: bool,
+    pub tick_hold_mask: u32,
+    pub hcn_repress_event: bool,
+}
+
+impl RuleProfile {
+    pub fn wants(&self, kind: EventKind) -> bool {
+        self.callback_mask & kind.bit() != 0
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, PluginError> {
+        if bytes.len() < PROFILE_BYTES {
+            return Err(PluginError::InvalidProfile("short profile"));
+        }
+        let mut w = [0i32; PROFILE_WORDS];
+        for (i, v) in w.iter_mut().enumerate() {
+            *v = i32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        }
+        let bad = PluginError::InvalidProfile;
+        if w[word::ABI_VERSION] != ABI_VERSION {
+            return Err(bad("profile abi_version differs"));
+        }
+        for i in [15, 47, 62, 63] {
+            if w[i] != 0 {
+                return Err(bad("reserved word is not zero"));
+            }
+        }
+        let mask = w[word::CALLBACK_MASK];
+        let all_bits: u32 = EventKind::ALL.iter().map(|k| k.bit()).sum();
+        if mask < 0 || (mask as u32) & !all_bits != 0 {
+            return Err(bad("callback_mask has unknown bits"));
+        }
+        let time_mode = match w[word::TIME_MODE] {
+            0 => TimeMode::Continuous,
+            1 => {
+                if w[word::FPS_NUM] <= 0 || w[word::FPS_DEN] <= 0 {
+                    return Err(bad("fps must be positive"));
+                }
+                TimeMode::Frame {
+                    fps_num: w[word::FPS_NUM] as u32,
+                    fps_den: w[word::FPS_DEN] as u32,
+                }
+            }
+            _ => return Err(bad("unknown time_mode")),
+        };
+        let round = |v: i32| match v {
+            0 => Ok(Rounding::Floor),
+            1 => Ok(Rounding::Nearest),
+            2 => Ok(Rounding::Ceil),
+            _ => Err(bad("unknown rounding")),
+        };
+        let flag = |v: i32| match v {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(bad("flag must be 0 or 1")),
+        };
+        let nonneg = |v: i32| u32::try_from(v).map_err(|_| bad("negative value"));
+        let cand_max = w[word::CAND_MAX];
+        if !(1..=MAX_CANDIDATES as i32).contains(&cand_max) {
+            return Err(bad("candidate_max must be 1..=16"));
+        }
+        let windows = decode_windows(&w[word::WINDOWS..word::WINDOWS + 10])?;
+        let long_end_windows =
+            decode_windows(&w[word::LONG_END_WINDOWS..word::LONG_END_WINDOWS + 10])?;
+        let gauge = [w[word::GAUGE_MIN], w[word::GAUGE_INITIAL], w[word::GAUGE_MAX]];
+        if !(gauge[0] <= gauge[1] && gauge[1] <= gauge[2]) {
+            return Err(bad("gauge needs min <= initial <= max"));
+        }
+        if !(gauge[0]..=gauge[2]).contains(&w[word::GAUGE_BORDER]) {
+            return Err(bad("gauge border is out of range"));
+        }
+        let judge_mask = w[word::COMBO_BREAK_MASK];
+        if !(0..64).contains(&judge_mask) {
+            return Err(bad("combo_break_mask has unknown bits"));
+        }
+        let ln_mode = w[word::COMBO_LN_MODE];
+        if !(0..=3).contains(&ln_mode) {
+            return Err(bad("unknown combo_ln_mode"));
+        }
+        let scratch = w[word::SCRATCH_MODE];
+        if !(0..=1).contains(&scratch) {
+            return Err(bad("unknown scratch_mode"));
+        }
+        let tick_hold = w[word::TICK_HOLD_MASK];
+        if !(0..=3).contains(&tick_hold) {
+            return Err(bad("tick_hold_mask has unknown bits"));
+        }
+        let tick = nonneg(w[word::TICK_INTERVAL_US])?;
+        if tick > 10_000_000 {
+            return Err(bad("tick_interval_us is too large"));
+        }
+        let stop = nonneg(w[word::SCRATCH_STOP_US])?;
+        if stop > 10_000_000 {
+            return Err(bad("scratch_stop_us is too large"));
+        }
+        let cand_early = nonneg(w[word::CAND_EARLY_US])?;
+        let cand_late = nonneg(w[word::CAND_LATE_US])?;
+        if cand_early > 10_000_000 || cand_late > 10_000_000 {
+            return Err(bad("candidate range is too large"));
+        }
+        let mut gauge_delta = [0; JUDGE_COUNT];
+        gauge_delta.copy_from_slice(&w[word::GAUGE_DELTA..word::GAUGE_DELTA + JUDGE_COUNT]);
+        let mut score_table = [0; JUDGE_COUNT];
+        score_table.copy_from_slice(&w[word::SCORE_TABLE..word::SCORE_TABLE + JUDGE_COUNT]);
+        Ok(Self {
+            rule_revision: w[word::RULE_REVISION] as u32,
+            callback_mask: mask as u32,
+            time_mode,
+            note_round: round(w[word::NOTE_ROUND])?,
+            input_round: round(w[word::INPUT_ROUND])?,
+            candidate_early_us: cand_early,
+            candidate_late_us: cand_late,
+            candidate_max: cand_max as u32,
+            tie_prefers_newer: flag(w[word::TIE_BREAK])?,
+            include_judged: flag(w[word::INCLUDE_JUDGED])?,
+            early_bad_consumes: flag(w[word::EARLY_BAD_CONSUMES])?,
+            empty_poor_on_no_candidate: flag(w[word::EMPTY_POOR_FLAGS])?,
+            windows,
+            long_end_windows,
+            gauge_delta,
+            gauge_initial: w[word::GAUGE_INITIAL],
+            gauge_min: gauge[0],
+            gauge_max: gauge[2],
+            gauge_border: w[word::GAUGE_BORDER],
+            gauge_death: flag(w[word::GAUGE_DEATH])?,
+            score_table,
+            combo_break_mask: judge_mask as u32,
+            combo_ln_mode: ln_mode as u32,
+            scratch_by_direction: scratch == 1,
+            scratch_stop_us: stop,
+            tick_interval_us: tick,
+            tick_origin_absolute: match w[word::TICK_ORIGIN] {
+                0 => false,
+                1 => true,
+                _ => return Err(bad("unknown tick_origin")),
+            },
+            tick_hold_mask: tick_hold as u32,
+            hcn_repress_event: flag(w[word::HCN_REPRESS_MODE])?,
+        })
+    }
+}
+
+fn decode_windows(w: &[i32]) -> Result<[Window; WINDOW_COUNT], PluginError> {
+    let mut out = [Window::default(); WINDOW_COUNT];
+    let mut prev = Window::default();
+    for (i, win) in out.iter_mut().enumerate() {
+        let (early, late) = (w[i * 2], w[i * 2 + 1]);
+        if early < 0 || late < 0 || early > 10_000_000 || late > 10_000_000 {
+            return Err(PluginError::InvalidProfile("window is out of range"));
+        }
+        // 0 は「使わない」。使う窓は内側の窓より狭くならない。
+        if (early, late) != (0, 0) && (early < prev.early_us || late < prev.late_us) {
+            return Err(PluginError::InvalidProfile("windows must not shrink outward"));
+        }
+        *win = Window { early_us: early, late_us: late };
+        if (early, late) != (0, 0) {
+            prev = *win;
+        }
+    }
+    Ok(out)
+}
+
+// ---- 出来事（ホスト → プラグイン）----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Candidate {
+    pub kind: NoteKind,
+    pub state: NoteState,
+    pub note_time_us: i64,
+    /// LN 系の終端の時刻。それ以外は 0。
+    pub end_time_us: i64,
+    /// 丸めた後の「入力 − ノーツ」（µs）。負が早い。
+    pub delta_us: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    pub kind: EventKind,
+    pub lane: Lane,
+    pub time_us: i64,
+    /// LongEnd: 始点を押した時刻 / Tick: 数え始めの時刻 / ほかは 0。
+    pub aux_time_us: i64,
+    /// RawInput の種類。
+    pub raw_kind: RawInputKind,
+    /// RawInput(Analog): 符号つきの動き / Tick: 何番目か。
+    pub value: i32,
+    pub combo: u32,
+    /// 1/10000 単位（10000 = 100%）。
+    pub gauge: i32,
+    pub score: i64,
+    pub holding: bool,
+    pub candidates: Vec<Candidate>,
+}
+
+impl Event {
+    pub fn new(kind: EventKind, lane: Lane, time_us: i64) -> Self {
+        Self {
+            kind,
+            lane,
+            time_us,
+            aux_time_us: 0,
+            raw_kind: RawInputKind::Down,
+            value: 0,
+            combo: 0,
+            gauge: 0,
+            score: 0,
+            holding: false,
+            candidates: Vec::new(),
+        }
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, PluginError> {
+        if self.candidates.len() > MAX_CANDIDATES {
+            return Err(PluginError::TooManyCandidates(self.candidates.len()));
+        }
+        let mut b = vec![0u8; REQUEST_HEADER_BYTES + self.candidates.len() * CANDIDATE_BYTES];
+        put_u32(&mut b, 0, self.kind as u32);
+        put_u32(&mut b, 4, self.lane.index() as u32);
+        put_i64(&mut b, 8, self.time_us);
+        put_i64(&mut b, 16, self.aux_time_us);
+        put_u32(&mut b, 24, self.raw_kind as u32);
+        put_i32(&mut b, 28, self.value);
+        put_u32(&mut b, 32, self.combo);
+        put_i32(&mut b, 36, self.gauge);
+        put_i64(&mut b, 40, self.score);
+        let mut flags = 0;
+        if self.holding {
+            flags |= event_flags::HOLDING;
+        }
+        put_u32(&mut b, 48, flags);
+        put_u32(&mut b, 52, self.candidates.len() as u32);
+        for (i, c) in self.candidates.iter().enumerate() {
+            let o = REQUEST_HEADER_BYTES + i * CANDIDATE_BYTES;
+            put_u32(&mut b, o, c.kind as u32);
+            put_u32(&mut b, o + 4, c.state as u32);
+            put_i64(&mut b, o + 8, c.note_time_us);
+            put_i64(&mut b, o + 16, c.end_time_us);
+            put_i32(&mut b, o + 24, c.delta_us);
+        }
+        Ok(b)
+    }
+}
+
+// ---- 答え（プラグイン → ホスト）----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteEffect {
+    /// ノーツをそのままにする。
+    Keep,
+    /// ノーツを判定済みにして消す。
+    Consume,
+    /// LN 系の始点を受け付けて「押している途中」にする。
+    Hold,
+    /// LN 系を失敗にする（離した・猶予切れ）。
+    Fail,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComboOp {
+    /// プロファイルの `combo_break_mask` に従う。
+    Default,
+    Increment,
+    Hold,
+    Break,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Verdict {
+    /// 候補の添字。`None` は特定のノーツに結びつかない判定（空 POOR など）。
+    pub candidate: Option<usize>,
+    pub judge: Judge,
+    pub timing: Option<TimingSide>,
+    pub note_effect: NoteEffect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputEdge {
+    pub lane: Lane,
+    pub press: bool,
+    pub time_us: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    /// `None` は「何も判定しない」。
+    pub verdict: Option<Verdict>,
+    pub combo_op: ComboOp,
+    /// `Some` のときは表の値の代わりに使う（1/10000 単位）。
+    pub gauge_delta: Option<i32>,
+    /// `Some` のときは表の値の代わりに使う（1/1000 点）。
+    pub score_delta: Option<i64>,
+    /// 次にプラグインを呼んでほしい時刻（絶対時刻 µs）。`None` は「表から計算した締め切りだけ」。
+    pub next_deadline_us: Option<i64>,
+    /// RawInput から作った押下・離し。
+    pub edges: Vec<InputEdge>,
+}
+
+impl Response {
+    pub fn decode(bytes: &[u8], event: &Event) -> Result<Self, PluginError> {
+        let bad = PluginError::InvalidResponse;
+        if bytes.len() < RESPONSE_HEADER_BYTES {
+            return Err(bad("short response"));
+        }
+        if bytes[52..64].iter().any(|&b| b != 0) {
+            return Err(bad("reserved bytes are not zero"));
+        }
+        let action = get_u32(bytes, 0);
+        let verdict = match action {
+            0 => None,
+            1 => {
+                let cand = get_i32(bytes, 4);
+                let candidate = match cand {
+                    -1 => None,
+                    c if (c as usize) < event.candidates.len() && c >= 0 => Some(c as usize),
+                    _ => return Err(bad("candidate index is out of range")),
+                };
+                let judge = match get_u32(bytes, 8) {
+                    0 => Judge::PGreat,
+                    1 => Judge::Great,
+                    2 => Judge::Good,
+                    3 => Judge::Bad,
+                    4 => Judge::Poor,
+                    5 => Judge::EmptyPoor,
+                    _ => return Err(bad("unknown judge")),
+                };
+                let timing = match get_u32(bytes, 12) {
+                    0 => None,
+                    1 => Some(TimingSide::Fast),
+                    2 => Some(TimingSide::Slow),
+                    _ => return Err(bad("unknown timing")),
+                };
+                let note_effect = match get_u32(bytes, 16) {
+                    0 => NoteEffect::Keep,
+                    1 => NoteEffect::Consume,
+                    2 => NoteEffect::Hold,
+                    3 => NoteEffect::Fail,
+                    _ => return Err(bad("unknown note_effect")),
+                };
+                if candidate.is_none() && note_effect != NoteEffect::Keep {
+                    return Err(bad("note_effect needs a candidate"));
+                }
+                Some(Verdict { candidate, judge, timing, note_effect })
+            }
+            _ => return Err(bad("unknown action")),
+        };
+        let combo_op = match get_u32(bytes, 20) {
+            0 => ComboOp::Default,
+            1 => ComboOp::Increment,
+            2 => ComboOp::Hold,
+            3 => ComboOp::Break,
+            _ => return Err(bad("unknown combo_op")),
+        };
+        let flags = get_u32(bytes, 28);
+        if flags & !0b11 != 0 {
+            return Err(bad("unknown response flags"));
+        }
+        let next = get_i64(bytes, 40);
+        let next_deadline_us = if next == NO_DEADLINE {
+            None
+        } else if next < event.time_us {
+            return Err(bad("next_deadline is in the past"));
+        } else {
+            Some(next)
+        };
+        let edge_count = get_u32(bytes, 48) as usize;
+        if edge_count > MAX_EDGES {
+            return Err(bad("too many input edges"));
+        }
+        if bytes.len() < RESPONSE_HEADER_BYTES + edge_count * EDGE_BYTES {
+            return Err(bad("short response"));
+        }
+        let mut edges = Vec::with_capacity(edge_count);
+        for i in 0..edge_count {
+            let o = RESPONSE_HEADER_BYTES + i * EDGE_BYTES;
+            let lane = Lane::ALL
+                .get(get_u32(bytes, o) as usize)
+                .copied()
+                .ok_or_else(|| bad("edge lane is out of range"))?;
+            let press = match get_u32(bytes, o + 4) {
+                0 => true,
+                1 => false,
+                _ => return Err(bad("unknown edge kind")),
+            };
+            edges.push(InputEdge { lane, press, time_us: get_i64(bytes, o + 8) });
+        }
+        Ok(Self {
+            verdict,
+            combo_op,
+            gauge_delta: (flags & 1 != 0).then(|| get_i32(bytes, 24)),
+            score_delta: (flags & 2 != 0).then(|| get_i64(bytes, 32)),
+            next_deadline_us,
+            edges,
+        })
+    }
+}
+
+fn put_u32(b: &mut [u8], o: usize, v: u32) {
+    b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+}
+fn put_i32(b: &mut [u8], o: usize, v: i32) {
+    b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+}
+fn put_i64(b: &mut [u8], o: usize, v: i64) {
+    b[o..o + 8].copy_from_slice(&v.to_le_bytes());
+}
+fn get_u32(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+fn get_i32(b: &[u8], o: usize) -> i32 {
+    i32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+fn get_i64(b: &[u8], o: usize) -> i64 {
+    i64::from_le_bytes(b[o..o + 8].try_into().unwrap())
+}

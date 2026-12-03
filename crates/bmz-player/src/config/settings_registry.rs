@@ -68,6 +68,7 @@ impl SettingsEntryId {
         Self::PlayKeysoundOnMiss,
         Self::PlayExitHoldMs,
         Self::NoteRetention,
+        Self::ReadyFirstNotes,
         Self::ShowLnTailCap,
         Self::GuideSe,
     ];
@@ -279,6 +280,7 @@ impl SettingsEntryId {
             Self::HideMisslayerOnGood => "MISSLAYER GOOD CLEAR",
             Self::PlayKeysoundOnMiss => "MISS KEYSOUND",
             Self::NoteRetention => "NOTE RETENTION",
+            Self::ReadyFirstNotes => "READY FIRST NOTES",
             Self::ShowLnTailCap => "LN TAIL CAP",
             Self::ShowHiddenNotes => "SHOW HIDDEN NOTES",
             Self::GuideSe => "GUIDE SE",
@@ -422,6 +424,7 @@ impl SettingsEntryId {
             Self::HideMisslayerOnGood => "settings-entry-description-hide-misslayer-on-good",
             Self::PlayKeysoundOnMiss => "settings-entry-description-play-keysound-on-miss",
             Self::NoteRetention => "settings-entry-description-note-retention",
+            Self::ReadyFirstNotes => "settings-entry-description-ready-first-notes",
             Self::ShowLnTailCap => "settings-entry-description-show-ln-tail-cap",
             Self::ShowHiddenNotes => "settings-entry-description-show-hidden-notes",
             Self::GuideSe => "settings-entry-description-guide-se",
@@ -950,6 +953,11 @@ mod tests {
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::NoteRetention, 1));
         assert!(profile.play.note_retention);
         assert_eq!(format_settings_value(&profile, SettingsEntryId::NoteRetention), "ON");
+        assert!(!profile.play.ready_first_notes, "READY FIRST NOTES defaults to OFF");
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::ReadyFirstNotes), "OFF");
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::ReadyFirstNotes, 1));
+        assert!(profile.play.ready_first_notes);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::ReadyFirstNotes), "ON");
 
         profile.play.misslayer_duration_ms = 4_980;
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::MisslayerDurationMs, 50));

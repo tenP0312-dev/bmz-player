@@ -348,6 +348,7 @@ impl WinitApp {
         if let Some(slots) = self.play_preload_gamepad_slots(chart_id) {
             session_options.gamepad_slots = slots;
         }
+        session_options.ready_first_notes = self.boot.profile_config.play.ready_first_notes;
         // CLIの一時上書き中とコースのNoSpeed制約中は、profileの量を書き換えない。
         if self.boot.profile_config.cli_play.is_none()
             && session_options.speed_constraint != bmz_core::course::CourseSpeedConstraint::NoSpeed

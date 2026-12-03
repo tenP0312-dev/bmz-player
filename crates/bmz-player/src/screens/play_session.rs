@@ -123,6 +123,8 @@ pub struct PlaySessionOptions {
     /// Preload workers read archive chart assets into memory. Other callers import only the
     /// chart, so the window thread never decodes an archive.
     pub read_archive_assets: bool,
+    /// Profile option: show the first hit notes during READY (display only).
+    pub ready_first_notes: bool,
     /// Profile slot for per-key presentation settings and bindings; `None` uses
     /// the played chart mode. G-BATTLE passes the source 5K/7K mode while the
     /// chart is expanded to 10K/14K. D-BATTLE ignores this override and always
@@ -444,6 +446,7 @@ impl Default for PlaySessionOptions {
         Self {
             compare_rules: false,
             read_archive_assets: false,
+            ready_first_notes: false,
             play_config_key_mode: None,
             session_mode: SessionMode::Normal,
             autoplay: false,

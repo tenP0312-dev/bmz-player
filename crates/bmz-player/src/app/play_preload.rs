@@ -217,5 +217,6 @@ pub(super) fn play_preload_session_options(
     options.hs_fix = hs_fix_option_from_profile(profile.play_mode_config(key_mode).hs_fix);
     let mut session_options = play_session_options_from_start(app_config, options);
     session_options.play_config_key_mode = Some(key_mode);
+    session_options.ready_first_notes = profile.play.ready_first_notes;
     session_options
 }

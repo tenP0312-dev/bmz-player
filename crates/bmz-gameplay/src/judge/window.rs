@@ -1,7 +1,7 @@
 use bmz_chart::model::{JudgeRankEvent, JudgeRankKind, JudgeRankSpec};
 use bmz_core::lane::KeyMode;
 
-use crate::rule::RuleMode;
+use crate::rule::{BaseWindowSet, RankTable, RuleMode, WindowRanking};
 
 use super::model::{JudgeWindow, JudgeWindows};
 
@@ -34,16 +34,16 @@ pub fn judge_rank_to_percent_optional(rank: Option<i32>) -> i32 {
 }
 
 pub fn judge_rank_to_percent_for_rule_mode(rank: i32, rule_mode: RuleMode) -> i32 {
-    match rule_mode {
-        RuleMode::Lr2Oraja => lr2oraja_judge_rank_to_percent(rank),
-        RuleMode::Beatoraja | RuleMode::Dx => judge_rank_to_percent(rank),
+    match rule_mode.profile().rank_table {
+        RankTable::Lr2 => lr2oraja_judge_rank_to_percent(rank),
+        RankTable::Beatoraja => judge_rank_to_percent(rank),
     }
 }
 
 pub fn judge_rank_to_percent_optional_for_rule_mode(rank: Option<i32>, rule_mode: RuleMode) -> i32 {
-    match rule_mode {
-        RuleMode::Lr2Oraja => rank.map(lr2oraja_judge_rank_to_percent).unwrap_or(75),
-        RuleMode::Beatoraja | RuleMode::Dx => judge_rank_to_percent_optional(rank),
+    match rule_mode.profile().rank_table {
+        RankTable::Lr2 => rank.map(lr2oraja_judge_rank_to_percent).unwrap_or(75),
+        RankTable::Beatoraja => judge_rank_to_percent_optional(rank),
     }
 }
 
@@ -59,9 +59,9 @@ pub fn judge_rank_spec_to_percent_optional_for_keymode_and_rule_mode(
     key_mode: KeyMode,
     rule_mode: RuleMode,
 ) -> i32 {
-    match rule_mode {
-        RuleMode::Lr2Oraja => lr2oraja_judge_rank_spec_to_percent(spec),
-        RuleMode::Beatoraja | RuleMode::Dx => beatoraja_judge_rank_spec_to_percent(spec, key_mode),
+    match rule_mode.profile().rank_table {
+        RankTable::Lr2 => lr2oraja_judge_rank_spec_to_percent(spec),
+        RankTable::Beatoraja => beatoraja_judge_rank_spec_to_percent(spec, key_mode),
     }
 }
 
@@ -195,10 +195,12 @@ pub fn judge_window_for_rule_mode_and_keymode(
     rule_mode: RuleMode,
     key_mode: KeyMode,
 ) -> JudgeWindow {
-    match rule_mode {
-        RuleMode::Beatoraja => beatoraja_judge_window_for_rank_and_keymode(base, percent, key_mode),
-        RuleMode::Lr2Oraja => lr2oraja_judge_window_for_rank(base, percent),
-        RuleMode::Dx => base,
+    match rule_mode.profile().window_ranking {
+        WindowRanking::Beatoraja => {
+            beatoraja_judge_window_for_rank_and_keymode(base, percent, key_mode)
+        }
+        WindowRanking::Lr2 => lr2oraja_judge_window_for_rank(base, percent),
+        WindowRanking::Fixed => base,
     }
 }
 
@@ -227,10 +229,10 @@ impl JudgeWindowRates {
         rule_mode: RuleMode,
         key_mode: KeyMode,
     ) -> JudgeWindows {
-        let ranked = |window| match rule_mode {
-            RuleMode::Beatoraja => beatoraja_ranked_window(window, percent, key_mode),
-            RuleMode::Lr2Oraja => lr2oraja_judge_window_for_rank(window, percent),
-            RuleMode::Dx => window,
+        let ranked = |window| match rule_mode.profile().window_ranking {
+            WindowRanking::Beatoraja => beatoraja_ranked_window(window, percent, key_mode),
+            WindowRanking::Lr2 => lr2oraja_judge_window_for_rank(window, percent),
+            WindowRanking::Fixed => window,
         };
         // The 5K BSS table has a raw GOOD narrower than GREAT. Nest the bands only after both rates.
         self.apply(JudgeWindows {
@@ -265,11 +267,11 @@ pub const fn note_judge_window_for_rule_mode(
     key_mode: KeyMode,
     rule_mode: RuleMode,
 ) -> JudgeWindow {
-    match rule_mode {
-        RuleMode::Beatoraja => beatoraja_note_judge_window_for_keymode(key_mode),
-        RuleMode::Lr2Oraja => lr2oraja_note_judge_window(),
+    match rule_mode.profile().base_windows {
+        BaseWindowSet::Beatoraja => beatoraja_note_judge_window_for_keymode(key_mode),
+        BaseWindowSet::Lr2 => lr2oraja_note_judge_window(),
         // PMS 5K/9K はどちらも K9 として取り込まれる。beatoraja 5K (K5) は IIDX 判定。
-        RuleMode::Dx => match key_mode {
+        BaseWindowSet::Dx => match key_mode {
             KeyMode::K9 => dx_pop_note_judge_window(),
             _ => dx_note_judge_window(),
         },
@@ -280,10 +282,10 @@ pub const fn judge_windows_for_keymode_and_rule_mode(
     key_mode: KeyMode,
     rule_mode: RuleMode,
 ) -> JudgeWindows {
-    match rule_mode {
-        RuleMode::Beatoraja => beatoraja_judge_windows_for_keymode(key_mode),
-        RuleMode::Lr2Oraja => lr2oraja_judge_windows(),
-        RuleMode::Dx => match key_mode {
+    match rule_mode.profile().base_windows {
+        BaseWindowSet::Beatoraja => beatoraja_judge_windows_for_keymode(key_mode),
+        BaseWindowSet::Lr2 => lr2oraja_judge_windows(),
+        BaseWindowSet::Dx => match key_mode {
             KeyMode::K9 => dx_pop_judge_windows(),
             _ => dx_judge_windows(),
         },
@@ -708,10 +710,13 @@ pub const fn replay_judge_windows_for_keymode_and_rule_mode(
     rule_mode: RuleMode,
     legacy_dx_pop: bool,
 ) -> JudgeWindows {
-    match (rule_mode, key_mode, legacy_dx_pop) {
-        (RuleMode::Dx, KeyMode::K9, true) => dx_pop_legacy_judge_windows(),
-        _ => judge_windows_for_keymode_and_rule_mode(key_mode, rule_mode),
+    if legacy_dx_pop
+        && rule_mode.profile().legacy_pop_replay_windows
+        && matches!(key_mode, KeyMode::K9)
+    {
+        return dx_pop_legacy_judge_windows();
     }
+    judge_windows_for_keymode_and_rule_mode(key_mode, rule_mode)
 }
 
 /// 譜面ヘッダ `#RANK` と `#EXRANK` イベントから、指定時刻の判定倍率 (%) を求める。
@@ -736,11 +741,12 @@ pub fn judge_percent_at_time_for_keymode(
         key_mode,
         rule_mode,
     );
-    if rule_mode == RuleMode::Dx {
+    let profile = rule_mode.profile();
+    if let Some(fixed) = profile.fixed_percent {
         // DX MODE uses JudgeProperty.IIDX with fixed windows; rank headers/events are ignored.
-        return 100;
+        return fixed;
     }
-    if matches!(rule_mode, RuleMode::Beatoraja | RuleMode::Lr2Oraja) {
+    if !profile.exrank_events_applied {
         // Compatibility: beatoraja/LR2oraja keep #EXRANK/A0 out of the runtime rank path.
         // BMZ still imports those events, but does not apply them to compatible modes.
         return percent;

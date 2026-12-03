@@ -7,9 +7,7 @@ pub fn configured_provider_key(entry: &IrProviderConfig) -> Option<&str> {
 
 pub fn configured_provider_display_name(entry: &IrProviderConfig) -> Option<&str> {
     let provider_key = configured_provider_key(entry)?;
-    if crate::ir::bokutachi::is_config(entry) {
-        Some("Bokutachi")
-    } else if crate::ir::bms_ir::is_bms_ir_config(entry) {
+    if crate::ir::bms_ir::is_bms_ir_config(entry) {
         Some("BMS-IR")
     } else if crate::ir::rian_ir::is_rian_ir_config(entry) {
         Some("rianIR")

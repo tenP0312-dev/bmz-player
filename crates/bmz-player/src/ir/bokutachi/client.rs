@@ -123,6 +123,7 @@ pub(crate) fn valid_id(value: &str) -> bool {
 
 impl BokutachiClient {
     pub fn new(base_url: &str) -> Result<Self> {
+        crate::fork_policy::ensure_ir_origin_allowed(base_url, "Bokutachi")?;
         let origin = crate::ir::credentials::credential_origin(base_url)?;
         let http = Client::builder()
             .timeout(std::time::Duration::from_secs(20))

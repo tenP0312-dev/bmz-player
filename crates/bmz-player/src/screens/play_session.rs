@@ -120,6 +120,8 @@ impl SRandomScheme {
 #[derive(Debug, Clone)]
 pub struct PlaySessionOptions {
     pub compare_rules: bool,
+    /// 判定プラグイン。あるときは内蔵ルールの代わりにこの規則で採点する。
+    pub judge_plugin: Option<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>,
     /// Preload workers read archive chart assets into memory. Other callers import only the
     /// chart, so the window thread never decodes an archive.
     pub read_archive_assets: bool,
@@ -445,6 +447,7 @@ impl Default for PlaySessionOptions {
     fn default() -> Self {
         Self {
             compare_rules: false,
+            judge_plugin: None,
             read_archive_assets: false,
             ready_first_notes: false,
             play_config_key_mode: None,

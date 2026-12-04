@@ -404,6 +404,33 @@ impl GameSession {
         })
     }
 
+    /// 判定プラグインを使う。表（判定窓・ゲージ・採点）を差し替え、出来事は判定エンジンが
+    /// プラグインへ聞く。セッションを作った直後、プレイ開始前に呼ぶ。
+    pub fn install_plugin_rule(&mut self, rule: std::sync::Arc<crate::plugin_rule::PluginRule>) {
+        let windows = rule.windows();
+        self.base_judge_windows = windows;
+        self.base_judge_window = windows.note;
+        self.judge.install_plugin(rule.clone());
+        self.judge.set_window_set(windows);
+        self.gauge = rule.gauge_state();
+        self.score = rule.score_state();
+    }
+
+    /// 判定プラグインが失敗したときの理由。あれば、そのプレイは止まっている。
+    pub fn plugin_failure(&self) -> Option<&str> {
+        self.judge.plugin_failure()
+    }
+
+    /// 判定プラグインが失敗したら、そのプレイを止める（結果は保存しない）。
+    pub(super) fn stop_on_plugin_failure(&mut self) {
+        if self.judge.plugin_failure().is_some()
+            && matches!(self.state, PlayState::Ready | PlayState::Playing)
+        {
+            self.state = PlayState::Failed;
+            self.manually_stopped = true;
+        }
+    }
+
     /// 手動中断を、gameplay の所有スレッドで現在の状態に対して再確認してから適用する。
     ///
     /// 全ノーツ処理後・採点確定後・終了後に届いた要求は、確定済みの結果を

@@ -46,6 +46,10 @@ pub struct PlaySessionObservation {
     pub exhausted: bool,
     pub settled: bool,
     pub battle_opponent: Option<BattleObservation>,
+    /// 判定プラグインが失敗した理由。あれば、そのプレイは止まっている。
+    pub plugin_failure: Option<String>,
+    /// 判定プラグインで遊んでいる（id）。
+    pub judge_plugin: Option<String>,
 }
 
 #[derive(Clone)]
@@ -96,6 +100,8 @@ impl PlaySessionObservation {
                 .independent
                 .as_ref()
                 .map(|opponent| BattleObservation { chart: Arc::clone(&opponent.chart) }),
+            plugin_failure: session.plugin_failure().map(str::to_owned),
+            judge_plugin: session.judge.plugin().map(|rule| rule.id().to_owned()),
         }
     }
 

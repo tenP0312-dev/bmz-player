@@ -1127,6 +1127,8 @@ toast-everything-fallback = { $count ->
    *[other] Everything was unavailable, so { $count } song folders were searched without it: { $reason }
   }
 toast-chart-unavailable = Chart unavailable: { $error }
+toast-judge-plugin-error = Judge plugin error: { $error }
+toast-judge-plugin-missing = The judge plugin "{ $name }" is needed (data/judges/{ $name }.wasm)
 score-import-summary = scanned { $scanned }, matched { $matched }, imported { $imported }, corrected { $corrected }, skipped { $skipped }, failed { $failed }
 score-import-player-stats-imported = Imported cumulative player statistics.
 score-import-player-stats-failed = Could not import cumulative player statistics. { $error }
@@ -1641,3 +1643,8 @@ quick-menu-result-replay-1 = Save replay to slot 1
 quick-menu-result-replay-2 = Save replay to slot 2
 quick-menu-result-replay-3 = Save replay to slot 3
 quick-menu-result-replay-4 = Save replay to slot 4
+settings-category-system = System
+settings-folder-toggle-help = Choose ON or OFF. The change is saved when you confirm. Cancel to leave it as it is.
+settings-library-data-migration = Open data import
+settings-library-data-migration-help = Opens the BMZ menu on the data import page. Import scores, replays and the beatoraja song database there.
+settings-ir-send-policy-help = Choose when scores are sent to BMS-IR. The change is saved when you confirm.

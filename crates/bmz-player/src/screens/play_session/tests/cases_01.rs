@@ -784,3 +784,24 @@ fn build_game_session_applies_dx_rule_mode() {
         .expect("Hard gauge present");
     assert_eq!(hard.definition.values, [0.16, 0.16, 0.0, -4.5, -9.0, -4.5]);
 }
+
+#[test]
+fn judge_plugin_replaces_windows_gauge_and_score_in_the_built_session() {
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    let options = PlaySessionOptions {
+        judge_plugin: Some(crate::judge_plugins::test_support::fixed_window_rule()),
+        ..Default::default()
+    };
+    let session = build_game_session(Arc::new(chart()), &profile, options);
+    assert_eq!(session.judge.plugin().map(|rule| rule.id()), Some("fixed-window"));
+    assert_eq!(session.base_judge_windows.note.pgreat_us, 20_000);
+    assert_eq!(session.judge.window_set.note.bad_slow_us, 150_000);
+    assert_eq!(session.gauge.gauges.len(), 1);
+    assert!(session.score.point_table.is_some());
+    assert!(session.comparisons.is_empty());
+
+    // 選んでいないときは、今までの内蔵ルールのまま。
+    let session = build_game_session(Arc::new(chart()), &profile, PlaySessionOptions::default());
+    assert!(session.judge.plugin().is_none());
+    assert!(session.score.point_table.is_none());
+}

@@ -1,6 +1,6 @@
 [package]
 name = "bmz-judge-plugin"
-description = "Loads WASM judge plugins (ABI v0) with wasmi. Not connected to gameplay yet."
+description = "Loads WASM judge plugins (ABI v0) with wasmi."
 edition.workspace = true
 version.workspace = true
 license.workspace = true

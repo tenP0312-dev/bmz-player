@@ -13,6 +13,8 @@ use crate::config::profile_config::ProfileConfig;
 use crate::config::settings_registry::{SettingsEntryId, format_settings_value};
 use crate::i18n::{AppLocale, Localizer};
 use crate::screens::select_model::SelectItem;
+use crate::screens::settings_library as library;
+pub use crate::screens::settings_library::SettingsToggle;
 use crate::ui::{Lr2SkinItemChoices, Lr2SkinTarget};
 
 pub const CONFIG_ROOT_PATH: &str = "bmz-settings:";
@@ -33,6 +35,12 @@ const CONFIG_UI_PATH: &str = "bmz-settings:ui";
 const CONFIG_PROFILE_PATH: &str = "bmz-settings:profile";
 const CONFIG_SKIN_PATH: &str = "bmz-settings:skin";
 const CONFIG_SKIN_PREFIX: &str = "bmz-settings:skin:";
+const CONFIG_LIBRARY_PATH: &str = "bmz-settings:library";
+const CONFIG_LIBRARY_SONGS_PATH: &str = "bmz-settings:library:songs";
+const CONFIG_LIBRARY_TABLES_PATH: &str = "bmz-settings:library:tables";
+const CONFIG_LIBRARY_DOWNLOADS_PATH: &str = "bmz-settings:library:downloads";
+const CONFIG_IR_PATH: &str = "bmz-settings:ir";
+const CONFIG_SYSTEM_PATH: &str = "bmz-settings:system";
 pub const CONFIG_KEYS_PATH: &str = "bmz-settings:keys";
 const CONFIG_KEYS_COMMON_SELECT_PATH: &str = "bmz-settings:keys:common";
 const CONFIG_KEYS_PLAY_PATH: &str = "bmz-settings:keys:play";
@@ -58,6 +66,12 @@ pub enum SettingsPath<'a> {
     Profile,
     Skin,
     SkinSlot(Lr2SkinTarget),
+    Library,
+    LibrarySongs,
+    LibraryTables,
+    LibraryDownloads,
+    Ir,
+    System,
     KeysRoot,
     KeysCommonSelect,
     KeysPlay,
@@ -90,6 +104,12 @@ pub fn parse_settings_path(path: &str) -> Option<SettingsPath<'_>> {
             Lr2SkinTarget::from_key(key)
                 .map_or(SettingsPath::Unknown(rest), SettingsPath::SkinSlot),
         ),
+        "library" => Some(SettingsPath::Library),
+        "library:songs" => Some(SettingsPath::LibrarySongs),
+        "library:tables" => Some(SettingsPath::LibraryTables),
+        "library:downloads" => Some(SettingsPath::LibraryDownloads),
+        "ir" => Some(SettingsPath::Ir),
+        "system" => Some(SettingsPath::System),
         "keys" => Some(SettingsPath::KeysRoot),
         "keys:common" | "keys:select" => Some(SettingsPath::KeysCommonSelect),
         "keys:play" => Some(SettingsPath::KeysPlay),
@@ -150,6 +170,18 @@ pub fn settings_breadcrumb_for_locale(path: &str, locale: AppLocale) -> String {
             text.text("settings-category-skin"),
             target.scene_label(text)
         ),
+        Some(SettingsPath::Library) => breadcrumb(&root, &text.text("settings-nav-library")),
+        Some(SettingsPath::LibrarySongs) => {
+            library_breadcrumb(&root, text, "settings-song-folders")
+        }
+        Some(SettingsPath::LibraryTables) => {
+            library_breadcrumb(&root, text, "settings-tables-title")
+        }
+        Some(SettingsPath::LibraryDownloads) => {
+            library_breadcrumb(&root, text, "settings-downloads-title")
+        }
+        Some(SettingsPath::Ir) => breadcrumb(&root, &text.text("profile-ir-title")),
+        Some(SettingsPath::System) => breadcrumb(&root, &text.text("settings-category-system")),
         Some(SettingsPath::KeysRoot) => breadcrumb(&root, &text.text("settings-category-keys")),
         Some(SettingsPath::KeysCommonSelect) => format!(
             "{} > {} > {}",
@@ -178,6 +210,10 @@ pub fn settings_breadcrumb_for_locale(path: &str, locale: AppLocale) -> String {
 
 fn breadcrumb(root: &str, section: &str) -> String {
     format!("{root} > {section}")
+}
+
+fn library_breadcrumb(root: &str, text: Localizer, leaf_key: &str) -> String {
+    format!("{} > {} > {}", root, text.text("settings-nav-library"), text.text(leaf_key))
 }
 
 fn assist_breadcrumb(root: &str, text: Localizer, leaf_key: &str) -> String {
@@ -275,6 +311,15 @@ pub enum SettingsChoiceTarget {
     /// One customize row (option or file selection) of a skin type's current skin.
     /// The index is the row's position in the skin's customize list.
     SkinItem(Lr2SkinTarget, usize),
+    /// An ON / OFF setting of the library, IR or system folder.
+    Toggle(SettingsToggle),
+    /// The song folder / difficulty table at this index of the config list.
+    /// The index is the row's position when the folder was built.
+    SongRootEnabled(usize),
+    SongRootRecursive(usize),
+    TableEnabled(usize),
+    LogLevel,
+    IrSendPolicy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,6 +356,14 @@ pub enum SettingsActionKind {
     GamepadAutoAssign,
     GamepadSwap,
     GamepadClearAssignment,
+    /// Rescan the library (changed charts only).
+    LibraryRescan,
+    /// Re-parse every chart.
+    LibraryReparseAll,
+    /// Fetch every enabled difficulty table.
+    FetchEnabledTables,
+    /// Open the BMZ menu's data migration page.
+    OpenDataMigration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -330,6 +383,8 @@ pub struct SettingsFolderExtras {
     pub profiles: Vec<(String, String)>,
     /// The skin type folder being shown.
     pub skin: Option<SkinFolderExtras>,
+    /// Fetched difficulty tables as `(source url, name)`.
+    pub table_names: Vec<(String, String)>,
 }
 
 /// What the folder of one skin type needs from the installed skins.
@@ -343,7 +398,8 @@ pub struct SkinFolderExtras {
 }
 
 impl SettingsFolderExtras {
-    pub const EMPTY: Self = Self { gamepads: Vec::new(), profiles: Vec::new(), skin: None };
+    pub const EMPTY: Self =
+        Self { gamepads: Vec::new(), profiles: Vec::new(), skin: None, table_names: Vec::new() };
 }
 
 pub fn settings_root_item() -> SelectItem {
@@ -457,6 +513,24 @@ pub fn load_settings_items_for_config(
                 summary: None,
             },
             SelectItem::Folder {
+                path: CONFIG_LIBRARY_PATH.to_string(),
+                name: text.text("settings-nav-library"),
+                kind: SelectRowKind::SettingsFolder,
+                summary: None,
+            },
+            SelectItem::Folder {
+                path: CONFIG_IR_PATH.to_string(),
+                name: text.text("profile-ir-title"),
+                kind: SelectRowKind::SettingsFolder,
+                summary: None,
+            },
+            SelectItem::Folder {
+                path: CONFIG_SYSTEM_PATH.to_string(),
+                name: text.text("settings-category-system"),
+                kind: SelectRowKind::SettingsFolder,
+                summary: None,
+            },
+            SelectItem::Folder {
                 path: CONFIG_KEYS_PATH.to_string(),
                 name: text.text("settings-category-keys"),
                 kind: SelectRowKind::SettingsFolder,
@@ -486,6 +560,20 @@ pub fn load_settings_items_for_config(
         Some(SettingsPath::Skin) => skin_folder_items(locale),
         Some(SettingsPath::SkinSlot(target)) => {
             skin_slot_items(locale, target, profile_config, extras)
+        }
+        Some(SettingsPath::Library) => library_folder_items(locale),
+        Some(SettingsPath::LibrarySongs) => {
+            library::song_folder_items(locale, app_config, profile_config)
+        }
+        Some(SettingsPath::LibraryTables) => {
+            library::table_folder_items(locale, app_config, profile_config, extras)
+        }
+        Some(SettingsPath::LibraryDownloads) => {
+            library::download_folder_items(locale, app_config, profile_config)
+        }
+        Some(SettingsPath::Ir) => library::ir_folder_items(locale, app_config, profile_config),
+        Some(SettingsPath::System) => {
+            library::system_folder_items(locale, app_config, profile_config)
         }
         Some(SettingsPath::KeysRoot) => key_mode_folder_items(locale),
         Some(SettingsPath::KeysCommonSelect) => {
@@ -697,6 +785,20 @@ fn profile_items(
     })]
 }
 
+fn library_folder_items(locale: AppLocale) -> Vec<SelectItem> {
+    let text = Localizer::new(locale);
+    let mut items: Vec<SelectItem> = [
+        (CONFIG_LIBRARY_SONGS_PATH, "settings-song-folders"),
+        (CONFIG_LIBRARY_TABLES_PATH, "settings-tables-title"),
+        (CONFIG_LIBRARY_DOWNLOADS_PATH, "settings-downloads-title"),
+    ]
+    .into_iter()
+    .map(|(path, label)| settings_folder(path, text.text(label)))
+    .collect();
+    items.extend(library::library_root_actions(locale));
+    items
+}
+
 fn skin_folder_items(locale: AppLocale) -> Vec<SelectItem> {
     let text = Localizer::new(locale);
     Lr2SkinTarget::ALL
@@ -836,7 +938,7 @@ mod tests {
     #[test]
     fn settings_root_lists_categories() {
         let items = load_settings_items(CONFIG_ROOT_PATH);
-        assert_eq!(items.len(), 15);
+        assert_eq!(items.len(), 18);
         assert!(matches!(items.first(), Some(SelectItem::SettingsClose)));
         assert!(matches!(
             settings_root_item(),

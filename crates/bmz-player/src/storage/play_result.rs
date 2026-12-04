@@ -120,6 +120,26 @@ pub fn store_play_result(
     result: &PlayResult,
     request: StorePlayResultRequest,
 ) -> Result<StoredPlayResult> {
+    store_play_result_with_judge_plugin(
+        score_db,
+        profile_paths,
+        replay_config,
+        result,
+        request,
+        None,
+    )
+}
+
+/// `store_play_result` に、判定プラグインの印（リプレイに残す）を足したもの。
+/// `score_db` と `profile_paths` は、そのプラグインの記録先を渡す。
+pub fn store_play_result_with_judge_plugin(
+    score_db: &mut ScoreDatabase,
+    profile_paths: &ProfilePaths,
+    replay_config: &ReplayConfig,
+    result: &PlayResult,
+    request: StorePlayResultRequest,
+    judge_plugin: Option<super::replay::ReplayJudgePlugin>,
+) -> Result<StoredPlayResult> {
     let arrange = request.arrange;
     let arrange_2p = request.arrange_2p;
     let rule_mode = bmz_gameplay::rule::RuleMode::from_str_opt(&request.rule_mode)
@@ -158,6 +178,7 @@ pub fn store_play_result(
             )
             .with_freq_semitones(request.freq_semitones);
             replay.freq_audio_mode = request.freq_audio_mode;
+            replay.judge_plugin = judge_plugin;
             replay.lr2_seed = request.lr2_seed;
             replay.judge_algorithm = Some(request.judge_algorithm);
             match save_play_history_replay(profile_paths, &replay, result.chart_sha256) {

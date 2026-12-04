@@ -966,3 +966,39 @@ fn backfill_uses_the_current_copy_when_a_provisional_copy_of_the_same_chart_exis
     .unwrap();
     assert_eq!((report.enqueued, report.skipped_provisional_chart), (1, 0));
 }
+
+#[test]
+fn backfill_skips_histories_whose_rule_cannot_be_sent_to_ir() {
+    let (score_db, library_db, ir_config, ids) = paging_fixture(4);
+    let mut network_db = test_network_db();
+    // 内蔵の oraja（送れる）、DX、空（古い行）、判定プラグインの印のついた不明なルール。
+    for (id, rule_mode) in
+        [(ids[0], "Beatoraja"), (ids[1], "Dx"), (ids[2], ""), (ids[3], "plugin:osu")]
+    {
+        score_db
+            .conn()
+            .execute(
+                "UPDATE score_history SET rule_mode = ?2 WHERE id = ?1",
+                rusqlite::params![id, rule_mode],
+            )
+            .unwrap();
+    }
+
+    let report = enqueue_local_score_jobs_with_scan(
+        std::path::Path::new("."),
+        &ir_config,
+        &score_db,
+        &library_db,
+        &mut network_db,
+        &IrLocalUploadOptions::default(),
+        1_800_000_000,
+        &mut IrLocalUploadScan::default(),
+    )
+    .unwrap();
+
+    assert_eq!((report.enqueued, report.skipped_not_ir_eligible), (1, 3));
+    assert!(network_db.has_ir_score_job("bmz", "account-a", IrJobKind::Score, ids[0]).unwrap());
+    for id in &ids[1..] {
+        assert!(!network_db.has_ir_score_job("bmz", "account-a", IrJobKind::Score, *id).unwrap());
+    }
+}

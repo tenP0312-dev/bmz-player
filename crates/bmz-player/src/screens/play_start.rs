@@ -387,7 +387,6 @@ pub fn play_session_options_from_start(
         && start_options.replay_player.is_none();
     // 判定プラグインは単曲の手動プレイだけ。それ以外は内蔵ルールで動く。
     let judge_plugin = start_options.judge_plugin.clone().filter(|_| manual_single_play);
-    let judge_plugin_active = judge_plugin.is_some();
     PlaySessionOptions {
         read_archive_assets: start_options.read_archive_assets,
         // プラグインのプレイでは、内蔵ルールを裏で同時に採点しない（Issue #26）。
@@ -401,8 +400,7 @@ pub fn play_session_options_from_start(
         seven_to_nine_pattern: start_options.seven_to_nine_pattern,
         seven_to_nine_type: start_options.seven_to_nine_type,
         seven_to_nine_rule_mode: start_options.seven_to_nine_rule_mode,
-        // 判定プラグインのプレイは、この版では保存しない（記録先は別の DB。次の段階）。
-        score_save_disabled: start_options.score_save_disabled || judge_plugin_active,
+        score_save_disabled: start_options.score_save_disabled,
         playback_rate_percent: start_options.base_playback_rate_percent(),
         freq_semitones: start_options.freq_semitones,
         freq_audio_mode: start_options.freq_audio_mode,
@@ -1214,7 +1212,7 @@ mod tests {
     }
 
     #[test]
-    fn judge_plugin_is_used_only_for_manual_single_plays_and_disables_saving() {
+    fn judge_plugin_is_used_only_for_manual_single_plays() {
         let rule = crate::judge_plugins::test_support::fixed_window_rule();
         let app = AppConfig::default();
         let options = |start| play_session_options_from_start(&app, start);
@@ -1223,9 +1221,9 @@ mod tests {
 
         let manual = options(with_plugin());
         assert!(manual.judge_plugin.is_some());
-        // 内蔵ルールの同時採点は使わず、記録は保存しない。
+        // 内蔵ルールの同時採点は使わない。記録は、プラグインごとの記録先に保存する。
         assert!(!manual.compare_rules);
-        assert!(manual.score_save_disabled);
+        assert!(!manual.score_save_disabled);
 
         for rejected in [
             PlayStartOptions { autoplay: true, ..with_plugin() },

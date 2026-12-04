@@ -13,6 +13,11 @@ pub(super) struct EnqueueIrCourseJobRequest<'a> {
     pub(super) random_seed: Option<i64>,
 }
 
+/// コースのプレイを IR に送ってよい判定か。内蔵の oraja 判定と LR2 判定だけ。
+pub(super) fn course_rule_allows_ir(rule_mode: bmz_gameplay::rule::RuleMode) -> bool {
+    bmz_gameplay::judge_id::JudgeId::Builtin(rule_mode).ir_eligible()
+}
+
 impl WinitApp {
     pub(super) fn course_kaleid_provenance(
         &self,
@@ -137,7 +142,7 @@ impl WinitApp {
             random_seed,
         } = request;
         // IR に送れない判定（プラグイン・DX MODE）のコースは、どの IR にも送らない。
-        if !bmz_gameplay::judge_id::JudgeId::Builtin(rule_mode).ir_eligible() {
+        if !course_rule_allows_ir(rule_mode) {
             return;
         }
         // Independent of every single-score policy and of other providers'
@@ -344,5 +349,19 @@ impl WinitApp {
             }
         }
         saved_slots
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bmz_gameplay::rule::RuleMode;
+
+    use super::course_rule_allows_ir;
+
+    #[test]
+    fn course_ir_is_only_for_oraja_and_lr2() {
+        assert!(course_rule_allows_ir(RuleMode::Beatoraja));
+        assert!(course_rule_allows_ir(RuleMode::Lr2Oraja));
+        assert!(!course_rule_allows_ir(RuleMode::Dx));
     }
 }

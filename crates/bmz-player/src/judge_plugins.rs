@@ -141,20 +141,25 @@ pub fn parse_judge_selection(value: &str) -> Result<JudgeSelection> {
     }
 }
 
+/// `.wasm` の内容の SHA-256（16 進）。記録・リプレイの印と同じ形。
+pub fn wasm_sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// プラグインのファイルを読み込み、検査して使える形にする。
 ///
 /// 失敗しても本体は落ちない。エラーは画面に出す文字列（「プラグインでエラー」）で返す。
 pub fn load_plugin_rule(
     file: &JudgePluginFile,
 ) -> Result<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>, String> {
-    use sha2::{Digest, Sha256};
     let limits = bmz_judge_plugin::Limits::default();
     let metadata = std::fs::metadata(&file.path).map_err(|e| format!("{}: {e}", file.id))?;
     if metadata.len() > limits.max_module_bytes as u64 {
         return Err(format!("{}: file is too large", file.id));
     }
     let bytes = std::fs::read(&file.path).map_err(|e| format!("{}: {e}", file.id))?;
-    let sha256 = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let sha256 = wasm_sha256_hex(&bytes);
     let runtime = bmz_judge_plugin::WasmiRuntime::new(limits);
     bmz_gameplay::plugin_rule::PluginRule::load(&file.id, &bytes, &sha256, &runtime)
         .map_err(|e| format!("{}: {e}", file.id))

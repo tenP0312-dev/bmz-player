@@ -50,6 +50,7 @@ Viewer IPCはv3です。更新前の常駐Viewerは終了してから新版を�
 | `--arrange` / `--arrange-2p` | `off` / `mirror` / `random` / `r-random` / `s-random` / `spiral` / `h-random` / `all-scratch` / `random-ex` / `s-random-ex` / `f-random` / `mf-random` |
 | `--double-option` | `off` / `flip` / `battle` / `battle-auto-scratch` |
 | `--gauge` | `assist-easy` / `easy` / `normal` / `hard` / `ex-hard` / `hazard` |
+| `--judge` | `beatoraja` / `lr2oraja` / `dx` / `plugin:ID`です。`plugin:ID`は`data/judges/ID.wasm`の判定プラグインを使います（IDは小文字・数字・`-`）。プラグインのプレイはIRへ送りません。ファイルが無いときはプレイを始めません。単曲の手動プレイだけで使えます |
 | `--gas` | `off` / `continue` / `hard-to-groove` / `best-clear` / `select-to-under` |
 | `--gas-bottom` | `assist-easy` / `easy` / `normal` |
 | `--hispeed` | `0.01`〜`20.0`です。指定中はClassic・Floating無効の固定倍率 |

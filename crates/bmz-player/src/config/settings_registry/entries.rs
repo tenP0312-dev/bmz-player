@@ -217,6 +217,26 @@ define_settings! {
             .is_some(),
         format: |profile| profile.play.rule_mode.display_name().to_string(),
     }
+    JudgePlugin(Option<String>) {
+        value: [cloned play.judge_plugin],
+        adjust: |profile, delta| {
+            let ids = crate::judge_plugins::installed_plugin_ids();
+            let next = crate::judge_plugins::cycle_plugin_choice(
+                profile.play.judge_plugin.as_deref(),
+                &ids,
+                delta > 0,
+            );
+            if next == profile.play.judge_plugin {
+                return false;
+            }
+            profile.play.judge_plugin = next;
+            true
+        },
+        format: |profile| {
+            let ids = crate::judge_plugins::installed_plugin_ids();
+            crate::judge_plugins::format_plugin_choice(profile.play.judge_plugin.as_deref(), &ids)
+        },
+    }
     LnModePolicy(LnPolicySetting) {
         value: [field play.ln_mode_policy],
         adjust: |profile, delta| {

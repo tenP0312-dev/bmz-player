@@ -15,6 +15,29 @@ so scores for charts that are not loaded yet are not imported.
 
 To import beatoraja grade or course scores, register the corresponding courses in BMZ Player first. For grades from a difficulty table, add the table in Settings and wait for it to load. If you already imported your scores, import the same `score.db` again after the table has loaded.
 
+### Import the beatoraja song database (optional)
+
+If you used beatoraja, you can import its song database (`songdata.db`) after registering your song folders.
+You can use your songs on the select screen right away, without rescanning the song folders.
+Even if you skip this step, scanning the song folders registers the same songs.
+
+1. Open Settings → **Data import** and switch the selector at the top to "Import beatoraja song database".
+2. Press "Choose songdata.db…" and select beatoraja's `songdata.db`. You can also choose the folder.
+3. If you moved your songs, or you are importing between Mac and Windows, press "Add replacement" and enter a path replacement.
+   The first part of the beatoraja path is replaced with the BMZ Player path (for example, `/Volumes/BMS` → `E:\BMS`).
+4. Press "Check (writes nothing yet)". It shows how many charts can be imported and how many cannot, by reason.
+   If no files at all are found in your song folders, check that your external drive is connected.
+5. Review the result and press "Import" if it looks right. Progress is shown, and the number of imported charts appears when it finishes.
+
+Notes:
+
+- Imported charts are provisional. Note counts and other values still show beatoraja's numbers.
+  They are replaced with BMZ Player's values little by little when you play them or leave the select screen idle.
+- Song scans do not start while an import is running. Press "Cancel" to stop it. Charts imported so far remain.
+- Charts inside archives (zip, etc.) and charts whose modified time does not match are not imported. A song scan registers them.
+- **Wait until the replacement finishes before importing scores.** Scores cannot be imported for provisional charts.
+  Play the charts, or leave the select screen idle for a while, to move it along.
+
 ## 2. Import scores
 
 Open Settings → **Data import** → **Import Scores**.

@@ -288,6 +288,7 @@ pub(super) struct AppJobs {
     pub(super) song_scan: SongScanRuntime,
     pub(super) provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime,
     pub(super) pending_replay_import: Option<PendingReplayImport>,
+    pub(super) pending_song_import: Option<PendingSongImport>,
     pub(super) chart_downloads: crate::song_download::ChartDownloadManager,
     pub(super) bulk_download: crate::song_download::BulkDownloadPreview,
     pub(super) pending_bulk_download:

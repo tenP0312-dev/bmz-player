@@ -539,3 +539,54 @@ fn many_rows_use_the_bulk_index_path_and_leave_the_indexes_in_place() {
         assert!(exists, "{name} must be rebuilt");
     }
 }
+
+#[test]
+fn progress_counts_every_row_against_the_total() {
+    let fixture = Fixture::new();
+    let a = fixture.chart("a.bms");
+    let b = fixture.chart("b.bms");
+    fixture.songdata(&[&a, &b], false);
+    let mut seen = Vec::new();
+    let report =
+        write_import_with_progress(&mut fixture.db(), &fixture.request(), |done, total| {
+            seen.push((done, total));
+            true
+        })
+        .unwrap();
+    assert_eq!(report.written, 2);
+    assert_eq!(seen, vec![(1, 2), (2, 2)]);
+}
+
+#[test]
+fn dry_run_progress_can_be_cancelled_and_writes_nothing() {
+    let fixture = Fixture::new();
+    let a = fixture.chart("a.bms");
+    let b = fixture.chart("b.bms");
+    fixture.songdata(&[&a, &b], false);
+    let error = plan_import_with_progress(&fixture.request(), |_| Ok(()), |done, _| done < 1)
+        .expect_err("cancelled");
+    assert!(error.downcast_ref::<ImportCancelled>().is_some(), "{error:#}");
+    let count: i64 =
+        fixture.conn().query_row("SELECT COUNT(*) FROM charts", [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn cancelled_import_keeps_the_rows_read_so_far_and_rebuilds_the_indexes() {
+    let fixture = Fixture::new();
+    let a = fixture.chart("a.bms");
+    let b = fixture.chart("b.bms");
+    fixture.songdata(&[&a, &b], false);
+    // 1 行目まで読んだところで止める。
+    let error =
+        write_import_with_progress(&mut fixture.db(), &fixture.request(), |done, _| done < 1)
+            .expect_err("cancelled");
+    assert!(error.downcast_ref::<ImportCancelled>().is_some(), "{error:#}");
+    let rows = fixture.rows();
+    assert_eq!(rows.len(), 1, "the row read before the stop is kept: {rows:?}");
+    assert_eq!(rows[0].1, -1, "kept rows are provisional");
+    // もう一度取り込むと、残りだけが書かれる。
+    let report = fixture.import();
+    assert_eq!(report.written, 1);
+    assert_eq!(report.already_registered, 1);
+}

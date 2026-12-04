@@ -133,7 +133,11 @@ impl SettingsPage {
 
     fn subpages(self) -> &'static [&'static str] {
         match self {
-            Self::Import => &["settings-score-import-title", "settings-nav-replay-import"],
+            Self::Import => &[
+                "settings-score-import-title",
+                "settings-nav-replay-import",
+                "settings-song-import-title",
+            ],
             _ => &[],
         }
     }

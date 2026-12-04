@@ -181,7 +181,8 @@ use crate::ui::{
     CourseEditorResult, DebugInfo, EguiKeyConfigAction, EguiKeyConfigInput, EguiKeyConfigSection,
     EguiLayer, EguiRunContext, SceneSkinDefs, SelectCourseBuilderAction, SelectCourseBuilderData,
     SkinCandidate, SkinCandidateOrigin, SkinCatalog, SkinConfigMeta, SkinLoadErrorMeta,
-    SkinReloadRequest, SongScanRequest, UpdateDialog, UpdateDialogAction,
+    SkinReloadRequest, SongImportMode, SongImportRequest, SongScanRequest, UpdateDialog,
+    UpdateDialogAction,
 };
 use crate::update::{DownloadedUpdate, UpdateAssetKind, UpdateCandidate};
 use crate::window_config::{describe_monitors, resolve_monitor};

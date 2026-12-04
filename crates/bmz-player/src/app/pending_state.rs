@@ -43,6 +43,20 @@ pub(super) struct PendingReplayImport {
     pub(super) cancel: Arc<AtomicBool>,
 }
 
+/// beatoraja の曲 DB の確認（dry-run）・取り込みの worker。
+pub(super) struct PendingSongImport {
+    pub(super) mode: SongImportMode,
+    pub(super) finished: Receiver<Result<SongImportOutcome>>,
+    pub(super) done: Arc<AtomicU64>,
+    pub(super) total: Arc<AtomicU64>,
+    pub(super) cancel: Arc<AtomicBool>,
+}
+
+pub(super) enum SongImportOutcome {
+    Previewed(crate::storage::beatoraja_song_import::ImportReport),
+    Imported(crate::storage::beatoraja_song_import::WriteReport),
+}
+
 pub(super) enum UpdateCheckWorkerResult {
     Available(Box<UpdateCandidate>),
     UpToDate,

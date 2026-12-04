@@ -274,6 +274,18 @@ bmz-player songs import-beatoraja ~/beatoraja --dry-run --map /Volumes/BMS/songs
 - ノーツ数・長さ・BPM・文字などはbeatorajaの数え方の値なので、BMZの値とは限りません。
   同梱サンプルでの比べ方と差は`storage/beatoraja_song_import/tests.rs`のコメントを参照してください。
 
+### 画面からの取り込み（S3）
+
+設定 → データ移行 →「beatoraja の曲 DB を取り込む」から、CLIと同じ処理を使えます（`plan_import_with_progress` / `write_import_with_progress`）。
+画面の仕様は[設定](settings.md)、手順は[移行マニュアル](../manual/ja/03-migration.md)を参照してください。
+
+- 手順は「曲フォルダを登録 →（任意）beatorajaの曲DBを取り込む → スコア取り込み」です。
+- 確認（dry-run）と取り込みは、`app/background_jobs/song_import.rs` の別スレッドで動きます。
+  進み具合は読んだ行数と`songdata.db`の全行数で、1行ごとに更新します。
+- 取り込み中は、曲のスキャン・難易度表の保存・裏の置き換えを始めません。逆に、それらが動いている間は取り込みを始めません。
+- 利用者がキャンセルすると`ImportCancelled`で止まります。止めるまでに読み終えた行は書かれ、検索用のインデックスは作り直します。
+- 取り込んだあとは、選曲画面の一覧を読み直し、止まっていた裏の置き換えを再開します。
+
 ### 仮登録（`--dry-run`なし）
 
 - 書く表と順番は普通の取り込みと同じです：`chart_files` → `charts` → `chart_file_links` →

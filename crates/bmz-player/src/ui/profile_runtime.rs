@@ -30,6 +30,7 @@ impl EguiLayer {
         self.replay_import_status.clear();
         self.replay_import_error.clear();
         self.replay_import_progress = None;
+        self.song_import.reset_results();
         SettingsFeedback::profile_changed(&self.ctx, &profile.id);
     }
 

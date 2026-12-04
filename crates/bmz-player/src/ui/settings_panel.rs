@@ -15,6 +15,8 @@ pub(super) struct SettingsPanelActions {
     pub(super) score_import_request: Option<ScoreImportRequest>,
     pub(super) replay_import_request: Option<ImportBeatorajaReplaysRequest>,
     pub(super) cancel_replay_import: bool,
+    pub(super) song_import_request: Option<SongImportRequest>,
+    pub(super) cancel_song_import: bool,
     /// 音声出力(cpal ストリーム)を現在の設定で開き直す要求。
     pub(super) apply_audio: bool,
 }
@@ -35,6 +37,7 @@ pub(super) struct SettingsPanelState<'a> {
     pub(super) replay_import_status: &'a str,
     pub(super) replay_import_error: &'a str,
     pub(super) replay_import_progress: Option<ReplayImportProgress>,
+    pub(super) song_import: &'a mut SongImportUi,
     pub(super) song_scan_status: Option<&'a str>,
     pub(super) table_fetch_status: Option<&'a str>,
     pub(super) audio_device_picker: &'a mut AudioDevicePickerState,
@@ -261,6 +264,8 @@ mod main;
 mod obs;
 #[path = "settings_panel/score_import.rs"]
 mod score_import;
+#[path = "settings_panel/song_import.rs"]
+mod song_import;
 
 use audio_video::{AudioVideoSectionContext, build_audio_video_settings_sections};
 use integration::build_integration_settings_sections;
@@ -269,6 +274,8 @@ use library::{LibrarySettingsActions, build_library_settings_sections};
 pub(super) use main::build_settings_panel;
 pub(super) use obs::build_obs_settings_section;
 pub(super) use score_import::{build_replay_import_section, build_score_import_section};
+pub use song_import::{SongImportMode, SongImportRequest};
+pub(super) use song_import::{SongImportUi, build_song_import_section};
 
 #[cfg(test)]
 mod list_label_tests {

@@ -77,6 +77,7 @@ pub(super) enum PlayOptionControl {
 pub(super) enum PlayAnalogOptionMode {
     LaneCover,
     GreenNumber,
+    VisualOffset,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

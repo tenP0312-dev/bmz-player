@@ -1,0 +1,276 @@
+//! E4「システムボタン」（コントローラーだけで操作するための土台）。
+//!
+//! 選曲・設定フォルダ・リザルト・Viewer待機で、ゲームパッドのE4を次のように扱う。
+//! - 短押し: 将来クイックメニューを開く。今は何もしない（[`WinitApp::on_system_button_tap`]）。
+//! - E4 hold + E3: スクリーンショット。
+//! - E4 hold + 皿: 選曲のページ移動（1回の回転で1ページ）。
+//! - E4 hold + KEY1〜7: 何もしない（近道は後続）。
+//!
+//! E4 hold 中はE1〜E3の「押している」を報告しない（`reconcile_select_holds_from_pressed_controls`）。
+//! 決定画面・READY・プレイ・プラクティスでは動かさない。プレイ中のE4はE1と同じ操作のまま。
+//! 判定はゲームパッド経路（`route_gamepad_button_event`）で行うため全backendに効く。
+//! キーボードのE4（既定は R）と、E4を割り当てていない場合は、従来どおり動く。
+
+use super::*;
+
+mod flick;
+mod layer;
+#[cfg(test)]
+mod tests;
+
+use flick::FlickDetector;
+pub(super) use layer::{LayerEvent, SystemButtonLayer, SystemInput};
+
+/// E4をシステムボタンとして扱う画面。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SystemButtonScreen {
+    Select,
+    SettingsFolder,
+    Result,
+    ViewerWaiting,
+}
+
+/// E4レイヤーと、E4 hold + 皿の回転量。
+#[derive(Debug, Default)]
+pub(super) struct SystemButtonRuntime {
+    layer: SystemButtonLayer,
+    /// E4を押し始めた画面。押している間に画面が変わったら短押しにしない。
+    press_screen: Option<SystemButtonScreen>,
+    page_flick: FlickDetector,
+}
+
+impl SystemButtonRuntime {
+    pub(super) fn held(&self) -> bool {
+        self.layer.held()
+    }
+
+    /// 押下状態を捨てる。押していたなら true。
+    pub(super) fn reset(&mut self) -> bool {
+        let was_held = self.layer.held();
+        self.layer.reset();
+        self.press_screen = None;
+        self.page_flick.reset();
+        was_held
+    }
+}
+
+/// 解決済みの入力を、E4レイヤーから見た種類へ分類する。
+pub(super) fn classify_system_input(control: &ResolvedControl) -> SystemInput {
+    match control.e_action() {
+        Some(InputActionConfig::E4) => return SystemInput::E4,
+        Some(InputActionConfig::E3) => return SystemInput::E3,
+        Some(InputActionConfig::E2) => return SystemInput::E2,
+        Some(InputActionConfig::E1) => return SystemInput::E1,
+        _ => {}
+    }
+    if control.is_scratch_up() {
+        return SystemInput::ScratchUp;
+    }
+    if control.is_scratch_down() {
+        return SystemInput::ScratchDown;
+    }
+    control.ui_lane().map_or(SystemInput::Other, SystemInput::Key)
+}
+
+/// E4 hold 中は、E1〜E3の保持状態を報告しない（E4自身は残す）。
+pub(super) fn suppress_e_holds_while_system_button(
+    system_button_held: bool,
+    (start_held, select_held, mut e_action_holds): (bool, bool, HashSet<InputActionConfig>),
+) -> (bool, bool, HashSet<InputActionConfig>) {
+    if !system_button_held {
+        return (start_held, select_held, e_action_holds);
+    }
+    e_action_holds.retain(|action| *action == InputActionConfig::E4);
+    (false, false, e_action_holds)
+}
+
+/// 画面の状態からE4の動く画面を決める。決定・プレイ・プラクティス・READYなどでは `None`。
+pub(super) fn system_button_screen_for(
+    state: &AppViewState,
+    viewer_waiting: bool,
+    in_settings: bool,
+    practice_or_ending: bool,
+) -> Option<SystemButtonScreen> {
+    if viewer_waiting {
+        return Some(SystemButtonScreen::ViewerWaiting);
+    }
+    if practice_or_ending {
+        return None;
+    }
+    match state {
+        AppViewState::Select if in_settings => Some(SystemButtonScreen::SettingsFolder),
+        AppViewState::Select => Some(SystemButtonScreen::Select),
+        AppViewState::Result => Some(SystemButtonScreen::Result),
+        AppViewState::Decide | AppViewState::Play => None,
+    }
+}
+
+impl WinitApp {
+    pub(super) fn system_button_screen(&self) -> Option<SystemButtonScreen> {
+        if self.jobs.profile_change.is_some()
+            || self.ui.egui.as_ref().is_some_and(|ui| ui.blocks_game_input(false))
+        {
+            return None;
+        }
+        system_button_screen_for(
+            &self.view_state(),
+            self.viewer_waiting,
+            in_settings_stack(&self.select.folder_stack),
+            self.play.practice_session.is_some() || self.play.play_ending.is_some(),
+        )
+    }
+
+    /// E4を押したときの保持状態（E1〜E3の抑止）をすぐ反映する。
+    fn refresh_system_button_holds(&mut self) {
+        self.sync_select_holds_from_pressed_controls();
+        self.sync_viewer_wait_exit_holds();
+    }
+
+    /// ゲームパッドのボタン入力をE4レイヤーで処理する。true なら通常の経路へ渡さない。
+    pub(super) fn route_system_button(&mut self, input: &ResolvedInput) -> bool {
+        if !input.is_controller() {
+            return false;
+        }
+        let Some(screen) = self.system_button_screen() else {
+            self.reset_system_button();
+            return false;
+        };
+        let system_input = classify_system_input(input.scene());
+        let now = Instant::now();
+
+        if !input.pressed() {
+            let layer_event = self.input.system_button.layer.release(system_input, now);
+            if system_input != SystemInput::E4 || layer_event == LayerEvent::Pass {
+                return false;
+            }
+            let press_screen = self.input.system_button.press_screen.take();
+            self.input.system_button.page_flick.reset();
+            self.refresh_system_button_holds();
+            if layer_event == LayerEvent::Tap && press_screen == Some(screen) {
+                self.on_system_button_tap(screen);
+            }
+            return true;
+        }
+
+        if system_input == SystemInput::E4 {
+            // 押した時点で、ほかの入力を押していたら短押しにしない。
+            let others_held = self.input.pressed_sources().any(|(device, control)| {
+                input
+                    .source()
+                    .is_none_or(|source| source.device != device || &source.control != control)
+            });
+            let pressed = self.input.system_button.layer.press(SystemInput::E4, now, others_held);
+            if pressed == LayerEvent::E4Down {
+                self.input.system_button.press_screen = Some(screen);
+                self.input.system_button.page_flick.reset();
+                self.refresh_system_button_holds();
+            }
+            return true;
+        }
+        match self.input.system_button.layer.press(system_input, now, false) {
+            LayerEvent::Pass => false,
+            LayerEvent::Chord(chord) => {
+                self.handle_system_button_chord(screen, chord, input);
+                true
+            }
+            LayerEvent::Swallow | LayerEvent::E4Down | LayerEvent::Tap | LayerEvent::LongHold => {
+                true
+            }
+        }
+    }
+
+    /// E4の短押し。クイックメニュー（X2）が使う入口で、今は何もしない。
+    fn on_system_button_tap(&mut self, screen: SystemButtonScreen) {
+        tracing::debug!(?screen, "system button tapped");
+    }
+
+    fn handle_system_button_chord(
+        &mut self,
+        screen: SystemButtonScreen,
+        chord: SystemInput,
+        input: &ResolvedInput,
+    ) {
+        match chord {
+            SystemInput::E3 => self.request_manual_screenshot(),
+            SystemInput::ScratchUp | SystemInput::ScratchDown => {
+                // アナログ皿の合成ボタンは回転量（route_system_axis_ticks）で扱う。
+                if screen == SystemButtonScreen::Select && !input.uses_analog_scroll() {
+                    let select_move = if chord == SystemInput::ScratchUp {
+                        SelectMove::PagePrevious
+                    } else {
+                        SelectMove::PageNext
+                    };
+                    self.apply_select_action(SelectAction::Move(select_move), None);
+                }
+            }
+            // E4 hold + KEY の近道は後続のPRで足す。E1 / E2 はE4 hold 中は使わない。
+            SystemInput::Key(_)
+            | SystemInput::E1
+            | SystemInput::E2
+            | SystemInput::E4
+            | SystemInput::Other => {}
+        }
+    }
+
+    /// アナログ皿のtick。E4 hold 中は選曲のページ移動に使い、通常の移動へは渡さない。
+    pub(super) fn route_system_axis_ticks(
+        &mut self,
+        device: DeviceId,
+        axis: &str,
+        ticks: i32,
+    ) -> bool {
+        if !self.input.system_button.held() {
+            return false;
+        }
+        let Some(screen) = self.system_button_screen() else {
+            return false;
+        };
+        self.input.system_button.layer.mark_spent();
+        let delta = self.resolve_gamepad_axis_tick(device, axis, ticks).scene_scroll;
+        if screen == SystemButtonScreen::Select
+            && let Some(delta) = delta
+        {
+            let ticks_per_scroll =
+                self.boot.profile_config.input.analog_ticks_per_scroll.max(1) as i32;
+            let idle_after = Duration::from_millis(SELECT_ANALOG_SCROLL_TOLERANCE_MS);
+            if let Some(direction) = self.input.system_button.page_flick.push(
+                delta,
+                Instant::now(),
+                ticks_per_scroll,
+                idle_after,
+            ) {
+                let select_move =
+                    if direction > 0 { SelectMove::PageNext } else { SelectMove::PagePrevious };
+                self.apply_select_action(SelectAction::Move(select_move), None);
+            }
+        }
+        true
+    }
+
+    /// frameごとの更新。画面が変わった・Releaseを受け取れなかった場合に押下状態を捨てる。
+    pub(super) fn tick_system_button(&mut self) {
+        if !self.input.system_button.held() {
+            return;
+        }
+        if self.system_button_screen().is_none() || !self.system_button_physically_held() {
+            self.reset_system_button();
+            return;
+        }
+        let _ = self.input.system_button.layer.tick(Instant::now());
+    }
+
+    /// コントローラーのE4を物理的に押しているか。キーボードのE4は含めない。
+    pub(super) fn system_button_physically_held(&self) -> bool {
+        self.input.pressed_sources().any(|(device, control)| {
+            device != W_KEYBOARD_DEVICE_ID
+                && self.resolve_scene_source(device, control).e_action()
+                    == Some(InputActionConfig::E4)
+        })
+    }
+
+    pub(super) fn reset_system_button(&mut self) {
+        if self.input.system_button.reset() {
+            self.refresh_system_button_holds();
+        }
+    }
+}

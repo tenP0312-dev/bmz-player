@@ -80,6 +80,7 @@ impl WinitApp {
         for tick in &output.axis_ticks {
             self.route_gamepad_axis_tick(tick);
         }
+        self.tick_system_button();
     }
 
     /// 論理スロットの割り当てが変わったら、押下中の入力を新しい割り当てで解決し直す。
@@ -135,6 +136,9 @@ impl WinitApp {
             return;
         }
         if self.viewer_waiting {
+            if self.route_system_button(&input) {
+                return;
+            }
             self.sync_viewer_wait_exit_holds();
             return;
         }
@@ -165,9 +169,15 @@ impl WinitApp {
             && self.ui.egui.as_ref().is_some_and(|ui| ui.blocks_game_input(false))
         {
             self.reset_detail_options_input();
+            self.reset_system_button();
             return;
         }
         let device_event = self.filter_app_input_bounce(device_event);
+        // E4（システムボタン）はbounce filterの後、画面ごとの分岐より先に判定する。
+        // bounceとして捨てたPressはレイヤーにも渡さない。
+        if (device_event.is_some() || !event.pressed) && self.route_system_button(&input) {
+            return;
+        }
         if self.route_select_option_session_event(&input, device_event.is_some()) {
             return;
         }
@@ -206,6 +216,9 @@ impl WinitApp {
         pressed_buttons: &[crate::input::gamepad::GamepadPressedButton],
     ) {
         self.input.replace_gamepad_pressed_controls(pressed_buttons);
+        if self.input.system_button.held() && !self.system_button_physically_held() {
+            self.input.system_button.reset();
+        }
         if self.select_navigation_pending() {
             self.input.suppress_select_navigation_holds();
         }
@@ -246,6 +259,10 @@ impl WinitApp {
         }
         if self.select.key_config_edit.as_ref().is_some_and(|session| session.listening) {
             self.apply_key_config_gamepad(&control);
+            return;
+        }
+        // E4 hold 中の皿は、ページ移動に使い、通常の移動へ渡さない。
+        if self.route_system_axis_ticks(device, axis, ticks) {
             return;
         }
         if self.viewer_waiting {

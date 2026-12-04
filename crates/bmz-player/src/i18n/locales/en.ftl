@@ -1562,3 +1562,5 @@ quick-menu-exit = Quit
 quick-menu-exit-title = Quit BMZ Player?
 quick-menu-exit-confirm = Quit
 quick-menu-exit-cancel = Cancel
+quick-menu-key-binding-restore = Restore default
+quick-menu-key-binding-clear = Clear binding

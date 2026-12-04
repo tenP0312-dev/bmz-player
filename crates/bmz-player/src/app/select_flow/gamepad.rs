@@ -157,6 +157,10 @@ impl WinitApp {
             self.update_select_option_panel();
             return;
         }
+        // 入力待ちのE4は離したときに決める（短押しで割り当て、1秒以上で取り消し）。
+        if self.route_key_config_listen_e4(&input, &event.name) {
+            return;
+        }
         if in_settings_stack(&self.select.folder_stack)
             && self.select.key_config_edit.as_ref().is_some_and(|session| session.listening)
         {

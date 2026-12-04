@@ -162,37 +162,43 @@ pub fn restore_action_group_defaults(
     group: KeyBindingGroup,
     slot: KeyBindingSlot,
 ) {
-    let defaults = crate::config::profile_config::default_ui_bindings();
     for target in key_binding_targets_for_group(group, slot) {
-        let KeyBindingTarget::Action { action, .. } = target else {
-            unreachable!("group targets are action bindings");
-        };
-        // 1P / 2P の個別設定は既定値が無いので、個別設定を消して共通設定の継承へ戻す。
-        if is_side_specific_gamepad_device(slot.device()) {
-            remove_action_exact_device_bindings(input, action, slot.device());
-            continue;
+        restore_action_target_default(input, target);
+    }
+}
+
+/// 共通操作（E1〜E4・ショートカット）の1スロットを既定へ戻す。
+fn restore_action_target_default(input: &mut ProfileInputConfig, target: KeyBindingTarget) {
+    let KeyBindingTarget::Action { action, slot } = target else {
+        unreachable!("action target expected");
+    };
+    // 1P / 2P の個別設定は既定値が無いので、個別設定を消して共通設定の継承へ戻す。
+    if is_side_specific_gamepad_device(slot.device()) {
+        remove_action_exact_device_bindings(input, action, slot.device());
+        return;
+    }
+    let defaults = crate::config::profile_config::default_ui_bindings();
+    let default_control = defaults.iter().find_map(|entry| {
+        if entry.action != Some(action) || !device_matches(&entry.device, slot.device()) {
+            return None;
         }
-        let default_control = defaults.iter().find_map(|entry| {
-            if entry.action != Some(action) || !device_matches(&entry.device, slot.device()) {
-                return None;
-            }
-            match slot {
-                KeyBindingSlot::KeyboardPrimary => (entry.keyboard_slot.is_none()
-                    || entry.keyboard_slot == Some(KeyboardBindingSlotConfig::Primary))
-                .then(|| entry.control.clone()),
-                KeyBindingSlot::KeyboardSecondary => (entry.keyboard_slot
-                    == Some(KeyboardBindingSlotConfig::Secondary))
-                .then(|| entry.control.clone()),
-                KeyBindingSlot::Controller
-                | KeyBindingSlot::Controller1P
-                | KeyBindingSlot::Controller2P => Some(entry.control.clone()),
-            }
-        });
-        match default_control {
-            Some(control) => apply_play_binding(input, KeyMode::K7, target, &control)
-                .expect("default action binding is valid"),
-            None => clear_play_binding(input, KeyMode::K7, target)
-                .expect("default action binding is valid"),
+        match slot {
+            KeyBindingSlot::KeyboardPrimary => (entry.keyboard_slot.is_none()
+                || entry.keyboard_slot == Some(KeyboardBindingSlotConfig::Primary))
+            .then(|| entry.control.clone()),
+            KeyBindingSlot::KeyboardSecondary => (entry.keyboard_slot
+                == Some(KeyboardBindingSlotConfig::Secondary))
+            .then(|| entry.control.clone()),
+            KeyBindingSlot::Controller
+            | KeyBindingSlot::Controller1P
+            | KeyBindingSlot::Controller2P => Some(entry.control.clone()),
+        }
+    });
+    match default_control {
+        Some(control) => apply_play_binding(input, KeyMode::K7, target, &control)
+            .expect("default action binding is valid"),
+        None => {
+            clear_play_binding(input, KeyMode::K7, target).expect("default action binding is valid")
         }
     }
 }
@@ -203,23 +209,37 @@ pub fn restore_key_mode_defaults(
     key_mode: KeyMode,
     slot: KeyBindingSlot,
 ) -> Result<(), crate::config::play_input::InheritError> {
+    for target in key_mode_binding_targets(key_mode, slot) {
+        restore_play_binding_default(input, key_mode, target)?;
+    }
+    Ok(())
+}
+
+/// 1スロットだけをデフォルトへ戻す。
+///
+/// 既定値が無いスロットは割り当てを外す。既定値が無いコントローラーのレーンは、
+/// 明示的な未割り当てではなく「設定なし (継承)」へ戻す。
+pub fn restore_play_binding_default(
+    input: &mut ProfileInputConfig,
+    key_mode: KeyMode,
+    target: KeyBindingTarget,
+) -> Result<(), crate::config::play_input::InheritError> {
+    if matches!(target, KeyBindingTarget::Action { .. }) {
+        restore_action_target_default(input, target);
+        return Ok(());
+    }
     let default_input = crate::config::play_input::default_profile_input();
     let defaults = resolve_play_bindings(&default_input, key_mode)?;
-    for target in key_mode_binding_targets(key_mode, slot) {
-        let default_control = default_control_for_target(&defaults, target);
-        match default_control {
-            Some(control) => apply_play_binding(input, key_mode, target, &control)?,
-            None => {
-                clear_play_binding(input, key_mode, target)?;
-                // 既定値に割り当てが無いコントローラーのレーンは、明示的な未割り当てではなく
-                // 「設定なし (継承)」へ戻す。
-                if target.slot().is_controller() {
-                    let lane = lane_for_target(target);
-                    let mut bindings = resolve_play_bindings_with_markers(input, key_mode)?;
-                    if has_lane_unassigned_marker(&bindings, lane, target.slot().device()) {
-                        remove_lane_unassigned_marker(&mut bindings, lane, target.slot().device());
-                        persist_bindings(input, key_mode, bindings)?;
-                    }
+    match default_control_for_target(&defaults, target) {
+        Some(control) => apply_play_binding(input, key_mode, target, &control)?,
+        None => {
+            clear_play_binding(input, key_mode, target)?;
+            if target.slot().is_controller() {
+                let lane = lane_for_target(target);
+                let mut bindings = resolve_play_bindings_with_markers(input, key_mode)?;
+                if has_lane_unassigned_marker(&bindings, lane, target.slot().device()) {
+                    remove_lane_unassigned_marker(&mut bindings, lane, target.slot().device());
+                    persist_bindings(input, key_mode, bindings)?;
                 }
             }
         }

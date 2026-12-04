@@ -16,11 +16,13 @@ use super::*;
 
 mod flick;
 mod layer;
+mod listen;
 #[cfg(test)]
 mod tests;
 
 use flick::FlickDetector;
 pub(super) use layer::{LayerEvent, SystemButtonLayer, SystemInput};
+use listen::{ListenE4Hold, ListenE4Outcome};
 
 /// E4をシステムボタンとして扱う画面。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +40,8 @@ pub(super) struct SystemButtonRuntime {
     /// E4を押し始めた画面。押している間に画面が変わったら短押しにしない。
     press_screen: Option<SystemButtonScreen>,
     page_flick: FlickDetector,
+    /// キーコンフィグの入力待ち中に押している、E4に割り当て済みのボタン。
+    listen_hold: Option<ListenE4Hold>,
 }
 
 impl SystemButtonRuntime {
@@ -51,6 +55,7 @@ impl SystemButtonRuntime {
         self.layer.reset();
         self.press_screen = None;
         self.page_flick.reset();
+        self.listen_hold = None;
         was_held
     }
 }
@@ -267,6 +272,7 @@ impl WinitApp {
 
     /// frameごとの更新。画面が変わった・Releaseを受け取れなかった場合に押下状態を捨てる。
     pub(super) fn tick_system_button(&mut self) {
+        self.tick_key_config_listen_e4();
         self.close_quick_menu_if_screen_changed();
         if !self.input.system_button.held() {
             return;
@@ -290,6 +296,64 @@ impl WinitApp {
     pub(super) fn reset_system_button(&mut self) {
         if self.input.system_button.reset() {
             self.refresh_system_button_holds();
+        }
+    }
+
+    /// 設定フォルダのキーコンフィグで、コントローラーの入力待ちか。
+    fn key_config_controller_listening(&self) -> bool {
+        in_settings_stack(&self.select.folder_stack)
+            && self
+                .select
+                .key_config_edit
+                .as_ref()
+                .is_some_and(|session| session.listening && session.target.slot().is_controller())
+    }
+
+    /// キーコンフィグの入力待ちでのE4。短押しはE4自身を割り当て、長押しは取り消す。
+    /// 処理したら true（通常の割り当てへ渡さない）。E4を割り当てていない場合は何もしない。
+    pub(super) fn route_key_config_listen_e4(&mut self, input: &ResolvedInput, raw: &str) -> bool {
+        if !input.is_controller() || !self.key_config_controller_listening() {
+            self.input.system_button.listen_hold = None;
+            return false;
+        }
+        if input.pressed() {
+            if classify_system_input(input.scene()) != SystemInput::E4 {
+                // 別のボタンが先に押されたら、E4の判定は捨てて通常の割り当てへ渡す。
+                self.input.system_button.listen_hold = None;
+                return false;
+            }
+            if self.input.system_button.listen_hold.is_none() {
+                self.input.system_button.listen_hold = Some(ListenE4Hold::new(raw, Instant::now()));
+            }
+            return true;
+        }
+        let Some(hold) = self.input.system_button.listen_hold.take_if(|hold| hold.raw() == raw)
+        else {
+            return false;
+        };
+        match hold.release(Instant::now()) {
+            ListenE4Outcome::Assign(raw) => self.apply_key_config_gamepad(&raw),
+            ListenE4Outcome::Cancel => self.cancel_key_config_edit(),
+        }
+        true
+    }
+
+    /// frameごとの更新。長押しに届いたら取り消す。待ち受けが終わった・Releaseを受け取れなかった
+    /// 場合は判定を捨てる。
+    fn tick_key_config_listen_e4(&mut self) {
+        let Some(hold) = self.input.system_button.listen_hold.as_ref() else {
+            return;
+        };
+        let still_held = self.input.pressed_sources().any(|(_, control)| {
+            matches!(control, PhysicalControl::GamepadButton(name) if name == hold.raw())
+        });
+        if !self.key_config_controller_listening() || !still_held {
+            self.input.system_button.listen_hold = None;
+            return;
+        }
+        if hold.long_held(Instant::now()) {
+            self.input.system_button.listen_hold = None;
+            self.cancel_key_config_edit();
         }
     }
 }

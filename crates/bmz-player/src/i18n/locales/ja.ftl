@@ -1550,3 +1550,5 @@ quick-menu-exit = 終了
 quick-menu-exit-title = BMZ Playerを終了しますか？
 quick-menu-exit-confirm = 終了する
 quick-menu-exit-cancel = キャンセル
+quick-menu-key-binding-restore = 既定に戻す
+quick-menu-key-binding-clear = 割り当てを解除

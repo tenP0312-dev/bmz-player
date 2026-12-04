@@ -189,3 +189,23 @@ fn page_flick_drops_partial_rotation_after_a_pause() {
     flick.reset();
     assert_eq!(flick.push(4, t(base, 600), 4, idle), Some(1));
 }
+
+#[test]
+fn listen_e4_short_press_assigns_the_pressed_button_itself() {
+    let start = Instant::now();
+    let hold = listen::ListenE4Hold::new("Button12", start);
+    assert!(!hold.long_held(start + Duration::from_millis(500)));
+    assert_eq!(
+        hold.release(start + Duration::from_millis(500)),
+        listen::ListenE4Outcome::Assign("Button12".to_string())
+    );
+}
+
+#[test]
+fn listen_e4_held_for_a_second_cancels_even_if_release_comes_before_the_frame_tick() {
+    let start = Instant::now();
+    let hold = listen::ListenE4Hold::new("Button12", start);
+    assert!(!hold.long_held(start + SYSTEM_BUTTON_LONG_HOLD - Duration::from_millis(1)));
+    assert!(hold.long_held(start + SYSTEM_BUTTON_LONG_HOLD));
+    assert_eq!(hold.release(start + SYSTEM_BUTTON_LONG_HOLD), listen::ListenE4Outcome::Cancel);
+}

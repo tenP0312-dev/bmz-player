@@ -25,6 +25,17 @@ pub(in crate::app) enum QuickMenuAction {
     ConfirmExit,
     /// 確認を取り消して元の一覧へ戻る。
     CancelExit,
+    /// キーコンフィグで選んでいる割り当てを、既定へ戻す。
+    RestoreKeyBindingDefault,
+    /// キーコンフィグで選んでいる割り当てを、解除する。
+    ClearKeyBinding,
+}
+
+/// メニューを開いた時点の画面の状態。項目の出し分けに使う。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::app) struct QuickMenuContext {
+    /// 設定フォルダのキーコンフィグで、割り当ての行を選んでいる。
+    pub(in crate::app) key_binding_row: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +72,12 @@ const SELECT_ITEMS: &[QuickMenuEntry] = &[
 
 const SETTINGS_FOLDER_ITEMS: &[QuickMenuEntry] = &[OPEN_BMZ_MENU, REQUEST_EXIT];
 
+/// キーコンフィグの割り当ての行を選んでいるときだけ、先頭に出す項目。
+const KEY_BINDING_ITEMS: &[QuickMenuEntry] = &[
+    entry(QuickMenuAction::RestoreKeyBindingDefault, "quick-menu-key-binding-restore"),
+    entry(QuickMenuAction::ClearKeyBinding, "quick-menu-key-binding-clear"),
+];
+
 const RESULT_ITEMS: &[QuickMenuEntry] = &[OPEN_BMZ_MENU];
 
 const VIEWER_WAITING_ITEMS: &[QuickMenuEntry] = &[OPEN_BMZ_MENU];
@@ -77,13 +94,22 @@ const SETTINGS_FOLDER_SHORTCUTS: &[QuickMenuShortcut] = &[];
 const RESULT_SHORTCUTS: &[QuickMenuShortcut] = &[];
 const VIEWER_WAITING_SHORTCUTS: &[QuickMenuShortcut] = &[];
 
-pub(in crate::app) fn quick_menu_entries(screen: SystemButtonScreen) -> &'static [QuickMenuEntry] {
-    match screen {
+pub(in crate::app) fn quick_menu_entries(
+    screen: SystemButtonScreen,
+    context: QuickMenuContext,
+) -> Vec<QuickMenuEntry> {
+    let screen_items = match screen {
         SystemButtonScreen::Select => SELECT_ITEMS,
         SystemButtonScreen::SettingsFolder => SETTINGS_FOLDER_ITEMS,
         SystemButtonScreen::Result => RESULT_ITEMS,
         SystemButtonScreen::ViewerWaiting => VIEWER_WAITING_ITEMS,
-    }
+    };
+    let extra = if screen == SystemButtonScreen::SettingsFolder && context.key_binding_row {
+        KEY_BINDING_ITEMS
+    } else {
+        &[]
+    };
+    extra.iter().chain(screen_items).copied().collect()
 }
 
 pub(in crate::app) fn quick_menu_shortcuts(

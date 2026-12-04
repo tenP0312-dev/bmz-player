@@ -140,6 +140,46 @@ impl WinitApp {
         }
     }
 
+    /// 選んでいる割り当て行を既定へ戻す（クイックメニュー）。
+    pub(super) fn restore_selected_key_binding(&mut self) {
+        self.change_selected_key_binding(|input, key_mode, target| {
+            crate::config::key_config::restore_play_binding_default(input, key_mode, target)
+        });
+    }
+
+    /// 選んでいる割り当て行を解除する（クイックメニュー）。
+    pub(super) fn clear_selected_key_binding(&mut self) {
+        self.change_selected_key_binding(|input, key_mode, target| {
+            clear_play_binding(input, key_mode, target)
+        });
+    }
+
+    fn change_selected_key_binding(
+        &mut self,
+        change: impl FnOnce(
+            &mut crate::config::profile_config::ProfileInputConfig,
+            KeyMode,
+            KeyBindingTarget,
+        ) -> Result<(), crate::config::play_input::InheritError>,
+    ) {
+        let Some(SelectItem::KeyBinding(row)) =
+            self.select.select_items.get(self.select.selected_index)
+        else {
+            return;
+        };
+        let (key_mode, target) = (row.key_mode, row.target);
+        let session = KeyConfigEditSession::begin(key_mode, target, &self.boot.profile_config);
+        if let Err(error) = change(&mut self.boot.profile_config.input, key_mode, target) {
+            tracing::warn!(%error, ?key_mode, ?target, "failed to change key binding");
+            session.cancel(&mut self.boot.profile_config);
+            return;
+        }
+        if self.persist_key_config_edit_session(&session) {
+            self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+            tracing::info!(?key_mode, ?target, "key binding changed from quick menu");
+        }
+    }
+
     pub(super) fn persist_key_config_edit_session(
         &mut self,
         session: &KeyConfigEditSession,

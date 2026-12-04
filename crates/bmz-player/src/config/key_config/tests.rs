@@ -946,3 +946,49 @@ fn controller_slot_for_lane_splits_double_play_sides() {
     assert_eq!(controller_slot_for_lane(KeyMode::K7, LaneConfig::Key1), KeyBindingSlot::Controller);
     assert_eq!(controller_slot_for_lane(KeyMode::K9, LaneConfig::Key8), KeyBindingSlot::Controller);
 }
+
+#[test]
+fn restoring_one_binding_keeps_other_slots_and_lanes() {
+    let mut profile = ProfileConfig::new_default("default", "Default", 0);
+    let key1 = key_target(LaneConfig::Key1, KeyBindingSlot::KeyboardPrimary);
+    let key1_sub = key_target(LaneConfig::Key1, KeyBindingSlot::KeyboardSecondary);
+    let key2 = key_target(LaneConfig::Key2, KeyBindingSlot::KeyboardPrimary);
+    apply_play_binding(&mut profile.input, KeyMode::K7, key1, "Q").unwrap();
+    apply_play_binding(&mut profile.input, KeyMode::K7, key1_sub, "B").unwrap();
+    apply_play_binding(&mut profile.input, KeyMode::K7, key2, "A").unwrap();
+
+    restore_play_binding_default(&mut profile.input, KeyMode::K7, key1).unwrap();
+
+    assert_eq!(format_play_binding(&profile, KeyMode::K7, key1), "Z");
+    assert_eq!(format_play_binding(&profile, KeyMode::K7, key1_sub), "B");
+    assert_eq!(format_play_binding(&profile, KeyMode::K7, key2), "A");
+}
+
+#[test]
+fn restoring_one_controller_binding_returns_to_default_and_inherit() {
+    let mut profile = ProfileConfig::new_default("default", "Default", 0);
+    let key1 = key_target(LaneConfig::Key1, KeyBindingSlot::Controller);
+    let default_text = format_play_binding(&profile, KeyMode::K7, key1);
+    apply_play_binding(&mut profile.input, KeyMode::K7, key1, "Button9").unwrap();
+    assert_ne!(format_play_binding(&profile, KeyMode::K7, key1), default_text);
+
+    restore_play_binding_default(&mut profile.input, KeyMode::K7, key1).unwrap();
+    assert_eq!(format_play_binding(&profile, KeyMode::K7, key1), default_text);
+
+    // 解除したあとに既定へ戻すと、未割り当てではなく既定の割り当てへ戻る。
+    clear_play_binding(&mut profile.input, KeyMode::K7, key1).unwrap();
+    restore_play_binding_default(&mut profile.input, KeyMode::K7, key1).unwrap();
+    assert_eq!(format_play_binding(&profile, KeyMode::K7, key1), default_text);
+}
+
+#[test]
+fn restoring_one_action_binding_returns_to_default() {
+    let mut profile = ProfileConfig::new_default("default", "Default", 0);
+    let e4 = action_target(InputActionConfig::E4, KeyBindingSlot::Controller);
+    let default_text = format_play_binding(&profile, KeyMode::K7, e4);
+    apply_play_binding(&mut profile.input, KeyMode::K7, e4, "Button3").unwrap();
+    assert_ne!(format_play_binding(&profile, KeyMode::K7, e4), default_text);
+
+    restore_play_binding_default(&mut profile.input, KeyMode::K7, e4).unwrap();
+    assert_eq!(format_play_binding(&profile, KeyMode::K7, e4), default_text);
+}

@@ -1,13 +1,13 @@
 use super::app_config::{
     AppConfig, AudioBackend, AudioBufferSizeMode, AudioOutputMode, AudioSampleRateMode,
-    FrameLatencyModeConfig, InternalResolutionModeConfig, RendererBackend, VsyncModeConfig,
-    WindowMode,
+    FrameLatencyModeConfig, GamepadBackendKind, InputBackendKind, InternalResolutionModeConfig,
+    RendererBackend, VsyncModeConfig, WindowMode,
 };
 use crate::i18n::{AppLocale, Localizer};
 
 const AUDIO_SAMPLE_RATES: [u32; 5] = [44_100, 48_000, 96_000, 192_000, 384_000];
 
-/// 選曲画面から編集できる `data/config.toml` の音声・映像項目。
+/// 選曲画面から編集できる `data/config.toml` の項目。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AppSettingsEntryId {
     AudioBackend,
@@ -28,6 +28,21 @@ pub enum AppSettingsEntryId {
     VideoTargetFps,
     VideoBackgroundFps,
     VideoRenderer,
+    InputKeyboardBackend,
+    InputGamepadBackend,
+    InputKeyboardEnabled,
+    SelectExperimentalDetailOptions,
+    SelectScrollDurationLow,
+    SelectScrollDurationHigh,
+}
+
+/// The `config.toml` section an entry edits. Cancelling an edit restores only this section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppSettingsSection {
+    Audio,
+    Video,
+    Input,
+    Select,
 }
 
 impl AppSettingsEntryId {
@@ -44,18 +59,48 @@ impl AppSettingsEntryId {
         Self::VideoRenderer,
     ];
 
-    pub const fn is_audio(self) -> bool {
-        matches!(
-            self,
+    // Controller input ON / OFF is left to the BMZ menu: turning it off from a
+    // controller would leave a controller-only player without input.
+    pub const INPUT_ENTRIES: &'static [Self] =
+        &[Self::InputKeyboardBackend, Self::InputGamepadBackend, Self::InputKeyboardEnabled];
+
+    pub const SELECT_ENTRIES: &'static [Self] = &[
+        Self::SelectExperimentalDetailOptions,
+        Self::SelectScrollDurationLow,
+        Self::SelectScrollDurationHigh,
+    ];
+
+    pub const fn section(self) -> AppSettingsSection {
+        match self {
             Self::AudioBackend
-                | Self::AudioOutputMode
-                | Self::AudioSampleRate
-                | Self::AudioBufferMode
-                | Self::AudioBufferSize
-                | Self::AudioOutputDevice
-                | Self::AudioAsioDriver
-                | Self::AudioOutputChannelPair
-        )
+            | Self::AudioOutputMode
+            | Self::AudioSampleRate
+            | Self::AudioBufferMode
+            | Self::AudioBufferSize
+            | Self::AudioOutputDevice
+            | Self::AudioAsioDriver
+            | Self::AudioOutputChannelPair => AppSettingsSection::Audio,
+            Self::VideoWindowMode
+            | Self::VideoWidth
+            | Self::VideoHeight
+            | Self::VideoInternalResolution
+            | Self::VideoMonitor
+            | Self::VideoVsyncMode
+            | Self::VideoFrameLatencyMode
+            | Self::VideoTargetFps
+            | Self::VideoBackgroundFps
+            | Self::VideoRenderer => AppSettingsSection::Video,
+            Self::InputKeyboardBackend | Self::InputGamepadBackend | Self::InputKeyboardEnabled => {
+                AppSettingsSection::Input
+            }
+            Self::SelectExperimentalDetailOptions
+            | Self::SelectScrollDurationLow
+            | Self::SelectScrollDurationHigh => AppSettingsSection::Select,
+        }
+    }
+
+    pub const fn is_audio(self) -> bool {
+        matches!(self.section(), AppSettingsSection::Audio)
     }
 
     pub const fn label(self) -> &'static str {
@@ -78,6 +123,12 @@ impl AppSettingsEntryId {
             Self::VideoTargetFps => "TARGET FPS",
             Self::VideoBackgroundFps => "BACKGROUND FPS",
             Self::VideoRenderer => "RENDERER",
+            Self::InputKeyboardBackend => "KEYBOARD BACKEND",
+            Self::InputGamepadBackend => "CONTROLLER BACKEND",
+            Self::InputKeyboardEnabled => "KEYBOARD INPUT",
+            Self::SelectExperimentalDetailOptions => "DETAIL OPTIONS (EXPERIMENTAL)",
+            Self::SelectScrollDurationLow => "SCROLL FIRST",
+            Self::SelectScrollDurationHigh => "SCROLL REPEAT",
         }
     }
 
@@ -100,6 +151,14 @@ impl AppSettingsEntryId {
             Self::VideoTargetFps => "settings-entry-description-video-target-fps",
             Self::VideoBackgroundFps => "settings-entry-description-video-background-fps",
             Self::VideoRenderer => "settings-entry-description-video-renderer",
+            Self::InputKeyboardBackend => "settings-entry-description-input-keyboard-backend",
+            Self::InputGamepadBackend => "settings-entry-description-input-gamepad-backend",
+            Self::InputKeyboardEnabled => "settings-entry-description-input-keyboard-enabled",
+            Self::SelectExperimentalDetailOptions => {
+                "settings-select-experimental-detail-options-help"
+            }
+            Self::SelectScrollDurationLow => "settings-entry-description-select-scroll-first",
+            Self::SelectScrollDurationHigh => "settings-entry-description-select-scroll-repeat",
         }
     }
 }
@@ -110,6 +169,8 @@ pub enum AppSettingsChoices {
     Text(Vec<String>),
     AudioBackends(Vec<AudioBackend>),
     Renderers(Vec<RendererBackend>),
+    KeyboardBackends(Vec<InputBackendKind>),
+    GamepadBackends(Vec<GamepadBackendKind>),
 }
 
 pub fn format_app_settings_value(
@@ -174,6 +235,22 @@ pub fn format_app_settings_value(
             format!("{} FPS", config.video.frame_limit_in_background)
         }
         AppSettingsEntryId::VideoRenderer => renderer_label(&config.video.renderer, text),
+        AppSettingsEntryId::InputKeyboardBackend => {
+            keyboard_backend_label(&config.input.backend, text)
+        }
+        AppSettingsEntryId::InputGamepadBackend => {
+            gamepad_backend_label(&config.input.gamepad_backend, text)
+        }
+        AppSettingsEntryId::InputKeyboardEnabled => on_off(config.input.keyboard_enabled),
+        AppSettingsEntryId::SelectExperimentalDetailOptions => {
+            on_off(config.select.experimental_detail_options)
+        }
+        AppSettingsEntryId::SelectScrollDurationLow => {
+            format!("{} ms", config.select.scroll_duration_low_ms)
+        }
+        AppSettingsEntryId::SelectScrollDurationHigh => {
+            format!("{} ms", config.select.scroll_duration_high_ms)
+        }
     }
 }
 
@@ -299,6 +376,31 @@ pub fn adjust_app_settings_value(
                 cycle_value(&mut config.video.renderer, values, direction);
             }
         }
+        AppSettingsEntryId::InputKeyboardBackend => {
+            if let AppSettingsChoices::KeyboardBackends(values) = choices {
+                cycle_value(&mut config.input.backend, values, direction);
+            }
+        }
+        AppSettingsEntryId::InputGamepadBackend => {
+            if let AppSettingsChoices::GamepadBackends(values) = choices {
+                cycle_value(&mut config.input.gamepad_backend, values, direction);
+            }
+        }
+        AppSettingsEntryId::InputKeyboardEnabled => {
+            config.input.keyboard_enabled = !config.input.keyboard_enabled;
+        }
+        AppSettingsEntryId::SelectExperimentalDetailOptions => {
+            config.select.experimental_detail_options = !config.select.experimental_detail_options;
+        }
+        // Same ranges as the BMZ menu sliders.
+        AppSettingsEntryId::SelectScrollDurationLow => {
+            config.select.scroll_duration_low_ms =
+                adjust_bounded(config.select.scroll_duration_low_ms, direction, 10, 2, 1000);
+        }
+        AppSettingsEntryId::SelectScrollDurationHigh => {
+            config.select.scroll_duration_high_ms =
+                adjust_bounded(config.select.scroll_duration_high_ms, direction, 10, 1, 1000);
+        }
     }
     before != format_app_settings_value(config, entry_id, AppLocale::DEFAULT)
 }
@@ -333,6 +435,34 @@ fn cycle_index(current: usize, len: usize, direction: i32) -> usize {
 
 fn display_optional_name(value: &str, fallback: String) -> String {
     if value.trim().is_empty() { fallback } else { value.to_string() }
+}
+
+fn on_off(value: bool) -> String {
+    if value { "ON" } else { "OFF" }.to_string()
+}
+
+fn keyboard_backend_label(backend: &InputBackendKind, text: Localizer) -> String {
+    match backend {
+        InputBackendKind::Winit => "winit".to_string(),
+        InputBackendKind::LinuxEvdev => "Linux evdev (X11)".to_string(),
+        InputBackendKind::MacOsHid => "macOS IOHID".to_string(),
+        InputBackendKind::MacOsGameController => "GCKeyboard".to_string(),
+        InputBackendKind::RawInput => text.text("settings-input-raw-input"),
+        // Hid / Midi are legacy values migrated to Auto when loaded.
+        InputBackendKind::Auto | InputBackendKind::Hid | InputBackendKind::Midi => {
+            text.text("common-auto-select")
+        }
+    }
+}
+
+fn gamepad_backend_label(backend: &GamepadBackendKind, text: Localizer) -> String {
+    match backend {
+        GamepadBackendKind::Auto => text.text("common-auto-select"),
+        GamepadBackendKind::Gilrs => "gilrs".to_string(),
+        GamepadBackendKind::RawInput => text.text("settings-input-raw-input"),
+        GamepadBackendKind::GameInput => text.text("settings-input-gameinput"),
+        GamepadBackendKind::GameController => "GameController".to_string(),
+    }
 }
 
 fn audio_backend_label(backend: &AudioBackend, text: Localizer) -> String {
@@ -477,6 +607,52 @@ mod tests {
             AppSettingsEntryId::VideoBackgroundFps,
             &AppSettingsChoices::None,
             -1,
+        ));
+    }
+
+    #[test]
+    fn select_scroll_values_use_the_menu_ranges() {
+        let mut config = AppConfig::default();
+        let none = AppSettingsChoices::None;
+        config.select.scroll_duration_low_ms = 5;
+        assert!(adjust_app_settings_value(
+            &mut config,
+            AppSettingsEntryId::SelectScrollDurationLow,
+            &none,
+            -1
+        ));
+        assert_eq!(config.select.scroll_duration_low_ms, 2);
+        config.select.scroll_duration_high_ms = 995;
+        assert!(adjust_app_settings_value(
+            &mut config,
+            AppSettingsEntryId::SelectScrollDurationHigh,
+            &none,
+            1
+        ));
+        assert_eq!(config.select.scroll_duration_high_ms, 1000);
+    }
+
+    #[test]
+    fn keyboard_backend_cycles_only_through_offered_choices() {
+        let mut config = AppConfig::default();
+        config.input.backend = InputBackendKind::Winit;
+        let choices = AppSettingsChoices::KeyboardBackends(vec![
+            InputBackendKind::Auto,
+            InputBackendKind::Winit,
+        ]);
+        assert!(adjust_app_settings_value(
+            &mut config,
+            AppSettingsEntryId::InputKeyboardBackend,
+            &choices,
+            1
+        ));
+        assert_eq!(config.input.backend, InputBackendKind::Auto);
+        // Without the list of available backends nothing changes.
+        assert!(!adjust_app_settings_value(
+            &mut config,
+            AppSettingsEntryId::InputGamepadBackend,
+            &AppSettingsChoices::None,
+            1
         ));
     }
 }

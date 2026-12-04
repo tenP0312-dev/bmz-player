@@ -256,6 +256,19 @@ fn select_snapshot_row(
             "select-advanced-settings",
             bmz_render::scene::SelectRowKind::SettingsFolder,
         ),
+        SelectItem::SettingsChoice(row) => select_config_snapshot(
+            index,
+            row.label.clone(),
+            row.value_text(),
+            row.description.clone(),
+        ),
+        SelectItem::SettingsAction(row) => SelectRowSnapshot {
+            index: index as u32,
+            title: row.label.clone(),
+            subtitle: row.description.clone(),
+            kind: bmz_render::scene::SelectRowKind::SettingsFolder,
+            ..SelectRowSnapshot::default()
+        },
         SelectItem::ApplyAudioSettings => select_settings_action_snapshot(
             index,
             context.profile,

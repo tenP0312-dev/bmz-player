@@ -262,3 +262,31 @@ Arena の 1 曲で当てはめるものは、次の 2 か所だけに置きま�
 - `force_end_vote`（強制終了）、`result.series`、`return_to_select_at`（BO2）は土台の範囲外。
 - 実サーバーでの `live` / `final` の受け付け、READY 後の `start_at` の精度、RANDOM の並びの一致は実機で確認していない（B4）。
 - `final` の `processed_notes`（`complete`）は `play_ready` の `totalnotes` と同じ基準（LN 1 本 = 1、CN/HCN = 2）。CN/HCN の部屋は始められないので、この基準は LN の部屋でしか試せていない。
+
+## 段階 B4：仕上げ
+
+B1〜B3 を `ARENA_SERVER_MESSAGES.md` と突き合わせて、次を直しました（すべてテスト付き。`crates/bmz-arena/src/live_final_tests.rs`）。
+
+| 直したもの | 内容 |
+|---|---|
+| 取り消し理由の文面 | `match_cancelled.reason` の 9 件（`not_enough_players_with_chart`、`load_timeout`、`loaded_longnote_contract_mismatch`、`not_enough_ready_players`、`not_enough_option_ready_players`、`not_enough_connected_players`、`not_enough_players_after_withdrawal`、`reservation_timeout`、`server_fault`）を、コードではなく 6 言語の文で出す。資料にあってもこの 9 件に無い理由と、知らない理由は、汎用の「試合が取り消されました」 |
+| 古いメッセージ | `match_cancelled` / `match_released` は `match_id` を読み、今の試合と違えば無視する（遅れて届いた別の試合の通知で、今の試合を消さない） |
+| `match_resume` | `state=playing` も受ける。長く切れて `start` を逃しても、`start_at` が過去なので READY が止まらず始まる |
+| 読み込み中の再接続 | `prepare` を受けて読み込みを始めた試合は、`play_ready` の前でも再接続をまたいで残す（捨てると、手元の READY が開始待ちなしで進んでしまう）。切断中に読み込みが終わったら、再接続後に `play_ready` を送る。app がまだ取っていない `prepare` も残す |
+| `live` の早送り | `start_at` の 1 秒前までは送らない（サーバーは 2 秒より前を `too_early` にする。`playstart` が長いスキンで起きうる） |
+
+見直して直さなかったもの（資料に無い、または影響が小さいため）。最初の 2 つは、オペレーターの決定で対応済み：
+
+- `room_disbanded` に `match_id` が付いている（試合中）ときは、試合の取り消し（`private_room_disbanded`）として扱う。ESC などのロックを外し、曲は通常のプレイとして続ける。`final` の送り直しは消す。
+- `forfeit_accepted` の理由と再推薦の理由（`retry_reason`、`chart_missing`）は、6 言語の短い文で表示する。知らない理由は汎用の文。
+- 選曲画面のオプション（`play_option`）は、前の試合の値が次の試合の `option_ready` に残りうる（app が各試合のオプション選択で必ず送り直すため、通常は問題にならない）。
+
+環境依存の失敗（外部スキンの素材が無い、OS の言語、`storage::scan`）は main と同じ 33 件で、増えていません。
+
+### できないこと（Arena の範囲）
+
+- CN / HCN の部屋（始められず `forfeit`）、レート戦、7KEY 以外、固定設定以外のルーム（シリーズ戦・`rotate` / `host` の推薦・`custom` の譜面範囲）。
+- 観戦、チャット、ホストの操作（キック・解散・移譲）、強制終了の投票、`result.series`。
+- Arena oraja との対戦（BMZ 同士だけ）。BMZ を終了して開き直したあとの試合への復帰。
+- 本番での確認。BMS-IR 側の許可リストへの追加（オペレーターが行う）と、実機・実サーバーの確認はこれからです（[手順](ARENA_MANUAL_TEST.md)）。
+

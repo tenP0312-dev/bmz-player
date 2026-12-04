@@ -92,16 +92,14 @@ mod tests {
     fn play_result_computes_clear_type_and_copies_score() {
         let chart = chart();
         let mut score = ScoreState::default();
-        score.apply(&JudgementEvent {
-            note_id: Some(NoteId(1)),
-            lane: Lane::Key1,
-            judge: Judge::PGreat,
-            side: TimingSide::Slow,
-            delta: TimeUs(0),
-            time: TimeUs(0),
-            affects_score: true,
-            advances_score: true,
-        });
+        score.apply(&JudgementEvent::new(
+            Some(NoteId(1)),
+            Lane::Key1,
+            Judge::PGreat,
+            TimingSide::Slow,
+            TimeUs(0),
+            TimeUs(0),
+        ));
         let gauge = gauge(82.0);
 
         let result = PlayResult::from_states(&chart, &score, &gauge, PlayState::Finished, false);
@@ -200,16 +198,14 @@ mod tests {
 
     fn judged_score(judge: Judge) -> ScoreState {
         let mut score = ScoreState::default();
-        score.apply(&JudgementEvent {
-            note_id: Some(NoteId(1)),
-            lane: Lane::Key1,
+        score.apply(&JudgementEvent::new(
+            Some(NoteId(1)),
+            Lane::Key1,
             judge,
-            side: TimingSide::Slow,
-            delta: TimeUs(0),
-            time: TimeUs(0),
-            affects_score: true,
-            advances_score: true,
-        });
+            TimingSide::Slow,
+            TimeUs(0),
+            TimeUs(0),
+        ));
         score
     }
 

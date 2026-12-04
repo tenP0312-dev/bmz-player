@@ -667,16 +667,14 @@ fn advance_session_frame_applies_chart_volume_channels() {
 #[test]
 fn update_recent_judgements_expires_old_events() {
     let mut session = session_with_autoplay(chart_with_keysound());
-    let event = JudgementEvent {
-        note_id: Some(NoteId(1)),
-        lane: Lane::Key1,
-        judge: Judge::PGreat,
-        side: TimingSide::Slow,
-        delta: TimeUs(0),
-        time: TimeUs(0),
-        affects_score: true,
-        advances_score: true,
-    };
+    let event = JudgementEvent::new(
+        Some(NoteId(1)),
+        Lane::Key1,
+        Judge::PGreat,
+        TimingSide::Slow,
+        TimeUs(0),
+        TimeUs(0),
+    );
 
     update_recent_judgements(&mut session, &[event], TimeUs(0));
     update_recent_judgements(&mut session, &[], TimeUs(JUDGEMENT_DISPLAY_US + 1));

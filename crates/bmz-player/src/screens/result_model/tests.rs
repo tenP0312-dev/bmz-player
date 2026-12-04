@@ -101,16 +101,14 @@ fn lane_details_count_missed_cn_end_but_ignore_auto_scratch() {
     result.clear_type = ClearType::Failed;
     result.total_notes = bmz_gameplay::score::scored_note_count(&chart);
     result.score = ScoreState::default();
-    result.score.apply(&JudgementEvent {
-        note_id: Some(NoteId(1)),
-        lane: Lane::Key2,
-        judge: Judge::PGreat,
-        side: TimingSide::Fast,
-        delta: TimeUs(0),
-        time: TimeUs(0),
-        affects_score: true,
-        advances_score: true,
-    });
+    result.score.apply(&JudgementEvent::new(
+        Some(NoteId(1)),
+        Lane::Key2,
+        Judge::PGreat,
+        TimingSide::Fast,
+        TimeUs(0),
+        TimeUs(0),
+    ));
     let details = ResultLaneDetails::new(
         &chart,
         &result,
@@ -249,16 +247,14 @@ fn result_graph_collector_carries_frame_graph_data() {
     };
     let frame = FrameOutput {
         render_snapshot: render_snapshot.clone(),
-        judgements: vec![JudgementEvent {
-            note_id: None,
-            lane: Lane::Key1,
-            judge: Judge::Great,
-            side: TimingSide::Fast,
-            delta: TimeUs(-12_000),
-            time: TimeUs(1_200_000),
-            affects_score: true,
-            advances_score: true,
-        }],
+        judgements: vec![JudgementEvent::new(
+            None,
+            Lane::Key1,
+            Judge::Great,
+            TimingSide::Fast,
+            TimeUs(-12_000),
+            TimeUs(1_200_000),
+        )],
         mine_hits: Vec::new(),
         keysound_volumes: Vec::new(),
         skin_events: Vec::new(),
@@ -418,16 +414,14 @@ fn detail(judge: Judge, delta_us: i64) -> bmz_gameplay::session::ResultJudgement
 }
 
 fn judged(id: u32) -> JudgementEvent {
-    JudgementEvent {
-        note_id: Some(bmz_core::ids::NoteId(id)),
-        lane: Lane::Key1,
-        judge: Judge::Great,
-        side: TimingSide::Slow,
-        delta: TimeUs(0),
-        time: TimeUs(0),
-        affects_score: true,
-        advances_score: true,
-    }
+    JudgementEvent::new(
+        Some(bmz_core::ids::NoteId(id)),
+        Lane::Key1,
+        Judge::Great,
+        TimingSide::Slow,
+        TimeUs(0),
+        TimeUs(0),
+    )
 }
 
 #[test]

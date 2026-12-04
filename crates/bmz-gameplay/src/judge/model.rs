@@ -214,6 +214,75 @@ pub struct JudgementEvent {
     pub affects_score: bool,
     /// Advances the processed-note count and writes one ghost entry.
     pub advances_score: bool,
+    /// 判定プラグインが答えで上書きした値。内蔵ルールでは常に既定（上書きなし）。
+    pub overrides: JudgementOverrides,
+}
+
+/// コンボの更新の上書き（判定プラグインの答え。`Table` は表のとおり）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ComboOverride {
+    #[default]
+    Table,
+    Increase,
+    Keep,
+    Break,
+}
+
+/// 判定プラグインの答えによる、ゲージ・点数・コンボの上書き。
+///
+/// `None` / `Table` は「表（プロファイル）のとおり」。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct JudgementOverrides {
+    /// ゲージの増減（1/10000 = 0.01%。表の値の代わりに使う）。
+    pub gauge_delta: Option<i32>,
+    /// 点数の増減（1/1000 点。表の値の代わりに使う）。
+    pub score_delta: Option<i64>,
+    pub combo: ComboOverride,
+}
+
+impl JudgementOverrides {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl JudgementEvent {
+    /// 判定イベントを作る唯一の入り口。スコア対象・処理済みノーツ数の加算は既定で真。
+    pub fn new(
+        note_id: Option<NoteId>,
+        lane: Lane,
+        judge: Judge,
+        side: TimingSide,
+        delta: TimeUs,
+        time: TimeUs,
+    ) -> Self {
+        Self {
+            note_id,
+            lane,
+            judge,
+            side,
+            delta,
+            time,
+            affects_score: true,
+            advances_score: true,
+            overrides: JudgementOverrides::default(),
+        }
+    }
+
+    pub fn scored(mut self, affects_score: bool) -> Self {
+        self.affects_score = affects_score;
+        self
+    }
+
+    pub fn advancing(mut self, advances_score: bool) -> Self {
+        self.advances_score = advances_score;
+        self
+    }
+
+    pub fn with_overrides(mut self, overrides: JudgementOverrides) -> Self {
+        self.overrides = overrides;
+        self
+    }
 }
 
 /// Mine ノーツがプレイヤーの押下によってヒットしたイベント。
@@ -224,6 +293,8 @@ pub struct MineHitEvent {
     pub note_id: NoteId,
     pub lane: Lane,
     pub damage: f64,
+    /// 判定プラグインが Mine の答えでゲージの増減を返したとき、`damage` の代わりに使う（1/10000）。
+    pub gauge_delta: Option<i32>,
     pub sound: Option<bmz_core::ids::SoundId>,
     pub time: TimeUs,
 }
@@ -339,6 +410,8 @@ pub struct PendingLongRelease {
     pub released_at: TimeUs,
     pub judge: Judge,
     pub delta: TimeUs,
+    /// 判定プラグインの Release の答えによる上書き。保留が終わるときにイベントへ載せる。
+    pub overrides: JudgementOverrides,
 }
 
 #[derive(Debug, Clone, Copy)]

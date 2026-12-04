@@ -232,16 +232,14 @@ fn fast_slow_filter_applies_threshold_only_to_pgreat() {
     use crate::config::profile_config::FastSlowDisplayScope;
     let judgement = |judge, side, delta_us| {
         display_judgement(
-            &JudgementEvent {
-                note_id: Some(NoteId(1)),
-                lane: Lane::Key1,
+            &JudgementEvent::new(
+                Some(NoteId(1)),
+                Lane::Key1,
                 judge,
                 side,
-                delta: TimeUs(delta_us),
-                time: TimeUs(1_000),
-                affects_score: true,
-                advances_score: true,
-            },
+                TimeUs(delta_us),
+                TimeUs(1_000),
+            ),
             1,
             TimeUs(1_000),
         )
@@ -381,16 +379,14 @@ fn build_render_snapshot_filters_visible_notes_and_formats_judgements() {
     let mut session =
         build_game_session(Arc::new(chart()), &profile, PlaySessionOptions::default());
     session.hispeed = 1.0;
-    let judgements = vec![JudgementEvent {
-        note_id: Some(NoteId(1)),
-        lane: Lane::Key1,
-        judge: Judge::EmptyPoor,
-        side: TimingSide::Slow,
-        delta: TimeUs(5_000),
-        time: TimeUs(1_000),
-        affects_score: true,
-        advances_score: true,
-    }];
+    let judgements = vec![JudgementEvent::new(
+        Some(NoteId(1)),
+        Lane::Key1,
+        Judge::EmptyPoor,
+        TimingSide::Slow,
+        TimeUs(5_000),
+        TimeUs(1_000),
+    )];
 
     let snapshot = build_render_snapshot(&session, TimeUs(0), &judgements, None);
 
@@ -414,26 +410,22 @@ fn build_render_snapshot_preserves_dp_combo_at_each_judgement() {
         build_game_session(Arc::new(chart()), &profile, PlaySessionOptions::default());
     session.score.combo = 6;
     let judgements = [
-        JudgementEvent {
-            note_id: None,
-            lane: Lane::Key1,
-            judge: Judge::PGreat,
-            side: TimingSide::Fast,
-            delta: TimeUs(0),
-            time: TimeUs(1_000),
-            affects_score: true,
-            advances_score: true,
-        },
-        JudgementEvent {
-            note_id: None,
-            lane: Lane::Key8,
-            judge: Judge::PGreat,
-            side: TimingSide::Fast,
-            delta: TimeUs(0),
-            time: TimeUs(2_000),
-            affects_score: true,
-            advances_score: true,
-        },
+        JudgementEvent::new(
+            None,
+            Lane::Key1,
+            Judge::PGreat,
+            TimingSide::Fast,
+            TimeUs(0),
+            TimeUs(1_000),
+        ),
+        JudgementEvent::new(
+            None,
+            Lane::Key8,
+            Judge::PGreat,
+            TimingSide::Fast,
+            TimeUs(0),
+            TimeUs(2_000),
+        ),
     ];
     session.recent_display_judgements = vec![
         bmz_gameplay::session::DisplayJudgementEvent {

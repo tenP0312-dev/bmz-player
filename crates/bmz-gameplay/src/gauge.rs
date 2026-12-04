@@ -373,6 +373,15 @@ impl GaugeState {
         self.auto_shift_if_needed();
     }
 
+    /// 判定プラグインの答えによる増減（1/10000 = 0.01%）を、表の値の代わりに適用する。
+    pub fn apply_delta(&mut self, delta: i32) {
+        for gauge in &mut self.gauges {
+            gauge.apply_increase(delta as f32 / 100.0);
+        }
+        self.note_reached_zero();
+        self.auto_shift_if_needed();
+    }
+
     /// Mine ノーツを踏んだときの直接ダメージ適用（beatoraja 準拠で
     /// gauge から `damage` を引く）。コンボ/スコアには影響しない。
     pub fn apply_mine(&mut self, damage: f64) {

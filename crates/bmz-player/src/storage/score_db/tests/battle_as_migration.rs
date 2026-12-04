@@ -105,16 +105,14 @@ fn clear_only_battle_as_after_migration_does_not_turn_old_history_into_a_bp_best
 fn play_with_bp(ex_score: u32, bp: u32) -> ScoreState {
     let mut score = score_with_ex_score(ex_score);
     for index in 0..bp {
-        score.apply(&JudgementEvent {
-            note_id: Some(NoteId(10_000 + index)),
-            lane: Lane::Key1,
-            judge: Judge::Poor,
-            side: TimingSide::Slow,
-            delta: TimeUs(1),
-            time: TimeUs(10_000 + index as i64),
-            affects_score: true,
-            advances_score: true,
-        });
+        score.apply(&JudgementEvent::new(
+            Some(NoteId(10_000 + index)),
+            Lane::Key1,
+            Judge::Poor,
+            TimingSide::Slow,
+            TimeUs(1),
+            TimeUs(10_000 + index as i64),
+        ));
     }
     score
 }

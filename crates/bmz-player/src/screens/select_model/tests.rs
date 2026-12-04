@@ -540,16 +540,14 @@ fn difficulty_table_for_sha256(
 
 fn score_for_chart(chart_sha256: [u8; 32]) -> ScoreRecord {
     let mut score = ScoreState::default();
-    score.apply(&JudgementEvent {
-        note_id: Some(NoteId(1)),
-        lane: bmz_core::lane::Lane::Key1,
-        judge: Judge::PGreat,
-        side: TimingSide::Slow,
-        delta: TimeUs(0),
-        time: TimeUs(0),
-        affects_score: true,
-        advances_score: true,
-    });
+    score.apply(&JudgementEvent::new(
+        Some(NoteId(1)),
+        bmz_core::lane::Lane::Key1,
+        Judge::PGreat,
+        TimingSide::Slow,
+        TimeUs(0),
+        TimeUs(0),
+    ));
 
     ScoreRecord {
         source_min_bp: None,

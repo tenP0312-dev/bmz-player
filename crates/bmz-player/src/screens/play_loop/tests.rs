@@ -327,16 +327,14 @@ fn refresh_play_ending_snapshot_expires_old_judgements() {
     let profile = ProfileConfig::new_default("default", "Default", 1);
     let mut session =
         build_game_session(Arc::new(chart()), &profile, PlaySessionOptions::default());
-    session.recent_judgements.push(JudgementEvent {
-        lane: Lane::Key1,
-        judge: Judge::PGreat,
-        side: bmz_core::judge::TimingSide::Fast,
-        delta: TimeUs(0),
-        time: TimeUs(0),
-        note_id: Some(NoteId(1)),
-        affects_score: true,
-        advances_score: true,
-    });
+    session.recent_judgements.push(JudgementEvent::new(
+        Some(NoteId(1)),
+        Lane::Key1,
+        Judge::PGreat,
+        bmz_core::judge::TimingSide::Fast,
+        TimeUs(0),
+        TimeUs(0),
+    ));
     session.recent_display_judgements.push(bmz_gameplay::session::DisplayJudgementEvent {
         judgement: session.recent_judgements[0].clone(),
         combo: 1,

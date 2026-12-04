@@ -823,15 +823,15 @@ fn text00_hides_on_a_later_good_only_when_the_misslayer_does() {
 
 #[test]
 fn text00_hiding_follows_the_order_of_same_time_judgements() {
-    let event = |judge| JudgementEvent {
-        note_id: Some(NoteId(1)),
-        lane: Lane::Key1,
-        judge,
-        side: TimingSide::Slow,
-        delta: TimeUs(0),
-        time: TimeUs(1_500_000),
-        affects_score: true,
-        advances_score: true,
+    let event = |judge| {
+        JudgementEvent::new(
+            Some(NoteId(1)),
+            Lane::Key1,
+            judge,
+            TimingSide::Slow,
+            TimeUs(0),
+            TimeUs(1_500_000),
+        )
     };
     // LR2oraja / DX multi-BAD: one input emits BAD then GOOD at the same time,
     // which hides the miss message; GOOD then BAD keeps it.

@@ -167,16 +167,14 @@ impl JudgeEngine {
                 && !self.judged_notes.contains_key(&pair.start_note_id)
             {
                 self.judged_notes.insert(pair.start_note_id, Judge::Poor);
-                outcome.events.push(JudgementEvent {
-                    note_id: Some(pair.start_note_id),
-                    lane: pair.lane,
-                    judge: Judge::Poor,
-                    side: TimingSide::Slow,
-                    delta: TimeUs(missed_at.0 - pair.start_time.0),
-                    time: missed_at,
-                    affects_score: true,
-                    advances_score: true,
-                });
+                outcome.events.push(JudgementEvent::new(
+                    Some(pair.start_note_id),
+                    pair.lane,
+                    Judge::Poor,
+                    TimingSide::Slow,
+                    TimeUs(missed_at.0 - pair.start_time.0),
+                    missed_at,
+                ));
                 body.activated = Some(missed_at);
                 body.last = missed_at;
                 body.since = missed_at;
@@ -365,6 +363,7 @@ impl JudgeEngine {
                             released_at: input.time,
                             judge,
                             delta,
+                            overrides: Default::default(),
                         });
                         body.active = Some(active);
                     } else {

@@ -4,7 +4,7 @@ use bmz_core::judge::{Judge, TimingSide};
 use bmz_core::lane::{KeyMode, LANE_COUNT, Lane};
 
 use crate::gauge::GaugeState;
-use crate::judge::model::JudgementEvent;
+use crate::judge::model::{ComboOverride, JudgementEvent};
 use crate::rule::RuleMode;
 
 /// Returns the number of judgement events that contribute to score for an
@@ -148,8 +148,23 @@ impl ScoreState {
         self.increment_judge(event.judge, side);
 
         let bucket = judge_bucket_index(event.judge);
-        if let Some(table) = &self.point_table {
+        if let Some(delta) = event.overrides.score_delta {
+            self.points += delta;
+        } else if let Some(table) = &self.point_table {
             self.points += i64::from(table[bucket]);
+        }
+        match event.overrides.combo {
+            ComboOverride::Table => {}
+            ComboOverride::Increase => {
+                self.combo += 1;
+                self.max_combo = self.max_combo.max(self.combo);
+                return;
+            }
+            ComboOverride::Keep => return,
+            ComboOverride::Break => {
+                self.combo = 0;
+                return;
+            }
         }
         if let Some(mask) = self.combo_break_mask {
             if mask & (1 << bucket) != 0 {
@@ -282,16 +297,8 @@ mod tests {
     use super::*;
 
     fn event(judge: Judge, side: TimingSide, note_id: Option<NoteId>) -> JudgementEvent {
-        JudgementEvent {
-            note_id,
-            lane: Lane::Key1,
-            judge,
-            side,
-            delta: TimeUs(0),
-            time: TimeUs(0),
-            affects_score: true,
-            advances_score: note_id.is_some(),
-        }
+        JudgementEvent::new(note_id, Lane::Key1, judge, side, TimeUs(0), TimeUs(0))
+            .advancing(note_id.is_some())
     }
 
     #[test]

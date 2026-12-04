@@ -242,16 +242,14 @@ fn qwilight_lane_timing_follows_fast_slow_mode_and_threshold_in_play_and_replay(
                 // Raw events must not bypass the display filter.
                 skin_events: vec![SkinRuntimeEvent {
                     sequence: 1,
-                    kind: SkinRuntimeEventKind::Judgement(JudgementEvent {
-                        note_id: None,
-                        lane: Lane::Key1,
+                    kind: SkinRuntimeEventKind::Judgement(JudgementEvent::new(
+                        None,
+                        Lane::Key1,
                         judge,
                         side,
-                        delta: TimeUs(delta_us),
+                        TimeUs(delta_us),
                         time,
-                        affects_score: true,
-                        advances_score: true,
-                    }),
+                    )),
                 }],
                 ..Default::default()
             };

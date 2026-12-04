@@ -8,7 +8,7 @@
 //! - 時間は連続の µs（`time_mode = 0`）
 //! - 呼ぶ出来事は Press と Miss だけ。ほかは表（ホスト）で処理する
 //! - 一定間隔（Tick）、皿の向きでの押下、HCN の押し直しの出来事は使わない
-//! - 答えの「ゲージ・点数・コンボの上書き」は使わない（表だけ）
+//! - 答えの「ゲージ・点数・コンボの上書き」は [`overrides_of`] で `JudgementEvent` に載せる
 
 use std::sync::{Arc, Mutex};
 
@@ -17,19 +17,36 @@ use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::judge::Judge;
 use bmz_core::lane::KeyMode;
 use bmz_judge_plugin::{
-    Event, EventKind, JudgePlugin, JudgeRuntime, PluginError, Response, RuleProfile, TimeMode,
-    Window,
+    ComboOp, Event, EventKind, JudgePlugin, JudgeRuntime, PluginError, Response, RuleProfile,
+    TimeMode, Window,
 };
 
 use crate::gauge::{
     GaugeAutoShiftMode, GaugeProperty, GaugeRuntimeDefinition, GaugeState, SingleGaugeState,
 };
-use crate::judge::model::{JudgeWindow, JudgeWindows};
+use crate::judge::model::{ComboOverride, JudgeWindow, JudgeWindows, JudgementOverrides};
 use crate::judge_id::{JudgeId, JudgeRule};
 use crate::score::ScoreState;
 
 /// 今つながっている出来事の種類。
-pub const SUPPORTED_EVENTS: u32 = (1 << EventKind::Press as u32) | (1 << EventKind::Miss as u32);
+pub const SUPPORTED_EVENTS: u32 = (1 << EventKind::Press as u32)
+    | (1 << EventKind::Release as u32)
+    | (1 << EventKind::Miss as u32)
+    | (1 << EventKind::Mine as u32);
+
+/// 答えの上書き（ゲージ・点数・コンボ）を、判定イベントに載せる形に直す。
+pub fn overrides_of(response: &Response) -> JudgementOverrides {
+    JudgementOverrides {
+        gauge_delta: response.gauge_delta,
+        score_delta: response.score_delta,
+        combo: match response.combo_op {
+            ComboOp::Default => ComboOverride::Table,
+            ComboOp::Increment => ComboOverride::Increase,
+            ComboOp::Hold => ComboOverride::Keep,
+            ComboOp::Break => ComboOverride::Break,
+        },
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginRuleError {
@@ -99,16 +116,7 @@ impl PluginRule {
     /// 出来事を 1 つ渡して答えを受け取る。失敗した後は `reset` まで失敗し続ける。
     pub fn call(&self, event: &Event) -> Result<Response, PluginError> {
         let mut plugin = self.plugin.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let response = plugin.call(event)?;
-        if response.gauge_delta.is_some()
-            || response.score_delta.is_some()
-            || response.combo_op != bmz_judge_plugin::ComboOp::Default
-        {
-            return Err(PluginError::InvalidResponse(
-                "gauge, score and combo overrides are not supported yet",
-            ));
-        }
-        Ok(response)
+        plugin.call(event)
     }
 
     /// 最初の状態に戻す。
@@ -198,7 +206,9 @@ fn to_judge_window(w: &[Window; 5]) -> JudgeWindow {
 
 fn check_supported(profile: &RuleProfile) -> Result<(), PluginRuleError> {
     if profile.callback_mask & !SUPPORTED_EVENTS != 0 {
-        return Err(PluginRuleError::Unsupported("callback_mask other than Press and Miss"));
+        return Err(PluginRuleError::Unsupported(
+            "callback_mask has an event that is not supported yet",
+        ));
     }
     if profile.time_mode != TimeMode::Continuous {
         return Err(PluginRuleError::Unsupported("frame time mode"));

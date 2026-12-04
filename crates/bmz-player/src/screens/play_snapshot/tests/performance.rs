@@ -144,16 +144,14 @@ fn indexed_bga_channels_keep_clears_duplicate_order_and_poor_origin() {
     let profile = ProfileConfig::new_default("default", "Default", 1);
     let mut session = build_game_session(Arc::new(chart), &profile, PlaySessionOptions::default());
     session.poor_bga_duration_us = 100;
-    session.recent_judgements.push(JudgementEvent {
-        note_id: Some(NoteId(1)),
-        lane: Lane::Key1,
-        judge: Judge::Bad,
-        side: TimingSide::Slow,
-        delta: TimeUs(0),
-        time: TimeUs(150),
-        affects_score: true,
-        advances_score: true,
-    });
+    session.recent_judgements.push(JudgementEvent::new(
+        Some(NoteId(1)),
+        Lane::Key1,
+        Judge::Bad,
+        TimingSide::Slow,
+        TimeUs(0),
+        TimeUs(150),
+    ));
     let observed = crate::gameplay_runtime::PlaySessionObservation::from_session(&session);
     let cache = PlayRenderSnapshotCache::from_chart(&session.chart);
     let selected = |time| crate::video_bga::active_bga_channels(&observed, TimeUs(time), &cache);

@@ -116,16 +116,14 @@ impl JudgeEngine {
                 Judge::Poor
             };
             self.judged_notes.insert(zone.note_id, judge);
-            outcome.events.push(JudgementEvent {
-                note_id: Some(zone.note_id),
-                lane: zone.lane,
+            outcome.events.push(JudgementEvent::new(
+                Some(zone.note_id),
+                zone.lane,
                 judge,
-                side: TimingSide::Slow,
-                delta: TimeUs(0),
-                time: now,
-                affects_score: true,
-                advances_score: true,
-            });
+                TimingSide::Slow,
+                TimeUs(0),
+                now,
+            ));
         }
     }
 }

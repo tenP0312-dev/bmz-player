@@ -177,11 +177,11 @@ use crate::storage::score_db::{DailyPlayerStats, PlayerStats, ScoreDatabase, Sco
 use crate::storage::score_import::{ScoreImportRequest, import_profile_data};
 use crate::table_cmd::{TableFetchOutcome, TableFetchReport};
 use crate::ui::{
-    CourseEditorAction, CourseEditorChart, CourseEditorData, DebugInfo, EguiKeyConfigAction,
-    EguiKeyConfigInput, EguiKeyConfigSection, EguiLayer, EguiRunContext, SceneSkinDefs,
-    SelectCourseBuilderAction, SelectCourseBuilderData, SkinCandidate, SkinCandidateOrigin,
-    SkinCatalog, SkinConfigMeta, SkinLoadErrorMeta, SkinReloadRequest, SongScanRequest,
-    UpdateDialog, UpdateDialogAction,
+    COURSE_EDITOR_CHART_LIMIT, CourseEditorAction, CourseEditorChart, CourseEditorData,
+    CourseEditorResult, DebugInfo, EguiKeyConfigAction, EguiKeyConfigInput, EguiKeyConfigSection,
+    EguiLayer, EguiRunContext, SceneSkinDefs, SelectCourseBuilderAction, SelectCourseBuilderData,
+    SkinCandidate, SkinCandidateOrigin, SkinCatalog, SkinConfigMeta, SkinLoadErrorMeta,
+    SkinReloadRequest, SongScanRequest, UpdateDialog, UpdateDialogAction,
 };
 use crate::update::{DownloadedUpdate, UpdateAssetKind, UpdateCandidate};
 use crate::window_config::{describe_monitors, resolve_monitor};
@@ -927,7 +927,7 @@ mod key_config_flow;
 #[path = "app/lifecycle.rs"]
 mod lifecycle;
 #[path = "app/platform.rs"]
-mod platform;
+pub(crate) mod platform;
 mod profile_settings;
 #[path = "app/runtime_config.rs"]
 mod runtime_config;

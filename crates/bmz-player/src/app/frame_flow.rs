@@ -764,13 +764,16 @@ impl WinitApp {
                 })
                 .collect();
             self.course_editor_cache.set_courses(courses);
+            if let Some(egui) = &mut self.ui.egui {
+                egui.refresh_course_editor_selection(&self.course_editor_cache.data);
+            }
         }
 
         if reload_charts {
             let charts = if query.is_empty() {
-                self.boot.library_db.list_charts(200, 0)
+                self.boot.library_db.list_charts(COURSE_EDITOR_CHART_LIMIT as u32, 0)
             } else {
-                self.boot.library_db.search_charts_limited(&query, 200)
+                self.boot.library_db.search_charts_limited(&query, COURSE_EDITOR_CHART_LIMIT as u32)
             }
             .unwrap_or_else(|error| {
                 tracing::error!(%error, query, "failed to search charts for course editor");
@@ -940,6 +943,9 @@ impl WinitApp {
         }
         for command in output.download_commands {
             self.apply_download_command(command);
+        }
+        if output.merged_songs_changed {
+            self.reload_select_items();
         }
         for request in output.song_scan_requests {
             self.spawn_song_scan_request(request);

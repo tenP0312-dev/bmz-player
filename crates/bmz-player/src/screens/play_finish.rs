@@ -69,6 +69,7 @@ pub struct FinishedPlaySession {
     pub floating_hispeed_used: bool,
     /// score_best、履歴、またはclear-only集計のいずれかを永続化した。
     pub score_data_changed: bool,
+    pub(crate) saved_best_score: Option<Arc<crate::storage::score_db::BestScoreSummary>>,
 }
 
 impl FinishedPlaySession {
@@ -794,6 +795,7 @@ fn finish_session_snapshot_result(
     // 過去ベストスコア・ベストコンボを ResultSummary にフィルする。
     // 今回のスコアが直前に upsert_score_best されているので、`best_*` は
     // 「現在の最高記録」を返す。差分表示は `current - best` として 0 になり得る。
+    let mut saved_best_score = None;
     if !conversion_persistence_disabled
         && let Ok(bests) = score_db.best_scores_for_charts(&[score_key])
         && let Some(best) = bests.into_iter().next()
@@ -802,6 +804,9 @@ fn finish_session_snapshot_result(
         summary.best_clear_type = clear_type_from_name(&best.clear_type);
         summary.best_max_combo = Some(best.max_combo);
         summary.best_bp = Some(best.bp);
+        if score_data_changed {
+            saved_best_score = Some(Arc::new(best));
+        }
     }
     if !conversion_persistence_disabled
         && let Ok(slots) = score_db.replay_slots_for_chart(score_key)
@@ -919,6 +924,7 @@ fn finish_session_snapshot_result(
         assist: snapshot.assist,
         floating_hispeed_used: snapshot.floating_hispeed_used,
         score_data_changed,
+        saved_best_score,
     })
 }
 

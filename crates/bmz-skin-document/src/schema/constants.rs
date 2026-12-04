@@ -185,9 +185,9 @@ pub const SKIN_OPTION_BMZ_SCORE_GRADE_AVAILABLE: i32 = 1985;
 /// BMZ extension: no persisted best existed for the current score key when
 /// the play attempt started. Result keeps the value captured by that attempt.
 pub const SKIN_OPTION_BMZ_FIRST_PLAY: i32 = 1986;
-/// BMZ extension: scoring rule mode (`0=BEATORAJA`, `1=LR2ORAJA`, `2=DX`).
+/// BMZ extension: scoring rule mode (`0=beatoraja`, `1=LR2oraja`, `2=DX`).
 pub const SKIN_REF_BMZ_RULE_MODE: i32 = 1987;
-/// BMZ extension: exact scoring rule mode options in BEATORAJA/LR2ORAJA/DX order.
+/// BMZ extension: exact scoring rule mode options in beatoraja/LR2oraja/DX order.
 pub const SKIN_OPTION_BMZ_RULE_MODE_BASE: i32 = 1988;
 pub const SKIN_OPTION_BMZ_RULE_MODE_COUNT: usize = 3;
 pub const SKIN_OPTION_BMZ_RULE_MODE_LAST: i32 = 1990;
@@ -229,10 +229,9 @@ pub const SKIN_OPTION_BMZ_LN_POLICY_SETTING_COUNT: usize = 6;
 pub const SKIN_OPTION_BMZ_LN_POLICY_SETTING_LAST: i32 = 19_166;
 pub const SKIN_OPTION_BMZ_LN_POLICY_SETTING_AUTO: i32 = 19_167;
 pub const SKIN_OPTION_BMZ_LN_POLICY_SETTING_FORCE: i32 = 19_168;
-/// BMZ LR2 conversion bridge: modified-LR2 `ref=210` FAST/SLOW state.
-/// Values are `0=blank`, `1=FAST`, `2=SLOW`. LR2 play skin decode rewrites
-/// the legacy ref to this ID so beatoraja's standard `ref=210` meaning remains intact.
-pub const SKIN_REF_BMZ_LR2_FAST_SLOW_1P: i32 = 19_170;
+/// Public Play number ref for the filtered 1P timing direction (0=hidden, 1=FAST, 2=SLOW).
+/// Modified-LR2 play ref 210 maps to the same value.
+pub const SKIN_REF_BMZ_FAST_SLOW_1P: i32 = 19_170;
 /// LR2 play conversion bridges; kept separate from beatoraja image/value IDs.
 pub const SKIN_REF_BMZ_LR2_HISPEED: i32 = 19_171;
 pub const SKIN_REF_BMZ_LR2_GAUGE_TYPE_1P: i32 = 19_172;

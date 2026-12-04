@@ -253,7 +253,7 @@ pub(in crate::skin) fn skin_state_number(ref_id: i32, state: &SkinDrawState) -> 
                 0
             })
         }
-        SKIN_REF_BMZ_RULE_MODE => Some(state.rule_mode_index as i64),
+        SKIN_REF_BMZ_RULE_MODE => Some(state.displayed_rule_mode_index() as i64),
         SKIN_REF_BMZ_LN_POLICY_SETTING => state.ln_policy_setting_index.map(|index| index as i64),
         SKIN_REF_BMZ_LN_SCORE_POLICY => state.ln_score_policy_index.map(|index| index as i64),
         // Deprecated grade-difference mode: old BMZ skins fall back to NEXT.
@@ -423,10 +423,9 @@ pub(in crate::skin) fn skin_state_number(ref_id: i32, state: &SkinDrawState) -> 
         SKIN_REF_BMZ_JUDGE_LANE_DURATION_BASE..=SKIN_REF_BMZ_JUDGE_LANE_DURATION_LAST => state
             .judge_lane_timing_ms[(ref_id - SKIN_REF_BMZ_JUDGE_LANE_DURATION_BASE) as usize]
             .map(|ms| -(ms as i64)),
-        // Modified LR2 ref=210. PGREAT is always blank even when a
-        // BMZ ThresholdMs setting preserves its timing side.
-        SKIN_REF_BMZ_LR2_FAST_SLOW_1P => {
-            if state.judge_index[0] == Some(0) {
+        // Auto hides PGREAT. Threshold mode uses the filtered, microsecond-accurate direction.
+        SKIN_REF_BMZ_FAST_SLOW_1P => {
+            if state.judge_index[0] == Some(0) && !state.fast_slow_threshold_enabled {
                 Some(0)
             } else {
                 Some(match state.judge_timing_sign[0] {

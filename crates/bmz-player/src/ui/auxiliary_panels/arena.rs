@@ -5,6 +5,7 @@ pub(super) fn build_arena_select_panel(
     _ctx: &egui::Context,
     _arena: &crate::arena::ArenaSlot,
     _text: Localizer,
+    _results_only: bool,
 ) {
 }
 
@@ -24,6 +25,7 @@ mod real {
         ctx: &egui::Context,
         slot: &crate::arena::ArenaSlot,
         text: Localizer,
+        results_only: bool,
     ) {
         // 閉じているあいだは何も描かず、何も作らない。
         let Some(arena) = slot.handle() else {
@@ -45,8 +47,11 @@ mod real {
             .resizable(false)
             .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 8.0))
             .show(ctx, |ui| {
-                build_room_controls(ui, arena, &panel, &mut code, &mut password, text);
-                build_match_status(ui, arena, &panel, text);
+                if !results_only {
+                    build_room_controls(ui, arena, &panel, &mut code, &mut password, text);
+                }
+                build_match_status(ui, arena, &panel, text, results_only);
+                build_match_result(ui, &panel, text);
             });
         ctx.data_mut(|data| {
             data.insert_temp(code_id, code);
@@ -129,13 +134,17 @@ mod real {
         arena: &ArenaHandle,
         panel: &ArenaPanelState,
         text: Localizer,
+        results_only: bool,
     ) {
         if let Some(end) = &panel.match_end {
             match end {
-                MatchEnd::Cancelled(reason) => {
-                    ui.label(tr!(text, "arena-end-cancelled", "reason" => reason.as_str()))
-                }
+                MatchEnd::Cancelled(reason) => ui.label(cancel_reason_text(text, reason)),
                 MatchEnd::Released => ui.label(tr!(text, "arena-end-released")),
+                MatchEnd::Forfeited(reason) => {
+                    ui.label(tr!(text, "arena-end-forfeited", "reason" => reason.as_str()))
+                }
+                MatchEnd::RoomDisbanded => ui.label(tr!(text, "arena-end-room-disbanded")),
+                MatchEnd::RoomKicked => ui.label(tr!(text, "arena-end-room-kicked")),
             };
         }
         let Some(current) = &panel.current_match else {
@@ -163,8 +172,33 @@ mod real {
             ),
             MatchStage::Loading => tr!(text, "arena-stage-loading"),
             MatchStage::Countdown => tr!(text, "arena-stage-countdown"),
+            MatchStage::Playing => tr!(text, "arena-stage-playing"),
+            MatchStage::Finished => tr!(text, "arena-stage-finished"),
         };
         ui.label(stage);
+        // Giving up is possible until the song's `final` is made (after that the
+        // server settles the match).
+        if !results_only
+            && current.pending_final.is_none()
+            && ui.button(tr!(text, "arena-withdraw")).clicked()
+        {
+            arena.withdraw();
+        }
+        for player in &current.live_players {
+            let line = tr!(
+                text,
+                "arena-live-line",
+                "name" => player.name.as_str(),
+                "ex" => player.exscore,
+                "done" => player.processed_notes,
+                "bp" => player.minbp
+            );
+            if player.connected {
+                ui.label(line);
+            } else {
+                ui.label(format!("{line} {}", tr!(text, "arena-live-disconnected")));
+            }
+        }
         if let (Some(deadline), Some(offset)) = (current.deadline, panel.clock_offset_secs) {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -217,6 +251,104 @@ mod real {
             if panel.pending_chart_check.is_some() {
                 ui.label(tr!(text, "arena-checking-chart"));
             }
+        }
+    }
+
+    /// The sentence for a `match_cancelled.reason`. A reason this build does not
+    /// know (the server may add more) is shown as a plain cancellation.
+    fn cancel_reason_text(text: Localizer, reason: &str) -> String {
+        match reason {
+            "not_enough_players_with_chart" => {
+                tr!(text, "arena-cancel-not-enough-players-with-chart")
+            }
+            "load_timeout" => tr!(text, "arena-cancel-load-timeout"),
+            "loaded_longnote_contract_mismatch" => {
+                tr!(text, "arena-cancel-loaded-longnote-contract-mismatch")
+            }
+            "not_enough_ready_players" => tr!(text, "arena-cancel-not-enough-ready-players"),
+            "not_enough_option_ready_players" => {
+                tr!(text, "arena-cancel-not-enough-option-ready-players")
+            }
+            "not_enough_connected_players" => {
+                tr!(text, "arena-cancel-not-enough-connected-players")
+            }
+            "not_enough_players_after_withdrawal" => {
+                tr!(text, "arena-cancel-not-enough-players-after-withdrawal")
+            }
+            "reservation_timeout" => tr!(text, "arena-cancel-reservation-timeout"),
+            "server_fault" => tr!(text, "arena-cancel-server-fault"),
+            _ => tr!(text, "arena-end-cancelled-unknown"),
+        }
+    }
+
+    /// The last match's result: placement, name, EX and clear (`DNF` for a forfeit).
+    fn build_match_result(ui: &mut egui::Ui, panel: &ArenaPanelState, text: Localizer) {
+        let Some(result) = &panel.result else {
+            return;
+        };
+        ui.separator();
+        ui.label(tr!(text, "arena-result-title"));
+        for player in &result.players {
+            let mut line = tr!(
+                text,
+                "arena-result-line",
+                "place" => player.placement.map_or_else(|| "-".to_owned(), |place| place.to_string()),
+                "name" => player.name.as_str(),
+                "ex" => player.exscore,
+                "clear" => player.clear_label.as_str()
+            );
+            if Some(player.player_id) == panel.own_player_id {
+                line = format!("> {line}");
+            }
+            ui.label(line);
+        }
+    }
+
+    #[cfg(test)]
+    mod cancel_reason_tests {
+        use super::*;
+        use crate::i18n::AppLocale;
+
+        const KNOWN: [&str; 9] = [
+            "not_enough_players_with_chart",
+            "load_timeout",
+            "loaded_longnote_contract_mismatch",
+            "not_enough_ready_players",
+            "not_enough_option_ready_players",
+            "not_enough_connected_players",
+            "not_enough_players_after_withdrawal",
+            "reservation_timeout",
+            "server_fault",
+        ];
+
+        #[test]
+        fn every_known_reason_has_its_own_sentence_in_every_language() {
+            for locale in [
+                AppLocale::Ja,
+                AppLocale::En,
+                AppLocale::Ko,
+                AppLocale::ZhCn,
+                AppLocale::ZhTw,
+                AppLocale::ZhHk,
+            ] {
+                let text = Localizer::new(locale);
+                let generic = cancel_reason_text(text, "some_future_reason");
+                let mut seen = std::collections::BTreeSet::new();
+                for reason in KNOWN {
+                    let sentence = cancel_reason_text(text, reason);
+                    assert_ne!(sentence, generic, "{locale:?} {reason}");
+                    assert!(!sentence.contains(reason), "{locale:?} {reason}");
+                    assert!(seen.insert(sentence), "{locale:?} {reason} is not unique");
+                }
+            }
+        }
+
+        #[test]
+        fn unknown_reason_is_the_generic_sentence_without_the_code() {
+            let text = Localizer::new(AppLocale::Ja);
+            let sentence = cancel_reason_text(text, "brand_new_reason");
+            assert_eq!(sentence, tr!(text, "arena-end-cancelled-unknown"));
+            assert!(!sentence.contains("brand_new_reason"));
         }
     }
 }

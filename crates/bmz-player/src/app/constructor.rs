@@ -499,6 +499,8 @@ impl WinitApp {
                 arena: crate::arena::ArenaSlot::default(),
                 #[cfg(feature = "arena")]
                 arena_option_choice: None,
+                #[cfg(feature = "arena")]
+                arena_result_settled: None,
                 exit_configs_saved: false,
                 exit_prepared: false,
                 last_scene_kind: None,

@@ -35,4 +35,9 @@ pub enum ArenaScreen {
     Decide,
     Play,
     Result,
+    /// 練習・オート・リプレイ・コース（サーバーが試合の曲と数えないために区別する）。
+    Course,
+    Practice,
+    Autoplay,
+    Replay,
 }

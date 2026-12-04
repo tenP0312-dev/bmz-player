@@ -16,7 +16,7 @@ impl WinitApp {
 
         let previous = self.integrations.last_scene_kind;
         self.integrations.last_scene_kind = Some(scene_kind);
-        self.sync_arena_slot(scene_kind);
+        self.sync_arena_slot();
         if previous == Some(AppSceneKind::Select) && scene_kind != AppSceneKind::Select {
             self.stop_select_preview();
         }
@@ -135,6 +135,8 @@ impl WinitApp {
         #[cfg(feature = "arena")]
         {
             if self.integrations.arena.is_open() {
+                let screen = self.arena_screen(scene_kind);
+                self.integrations.arena.set_screen(screen);
                 self.sync_arena_play(scene_kind);
             } else if self.play.arena_play.is_some() {
                 // 試合の途中で閉じた: 試合の状態を捨てる。
@@ -148,9 +150,8 @@ impl WinitApp {
 
     /// 画面が変わったときだけ呼ぶ（毎フレームではない）。箱が空なら画面を覚えるだけ。
     /// 開いたあとにプロファイルかルールが変わっていたら閉じる。
-    fn sync_arena_slot(&mut self, scene_kind: AppSceneKind) {
+    fn sync_arena_slot(&mut self) {
         let arena = &mut self.integrations.arena;
-        arena.set_screen(arena_screen_for_scene(scene_kind));
         arena.close_if_stale(&self.boot.profile_config.id, self.boot.profile_config.play.rule_mode);
     }
 
@@ -386,15 +387,4 @@ pub(in crate::app) fn landmine_se_should_play(
         return false;
     }
     mine_hits.iter().any(|hit| hit.sound.is_none())
-}
-
-/// Arena に伝える画面。Practice・オート・リプレイ・コースは、後の段階で区別が要るまで `Play`。
-pub(super) fn arena_screen_for_scene(scene_kind: AppSceneKind) -> crate::arena::ArenaScreen {
-    use crate::arena::ArenaScreen;
-    match scene_kind {
-        AppSceneKind::Select => ArenaScreen::Select,
-        AppSceneKind::Decide => ArenaScreen::Decide,
-        AppSceneKind::Play => ArenaScreen::Play,
-        AppSceneKind::Result => ArenaScreen::Result,
-    }
 }

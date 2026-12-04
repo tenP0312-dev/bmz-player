@@ -105,6 +105,20 @@ impl WinitApp {
                 if self.apply_pending_viewer_seek(true) {
                     return;
                 }
+                // 判定プラグインが失敗したプレイは止まっている。理由を出す（保存はされない）。
+                let plugin_failure = self
+                    .play
+                    .active_play
+                    .as_ref()
+                    .and_then(|active| active.running.gameplay.session.plugin_failure.clone());
+                if let Some(error) = plugin_failure {
+                    tracing::warn!(%error, "judge plugin failed during play");
+                    let mut args = FluentArgs::new();
+                    args.set("error", error);
+                    let message = Localizer::new(self.boot.profile_config.ui.locale())
+                        .format("toast-judge-plugin-error", &args);
+                    self.show_play_toast(message);
+                }
                 let Some(active_play) = &mut self.play.active_play else { return };
                 if self
                     .play

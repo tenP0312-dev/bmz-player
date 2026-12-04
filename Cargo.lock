@@ -684,11 +684,13 @@ dependencies = [
  "bmz-audio",
  "bmz-chart",
  "bmz-core",
+ "bmz-judge-plugin",
  "serde",
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
  "tracing-subscriber",
+ "wat",
 ]
 
 [[package]]
@@ -713,6 +715,7 @@ dependencies = [
  "bmz-chart",
  "bmz-core",
  "bmz-gameplay",
+ "bmz-judge-plugin",
  "bmz-render",
  "bmz-skin",
  "bmz-skin-assets",
@@ -764,6 +767,7 @@ dependencies = [
  "unic-langid",
  "unicode-normalization",
  "uuid",
+ "wat",
  "webbrowser",
  "windows 0.62.0",
  "windows-sys 0.61.2",

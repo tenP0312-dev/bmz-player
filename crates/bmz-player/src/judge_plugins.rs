@@ -141,6 +141,46 @@ pub fn parse_judge_selection(value: &str) -> Result<JudgeSelection> {
     }
 }
 
+/// プラグインのファイルを読み込み、検査して使える形にする。
+///
+/// 失敗しても本体は落ちない。エラーは画面に出す文字列（「プラグインでエラー」）で返す。
+pub fn load_plugin_rule(
+    file: &JudgePluginFile,
+) -> Result<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>, String> {
+    use sha2::{Digest, Sha256};
+    let limits = bmz_judge_plugin::Limits::default();
+    let metadata = std::fs::metadata(&file.path).map_err(|e| format!("{}: {e}", file.id))?;
+    if metadata.len() > limits.max_module_bytes as u64 {
+        return Err(format!("{}: file is too large", file.id));
+    }
+    let bytes = std::fs::read(&file.path).map_err(|e| format!("{}: {e}", file.id))?;
+    let sha256 = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let runtime = bmz_judge_plugin::WasmiRuntime::new(limits);
+    bmz_gameplay::plugin_rule::PluginRule::load(&file.id, &bytes, &sha256, &runtime)
+        .map_err(|e| format!("{}: {e}", file.id))
+}
+
+/// テスト用：`fixed_window.wat`（決まった幅で判定するだけの小さいプラグイン）。
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::sync::Arc;
+
+    use bmz_gameplay::plugin_rule::PluginRule;
+
+    pub(crate) const FIXED_WINDOW_WAT: &str =
+        include_str!("../../bmz-judge-plugin/tests/plugins/fixed_window.wat");
+
+    pub(crate) fn plugin_rule_from_wat(id: &str, wat: &str) -> Arc<PluginRule> {
+        let wasm = wat::parse_str(wat).unwrap();
+        let runtime = bmz_judge_plugin::WasmiRuntime::new(bmz_judge_plugin::Limits::default());
+        PluginRule::load(id, &wasm, "test-sha256", &runtime).unwrap()
+    }
+
+    pub(crate) fn fixed_window_rule() -> Arc<PluginRule> {
+        plugin_rule_from_wat("fixed-window", FIXED_WINDOW_WAT)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

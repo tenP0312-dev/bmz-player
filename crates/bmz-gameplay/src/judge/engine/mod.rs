@@ -6,6 +6,7 @@ use bmz_core::input::{InputEvent, InputKind, ScratchDirection};
 use bmz_core::judge::{Judge, TimingSide};
 use bmz_core::lane::{KeyMode, LANE_COUNT, Lane};
 use bmz_core::time::TimeUs;
+use bmz_judge_plugin::EventKind;
 
 use super::model::{
     ActiveLongNote, JudgeAlgorithm, JudgeOutcome, JudgeWindow, JudgeWindows, JudgementEvent,
@@ -15,6 +16,7 @@ use super::model::{
 use crate::rule::RuleMode;
 
 mod chart_index;
+mod plugin;
 pub use chart_index::ChartIndex;
 
 const BSS_REVERSE_PRESS_SUPPRESSION_US: i64 = 30_000;
@@ -61,6 +63,10 @@ pub struct JudgeEngine {
     /// Inputs and result of the last ranked window calculation. Replay and seek
     /// apply the same windows on every 1 ms tick, so most calls reuse it.
     ranked_windows: Option<(RankedWindowInputs, JudgeWindows)>,
+    /// 判定プラグイン。あるときは判定窓が `#RANK` で変わらない（`install_plugin`）。
+    plugin: Option<std::sync::Arc<crate::plugin_rule::PluginRule>>,
+    plugin_fixed_windows: bool,
+    plugin_failure: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +154,9 @@ impl JudgeEngine {
             free_zone_autoplay: [false; LANE_COUNT],
             chart_index: None,
             ranked_windows: None,
+            plugin: None,
+            plugin_fixed_windows: false,
+            plugin_failure: None,
         }
     }
 
@@ -171,7 +180,12 @@ impl JudgeEngine {
         let windows = match self.ranked_windows {
             Some((cached, windows)) if cached == inputs => windows,
             _ => {
-                let ranked = self.window_rates.for_rank(base, percent, rule_mode, key_mode);
+                // 判定プラグインの窓は表のとおり。`#RANK` の倍率は掛けない。
+                let ranked = if self.plugin_fixed_windows {
+                    base
+                } else {
+                    self.window_rates.for_rank(base, percent, rule_mode, key_mode)
+                };
                 let windows = super::window::scale_judge_windows_for_playback_rate(
                     ranked,
                     playback_rate_percent,
@@ -306,7 +320,16 @@ impl JudgeEngine {
 
                 lane_state.next_note_index = idx + 1;
                 let miss_was_already_scored = self.attempted_notes.remove(&note.id);
-                self.judged_notes.insert(note.id, Judge::Poor);
+                let miss_judge = plugin::miss_judge(
+                    &self.plugin,
+                    &mut self.plugin_failure,
+                    chart,
+                    lane,
+                    note.id,
+                    note.time,
+                    judge_time,
+                );
+                self.judged_notes.insert(note.id, miss_judge);
                 let miss_delta = TimeUs(judge_time.0 - note.time.0);
                 if !miss_was_already_scored && play_keysound {
                     outcome.keysounds.push(KeySoundEvent {
@@ -318,7 +341,7 @@ impl JudgeEngine {
                 outcome.events.push(JudgementEvent {
                     note_id: Some(note.id),
                     lane,
-                    judge: Judge::Poor,
+                    judge: miss_judge,
                     side: TimingSide::Slow,
                     delta: miss_delta,
                     time: now,
@@ -649,7 +672,37 @@ impl JudgeEngine {
 
         let rule_mode = self.rule_mode;
         let windows = press_window(self.window_set, self.scratch_lane_mask[input.lane.index()]);
-        let candidate = select_press_candidate(self, chart, input.lane, input.time, windows);
+        if self.plugin_failure.is_some() {
+            // プラグインが失敗したプレイは止まる。表で判定を続けない。
+            return JudgeOutcome::default();
+        }
+        let mut plugin_consume = None;
+        let candidate = if self.plugin_wants(EventKind::Press) {
+            match self.plugin_press(chart, input.lane, input.time) {
+                plugin::PluginPress::Candidate { candidate, consume } => {
+                    plugin_consume = Some(consume);
+                    Some(candidate)
+                }
+                plugin::PluginPress::EmptyPoor => {
+                    return JudgeOutcome {
+                        events: vec![JudgementEvent {
+                            note_id: None,
+                            lane: input.lane,
+                            judge: Judge::EmptyPoor,
+                            side: TimingSide::Fast,
+                            delta: TimeUs(0),
+                            time: input.time,
+                            affects_score: true,
+                            advances_score: false,
+                        }],
+                        ..Default::default()
+                    };
+                }
+                plugin::PluginPress::Nothing => None,
+            }
+        } else {
+            select_press_candidate(self, chart, input.lane, input.time, windows)
+        };
         let Some(candidate) = candidate else {
             return JudgeOutcome::default();
         };
@@ -718,9 +771,11 @@ impl JudgeEngine {
             }
             return empty_poor(input.lane, side, candidate.delta, input.time, note_id, events);
         }
-        let note_vanishes = candidate.judge != Judge::Bad
-            || self.bad_judge_vanish
-            || hln::is_hln_head(chart, note.id);
+        let note_vanishes = plugin_consume.unwrap_or_else(|| {
+            candidate.judge != Judge::Bad
+                || self.bad_judge_vanish
+                || hln::is_hln_head(chart, note.id)
+        });
         let lane_state = &mut self.lanes[input.lane.index()];
         lane_state.last_press_time = Some(note.time);
         if note_vanishes {
@@ -909,3 +964,7 @@ use helpers::*;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) mod tests_support {
+    pub(crate) use super::tests::plugin_rule::load_wat;
+}

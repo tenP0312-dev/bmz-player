@@ -66,8 +66,37 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
   裏で採点しません。
 - プラグインの判定はIRに送りません（`JudgeId::ir_eligible()`が偽）。
 - 選び方は BMZ メニュー（[settings.md](settings.md)）と CLI の `--judge`（[cli-overrides.md](cli-overrides.md)）です。
-- 単曲の手動プレイだけで使えます。選べるのは設定だけで、プレイへのつなぎ込みは段階的に入れます。
-  現時点でプレイが使う判定は、まだ内蔵ルールのままです。
+- 単曲の手動プレイだけで使えます。コース・Practice・Autoplay・リプレイ視聴・Viewer・対戦では、
+  選んでいても内蔵ルール（`rule_mode`）で動きます（`play_session_options_from_start` が判断します）。
+
+### プラグインのつなぎ方
+
+`bmz-gameplay` の `PluginRule`（`plugin_rule.rs`）が `JudgeRule` を実装します。
+プロファイル（ABI の A 表）は読み込み時に 1 回だけ読み、次の表に直します。
+
+| A 表 | 使い道 |
+|---|---|
+| `windows` / `long_end_windows` | 判定窓（`JudgeWindows`）。`#RANK` の倍率は掛けません |
+| `gauge_*` | ゲージ 1 本（`GaugeState`）。`gauge_death` なら 0 で終了する型 |
+| `score_table` / `combo_break_mask` | `ScoreState` の点数（`points`）とコンボの切れ方 |
+| `early_bad_consumes` | 早い BAD でノーツを消すか |
+
+出来事（B）は、判定エンジンが `callback_mask` の立っている種類だけプラグインに聞きます。
+候補（そのレーンの、入力から `candidate_early/late_us` 以内のノーツ。古い順、最大 `candidate_max` 個）を渡し、
+返った候補の添字と判定で、既存の処理（ノーツの消費・LN の開始・イベントの記録）をそのまま進めます。
+ノーツの状態・コンボ・ゲージ・点数はホストが持ちます。
+
+今つながっているのは次の範囲です。これ以外を求めるプラグインは、読み込みで断ります
+（「プラグインでエラー」）。
+
+- 出来事は Press と Miss だけ（`callback_mask` の bit 2・4）。ほかの出来事は表で処理します。
+  LN / CN / HCN の終端は、始点の判定のあと、既存の処理が `long_end_windows` の表で判定します。
+- 時間は連続の µs だけ（`time_mode = 0`）。一定間隔（Tick）、皿の向きでの押下、HCN の押し直しは未対応。
+- 答えのゲージ・点数・コンボの上書きは未対応（表のとおりに動きます）。上書きを返すと、そのプレイを止めます。
+- プラグインが失敗（fuel 切れ・trap・不正な答え）すると、そのプレイは止まり、結果は保存しません。
+
+プラグインのプレイは、`score.db` にも IR にも入れません（`JudgeId::Plugin` は `ir_eligible()` が偽）。
+この版ではリプレイも保存しません。記録先（`judges/<plugin_id>/score.db`）は次の段階で入れます。
 
 ## 判定幅
 

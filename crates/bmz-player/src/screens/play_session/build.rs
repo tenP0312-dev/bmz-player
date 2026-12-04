@@ -284,6 +284,13 @@ pub(crate) fn build_game_session_reusing_chart_index(
     reusable_index: Option<&Arc<bmz_gameplay::judge::engine::ChartIndex>>,
 ) -> GameSession {
     let primary = profile.play.rule_mode;
+    if let Some(rule) = options.judge_plugin.clone() {
+        // 判定プラグイン：内蔵ルールで組み立ててから、窓・ゲージ・採点を表で差し替える。
+        let mut session =
+            build_rule_session(chart, profile, options, input_backend, reusable_index, primary);
+        session.install_plugin_rule(rule);
+        return session;
+    }
     let compare = options.compare_rules
         && options.session_mode == SessionMode::Normal
         && !options.autoplay

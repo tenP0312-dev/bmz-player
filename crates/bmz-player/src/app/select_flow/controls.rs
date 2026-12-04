@@ -128,7 +128,7 @@ impl WinitApp {
         // E4（システムボタン）を押している間は、E1〜E3の本来の意味を止める。
         let (start_held, select_held, e_action_holds) =
             crate::app::system_button::suppress_e_holds_while_system_button(
-                self.input.system_button.held(),
+                self.input.system_button.held() || self.ui.quick_menu.is_open(),
                 select_hold_state_from_resolved(self.pressed_scene_controls()),
             );
         self.input.select_e_action_holds = e_action_holds;

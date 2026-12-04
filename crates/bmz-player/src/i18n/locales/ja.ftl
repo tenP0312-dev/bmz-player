@@ -1550,3 +1550,13 @@ arena-nomination-retry-free-selection-requires-nomination = もう一度、譜�
 arena-nomination-retry-free-selection-requires-unique-nomination = ほかの人と重ならない譜面を推薦してください
 arena-nomination-retry-no-shared-free-selection-candidate = 全員が選べる譜面が無いため、もう一度推薦してください
 arena-nomination-retry-chart-missing = 持っていない人がいる譜面でした。次の候補に進みます
+
+quick-menu-title = クイックメニュー
+quick-menu-hint = 皿で選択 / 奇数鍵で実行 / 偶数鍵・E2・E4で閉じる
+quick-menu-select-first = 先頭へ
+quick-menu-select-last = 末尾へ
+quick-menu-open-bmz-menu = BMZ メニューを開く
+quick-menu-exit = 終了
+quick-menu-exit-title = BMZ Playerを終了しますか？
+quick-menu-exit-confirm = 終了する
+quick-menu-exit-cancel = キャンセル

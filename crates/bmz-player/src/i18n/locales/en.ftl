@@ -1562,3 +1562,13 @@ arena-nomination-retry-free-selection-requires-nomination = Please nominate a ch
 arena-nomination-retry-free-selection-requires-unique-nomination = Please nominate a chart no one else has nominated
 arena-nomination-retry-no-shared-free-selection-candidate = No chart everyone can pick was found. Please nominate again
 arena-nomination-retry-chart-missing = Someone does not have that chart. Moving to the next candidate
+
+quick-menu-title = Quick menu
+quick-menu-hint = Turntable: select / Odd keys: run / Even keys, E2, E4: close
+quick-menu-select-first = Go to top
+quick-menu-select-last = Go to bottom
+quick-menu-open-bmz-menu = Open BMZ Menu
+quick-menu-exit = Quit
+quick-menu-exit-title = Quit BMZ Player?
+quick-menu-exit-confirm = Quit
+quick-menu-exit-cancel = Cancel

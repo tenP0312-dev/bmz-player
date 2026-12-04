@@ -6,7 +6,8 @@
 //! 確定すると [`TextInputResult::Committed`]、取消すると [`TextInputResult::Cancelled`] を、
 //! 依頼の行き先ごとに処理する。
 //!
-//! 今の行き先は選曲の検索だけ。検索は英数字のページ（小文字・大文字）だけを出す。
+//! 行き先は選曲の検索と、設定フォルダの文字入力の行（プロファイル名・曲フォルダ・難易度表の URL・
+//! IR ログイン）。検索は英数字のページ（小文字・大文字）だけを出す。
 
 use super::quick_menu::AnalogStepper;
 use super::system_button::{SystemInput, classify_system_input};
@@ -24,6 +25,8 @@ const SEARCH_MAX_CHARS: usize = 64;
 pub(super) enum TextInputTarget {
     /// 選曲の曲名検索。
     SelectSearch,
+    /// 設定フォルダの文字入力の行。
+    SettingsRow(crate::screens::settings_model::SettingsActionKind),
 }
 
 /// 文字入力の依頼。
@@ -54,11 +57,21 @@ pub(super) struct TextInputRuntime {
     analog: AnalogStepper,
     /// 検索語を画面キーボードから入れたとき true。検索の結果が出るまでの間だけ使う。
     pub(super) search_via_pad: bool,
+    /// 設定フォルダの IR フォルダで入れた BMS-IR の ID（ログインするまでメモリだけに置く）。
+    pub(super) ir_login_id: String,
+    /// 同じく ゲーム用トークン。ログインを始めたら消す。表示はしない。
+    pub(super) ir_login_token: String,
+    /// 設定フォルダからログインを始めて、結果を待っている間 true。
+    pub(super) ir_login_pending: bool,
 }
 
 impl TextInputRuntime {
     pub(super) fn is_open(&self) -> bool {
         self.active.is_some()
+    }
+
+    pub(super) fn target(&self) -> Option<TextInputTarget> {
+        self.active.as_ref().map(|active| active.target)
     }
 
     pub(super) fn keyboard(&self) -> Option<&SoftKeyboard> {
@@ -291,8 +304,14 @@ impl WinitApp {
         if !self.ui.text_input.is_open() {
             return;
         }
+        // 検索は設定フォルダの外、設定フォルダの行は設定フォルダの中だけで開ける。
+        let in_settings = in_settings_stack(&self.select.folder_stack);
+        let place_ok = match self.ui.text_input.target() {
+            Some(TextInputTarget::SettingsRow(_)) => in_settings,
+            _ => !in_settings,
+        };
         let available = matches!(self.view_state(), AppViewState::Select)
-            && !in_settings_stack(&self.select.folder_stack)
+            && place_ok
             && self.jobs.profile_change.is_none();
         if !available {
             self.cancel_text_input(false);
@@ -306,6 +325,10 @@ impl WinitApp {
                 self.commit_select_search_text(&text);
             }
             (TextInputTarget::SelectSearch, TextInputResult::Cancelled) => {}
+            (TextInputTarget::SettingsRow(kind), TextInputResult::Committed(text)) => {
+                self.commit_settings_text(kind, &text);
+            }
+            (TextInputTarget::SettingsRow(_), TextInputResult::Cancelled) => {}
         }
     }
 

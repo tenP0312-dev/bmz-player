@@ -14,6 +14,10 @@
 #[cfg(feature = "arena")]
 pub mod chart_lookup;
 #[cfg(feature = "arena")]
+pub mod launch;
+#[cfg(feature = "arena")]
+pub mod options;
+#[cfg(feature = "arena")]
 mod real;
 #[cfg(not(feature = "arena"))]
 mod stub;

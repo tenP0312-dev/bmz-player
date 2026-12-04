@@ -393,6 +393,8 @@ impl WinitApp {
                 last_play_snapshot: None,
                 pending_decide: None,
                 pending_play_start: None,
+                #[cfg(feature = "arena")]
+                arena_play: None,
                 pending_play_preload: None,
                 pending_course_stage_launch: None,
                 pending_course_metrics: None,
@@ -495,6 +497,8 @@ impl WinitApp {
                 obs_controller,
                 applied_obs_config,
                 arena: crate::arena::ArenaSlot::default(),
+                #[cfg(feature = "arena")]
+                arena_option_choice: None,
                 exit_configs_saved: false,
                 exit_prepared: false,
                 last_scene_kind: None,

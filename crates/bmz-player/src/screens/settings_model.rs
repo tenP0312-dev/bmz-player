@@ -227,6 +227,83 @@ impl KeyBindingSelectRow {
     }
 }
 
+/// One value of a [`SettingsChoiceRow`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsChoice {
+    /// The stored value (device id, ...). Empty means "default" where the setting has one.
+    pub key: String,
+    pub label: String,
+}
+
+impl SettingsChoice {
+    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self { key: key.into(), label: label.into() }
+    }
+}
+
+/// What a [`SettingsChoiceRow`] changes. The values are listed when the folder
+/// is built; the app applies the confirmed one through the same path as the BMZ menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsChoiceTarget {
+    /// 0 = 1P, 1 = 2P.
+    GamepadSlot(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsChoiceRow {
+    pub target: SettingsChoiceTarget,
+    pub label: String,
+    pub description: String,
+    pub choices: Vec<SettingsChoice>,
+    pub current: usize,
+}
+
+impl SettingsChoiceRow {
+    pub fn value_text(&self) -> String {
+        self.choices
+            .get(self.current)
+            .map_or_else(|| "-".to_string(), |choice| choice.label.clone())
+    }
+
+    /// Moves to the next / previous value, wrapping around.
+    pub fn step(&mut self, direction: i32) -> bool {
+        let len = self.choices.len();
+        if len < 2 || direction == 0 {
+            return false;
+        }
+        let next = (self.current as i64 + i64::from(direction.signum())).rem_euclid(len as i64);
+        self.current = next as usize;
+        true
+    }
+}
+
+/// A row that runs an operation when confirmed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsActionKind {
+    GamepadAutoAssign,
+    GamepadSwap,
+    GamepadClearAssignment,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsActionRow {
+    pub kind: SettingsActionKind,
+    pub label: String,
+    pub description: String,
+}
+
+/// Data the settings folder needs besides the two configs. The app collects it
+/// on the window thread before the list is built.
+#[derive(Debug, Clone, Default)]
+pub struct SettingsFolderExtras {
+    /// Connected controllers as `(stable id, label)`.
+    pub gamepads: Vec<(String, String)>,
+}
+
+impl SettingsFolderExtras {
+    pub const EMPTY: Self = Self { gamepads: Vec::new() };
+}
+
 pub fn settings_root_item() -> SelectItem {
     settings_root_item_for_locale(AppLocale::DEFAULT)
 }
@@ -250,6 +327,7 @@ pub fn load_settings_items_for_locale(path: &str, locale: AppLocale) -> Vec<Sele
         locale,
         &AppConfig::default(),
         &ProfileConfig::new_default("default", "Default", 0),
+        &SettingsFolderExtras::EMPTY,
     )
 }
 
@@ -258,6 +336,7 @@ pub fn load_settings_items_for_config(
     locale: AppLocale,
     app_config: &AppConfig,
     profile_config: &ProfileConfig,
+    extras: &SettingsFolderExtras,
 ) -> Vec<SelectItem> {
     let text = Localizer::new(locale);
     let settings_path = parse_settings_path(path);
@@ -341,8 +420,12 @@ pub fn load_settings_items_for_config(
         Some(SettingsPath::PlayAssistJudge) => config_items(SettingsEntryId::ASSIST_JUDGE_ENTRIES),
         Some(SettingsPath::Display) => display_items(profile_config),
         Some(SettingsPath::Video) => app_config_items(AppSettingsEntryId::VIDEO_ENTRIES),
-        Some(SettingsPath::Input) => config_items(SettingsEntryId::INPUT_ENTRIES),
-        Some(SettingsPath::Select) => config_items(SettingsEntryId::SELECT_ENTRIES),
+        Some(SettingsPath::Input) => input_items(locale, app_config, extras),
+        Some(SettingsPath::Select) => {
+            let mut items = config_items(SettingsEntryId::SELECT_ENTRIES);
+            items.extend(app_config_items(AppSettingsEntryId::SELECT_ENTRIES));
+            items
+        }
         Some(SettingsPath::Replay) => config_items(SettingsEntryId::REPLAY_ENTRIES),
         Some(SettingsPath::Ui) => config_items(SettingsEntryId::UI_ENTRIES),
         Some(SettingsPath::KeysRoot) => key_mode_folder_items(locale),
@@ -483,6 +566,54 @@ fn key_binding_items(key_mode: KeyMode) -> Vec<SelectItem> {
     hispeed_rows.chain(binding_rows).collect()
 }
 
+fn input_items(
+    locale: AppLocale,
+    app_config: &AppConfig,
+    extras: &SettingsFolderExtras,
+) -> Vec<SelectItem> {
+    let text = Localizer::new(locale);
+    let mut items = config_items(SettingsEntryId::INPUT_ENTRIES);
+    items.extend(app_config_items(AppSettingsEntryId::INPUT_ENTRIES));
+    for (slot, label_key) in
+        [(0usize, "settings-input-controller-1p"), (1usize, "settings-input-controller-2p")]
+    {
+        let mut choices = vec![SettingsChoice::new("", text.text("settings-input-auto-order"))];
+        choices.extend(
+            extras
+                .gamepads
+                .iter()
+                .map(|(id, label)| SettingsChoice::new(id.clone(), label.clone())),
+        );
+        let configured = app_config.input.gamepad_slot_device_ids[slot].clone().unwrap_or_default();
+        if !configured.is_empty() && !choices.iter().any(|choice| choice.key == configured) {
+            // A disconnected device stays selectable so the row shows the saved value.
+            let short: String = configured.chars().take(20).collect();
+            choices.push(SettingsChoice::new(configured.clone(), format!("{short}...")));
+        }
+        let current = choices.iter().position(|choice| choice.key == configured).unwrap_or(0);
+        items.push(SelectItem::SettingsChoice(SettingsChoiceRow {
+            target: SettingsChoiceTarget::GamepadSlot(slot),
+            label: text.text(label_key),
+            description: text.text("settings-entry-description-gamepad-slot"),
+            choices,
+            current,
+        }));
+    }
+    let help = text.text("settings-input-assignment-help");
+    for (kind, label_key) in [
+        (SettingsActionKind::GamepadAutoAssign, "settings-input-auto-assign"),
+        (SettingsActionKind::GamepadSwap, "settings-input-swap"),
+        (SettingsActionKind::GamepadClearAssignment, "settings-input-clear-assignment"),
+    ] {
+        items.push(SelectItem::SettingsAction(SettingsActionRow {
+            kind,
+            label: text.text(label_key),
+            description: help.clone(),
+        }));
+    }
+    items
+}
+
 fn config_items(entries: &'static [SettingsEntryId]) -> Vec<SelectItem> {
     entries
         .iter()
@@ -588,8 +719,13 @@ mod tests {
         let mut app_config = AppConfig::default();
         app_config.audio.backend = AudioBackend::Wasapi;
         let profile = ProfileConfig::new_default("default", "Default", 0);
-        let wasapi =
-            load_settings_items_for_config(CONFIG_AUDIO_PATH, AppLocale::Ja, &app_config, &profile);
+        let wasapi = load_settings_items_for_config(
+            CONFIG_AUDIO_PATH,
+            AppLocale::Ja,
+            &app_config,
+            &profile,
+            &SettingsFolderExtras::EMPTY,
+        );
         assert!(wasapi.iter().any(|item| matches!(
             item,
             SelectItem::AppConfig(row)
@@ -598,8 +734,13 @@ mod tests {
         assert!(matches!(wasapi.last(), Some(SelectItem::ApplyAudioSettings)));
 
         app_config.audio.backend = AudioBackend::Asio;
-        let asio =
-            load_settings_items_for_config(CONFIG_AUDIO_PATH, AppLocale::Ja, &app_config, &profile);
+        let asio = load_settings_items_for_config(
+            CONFIG_AUDIO_PATH,
+            AppLocale::Ja,
+            &app_config,
+            &profile,
+            &SettingsFolderExtras::EMPTY,
+        );
         assert!(asio.iter().any(|item| matches!(
             item,
             SelectItem::AppConfig(row)
@@ -632,7 +773,10 @@ mod tests {
     #[test]
     fn settings_select_lists_random_select_and_random_mix_options() {
         let items = load_settings_items(CONFIG_SELECT_PATH);
-        assert_eq!(items.len(), SettingsEntryId::SELECT_ENTRIES.len() + 1);
+        assert_eq!(
+            items.len(),
+            SettingsEntryId::SELECT_ENTRIES.len() + AppSettingsEntryId::SELECT_ENTRIES.len() + 1
+        );
         assert!(matches!(items.first(), Some(SelectItem::SettingsBack)));
         assert!(items.iter().any(|item| matches!(
             item,
@@ -1005,6 +1149,7 @@ mod tests {
                 AppLocale::Ja,
                 &app_config,
                 &profile,
+                &SettingsFolderExtras::EMPTY,
             );
             let actual = items
                 .iter()
@@ -1021,7 +1166,11 @@ mod tests {
     #[test]
     fn settings_input_lists_supported_entries() {
         let items = load_settings_items(CONFIG_INPUT_PATH);
-        assert_eq!(items.len(), SettingsEntryId::INPUT_ENTRIES.len() + 1);
+        // back + profile entries + app entries + 1P / 2P controller + 3 operations
+        assert_eq!(
+            items.len(),
+            SettingsEntryId::INPUT_ENTRIES.len() + AppSettingsEntryId::INPUT_ENTRIES.len() + 6
+        );
         assert!(matches!(items.first(), Some(SelectItem::SettingsBack)));
         assert!(items.iter().any(|item| matches!(
             item,
@@ -1121,5 +1270,72 @@ mod tests {
                 assert_ne!(description, entry_id.description_key());
             }
         }
+    }
+
+    #[test]
+    fn settings_input_lists_controller_slots_and_keeps_a_disconnected_device() {
+        let mut app_config = AppConfig::default();
+        app_config.input.gamepad_slot_device_ids[1] = Some("saved-but-unplugged-device-id".into());
+        let profile = ProfileConfig::new_default("default", "Default", 0);
+        let extras =
+            SettingsFolderExtras { gamepads: vec![("pad-a".to_string(), "#1 Pad A".to_string())] };
+        let items = load_settings_items_for_config(
+            CONFIG_INPUT_PATH,
+            AppLocale::Ja,
+            &app_config,
+            &profile,
+            &extras,
+        );
+        let slot = |index: usize| {
+            items.iter().find_map(|item| match item {
+                SelectItem::SettingsChoice(row)
+                    if row.target == SettingsChoiceTarget::GamepadSlot(index) =>
+                {
+                    Some(row)
+                }
+                _ => None,
+            })
+        };
+        let first = slot(0).expect("1P row");
+        assert_eq!(first.choices.len(), 2, "auto + connected pad");
+        assert_eq!(first.current, 0, "unassigned is auto");
+        let second = slot(1).expect("2P row");
+        assert_eq!(second.choices.len(), 3, "the saved device stays selectable");
+        assert_eq!(second.choices[second.current].key, "saved-but-unplugged-device-id");
+        let actions: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                SelectItem::SettingsAction(row) => Some(row.kind),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                SettingsActionKind::GamepadAutoAssign,
+                SettingsActionKind::GamepadSwap,
+                SettingsActionKind::GamepadClearAssignment,
+            ]
+        );
+        // The controller input ON / OFF switch is not in the folder.
+        assert!(items.iter().all(|item| !matches!(
+            item,
+            SelectItem::AppConfig(row) if row.label().contains("CONTROLLER INPUT")
+        )));
+    }
+
+    #[test]
+    fn choice_row_steps_and_wraps() {
+        let mut row = SettingsChoiceRow {
+            target: SettingsChoiceTarget::GamepadSlot(0),
+            label: String::new(),
+            description: String::new(),
+            choices: vec![SettingsChoice::new("a", "A"), SettingsChoice::new("b", "B")],
+            current: 1,
+        };
+        assert!(row.step(1));
+        assert_eq!(row.value_text(), "A");
+        row.choices.truncate(1);
+        assert!(!row.step(1), "one value cannot move");
     }
 }

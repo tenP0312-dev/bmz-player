@@ -19,6 +19,7 @@ fn benchmark_request() -> Result<SelectListRequest> {
         mode: SelectModeFilter::All,
         difficulty: SelectDifficultyFilter::All,
         sort: SelectSort::Title,
+        settings_extras: Default::default(),
     })
 }
 

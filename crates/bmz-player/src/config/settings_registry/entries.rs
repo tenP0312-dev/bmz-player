@@ -1551,4 +1551,38 @@ define_settings! {
         },
         format: |profile| format_bool_on_off(profile.ui.show_fps),
     }
+    UiScale(u32) {
+        value: [field ui.scale_percent],
+        adjust: |profile, delta| {
+            let current = profile.ui.scale_percent;
+            let next = cycle_ui_scale(current, delta > 0);
+            profile.ui.scale_percent = next;
+            next != current
+        },
+        format: |profile| format!("{}%", profile.ui.scale_percent),
+    }
+    AutoKeysound(bool) {
+        value: [field audio_mix.auto_keysound],
+        adjust: |profile, _delta| {
+            profile.audio_mix.auto_keysound = !profile.audio_mix.auto_keysound;
+            true
+        },
+        format: |profile| format_bool_on_off(profile.audio_mix.auto_keysound),
+    }
+    AutoKeysoundFallback(bool) {
+        value: [field audio_mix.auto_keysound_fallback],
+        adjust: |profile, _delta| {
+            profile.audio_mix.auto_keysound_fallback = !profile.audio_mix.auto_keysound_fallback;
+            true
+        },
+        format: |profile| format_bool_on_off(profile.audio_mix.auto_keysound_fallback),
+    }
+    AutoKeysoundMine(bool) {
+        value: [field audio_mix.auto_keysound_mine],
+        adjust: |profile, _delta| {
+            profile.audio_mix.auto_keysound_mine = !profile.audio_mix.auto_keysound_mine;
+            true
+        },
+        format: |profile| format_bool_on_off(profile.audio_mix.auto_keysound_mine),
+    }
 }

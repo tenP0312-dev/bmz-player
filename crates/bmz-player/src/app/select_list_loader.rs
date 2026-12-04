@@ -16,6 +16,7 @@ pub(super) struct SelectListRequest {
     pub mode: SelectModeFilter,
     pub difficulty: SelectDifficultyFilter,
     pub sort: SelectSort,
+    pub settings_extras: crate::screens::settings_model::SettingsFolderExtras,
 }
 
 pub(super) struct LoadedSelectList {
@@ -274,6 +275,7 @@ fn load(request: &SelectListRequest) -> Result<LoadedSelectList> {
                         library_db,
                         score_db,
                         collection_db,
+                        settings_extras: &request.settings_extras,
                     },
                     collections: &mut collections,
                     virtual_folders: &virtual_folders,
@@ -362,6 +364,7 @@ mod tests {
             mode: SelectModeFilter::All,
             difficulty: SelectDifficultyFilter::All,
             sort: SelectSort::Title,
+            settings_extras: Default::default(),
         }
     }
 

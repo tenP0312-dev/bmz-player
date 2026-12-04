@@ -10,7 +10,7 @@ use std::path::Path;
 use anyhow::Result;
 use rusqlite::TransactionBehavior;
 
-use super::{ConvertedChart, ImportReport, ImportRequest, SongRoot, plan_import_with};
+use super::{ConvertedChart, ImportReport, ImportRequest, SongRoot, plan_import_with_progress};
 use crate::storage::library_db::{BulkIndexScan, LibraryDatabase, ProvisionalWrite};
 
 /// 1 トランザクションに書く最大件数。
@@ -51,11 +51,21 @@ impl std::fmt::Display for WriteReport {
 
 /// 取り込める行を `library.db` へ仮登録として書く。
 pub fn write_import(db: &mut LibraryDatabase, request: &ImportRequest) -> Result<WriteReport> {
+    write_import_with_progress(db, request, |_, _| true)
+}
+
+/// [`write_import`] に進み具合を足したもの。`progress(読んだ行数, 全行数)` が `false` を返すと
+/// [`super::ImportCancelled`] で止める（書き終えた分は残る。インデックスは作り直す）。
+pub fn write_import_with_progress(
+    db: &mut LibraryDatabase,
+    request: &ImportRequest,
+    progress: impl FnMut(u64, u64) -> bool,
+) -> Result<WriteReport> {
     // 全件を数え直さず、`songdata.db` の行数を「取り込む件数の上限」として使う。
     let estimate = super::source_row_count(request)?;
     let mut bulk = BulkIndexScan::begin(db, true)?;
     let mut state = WriteState::new(&request.roots);
-    let result = write_all(db, request, &mut bulk, estimate, &mut state);
+    let result = write_all(db, request, &mut bulk, estimate, &mut state, progress);
     // 失敗してもインデックスは作り直す。
     let rebuilt = bulk.finish(db);
     let import = result?;
@@ -121,15 +131,30 @@ fn write_all(
     bulk: &mut BulkIndexScan,
     estimate: u64,
     state: &mut WriteState,
+    progress: impl FnMut(u64, u64) -> bool,
 ) -> Result<ImportReport> {
     bulk.consider(db, usize::try_from(estimate).unwrap_or(usize::MAX))?;
-    let report = plan_import_with(request, |chart| {
-        state.pending.push(chart);
-        if state.pending.len() >= WRITE_BATCH {
-            state.flush(db, &request.roots)?;
+    let report = plan_import_with_progress(
+        request,
+        |chart| {
+            state.pending.push(chart);
+            if state.pending.len() >= WRITE_BATCH {
+                state.flush(db, &request.roots)?;
+            }
+            Ok(())
+        },
+        progress,
+    );
+    // 止めたときも、読み終えた分までの未書き込みの行は書いておく。
+    let report = match report {
+        Ok(report) => report,
+        Err(error) => {
+            if error.downcast_ref::<super::ImportCancelled>().is_some() {
+                state.flush(db, &request.roots)?;
+            }
+            return Err(error);
         }
-        Ok(())
-    })?;
+    };
     state.flush(db, &request.roots)?;
     Ok(report)
 }

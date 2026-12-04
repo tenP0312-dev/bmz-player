@@ -157,6 +157,7 @@ use runtime::{
     blocks_game_input_for_modal_state, egui_consumed_game_input, egui_frame_needs_full_state,
     menu_escape_action,
 };
+pub use settings_panel::{SongImportMode, SongImportRequest};
 
 #[cfg(test)]
 #[path = "ui/tests.rs"]

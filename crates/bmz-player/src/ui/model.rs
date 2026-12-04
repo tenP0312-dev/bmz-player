@@ -379,6 +379,9 @@ pub struct EguiOutput {
     pub score_import_request: Option<ScoreImportRequest>,
     pub replay_import_request: Option<ImportBeatorajaReplaysRequest>,
     pub cancel_replay_import: bool,
+    /// beatoraja の曲 DB の確認（dry-run）・取り込みの要求。
+    pub song_import_request: Option<SongImportRequest>,
+    pub cancel_song_import: bool,
     /// 現在の設定で音声出力(cpal ストリーム)を開き直す要求。
     pub apply_audio_output: bool,
     pub check_for_update: bool,
@@ -566,6 +569,8 @@ pub struct EguiLayer {
     pub(super) replay_import_status: String,
     pub(super) replay_import_error: String,
     pub(super) replay_import_progress: Option<ReplayImportProgress>,
+    /// beatoraja の曲 DB の取り込みの画面の状態。
+    pub(super) song_import: SongImportUi,
     /// 本体設定パネル: 出力デバイス選択用の列挙キャッシュ。
     pub(super) audio_device_picker: AudioDevicePickerState,
     /// 本体設定パネル: OBS scene list 取得状態。

@@ -965,6 +965,12 @@ impl WinitApp {
         if output.cancel_replay_import {
             self.cancel_beatoraja_replay_import();
         }
+        if let Some(request) = output.song_import_request {
+            self.spawn_beatoraja_song_import(request);
+        }
+        if output.cancel_song_import {
+            self.cancel_beatoraja_song_import();
+        }
         if output.save_profile_config {
             let result = self.save_profile_config_now();
             if let Some(egui) = self.ui.egui.as_mut() {

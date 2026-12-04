@@ -23,11 +23,17 @@ impl PathMapping {
         let Some((from, to)) = spec.split_once('=') else {
             bail!("path mapping must look like FROM=TO, got: {spec}");
         };
+        Self::new(from, to)
+            .map_err(|_| anyhow::anyhow!("path mapping needs both FROM and TO, got: {spec}"))
+    }
+
+    /// 画面の入力欄用。`FROM` と `TO` を別々に受け取る（パスに `=` があってもよい）。
+    pub fn new(from: &str, to: &str) -> Result<Self> {
         let clean =
             |value: &str| normalize_library_path(value.trim()).trim_end_matches('/').to_string();
         let (from, to) = (clean(from), clean(to));
         if from.is_empty() || to.is_empty() {
-            bail!("path mapping needs both FROM and TO, got: {spec}");
+            bail!("path mapping needs both FROM and TO");
         }
         Ok(Self { from, to })
     }

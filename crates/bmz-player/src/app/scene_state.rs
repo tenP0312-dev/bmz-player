@@ -457,6 +457,13 @@ impl WinitApp {
                 pending.total.load(Ordering::Relaxed)
             ));
         }
+        if let Some(pending) = &self.jobs.pending_song_import {
+            tasks.push(format!(
+                "SONG DB {} / {}",
+                pending.done.load(Ordering::Relaxed),
+                pending.total.load(Ordering::Relaxed)
+            ));
+        }
         if let Some(status) =
             self.jobs.table_fetch.status_text(text, self.select_maintenance_allowed())
         {

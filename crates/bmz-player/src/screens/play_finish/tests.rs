@@ -1244,32 +1244,132 @@ fn finish_session_result_skips_storage_for_autoplay() {
 }
 
 #[test]
-fn judge_plugin_play_is_not_stored_and_not_sent_to_ir() {
+fn judge_plugin_play_is_saved_only_in_its_own_records_and_not_sent_to_ir() {
     let root = make_temp_dir("finish-judge-plugin");
     let paths = profile_paths(&root);
     let mut score_db = open_score_db();
     let mut network_db = open_network_db();
-    let mut provider = IrProviderConfig::bokutachi();
-    provider.enabled = true;
-    provider.provider_key = "bokutachi".into();
-    provider.account_id = "42".into();
-    let ir_config = IrConfig { providers: vec![provider], ..Default::default() };
+    let replay_config = ReplayConfig {
+        auto_save: true,
+        slot_rules: crate::config::profile_config::default_slot_rules(),
+    };
     let mut session = session();
     session.install_plugin_rule(crate::judge_plugins::test_support::fixed_window_rule());
     assert!(session.judge.plugin().is_some());
+    // プラグインが判定する：5ms 遅れの押下は、表の窓（PG 20ms）で PGREAT。
+    let chart = session.chart.clone();
+    let outcome = session.judge.process_input(
+        &chart,
+        bmz_core::input::InputEvent {
+            source: InputSource::Human,
+            lane: Lane::Key1,
+            kind: InputKind::Press,
+            time: TimeUs(5_000),
+            device_kind: InputDeviceKind::Keyboard,
+            scratch_direction: None,
+        },
+    );
+    assert_eq!(outcome.events.len(), 1);
+    for event in &outcome.events {
+        session.score.apply(event);
+        session.gauge.apply_judge(event.judge, 1.0);
+    }
+    assert_eq!((session.score.judges.slow_pgreat, session.score.points), (1, 1_000));
+    // プロファイルの内蔵ルールが LR2oraja でも、プラグインの記録の区分は変わらない。
+    session.rule_mode = bmz_gameplay::rule::RuleMode::Lr2Oraja;
+    let key = score_key(&session);
 
-    // `practice_mode: false` でも、判定プラグインのプレイは保存せず、IR のジョブも作らない
-    // （`score_save_disabled` の指定が漏れても止まる、二重の門）。
+    // 内蔵ルールの記録なら 3 つの IR にジョブができる設定。それでもプラグインでは 0 件。
     let finished = finish_session_result(
         &mut score_db,
         &mut network_db,
         FinishSessionResultRequest {
             profile_paths: &paths,
-            replay_config: &ReplayConfig {
-                auto_save: true,
-                slot_rules: crate::config::profile_config::default_slot_rules(),
-            },
-            ir_config: &ir_config,
+            replay_config: &replay_config,
+            ir_config: &all_ir_providers(),
+            session: &session,
+            source_ln_profile: ChartLnProfile::from_chart(&session.chart),
+            chart_length_ms: None,
+            play_duration_ms: None,
+            played_at: 1_700_000_105,
+            applied_arrange: &AppliedArrange::default(),
+            target_ex_score: None,
+            score_key: key,
+            practice_mode: false,
+            finish_mode: FinishResultMode::Normal,
+        },
+    )
+    .unwrap();
+
+    // 内蔵ルールの score.db・ネットワークの DB・選曲画面の成績には何も届かない。
+    assert_eq!(score_db.recent_history(10, 0).unwrap().len(), 0);
+    assert!(score_db.best_scores_for_charts(&[key]).unwrap().is_empty());
+    assert!(network_db.pending_ir_score_jobs(1_700_000_200, 10).unwrap().is_empty());
+    assert_eq!(finished.summary.ir_queued_jobs, 0);
+    assert_eq!(finished.stored.score_history_id, 0);
+    assert!(finished.stored.replay_path.is_empty());
+    assert!(!finished.score_data_changed);
+    assert!(finished.saved_best_score.is_none());
+    assert!(
+        !paths.replay_dir.exists() || std::fs::read_dir(&paths.replay_dir).unwrap().count() == 0
+    );
+
+    // プラグインの記録先に、履歴・最高記録・リプレイ・印がある。
+    let plugin_dir = root.join("judges/fixed-window");
+    let plugin_db = ScoreDatabase::open(&plugin_dir.join("score.db")).unwrap();
+    assert_eq!(plugin_db.recent_history(10, 0).unwrap().len(), 1);
+    let plugin_key = key.with_rule_mode(bmz_gameplay::rule::RuleMode::Beatoraja);
+    let best = plugin_db.best_scores_for_charts(&[plugin_key]).unwrap();
+    assert_eq!(best.len(), 1);
+    assert_eq!(best[0].ex_score, 2);
+    let meta = |name: &str| -> String {
+        plugin_db
+            .conn()
+            .query_row("SELECT value FROM meta WHERE key = ?1", [name], |row| row.get(0))
+            .unwrap()
+    };
+    assert_eq!(meta("plugin_id"), "fixed-window");
+    assert_eq!(meta("rule_revision"), "1");
+    assert_eq!(meta("wasm_sha256"), "test-sha256");
+    assert_eq!(meta("abi_version"), "0");
+
+    let replays: Vec<_> = std::fs::read_dir(plugin_dir.join("replay"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(replays.len(), 1);
+    let replay = crate::storage::replay::load_replay(&replays[0]).unwrap();
+    assert_eq!(
+        replay.judge_plugin,
+        Some(crate::storage::replay::ReplayJudgePlugin {
+            plugin_id: "fixed-window".into(),
+            rule_revision: 1,
+            wasm_sha256: "test-sha256".into(),
+        })
+    );
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_builtin_rule_play_still_goes_to_score_db_and_leaves_no_plugin_records() {
+    let root = make_temp_dir("finish-builtin-no-plugin");
+    let paths = profile_paths(&root);
+    let mut score_db = open_score_db();
+    let mut network_db = open_network_db();
+    let replay_config = ReplayConfig {
+        auto_save: true,
+        slot_rules: crate::config::profile_config::default_slot_rules(),
+    };
+    let mut session = session();
+    session.score.judges.fast_pgreat = 1;
+    let finished = finish_session_result(
+        &mut score_db,
+        &mut network_db,
+        FinishSessionResultRequest {
+            profile_paths: &paths,
+            replay_config: &replay_config,
+            ir_config: &crate::config::profile_config::IrConfig::default(),
             session: &session,
             source_ln_profile: ChartLnProfile::from_chart(&session.chart),
             chart_length_ms: None,
@@ -1283,18 +1383,14 @@ fn judge_plugin_play_is_not_stored_and_not_sent_to_ir() {
         },
     )
     .unwrap();
-
-    assert_eq!(finished.stored.score_history_id, 0);
-    assert!(finished.stored.replay_path.is_empty());
-    assert_eq!(finished.summary.ir_queued_jobs, 0);
-    assert_eq!(score_db.recent_history(10, 0).unwrap().len(), 0);
-    assert!(score_db.last_played_times_for_charts(&[score_key(&session)]).unwrap().is_empty());
-    assert!(network_db.pending_ir_score_jobs(1_700_000_200, 10).unwrap().is_empty());
-    assert!(
-        !paths.replay_dir.exists()
-            || std::fs::read_dir(&paths.replay_dir).unwrap().next().is_none()
-    );
-
+    assert!(finished.stored.score_history_id > 0);
+    assert!(finished.score_data_changed);
+    assert_eq!(score_db.recent_history(10, 0).unwrap().len(), 1);
+    assert!(!root.join("judges").exists());
+    let replay =
+        crate::storage::replay::load_replay(&paths.root_dir.join(&finished.stored.replay_path))
+            .unwrap();
+    assert!(replay.judge_plugin.is_none());
     std::fs::remove_dir_all(root).unwrap();
 }
 

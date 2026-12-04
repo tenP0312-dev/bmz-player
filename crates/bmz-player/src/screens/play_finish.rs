@@ -30,7 +30,6 @@ use crate::screens::result_model::{ResultGraphCollector, ResultLaneDetails, Resu
 use crate::storage::network_db::{IrJobKind, NetworkDatabase, NewIrScoreJob};
 use crate::storage::play_result::{
     StorePlayResultMode, StorePlayResultRequest, StoredPlayResult, course_stage_clear_type,
-    store_play_result,
 };
 use crate::storage::score_db::{ScoreDatabase, ScoreKey};
 
@@ -321,6 +320,8 @@ pub struct FinishSessionSnapshot {
     rule_mode: bmz_gameplay::rule::RuleMode,
     /// どの判定で遊んだか。判定プラグインのプレイは `score.db` にも IR にも入れない。
     judge_id: bmz_gameplay::judge_id::JudgeId,
+    /// 判定プラグインのプレイの印（記録先の `meta` とリプレイに残す）。内蔵ルールでは `None`。
+    judge_plugin: Option<crate::storage::judge_plugin_records::PluginRecordMeta>,
     note_judge_window: bmz_gameplay::judge::model::JudgeWindow,
     gauge_carry: Vec<GaugeCarryValue>,
     course_combo: u32,
@@ -582,6 +583,9 @@ impl FinishSessionSnapshot {
                 .map_or(bmz_gameplay::judge_id::JudgeId::Builtin(session.rule_mode), |rule| {
                     bmz_gameplay::judge_id::JudgeRule::judge_id(rule.as_ref())
                 }),
+            judge_plugin: session.judge.plugin().map(|rule| {
+                crate::storage::judge_plugin_records::PluginRecordMeta::from_rule(rule.as_ref())
+            }),
             note_judge_window: session.judge.window_set.note,
             gauge_carry: session.gauge.carry_values(),
             course_combo: session.display_combo(),
@@ -692,10 +696,37 @@ fn finish_session_snapshot_result(
     let result = snapshot.result.clone();
     let summary_clear_type = finish_mode.summary_clear_type(result.clear_type);
     let replay_playback = snapshot.replay_playback;
-    // 判定プラグインのプレイは、内蔵ルールの `score.db` に入れない（記録先は別の DB）。
-    let conversion_persistence_disabled = applied_arrange.score_persistence_disabled()
-        || crate::cli::latency_validation_enabled()
-        || snapshot.judge_id.builtin().is_none();
+    let base_persistence_disabled =
+        applied_arrange.score_persistence_disabled() || crate::cli::latency_validation_enabled();
+    // オートプレイ / リプレイ再生 / プラクティス時はスコア・リプレイをDBに保存しない
+    // （リザルト画面の表示のみ行う）。
+    let full_autoplay = result.autoplay;
+    let stores_play =
+        !full_autoplay && !replay_playback && !practice_mode && !base_persistence_disabled;
+    // 判定プラグインのプレイは、内蔵ルールの `score.db` に何も書かず、プラグインごとの
+    // 記録先（`judges/<plugin_id>/score.db` とそのリプレイ）に書く。
+    let mut plugin_store = match (&snapshot.judge_plugin, stores_play) {
+        (Some(meta), true) => Some(crate::storage::judge_plugin_records::open_plugin_record_store(
+            profile_paths,
+            meta,
+            played_at,
+        )?),
+        _ => None,
+    };
+    let plugin_play_stored = plugin_store.is_some();
+    let conversion_persistence_disabled =
+        base_persistence_disabled || (snapshot.judge_plugin.is_some() && !plugin_play_stored);
+    // 以降の読み書きは、プラグインのプレイでは記録先を差し替える。記録の区分は、プロファイルの
+    // 内蔵ルールの設定に左右されない一定の値にする（`rule_revision` が区分）。
+    let (score_db, profile_paths, score_key): (&mut ScoreDatabase, &ProfilePaths, ScoreKey) =
+        match &mut plugin_store {
+            Some(store) => (
+                &mut store.db,
+                &store.paths,
+                score_key.with_rule_mode(bmz_gameplay::rule::RuleMode::Beatoraja),
+            ),
+            None => (score_db, profile_paths, score_key),
+        };
     let previous_best = (!conversion_persistence_disabled)
         .then(|| score_db.best_scores_for_charts(&[score_key]).ok())
         .flatten()
@@ -710,11 +741,12 @@ fn finish_session_snapshot_result(
             HashMap::new()
         })
     };
-    // オートプレイ / リプレイ再生 / プラクティス時はスコア・リプレイをDBに保存しない
-    // （リザルト画面の表示のみ行う）。
-    let full_autoplay = result.autoplay;
-    let score_data_changed =
-        !full_autoplay && !replay_playback && !practice_mode && !conversion_persistence_disabled;
+    // 内蔵ルールの記録だけが、選曲画面の成績の更新・IR 結果の取得につながる。
+    let score_data_changed = !full_autoplay
+        && !replay_playback
+        && !practice_mode
+        && !conversion_persistence_disabled
+        && !plugin_play_stored;
     let stored =
         if full_autoplay || replay_playback || practice_mode || conversion_persistence_disabled {
             StoredPlayResult {
@@ -731,7 +763,7 @@ fn finish_session_snapshot_result(
             let arrange_seed = applied_arrange.seed;
             let random_seed = applied_arrange.packed_beatoraja_seed(snapshot.primary_key_mode);
             let arrange_pattern = applied_arrange.pattern.clone();
-            store_play_result(
+            crate::storage::play_result::store_play_result_with_judge_plugin(
                 score_db,
                 profile_paths,
                 replay_config,
@@ -744,7 +776,12 @@ fn finish_session_snapshot_result(
                     applied_double_option: applied_arrange.double_option,
                     random_seed,
                     gauge_option: String::new(),
-                    rule_mode: snapshot.rule_mode.as_str().to_string(),
+                    // プラグインの記録先では、区分の列は一定の値（`score_key` と同じ）。
+                    rule_mode: if plugin_play_stored {
+                        bmz_gameplay::rule::RuleMode::Beatoraja.as_str().to_string()
+                    } else {
+                        snapshot.rule_mode.as_str().to_string()
+                    },
                     assist_mask: crate::assist::recorded_mask(snapshot.assist),
                     replay_events: snapshot.replay_events.clone(),
                     judge_algorithm: snapshot.judge_algorithm,
@@ -772,8 +809,28 @@ fn finish_session_snapshot_result(
                     update_score: snapshot.assist.score_update_enabled(),
                     mode: finish_mode.store_mode(),
                 },
+                snapshot.judge_plugin.as_ref().map(|meta| {
+                    crate::storage::replay::ReplayJudgePlugin {
+                        plugin_id: meta.plugin_id.clone(),
+                        rule_revision: meta.rule_revision,
+                        wasm_sha256: meta.wasm_sha256.clone(),
+                    }
+                }),
             )?
         };
+    // プラグインの記録は別の DB にある。履歴の番号やリプレイの場所は、内蔵ルールの `score.db`
+    // では意味が無く、IR・選曲画面の成績に取り違えられないよう、返す値からは外す。
+    let mut stored = stored;
+    if plugin_play_stored {
+        tracing::info!(
+            plugin = snapshot.judge_plugin.as_ref().map(|m| m.plugin_id.as_str()),
+            score_history_id = stored.score_history_id,
+            "stored judge plugin play result"
+        );
+        stored.score_history_id = 0;
+        stored.replay_path = String::new();
+        stored.slot_paths = [None, None, None, None];
+    }
     let mut summary = ResultSummary::from_play_result(&result, &stored, &snapshot.chart);
     summary.total_gauge = bmz_gameplay::gauge::gauge_total_for_play(
         &snapshot.chart.metadata,
@@ -831,6 +888,7 @@ fn finish_session_snapshot_result(
     if finish_mode.enqueue_score_ir()
         && snapshot.assist.score_update_enabled()
         && !conversion_persistence_disabled
+        && snapshot.judge_id.ir_eligible()
     {
         enqueue_ir_jobs(
             score_db,

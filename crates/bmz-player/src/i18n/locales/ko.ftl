@@ -1540,3 +1540,13 @@ arena-nomination-retry-free-selection-requires-nomination = 채보를 다시 추
 arena-nomination-retry-free-selection-requires-unique-nomination = 다른 사람과 겹치지 않는 채보를 추천해 주세요
 arena-nomination-retry-no-shared-free-selection-candidate = 모두가 고를 수 있는 채보가 없습니다. 다시 추천해 주세요
 arena-nomination-retry-chart-missing = 채보를 가지고 있지 않은 사람이 있습니다. 다음 후보로 넘어갑니다
+
+quick-menu-title = 퀵 메뉴
+quick-menu-hint = 턴테이블: 선택 / 홀수 건반: 실행 / 짝수 건반·E2·E4: 닫기
+quick-menu-select-first = 맨 위로
+quick-menu-select-last = 맨 아래로
+quick-menu-open-bmz-menu = BMZ 메뉴 열기
+quick-menu-exit = 종료
+quick-menu-exit-title = BMZ Player를 종료할까요?
+quick-menu-exit-confirm = 종료
+quick-menu-exit-cancel = 취소

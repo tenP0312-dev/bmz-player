@@ -1540,3 +1540,13 @@ arena-nomination-retry-free-selection-requires-nomination = 请重新推荐谱�
 arena-nomination-retry-free-selection-requires-unique-nomination = 请推荐其他人没有推荐过的谱面
 arena-nomination-retry-no-shared-free-selection-candidate = 没有所有人都能选的谱面，请重新推荐
 arena-nomination-retry-chart-missing = 有人没有这张谱面，将进入下一个候选
+
+quick-menu-title = 快捷菜单
+quick-menu-hint = 转盘：选择 / 奇数键：执行 / 偶数键、E2、E4：关闭
+quick-menu-select-first = 移到开头
+quick-menu-select-last = 移到末尾
+quick-menu-open-bmz-menu = 打开 BMZ 菜单
+quick-menu-exit = 退出
+quick-menu-exit-title = 要退出 BMZ Player 吗？
+quick-menu-exit-confirm = 退出
+quick-menu-exit-cancel = 取消

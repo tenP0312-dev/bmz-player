@@ -1,16 +1,17 @@
 //! E4「システムボタン」（コントローラーだけで操作するための土台）。
 //!
 //! 選曲・設定フォルダ・リザルト・Viewer待機で、ゲームパッドのE4を次のように扱う。
-//! - 短押し: 将来クイックメニューを開く。今は何もしない（[`WinitApp::on_system_button_tap`]）。
+//! - 短押し: クイックメニューを開く。BMZ メニュー表示中は閉じる（[`WinitApp::on_system_button_tap`]、`quick_menu`）。
 //! - E4 hold + E3: スクリーンショット。
 //! - E4 hold + 皿: 選曲のページ移動（1回の回転で1ページ）。
-//! - E4 hold + KEY1〜7: 何もしない（近道は後続）。
+//! - E4 hold + KEY1〜7: 画面ごとの近道（`quick_menu::registry` の近道表）。今は割り当てなし。
 //!
 //! E4 hold 中はE1〜E3の「押している」を報告しない（`reconcile_select_holds_from_pressed_controls`）。
 //! 決定画面・READY・プレイ・プラクティスでは動かさない。プレイ中のE4はE1と同じ操作のまま。
 //! 判定はゲームパッド経路（`route_gamepad_button_event`）で行うため全backendに効く。
 //! キーボードのE4（既定は R）と、E4を割り当てていない場合は、従来どおり動く。
 
+use super::quick_menu::{QuickMenuInput, quick_menu_input_for};
 use super::*;
 
 mod flick;
@@ -137,6 +138,7 @@ impl WinitApp {
         };
         let system_input = classify_system_input(input.scene());
         let now = Instant::now();
+        self.close_quick_menu_if_screen_changed();
 
         if !input.pressed() {
             let layer_event = self.input.system_button.layer.release(system_input, now);
@@ -152,6 +154,22 @@ impl WinitApp {
             return true;
         }
 
+        if self.ui.quick_menu.is_open() {
+            if system_input == SystemInput::E4 {
+                // 閉じたE4を離しても開き直さない。押している間の E4 + E3 などは使える。
+                self.begin_system_button_hold(screen, now, true);
+            }
+            // アナログ皿の合成ボタンは回転量（route_quick_menu_axis_ticks）で動かす。
+            let menu_input = quick_menu_input_for(system_input).filter(|menu_input| {
+                !(input.uses_analog_scroll()
+                    && matches!(menu_input, QuickMenuInput::Up | QuickMenuInput::Down))
+            });
+            if let Some(menu_input) = menu_input {
+                self.apply_quick_menu_input(menu_input);
+            }
+            return true;
+        }
+
         if system_input == SystemInput::E4 {
             // 押した時点で、ほかの入力を押していたら短押しにしない。
             let others_held = self.input.pressed_sources().any(|(device, control)| {
@@ -159,12 +177,7 @@ impl WinitApp {
                     .source()
                     .is_none_or(|source| source.device != device || &source.control != control)
             });
-            let pressed = self.input.system_button.layer.press(SystemInput::E4, now, others_held);
-            if pressed == LayerEvent::E4Down {
-                self.input.system_button.press_screen = Some(screen);
-                self.input.system_button.page_flick.reset();
-                self.refresh_system_button_holds();
-            }
+            self.begin_system_button_hold(screen, now, others_held);
             return true;
         }
         match self.input.system_button.layer.press(system_input, now, false) {
@@ -179,9 +192,14 @@ impl WinitApp {
         }
     }
 
-    /// E4の短押し。クイックメニュー（X2）が使う入口で、今は何もしない。
-    fn on_system_button_tap(&mut self, screen: SystemButtonScreen) {
-        tracing::debug!(?screen, "system button tapped");
+    /// E4を押し始める。`spent` が true なら短押しにしない。
+    fn begin_system_button_hold(&mut self, screen: SystemButtonScreen, now: Instant, spent: bool) {
+        let pressed = self.input.system_button.layer.press(SystemInput::E4, now, spent);
+        if pressed == LayerEvent::E4Down {
+            self.input.system_button.press_screen = Some(screen);
+            self.input.system_button.page_flick.reset();
+            self.refresh_system_button_holds();
+        }
     }
 
     fn handle_system_button_chord(
@@ -203,12 +221,9 @@ impl WinitApp {
                     self.apply_select_action(SelectAction::Move(select_move), None);
                 }
             }
-            // E4 hold + KEY の近道は後続のPRで足す。E1 / E2 はE4 hold 中は使わない。
-            SystemInput::Key(_)
-            | SystemInput::E1
-            | SystemInput::E2
-            | SystemInput::E4
-            | SystemInput::Other => {}
+            SystemInput::Key(lane) => self.run_quick_menu_shortcut(screen, lane),
+            // E1 / E2 はE4 hold 中は使わない。
+            SystemInput::E1 | SystemInput::E2 | SystemInput::E4 | SystemInput::Other => {}
         }
     }
 
@@ -219,6 +234,9 @@ impl WinitApp {
         axis: &str,
         ticks: i32,
     ) -> bool {
+        if self.route_quick_menu_axis_ticks(device, axis, ticks) {
+            return true;
+        }
         if !self.input.system_button.held() {
             return false;
         }
@@ -249,6 +267,7 @@ impl WinitApp {
 
     /// frameごとの更新。画面が変わった・Releaseを受け取れなかった場合に押下状態を捨てる。
     pub(super) fn tick_system_button(&mut self) {
+        self.close_quick_menu_if_screen_changed();
         if !self.input.system_button.held() {
             return;
         }

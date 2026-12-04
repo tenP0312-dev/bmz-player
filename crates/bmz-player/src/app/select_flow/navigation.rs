@@ -1012,8 +1012,16 @@ impl WinitApp {
     /// IME is only enabled while search mode is active to avoid macOS / Linux
     /// IMEs swallowing gameplay keypresses.
     pub(super) fn set_search_mode(&mut self, enabled: bool) {
+        self.set_search_mode_with_ime(enabled, true);
+    }
+
+    /// `ime` が false のときは、ウィンドウの IME を有効にしない（画面キーボードで入れる検索）。
+    pub(super) fn set_search_mode_with_ime(&mut self, enabled: bool, ime: bool) {
         if enabled && in_settings_stack(&self.select.folder_stack) {
             return;
+        }
+        if !enabled {
+            self.ui.text_input.search_via_pad = false;
         }
         self.select.search.set_active(enabled);
         if enabled {
@@ -1021,9 +1029,9 @@ impl WinitApp {
         }
         self.reconcile_select_ir_battle_hold();
         if let Some(window) = self.window.as_ref() {
-            window.set_ime_allowed(enabled);
+            window.set_ime_allowed(enabled && ime);
         }
-        if enabled {
+        if enabled && ime {
             self.update_search_ime_cursor_area();
         }
     }

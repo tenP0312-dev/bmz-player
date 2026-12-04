@@ -199,6 +199,16 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                     self.update_select_option_panel();
                     return;
                 }
+                // 画面キーボードを開いている間は、キーボードは Esc で閉じるだけにする。
+                if self.ui.text_input.is_open() {
+                    if event.physical_key == PhysicalKey::Code(KeyCode::Escape)
+                        && event.state == ElementState::Pressed
+                        && !event.repeat
+                    {
+                        self.cancel_text_input(true);
+                    }
+                    return;
+                }
                 // コントローラーで開いたクイックメニューも ESC で閉じられるようにする。
                 if event.physical_key == PhysicalKey::Code(KeyCode::Escape)
                     && event.state == ElementState::Pressed
@@ -389,6 +399,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                     );
                 }
                 if focus_update.focus_lost {
+                    self.ui.text_input.reset_hold();
                     self.select.slider_drag = SkinSliderDrag::Idle;
                     if let Some(egui) = self.ui.egui.as_mut() {
                         egui.cancel_key_config_listening();

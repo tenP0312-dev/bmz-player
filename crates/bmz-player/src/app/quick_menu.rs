@@ -22,7 +22,7 @@ pub(super) use registry::{
     QuickMenuAction, QuickMenuContext, quick_menu_shortcuts, shortcut_action_for,
 };
 
-use menu::AnalogStepper;
+pub(super) use menu::AnalogStepper;
 
 /// クイックメニューの表示状態。
 #[derive(Debug, Default)]
@@ -150,6 +150,7 @@ impl WinitApp {
                 self.update_select_option_panel();
                 self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
             }
+            QuickMenuAction::OpenSearch => self.open_select_search_input(),
             QuickMenuAction::ConfirmExit => {
                 tracing::info!("exit requested from quick menu");
                 // ルートでEscapeを長押しした場合と同じ終了経路（選曲・オプションパネルなし）。

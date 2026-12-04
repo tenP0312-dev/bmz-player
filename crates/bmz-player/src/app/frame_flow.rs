@@ -203,6 +203,7 @@ impl WinitApp {
     /// egui の 1 フレームを構築し、renderer へ描画データを渡す。
     /// `render_current_scene` の前に呼ぶこと。
     pub(super) fn run_egui_frame(&mut self, song_scan_status: Option<&str>) {
+        self.close_text_input_if_unavailable();
         let profile_change_available = self.profile_change_allowed();
         if let Some(egui) = self.ui.egui.as_mut() {
             egui.set_profile_change_available(profile_change_available);
@@ -277,6 +278,7 @@ impl WinitApp {
             None
         };
         let quick_menu_panel = self.quick_menu_panel();
+        let soft_keyboard_panel = self.soft_keyboard_panel();
         let mut practice_panel_ctx = practice_panel_context(
             self.play.practice_session.as_mut(),
             practice_media_ready,
@@ -336,6 +338,7 @@ impl WinitApp {
                 }),
                 practice: practice_panel_ctx.as_mut(),
                 quick_menu: quick_menu_panel.as_ref(),
+                soft_keyboard: soft_keyboard_panel.as_ref(),
                 result_ir: result_ir_panel,
                 profile_root: &self.boot.profile_paths.root_dir,
                 app_paths: &self.boot.app_paths,
@@ -381,6 +384,7 @@ impl WinitApp {
         let select_course_builder = self.select.course_builder.is_some();
         let use_idle_frame = scene_allows_idle
             && !self.ui.quick_menu.is_open()
+            && !self.ui.text_input.is_open()
             && self.ui.egui.as_ref().is_some_and(|egui| {
                 !egui.needs_full_frame(
                     scene,
@@ -892,6 +896,9 @@ impl WinitApp {
         self.renderer.set_egui_frame(output.frame);
         if let Some(action) = output.key_config_action {
             self.apply_egui_key_config_action(action);
+        }
+        if !output.soft_keyboard_actions.is_empty() {
+            self.apply_text_input_mouse_actions(&output.soft_keyboard_actions);
         }
         if output.practice_leave {
             self.stop_play_like_escape("practice egui leave requested");

@@ -125,8 +125,12 @@ impl WinitApp {
 
     /// 押下中の入力元を現在の設定でそれぞれ解決し、E1〜E4 の保持状態を集約する。
     pub(super) fn reconcile_select_holds_from_pressed_controls(&mut self) {
+        // E4（システムボタン）を押している間は、E1〜E3の本来の意味を止める。
         let (start_held, select_held, e_action_holds) =
-            select_hold_state_from_resolved(self.pressed_scene_controls());
+            crate::app::system_button::suppress_e_holds_while_system_button(
+                self.input.system_button.held(),
+                select_hold_state_from_resolved(self.pressed_scene_controls()),
+            );
         self.input.select_e_action_holds = e_action_holds;
         self.input.start_held = start_held;
         self.input.select_held = select_held;

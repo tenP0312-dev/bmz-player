@@ -198,6 +198,7 @@ use bmz_render::skin::{
 mod app_support;
 mod arena_flow;
 mod startup_diagnostics;
+mod system_button;
 use startup_diagnostics::StartupPhase;
 mod background_jobs;
 mod bga_runtime;

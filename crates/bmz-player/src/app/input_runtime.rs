@@ -94,6 +94,8 @@ pub(super) struct AppInputRuntime {
     app_bounce_filter: InputBounceFilter,
     raw_bounce_filter: InputBounceFilter,
     discard_gamepad_output_until_resynced: bool,
+    /// 選曲・設定フォルダ・リザルト・Viewer待機でのE4（システムボタン）の押下判定。
+    pub(super) system_button: super::system_button::SystemButtonRuntime,
 }
 
 pub(super) struct InputReleaseBatch {
@@ -308,6 +310,7 @@ impl AppInputRuntime {
 
     pub(super) fn handle_focus_lost(&mut self) -> InputReleaseBatch {
         self.discard_gamepad_output_until_resynced = true;
+        self.system_button.reset();
         self.pressed_play_inputs.clear();
         self.select_navigation_holds.clear();
         self.release_keyboard_inputs()

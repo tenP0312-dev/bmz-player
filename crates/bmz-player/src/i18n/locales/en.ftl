@@ -1127,6 +1127,8 @@ toast-everything-fallback = { $count ->
    *[other] Everything was unavailable, so { $count } song folders were searched without it: { $reason }
   }
 toast-chart-unavailable = Chart unavailable: { $error }
+toast-judge-plugin-error = Judge plugin error: { $error }
+toast-judge-plugin-missing = The judge plugin "{ $name }" is needed (data/judges/{ $name }.wasm)
 score-import-summary = scanned { $scanned }, matched { $matched }, imported { $imported }, corrected { $corrected }, skipped { $skipped }, failed { $failed }
 score-import-player-stats-imported = Imported cumulative player statistics.
 score-import-player-stats-failed = Could not import cumulative player statistics. { $error }

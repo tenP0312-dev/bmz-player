@@ -4,6 +4,8 @@ use bmz_core::input::InputSource;
 
 use super::*;
 
+#[path = "tests/plugin.rs"]
+pub(super) mod plugin_rule;
 #[path = "tests/upstream_compatibility.rs"]
 mod upstream_compatibility;
 

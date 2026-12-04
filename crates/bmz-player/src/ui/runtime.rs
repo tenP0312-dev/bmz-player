@@ -348,6 +348,7 @@ impl EguiLayer {
             mut select_course_builder,
             mut practice,
             quick_menu,
+            soft_keyboard,
             mut result_ir,
             profile_root,
             app_paths,
@@ -406,6 +407,7 @@ impl EguiLayer {
         let mut check_for_update = false;
         let mut update_dialog_action = None;
         let mut practice_start = false;
+        let mut soft_keyboard_actions = Vec::new();
         let mut practice_leave = false;
         let mut course_editor_action = None;
         let mut select_course_builder_action = None;
@@ -451,6 +453,15 @@ impl EguiLayer {
             }
             if let Some(panel) = quick_menu {
                 build_quick_menu_panel(ui.ctx(), panel);
+            }
+            if let Some(panel) = soft_keyboard {
+                soft_keyboard_actions = super::soft_keyboard::draw_soft_keyboard(
+                    ui.ctx(),
+                    &panel.keyboard,
+                    panel.e1_held,
+                    text,
+                )
+                .actions;
             }
             if let Some(builder) = select_course_builder.as_mut() {
                 select_course_builder_action =
@@ -716,6 +727,7 @@ impl EguiLayer {
             practice_leave,
             course_editor_action,
             select_course_builder_action,
+            soft_keyboard_actions,
         }
     }
 }

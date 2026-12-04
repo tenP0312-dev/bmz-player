@@ -42,12 +42,13 @@ fn select_quick_menu_opens_with_the_agreed_items_and_wraps() {
         vec![
             QuickMenuAction::Select(SelectAction::Move(SelectMove::First)),
             QuickMenuAction::Select(SelectAction::Move(SelectMove::Last)),
+            QuickMenuAction::OpenSearch,
             QuickMenuAction::OpenBmzMenu,
             QuickMenuAction::RequestExit,
         ]
     );
     assert_eq!(menu.handle(QuickMenuInput::Up), QuickMenuCommand::Moved);
-    assert_eq!(menu.cursor(), 3, "cursor wraps to the last item");
+    assert_eq!(menu.cursor(), 4, "cursor wraps to the last item");
     assert_eq!(menu.handle(QuickMenuInput::Down), QuickMenuCommand::Moved);
     assert_eq!(menu.cursor(), 0, "cursor wraps to the first item");
 }
@@ -68,6 +69,11 @@ fn run_executes_the_selected_item_and_close_closes() {
     menu.handle(QuickMenuInput::Down);
     assert_eq!(
         menu.handle(QuickMenuInput::Run),
+        QuickMenuCommand::Execute(QuickMenuAction::OpenSearch)
+    );
+    menu.handle(QuickMenuInput::Down);
+    assert_eq!(
+        menu.handle(QuickMenuInput::Run),
         QuickMenuCommand::Execute(QuickMenuAction::OpenBmzMenu)
     );
     assert_eq!(menu.handle(QuickMenuInput::Close), QuickMenuCommand::Close);
@@ -77,14 +83,14 @@ fn run_executes_the_selected_item_and_close_closes() {
 fn exit_needs_confirmation_and_starts_on_cancel() {
     let mut menu =
         QuickMenu::open(SystemButtonScreen::Select, QuickMenuContext::default()).unwrap();
-    menu.move_cursor(3);
+    menu.move_cursor(4);
     assert_eq!(menu.handle(QuickMenuInput::Run), QuickMenuCommand::Moved);
     assert_eq!(menu.page(), QuickMenuPage::ConfirmExit);
     assert_eq!(menu.items()[menu.cursor()].action, QuickMenuAction::CancelExit);
 
     // 取消（実行・閉じる操作のどちらでも）で元の一覧と位置へ戻る。
     assert_eq!(menu.handle(QuickMenuInput::Run), QuickMenuCommand::Moved);
-    assert_eq!((menu.page(), menu.cursor()), (QuickMenuPage::Main, 3));
+    assert_eq!((menu.page(), menu.cursor()), (QuickMenuPage::Main, 4));
     menu.handle(QuickMenuInput::Run);
     assert_eq!(menu.handle(QuickMenuInput::Close), QuickMenuCommand::Moved);
     assert_eq!(menu.page(), QuickMenuPage::Main);
@@ -243,4 +249,29 @@ fn key_binding_items_run_immediately_without_confirmation() {
         menu.handle(QuickMenuInput::Run),
         QuickMenuCommand::Execute(QuickMenuAction::ClearKeyBinding)
     );
+}
+
+#[test]
+fn select_menu_has_search_item_and_key1_shortcut() {
+    let entries = quick_menu_entries(SystemButtonScreen::Select, QuickMenuContext::default());
+    assert!(entries.iter().any(|entry| entry.action == QuickMenuAction::OpenSearch));
+    assert_eq!(
+        super::shortcut_action_for(
+            super::quick_menu_shortcuts(SystemButtonScreen::Select),
+            Lane::Key1
+        ),
+        Some(QuickMenuAction::OpenSearch)
+    );
+    // 設定フォルダ・リザルトには出さない。
+    for screen in [
+        SystemButtonScreen::SettingsFolder,
+        SystemButtonScreen::Result,
+        SystemButtonScreen::ViewerWaiting,
+    ] {
+        assert!(
+            quick_menu_entries(screen, QuickMenuContext::default())
+                .iter()
+                .all(|entry| entry.action != QuickMenuAction::OpenSearch)
+        );
+    }
 }

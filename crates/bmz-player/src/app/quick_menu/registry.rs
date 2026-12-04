@@ -19,6 +19,8 @@ pub(in crate::app) enum QuickMenuAction {
     /// 選曲画面の既存操作。
     Select(SelectAction),
     OpenBmzMenu,
+    /// 曲名の検索を、画面キーボードで始める（英数字だけ）。
+    OpenSearch,
     /// 終了の確認を表示する。
     RequestExit,
     /// 確認後に終了する。
@@ -66,6 +68,7 @@ const SELECT_ITEMS: &[QuickMenuEntry] = &[
         "quick-menu-select-first",
     ),
     entry(QuickMenuAction::Select(SelectAction::Move(SelectMove::Last)), "quick-menu-select-last"),
+    entry(QuickMenuAction::OpenSearch, "quick-menu-search"),
     OPEN_BMZ_MENU,
     REQUEST_EXIT,
 ];
@@ -89,7 +92,8 @@ pub(in crate::app) const EXIT_CONFIRM_ITEMS: &[QuickMenuEntry] = &[
 ];
 
 // X5・X6で、選曲はソート・フィルター等、リザルトはリプレイ保存等の近道を足す。
-const SELECT_SHORTCUTS: &[QuickMenuShortcut] = &[];
+const SELECT_SHORTCUTS: &[QuickMenuShortcut] =
+    &[QuickMenuShortcut { lane: Lane::Key1, action: QuickMenuAction::OpenSearch }];
 const SETTINGS_FOLDER_SHORTCUTS: &[QuickMenuShortcut] = &[];
 const RESULT_SHORTCUTS: &[QuickMenuShortcut] = &[];
 const VIEWER_WAITING_SHORTCUTS: &[QuickMenuShortcut] = &[];

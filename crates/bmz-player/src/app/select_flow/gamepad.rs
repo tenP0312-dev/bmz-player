@@ -111,6 +111,14 @@ impl WinitApp {
         if self.jobs.profile_change.is_some() {
             return;
         }
+        // 画面キーボード表示中は、ほかの操作へ流さない。
+        if self.ui.text_input.is_open() {
+            let control_event = ControlInputEvent::gamepad_button(event);
+            self.input.track_control(&control_event);
+            let input = self.resolve_control_event(control_event);
+            self.route_text_input_event(&input);
+            return;
+        }
         let control_event = ControlInputEvent::gamepad_button(event);
         let navigation_blocked = self.select_navigation_blocks_gamepad_input(event.timestamp);
         if self.route_select_navigation_control(&control_event, navigation_blocked) {
@@ -247,6 +255,9 @@ impl WinitApp {
     fn route_gamepad_axis_tick(&mut self, event: &GamepadAxisTickEvent) {
         let GamepadAxisTickEvent { device_id, name: axis, timestamp, ticks } = event;
         let (device, ticks) = (*device_id, *ticks);
+        if self.route_text_input_axis_ticks(device, axis, ticks) {
+            return;
+        }
         if self.select_navigation_blocks_gamepad_input(*timestamp) {
             if self.resolve_gamepad_axis_tick(device, axis, ticks).scene_scroll.is_some() {
                 self.suppress_select_analog_until_idle_at(scratch_tick_at(

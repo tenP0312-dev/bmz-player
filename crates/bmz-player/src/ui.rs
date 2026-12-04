@@ -148,7 +148,7 @@ pub use model::{
     EguiKeyConfigSection, EguiLayer, EguiOutput, EguiRunContext, ProfileManagerAction,
     SceneSkinDefs, SelectCourseBuilderAction, SelectCourseBuilderData, SkinCandidate,
     SkinCandidateOrigin, SkinCatalog, SkinConfigMeta, SkinLoadErrorMeta, SkinReloadRequest,
-    SongScanRequest, UpdateDialog, UpdateDialogAction,
+    SoftKeyboardPanel, SongScanRequest, UpdateDialog, UpdateDialogAction,
 };
 use runtime::AudioDevicePickerState;
 pub use runtime::MenuEscape;

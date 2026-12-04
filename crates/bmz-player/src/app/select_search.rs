@@ -68,6 +68,15 @@ impl SelectSearchRuntime {
         }
     }
 
+    /// 検索語をまとめて入れる（画面キーボードの確定）。IME の途中入力は捨てる。
+    pub(super) fn set_query(&mut self, query: &str) {
+        self.query = query.to_string();
+        self.cursor = self.query.len();
+        self.preedit.clear();
+        self.message = None;
+        self.reset_caret_blink();
+    }
+
     pub(super) fn clear_message(&mut self) {
         self.message = None;
     }
@@ -370,6 +379,20 @@ mod tests {
         let mut edited = query;
         search_delete_backward(&mut edited, &mut cursor);
         assert_eq!((&edited, cursor), (&"ab".to_string(), "a".len()));
+    }
+
+    #[test]
+    fn set_query_replaces_text_and_moves_cursor_to_end() {
+        let mut search = SelectSearchRuntime::new(Instant::now());
+        search.set_active(true);
+        search.set_message("no results".into());
+        search.set_query("abc Def");
+        assert_eq!(search.trimmed_query(), "abc Def");
+        assert_eq!(search.cursor, "abc Def".len());
+        assert!(search.message.is_none());
+        search.set_query("x");
+        assert_eq!(search.trimmed_query(), "x");
+        assert_eq!(search.cursor, 1);
     }
 
     #[test]

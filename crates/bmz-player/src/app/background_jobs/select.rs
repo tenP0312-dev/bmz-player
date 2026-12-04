@@ -212,10 +212,16 @@ impl WinitApp {
                 if let SelectListAction::Enter(path) = &action {
                     self.play_select_folder_feedback(SoundType::FolderOpen);
                     if parse_search_query(path).is_some() && self.select.search.is_active() {
-                        self.select.search.set_no_results(
-                            Localizer::new(self.boot.profile_config.ui.locale())
-                                .text("select-search-no-results"),
-                        );
+                        let message = Localizer::new(self.boot.profile_config.ui.locale())
+                            .text("select-search-no-results");
+                        if self.ui.text_input.search_via_pad {
+                            // 画面キーボードで入れた検索は、キーボードが無いと検索モードを抜けられない。
+                            // 検索モードを閉じ、結果なしの案内だけを出す。
+                            self.set_search_mode(false);
+                            self.select.search.set_message(message);
+                        } else {
+                            self.select.search.set_no_results(message);
+                        }
                     }
                 }
                 return;

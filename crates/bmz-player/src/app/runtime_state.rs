@@ -437,6 +437,8 @@ pub(super) struct UiRuntimeState {
     pub(super) cursor_visible: bool,
     /// E4 短押しで開くクイックメニュー。
     pub(super) quick_menu: super::quick_menu::QuickMenuRuntime,
+    /// 文字入力の依頼で開く画面キーボード。
+    pub(super) text_input: super::text_input::TextInputRuntime,
 }
 
 #[derive(Clone)]

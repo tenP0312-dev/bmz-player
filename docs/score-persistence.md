@@ -578,7 +578,7 @@ profiles/<profile_id>/
   版が違う（SHA-256 が違う）ときは理由を付けて止めます。同じプラグインがあっても、プラグインのリプレイの再生は今は未対応で、
   内蔵ルールで再生することはしません。
 - プラグインのプレイでは、選曲画面の成績の更新・結果の IR 取得・IR ジョブの作成をしません
-  （`StoredPlayResult.score_history_id` は 0、`score_data_changed` は偽）。選曲・結果画面での表示は次の段階です。
+  （`StoredPlayResult.score_history_id` は 0、`score_data_changed` は偽）。結果画面は、バッジと「IR に送りません」の表示だけを出します（[rule.md](rule.md#判定プラグインの選び方)）。選曲画面での表示は次の変更です。
 - IR：`JudgeId::ir_eligible()` が偽の判定は、ジョブを作る所（`enqueue_ir_jobs`）、送る直前（`ensure_score_payload_allowed`）、
   コース送信（`course_rule_allows_ir`）、一括登録（履歴の `rule_mode` を見て投入しない）のどれでも止まります。
 - 戻すときは `judges/` を消すだけです。既存の `score.db` には触りません。

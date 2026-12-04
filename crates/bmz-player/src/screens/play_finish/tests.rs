@@ -1306,6 +1306,8 @@ fn judge_plugin_play_is_saved_only_in_its_own_records_and_not_sent_to_ir() {
     assert!(score_db.best_scores_for_charts(&[key]).unwrap().is_empty());
     assert!(network_db.pending_ir_score_jobs(1_700_000_200, 10).unwrap().is_empty());
     assert_eq!(finished.summary.ir_queued_jobs, 0);
+    // 結果画面のバッジに使うプラグイン id。
+    assert_eq!(finished.summary.judge_plugin.as_deref(), Some("fixed-window"));
     assert_eq!(finished.stored.score_history_id, 0);
     assert!(finished.stored.replay_path.is_empty());
     assert!(!finished.score_data_changed);

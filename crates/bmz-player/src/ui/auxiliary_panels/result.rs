@@ -35,6 +35,7 @@ impl ResultPanelState {
         ctx: &egui::Context,
         details: ResultPanelDetails<'_>,
         ir: Option<&mut ResultIrState>,
+        judge_plugin: Option<&str>,
         started_at: Instant,
         text: Localizer,
     ) {
@@ -68,6 +69,12 @@ impl ResultPanelState {
                         tr!(text, "result-ir-title"),
                     );
                 });
+                if let Some(plugin) = judge_plugin {
+                    ui.horizontal(|ui| {
+                        ui.strong(judge_badge(plugin));
+                        ui.small(tr!(text, "result-panel-judge-plugin"));
+                    });
+                }
                 ui.separator();
                 egui::ScrollArea::both()
                     .id_salt(self.tab)
@@ -85,7 +92,10 @@ impl ResultPanelState {
                             }
                         },
                         ResultPanelTab::Ranking => {
-                            if let Some(ir) = ir {
+                            if judge_plugin.is_some() {
+                                // 判定プラグインのプレイは IR に送らない（Issue #26）。
+                                ui.label(tr!(text, "result-ir-judge-plugin-not-sent"));
+                            } else if let Some(ir) = ir {
                                 build_result_ir_content(ui, ir, text);
                             } else {
                                 ui.label(tr!(text, "result-panel-ranking-unavailable"));
@@ -98,6 +108,11 @@ impl ResultPanelState {
             ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
         }
     }
+}
+
+/// 判定プラグインのバッジ。例：`[osu]`。
+pub(super) fn judge_badge(plugin_id: &str) -> String {
+    format!("[{plugin_id}]")
 }
 
 fn build_play_result_content(

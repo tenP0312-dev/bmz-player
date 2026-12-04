@@ -839,6 +839,7 @@ fn finish_session_snapshot_result(
     ) as f32;
     summary.last_played_at =
         score_data_changed.then_some(stored.played_at).filter(|date| *date > 0);
+    summary.judge_plugin = snapshot.judge_plugin.as_ref().map(|meta| meta.plugin_id.clone());
     summary.skin_attempt = snapshot.skin_attempt;
     summary.fail_measure = snapshot.fail_measure;
     // Result refers to the same pre-save record as its MYBEST score display.

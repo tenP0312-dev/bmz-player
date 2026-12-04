@@ -320,6 +320,8 @@ pub enum SettingsChoiceTarget {
     TableEnabled(usize),
     LogLevel,
     IrSendPolicy,
+    /// 判定：内蔵 3 ルールと `data/judges/` のプラグイン。
+    Judge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,6 +417,8 @@ pub struct SettingsFolderExtras {
     /// The BMS-IR id typed in the IR folder (not yet logged in), and whether a token is typed.
     pub ir_login_id: String,
     pub ir_token_typed: bool,
+    /// `data/judges/` にある判定プラグインの id（Play フォルダの「判定」に並べる）。
+    pub judge_plugins: Vec<String>,
 }
 
 /// What the folder of one skin type needs from the installed skins.
@@ -435,6 +439,7 @@ impl SettingsFolderExtras {
         table_names: Vec::new(),
         ir_login_id: String::new(),
         ir_token_typed: false,
+        judge_plugins: Vec::new(),
     };
 }
 
@@ -577,7 +582,7 @@ pub fn load_settings_items_for_config(
         Some(SettingsPath::Volume) => config_items(SettingsEntryId::VOLUME_ENTRIES),
         Some(SettingsPath::Audio) => audio_items(app_config),
         Some(SettingsPath::Judge) => config_items(SettingsEntryId::JUDGE_ENTRIES),
-        Some(SettingsPath::Play) => play_items(locale),
+        Some(SettingsPath::Play) => play_items(locale, profile_config, extras),
         Some(SettingsPath::PlaySevenToNine) => config_items(SettingsEntryId::SEVEN_TO_NINE_ENTRIES),
         Some(SettingsPath::PlayAssist) => assist_items(locale),
         Some(SettingsPath::PlayAssistNote) => config_items(SettingsEntryId::ASSIST_NOTE_ENTRIES),
@@ -668,10 +673,23 @@ fn audio_items(app_config: &AppConfig) -> Vec<SelectItem> {
     items
 }
 
-fn play_items(locale: AppLocale) -> Vec<SelectItem> {
+fn play_items(
+    locale: AppLocale,
+    profile_config: &ProfileConfig,
+    extras: &SettingsFolderExtras,
+) -> Vec<SelectItem> {
     let text = Localizer::new(locale);
     let mut items = Vec::new();
     for entry_id in SettingsEntryId::PLAY_ENTRIES {
+        match entry_id {
+            // RULE MODE と JUDGE PLUGIN は、1 つの「判定」の行にまとめる。
+            SettingsEntryId::RuleMode => {
+                items.push(library::judge_choice_row(text, profile_config, extras));
+                continue;
+            }
+            SettingsEntryId::JudgePlugin => continue,
+            _ => {}
+        }
         items.push(SelectItem::Config(ConfigSelectRow { entry_id: *entry_id }));
         if *entry_id == SettingsEntryId::KeyModeConversion {
             items.push(settings_folder(
@@ -1304,14 +1322,20 @@ mod tests {
     #[test]
     fn settings_play_lists_gauge_entry() {
         let items = load_settings_items(CONFIG_PLAY_PATH);
-        assert_eq!(items.len(), SettingsEntryId::PLAY_ENTRIES.len() + 3);
+        // RULE MODE と JUDGE PLUGIN は「判定」の 1 行になる。
+        assert_eq!(items.len(), SettingsEntryId::PLAY_ENTRIES.len() + 2);
         assert!(items.iter().any(|item| matches!(
             item,
             SelectItem::Config(row) if row.entry_id == SettingsEntryId::Gauge
         )));
         assert!(items.iter().any(|item| matches!(
             item,
-            SelectItem::Config(row) if row.entry_id == SettingsEntryId::RuleMode
+            SelectItem::SettingsChoice(row) if row.target == SettingsChoiceTarget::Judge
+        )));
+        assert!(!items.iter().any(|item| matches!(
+            item,
+            SelectItem::Config(row)
+                if matches!(row.entry_id, SettingsEntryId::RuleMode | SettingsEntryId::JudgePlugin)
         )));
         assert!(items.iter().any(|item| matches!(
             item,

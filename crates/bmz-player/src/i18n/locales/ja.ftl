@@ -335,6 +335,8 @@ random-trainer-shift-right = 右シフト
 result-panel-title = リザルト
 result-panel-details = 詳細
 result-panel-ranking-unavailable = このリザルトのIRランキングは利用できません
+result-panel-judge-plugin = 判定プラグインのプレイです
+result-ir-judge-plugin-not-sent = この判定のプレイは IR に送りません
 result-panel-lanes-unavailable = レーン別成績を表示できません
 result-panel-lanes = レーン別成績
 result-panel-lane = レーン
@@ -1636,6 +1638,8 @@ settings-folder-toggle-help = ON か OFF を選びます。決定すると保存
 settings-library-data-migration = データ移行を開く
 settings-library-data-migration-help = BMZ メニューのデータ移行ページを開きます。スコア・リプレイ・beatoraja の曲 DB の取り込みはそこで行います。
 settings-ir-send-policy-help = BMS-IR へスコアを送る条件を選びます。決定すると保存します。
+settings-judge-choice = 判定
+settings-judge-choice-help = プレイの判定を選びます。内蔵のルールか、データの judges フォルダにあるプラグインです。プラグインのプレイは別に保存され、IR には送られません。決定すると保存します。
 
 # Settings folder: text rows (on-screen keyboard)
 settings-profile-create = 新しいプロファイル

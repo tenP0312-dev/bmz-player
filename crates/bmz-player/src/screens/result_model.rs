@@ -79,6 +79,8 @@ pub struct ResultSummary {
     pub target_clear_type: Option<ClearType>,
     pub ir_queued_jobs: u32,
     pub ir_last_error: Option<String>,
+    /// 判定プラグインで遊んだプレイのプラグイン id。内蔵ルールのプレイは `None`。
+    pub judge_plugin: Option<String>,
     pub title: String,
     pub subtitle: String,
     pub artist: String,
@@ -239,6 +241,7 @@ impl ResultSummary {
             target_clear_type: None,
             ir_queued_jobs: 0,
             ir_last_error: None,
+            judge_plugin: None,
             title: metadata.title.clone(),
             subtitle: metadata.subtitle.clone(),
             artist: metadata.artist.clone(),

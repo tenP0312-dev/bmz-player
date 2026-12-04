@@ -119,6 +119,13 @@ impl EguiLayer {
         tracing::info!("egui advanced settings opened from select");
     }
 
+    /// 選曲画面の設定フォルダから、BMZ メニューのデータ移行ページを開く。
+    pub fn open_data_migration(&mut self) {
+        open_menu_window(&self.ctx, &mut self.visible);
+        SettingsNavigation::select(&self.ctx, SettingsPage::Import);
+        tracing::info!("egui data migration opened from select");
+    }
+
     /// 選曲スキンの beatoraja event 14 からスキン設定を直接開く。
     pub fn open_skin_settings(&mut self) {
         open_menu_window(&self.ctx, &mut self.visible);

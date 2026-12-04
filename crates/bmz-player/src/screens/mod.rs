@@ -14,4 +14,5 @@ pub mod select;
 pub mod select_ir;
 pub mod select_model;
 pub mod settings_edit;
+pub mod settings_library;
 pub mod settings_model;

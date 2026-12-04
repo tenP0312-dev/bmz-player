@@ -128,10 +128,10 @@ fn plugin_failure_is_reported_and_stops_judging() {
 
 #[test]
 fn plugins_that_need_unsupported_features_are_refused() {
-    // callback_mask に RawInput(2) も立てる。
+    // callback_mask に LongEnd(5) も立てる（まだつないでいない出来事）。
     let raw = FIXED_WINDOW_WAT.replace(
         "(call $w (i32.const 2) (i32.const 20))",
-        "(call $w (i32.const 2) (i32.const 22))",
+        "(call $w (i32.const 2) (i32.const 52))",
     );
     assert!(matches!(load_wat(&raw), Err(PluginRuleError::Unsupported(_))));
     // 一定間隔の処理。
@@ -282,4 +282,116 @@ fn plugin_gives_the_gauge_change_of_a_mine() {
     let outcome = table.process_mine_passes(&chart, TimeUs(1_000_000), &held);
     assert_eq!(outcome.mine_hits[0].gauge_delta, None);
     assert_eq!(outcome.mine_hits[0].damage, 8.0);
+}
+
+fn engine_for(wat: &str) -> JudgeEngine {
+    let rule = load_wat(wat).unwrap();
+    let mut engine = JudgeEngine::new(windows());
+    engine.install_plugin(rule.clone());
+    engine.set_window_set(rule.windows());
+    engine
+}
+
+#[test]
+fn frame_time_rounds_with_integers() {
+    use crate::plugin_rule::frame_time_us;
+    use bmz_judge_plugin::Rounding::{Ceil, Floor, Nearest};
+    // 60fps：1 刻み = 16666.67µs。刻み n の時刻は n×1_000_000/60（切り捨て）。
+    // 1_025_000µs = 61.5 刻み。
+    assert_eq!(frame_time_us(1_025_000, 60, 1, Floor), 1_016_666);
+    assert_eq!(frame_time_us(1_025_000, 60, 1, Ceil), 1_033_333);
+    assert_eq!(frame_time_us(1_025_000, 60, 1, Nearest), 1_033_333);
+    assert_eq!(frame_time_us(1_020_000, 60, 1, Nearest), 1_016_666);
+    assert_eq!(frame_time_us(1_000_000, 60, 1, Floor), 1_000_000);
+    // 負の時刻も床で丸める。
+    assert_eq!(frame_time_us(-1, 60, 1, Floor), -16_667);
+    assert_eq!(frame_time_us(-1, 60, 1, Ceil), 0);
+}
+
+/// 60fps の刻みで判定するプラグイン（丸めは入力側・ノーツ側とも切り捨て）。
+fn frame_wat(note_round: i32, input_round: i32) -> String {
+    FIXED_WINDOW_WAT.replace(
+        "(call $w (i32.const 54) (i32.const 56))",
+        &format!(
+            "(call $w (i32.const 54) (i32.const 56))
+    (call $w (i32.const 3) (i32.const 1)) (call $w (i32.const 4) (i32.const 60))
+    (call $w (i32.const 5) (i32.const 1))
+    (call $w (i32.const 6) (i32.const {note_round})) (call $w (i32.const 7) (i32.const {input_round}))"
+        ),
+    )
+}
+
+#[test]
+fn frame_time_changes_the_delta_the_plugin_sees() {
+    let chart = chart_with_tap(TimeUs(1_000_000));
+    // 生の差は 25ms（GREAT）。両方を切り捨てると 16.666ms の差になり、PGREAT。
+    let mut engine = engine_for(&frame_wat(0, 0));
+    let outcome = engine.process_input(&chart, press(Lane::Key1, 1_025_000));
+    assert_eq!(engine.plugin_failure(), None);
+    assert_eq!(outcome.events[0].judge, Judge::PGreat);
+    // 入力だけ切り上げる（ノーツ側は切り捨て）と、33.333ms の差になり、GREAT。
+    let mut engine = engine_for(&frame_wat(0, 2));
+    let outcome = engine.process_input(&chart, press(Lane::Key1, 1_025_000));
+    assert_eq!(outcome.events[0].judge, Judge::Great);
+    // 連続の µs では 25ms のまま GREAT。
+    let mut engine = plugin_engine();
+    let outcome = engine.process_input(&chart, press(Lane::Key1, 1_025_000));
+    assert_eq!(outcome.events[0].judge, Judge::Great);
+}
+
+/// RawInput（bit1）を受け、押した = 10ms 前の押下、離した = 離しの辺 1 つ、皿の動き = 辺なし、にするプラグイン。
+fn raw_input_wat() -> String {
+    FIXED_WINDOW_WAT
+        .replace("(call $w (i32.const 2) (i32.const 20))", "(call $w (i32.const 2) (i32.const 22))")
+        .replace(
+            "(if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+            "(if (i32.eq (local.get $kind) (i32.const 1)) (then
+      ;; 皿の動き(2)は辺なし。
+      (if (i32.eq (i32.load (i32.const 1048)) (i32.const 2)) (then (return (i32.const 0))))
+      (i32.store (i32.const 2096) (i32.const 1))                      ;; 辺は 1 つ
+      (i32.store (i32.const 2112) (i32.load (i32.const 1028)))        ;; lane
+      (i32.store (i32.const 2116) (i32.load (i32.const 1048)))        ;; 0 = 押下 / 1 = 離し
+      (i64.store (i32.const 2120)
+        (i64.sub (i64.load (i32.const 1032)) (i64.const 10000)))      ;; 10ms 前の時刻
+      (return (i32.const 0))))
+    (if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+        )
+}
+
+#[test]
+fn plugin_turns_raw_input_into_press_edges() {
+    let chart = chart_with_tap(TimeUs(1_000_000));
+    let mut engine = engine_for(&raw_input_wat());
+    // 生の押下は 1_040_000（40ms 遅れ）。プラグインが 10ms 前の押下にするので 30ms 差（GREAT）になる。
+    let outcome = engine.process_input(&chart, press(Lane::Key1, 1_040_000));
+    assert_eq!(engine.plugin_failure(), None);
+    assert_eq!(outcome.events.len(), 1);
+    assert_eq!(outcome.events[0].delta, TimeUs(30_000));
+    assert_eq!(outcome.events[0].judge, Judge::Great);
+    // RawInput を受けないプラグインのときは、生の入力のまま。
+    let outcome = plugin_engine().process_input(&chart, press(Lane::Key1, 1_040_000));
+    assert_eq!(outcome.events[0].delta, TimeUs(40_000));
+    assert_eq!(outcome.events[0].judge, Judge::Great);
+}
+
+#[test]
+fn plugin_can_drop_a_scratch_motion() {
+    let chart = chart_with_lane_tap(Lane::Scratch, TimeUs(1_000_000));
+    let mut engine = engine_for(&raw_input_wat());
+    let mut input = press(Lane::Scratch, 1_000_000);
+    input.scratch_direction = Some(ScratchDirection::Up);
+    let outcome = engine.process_input(&chart, input);
+    assert_eq!(engine.plugin_failure(), None);
+    assert!(outcome.events.is_empty());
+}
+
+#[test]
+fn an_input_edge_in_the_future_stops_the_plugin() {
+    let future = raw_input_wat().replace("(i64.const 10000)))", "(i64.const -10000)))");
+    assert_ne!(future, raw_input_wat());
+    let chart = chart_with_tap(TimeUs(1_000_000));
+    let mut engine = engine_for(&future);
+    let outcome = engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    assert!(outcome.events.is_empty());
+    assert!(engine.plugin_failure().is_some());
 }

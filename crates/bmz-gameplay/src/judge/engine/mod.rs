@@ -253,6 +253,37 @@ impl JudgeEngine {
         input: InputEvent,
         judge_time: TimeUs,
     ) -> JudgeOutcome {
+        if self.plugin_failure.is_none() && self.plugin_wants(EventKind::RawInput) {
+            // プラグインが生の入力を押下・離しの辺に直す。辺は順に通常の入力として処理する。
+            let Some(edges) = self.plugin_raw_edges(input) else {
+                return JudgeOutcome::default();
+            };
+            let mut outcome = JudgeOutcome::default();
+            for edge in edges {
+                let edge_input = InputEvent {
+                    lane: edge.lane,
+                    kind: if edge.press { InputKind::Press } else { InputKind::Release },
+                    time: TimeUs(edge.time_us),
+                    scratch_direction: (edge.lane == input.lane)
+                        .then_some(input.scratch_direction)
+                        .flatten(),
+                    ..input
+                };
+                let edge_judge_time = TimeUs(judge_time.0 - input.time.0 + edge.time_us);
+                let edge_outcome = self.process_edge_at(chart, edge_input, edge_judge_time);
+                append_outcome(&mut outcome, edge_outcome);
+            }
+            return outcome;
+        }
+        self.process_edge_at(chart, input, judge_time)
+    }
+
+    fn process_edge_at(
+        &mut self,
+        chart: &PlayableChart,
+        input: InputEvent,
+        judge_time: TimeUs,
+    ) -> JudgeOutcome {
         self.mark_free_zone_input(chart, input);
         let mut outcome = self.advance_hln(chart, input.time);
         // HLN の保持中にも他ノートを捕捉できる。保留取消の Press だけは既存の
@@ -934,7 +965,6 @@ impl JudgeEngine {
                         input.lane,
                         &active,
                         input.time,
-                        end_delta,
                         end_judge,
                     );
                     release_overrides = overrides;
@@ -993,7 +1023,6 @@ impl JudgeEngine {
                     input.lane,
                     &active,
                     input.time,
-                    TimeUs(delta),
                     judge,
                 );
                 if release_margin_us > 0 && delta < 0 && matches!(judge, Judge::Bad | Judge::Poor) {

@@ -369,26 +369,22 @@ fn build_render_snapshot_sums_judge_counts() {
     let profile = ProfileConfig::new_default("default", "Default", 1);
     let mut session =
         build_game_session(Arc::new(chart()), &profile, PlaySessionOptions::default());
-    session.score.apply(&JudgementEvent {
-        note_id: Some(NoteId(1)),
-        lane: Lane::Key1,
-        judge: Judge::PGreat,
-        side: TimingSide::Fast,
-        delta: TimeUs(-1_000),
-        time: TimeUs(1_000),
-        affects_score: true,
-        advances_score: true,
-    });
-    session.score.apply(&JudgementEvent {
-        note_id: None,
-        lane: Lane::Key1,
-        judge: Judge::EmptyPoor,
-        side: TimingSide::Slow,
-        delta: TimeUs(40_000),
-        time: TimeUs(2_000),
-        affects_score: true,
-        advances_score: true,
-    });
+    session.score.apply(&JudgementEvent::new(
+        Some(NoteId(1)),
+        Lane::Key1,
+        Judge::PGreat,
+        TimingSide::Fast,
+        TimeUs(-1_000),
+        TimeUs(1_000),
+    ));
+    session.score.apply(&JudgementEvent::new(
+        None,
+        Lane::Key1,
+        Judge::EmptyPoor,
+        TimingSide::Slow,
+        TimeUs(40_000),
+        TimeUs(2_000),
+    ));
 
     let snapshot = build_render_snapshot(&session, TimeUs(0), &[], None);
 

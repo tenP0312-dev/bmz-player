@@ -47,3 +47,59 @@ fn a_failing_plugin_stops_the_play_without_panicking() {
     assert_eq!(session.state, PlayState::Failed);
     assert!(session.manually_stopped);
 }
+
+#[test]
+fn plugin_overrides_change_gauge_score_and_combo_in_the_session() {
+    let mut session = session_with_autoplay(chart_with_keysound());
+    let rule = load_wat(&crate::judge::engine::tests_support::override_wat()).unwrap();
+    session.install_plugin_rule(rule);
+    let before = session.gauge.current().value;
+    let make = |combo| {
+        let mut e = JudgementEvent::new(
+            Some(NoteId(1)),
+            Lane::Key1,
+            Judge::PGreat,
+            TimingSide::Fast,
+            TimeUs(-1),
+            TimeUs(0),
+        );
+        e.overrides = crate::judge::model::JudgementOverrides {
+            gauge_delta: Some(555),
+            score_delta: Some(-42),
+            combo,
+        };
+        e
+    };
+    use crate::judge::model::ComboOverride;
+    let outcome = |e| JudgeOutcome { events: vec![e], ..Default::default() };
+    // 表なら PG は +1.00% のはずだが、上書きの +5.55% が使われる。
+    apply_judge_outcome(&mut session, outcome(make(ComboOverride::Increase)));
+    assert!((session.gauge.current().value - (before + 5.55)).abs() < 1e-3);
+    assert_eq!((session.score.combo, session.score.points), (1, -42));
+    apply_judge_outcome(&mut session, outcome(make(ComboOverride::Keep)));
+    assert_eq!(session.score.combo, 1);
+    apply_judge_outcome(&mut session, outcome(make(ComboOverride::Break)));
+    assert_eq!(session.score.combo, 0);
+    assert_eq!(session.score.max_combo, 1);
+    assert_eq!(session.score.points, -126);
+}
+
+#[test]
+fn plugin_mine_gauge_change_replaces_the_note_damage() {
+    let mut session = session_with_autoplay(chart_with_keysound());
+    session.install_plugin_rule(failing_plugin());
+    let before = session.gauge.current().value;
+    let hit = |gauge_delta| crate::judge::model::MineHitEvent {
+        note_id: NoteId(1),
+        lane: Lane::Key1,
+        damage: 10.0,
+        gauge_delta,
+        sound: None,
+        time: TimeUs(0),
+    };
+    let outcome = |hit| JudgeOutcome { mine_hits: vec![hit], ..Default::default() };
+    apply_judge_outcome(&mut session, outcome(hit(None)));
+    assert!((session.gauge.current().value - (before - 10.0)).abs() < 1e-3);
+    apply_judge_outcome(&mut session, outcome(hit(Some(-250))));
+    assert!((session.gauge.current().value - (before - 12.5)).abs() < 1e-3);
+}

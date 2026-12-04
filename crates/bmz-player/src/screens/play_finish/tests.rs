@@ -2731,16 +2731,14 @@ fn assist_easy_session(gauge: bmz_gameplay::gauge::GaugeState) -> GameSession {
         bmz_chart::model::ChartSourceFormat::Bms;
     session.gauge = gauge;
     for (note, judge) in [(1, Judge::PGreat), (2, Judge::Poor)] {
-        session.score.apply(&JudgementEvent {
-            note_id: Some(NoteId(note)),
-            lane: Lane::Key1,
+        session.score.apply(&JudgementEvent::new(
+            Some(NoteId(note)),
+            Lane::Key1,
             judge,
-            side: TimingSide::Slow,
-            delta: TimeUs(0),
-            time: TimeUs(0),
-            affects_score: true,
-            advances_score: true,
-        });
+            TimingSide::Slow,
+            TimeUs(0),
+            TimeUs(0),
+        ));
     }
     session
 }

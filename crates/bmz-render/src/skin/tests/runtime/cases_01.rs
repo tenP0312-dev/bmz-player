@@ -24,16 +24,18 @@ fn keylogger_judgement(
 ) -> SkinRuntimeEvent {
     SkinRuntimeEvent {
         sequence,
-        kind: SkinRuntimeEventKind::Judgement(bmz_gameplay::judge::model::JudgementEvent {
-            note_id: Some(NoteId(sequence as u32)),
-            lane,
-            judge,
-            side,
-            delta: TimeUs(0),
-            time: TimeUs(time_us),
-            affects_score,
-            advances_score: affects_score,
-        }),
+        kind: SkinRuntimeEventKind::Judgement(
+            bmz_gameplay::judge::model::JudgementEvent::new(
+                Some(NoteId(sequence as u32)),
+                lane,
+                judge,
+                side,
+                TimeUs(0),
+                TimeUs(time_us),
+            )
+            .scored(affects_score)
+            .advancing(affects_score),
+        ),
     }
 }
 

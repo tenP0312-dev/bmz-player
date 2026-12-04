@@ -44,16 +44,14 @@ pub(super) fn finalize_long_release(
             ..Default::default()
         },
         LongNoteMode::Cn | LongNoteMode::Hcn => JudgeOutcome {
-            events: vec![JudgementEvent {
-                note_id: Some(active.end.end_note_id),
+            events: vec![JudgementEvent::new(
+                Some(active.end.end_note_id),
                 lane,
                 judge,
-                side: side_from_delta(delta.0),
+                side_from_delta(delta.0),
                 delta,
                 time,
-                affects_score: true,
-                advances_score: true,
-            }],
+            )],
             keysounds: vec![KeySoundEvent {
                 note_id: active.end.end_note_id,
                 time,
@@ -65,6 +63,21 @@ pub(super) fn finalize_long_release(
     };
     if matches!(active.mode, LongNoteMode::Ln | LongNoteMode::Cn) {
         push_early_bad_long_start_mute(chart, active, judge, delta, &mut outcome);
+    }
+    outcome
+}
+
+/// 離しの答えの上書きを、終端（採点するノーツ）の判定イベントに載せる。
+pub(super) fn with_release_overrides(
+    mut outcome: JudgeOutcome,
+    active: ActiveLongNote,
+    overrides: JudgementOverrides,
+) -> JudgeOutcome {
+    if !overrides.is_default() {
+        let id = Some(active_scored_note_id(active));
+        for event in outcome.events.iter_mut().filter(|event| event.note_id == id) {
+            event.overrides = overrides;
+        }
     }
     outcome
 }
@@ -433,16 +446,14 @@ pub(super) fn ln_final_event(
     delta: TimeUs,
     time: TimeUs,
 ) -> JudgementEvent {
-    JudgementEvent {
-        note_id: Some(active.start_note_id),
+    JudgementEvent::new(
+        Some(active.start_note_id),
         lane,
         judge,
-        side: side_from_delta(delta.0),
+        side_from_delta(delta.0),
         delta,
         time,
-        affects_score: true,
-        advances_score: true,
-    }
+    )
 }
 
 pub(super) fn empty_poor(
@@ -453,16 +464,9 @@ pub(super) fn empty_poor(
     keysound_note_id: NoteId,
     mut events: Vec<JudgementEvent>,
 ) -> JudgeOutcome {
-    events.push(JudgementEvent {
-        note_id: None,
-        lane,
-        judge: Judge::EmptyPoor,
-        side,
-        delta,
-        time,
-        affects_score: true,
-        advances_score: false,
-    });
+    events.push(
+        JudgementEvent::new(None, lane, Judge::EmptyPoor, side, delta, time).advancing(false),
+    );
     JudgeOutcome {
         events,
         keysounds: vec![KeySoundEvent {

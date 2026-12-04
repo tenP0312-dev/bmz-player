@@ -10,8 +10,8 @@ use bmz_judge_plugin::EventKind;
 
 use super::model::{
     ActiveLongNote, JudgeAlgorithm, JudgeOutcome, JudgeWindow, JudgeWindows, JudgementEvent,
-    KeySoundEvent, KeySoundTrigger, LaneJudgeState, LongNoteEndRef, MineHitEvent,
-    PendingLongRelease, ScratchPressSuppression,
+    JudgementOverrides, KeySoundEvent, KeySoundTrigger, LaneJudgeState, LongNoteEndRef,
+    MineHitEvent, PendingLongRelease, ScratchPressSuppression,
 };
 use crate::rule::RuleMode;
 
@@ -320,7 +320,7 @@ impl JudgeEngine {
 
                 lane_state.next_note_index = idx + 1;
                 let miss_was_already_scored = self.attempted_notes.remove(&note.id);
-                let miss_judge = plugin::miss_judge(
+                let (miss_judge, miss_overrides) = plugin::miss_judge(
                     &self.plugin,
                     &mut self.plugin_failure,
                     chart,
@@ -338,32 +338,32 @@ impl JudgeEngine {
                         trigger: KeySoundTrigger::Miss,
                     });
                 }
-                outcome.events.push(JudgementEvent {
-                    note_id: Some(note.id),
-                    lane,
-                    judge: miss_judge,
-                    side: TimingSide::Slow,
-                    delta: miss_delta,
-                    time: now,
-                    affects_score: !miss_was_already_scored,
-                    advances_score: true,
-                });
+                outcome.events.push(
+                    JudgementEvent::new(
+                        Some(note.id),
+                        lane,
+                        miss_judge,
+                        TimingSide::Slow,
+                        miss_delta,
+                        now,
+                    )
+                    .scored(!miss_was_already_scored)
+                    .with_overrides(miss_overrides),
+                );
                 // beatoraja treats a missed CN/HCN head as two misses: both the
                 // head and its paired tail become POOR immediately. If the head
                 // had already produced a non-vanishing BAD, only the tail adds
                 // another score event (MissCondition.ONE).
                 if let Some(end_note_id) = missed_charge_end_for_start(chart, note.id) {
                     self.judged_notes.insert(end_note_id, Judge::Poor);
-                    outcome.events.push(JudgementEvent {
-                        note_id: Some(end_note_id),
+                    outcome.events.push(JudgementEvent::new(
+                        Some(end_note_id),
                         lane,
-                        judge: Judge::Poor,
-                        side: TimingSide::Slow,
-                        delta: miss_delta,
-                        time: now,
-                        affects_score: true,
-                        advances_score: true,
-                    });
+                        Judge::Poor,
+                        TimingSide::Slow,
+                        miss_delta,
+                        now,
+                    ));
                 }
             }
             advance_press_cursor(chart, lane, &mut lane_state.next_note_index, &self.judged_notes);
@@ -379,16 +379,14 @@ impl JudgeEngine {
                     self.judged_notes.entry(id)
                 {
                     entry.insert(Judge::Poor);
-                    outcome.events.push(JudgementEvent {
-                        note_id: Some(id),
+                    outcome.events.push(JudgementEvent::new(
+                        Some(id),
                         lane,
-                        judge: Judge::Poor,
-                        side: TimingSide::Slow,
-                        delta: TimeUs(judge_time.0 - time.0),
-                        time: now,
-                        affects_score: true,
-                        advances_score: true,
-                    });
+                        Judge::Poor,
+                        TimingSide::Slow,
+                        TimeUs(judge_time.0 - time.0),
+                        now,
+                    ));
                 }
             }
 
@@ -407,13 +405,17 @@ impl JudgeEngine {
                     self.judged_notes.insert(judged_note_id, pending.judge);
                     append_outcome(
                         &mut outcome,
-                        finalize_long_release(
-                            chart,
-                            lane,
+                        with_release_overrides(
+                            finalize_long_release(
+                                chart,
+                                lane,
+                                active,
+                                pending.judge,
+                                pending.delta,
+                                now,
+                            ),
                             active,
-                            pending.judge,
-                            pending.delta,
-                            now,
+                            pending.overrides,
                         ),
                     );
                     continue;
@@ -454,16 +456,14 @@ impl JudgeEngine {
                                     trigger: KeySoundTrigger::Miss,
                                 });
                             }
-                            outcome.events.push(JudgementEvent {
-                                note_id: Some(active.end.end_note_id),
+                            outcome.events.push(JudgementEvent::new(
+                                Some(active.end.end_note_id),
                                 lane,
-                                judge: Judge::Poor,
-                                side: TimingSide::Slow,
-                                delta: TimeUs(judge_time.0 - active.end.end_time.0),
-                                time: now,
-                                affects_score: true,
-                                advances_score: true,
-                            });
+                                Judge::Poor,
+                                TimingSide::Slow,
+                                TimeUs(judge_time.0 - active.end.end_time.0),
+                                now,
+                            ));
                         }
                     }
                 }
@@ -579,10 +579,19 @@ impl JudgeEngine {
                     continue;
                 }
 
+                let hit_time = if mine_time.is_some() { now } else { note.time };
+                let gauge_delta = plugin::mine_gauge_delta(
+                    &self.plugin,
+                    &mut self.plugin_failure,
+                    lane,
+                    note.time,
+                    hit_time,
+                );
                 outcome.mine_hits.push(MineHitEvent {
                     note_id: note.id,
                     lane,
                     damage: note.damage.unwrap_or(0.0),
+                    gauge_delta,
                     sound: note.sound,
                     time: if mine_time.is_some() { now } else { note.time },
                 });
@@ -677,24 +686,28 @@ impl JudgeEngine {
             return JudgeOutcome::default();
         }
         let mut plugin_consume = None;
+        let mut plugin_overrides = JudgementOverrides::default();
         let candidate = if self.plugin_wants(EventKind::Press) {
             match self.plugin_press(chart, input.lane, input.time) {
-                plugin::PluginPress::Candidate { candidate, consume } => {
+                plugin::PluginPress::Candidate { candidate, consume, overrides } => {
                     plugin_consume = Some(consume);
+                    plugin_overrides = overrides;
                     Some(candidate)
                 }
-                plugin::PluginPress::EmptyPoor => {
+                plugin::PluginPress::EmptyPoor { overrides } => {
                     return JudgeOutcome {
-                        events: vec![JudgementEvent {
-                            note_id: None,
-                            lane: input.lane,
-                            judge: Judge::EmptyPoor,
-                            side: TimingSide::Fast,
-                            delta: TimeUs(0),
-                            time: input.time,
-                            affects_score: true,
-                            advances_score: false,
-                        }],
+                        events: vec![
+                            JudgementEvent::new(
+                                None,
+                                input.lane,
+                                Judge::EmptyPoor,
+                                TimingSide::Fast,
+                                TimeUs(0),
+                                input.time,
+                            )
+                            .advancing(false)
+                            .with_overrides(overrides),
+                        ],
                         ..Default::default()
                     };
                 }
@@ -753,23 +766,30 @@ impl JudgeEngine {
                 } else {
                     self.attempted_notes.insert(extra.note_id);
                 }
-                events.push(JudgementEvent {
-                    note_id: Some(extra.note_id),
-                    lane: input.lane,
-                    judge: Judge::Bad,
-                    side: side_from_delta(extra.delta.0),
-                    delta: extra.delta,
-                    time: input.time,
-                    affects_score: !hln,
-                    advances_score: self.bad_judge_vanish && !hln,
-                });
+                events.push(
+                    JudgementEvent::new(
+                        Some(extra.note_id),
+                        input.lane,
+                        Judge::Bad,
+                        side_from_delta(extra.delta.0),
+                        extra.delta,
+                        input.time,
+                    )
+                    .scored(!hln)
+                    .advancing(self.bad_judge_vanish && !hln),
+                );
             }
         }
         if candidate.judge == Judge::EmptyPoor {
             if !self.bad_judge_vanish && candidate.delta.0 != 0 {
                 self.attempted_notes.insert(note_id);
             }
-            return empty_poor(input.lane, side, candidate.delta, input.time, note_id, events);
+            let mut outcome =
+                empty_poor(input.lane, side, candidate.delta, input.time, note_id, events);
+            if let Some(last) = outcome.events.last_mut() {
+                last.overrides = plugin_overrides;
+            }
+            return outcome;
         }
         let note_vanishes = plugin_consume.unwrap_or_else(|| {
             candidate.judge != Judge::Bad
@@ -801,20 +821,27 @@ impl JudgeEngine {
             &mut lane_state.next_note_index,
             &self.judged_notes,
         );
-        events.push(JudgementEvent {
-            note_id: Some(note_id),
-            lane: input.lane,
-            judge: candidate.judge,
-            side,
-            delta: candidate.delta,
-            time: input.time,
-            affects_score: !note_vanishes
-                || note.kind != NoteKind::LongStart
-                || active_long_scores_on_start(chart, note.id),
-            advances_score: note_vanishes
-                && (note.kind != NoteKind::LongStart
-                    || active_long_scores_on_start(chart, note.id)),
-        });
+        events.push(
+            JudgementEvent::new(
+                Some(note_id),
+                input.lane,
+                candidate.judge,
+                side,
+                candidate.delta,
+                input.time,
+            )
+            .scored(
+                !note_vanishes
+                    || note.kind != NoteKind::LongStart
+                    || active_long_scores_on_start(chart, note.id),
+            )
+            .advancing(
+                note_vanishes
+                    && (note.kind != NoteKind::LongStart
+                        || active_long_scores_on_start(chart, note.id)),
+            )
+            .with_overrides(plugin_overrides),
+        );
 
         JudgeOutcome {
             events,
@@ -886,6 +913,7 @@ impl JudgeEngine {
         let release_margin_us =
             long_release_margin_us(self.window_set, self.scratch_lane_mask[input.lane.index()]);
 
+        let mut release_overrides = JudgementOverrides::default();
         match active.mode {
             LongNoteMode::Ln | LongNoteMode::Hln => {
                 let end_delta = TimeUs(input.time.0 - active.end.end_time.0);
@@ -899,6 +927,17 @@ impl JudgeEngine {
                     );
                     let end_judge =
                         classify_normal_delta(end_delta.0, windows).unwrap_or(Judge::Poor);
+                    let (end_judge, overrides) = plugin::release_judge(
+                        &self.plugin,
+                        &mut self.plugin_failure,
+                        chart,
+                        input.lane,
+                        &active,
+                        input.time,
+                        end_delta,
+                        end_judge,
+                    );
+                    release_overrides = overrides;
                     combine_ln_judgement(active, end_judge, end_delta)
                 };
                 // beatoraja defers an early LN release until the tail, so a regrab
@@ -913,6 +952,7 @@ impl JudgeEngine {
                         released_at: event_time,
                         judge,
                         delta: end_delta,
+                        overrides: release_overrides,
                     });
                     lane_state.active_long = Some(active);
                     return JudgeOutcome { consumed_input: true, ..Default::default() };
@@ -921,14 +961,22 @@ impl JudgeEngine {
                     && end_delta.0 < 0
                     && matches!(judge, Judge::Bad | Judge::Poor)
                 {
-                    active.pending_release =
-                        Some(PendingLongRelease { released_at: event_time, judge, delta });
+                    active.pending_release = Some(PendingLongRelease {
+                        released_at: event_time,
+                        judge,
+                        delta,
+                        overrides: release_overrides,
+                    });
                     lane_state.active_long = Some(active);
                     return JudgeOutcome { consumed_input: true, ..Default::default() };
                 }
                 lane_state.active_long = None;
                 self.judged_notes.insert(active.start_note_id, judge);
-                finalize_long_release(chart, input.lane, active, judge, delta, input.time)
+                with_release_overrides(
+                    finalize_long_release(chart, input.lane, active, judge, delta, input.time),
+                    active,
+                    release_overrides,
+                )
             }
             LongNoteMode::Cn | LongNoteMode::Hcn => {
                 let delta = input.time.0 - active.end.end_time.0;
@@ -938,18 +986,40 @@ impl JudgeEngine {
                     delta,
                 );
                 let judge = classify_normal_delta(delta, windows).unwrap_or(Judge::Poor);
+                let (judge, release_overrides) = plugin::release_judge(
+                    &self.plugin,
+                    &mut self.plugin_failure,
+                    chart,
+                    input.lane,
+                    &active,
+                    input.time,
+                    TimeUs(delta),
+                    judge,
+                );
                 if release_margin_us > 0 && delta < 0 && matches!(judge, Judge::Bad | Judge::Poor) {
                     active.pending_release = Some(PendingLongRelease {
                         released_at: event_time,
                         judge,
                         delta: TimeUs(delta),
+                        overrides: release_overrides,
                     });
                     lane_state.active_long = Some(active);
                     return JudgeOutcome { consumed_input: true, ..Default::default() };
                 }
                 lane_state.active_long = None;
                 self.judged_notes.insert(active.end.end_note_id, judge);
-                finalize_long_release(chart, input.lane, active, judge, TimeUs(delta), input.time)
+                with_release_overrides(
+                    finalize_long_release(
+                        chart,
+                        input.lane,
+                        active,
+                        judge,
+                        TimeUs(delta),
+                        input.time,
+                    ),
+                    active,
+                    release_overrides,
+                )
             }
         }
     }
@@ -966,5 +1036,5 @@ use helpers::*;
 mod tests;
 #[cfg(test)]
 pub(crate) mod tests_support {
-    pub(crate) use super::tests::plugin_rule::load_wat;
+    pub(crate) use super::tests::plugin_rule::{load_wat, override_wat};
 }

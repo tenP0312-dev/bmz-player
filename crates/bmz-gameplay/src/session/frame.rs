@@ -702,16 +702,14 @@ fn viewer_pgreat_prefix_events(
             let Some(note_id) = note_id else {
                 continue;
             };
-            events.push(JudgementEvent {
-                note_id: Some(note_id),
+            events.push(JudgementEvent::new(
+                Some(note_id),
                 lane,
-                judge: Judge::PGreat,
-                side: TimingSide::Slow,
-                delta: TimeUs(0),
-                time: note.time,
-                affects_score: true,
-                advances_score: true,
-            });
+                Judge::PGreat,
+                TimingSide::Slow,
+                TimeUs(0),
+                note.time,
+            ));
         }
     }
     events.sort_by_key(|event| (event.time, event.lane.index(), event.note_id));

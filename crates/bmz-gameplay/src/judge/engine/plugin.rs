@@ -15,14 +15,15 @@ use bmz_judge_plugin::{Candidate, Event, EventKind, NoteEffect, NoteKind, NoteSt
 
 use super::JudgeEngine;
 use super::helpers::{PressCandidate, is_press_reference_note};
-use crate::plugin_rule::PluginRule;
+use crate::judge::model::{ActiveLongNote, JudgementOverrides};
+use crate::plugin_rule::{PluginRule, overrides_of};
 
 /// 押下に対するプラグインの答えを、エンジンの形に直したもの。
 pub(super) enum PluginPress {
     /// 候補を選んだ。`consume` は、そのノーツを判定済みにして消すか。
-    Candidate { candidate: PressCandidate, consume: bool },
+    Candidate { candidate: PressCandidate, consume: bool, overrides: JudgementOverrides },
     /// ノーツに結びつかない空 POOR。
-    EmptyPoor,
+    EmptyPoor { overrides: JudgementOverrides },
     /// 何もしない（候補が無い、プラグインが見送った、プラグインが失敗した）。
     Nothing,
 }
@@ -102,6 +103,7 @@ impl JudgeEngine {
                 return PluginPress::Nothing;
             }
         };
+        let overrides = overrides_of(&response);
         let Some(verdict) = response.verdict else { return PluginPress::Nothing };
         match verdict.candidate {
             Some(index) => {
@@ -109,9 +111,10 @@ impl JudgeEngine {
                 PluginPress::Candidate {
                     candidate: PressCandidate { note_id, judge: verdict.judge, delta },
                     consume: !matches!(verdict.note_effect, NoteEffect::Keep),
+                    overrides,
                 }
             }
-            None if verdict.judge == Judge::EmptyPoor => PluginPress::EmptyPoor,
+            None if verdict.judge == Judge::EmptyPoor => PluginPress::EmptyPoor { overrides },
             None => PluginPress::Nothing,
         }
     }
@@ -129,10 +132,11 @@ pub(super) fn miss_judge(
     note_id: NoteId,
     note_time: TimeUs,
     now: TimeUs,
-) -> Judge {
-    let Some(rule) = plugin else { return Judge::Poor };
+) -> (Judge, JudgementOverrides) {
+    let plain = (Judge::Poor, JudgementOverrides::default());
+    let Some(rule) = plugin else { return plain };
     if failure.is_some() || !rule.wants(EventKind::Miss) {
-        return Judge::Poor;
+        return plain;
     }
     let kind = chart.note_by_id(note_id).map(|n| n.kind).unwrap_or(ChartNoteKind::Tap);
     let (note_kind, end_time_us) = long_kind(chart, note_id, kind);
@@ -145,10 +149,92 @@ pub(super) fn miss_judge(
         delta_us: (now.0 - note_time.0).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
     }];
     match rule.call(&event) {
-        Ok(response) => response.verdict.map_or(Judge::Poor, |v| v.judge),
+        Ok(response) => {
+            let judge = response.verdict.map_or(Judge::Poor, |v| v.judge);
+            (judge, overrides_of(&response))
+        }
         Err(error) => {
             failure.get_or_insert_with(|| error.to_string());
-            Judge::Poor
+            plain
+        }
+    }
+}
+
+/// 離した入力に対する LN / CN / HCN の終端の判定。プラグインが Release を受けるときだけ聞き、
+/// 聞かないときは表で決めた `table_judge` のまま。
+///
+/// 候補は「押している途中のノーツ」1 つ（`delta_us` は離した時刻 − 終端の時刻）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn release_judge(
+    plugin: &Option<Arc<PluginRule>>,
+    failure: &mut Option<String>,
+    chart: &PlayableChart,
+    lane: Lane,
+    active: &ActiveLongNote,
+    input_time: TimeUs,
+    end_delta: TimeUs,
+    table_judge: Judge,
+) -> (Judge, JudgementOverrides) {
+    let plain = (table_judge, JudgementOverrides::default());
+    let Some(rule) = plugin else { return plain };
+    if failure.is_some() || !rule.wants(EventKind::Release) {
+        return plain;
+    }
+    let start_time =
+        chart.note_by_id(active.start_note_id).map_or(active.started_at.0, |n| n.time.0);
+    let kind = match active.mode {
+        LongNoteMode::Ln | LongNoteMode::Hln => NoteKind::Ln,
+        LongNoteMode::Cn => NoteKind::Cn,
+        LongNoteMode::Hcn => NoteKind::Hcn,
+    };
+    let mut event = Event::new(EventKind::Release, lane, input_time.0);
+    event.aux_time_us = active.started_at.0;
+    event.candidates = vec![Candidate {
+        kind,
+        state: NoteState::Holding,
+        note_time_us: start_time,
+        end_time_us: active.end.end_time.0,
+        delta_us: end_delta.0.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+    }];
+    match rule.call(&event) {
+        Ok(response) => {
+            let judge = response.verdict.map_or(table_judge, |v| v.judge);
+            (judge, overrides_of(&response))
+        }
+        Err(error) => {
+            failure.get_or_insert_with(|| error.to_string());
+            plain
+        }
+    }
+}
+
+/// 地雷を踏んだときの、プラグインによるゲージの増減（1/10000）。聞かない・返さないときは `None`
+/// （そのときはノーツの `damage` を使う）。
+pub(super) fn mine_gauge_delta(
+    plugin: &Option<Arc<PluginRule>>,
+    failure: &mut Option<String>,
+    lane: Lane,
+    note_time: TimeUs,
+    now: TimeUs,
+) -> Option<i32> {
+    let rule = plugin.as_ref()?;
+    if failure.is_some() || !rule.wants(EventKind::Mine) {
+        return None;
+    }
+    let mut event = Event::new(EventKind::Mine, lane, now.0);
+    event.holding = true;
+    event.candidates = vec![Candidate {
+        kind: NoteKind::Mine,
+        state: NoteState::Unjudged,
+        note_time_us: note_time.0,
+        end_time_us: 0,
+        delta_us: (now.0 - note_time.0).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+    }];
+    match rule.call(&event) {
+        Ok(response) => response.gauge_delta,
+        Err(error) => {
+            failure.get_or_insert_with(|| error.to_string());
+            None
         }
     }
 }

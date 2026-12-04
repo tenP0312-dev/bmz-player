@@ -252,7 +252,10 @@ fn apply_untimed_judge_outcome(
         if event.affects_score {
             update_course_combo_state(session, &event);
             let previous_gauge = session.gauge.current().value;
-            session.gauge.apply_judge(event.judge, 1.0);
+            match event.overrides.gauge_delta {
+                Some(delta) => session.gauge.apply_delta(delta),
+                None => session.gauge.apply_judge(event.judge, 1.0),
+            }
             update_gauge_increase_timer(session, previous_gauge, event.time);
             if let Some(note_id) = event.note_id {
                 session.result_judgements.insert(
@@ -288,7 +291,10 @@ fn apply_untimed_judge_outcome(
     for hit in outcome.mine_hits {
         // Mine はスコア/コンボに影響を与えず、ゲージのみ削る。譜面指定音は通常の
         // keysound scheduler へ渡し、未指定時の既定SE判定はフレーム終端へ運ぶ。
-        session.gauge.apply_mine(hit.damage);
+        match hit.gauge_delta {
+            Some(delta) => session.gauge.apply_delta(delta),
+            None => session.gauge.apply_mine(hit.damage),
+        }
         if session.comparison_only {
             continue;
         }

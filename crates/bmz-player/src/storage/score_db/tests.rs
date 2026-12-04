@@ -14,16 +14,14 @@ use crate::storage::migration::{SCORE_MIGRATIONS, run_migrations};
 fn score_with_ex_score(ex_score: u32) -> ScoreState {
     let mut score = ScoreState::default();
     for index in 0..(ex_score / 2) {
-        score.apply(&JudgementEvent {
-            note_id: Some(NoteId(index)),
-            lane: Lane::Key1,
-            judge: Judge::PGreat,
-            side: TimingSide::Slow,
-            delta: TimeUs(1),
-            time: TimeUs(index as i64),
-            affects_score: true,
-            advances_score: true,
-        });
+        score.apply(&JudgementEvent::new(
+            Some(NoteId(index)),
+            Lane::Key1,
+            Judge::PGreat,
+            TimingSide::Slow,
+            TimeUs(1),
+            TimeUs(index as i64),
+        ));
     }
     score
 }
@@ -65,16 +63,14 @@ fn exact_hit_is_persisted_on_the_fast_side_even_with_a_slow_display_side() {
     let mut db = ScoreDatabase { conn };
     let mut play = record(2, ClearType::Max);
     play.score = ScoreState::default();
-    play.score.apply(&JudgementEvent {
-        note_id: Some(NoteId(1)),
-        lane: Lane::Key1,
-        judge: Judge::PGreat,
-        side: TimingSide::Slow,
-        delta: TimeUs(0),
-        time: TimeUs(1_000_000),
-        affects_score: true,
-        advances_score: true,
-    });
+    play.score.apply(&JudgementEvent::new(
+        Some(NoteId(1)),
+        Lane::Key1,
+        Judge::PGreat,
+        TimingSide::Slow,
+        TimeUs(0),
+        TimeUs(1_000_000),
+    ));
     let id = db.insert_score(&play).unwrap();
     let counts = db
         .conn()

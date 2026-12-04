@@ -279,16 +279,14 @@ fn build_render_snapshot_selects_current_bga_frames() {
         (BgaAssetId(2), display_bga_frame(BgaAssetId(2), 1280, 720)),
         (BgaAssetId(3), display_bga_frame(BgaAssetId(3), 320, 240)),
     ]);
-    let poor_judgements = [JudgementEvent {
-        note_id: Some(NoteId(1)),
-        lane: Lane::Key1,
-        judge: Judge::Poor,
-        side: TimingSide::Slow,
-        delta: TimeUs(0),
-        time: TimeUs(400_000),
-        affects_score: true,
-        advances_score: true,
-    }];
+    let poor_judgements = [JudgementEvent::new(
+        Some(NoteId(1)),
+        Lane::Key1,
+        Judge::Poor,
+        TimingSide::Slow,
+        TimeUs(0),
+        TimeUs(400_000),
+    )];
 
     let early =
         build_render_snapshot_with_bga_frames(&session, TimeUs(100_000), &[], None, &bga_frames);
@@ -360,16 +358,14 @@ fn build_render_snapshot_uses_zero_asset_for_initial_poor_before_later_event() {
     assert!(idle.bga_poor.is_none());
 
     for (time, asset) in [(900_000, BgaAssetId(0)), (1_050_000, BgaAssetId(1))] {
-        let judgements = [JudgementEvent {
-            note_id: Some(NoteId(1)),
-            lane: Lane::Key1,
-            judge: Judge::Poor,
-            side: TimingSide::Slow,
-            delta: TimeUs(0),
-            time: TimeUs(time),
-            affects_score: true,
-            advances_score: true,
-        }];
+        let judgements = [JudgementEvent::new(
+            Some(NoteId(1)),
+            Lane::Key1,
+            Judge::Poor,
+            TimingSide::Slow,
+            TimeUs(0),
+            TimeUs(time),
+        )];
         // The miss image is selected at judgement time, even across a later change.
         let active = build_render_snapshot_with_bga_frames(
             &session,
@@ -411,16 +407,14 @@ fn misslayer_good_clear_respects_event_order_offsets_and_raw_snapshot_fallback()
     let mut session = build_game_session(Arc::new(source), &profile, Default::default());
     let frames =
         BgaFrameCatalog::from([(BgaAssetId(0), display_bga_frame(BgaAssetId(0), 320, 240))]);
-    let miss = JudgementEvent {
-        note_id: Some(NoteId(1)),
-        lane: Lane::Key1,
-        judge: Judge::Poor,
-        side: TimingSide::Slow,
-        delta: TimeUs(0),
-        time: TimeUs(100_000),
-        affects_score: true,
-        advances_score: true,
-    };
+    let miss = JudgementEvent::new(
+        Some(NoteId(1)),
+        Lane::Key1,
+        Judge::Poor,
+        TimingSide::Slow,
+        TimeUs(0),
+        TimeUs(100_000),
+    );
     for judge in
         [Judge::PGreat, Judge::Great, Judge::Good, Judge::Bad, Judge::Poor, Judge::EmptyPoor]
     {

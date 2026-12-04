@@ -362,16 +362,14 @@ fn chart_with_bgm() -> PlayableChart {
 }
 
 fn judgement_event(judge: Judge, delta_us: i64) -> JudgementEvent {
-    JudgementEvent {
-        note_id: Some(NoteId(1)),
-        lane: Lane::Key1,
+    JudgementEvent::new(
+        Some(NoteId(1)),
+        Lane::Key1,
         judge,
-        side: if delta_us < 0 { TimingSide::Fast } else { TimingSide::Slow },
-        delta: TimeUs(delta_us),
-        time: TimeUs(0),
-        affects_score: true,
-        advances_score: true,
-    }
+        if delta_us < 0 { TimingSide::Fast } else { TimingSide::Slow },
+        TimeUs(delta_us),
+        TimeUs(0),
+    )
 }
 
 #[path = "tests/audio_scheduling.rs"]

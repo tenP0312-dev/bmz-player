@@ -33,16 +33,14 @@ fn display_only_opponent_judgement_does_not_change_primary_score_or_gauge() {
     let events = apply_judge_outcome(
         &mut session,
         JudgeOutcome {
-            events: vec![JudgementEvent {
-                note_id: Some(NoteId(1)),
-                lane: Lane::Key8,
-                judge: Judge::PGreat,
-                side: TimingSide::Fast,
-                delta: TimeUs(0),
-                time: TimeUs(1_000_000),
-                affects_score: true,
-                advances_score: true,
-            }],
+            events: vec![JudgementEvent::new(
+                Some(NoteId(1)),
+                Lane::Key8,
+                Judge::PGreat,
+                TimingSide::Fast,
+                TimeUs(0),
+                TimeUs(1_000_000),
+            )],
             keysound_volumes: vec![(SoundId(7), 0.0)],
             ..JudgeOutcome::default()
         },
@@ -105,16 +103,14 @@ fn independent_battle_opponent_replay_advances_without_taking_primary_lanes() {
     let synthetic = apply_judge_outcome(
         &mut session,
         JudgeOutcome {
-            events: vec![JudgementEvent {
-                note_id: Some(NoteId(99)),
-                lane: Lane::Key8,
-                judge: Judge::Poor,
-                side: TimingSide::Slow,
-                delta: TimeUs(500_000),
-                time: TimeUs(0),
-                affects_score: true,
-                advances_score: true,
-            }],
+            events: vec![JudgementEvent::new(
+                Some(NoteId(99)),
+                Lane::Key8,
+                Judge::Poor,
+                TimingSide::Slow,
+                TimeUs(500_000),
+                TimeUs(0),
+            )],
             keysound_volumes: vec![(SoundId(7), 0.0)],
             ..JudgeOutcome::default()
         },
@@ -280,16 +276,14 @@ fn judgement_display_latches_combo_at_each_dp_event() {
         apply_judge_outcome(
             &mut session,
             JudgeOutcome {
-                events: vec![JudgementEvent {
-                    note_id: None,
+                events: vec![JudgementEvent::new(
+                    None,
                     lane,
                     judge,
-                    side: TimingSide::Fast,
-                    delta: TimeUs(0),
-                    time: TimeUs(time),
-                    affects_score: true,
-                    advances_score: true,
-                }],
+                    TimingSide::Fast,
+                    TimeUs(0),
+                    TimeUs(time),
+                )],
                 ..JudgeOutcome::default()
             },
         );
@@ -317,26 +311,22 @@ fn battle_judgement_display_latches_each_players_combo() {
         &mut session,
         JudgeOutcome {
             events: vec![
-                JudgementEvent {
-                    note_id: None,
-                    lane: Lane::Key1,
-                    judge: Judge::PGreat,
-                    side: TimingSide::Fast,
-                    delta: TimeUs(0),
-                    time: TimeUs(1_000_000),
-                    affects_score: true,
-                    advances_score: true,
-                },
-                JudgementEvent {
-                    note_id: None,
-                    lane: Lane::Key8,
-                    judge: Judge::PGreat,
-                    side: TimingSide::Fast,
-                    delta: TimeUs(0),
-                    time: TimeUs(1_000_000),
-                    affects_score: true,
-                    advances_score: true,
-                },
+                JudgementEvent::new(
+                    None,
+                    Lane::Key1,
+                    Judge::PGreat,
+                    TimingSide::Fast,
+                    TimeUs(0),
+                    TimeUs(1_000_000),
+                ),
+                JudgementEvent::new(
+                    None,
+                    Lane::Key8,
+                    Judge::PGreat,
+                    TimingSide::Fast,
+                    TimeUs(0),
+                    TimeUs(1_000_000),
+                ),
             ],
             ..JudgeOutcome::default()
         },

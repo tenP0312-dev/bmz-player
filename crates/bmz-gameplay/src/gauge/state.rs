@@ -84,8 +84,11 @@ pub(super) fn gauge_closes_play_on_zero(gauge_type: GaugeType) -> bool {
 
 impl SingleGaugeState {
     pub fn apply(&mut self, index: GaugeJudgeIndex, rate: f32) {
-        let mut inc = self.definition.values[index as usize] * rate;
+        self.apply_increase(self.definition.values[index as usize] * rate);
+    }
 
+    /// 増減（ゲージの % 単位）を直接適用する。判定プラグインの上書きでも使う。
+    pub fn apply_increase(&mut self, mut inc: f32) {
         if inc < 0.0 {
             for &(threshold, scale) in self.definition.guts {
                 if self.value < threshold {

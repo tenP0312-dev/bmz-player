@@ -5,6 +5,7 @@
 use super::*;
 use crate::config::app_settings_registry::AppSettingsSection;
 use crate::screens::settings_edit::ChoiceEditSession;
+use crate::screens::settings_library::{ChangedConfig, apply_choice_to_config};
 use crate::screens::settings_model::{
     SettingsActionKind, SettingsChoice, SettingsChoiceTarget, SettingsFolderExtras, SettingsPath,
     SkinFolderExtras, in_settings_stack, parse_settings_path,
@@ -108,7 +109,53 @@ impl WinitApp {
             SettingsChoiceTarget::SkinItem(skin_target, index) => {
                 self.set_settings_folder_skin_item(skin_target, index, &choice.key)
             }
+            SettingsChoiceTarget::Toggle(_)
+            | SettingsChoiceTarget::SongRootEnabled(_)
+            | SettingsChoiceTarget::SongRootRecursive(_)
+            | SettingsChoiceTarget::TableEnabled(_)
+            | SettingsChoiceTarget::LogLevel
+            | SettingsChoiceTarget::IrSendPolicy => self.apply_config_choice(target, &choice.key),
         }
+    }
+
+    /// Library / IR / system rows: write the config field the BMZ menu edits, save the
+    /// file, and run what the menu runs after the same change. Restores on a failed save.
+    fn apply_config_choice(&mut self, target: SettingsChoiceTarget, key: &str) -> bool {
+        let app_before = self.boot.app_config.clone();
+        let ir_before = self.boot.profile_config.ir.clone();
+        let Some(changed) = apply_choice_to_config(
+            &mut self.boot.app_config,
+            &mut self.boot.profile_config,
+            target,
+            key,
+        ) else {
+            return false;
+        };
+        let saved = match changed {
+            ChangedConfig::App => self.save_app_config_now(),
+            ChangedConfig::Profile => self.save_profile_config_now(),
+        };
+        if let Err(error) = saved {
+            tracing::error!(%error, ?target, "failed to save settings folder choice");
+            self.boot.app_config = app_before;
+            self.boot.profile_config.ir = ir_before;
+            return false;
+        }
+        match target {
+            SettingsChoiceTarget::SongRootEnabled(_)
+            | SettingsChoiceTarget::SongRootRecursive(_) => {
+                if let Err(error) = self.publish_song_scope() {
+                    tracing::error!(%error, "failed to update library song scope");
+                }
+                self.invalidate_select_folder_summaries();
+            }
+            SettingsChoiceTarget::TableEnabled(_) => {
+                self.invalidate_difficulty_table_memberships();
+                self.invalidate_select_folder_summaries();
+            }
+            _ => {}
+        }
+        true
     }
 
     fn save_input_settings_from_folder(&mut self, before: GlobalInputConfig) -> bool {
@@ -125,6 +172,30 @@ impl WinitApp {
 
     pub(super) fn run_settings_action(&mut self, kind: SettingsActionKind) {
         tracing::info!(?kind, "settings action");
+        match kind {
+            SettingsActionKind::GamepadAutoAssign
+            | SettingsActionKind::GamepadSwap
+            | SettingsActionKind::GamepadClearAssignment => {}
+            SettingsActionKind::LibraryRescan | SettingsActionKind::LibraryReparseAll => {
+                // Same requests as the BMZ menu's rescan buttons.
+                self.load_songs_and_reload(kind == SettingsActionKind::LibraryReparseAll);
+                self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+                return;
+            }
+            SettingsActionKind::FetchEnabledTables => {
+                let urls: Vec<String> = enabled_table_urls(&self.boot.app_config);
+                self.spawn_table_fetches(urls, "settings folder table fetch".to_string());
+                self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+                return;
+            }
+            SettingsActionKind::OpenDataMigration => {
+                if let Some(egui) = self.ui.egui.as_mut() {
+                    egui.open_data_migration();
+                }
+                self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
+                return;
+            }
+        }
         let connected: Vec<String> = self
             .gamepad
             .as_ref()
@@ -204,6 +275,15 @@ impl WinitApp {
         let mut extras = SettingsFolderExtras { gamepads, ..Default::default() };
         match shown.and_then(parse_settings_path) {
             Some(SettingsPath::Profile) => extras.profiles = self.settings_folder_profiles(),
+            Some(SettingsPath::LibraryTables) => {
+                extras.table_names = self
+                    .select
+                    .difficulty_tables
+                    .iter()
+                    .filter(|table| !table.name.trim().is_empty())
+                    .map(|table| (table.source_url.clone(), table.name.clone()))
+                    .collect();
+            }
             Some(SettingsPath::SkinSlot(target)) => {
                 extras.skin = Some(self.settings_folder_skin(target));
             }
@@ -247,6 +327,17 @@ impl WinitApp {
     }
 }
 
+/// URLs of the enabled difficulty tables, in list order.
+fn enabled_table_urls(config: &crate::config::app_config::AppConfig) -> Vec<String> {
+    config
+        .tables
+        .sources
+        .iter()
+        .filter(|source| source.enabled)
+        .map(|source| source.url.clone())
+        .collect()
+}
+
 /// Writes a confirmed choice into the input config, the same fields the BMZ menu
 /// edits. Returns false when nothing changed.
 pub(super) fn apply_settings_choice_to_input(
@@ -288,6 +379,11 @@ pub(super) fn apply_gamepad_assignment_action(
             input.gamepad_slot_device_ids = [None, None];
             input.gamepad_slot_gilrs_ids = [None, None];
         }
+        // Handled in `run_settings_action`.
+        SettingsActionKind::LibraryRescan
+        | SettingsActionKind::LibraryReparseAll
+        | SettingsActionKind::FetchEnabledTables
+        | SettingsActionKind::OpenDataMigration => {}
     }
 }
 

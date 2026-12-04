@@ -79,6 +79,8 @@ Launch overrides (never saved):
   --arrange-2p MODE            P2 arrangement
   --double-option off|flip|battle|battle-auto-scratch
   --gauge assist-easy|easy|normal|hard|ex-hard|hazard
+  --judge beatoraja|lr2oraja|dx|plugin:ID
+                               Judge rule; plugin:ID uses data/judges/ID.wasm (not sent to IR)
   --gas off|continue|hard-to-groove|best-clear|select-to-under
   --gas-bottom assist-easy|easy|normal
   --hispeed 0.01..20           Fixed Classic multiplier for this chart

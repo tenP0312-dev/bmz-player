@@ -200,6 +200,11 @@ pub struct PlayDefaultsConfig {
     pub rule_mode: RuleMode,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_rules: Vec<RuleMode>,
+    /// 判定プラグインの id（`data/judges/<id>.wasm`）。`None` なら内蔵ルール
+    /// （`rule_mode`）で遊ぶ。プラグインを選んでも `rule_mode` は残り、内蔵ルールへ
+    /// 戻したときの値になる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge_plugin: Option<String>,
     #[serde(default)]
     pub ln_mode_policy: LnPolicySetting,
     /// Key-mode conversion applied before play. Unsupported source modes leave
@@ -301,7 +306,44 @@ pub struct PlayDefaultsConfig {
     pub playback_seek_controls: bool,
 }
 
+/// 設定で選んだ判定。内蔵 3 ルールか、判定プラグインの id。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JudgeSelection {
+    Builtin(RuleMode),
+    Plugin(String),
+}
+
+impl JudgeSelection {
+    /// 画面・ログ向けの名前。
+    pub fn display_name(&self) -> String {
+        match self {
+            Self::Builtin(mode) => mode.display_name().to_string(),
+            Self::Plugin(id) => id.clone(),
+        }
+    }
+}
+
 impl PlayDefaultsConfig {
+    /// 今選んでいる判定。
+    pub fn judge_selection(&self) -> JudgeSelection {
+        match &self.judge_plugin {
+            Some(id) => JudgeSelection::Plugin(id.clone()),
+            None => JudgeSelection::Builtin(self.rule_mode),
+        }
+    }
+
+    /// 判定を選ぶ。プラグインを選んだときは、同時採点（`additional_rules`）は使わない
+    /// （プラグインのプレイでは内蔵ルールを裏で採点しない。Issue #26）。
+    pub fn set_judge_selection(&mut self, selection: JudgeSelection) {
+        match selection {
+            JudgeSelection::Builtin(mode) => {
+                self.judge_plugin = None;
+                self.set_primary_rule(mode);
+            }
+            JudgeSelection::Plugin(id) => self.judge_plugin = Some(id),
+        }
+    }
+
     pub(crate) fn set_primary_rule(&mut self, next: RuleMode) {
         if self.rule_mode != next && self.additional_rules.contains(&next) {
             self.additional_rules.retain(|rule| *rule != next && *rule != self.rule_mode);

@@ -47,6 +47,7 @@ mod idle_inhibit;
 pub mod input;
 pub mod ir;
 pub mod ir_cmd;
+pub mod judge_plugins;
 mod latency_environment;
 pub mod ln_policy;
 pub mod logging;

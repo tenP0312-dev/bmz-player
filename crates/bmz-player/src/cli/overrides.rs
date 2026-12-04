@@ -61,6 +61,16 @@ impl PlayOverrides {
             "mark-note" => play.assist.mark_note, "judge-area" => play.assist.judge_area,
             "show-ln-tail-cap" => play.show_ln_tail_cap, "green-number" => lane.target_green_number
         );
+        if self.values.contains_key("judge") {
+            if capture {
+                self.values.insert("judge".into(), json!(profile.play.judge_selection()));
+            } else {
+                profile.play.set_judge_selection(
+                    serde_json::from_value(self.values["judge"].clone())
+                        .expect("validated CLI setting"),
+                );
+            }
+        }
     }
     pub fn apply(&self, profile: &mut ProfileConfig) {
         self.clone().transfer(profile, false);
@@ -98,6 +108,13 @@ impl PlayOverrides {
                 | "mark-note"
                 | "judge-area"
                 | "show-ln-tail-cap" => check!(bool),
+                "judge" => {
+                    let selection: JudgeSelection = serde_json::from_value(value.clone())
+                        .with_context(|| format!("invalid {key}"))?;
+                    if let JudgeSelection::Plugin(id) = selection {
+                        crate::judge_plugins::validate_plugin_id(&id)?;
+                    }
+                }
                 "green-number" => validate_green_number(serde_json::from_value(value.clone())?)?,
                 "base-hispeed" => check!(BaseHispeedConfig),
                 "floating-policy" => check!(FloatingPolicyConfig),
@@ -317,6 +334,7 @@ pub(super) fn extract(
                 | "arrange-2p"
                 | "double-option"
                 | "gauge"
+                | "judge"
                 | "gas"
                 | "gas-bottom"
                 | "hs-fix"
@@ -383,6 +401,10 @@ pub(super) fn extract(
                 play.values.insert(key.into(), json!(number));
                 play.values.insert("base-hispeed".into(), json!("Classic"));
                 play.values.insert("floating-policy".into(), json!("Locked"));
+            }
+            "judge" => {
+                let selection = crate::judge_plugins::parse_judge_selection(&value)?;
+                play.values.insert(key.into(), json!(selection));
             }
             "guide-se"
             | "auto-scratch"
@@ -677,6 +699,43 @@ mod tests {
         assert_eq!(profile.cli_seed(), None);
         profile.activate_play_mode(KeyMode::K7);
         assert_eq!(profile.lane.hispeed, 1.25);
+    }
+    #[test]
+    fn judge_override_selects_rule_or_plugin_and_restores_profile() {
+        use bmz_gameplay::rule::RuleMode;
+        let mut profile = ProfileConfig::new_default("default", "Tester", 0);
+        profile.play.rule_mode = RuleMode::Lr2Oraja;
+
+        let Command::Run(o) = parse("chart.bms --judge plugin:osu").command else { panic!() };
+        assert!(o.play_overrides.affects_replay());
+        profile.set_cli_play(o.play_overrides);
+        assert_eq!(profile.play.judge_plugin.as_deref(), Some("osu"));
+        assert_eq!(profile.play.rule_mode, RuleMode::Lr2Oraja);
+        profile.clear_cli_play();
+        assert_eq!(profile.play.judge_plugin, None);
+
+        let Command::Run(o) = parse("chart.bms --judge=DX").command else { panic!() };
+        profile.set_cli_play(o.play_overrides);
+        assert_eq!(profile.play.rule_mode, RuleMode::Dx);
+        profile.clear_cli_play();
+        assert_eq!(profile.play.rule_mode, RuleMode::Lr2Oraja);
+
+        // 保存しない：CLI の判定は profile.toml に残らない。
+        let Command::Run(o) = parse("chart.bms --judge plugin:osu").command else { panic!() };
+        profile.set_cli_play(o.play_overrides);
+        let dir = TestDir::new();
+        let path = dir.path().join("profile.toml");
+        crate::config::save::save_profile_config(&path, &profile).unwrap();
+        let saved = crate::config::load::load_profile_config(&path).unwrap();
+        assert_eq!(saved.play.judge_plugin, None);
+
+        for args in ["chart.bms --judge osu", "chart.bms --judge plugin:../x", "chart.bms --judge"]
+        {
+            assert!(parse_cli_command(args.split_whitespace()).is_err(), "{args}");
+        }
+        let mut ipc = PlayOverrides::default();
+        ipc.values.insert("judge".into(), json!({"Plugin": "Bad Id"}));
+        assert!(ipc.validate().is_err());
     }
     #[test]
     fn viewer_request_replaces_previous_overrides() {

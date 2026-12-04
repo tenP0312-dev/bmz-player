@@ -49,6 +49,26 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
 差分が出たら、挙動が変わった印です。仕様を直したときだけ
 `BMZ_UPDATE_RULE_GOLDEN=1 cargo test -p bmz-gameplay rule_golden` で作り直します。
 
+## 判定プラグインの選び方
+
+内蔵3ルールのほかに、`data/judges/<id>.wasm`の判定プラグイン（[ABI v0](judge-plugin-abi.md)）を
+選べます。選んだ判定はプロファイルの `[play]` に次のように保存します。
+
+| 設定 | 意味 |
+|---|---|
+| `rule_mode` | 内蔵ルール。プラグインを選んでいても残り、`OFF`へ戻したときの値になる |
+| `judge_plugin` | プラグインのid。`OFF`のときはキー自体を書かない |
+
+- 内部では `JudgeSelection`（`Builtin(RuleMode)` / `Plugin(id)`）で表します。
+  `bmz-player` の `judge_plugins` モジュールが `data/judges/` の探索（idの決まりに合わない名前は無視）と、
+  選んだ判定の解決（`JudgeChoice`：内蔵 / プラグインのファイル / ファイル無し）を受け持ちます。
+- プラグインを選ぶと、同時採点（`additional_rules`）は使いません。プラグインのプレイで内蔵ルールを
+  裏で採点しません。
+- プラグインの判定はIRに送りません（`JudgeId::ir_eligible()`が偽）。
+- 選び方は BMZ メニュー（[settings.md](settings.md)）と CLI の `--judge`（[cli-overrides.md](cli-overrides.md)）です。
+- 単曲の手動プレイだけで使えます。選べるのは設定だけで、プレイへのつなぎ込みは段階的に入れます。
+  現時点でプレイが使う判定は、まだ内蔵ルールのままです。
+
 ## 判定幅
 
 ### リプレイ視聴速度とPractice

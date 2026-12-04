@@ -50,10 +50,18 @@ pub(super) fn result_panel_for_control(control: &ResolvedControl) -> Option<i32>
     }
 }
 
+/// リプレイ保存スロットの数（リザルトのKEY1〜4・数字1〜4）。
+pub(super) const RESULT_REPLAY_SLOT_COUNT: u8 = 4;
+
+/// 1始まりの番号（数字キー・KEY番号）から、0始まりのリプレイスロットを返す。
+pub(super) fn replay_slot_from_number(number: u8) -> Option<u8> {
+    (1..=RESULT_REPLAY_SLOT_COUNT).contains(&number).then(|| number - 1)
+}
+
 /// E1 + 数字キー1〜4 (テンキーを含む) のリプレイスロット。
 pub(super) fn digit_to_replay_slot(control: &ResolvedControl) -> Option<u8> {
     match control.standard()? {
-        StandardKey::Digit(digit @ 1..=4) => Some(digit - 1),
+        StandardKey::Digit(digit) => replay_slot_from_number(digit),
         _ => None,
     }
 }

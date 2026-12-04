@@ -4,7 +4,7 @@
 //! - 短押し: クイックメニューを開く。BMZ メニュー表示中は閉じる（[`WinitApp::on_system_button_tap`]、`quick_menu`）。
 //! - E4 hold + E3: スクリーンショット。
 //! - E4 hold + 皿: 選曲のページ移動（1回の回転で1ページ）。
-//! - E4 hold + KEY1〜7: 画面ごとの近道（`quick_menu::registry` の近道表）。今は割り当てなし。
+//! - E4 hold + KEY1〜7: 画面ごとの近道（`quick_menu::registry` の近道表。選曲とリザルトにある）。
 //!
 //! E4 hold 中はE1〜E3の「押している」を報告しない（`reconcile_select_holds_from_pressed_controls`）。
 //! 決定画面・READY・プレイ・プラクティスでは動かさない。プレイ中のE4はE1と同じ操作のまま。

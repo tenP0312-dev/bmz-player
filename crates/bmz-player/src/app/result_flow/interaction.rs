@@ -135,6 +135,12 @@ impl WinitApp {
         if !input.pressed() || input.repeat() || !self.result_input_ready() {
             return true;
         }
+        self.open_result_primary_ir(course_result);
+        true
+    }
+
+    /// プレイした譜面（コースなら完了したコース）のプライマリIRページを開く。
+    pub(super) fn open_result_primary_ir(&mut self, course_result: bool) {
         let identity = if course_result {
             PrimaryIrPageIdentity::Course {
                 canonical_hash: self.result.finished_course_hash.clone(),
@@ -143,7 +149,7 @@ impl WinitApp {
             }
         } else {
             let Some(finished) = &self.result.finished_play else {
-                return true;
+                return;
             };
             PrimaryIrPageIdentity::Chart {
                 md5: None,
@@ -151,7 +157,6 @@ impl WinitApp {
             }
         };
         self.open_primary_ir_page(identity);
-        true
     }
 
     pub(super) fn handle_result_ir_scroll_control(&mut self, input: &ResolvedInput) -> bool {
@@ -529,5 +534,38 @@ impl WinitApp {
             "result gauge graph type changed"
         );
         self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+    }
+}
+
+/// リザルトでE4 hold + KEYに割り当てる操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ResultShortcut {
+    SaveReplay(u8),
+    Favorite(ResultFavoriteKind),
+    OpenIr,
+}
+
+impl WinitApp {
+    /// E4 hold + KEY の近道。キーボードの数字・お気に入り・OPEN IRと同じ条件で、
+    /// 入力待機中と退出演出中は何もしない。
+    pub(super) fn run_result_shortcut(&mut self, shortcut: ResultShortcut) {
+        if !matches!(self.view_state(), AppViewState::Result)
+            || self.result.result_exit.is_some()
+            || !self.result_input_ready()
+        {
+            return;
+        }
+        let course_result = self.result.finished_course.is_some();
+        match shortcut {
+            ResultShortcut::SaveReplay(slot) => {
+                if course_result {
+                    self.save_finished_course_replay_slot(slot);
+                } else {
+                    self.save_finished_play_replay_slot(slot);
+                }
+            }
+            ResultShortcut::Favorite(kind) => self.toggle_result_favorite(kind),
+            ResultShortcut::OpenIr => self.open_result_primary_ir(course_result),
+        }
     }
 }

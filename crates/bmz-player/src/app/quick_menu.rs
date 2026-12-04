@@ -150,6 +150,7 @@ impl WinitApp {
                 self.update_select_option_panel();
                 self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
             }
+            QuickMenuAction::Result(shortcut) => self.run_result_shortcut(shortcut),
             QuickMenuAction::OpenSearch => self.open_select_search_input(),
             QuickMenuAction::ConfirmExit => {
                 tracing::info!("exit requested from quick menu");

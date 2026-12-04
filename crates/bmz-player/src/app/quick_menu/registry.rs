@@ -10,6 +10,8 @@
 
 use bmz_core::lane::Lane;
 
+use crate::app::result_flow_favorites::ResultFavoriteKind;
+use crate::app::result_flow_interaction::ResultShortcut;
 use crate::app::scene_input::{SelectAction, SelectMove};
 use crate::app::system_button::SystemButtonScreen;
 
@@ -21,6 +23,8 @@ pub(in crate::app) enum QuickMenuAction {
     OpenBmzMenu,
     /// 曲名の検索を、画面キーボードで始める（英数字だけ）。
     OpenSearch,
+    /// リザルトの操作（リプレイ保存・お気に入り・OPEN IR）。
+    Result(ResultShortcut),
     /// 終了の確認を表示する。
     RequestExit,
     /// 確認後に終了する。
@@ -58,9 +62,45 @@ pub(in crate::app) struct QuickMenuShortcut {
     pub(in crate::app) action: QuickMenuAction,
 }
 
+const fn shortcut(lane: Lane, action: QuickMenuAction) -> QuickMenuShortcut {
+    QuickMenuShortcut { lane, action }
+}
+
 const OPEN_BMZ_MENU: QuickMenuEntry =
     entry(QuickMenuAction::OpenBmzMenu, "quick-menu-open-bmz-menu");
 const REQUEST_EXIT: QuickMenuEntry = entry(QuickMenuAction::RequestExit, "quick-menu-exit");
+
+const SELECT_SORT: QuickMenuEntry =
+    entry(QuickMenuAction::Select(SelectAction::Sort), "quick-menu-select-sort");
+const SELECT_MODE_FILTER: QuickMenuEntry =
+    entry(QuickMenuAction::Select(SelectAction::ModeFilter), "quick-menu-select-mode-filter");
+const SELECT_DIFFICULTY_FILTER: QuickMenuEntry = entry(
+    QuickMenuAction::Select(SelectAction::DifficultyFilter),
+    "quick-menu-select-difficulty-filter",
+);
+const SELECT_FAVORITE_SONG: QuickMenuEntry =
+    entry(QuickMenuAction::Select(SelectAction::FavoriteSong), "quick-menu-favorite-song");
+const SELECT_FAVORITE_CHART: QuickMenuEntry =
+    entry(QuickMenuAction::Select(SelectAction::FavoriteChart), "quick-menu-favorite-chart");
+const SELECT_REPLAY_PLAY: QuickMenuEntry =
+    entry(QuickMenuAction::Select(SelectAction::ReplayPlay), "quick-menu-select-replay-play");
+
+const RESULT_SAVE_REPLAY: [QuickMenuEntry; 4] = [
+    entry(QuickMenuAction::Result(ResultShortcut::SaveReplay(0)), "quick-menu-result-replay-1"),
+    entry(QuickMenuAction::Result(ResultShortcut::SaveReplay(1)), "quick-menu-result-replay-2"),
+    entry(QuickMenuAction::Result(ResultShortcut::SaveReplay(2)), "quick-menu-result-replay-3"),
+    entry(QuickMenuAction::Result(ResultShortcut::SaveReplay(3)), "quick-menu-result-replay-4"),
+];
+const RESULT_FAVORITE_SONG: QuickMenuEntry = entry(
+    QuickMenuAction::Result(ResultShortcut::Favorite(ResultFavoriteKind::Song)),
+    "quick-menu-favorite-song",
+);
+const RESULT_FAVORITE_CHART: QuickMenuEntry = entry(
+    QuickMenuAction::Result(ResultShortcut::Favorite(ResultFavoriteKind::Chart)),
+    "quick-menu-favorite-chart",
+);
+const RESULT_OPEN_IR: QuickMenuEntry =
+    entry(QuickMenuAction::Result(ResultShortcut::OpenIr), "quick-menu-result-open-ir");
 
 const SELECT_ITEMS: &[QuickMenuEntry] = &[
     entry(
@@ -69,6 +109,12 @@ const SELECT_ITEMS: &[QuickMenuEntry] = &[
     ),
     entry(QuickMenuAction::Select(SelectAction::Move(SelectMove::Last)), "quick-menu-select-last"),
     entry(QuickMenuAction::OpenSearch, "quick-menu-search"),
+    SELECT_SORT,
+    SELECT_MODE_FILTER,
+    SELECT_DIFFICULTY_FILTER,
+    SELECT_FAVORITE_SONG,
+    SELECT_FAVORITE_CHART,
+    SELECT_REPLAY_PLAY,
     OPEN_BMZ_MENU,
     REQUEST_EXIT,
 ];
@@ -81,7 +127,16 @@ const KEY_BINDING_ITEMS: &[QuickMenuEntry] = &[
     entry(QuickMenuAction::ClearKeyBinding, "quick-menu-key-binding-clear"),
 ];
 
-const RESULT_ITEMS: &[QuickMenuEntry] = &[OPEN_BMZ_MENU];
+const RESULT_ITEMS: &[QuickMenuEntry] = &[
+    RESULT_SAVE_REPLAY[0],
+    RESULT_SAVE_REPLAY[1],
+    RESULT_SAVE_REPLAY[2],
+    RESULT_SAVE_REPLAY[3],
+    RESULT_FAVORITE_SONG,
+    RESULT_FAVORITE_CHART,
+    RESULT_OPEN_IR,
+    OPEN_BMZ_MENU,
+];
 
 const VIEWER_WAITING_ITEMS: &[QuickMenuEntry] = &[OPEN_BMZ_MENU];
 
@@ -91,11 +146,28 @@ pub(in crate::app) const EXIT_CONFIRM_ITEMS: &[QuickMenuEntry] = &[
     entry(QuickMenuAction::CancelExit, "quick-menu-exit-cancel"),
 ];
 
-// X5・X6で、選曲はソート・フィルター等、リザルトはリプレイ保存等の近道を足す。
-const SELECT_SHORTCUTS: &[QuickMenuShortcut] =
-    &[QuickMenuShortcut { lane: Lane::Key1, action: QuickMenuAction::OpenSearch }];
+/// E4 hold + KEY1〜7。選曲は 検索 / ソート / キーモード / 難易度 / お気に入り（曲）/
+/// お気に入り（譜面）/ リプレイ再生。
+const SELECT_SHORTCUTS: &[QuickMenuShortcut] = &[
+    shortcut(Lane::Key1, QuickMenuAction::OpenSearch),
+    shortcut(Lane::Key2, SELECT_SORT.action),
+    shortcut(Lane::Key3, SELECT_MODE_FILTER.action),
+    shortcut(Lane::Key4, SELECT_DIFFICULTY_FILTER.action),
+    shortcut(Lane::Key5, SELECT_FAVORITE_SONG.action),
+    shortcut(Lane::Key6, SELECT_FAVORITE_CHART.action),
+    shortcut(Lane::Key7, SELECT_REPLAY_PLAY.action),
+];
 const SETTINGS_FOLDER_SHORTCUTS: &[QuickMenuShortcut] = &[];
-const RESULT_SHORTCUTS: &[QuickMenuShortcut] = &[];
+/// E4 hold + KEY1〜4 でリプレイ保存（スロット1〜4）、KEY5 / 6 でお気に入り（曲・譜面）、KEY7 でOPEN IR。
+const RESULT_SHORTCUTS: &[QuickMenuShortcut] = &[
+    shortcut(Lane::Key1, RESULT_SAVE_REPLAY[0].action),
+    shortcut(Lane::Key2, RESULT_SAVE_REPLAY[1].action),
+    shortcut(Lane::Key3, RESULT_SAVE_REPLAY[2].action),
+    shortcut(Lane::Key4, RESULT_SAVE_REPLAY[3].action),
+    shortcut(Lane::Key5, RESULT_FAVORITE_SONG.action),
+    shortcut(Lane::Key6, RESULT_FAVORITE_CHART.action),
+    shortcut(Lane::Key7, RESULT_OPEN_IR.action),
+];
 const VIEWER_WAITING_SHORTCUTS: &[QuickMenuShortcut] = &[];
 
 pub(in crate::app) fn quick_menu_entries(

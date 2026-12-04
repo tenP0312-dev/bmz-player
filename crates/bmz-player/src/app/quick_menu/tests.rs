@@ -43,12 +43,18 @@ fn select_quick_menu_opens_with_the_agreed_items_and_wraps() {
             QuickMenuAction::Select(SelectAction::Move(SelectMove::First)),
             QuickMenuAction::Select(SelectAction::Move(SelectMove::Last)),
             QuickMenuAction::OpenSearch,
+            QuickMenuAction::Select(SelectAction::Sort),
+            QuickMenuAction::Select(SelectAction::ModeFilter),
+            QuickMenuAction::Select(SelectAction::DifficultyFilter),
+            QuickMenuAction::Select(SelectAction::FavoriteSong),
+            QuickMenuAction::Select(SelectAction::FavoriteChart),
+            QuickMenuAction::Select(SelectAction::ReplayPlay),
             QuickMenuAction::OpenBmzMenu,
             QuickMenuAction::RequestExit,
         ]
     );
     assert_eq!(menu.handle(QuickMenuInput::Up), QuickMenuCommand::Moved);
-    assert_eq!(menu.cursor(), 4, "cursor wraps to the last item");
+    assert_eq!(menu.cursor(), actions.len() - 1, "cursor wraps to the last item");
     assert_eq!(menu.handle(QuickMenuInput::Down), QuickMenuCommand::Moved);
     assert_eq!(menu.cursor(), 0, "cursor wraps to the first item");
 }
@@ -71,6 +77,21 @@ fn run_executes_the_selected_item_and_close_closes() {
         menu.handle(QuickMenuInput::Run),
         QuickMenuCommand::Execute(QuickMenuAction::OpenSearch)
     );
+    // ソート〜リプレイ再生の6項目は、そのまま選曲の操作として実行する。
+    for action in [
+        SelectAction::Sort,
+        SelectAction::ModeFilter,
+        SelectAction::DifficultyFilter,
+        SelectAction::FavoriteSong,
+        SelectAction::FavoriteChart,
+        SelectAction::ReplayPlay,
+    ] {
+        menu.handle(QuickMenuInput::Down);
+        assert_eq!(
+            menu.handle(QuickMenuInput::Run),
+            QuickMenuCommand::Execute(QuickMenuAction::Select(action))
+        );
+    }
     menu.handle(QuickMenuInput::Down);
     assert_eq!(
         menu.handle(QuickMenuInput::Run),
@@ -83,14 +104,15 @@ fn run_executes_the_selected_item_and_close_closes() {
 fn exit_needs_confirmation_and_starts_on_cancel() {
     let mut menu =
         QuickMenu::open(SystemButtonScreen::Select, QuickMenuContext::default()).unwrap();
-    menu.move_cursor(4);
+    let exit_index = menu.items().len() - 1;
+    menu.move_cursor(exit_index as i32);
     assert_eq!(menu.handle(QuickMenuInput::Run), QuickMenuCommand::Moved);
     assert_eq!(menu.page(), QuickMenuPage::ConfirmExit);
     assert_eq!(menu.items()[menu.cursor()].action, QuickMenuAction::CancelExit);
 
     // 取消（実行・閉じる操作のどちらでも）で元の一覧と位置へ戻る。
     assert_eq!(menu.handle(QuickMenuInput::Run), QuickMenuCommand::Moved);
-    assert_eq!((menu.page(), menu.cursor()), (QuickMenuPage::Main, 4));
+    assert_eq!((menu.page(), menu.cursor()), (QuickMenuPage::Main, exit_index));
     menu.handle(QuickMenuInput::Run);
     assert_eq!(menu.handle(QuickMenuInput::Close), QuickMenuCommand::Moved);
     assert_eq!(menu.page(), QuickMenuPage::Main);
@@ -117,16 +139,40 @@ fn settings_folder_offers_bmz_menu_and_exit_only() {
 }
 
 #[test]
-fn result_and_viewer_offer_bmz_menu_only() {
-    for screen in [SystemButtonScreen::Result, SystemButtonScreen::ViewerWaiting] {
-        let actions: Vec<_> = QuickMenu::open(screen, QuickMenuContext::default())
+fn viewer_offers_bmz_menu_only() {
+    let actions: Vec<_> =
+        QuickMenu::open(SystemButtonScreen::ViewerWaiting, QuickMenuContext::default())
             .unwrap()
             .items()
             .iter()
             .map(|item| item.action)
             .collect();
-        assert_eq!(actions, vec![QuickMenuAction::OpenBmzMenu], "{screen:?}");
-    }
+    assert_eq!(actions, vec![QuickMenuAction::OpenBmzMenu]);
+}
+
+#[test]
+fn result_menu_lists_replay_saves_favorites_and_ir_before_the_bmz_menu() {
+    use crate::app::result_flow_favorites::ResultFavoriteKind;
+    use crate::app::result_flow_interaction::ResultShortcut;
+    let actions: Vec<_> = QuickMenu::open(SystemButtonScreen::Result, QuickMenuContext::default())
+        .unwrap()
+        .items()
+        .iter()
+        .map(|item| item.action)
+        .collect();
+    assert_eq!(
+        actions,
+        vec![
+            QuickMenuAction::Result(ResultShortcut::SaveReplay(0)),
+            QuickMenuAction::Result(ResultShortcut::SaveReplay(1)),
+            QuickMenuAction::Result(ResultShortcut::SaveReplay(2)),
+            QuickMenuAction::Result(ResultShortcut::SaveReplay(3)),
+            QuickMenuAction::Result(ResultShortcut::Favorite(ResultFavoriteKind::Song)),
+            QuickMenuAction::Result(ResultShortcut::Favorite(ResultFavoriteKind::Chart)),
+            QuickMenuAction::Result(ResultShortcut::OpenIr),
+            QuickMenuAction::OpenBmzMenu,
+        ]
+    );
 }
 
 #[test]
@@ -274,4 +320,64 @@ fn select_menu_has_search_item_and_key1_shortcut() {
                 .all(|entry| entry.action != QuickMenuAction::OpenSearch)
         );
     }
+}
+
+#[test]
+fn select_shortcuts_follow_the_agreed_key_order() {
+    let shortcuts = super::quick_menu_shortcuts(SystemButtonScreen::Select);
+    let expected = [
+        (Lane::Key1, QuickMenuAction::OpenSearch),
+        (Lane::Key2, QuickMenuAction::Select(SelectAction::Sort)),
+        (Lane::Key3, QuickMenuAction::Select(SelectAction::ModeFilter)),
+        (Lane::Key4, QuickMenuAction::Select(SelectAction::DifficultyFilter)),
+        (Lane::Key5, QuickMenuAction::Select(SelectAction::FavoriteSong)),
+        (Lane::Key6, QuickMenuAction::Select(SelectAction::FavoriteChart)),
+        (Lane::Key7, QuickMenuAction::Select(SelectAction::ReplayPlay)),
+    ];
+    for (lane, action) in expected {
+        assert_eq!(shortcut_action_for(shortcuts, lane), Some(action), "{lane:?}");
+    }
+    assert_eq!(shortcut_action_for(shortcuts, Lane::Scratch), None);
+}
+
+#[test]
+fn result_shortcuts_follow_the_agreed_key_order() {
+    use crate::app::result_flow_favorites::ResultFavoriteKind;
+    use crate::app::result_flow_interaction::ResultShortcut;
+    let shortcuts = super::quick_menu_shortcuts(SystemButtonScreen::Result);
+    let expected = [
+        (Lane::Key1, ResultShortcut::SaveReplay(0)),
+        (Lane::Key2, ResultShortcut::SaveReplay(1)),
+        (Lane::Key3, ResultShortcut::SaveReplay(2)),
+        (Lane::Key4, ResultShortcut::SaveReplay(3)),
+        (Lane::Key5, ResultShortcut::Favorite(ResultFavoriteKind::Song)),
+        (Lane::Key6, ResultShortcut::Favorite(ResultFavoriteKind::Chart)),
+        (Lane::Key7, ResultShortcut::OpenIr),
+    ];
+    for (lane, action) in expected {
+        assert_eq!(
+            shortcut_action_for(shortcuts, lane),
+            Some(QuickMenuAction::Result(action)),
+            "{lane:?}"
+        );
+    }
+}
+
+#[test]
+fn every_shortcut_has_a_menu_item_that_shows_its_key() {
+    for screen in [SystemButtonScreen::Select, SystemButtonScreen::Result] {
+        let menu = QuickMenu::open(screen, QuickMenuContext::default()).unwrap();
+        for shortcut in super::quick_menu_shortcuts(screen) {
+            let item = menu.items().into_iter().find(|item| item.action == shortcut.action);
+            assert_eq!(item.and_then(|item| item.shortcut), Some(shortcut.lane), "{screen:?}");
+        }
+    }
+}
+
+#[test]
+fn replay_slots_are_zero_based_and_limited_to_four() {
+    use crate::app::integration_support::replay_slot_from_number;
+    assert_eq!(replay_slot_from_number(0), None);
+    assert_eq!([1, 2, 3, 4].map(replay_slot_from_number), [Some(0), Some(1), Some(2), Some(3)]);
+    assert_eq!(replay_slot_from_number(5), None);
 }

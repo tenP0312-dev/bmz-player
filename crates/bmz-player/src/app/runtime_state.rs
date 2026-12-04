@@ -10,21 +10,6 @@ pub(super) enum SkinSliderDrag {
     Result(SkinSliderHit),
 }
 
-#[derive(Default)]
-pub(super) struct SelectScoreRefreshState {
-    dirty: bool,
-}
-
-impl SelectScoreRefreshState {
-    pub(super) fn mark_score_data_changed(&mut self, changed: bool) {
-        self.dirty |= changed;
-    }
-
-    pub(super) fn take_dirty(&mut self) -> bool {
-        std::mem::take(&mut self.dirty)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SelectHoldMove {
     List(SelectMove),
@@ -43,9 +28,6 @@ pub(super) struct SelectRuntimeState {
     /// 直前のプレイでゲージが 0 になった小節位置（skin number 379）。
     /// Select に戻った後も保持し、次のプレイ開始（決定）で消す。
     pub(super) last_fail_measure: Option<u32>,
-    /// Result 保存後、選曲リストが score DB を再取得するまで保持する。
-    /// Retry で `finished_play` が破棄されても更新必要性を失わないための状態。
-    pub(super) score_refresh: SelectScoreRefreshState,
     /// 選曲リストをブラウズしながら課題曲を積む LR2-style course creation state。
     pub(super) course_builder: Option<SelectCourseBuilderState>,
     pub(super) select_items: Vec<SelectItem>,
@@ -255,6 +237,7 @@ pub(super) struct ResultRuntimeState {
     /// 無い場面でも、実際の再生速度をskinへ渡すために保持する。
     pub(super) last_play_freq_semitones: i8,
     pub(super) result_scene_started_at: Instant,
+    pub(super) result_rule_switched_at: Option<Instant>,
     pub(super) lr2_result_progress: bmz_render::skin::Lr2ResultProgress,
     pub(super) lr2_result_epoch: Option<Instant>,
     /// 現在インストール済みの Result skin が宣言した BGM / SE ランタイム。

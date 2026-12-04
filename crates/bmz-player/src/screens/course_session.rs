@@ -523,6 +523,7 @@ mod tests {
                         assist: Default::default(),
                         floating_hispeed_used: false,
                         score_data_changed: false,
+                        saved_best_score: None,
                         bokutachi_dan_stage: None,
                     },
                 }
@@ -785,6 +786,7 @@ mod tests {
                         assist: Default::default(),
                         floating_hispeed_used: false,
                         score_data_changed: false,
+                        saved_best_score: None,
                         bokutachi_dan_stage: None,
                     },
                 }

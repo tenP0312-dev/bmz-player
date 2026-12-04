@@ -129,6 +129,8 @@ mod menu;
 mod model;
 mod profile_runtime;
 mod runtime;
+mod song_merge;
+mod widgets;
 
 use arena_panel::*;
 use auxiliary_arena::*;
@@ -137,11 +139,12 @@ use ir_state::*;
 use menu::*;
 use model::*;
 pub use model::{
-    CourseEditorAction, CourseEditorChart, CourseEditorData, DebugInfo, DownloadUiCommand,
-    EguiKeyConfigAction, EguiKeyConfigInput, EguiKeyConfigSection, EguiLayer, EguiOutput,
-    EguiRunContext, ProfileManagerAction, SceneSkinDefs, SelectCourseBuilderAction,
-    SelectCourseBuilderData, SkinCandidate, SkinCandidateOrigin, SkinCatalog, SkinConfigMeta,
-    SkinLoadErrorMeta, SkinReloadRequest, SongScanRequest, UpdateDialog, UpdateDialogAction,
+    COURSE_EDITOR_CHART_LIMIT, CourseEditorAction, CourseEditorChart, CourseEditorData,
+    CourseEditorResult, DebugInfo, DownloadUiCommand, EguiKeyConfigAction, EguiKeyConfigInput,
+    EguiKeyConfigSection, EguiLayer, EguiOutput, EguiRunContext, ProfileManagerAction,
+    SceneSkinDefs, SelectCourseBuilderAction, SelectCourseBuilderData, SkinCandidate,
+    SkinCandidateOrigin, SkinCatalog, SkinConfigMeta, SkinLoadErrorMeta, SkinReloadRequest,
+    SongScanRequest, UpdateDialog, UpdateDialogAction,
 };
 use runtime::AudioDevicePickerState;
 pub use runtime::MenuEscape;

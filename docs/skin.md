@@ -2377,29 +2377,28 @@ beatoraja 開発版の次の text ref は、ID と名前の両方で参照でき
 | 1015 | `primary_scoring_details` | 単曲リザルトの設定ルールと適用ルール。例 `beatoraja → beatoraja` |
 
 1011〜1013 は選曲・プレイ・リザルトで有効です。1014・1015 はコース総合など単曲リザルト以外では空文字列です。
-BMZ のルール名は `beatoraja`、`LR2ORAJA`、`DX` です。コースではコース開始時の主ルール名を使います。
+BMZ のルール名は `beatoraja`、`LR2oraja`、`DX` です。コースではコース開始時の主ルール名を使います。
 BMZ では設定したルールをそのまま適用し、1014 にルール固有の別スコアは追記しません。
 
 ### BMZ Rule Mode / LN Policy Refs
 
-比較表示中も 1987 と対応 option は主ルールを保持します。判定内訳、レーン別成績、グラフは表示中のルールに従います。
+単曲リザルトの ref 1987 と option 1988〜1990 は、判定内訳やグラフと同じく表示中の採点ルールに従います。比較表示中に主ルール名を表示するには text 1011 を使います。
 
 スコア互換ルール、選曲設定のLN方針、ScoreKeyへ正規化されたLN方針を別の状態として公開します。
 JSON skinではnumber/value・imagesetの`ref`、textの`ref`、destinationの`op`から参照できます。
 Lua skinでは`main_state.number()` / `event_index()` / `text()` / `option()`から同じ値を参照できます。
 
-Rule Modeは次のindexとlabelを使います。
+Rule Modeは次のindexとlabelを使います。ルール名を文字列で比較する既存スキンは表の大文字・小文字に合わせてください。表示条件には表のoptionも使えます。
 
 | index | text | exact option |
 | ---: | --- | ---: |
-| 0 | `BEATORAJA` | 1988 |
-| 1 | `LR2ORAJA` | 1989 |
+| 0 | `beatoraja` | 1988 |
+| 1 | `LR2oraja` | 1989 |
 | 2 | `DX` | 1990 |
 
 `ref=1987`はnumber / event index / imageset refでは上表のindex、textではlabelを返します。
-Selectでは現在のprofile設定、Decide / Playでは開始する試行のScoreKey、Resultでは終了した
-単曲またはコース試行に保存されたRule Modeを使います。Replayとコースでもprofileの現在値へ
-読み替えず、試行開始時に固定された値を維持します。
+Selectでは現在のprofile設定、Decide / Playでは開始する試行のScoreKeyを使います。
+Resultは主ルールから開き、比較成績を選ぶと表示値が切り替わります。Replayとコースでは試行開始時に固定したルールを使います。
 
 LN方針のindexとlabelは、設定値と正規化済みScoreKeyで共通の次の順序を使います。
 
@@ -3519,16 +3518,35 @@ FAST/SLOW optionとタイミング差refには、既存の判定表示設定と�
 
 - `Auto`: PGREATのFAST/SLOW optionだけfalseです。タイミング差refは返します。
 - `ThresholdMs`: PGREATは閾値未満でFAST/SLOW optionをfalseにし、タイミング差refも値なしにします。
+  閾値0・誤差0 µsのPGREATではFASTとSLOWの両方がfalseで、タイミング差refは0です。
+  誤差が−1 µsまたは+1 µsなら、整数msの数値は0でも対応する方向がtrueになります。
   GREAT / GOOD / BAD / POOR / EMPTY POORは閾値内でも常にFAST/SLOW optionとタイミング差refを返します。
 - タイミング差refの符号は既存ref `525..527`と同じで、正がFAST、負がSLOWです。
 
 判定前はtimerがOFF、各optionがfalse、タイミング差refが値なしとなります。PGREAT optionは
 最新判定がPGREATかどうかを表し、FAST/SLOWの表示フィルタとは独立します。
 
-既存の`timer 46/47/247`、PGREAT option `241/261/361`、FAST/SLOW option
-`1242/1243/1262/1263/1362/1363`、タイミング差ref `525..527`の挙動と800ms保持は変更しません。
-このため拡張IDを参照しない既存skinの表示は変わりません。拡張IDはbeatorajaおよび古いBMZでは
-利用できません。
+独立したScratch／鍵盤の拡張IDはBMZ専用です。beatorajaでは利用できません。
+
+### 標準のFAST/SLOW文字表示
+
+標準のFAST/SLOW文字表示にも `ThresholdMs` を適用します。判定詳細オフセット `33` と同じ領域の
+判定タイマー（`46/47/247`）を持つdestinationでは、FAST/SLOW条件
+`1242/1243/1262/1263/1362/1363` が、閾値以上で方向のあるPGREATでも成立します。
+数値・プロパティ名を直接指定した `op` と `draw` は同じ条件です。負のID、名前の `!`、
+LR2の `#ELSE` は対応する条件の結果を反転します。閾値0で誤差がちょうど0 µsのPGREATは
+EARLY・LATEともに偽になり、タイミング差refは0を返します。
+`Auto` と、ボムやコンボ等の条件やLuaの `main_state.option` にはbeatoraja互換のPGREAT除外を適用します。
+
+Playの数値ref `19170` は、BMZの表示設定を適用した直近の1P判定の方向を返します。
+値は `0=非表示`、`1=FAST`、`2=SLOW` です。Luaでは `main_state.number(19170)` で読めます。
+PGREATはAuto、閾値未満、誤差ちょうど0 µsで非表示です。閾値以上で誤差があれば、
+整数msで0になる打鍵も方向を返します。判定前は0です。
+
+同梱のRmz-skinは `Fast/Slow Threshold = Default` でPGREATにこのrefを使います。
+中央・左右の文字はµs単位の方向に従い、ms表示は整数値0を隠します。
+`Custom` はスキン自身がタイミング差refで閾値を判定します。
+このrefを使わない旧版Rmzと本家Rm-skinの同じLua条件では、DefaultのPGREATは非表示です。
 
 ### BMZ BPM Change Preview Refs
 
@@ -3819,11 +3837,13 @@ JSON / Lua skinの同名refは変換せず、beatorajaの意味を維持しま�
 
 | LR2 ref | decode後 | meaning |
 | ---: | ---: | --- |
-| 210 | 19170 | 最新の1P判定です。`0=非表示`, `1=FAST`, `2=SLOW`です。PGREATは常に`0` |
+| 210 | 19170 | 最新の1P判定です。`0=非表示`, `1=FAST`, `2=SLOW`です。PGREATはAutoで0、ThresholdMsでは閾値以上で方向があるときに1か2 |
 | 212 | 423 | FAST合計です。GREAT / GOOD / BAD / POOR / EMPTY POORを集計 |
 | 214 | 424 | SLOW合計です。GREAT / GOOD / BAD / POOR / EMPTY POORを集計 |
 
-`19170`はLR2変換専用の内部refです。`212/214`は既存のBMZ `423/424`へaliasするため、
+WMIIなどが `210` の描画先をGREAT（`242`）/ GOOD / BAD / POORに分けている場合、対象のPGREATはGREATと同じ位置に表示します。
+表示ON/OFFやAUTOPLAYなどの併用条件は引き続き適用します。
+`212/214`は既存のBMZ `423/424`へaliasするため、
 改造LR2の原仕様と異なりPOOR / EMPTY POORも合計へ含みます。
 
 ### BMZ Result IR Scope

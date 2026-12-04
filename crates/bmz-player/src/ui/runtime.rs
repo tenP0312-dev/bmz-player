@@ -39,6 +39,7 @@ impl EguiLayer {
             font_search_paths,
             visible: false,
             result_panel: ResultPanelState::default(),
+            merge_folders: Default::default(),
             download_list: Default::default(),
             debug_log_filter: DebugLogFilter::default(),
             debug_log_autoscroll: true,
@@ -178,9 +179,12 @@ impl EguiLayer {
         &self.course_editor.search_query
     }
 
-    pub fn set_course_editor_status(&mut self, status: String, error: bool) {
-        self.course_editor.status = status;
-        self.course_editor.error = error;
+    pub fn finish_course_editor_action(&mut self, result: CourseEditorResult) {
+        self.course_editor.finish(result);
+    }
+
+    pub(crate) fn refresh_course_editor_selection(&mut self, data: &CourseEditorData) {
+        self.course_editor.refresh_selected(data);
     }
 
     /// winit イベントを egui へ供給する。
@@ -370,6 +374,17 @@ impl EguiLayer {
         let mut trigger_song_rescan = false;
         let mut trigger_full_song_rescan = false;
         let mut song_scan_requests = Vec::new();
+        if let Some(path) = self.merge_folders.poll() {
+            song_scan_requests.push(SongScanRequest {
+                roots: vec![PathEntry {
+                    path: crate::paths::normalize_library_path(&path.to_string_lossy()),
+                    enabled: true,
+                    recursive: true,
+                }],
+                force: false,
+                label: text.text("merge-title"),
+            });
+        }
         let mut table_fetch_urls = Vec::new();
         let mut score_import_request = None;
         let mut replay_import_request = None;
@@ -448,8 +463,21 @@ impl EguiLayer {
                             text,
                         );
                     }
+                    SettingsPage::SongMerge => self.merge_folders.show(
+                        ui,
+                        app_paths,
+                        app_config,
+                        info.scene == "Select" && song_scan_status.is_none(),
+                        text,
+                    ),
                     SettingsPage::Downloads => {
                         ui.add_enabled_ui(settings_editable, |ui| {
+                            save_app_config |= ui
+                                .checkbox(
+                                    &mut app_config.downloads.merge_existing,
+                                    text.text("merge-download-setting"),
+                                )
+                                .changed();
                             save_app_config |= downloads::build_archive_setting(
                                 ui,
                                 &mut app_config.downloads.http_keep_archive,
@@ -660,6 +688,7 @@ impl EguiLayer {
             trigger_song_rescan,
             trigger_full_song_rescan,
             song_scan_requests,
+            merged_songs_changed: std::mem::take(&mut self.merge_folders.batch_changed),
             table_fetch_urls,
             score_import_request,
             replay_import_request,
@@ -741,7 +770,10 @@ pub(super) fn menu_escape_action(
     // contain an open popup before the current pass has registered it.
     if !menu_visible || egui_consumed {
         MenuEscape::NotHandled
-    } else if egui::Popup::is_any_open(ctx) || ctx.any_popup_open() {
+    } else if egui::Popup::is_any_open(ctx)
+        || ctx.any_popup_open()
+        || ctx.memory(|memory| memory.top_modal_layer().is_some())
+    {
         MenuEscape::KeptForPopup
     } else {
         MenuEscape::ClosedMenu

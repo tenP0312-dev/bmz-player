@@ -171,7 +171,9 @@ impl WinitApp {
     /// Starting a table store must wait for the previous store and for a song
     /// scan; both hold library.db write transactions on their own connections.
     fn table_store_blocked(&self) -> bool {
-        self.jobs.table_fetch.pending_store.is_some() || self.jobs.song_scan.pending.is_some()
+        self.jobs.table_fetch.pending_store.is_some()
+            || self.jobs.song_scan.pending.is_some()
+            || self.jobs.pending_song_import.is_some()
     }
 
     pub(in crate::app) fn poll_pending_rian_table_fetch(&mut self) {

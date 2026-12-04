@@ -25,7 +25,7 @@ pub use compare::{ColumnComparison, LibraryComparison, compare_with_library};
 pub use convert::{ChartFileRow, ChartRow, ConvertedChart};
 pub use path::{PathMapping, SongRoot};
 pub use source::{InformationRow, SongRow};
-pub use write::{WriteReport, write_import};
+pub use write::{WriteReport, write_import, write_import_with_progress};
 
 use crate::paths::normalize_library_path;
 use crate::storage::common::{UNKNOWN_CHART_MTIME, chart_mtime_seconds};
@@ -225,10 +225,32 @@ pub fn source_row_count(request: &ImportRequest) -> Result<u64> {
     source::SongData::open(&songdata_path)?.row_count()
 }
 
+/// 利用者が途中で止めたとき、読み取り・書き込みが返すエラー（`downcast_ref` で見分ける）。
+#[derive(Debug)]
+pub struct ImportCancelled;
+
+impl fmt::Display for ImportCancelled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("import cancelled")
+    }
+}
+
+impl std::error::Error for ImportCancelled {}
+
 /// 1 行ずつ読んで変換し、取り込める行を `visit` に渡す（全件をメモリに持たない）。
 pub fn plan_import_with(
     request: &ImportRequest,
+    visit: impl FnMut(ConvertedChart) -> Result<()>,
+) -> Result<ImportReport> {
+    plan_import_with_progress(request, visit, |_, _| true)
+}
+
+/// [`plan_import_with`] に進み具合を足したもの。`progress(読んだ行数, 全行数)` を 1 行ごとに呼び、
+/// `false` を返すと [`ImportCancelled`] で止める。
+pub fn plan_import_with_progress(
+    request: &ImportRequest,
     mut visit: impl FnMut(ConvertedChart) -> Result<()>,
+    mut progress: impl FnMut(u64, u64) -> bool,
 ) -> Result<ImportReport> {
     let songdata_path = request.beatoraja_dir.join(SONGDATA_DB);
     anyhow::ensure!(
@@ -253,6 +275,8 @@ pub fn plan_import_with(
     report.analysis.available = songinfo.is_available();
     report.analysis.unavailable_reason = songinfo.unavailable_reason.clone();
     report.source_rows = songdata.row_count()?;
+    let total = report.source_rows;
+    let mut done = 0_u64;
     songdata.for_each_song(|row| {
         match convert_row(request, &base, &songinfo, &row, &mut report)? {
             Ok((converted, lane_notes_unusable)) => {
@@ -268,6 +292,10 @@ pub fn plan_import_with(
                 visit(converted)?;
             }
             Err(reason) => report.skip(reason),
+        }
+        done += 1;
+        if !progress(done, total) {
+            return Err(ImportCancelled.into());
         }
         Ok(())
     })?;

@@ -9,6 +9,8 @@ pub(super) struct LibrarySettingsActions<'a> {
     pub(super) score_import_request: &'a mut Option<ScoreImportRequest>,
     pub(super) replay_import_request: &'a mut Option<ImportBeatorajaReplaysRequest>,
     pub(super) cancel_replay_import: &'a mut bool,
+    pub(super) song_import_request: &'a mut Option<SongImportRequest>,
+    pub(super) cancel_song_import: &'a mut bool,
 }
 
 pub(super) fn build_library_settings_sections(
@@ -28,6 +30,8 @@ pub(super) fn build_library_settings_sections(
         score_import_request,
         replay_import_request,
         cancel_replay_import,
+        song_import_request,
+        cancel_song_import,
     } = actions;
     SettingsSection::new(SettingsPage::Library, tr!(text, "settings-song-folders"))
         .scope(tr!(text, "settings-scope-app"))
@@ -448,6 +452,7 @@ pub(super) fn build_library_settings_sections(
         cancel_replay_import,
         text,
     );
+    build_song_import_section(ui, state.song_import, song_import_request, cancel_song_import, text);
 }
 
 fn build_download_save_dir_setting(

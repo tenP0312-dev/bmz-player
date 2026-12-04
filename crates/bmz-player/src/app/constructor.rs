@@ -475,6 +475,7 @@ impl WinitApp {
                 song_scan: SongScanRuntime::default(),
                 provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime::new(),
                 pending_replay_import: None,
+                pending_song_import: None,
                 chart_downloads: Default::default(),
                 bulk_download: Default::default(),
                 pending_bulk_download: None,

@@ -65,6 +65,15 @@ impl ProvisionalRefreshRuntime {
     pub(super) fn set_paused(&self, paused: bool) {
         self.pause.set_paused(paused);
     }
+
+    /// 取り込みで仮の行が増えたとき、仮の行がなくて終わっていたスレッドを、また起こせるようにする。
+    /// まだ動いているスレッドは、増えた行も順に拾う。
+    pub(super) fn wake_after_import(&mut self) {
+        if self.finished.load(Ordering::Relaxed) {
+            self.started = false;
+            self.finished = Arc::default();
+        }
+    }
 }
 
 impl WinitApp {
@@ -73,8 +82,9 @@ impl WinitApp {
         let runtime = &mut self.jobs.provisional_refresh;
         let enabled = self.boot.app_config.scan.refresh_provisional_in_background;
         // 曲スキャンも library.db に長く書くので、重ならないよう待つ。
-        let busy =
-            self.jobs.song_scan.pending.is_some() || self.jobs.table_fetch.pending_store.is_some();
+        let busy = self.jobs.song_scan.pending.is_some()
+            || self.jobs.table_fetch.pending_store.is_some()
+            || self.jobs.pending_song_import.is_some();
         runtime.pause.set_paused(!enabled || busy);
         if !enabled || runtime.started || runtime.finished.load(Ordering::Relaxed) {
             return;

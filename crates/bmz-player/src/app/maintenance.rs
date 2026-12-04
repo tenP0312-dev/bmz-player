@@ -74,6 +74,7 @@ impl WinitApp {
         self.poll_bulk_download_plan();
         self.poll_pending_song_scan();
         self.poll_pending_replay_import();
+        self.poll_pending_song_import();
         self.poll_ir_manual();
         self.poll_pending_update_check();
         self.poll_pending_update_download();
@@ -105,7 +106,11 @@ impl WinitApp {
         // Scan and table store are both long library.db writers on their own
         // connections. Serialize them so neither waits on the other's write lock
         // and fails after rusqlite's 5 s busy timeout.
-        if !self.select_maintenance_allowed() || self.jobs.table_fetch.pending_store.is_some() {
+        if !self.select_maintenance_allowed()
+            || self.jobs.table_fetch.pending_store.is_some()
+            // beatoraja の曲 DB の取り込み中は、library.db へ長く書く別の処理を始めない。
+            || self.jobs.pending_song_import.is_some()
+        {
             return;
         }
         if let Some(request) = self.jobs.song_scan.take_ready(Instant::now()) {

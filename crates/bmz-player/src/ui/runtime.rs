@@ -64,6 +64,7 @@ impl EguiLayer {
             replay_import_status: String::new(),
             replay_import_error: String::new(),
             replay_import_progress: None,
+            song_import: SongImportUi::default(),
             audio_device_picker: AudioDevicePickerState::default(),
             obs_scene_picker: ObsScenePickerState::default(),
             ir_login: IrLoginUiState::default(),
@@ -157,6 +158,41 @@ impl EguiLayer {
 
     pub fn set_replay_import_progress(&mut self, progress: Option<ReplayImportProgress>) {
         self.replay_import_progress = progress;
+    }
+
+    pub fn begin_song_import(&mut self, mode: SongImportMode) {
+        self.song_import.begin(mode);
+    }
+
+    pub fn set_song_import_progress(&mut self, done: u64, total: u64) {
+        self.song_import.set_progress(done, total);
+    }
+
+    pub fn finish_song_import_preview(
+        &mut self,
+        report: crate::storage::beatoraja_song_import::ImportReport,
+    ) {
+        self.song_import.finish_preview(report);
+    }
+
+    pub fn finish_song_import(
+        &mut self,
+        report: crate::storage::beatoraja_song_import::WriteReport,
+    ) {
+        self.song_import.finish_import(report);
+    }
+
+    pub fn finish_song_import_cancelled(&mut self) {
+        self.song_import.finish_cancelled();
+    }
+
+    pub fn fail_song_import(&mut self, message: String) {
+        self.song_import.fail(message);
+    }
+
+    /// 要求を断る（スキャン中など）。確認の結果は残す。
+    pub fn reject_song_import(&mut self, message: String) {
+        self.song_import.reject(message);
     }
 
     pub fn key_config_listening(&self) -> bool {
@@ -402,6 +438,8 @@ impl EguiLayer {
         let mut score_import_request = None;
         let mut replay_import_request = None;
         let mut cancel_replay_import = false;
+        let mut song_import_request = None;
+        let mut cancel_song_import = false;
         let mut apply_audio_output = false;
         let mut check_for_update = false;
         let mut update_dialog_action = None;
@@ -593,6 +631,7 @@ impl EguiLayer {
                                 replay_import_status: &self.replay_import_status,
                                 replay_import_error: &self.replay_import_error,
                                 replay_import_progress: self.replay_import_progress,
+                                song_import: &mut self.song_import,
                                 song_scan_status,
                                 table_fetch_status,
                                 audio_device_picker: &mut self.audio_device_picker,
@@ -617,6 +656,8 @@ impl EguiLayer {
                         score_import_request = settings_actions.score_import_request;
                         replay_import_request = settings_actions.replay_import_request;
                         cancel_replay_import = settings_actions.cancel_replay_import;
+                        song_import_request = settings_actions.song_import_request;
+                        cancel_song_import = settings_actions.cancel_song_import;
                         SettingsSection::new(
                             SettingsPage::General,
                             tr!(text, "menu-open-directory"),
@@ -709,6 +750,8 @@ impl EguiLayer {
             score_import_request,
             replay_import_request,
             cancel_replay_import,
+            song_import_request,
+            cancel_song_import,
             apply_audio_output,
             check_for_update,
             update_dialog_action,

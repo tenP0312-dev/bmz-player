@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use bmz_core::lane::Lane;
 
 use super::registry::{
-    EXIT_CONFIRM_ITEMS, QuickMenuAction, QuickMenuEntry, quick_menu_entries, quick_menu_shortcuts,
-    shortcut_lane_for,
+    EXIT_CONFIRM_ITEMS, QuickMenuAction, QuickMenuContext, QuickMenuEntry, quick_menu_entries,
+    quick_menu_shortcuts, shortcut_lane_for,
 };
 use crate::app::system_button::SystemButtonScreen;
 
@@ -56,9 +56,12 @@ pub(in crate::app) struct QuickMenu {
 
 impl QuickMenu {
     /// 使える項目がなければ開かない。
-    pub(in crate::app) fn open(screen: SystemButtonScreen) -> Option<Self> {
+    pub(in crate::app) fn open(
+        screen: SystemButtonScreen,
+        context: QuickMenuContext,
+    ) -> Option<Self> {
         let shortcuts = quick_menu_shortcuts(screen);
-        let main_items: Vec<_> = quick_menu_entries(screen)
+        let main_items: Vec<_> = quick_menu_entries(screen, context)
             .iter()
             .map(|entry| QuickMenuItem {
                 action: entry.action,

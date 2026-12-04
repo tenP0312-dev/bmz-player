@@ -18,7 +18,9 @@ mod registry;
 mod tests;
 
 pub(super) use menu::{QuickMenu, QuickMenuCommand, QuickMenuInput, QuickMenuPage};
-pub(super) use registry::{QuickMenuAction, quick_menu_shortcuts, shortcut_action_for};
+pub(super) use registry::{
+    QuickMenuAction, QuickMenuContext, quick_menu_shortcuts, shortcut_action_for,
+};
 
 use menu::AnalogStepper;
 
@@ -75,7 +77,13 @@ impl WinitApp {
         if blocked {
             return;
         }
-        let Some(menu) = QuickMenu::open(screen) else {
+        let context = QuickMenuContext {
+            key_binding_row: matches!(
+                self.select.select_items.get(self.select.selected_index),
+                Some(SelectItem::KeyBinding(_))
+            ),
+        };
+        let Some(menu) = QuickMenu::open(screen, context) else {
             return;
         };
         self.ui.quick_menu.menu = Some(menu);
@@ -147,6 +155,8 @@ impl WinitApp {
                 // ルートでEscapeを長押しした場合と同じ終了経路（選曲・オプションパネルなし）。
                 self.select.select_exit_requested = true;
             }
+            QuickMenuAction::RestoreKeyBindingDefault => self.restore_selected_key_binding(),
+            QuickMenuAction::ClearKeyBinding => self.clear_selected_key_binding(),
             // QuickMenu がページを切り替える。
             QuickMenuAction::RequestExit | QuickMenuAction::CancelExit => {}
         }

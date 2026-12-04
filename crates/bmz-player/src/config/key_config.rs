@@ -94,7 +94,9 @@ impl KeyBindingSlot {
             Self::KeyboardPrimary | Self::KeyboardSecondary => {
                 "PRESS KEY  Deleteキーで割り当てを解除"
             }
-            Self::Controller | Self::Controller1P | Self::Controller2P => "PRESS BTN",
+            Self::Controller | Self::Controller1P | Self::Controller2P => {
+                "PRESS BTN  E4を1秒押して取り消し"
+            }
         }
     }
 }

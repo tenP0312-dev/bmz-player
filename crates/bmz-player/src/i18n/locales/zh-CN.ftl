@@ -1560,3 +1560,5 @@ quick-menu-exit = 退出
 quick-menu-exit-title = 要退出 BMZ Player 吗？
 quick-menu-exit-confirm = 退出
 quick-menu-exit-cancel = 取消
+quick-menu-key-binding-restore = 恢复默认
+quick-menu-key-binding-clear = 清除按键绑定

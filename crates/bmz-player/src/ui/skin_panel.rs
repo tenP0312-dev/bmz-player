@@ -10,7 +10,10 @@ mod view;
 
 pub(super) use catalog::*;
 pub(super) use definitions::*;
-pub(crate) use lr2::{Lr2SkinTarget, lr2_cycle_skin_item, lr2_skin_items};
+pub(crate) use lr2::{
+    Lr2SkinItemChoices, Lr2SkinTarget, lr2_cycle_skin_item, lr2_set_skin_item,
+    lr2_skin_item_choices, lr2_skin_items,
+};
 pub(super) use paths::*;
 pub(super) use qwilight::*;
 pub(super) use slots::*;

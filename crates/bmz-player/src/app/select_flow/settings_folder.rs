@@ -6,9 +6,10 @@ use super::*;
 use crate::config::app_settings_registry::AppSettingsSection;
 use crate::screens::settings_edit::ChoiceEditSession;
 use crate::screens::settings_model::{
-    SettingsActionKind, SettingsChoice, SettingsChoiceTarget, SettingsFolderExtras,
-    in_settings_stack,
+    SettingsActionKind, SettingsChoice, SettingsChoiceTarget, SettingsFolderExtras, SettingsPath,
+    SkinFolderExtras, in_settings_stack, parse_settings_path,
 };
+use crate::ui::{ProfileManagerAction, lr2_skin_item_choices};
 
 impl WinitApp {
     /// Confirm on a list or operation row of the settings folder.
@@ -83,11 +84,31 @@ impl WinitApp {
         target: SettingsChoiceTarget,
         choice: &SettingsChoice,
     ) -> bool {
-        let before = self.boot.app_config.input.clone();
-        if !apply_settings_choice_to_input(&mut self.boot.app_config.input, target, choice) {
-            return false;
+        match target {
+            SettingsChoiceTarget::GamepadSlot(_) => {
+                let before = self.boot.app_config.input.clone();
+                if !apply_settings_choice_to_input(&mut self.boot.app_config.input, target, choice)
+                {
+                    return false;
+                }
+                self.save_input_settings_from_folder(before)
+            }
+            // Same request as the BMZ menu's switch button. The switch runs in the
+            // background and returns to the select root when it is ready.
+            SettingsChoiceTarget::Profile => {
+                if choice.key == self.boot.profile_config.id {
+                    return false;
+                }
+                self.request_profile_change(ProfileManagerAction::Switch(choice.key.clone()));
+                true
+            }
+            SettingsChoiceTarget::Skin(skin_target) => {
+                self.set_settings_folder_skin(skin_target, &choice.key)
+            }
+            SettingsChoiceTarget::SkinItem(skin_target, index) => {
+                self.set_settings_folder_skin_item(skin_target, index, &choice.key)
+            }
         }
-        self.save_input_settings_from_folder(before)
     }
 
     fn save_input_settings_from_folder(&mut self, before: GlobalInputConfig) -> bool {
@@ -156,13 +177,22 @@ impl WinitApp {
         &self,
         action: &SelectListAction,
     ) -> SettingsFolderExtras {
+        let stack = &self.select.folder_stack;
         let entering_settings = matches!(
             action,
             SelectListAction::Enter(path) if in_settings_stack(std::slice::from_ref(path))
         );
-        if !entering_settings && !in_settings_stack(&self.select.folder_stack) {
+        if !entering_settings && !in_settings_stack(stack) {
             return SettingsFolderExtras::default();
         }
+        // The folder the list will show.
+        let shown = match action {
+            SelectListAction::Enter(path) => Some(path.as_str()),
+            SelectListAction::Exit => {
+                stack.len().checked_sub(2).and_then(|index| stack.get(index)).map(String::as_str)
+            }
+            _ => stack.last().map(String::as_str),
+        };
         let gamepads = self
             .gamepad
             .as_ref()
@@ -171,7 +201,49 @@ impl WinitApp {
             .into_iter()
             .map(|pad| (pad.stable_id, format!("#{} {}", pad.backend_id, pad.name)))
             .collect();
-        SettingsFolderExtras { gamepads }
+        let mut extras = SettingsFolderExtras { gamepads, ..Default::default() };
+        match shown.and_then(parse_settings_path) {
+            Some(SettingsPath::Profile) => extras.profiles = self.settings_folder_profiles(),
+            Some(SettingsPath::SkinSlot(target)) => {
+                extras.skin = Some(self.settings_folder_skin(target));
+            }
+            _ => {}
+        }
+        extras
+    }
+
+    fn settings_folder_profiles(&self) -> Vec<(String, String)> {
+        match crate::profile_cmd::profile_summaries(&self.boot.app_paths) {
+            Ok(profiles) => profiles
+                .into_iter()
+                .map(|profile| {
+                    (profile.id.clone(), format!("{} ({})", profile.display_name, profile.id))
+                })
+                .collect(),
+            Err(error) => {
+                tracing::warn!(%error, "failed to list profiles for the settings folder");
+                Vec::new()
+            }
+        }
+    }
+
+    /// The installed skins and the customize rows of the skin now selected for `target`.
+    fn settings_folder_skin(&self, target: crate::ui::Lr2SkinTarget) -> SkinFolderExtras {
+        let locale = self.boot.profile_config.ui.locale();
+        let skin = &self.boot.profile_config.skin;
+        let (path, options, _) = target.settings_key(skin);
+        let defs = skin_defs_from_path(
+            &self.boot.app_paths,
+            skin,
+            &path,
+            target.is_play(),
+            Some(&options),
+        );
+        SkinFolderExtras {
+            target,
+            skins: target.skin_choices(skin, self.skin.skin_catalog.get(), Localizer::new(locale)),
+            items: lr2_skin_item_choices(target, &defs, skin, &self.boot.app_paths, locale),
+        }
     }
 }
 
@@ -192,7 +264,7 @@ pub(super) fn apply_settings_choice_to_input(
             input.gamepad_slot_gilrs_ids[slot] = None;
             true
         }
-        SettingsChoiceTarget::GamepadSlot(_) => false,
+        _ => false,
     }
 }
 

@@ -5,7 +5,7 @@
 use bmz_render::scene::Lr2SkinSettingsSnapshot;
 
 use super::*;
-use crate::ui::{Lr2SkinTarget, lr2_cycle_skin_item, lr2_skin_items};
+use crate::ui::{Lr2SkinTarget, lr2_cycle_skin_item, lr2_set_skin_item, lr2_skin_items};
 
 type SettingsKey = (Lr2SkinTarget, String, BTreeMap<String, String>, BTreeMap<String, String>);
 
@@ -149,6 +149,49 @@ impl WinitApp {
         let max = self.lr2_skin_settings_snapshot().map_or(0, |settings| settings.max_scroll());
         let runtime = &mut self.select.lr2_skin_settings;
         runtime.scroll = runtime.scroll.min(max).saturating_add_signed(rows as isize).min(max);
+    }
+
+    /// The settings folder's skin row: the same change as the BMZ menu's skin list.
+    pub(super) fn set_settings_folder_skin(&mut self, target: Lr2SkinTarget, path: &str) -> bool {
+        let skin = &mut self.boot.profile_config.skin;
+        if !target.set_skin(skin, &self.boot.app_paths, path) {
+            return false;
+        }
+        self.finish_settings_folder_skin_change(target);
+        true
+    }
+
+    /// The settings folder's option / file row of `target`'s current skin.
+    pub(super) fn set_settings_folder_skin_item(
+        &mut self,
+        target: Lr2SkinTarget,
+        index: usize,
+        value: &str,
+    ) -> bool {
+        let skin = &self.boot.profile_config.skin;
+        let (path, options, _) = target.settings_key(skin);
+        let defs = skin_defs_from_path(
+            &self.boot.app_paths,
+            skin,
+            &path,
+            target.is_play(),
+            Some(&options),
+        );
+        if !lr2_set_skin_item(target, &defs, &mut self.boot.profile_config.skin, index, value) {
+            return false;
+        }
+        self.finish_settings_folder_skin_change(target);
+        true
+    }
+
+    fn finish_settings_folder_skin_change(&mut self, target: Lr2SkinTarget) {
+        // The folder is shown on the select scene being reloaded: keep it open.
+        if target.reload_request().select {
+            self.select.lr2_skin_settings.keep_select_scene = true;
+        }
+        self.select.lr2_skin_settings.clear_cache();
+        self.apply_profile_skin_offsets_to_active_play();
+        self.apply_lr2_skin_settings_change(target);
     }
 
     fn apply_lr2_skin_settings_change(&mut self, target: Lr2SkinTarget) {

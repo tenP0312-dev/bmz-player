@@ -112,3 +112,81 @@ fn lr2_skin_items_list_options_then_files_and_cycle_with_wraparound() {
     assert!(!lr2_cycle_skin_item(target, &single, &mut skin, &app_paths, 0, 1));
     assert!(!skin.select_options.contains_key("Only"));
 }
+
+#[test]
+fn settings_folder_chooses_skin_and_customize_values_directly() {
+    let root = unique_test_dir("bmz-ui-lr2-skin-choices");
+    let skin_dir = root.join("data").join("skins").join("t");
+    fs::create_dir_all(skin_dir.join("notes")).unwrap();
+    for name in ["a.png", "b.png"] {
+        fs::write(skin_dir.join("notes").join(name), b"").unwrap();
+    }
+    fs::write(skin_dir.join("select.lr2skin"), "").unwrap();
+    let app_paths = AppPaths::from_dirs(
+        root.join("resources"),
+        root.join("data"),
+        root.join("cache"),
+        root.join("logs"),
+    );
+    let defs = SceneSkinDefs {
+        property: vec![
+            SkinPropertyDef {
+                category: String::new(),
+                name: "Lane".to_string(),
+                item: vec![
+                    bmz_render::skin::SkinPropertyItemDef { name: "Off".to_string(), op: 900 },
+                    bmz_render::skin::SkinPropertyItemDef { name: "On".to_string(), op: 901 },
+                ],
+                def: "On".to_string(),
+            },
+            SkinPropertyDef {
+                category: String::new(),
+                name: "Only".to_string(),
+                item: vec![bmz_render::skin::SkinPropertyItemDef {
+                    name: "On".to_string(),
+                    op: 902,
+                }],
+                def: "On".to_string(),
+            },
+        ],
+        filepath: vec![SkinFilepathDef {
+            category: String::new(),
+            name: "Notes".to_string(),
+            path: "notes/*.png".to_string(),
+            def: "b".to_string(),
+        }],
+        ..Default::default()
+    };
+    let target = Lr2SkinTarget::from_key("select").unwrap();
+    let mut skin =
+        SkinConfig { select: "data:skins/t/select.lr2skin".to_string(), ..Default::default() };
+    let rows = lr2_skin_item_choices(target, &defs, &skin, &app_paths, AppLocale::En);
+    // The single-choice row is left out but the file row keeps its list index.
+    assert_eq!(rows.iter().map(|row| row.index).collect::<Vec<_>>(), vec![0, 2]);
+    assert_eq!(rows[0].choices.len(), 2);
+    assert_eq!(rows[0].choices[rows[0].current].0, "On");
+    assert_eq!(rows[1].choices.len(), 3, "RANDOM and two files");
+    assert_eq!(rows[1].choices[rows[1].current].1, "b.png");
+
+    assert!(lr2_set_skin_item(target, &defs, &mut skin, 0, "Off"));
+    assert!(!lr2_set_skin_item(target, &defs, &mut skin, 0, "Off"), "same value");
+    assert!(!lr2_set_skin_item(target, &defs, &mut skin, 0, "Missing"), "not a choice");
+    assert!(lr2_set_skin_item(target, &defs, &mut skin, 2, "notes/a.png"));
+    assert_eq!(skin.select_options.get("Lane").map(String::as_str), Some("Off"));
+    assert_eq!(skin.select_files.get("Notes").map(String::as_str), Some("notes/a.png"));
+    assert!(!lr2_set_skin_item(target, &defs, &mut skin, 9, "x"));
+
+    // The skin list starts with the default and keeps an uninstalled saved skin.
+    let catalog =
+        SkinCatalog { select: vec![candidate("data:skins/a.lr2skin")], ..Default::default() };
+    let text = Localizer::new(AppLocale::En);
+    let choices = target.skin_choices(&skin, &catalog, text);
+    assert_eq!(choices[0], (String::new(), "Default".to_string()));
+    assert_eq!(choices.len(), 3);
+    assert_eq!(choices[2].0, "data:skins/t/select.lr2skin");
+    assert!(target.set_skin(&mut skin, &app_paths, "data:skins/a.lr2skin"));
+    assert!(!target.set_skin(&mut skin, &app_paths, "data:skins/a.lr2skin"));
+    // Options of the skin left are kept in the profile history.
+    assert!(target.set_skin(&mut skin, &app_paths, "data:skins/t/select.lr2skin"));
+    assert_eq!(skin.select_options.get("Lane").map(String::as_str), Some("Off"));
+}

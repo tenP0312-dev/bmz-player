@@ -13,6 +13,7 @@ use crate::config::profile_config::ProfileConfig;
 use crate::config::settings_registry::{SettingsEntryId, format_settings_value};
 use crate::i18n::{AppLocale, Localizer};
 use crate::screens::select_model::SelectItem;
+use crate::ui::{Lr2SkinItemChoices, Lr2SkinTarget};
 
 pub const CONFIG_ROOT_PATH: &str = "bmz-settings:";
 const CONFIG_VOLUME_PATH: &str = "bmz-settings:volume";
@@ -29,6 +30,9 @@ const CONFIG_INPUT_PATH: &str = "bmz-settings:input";
 const CONFIG_SELECT_PATH: &str = "bmz-settings:select";
 const CONFIG_REPLAY_PATH: &str = "bmz-settings:replay";
 const CONFIG_UI_PATH: &str = "bmz-settings:ui";
+const CONFIG_PROFILE_PATH: &str = "bmz-settings:profile";
+const CONFIG_SKIN_PATH: &str = "bmz-settings:skin";
+const CONFIG_SKIN_PREFIX: &str = "bmz-settings:skin:";
 pub const CONFIG_KEYS_PATH: &str = "bmz-settings:keys";
 const CONFIG_KEYS_COMMON_SELECT_PATH: &str = "bmz-settings:keys:common";
 const CONFIG_KEYS_PLAY_PATH: &str = "bmz-settings:keys:play";
@@ -51,6 +55,9 @@ pub enum SettingsPath<'a> {
     Select,
     Replay,
     Ui,
+    Profile,
+    Skin,
+    SkinSlot(Lr2SkinTarget),
     KeysRoot,
     KeysCommonSelect,
     KeysPlay,
@@ -77,6 +84,12 @@ pub fn parse_settings_path(path: &str) -> Option<SettingsPath<'_>> {
         "select" => Some(SettingsPath::Select),
         "replay" => Some(SettingsPath::Replay),
         "ui" => Some(SettingsPath::Ui),
+        "profile" => Some(SettingsPath::Profile),
+        "skin" => Some(SettingsPath::Skin),
+        _ if let Some(key) = rest.strip_prefix("skin:") => Some(
+            Lr2SkinTarget::from_key(key)
+                .map_or(SettingsPath::Unknown(rest), SettingsPath::SkinSlot),
+        ),
         "keys" => Some(SettingsPath::KeysRoot),
         "keys:common" | "keys:select" => Some(SettingsPath::KeysCommonSelect),
         "keys:play" => Some(SettingsPath::KeysPlay),
@@ -129,6 +142,14 @@ pub fn settings_breadcrumb_for_locale(path: &str, locale: AppLocale) -> String {
         Some(SettingsPath::Select) => breadcrumb(&root, &text.text("settings-category-select")),
         Some(SettingsPath::Replay) => breadcrumb(&root, &text.text("settings-category-replay")),
         Some(SettingsPath::Ui) => breadcrumb(&root, &text.text("settings-category-ui")),
+        Some(SettingsPath::Profile) => breadcrumb(&root, &text.text("settings-category-profile")),
+        Some(SettingsPath::Skin) => breadcrumb(&root, &text.text("settings-category-skin")),
+        Some(SettingsPath::SkinSlot(target)) => format!(
+            "{} > {} > {}",
+            root,
+            text.text("settings-category-skin"),
+            target.scene_label(text)
+        ),
         Some(SettingsPath::KeysRoot) => breadcrumb(&root, &text.text("settings-category-keys")),
         Some(SettingsPath::KeysCommonSelect) => format!(
             "{} > {} > {}",
@@ -247,6 +268,13 @@ impl SettingsChoice {
 pub enum SettingsChoiceTarget {
     /// 0 = 1P, 1 = 2P.
     GamepadSlot(usize),
+    /// The profile to switch to.
+    Profile,
+    /// The skin of one skin type.
+    Skin(Lr2SkinTarget),
+    /// One customize row (option or file selection) of a skin type's current skin.
+    /// The index is the row's position in the skin's customize list.
+    SkinItem(Lr2SkinTarget, usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -298,10 +326,24 @@ pub struct SettingsActionRow {
 pub struct SettingsFolderExtras {
     /// Connected controllers as `(stable id, label)`.
     pub gamepads: Vec<(String, String)>,
+    /// Existing profiles as `(id, label)`.
+    pub profiles: Vec<(String, String)>,
+    /// The skin type folder being shown.
+    pub skin: Option<SkinFolderExtras>,
+}
+
+/// What the folder of one skin type needs from the installed skins.
+#[derive(Debug, Clone)]
+pub struct SkinFolderExtras {
+    pub target: Lr2SkinTarget,
+    /// The default skin and the installed candidates as `(path, label)`.
+    pub skins: Vec<(String, String)>,
+    /// The customize rows of the skin now selected.
+    pub items: Vec<Lr2SkinItemChoices>,
 }
 
 impl SettingsFolderExtras {
-    pub const EMPTY: Self = Self { gamepads: Vec::new() };
+    pub const EMPTY: Self = Self { gamepads: Vec::new(), profiles: Vec::new(), skin: None };
 }
 
 pub fn settings_root_item() -> SelectItem {
@@ -403,6 +445,18 @@ pub fn load_settings_items_for_config(
                 summary: None,
             },
             SelectItem::Folder {
+                path: CONFIG_PROFILE_PATH.to_string(),
+                name: text.text("settings-category-profile"),
+                kind: SelectRowKind::SettingsFolder,
+                summary: None,
+            },
+            SelectItem::Folder {
+                path: CONFIG_SKIN_PATH.to_string(),
+                name: text.text("settings-category-skin"),
+                kind: SelectRowKind::SettingsFolder,
+                summary: None,
+            },
+            SelectItem::Folder {
                 path: CONFIG_KEYS_PATH.to_string(),
                 name: text.text("settings-category-keys"),
                 kind: SelectRowKind::SettingsFolder,
@@ -428,6 +482,11 @@ pub fn load_settings_items_for_config(
         }
         Some(SettingsPath::Replay) => config_items(SettingsEntryId::REPLAY_ENTRIES),
         Some(SettingsPath::Ui) => config_items(SettingsEntryId::UI_ENTRIES),
+        Some(SettingsPath::Profile) => profile_items(locale, profile_config, extras),
+        Some(SettingsPath::Skin) => skin_folder_items(locale),
+        Some(SettingsPath::SkinSlot(target)) => {
+            skin_slot_items(locale, target, profile_config, extras)
+        }
         Some(SettingsPath::KeysRoot) => key_mode_folder_items(locale),
         Some(SettingsPath::KeysCommonSelect) => {
             common_select_binding_targets(COMMON_KEY_BINDING_SLOTS)
@@ -614,6 +673,92 @@ fn input_items(
     items
 }
 
+fn profile_items(
+    locale: AppLocale,
+    profile_config: &ProfileConfig,
+    extras: &SettingsFolderExtras,
+) -> Vec<SelectItem> {
+    let text = Localizer::new(locale);
+    let mut choices: Vec<SettingsChoice> = extras
+        .profiles
+        .iter()
+        .map(|(id, label)| SettingsChoice::new(id.clone(), label.clone()))
+        .collect();
+    if !choices.iter().any(|choice| choice.key == profile_config.id) {
+        choices.push(SettingsChoice::new(profile_config.id.clone(), profile_config.id.clone()));
+    }
+    let current = choices.iter().position(|choice| choice.key == profile_config.id).unwrap_or(0);
+    vec![SelectItem::SettingsChoice(SettingsChoiceRow {
+        target: SettingsChoiceTarget::Profile,
+        label: text.text("settings-profile-switch"),
+        description: text.text("settings-profile-switch-help"),
+        choices,
+        current,
+    })]
+}
+
+fn skin_folder_items(locale: AppLocale) -> Vec<SelectItem> {
+    let text = Localizer::new(locale);
+    Lr2SkinTarget::ALL
+        .into_iter()
+        .map(|target| {
+            settings_folder(
+                &format!("{CONFIG_SKIN_PREFIX}{}", target.key()),
+                target.scene_label(text),
+            )
+        })
+        .collect()
+}
+
+fn skin_slot_items(
+    locale: AppLocale,
+    target: Lr2SkinTarget,
+    profile_config: &ProfileConfig,
+    extras: &SettingsFolderExtras,
+) -> Vec<SelectItem> {
+    let text = Localizer::new(locale);
+    let current_path = target.skin_path(&profile_config.skin);
+    let listed = extras.skin.as_ref().filter(|skin| skin.target == target);
+    let mut choices: Vec<SettingsChoice> = listed
+        .map(|skin| {
+            skin.skins
+                .iter()
+                .map(|(path, label)| SettingsChoice::new(path.clone(), label.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !choices.iter().any(|choice| choice.key == current_path) {
+        let label = if current_path.is_empty() {
+            text.text("skin-default")
+        } else {
+            current_path.to_string()
+        };
+        choices.push(SettingsChoice::new(current_path, label));
+    }
+    let current = choices.iter().position(|choice| choice.key == current_path).unwrap_or(0);
+    let mut items = vec![SelectItem::SettingsChoice(SettingsChoiceRow {
+        target: SettingsChoiceTarget::Skin(target),
+        label: text.text("settings-skin-select"),
+        description: text.text("settings-skin-select-help"),
+        choices,
+        current,
+    })];
+    for item in listed.map(|skin| skin.items.as_slice()).unwrap_or_default() {
+        items.push(SelectItem::SettingsChoice(SettingsChoiceRow {
+            target: SettingsChoiceTarget::SkinItem(target, item.index),
+            label: item.name.clone(),
+            description: text.text("settings-skin-option-help"),
+            choices: item
+                .choices
+                .iter()
+                .map(|(value, label)| SettingsChoice::new(value.clone(), label.clone()))
+                .collect(),
+            current: item.current,
+        }));
+    }
+    items
+}
+
 fn config_items(entries: &'static [SettingsEntryId]) -> Vec<SelectItem> {
     entries
         .iter()
@@ -691,7 +836,7 @@ mod tests {
     #[test]
     fn settings_root_lists_categories() {
         let items = load_settings_items(CONFIG_ROOT_PATH);
-        assert_eq!(items.len(), 13);
+        assert_eq!(items.len(), 15);
         assert!(matches!(items.first(), Some(SelectItem::SettingsClose)));
         assert!(matches!(
             settings_root_item(),
@@ -1277,8 +1422,10 @@ mod tests {
         let mut app_config = AppConfig::default();
         app_config.input.gamepad_slot_device_ids[1] = Some("saved-but-unplugged-device-id".into());
         let profile = ProfileConfig::new_default("default", "Default", 0);
-        let extras =
-            SettingsFolderExtras { gamepads: vec![("pad-a".to_string(), "#1 Pad A".to_string())] };
+        let extras = SettingsFolderExtras {
+            gamepads: vec![("pad-a".to_string(), "#1 Pad A".to_string())],
+            ..Default::default()
+        };
         let items = load_settings_items_for_config(
             CONFIG_INPUT_PATH,
             AppLocale::Ja,
@@ -1322,6 +1469,125 @@ mod tests {
             item,
             SelectItem::AppConfig(row) if row.label().contains("CONTROLLER INPUT")
         )));
+    }
+
+    #[test]
+    fn settings_profile_lists_profiles_and_keeps_the_active_one_current() {
+        let profile = ProfileConfig::new_default("beta", "Beta", 0);
+        let extras = SettingsFolderExtras {
+            profiles: vec![
+                ("alpha".to_string(), "Alpha (alpha)".to_string()),
+                ("beta".to_string(), "Beta (beta)".to_string()),
+            ],
+            ..Default::default()
+        };
+        let items = load_settings_items_for_config(
+            "bmz-settings:profile",
+            AppLocale::En,
+            &AppConfig::default(),
+            &profile,
+            &extras,
+        );
+        assert!(matches!(items[0], SelectItem::SettingsBack));
+        let Some(SelectItem::SettingsChoice(row)) = items.get(1) else {
+            panic!("expected the profile row: {items:?}");
+        };
+        assert_eq!(row.target, SettingsChoiceTarget::Profile);
+        assert_eq!(row.current, 1);
+        assert_eq!(row.value_text(), "Beta (beta)");
+
+        // A profile missing from the list is still shown as the current value.
+        let items = load_settings_items_for_config(
+            "bmz-settings:profile",
+            AppLocale::En,
+            &AppConfig::default(),
+            &profile,
+            &SettingsFolderExtras::EMPTY,
+        );
+        let Some(SelectItem::SettingsChoice(row)) = items.get(1) else { panic!() };
+        assert_eq!(row.value_text(), "beta");
+    }
+
+    #[test]
+    fn settings_skin_lists_every_skin_type_with_a_folder() {
+        let items = load_settings_items("bmz-settings:skin");
+        assert_eq!(items.len(), 1 + Lr2SkinTarget::ALL.len());
+        for target in Lr2SkinTarget::ALL {
+            let path = format!("bmz-settings:skin:{}", target.key());
+            assert_eq!(parse_settings_path(&path), Some(SettingsPath::SkinSlot(target)));
+            assert!(
+                items
+                    .iter()
+                    .any(|item| matches!(item, SelectItem::Folder { path: p, .. } if *p == path)),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            parse_settings_path("bmz-settings:skin:nope"),
+            Some(SettingsPath::Unknown("skin:nope"))
+        );
+        assert_eq!(
+            settings_breadcrumb_for_locale("bmz-settings:skin:play7", AppLocale::En),
+            "Settings > Skin > Play 7K"
+        );
+    }
+
+    #[test]
+    fn settings_skin_slot_lists_the_skin_and_its_customize_rows() {
+        let target = Lr2SkinTarget::from_key("play7").unwrap();
+        let mut profile = ProfileConfig::new_default("default", "Default", 0);
+        profile.skin.play7 = "skins/gone/play.json".to_string();
+        let extras = SettingsFolderExtras {
+            skin: Some(SkinFolderExtras {
+                target,
+                skins: vec![
+                    (String::new(), "Default".to_string()),
+                    ("skins/a/play.json".to_string(), "A".to_string()),
+                ],
+                items: vec![Lr2SkinItemChoices {
+                    index: 2,
+                    name: "Color".to_string(),
+                    choices: vec![("red".into(), "Red".into()), ("blue".into(), "Blue".into())],
+                    current: 1,
+                }],
+            }),
+            ..Default::default()
+        };
+        let items = load_settings_items_for_config(
+            "bmz-settings:skin:play7",
+            AppLocale::En,
+            &AppConfig::default(),
+            &profile,
+            &extras,
+        );
+        let rows: Vec<&SettingsChoiceRow> = items
+            .iter()
+            .filter_map(|item| match item {
+                SelectItem::SettingsChoice(row) => Some(row),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].target, SettingsChoiceTarget::Skin(target));
+        // A saved skin that is not installed stays selectable as the current value.
+        assert_eq!(rows[0].choices.len(), 3);
+        assert_eq!(rows[0].value_text(), "skins/gone/play.json");
+        assert_eq!(rows[1].target, SettingsChoiceTarget::SkinItem(target, 2));
+        assert_eq!(rows[1].label, "Color");
+        assert_eq!(rows[1].value_text(), "Blue");
+
+        // Extras for another skin type are ignored.
+        let other = load_settings_items_for_config(
+            "bmz-settings:skin:select",
+            AppLocale::En,
+            &AppConfig::default(),
+            &profile,
+            &extras,
+        );
+        assert_eq!(
+            other.iter().filter(|item| matches!(item, SelectItem::SettingsChoice(_))).count(),
+            1
+        );
     }
 
     #[test]

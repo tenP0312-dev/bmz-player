@@ -117,7 +117,10 @@ use select_course_builder::*;
 use settings_navigation::*;
 use settings_panel::*;
 use skin_panel::*;
-pub(crate) use skin_panel::{Lr2SkinTarget, lr2_cycle_skin_item, lr2_skin_items};
+pub(crate) use skin_panel::{
+    Lr2SkinItemChoices, Lr2SkinTarget, lr2_cycle_skin_item, lr2_set_skin_item,
+    lr2_skin_item_choices, lr2_skin_items,
+};
 
 mod arena_panel;
 pub(crate) mod chart_tools;

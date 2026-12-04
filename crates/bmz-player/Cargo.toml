@@ -85,6 +85,7 @@ bmz-chart = { path = "../bmz-chart" }
 bmz-audio = { path = "../bmz-audio" }
 bmz-arena = { path = "../bmz-arena", optional = true }
 bmz-gameplay = { path = "../bmz-gameplay" }
+bmz-judge-plugin = { path = "../bmz-judge-plugin" }
 bmz-render = { path = "../bmz-render" }
 bmz-skin = { path = "../bmz-skin" }
 bmz-skin-assets = { path = "../bmz-skin-assets" }
@@ -98,6 +99,7 @@ cc = "1"
 winres = "0.1.12"
 
 [dev-dependencies]
+wat = "1"
 fluent-syntax.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

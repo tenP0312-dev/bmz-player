@@ -1244,6 +1244,61 @@ fn finish_session_result_skips_storage_for_autoplay() {
 }
 
 #[test]
+fn judge_plugin_play_is_not_stored_and_not_sent_to_ir() {
+    let root = make_temp_dir("finish-judge-plugin");
+    let paths = profile_paths(&root);
+    let mut score_db = open_score_db();
+    let mut network_db = open_network_db();
+    let mut provider = IrProviderConfig::bokutachi();
+    provider.enabled = true;
+    provider.provider_key = "bokutachi".into();
+    provider.account_id = "42".into();
+    let ir_config = IrConfig { providers: vec![provider], ..Default::default() };
+    let mut session = session();
+    session.install_plugin_rule(crate::judge_plugins::test_support::fixed_window_rule());
+    assert!(session.judge.plugin().is_some());
+
+    // `practice_mode: false` でも、判定プラグインのプレイは保存せず、IR のジョブも作らない
+    // （`score_save_disabled` の指定が漏れても止まる、二重の門）。
+    let finished = finish_session_result(
+        &mut score_db,
+        &mut network_db,
+        FinishSessionResultRequest {
+            profile_paths: &paths,
+            replay_config: &ReplayConfig {
+                auto_save: true,
+                slot_rules: crate::config::profile_config::default_slot_rules(),
+            },
+            ir_config: &ir_config,
+            session: &session,
+            source_ln_profile: ChartLnProfile::from_chart(&session.chart),
+            chart_length_ms: None,
+            play_duration_ms: None,
+            played_at: 1_700_000_105,
+            applied_arrange: &AppliedArrange::default(),
+            target_ex_score: None,
+            score_key: score_key(&session),
+            practice_mode: false,
+            finish_mode: FinishResultMode::Normal,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(finished.stored.score_history_id, 0);
+    assert!(finished.stored.replay_path.is_empty());
+    assert_eq!(finished.summary.ir_queued_jobs, 0);
+    assert_eq!(score_db.recent_history(10, 0).unwrap().len(), 0);
+    assert!(score_db.last_played_times_for_charts(&[score_key(&session)]).unwrap().is_empty());
+    assert!(network_db.pending_ir_score_jobs(1_700_000_200, 10).unwrap().is_empty());
+    assert!(
+        !paths.replay_dir.exists()
+            || std::fs::read_dir(&paths.replay_dir).unwrap().next().is_none()
+    );
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn finish_session_result_skips_all_storage_for_key_mode_conversion() {
     let root = make_temp_dir("finish-key-mode-conversion");
     let paths = ProfilePaths {

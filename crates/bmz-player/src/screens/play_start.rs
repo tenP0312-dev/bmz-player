@@ -207,6 +207,9 @@ pub(crate) fn normalize_battle_replay_for_key_mode(
 #[derive(Debug, Clone, Default)]
 pub struct PlayStartOptions {
     pub read_archive_assets: bool,
+    /// 設定で選んだ判定プラグイン（読み込み済み）。単曲の手動プレイだけで使う。
+    /// 保存・IR は止める（`score_save_disabled`）。
+    pub judge_plugin: Option<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>,
     pub session_mode: SessionMode,
     pub autoplay: bool,
     pub key_mode_conversion: KeyModeConversionConfig,
@@ -377,13 +380,19 @@ pub fn play_session_options_from_start(
         }
     });
 
+    let manual_single_play = start_options.course_gauge_override.is_none()
+        && start_options.session_mode == SessionMode::Normal
+        && !start_options.autoplay
+        && start_options.battle_target.is_none()
+        && start_options.replay_player.is_none();
+    // 判定プラグインは単曲の手動プレイだけ。それ以外は内蔵ルールで動く。
+    let judge_plugin = start_options.judge_plugin.clone().filter(|_| manual_single_play);
+    let judge_plugin_active = judge_plugin.is_some();
     PlaySessionOptions {
         read_archive_assets: start_options.read_archive_assets,
-        compare_rules: start_options.course_gauge_override.is_none()
-            && start_options.session_mode == SessionMode::Normal
-            && !start_options.autoplay
-            && start_options.battle_target.is_none()
-            && start_options.replay_player.is_none(),
+        // プラグインのプレイでは、内蔵ルールを裏で同時に採点しない（Issue #26）。
+        compare_rules: manual_single_play && judge_plugin.is_none(),
+        judge_plugin,
         ready_first_notes: false,
         play_config_key_mode: None,
         session_mode: start_options.session_mode,
@@ -392,7 +401,8 @@ pub fn play_session_options_from_start(
         seven_to_nine_pattern: start_options.seven_to_nine_pattern,
         seven_to_nine_type: start_options.seven_to_nine_type,
         seven_to_nine_rule_mode: start_options.seven_to_nine_rule_mode,
-        score_save_disabled: start_options.score_save_disabled,
+        // 判定プラグインのプレイは、この版では保存しない（記録先は別の DB。次の段階）。
+        score_save_disabled: start_options.score_save_disabled || judge_plugin_active,
         playback_rate_percent: start_options.base_playback_rate_percent(),
         freq_semitones: start_options.freq_semitones,
         freq_audio_mode: start_options.freq_audio_mode,
@@ -1201,6 +1211,36 @@ mod tests {
                 "selected {selected:?} should map to {expected:?}"
             );
         }
+    }
+
+    #[test]
+    fn judge_plugin_is_used_only_for_manual_single_plays_and_disables_saving() {
+        let rule = crate::judge_plugins::test_support::fixed_window_rule();
+        let app = AppConfig::default();
+        let options = |start| play_session_options_from_start(&app, start);
+        let with_plugin =
+            || PlayStartOptions { judge_plugin: Some(rule.clone()), ..Default::default() };
+
+        let manual = options(with_plugin());
+        assert!(manual.judge_plugin.is_some());
+        // 内蔵ルールの同時採点は使わず、記録は保存しない。
+        assert!(!manual.compare_rules);
+        assert!(manual.score_save_disabled);
+
+        for rejected in [
+            PlayStartOptions { autoplay: true, ..with_plugin() },
+            PlayStartOptions { session_mode: SessionMode::Practice, ..with_plugin() },
+            PlayStartOptions { session_mode: SessionMode::GBattle, ..with_plugin() },
+            PlayStartOptions { course_gauge_override: Some(GaugeType::Class), ..with_plugin() },
+            PlayStartOptions { replay_player: Some(Default::default()), ..with_plugin() },
+        ] {
+            let session_options = options(rejected);
+            assert!(session_options.judge_plugin.is_none());
+            assert!(!session_options.score_save_disabled);
+        }
+        // 選んでいなければ今までどおり。
+        let builtin = options(PlayStartOptions::default());
+        assert!(builtin.judge_plugin.is_none() && builtin.compare_rules);
     }
 
     #[test]

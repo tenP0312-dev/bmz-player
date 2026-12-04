@@ -35,6 +35,9 @@ impl WinitApp {
         mut options: PlayStartOptions,
     ) {
         self.prepare_chart_play_options(chart_id, &mut options);
+        if !self.attach_selected_judge_plugin(&mut options) {
+            return;
+        }
         let snapshot = self.decide_snapshot_for_chart(chart_id);
         self.begin_decide_for_chart_with_snapshot(
             chart_id,
@@ -44,6 +47,48 @@ impl WinitApp {
             None,
             DecideLaunch::Play,
         );
+    }
+
+    /// 設定で判定プラグインを選んでいて、単曲の手動プレイなら、読み込んで `options` に載せる。
+    ///
+    /// 読み込めない（ファイルが無い・不正・未対応の機能）ときは、理由を出してプレイを
+    /// 始めない（false）。コース・Practice・Autoplay・リプレイ・対戦では使わず、内蔵ルールで動く。
+    pub(super) fn attach_selected_judge_plugin(&mut self, options: &mut PlayStartOptions) -> bool {
+        use crate::judge_plugins::{
+            JudgeChoice, judges_dir, load_plugin_rule, resolve_judge_choice,
+        };
+        options.judge_plugin = None;
+        let manual_single_play = options.course_gauge_override.is_none()
+            && options.session_mode == SessionMode::Normal
+            && !options.autoplay
+            && options.battle_target.is_none()
+            && options.replay_player.is_none();
+        if !manual_single_play {
+            return true;
+        }
+        let dir = judges_dir(&self.boot.app_paths);
+        let (name, message_id, error) =
+            match resolve_judge_choice(&self.boot.profile_config.play, &dir) {
+                JudgeChoice::Builtin(_) => return true,
+                JudgeChoice::Plugin(file) => match load_plugin_rule(&file) {
+                    Ok(rule) => {
+                        options.judge_plugin = Some(rule);
+                        return true;
+                    }
+                    Err(error) => (file.id, "toast-judge-plugin-error", error),
+                },
+                JudgeChoice::MissingPlugin(id) => {
+                    (id.clone(), "toast-judge-plugin-missing", format!("{id}: missing"))
+                }
+            };
+        tracing::warn!(plugin = %name, %error, "judge plugin is unavailable");
+        let mut args = FluentArgs::new();
+        args.set("error", error);
+        args.set("name", name);
+        self.show_left_overlay_toast(
+            Localizer::new(self.boot.profile_config.ui.locale()).format(message_id, &args),
+        );
+        false
     }
 
     pub(super) fn prepare_chart_play_options(&self, chart_id: i64, options: &mut PlayStartOptions) {

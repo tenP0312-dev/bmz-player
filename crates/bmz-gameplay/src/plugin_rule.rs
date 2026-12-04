@@ -1,0 +1,263 @@
+//! 判定プラグインを `JudgeRule` として使うための包み（Issue #90）。
+//!
+//! プラグインの「規則の束」（A 表）は読み込み時に 1 回だけ読み、判定窓・ゲージ・スコア・
+//! コンボの表に変える。出来事（B）の呼び出しは [`PluginRule::call`] 経由で、
+//! `callback_mask` が立っている種類だけ判定エンジンが呼ぶ。
+//!
+//! 今つながっている範囲（それ以外を求めるプラグインは読み込みで断る）：
+//! - 時間は連続の µs（`time_mode = 0`）
+//! - 呼ぶ出来事は Press と Miss だけ。ほかは表（ホスト）で処理する
+//! - 一定間隔（Tick）、皿の向きでの押下、HCN の押し直しの出来事は使わない
+//! - 答えの「ゲージ・点数・コンボの上書き」は使わない（表だけ）
+
+use std::sync::{Arc, Mutex};
+
+use bmz_chart::model::JudgeRankSpec;
+use bmz_core::clear::{ClearType, GaugeType};
+use bmz_core::judge::Judge;
+use bmz_core::lane::KeyMode;
+use bmz_judge_plugin::{
+    Event, EventKind, JudgePlugin, JudgeRuntime, PluginError, Response, RuleProfile, TimeMode,
+    Window,
+};
+
+use crate::gauge::{
+    GaugeAutoShiftMode, GaugeProperty, GaugeRuntimeDefinition, GaugeState, SingleGaugeState,
+};
+use crate::judge::model::{JudgeWindow, JudgeWindows};
+use crate::judge_id::{JudgeId, JudgeRule};
+use crate::score::ScoreState;
+
+/// 今つながっている出来事の種類。
+pub const SUPPORTED_EVENTS: u32 = (1 << EventKind::Press as u32) | (1 << EventKind::Miss as u32);
+
+#[derive(Debug, thiserror::Error)]
+pub enum PluginRuleError {
+    #[error("{0}")]
+    Plugin(#[from] PluginError),
+    #[error("the plugin needs a feature that is not supported yet: {0}")]
+    Unsupported(&'static str),
+}
+
+/// 読み込み済みのプラグイン 1 つ。複数の場所から共有する（呼び出しは 1 つずつ）。
+pub struct PluginRule {
+    id: String,
+    wasm_sha256: String,
+    profile: RuleProfile,
+    plugin: Mutex<Box<dyn JudgePlugin>>,
+}
+
+impl std::fmt::Debug for PluginRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginRule")
+            .field("id", &self.id)
+            .field("rule_revision", &self.profile.rule_revision)
+            .field("wasm_sha256", &self.wasm_sha256)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PluginRule {
+    /// `.wasm` の中身を検査して読み込み、今の版で使える機能だけか確かめる。
+    pub fn load(
+        id: &str,
+        wasm: &[u8],
+        wasm_sha256: &str,
+        runtime: &dyn JudgeRuntime,
+    ) -> Result<Arc<Self>, PluginRuleError> {
+        let plugin = runtime.load(wasm)?;
+        let profile = plugin.profile().clone();
+        check_supported(&profile)?;
+        Ok(Arc::new(Self {
+            id: id.to_string(),
+            wasm_sha256: wasm_sha256.to_string(),
+            profile,
+            plugin: Mutex::new(plugin),
+        }))
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn wasm_sha256(&self) -> &str {
+        &self.wasm_sha256
+    }
+
+    pub fn rule_revision(&self) -> u32 {
+        self.profile.rule_revision
+    }
+
+    pub fn profile(&self) -> &RuleProfile {
+        &self.profile
+    }
+
+    pub fn wants(&self, kind: EventKind) -> bool {
+        self.profile.wants(kind)
+    }
+
+    /// 出来事を 1 つ渡して答えを受け取る。失敗した後は `reset` まで失敗し続ける。
+    pub fn call(&self, event: &Event) -> Result<Response, PluginError> {
+        let mut plugin = self.plugin.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let response = plugin.call(event)?;
+        if response.gauge_delta.is_some()
+            || response.score_delta.is_some()
+            || response.combo_op != bmz_judge_plugin::ComboOp::Default
+        {
+            return Err(PluginError::InvalidResponse(
+                "gauge, score and combo overrides are not supported yet",
+            ));
+        }
+        Ok(response)
+    }
+
+    /// 最初の状態に戻す。
+    pub fn reset(&self) -> Result<(), PluginError> {
+        self.plugin.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).reset()
+    }
+
+    /// 表から作る判定窓（鍵盤・皿で同じ）。
+    pub fn windows(&self) -> JudgeWindows {
+        let note = to_judge_window(&self.profile.windows);
+        let long_end = if self.profile.long_end_windows[0] == Window::default() {
+            note
+        } else {
+            to_judge_window(&self.profile.long_end_windows)
+        };
+        JudgeWindows {
+            note,
+            scratch: note,
+            long_note_end: long_end,
+            long_scratch_end: long_end,
+            long_note_end_fast: None,
+            long_scratch_end_fast: None,
+            long_note_release_margin_us: 0,
+            long_scratch_release_margin_us: 0,
+        }
+    }
+
+    /// 表から作るゲージ（1 本だけ）。`gauge_death` のときは 0 で終了する型にする。
+    pub fn gauge_state(&self) -> GaugeState {
+        let p = &self.profile;
+        let percent = |v: i32| v as f32 / 100.0;
+        let (gauge_type, clear_type) = if p.gauge_death {
+            (GaugeType::Hard, ClearType::Hard)
+        } else {
+            (GaugeType::Normal, ClearType::Normal)
+        };
+        let definition = GaugeRuntimeDefinition {
+            gauge_type,
+            clear_type: Some(clear_type),
+            min: percent(p.gauge_min),
+            max: percent(p.gauge_max),
+            init: percent(p.gauge_initial),
+            border: percent(p.gauge_border),
+            death: 0.0,
+            values: p.gauge_delta.map(percent),
+            guts: &[],
+        };
+        GaugeState {
+            selected: gauge_type,
+            original: gauge_type,
+            auto_shift: false,
+            auto_shift_mode: GaugeAutoShiftMode::Off,
+            bottom_shiftable_gauge: GaugeType::AssistEasy,
+            gauges: vec![SingleGaugeState { value: definition.init, definition }],
+            reached_zero: false,
+        }
+    }
+
+    /// 表のコンボ・点数を載せた採点の状態。
+    pub fn score_state(&self) -> ScoreState {
+        ScoreState {
+            lane_scores: Some(Box::default()),
+            combo_break_mask: Some(self.profile.combo_break_mask as u8),
+            point_table: Some(self.profile.score_table),
+            ..Default::default()
+        }
+    }
+}
+
+fn to_judge_window(w: &[Window; 5]) -> JudgeWindow {
+    let [pg, gr, gd, bad, poor] = *w;
+    let bad = if bad == Window::default() { gd } else { bad };
+    let empty_poor = if poor == Window::default() { bad } else { poor };
+    let slow = [pg.late_us as i64, gr.late_us as i64, gd.late_us as i64];
+    let fast = [pg.early_us as i64, gr.early_us as i64, gd.early_us as i64];
+    JudgeWindow {
+        pgreat_us: slow[0],
+        great_us: slow[1],
+        good_us: slow[2],
+        bad_fast_us: bad.early_us as i64,
+        bad_slow_us: bad.late_us as i64,
+        empty_poor_fast_us: empty_poor.early_us as i64,
+        empty_poor_slow_us: empty_poor.late_us as i64,
+        fast_bands: (fast != slow).then_some(fast),
+    }
+}
+
+fn check_supported(profile: &RuleProfile) -> Result<(), PluginRuleError> {
+    if profile.callback_mask & !SUPPORTED_EVENTS != 0 {
+        return Err(PluginRuleError::Unsupported("callback_mask other than Press and Miss"));
+    }
+    if profile.time_mode != TimeMode::Continuous {
+        return Err(PluginRuleError::Unsupported("frame time mode"));
+    }
+    if profile.tick_interval_us != 0 {
+        return Err(PluginRuleError::Unsupported("tick interval"));
+    }
+    if profile.scratch_by_direction {
+        return Err(PluginRuleError::Unsupported("scratch by direction"));
+    }
+    if profile.hcn_repress_event {
+        return Err(PluginRuleError::Unsupported("HCN repress event"));
+    }
+    if profile.combo_ln_mode != 0 {
+        return Err(PluginRuleError::Unsupported("combo_ln_mode other than 0"));
+    }
+    if profile.windows[0] == Window::default() {
+        return Err(PluginRuleError::Unsupported("empty PGREAT window"));
+    }
+    Ok(())
+}
+
+impl JudgeRule for PluginRule {
+    fn judge_id(&self) -> JudgeId {
+        JudgeId::Plugin { id: self.id.clone(), rule_revision: self.profile.rule_revision }
+    }
+
+    fn base_windows(&self, _key_mode: KeyMode) -> JudgeWindows {
+        self.windows()
+    }
+
+    /// プラグインの窓は `#RANK` で変わらない。
+    fn rank_percent(&self, _spec: Option<JudgeRankSpec>, _key_mode: KeyMode) -> i32 {
+        100
+    }
+
+    fn ranked_windows(
+        &self,
+        base: JudgeWindows,
+        _percent: i32,
+        _key_mode: KeyMode,
+    ) -> JudgeWindows {
+        base
+    }
+
+    fn empty_poor_breaks_combo(&self, _key_mode: KeyMode) -> bool {
+        self.profile.combo_break_mask & (1 << Judge::EmptyPoor as u32 as usize) != 0
+    }
+
+    fn bad_consumes_note(&self, _key_mode: KeyMode) -> bool {
+        self.profile.early_bad_consumes
+    }
+
+    /// プラグインのゲージは `#TOTAL` を使わない。
+    fn default_gauge_total(&self, _total_notes: u32) -> f64 {
+        0.0
+    }
+
+    fn gauge_property(&self, key_mode: KeyMode, explicit: Option<GaugeProperty>) -> GaugeProperty {
+        explicit.unwrap_or_else(|| GaugeProperty::from_keymode(key_mode))
+    }
+}

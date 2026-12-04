@@ -319,6 +319,8 @@ pub struct FinishSessionSnapshot {
     replay_lane_mask: bool,
     bokutachi_scoring_scope: Option<crate::ir::bokutachi::ScoringScope>,
     rule_mode: bmz_gameplay::rule::RuleMode,
+    /// どの判定で遊んだか。判定プラグインのプレイは `score.db` にも IR にも入れない。
+    judge_id: bmz_gameplay::judge_id::JudgeId,
     note_judge_window: bmz_gameplay::judge::model::JudgeWindow,
     gauge_carry: Vec<GaugeCarryValue>,
     course_combo: u32,
@@ -574,6 +576,12 @@ impl FinishSessionSnapshot {
             replay_playback: session.replay_player.is_some() && session.replay_lane_mask.is_none(),
             replay_lane_mask: session.replay_lane_mask.is_some(),
             rule_mode: session.rule_mode,
+            judge_id: session
+                .judge
+                .plugin()
+                .map_or(bmz_gameplay::judge_id::JudgeId::Builtin(session.rule_mode), |rule| {
+                    bmz_gameplay::judge_id::JudgeRule::judge_id(rule.as_ref())
+                }),
             note_judge_window: session.judge.window_set.note,
             gauge_carry: session.gauge.carry_values(),
             course_combo: session.display_combo(),
@@ -684,8 +692,10 @@ fn finish_session_snapshot_result(
     let result = snapshot.result.clone();
     let summary_clear_type = finish_mode.summary_clear_type(result.clear_type);
     let replay_playback = snapshot.replay_playback;
-    let conversion_persistence_disabled =
-        applied_arrange.score_persistence_disabled() || crate::cli::latency_validation_enabled();
+    // 判定プラグインのプレイは、内蔵ルールの `score.db` に入れない（記録先は別の DB）。
+    let conversion_persistence_disabled = applied_arrange.score_persistence_disabled()
+        || crate::cli::latency_validation_enabled()
+        || snapshot.judge_id.builtin().is_none();
     let previous_best = (!conversion_persistence_disabled)
         .then(|| score_db.best_scores_for_charts(&[score_key]).ok())
         .flatten()
@@ -982,9 +992,7 @@ fn enqueue_ir_jobs(
         return;
     }
     // 第 1 の門：IR に送れない判定（プラグイン・DX MODE）ではジョブを作らない。
-    let Some(ir_rule_mode) =
-        bmz_gameplay::judge_id::JudgeId::Builtin(snapshot.rule_mode).ir_rule_mode()
-    else {
+    let Some(ir_rule_mode) = snapshot.judge_id.ir_rule_mode() else {
         return;
     };
     let result = &snapshot.result;

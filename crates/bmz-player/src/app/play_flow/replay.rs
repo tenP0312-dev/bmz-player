@@ -134,6 +134,7 @@ impl WinitApp {
         let freq_semitones = replay_file.recorded_freq_semitones();
         let options = PlayStartOptions {
             read_archive_assets: true,
+            judge_plugin: None,
             session_mode: SessionMode::Normal,
             autoplay: false,
             key_mode_conversion: self.boot.profile_config.play.key_mode_conversion,
@@ -265,6 +266,7 @@ impl WinitApp {
         let freq_semitones = replay_file.recorded_freq_semitones();
         let options = PlayStartOptions {
             read_archive_assets: true,
+            judge_plugin: None,
             session_mode: SessionMode::Normal,
             autoplay: false,
             key_mode_conversion: self.boot.profile_config.play.key_mode_conversion,

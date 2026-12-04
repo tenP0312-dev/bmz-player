@@ -1,6 +1,6 @@
 //! WASM 判定プラグインの読み込みと呼び出し（ABI v0）。
 //!
-//! この crate はゲームにつながっていない。`bmz-gameplay` / `bmz-player` からはまだ使わない。
+//! `bmz-gameplay` の判定エンジン（`plugin_rule`）が使う。つながっている範囲は `docs/rule.md`。
 //! ABI の決まりは `docs/judge-plugin-abi.md`。
 //!
 //! 窓口は [`JudgeRuntime`] / [`JudgePlugin`] の 2 つの trait に閉じてあり、

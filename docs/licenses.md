@@ -233,7 +233,7 @@ Third-party skins copied under `data/skins/` for manual compatibility testing re
 
 `crates/bmz-judge-plugin` loads WASM judge plugins (ABI v0, see
 `docs/judge-plugin-abi.md`) with [wasmi](https://github.com/wasmi-labs/wasmi)
-1.1.0 (pinned with `=1.1.0`). It is not connected to gameplay yet.
+1.1.0 (pinned with `=1.1.0`). `bmz-gameplay` calls it for single-song manual play.
 
 Version policy: pin a wasmi release that has been public for at least two weeks and is not yanked.
 As of 2026-12-04, 2.0.0–2.0.2 are yanked and 2.0.3 or later is younger than two weeks,

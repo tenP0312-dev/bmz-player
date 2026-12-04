@@ -555,6 +555,34 @@ score.db migration 31は、履歴を持たないclear-only日時を保存する
 移行は追加のみでスコア・リプレイを削除しません。戻す場合は起動前に採ったscore.dbの
 整合したbackupへ復元します。`user_version`の手動巻き戻しは行いません。
 
+## 判定プラグインの記録
+
+判定プラグイン（[rule.md](rule.md#判定プラグインの選び方)）で遊んだ単曲の手動プレイは、
+内蔵ルールの `score.db` には何も書かず、プラグインごとの記録先に保存します。
+
+```text
+profiles/<profile_id>/
+  score.db                      内蔵ルール（IR 向き）。プラグインのプレイは書かない
+  judges/<plugin_id>/score.db   スキーマは score.db と同じ（同じ migration）
+  judges/<plugin_id>/replay/    そのリプレイ
+```
+
+- `meta` 表：`plugin_id`・`plugin_version`・`rule_revision`・`wasm_sha256`・`abi_version`。
+  ABI v0 には版の項目が `rule_revision` しか無いので、`plugin_version` は同じ値です。
+  使った `.wasm` の SHA-256 は `plugin_wasm_history` に全部残します（`meta.wasm_sha256` は最後のもの）。
+- 記録をまとめる単位は `plugin_id + rule_revision` です。`rule_revision` が変わると、古い DB は
+  `score.rev<N>.db` に移して新しい DB を始めます（消しません）。同じ `rule_revision` の `.wasm` の更新は、同じ記録に入ります。
+- 記録の区分の列（`rule_mode`）は、プロファイルの内蔵ルールの設定によらず一定（Beatoraja）です。
+- リプレイには `[judge_plugin]`（`plugin_id`・`rule_revision`・`wasm_sha256`）を書きます。
+  再生用の読み込み（`load_replay_player` / `load_replay_for_chart`）は、プラグインが無い（`data/judges/<id>.wasm` が無い）、
+  版が違う（SHA-256 が違う）ときは理由を付けて止めます。同じプラグインがあっても、プラグインのリプレイの再生は今は未対応で、
+  内蔵ルールで再生することはしません。
+- プラグインのプレイでは、選曲画面の成績の更新・結果の IR 取得・IR ジョブの作成をしません
+  （`StoredPlayResult.score_history_id` は 0、`score_data_changed` は偽）。選曲・結果画面での表示は次の段階です。
+- IR：`JudgeId::ir_eligible()` が偽の判定は、ジョブを作る所（`enqueue_ir_jobs`）、送る直前（`ensure_score_payload_allowed`）、
+  コース送信（`course_rule_allows_ir`）、一括登録（履歴の `rule_mode` を見て投入しない）のどれでも止まります。
+- 戻すときは `judges/` を消すだけです。既存の `score.db` には触りません。
+
 ## IR送信条件
 
 score.db migration 32は、各履歴のlocal backfill用識別キーを

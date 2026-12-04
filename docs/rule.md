@@ -96,7 +96,7 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
 - プラグインが失敗（fuel 切れ・trap・不正な答え）すると、そのプレイは止まり、結果は保存しません。
 
 プラグインのプレイは、`score.db` にも IR にも入れません（`JudgeId::Plugin` は `ir_eligible()` が偽）。
-この版ではリプレイも保存しません。記録先（`judges/<plugin_id>/score.db`）は次の段階で入れます。
+記録は `profiles/<id>/judges/<plugin_id>/` に保存します（[score-persistence.md](score-persistence.md#判定プラグインの記録)）。
 
 ## 判定幅
 

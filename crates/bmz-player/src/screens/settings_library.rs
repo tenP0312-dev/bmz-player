@@ -223,6 +223,24 @@ fn action_row(text: Localizer, kind: SettingsActionKind) -> SelectItem {
         kind,
         label: text.text(label),
         description: text.text(help),
+        value: String::new(),
+    })
+}
+
+/// A row that opens the on-screen keyboard. `value` is what it holds now (`-` when empty).
+pub fn text_row(
+    text: Localizer,
+    kind: SettingsActionKind,
+    label_key: &str,
+    help_key: &str,
+    value: String,
+) -> SelectItem {
+    let value = if value.trim().is_empty() { "-".to_string() } else { value };
+    SelectItem::SettingsAction(SettingsActionRow {
+        kind,
+        label: text.text(label_key),
+        description: text.text(help_key),
+        value,
     })
 }
 
@@ -266,6 +284,13 @@ pub fn song_folder_items(
     for toggle in [SettingsToggle::ScanFollowSymlinks, SettingsToggle::ScanOnStartup] {
         items.push(toggle_row(text, toggle, app, profile));
     }
+    items.push(text_row(
+        text,
+        SettingsActionKind::SongRootAdd,
+        "settings-song-add",
+        "settings-song-add-help",
+        String::new(),
+    ));
     items.push(action_row(text, SettingsActionKind::LibraryRescan));
     items.push(action_row(text, SettingsActionKind::LibraryReparseAll));
     items
@@ -297,6 +322,13 @@ pub fn table_folder_items(
             )
         })
         .collect();
+    items.push(text_row(
+        text,
+        SettingsActionKind::TableAdd,
+        "settings-tables-add",
+        "settings-tables-add-help",
+        String::new(),
+    ));
     items.push(toggle_row(text, SettingsToggle::TablesFetchOnStartup, app, profile));
     items.push(action_row(text, SettingsActionKind::FetchEnabledTables));
     items
@@ -318,6 +350,7 @@ pub fn ir_folder_items(
     locale: AppLocale,
     app: &AppConfig,
     profile: &ProfileConfig,
+    extras: &SettingsFolderExtras,
 ) -> Vec<SelectItem> {
     let text = Localizer::new(locale);
     let mut items = Vec::new();
@@ -334,6 +367,35 @@ pub fn ir_folder_items(
             text.text("settings-ir-send-policy-help"),
             choices,
             current.unwrap_or(0),
+        ));
+        // Login: the id and the game token are typed with the on-screen keyboard.
+        // The token is never shown, only whether one is typed.
+        let signed_in = !provider.provider_key.is_empty() && !provider.account_id.is_empty();
+        let account = if provider.account_display_name.trim().is_empty() {
+            provider.account_id.clone()
+        } else {
+            provider.account_display_name.clone()
+        };
+        items.push(text_row(
+            text,
+            SettingsActionKind::IrSetId,
+            "profile-ir-login-id",
+            "settings-ir-login-id-help",
+            extras.ir_login_id.clone(),
+        ));
+        items.push(text_row(
+            text,
+            SettingsActionKind::IrSetToken,
+            "profile-ir-game-token",
+            "settings-ir-game-token-help",
+            if extras.ir_token_typed { "********".to_string() } else { String::new() },
+        ));
+        items.push(text_row(
+            text,
+            SettingsActionKind::IrLogin,
+            "profile-ir-login",
+            "settings-ir-login-help",
+            if signed_in { account } else { String::new() },
         ));
     }
     items.push(toggle_row(text, SettingsToggle::IrPrefetchGlobal, app, profile));
@@ -498,10 +560,11 @@ mod tests {
 
         // Only the BMS-IR slot has a send policy to edit.
         profile.ir.providers.clear();
-        assert_eq!(ir_folder_items(AppLocale::En, &app, &profile).len(), 2);
+        let extras = SettingsFolderExtras::EMPTY;
+        assert_eq!(ir_folder_items(AppLocale::En, &app, &profile, &extras).len(), 2);
         profile.ir.providers.push(crate::config::profile_config::IrProviderConfig::bms_ir());
-        let ir = ir_folder_items(AppLocale::En, &app, &profile);
-        assert_eq!(ir.len(), 3);
+        let ir = ir_folder_items(AppLocale::En, &app, &profile, &extras);
+        assert_eq!(ir.len(), 6, "send policy, id, token, login, then two prefetch toggles");
         assert_eq!(choices(&ir)[0].value_text(), "ALWAYS");
         assert_eq!(
             apply_choice_to_config(
@@ -513,5 +576,40 @@ mod tests {
             Some(ChangedConfig::Profile)
         );
         assert_eq!(profile.ir.providers[0].send_policy, IrSendPolicyConfig::CompleteSong);
+    }
+
+    #[test]
+    fn text_rows_show_values_and_never_the_token() {
+        let (app, mut profile) = configs();
+        profile.ir.providers.push(crate::config::profile_config::IrProviderConfig::bms_ir());
+        let mut extras = SettingsFolderExtras::EMPTY;
+        let rows = |extras: &SettingsFolderExtras, profile: &ProfileConfig| {
+            ir_folder_items(AppLocale::En, &app, profile, extras)
+                .into_iter()
+                .filter_map(|item| match item {
+                    SelectItem::SettingsAction(row) => Some((row.kind, row.value)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(&extras, &profile),
+            vec![
+                (SettingsActionKind::IrSetId, "-".to_string()),
+                (SettingsActionKind::IrSetToken, "-".to_string()),
+                (SettingsActionKind::IrLogin, "-".to_string()),
+            ],
+            "nothing typed yet"
+        );
+        extras.ir_login_id = "player".into();
+        extras.ir_token_typed = true;
+        let typed = rows(&extras, &profile);
+        assert_eq!(typed[0].1, "player");
+        assert_eq!(typed[1].1, "********", "only that a token is typed, never its value");
+
+        profile.ir.providers[0].provider_key = "bms-ir".into();
+        profile.ir.providers[0].account_id = "42".into();
+        profile.ir.providers[0].account_display_name = "Taro".into();
+        assert_eq!(rows(&extras, &profile)[2].1, "Taro", "the login row shows the account");
     }
 }

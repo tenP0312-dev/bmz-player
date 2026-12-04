@@ -360,6 +360,7 @@ impl WinitApp {
         if let Err(error) = &result {
             tracing::warn!(error = %format_error_chain(error), "profile operation failed");
         }
+        let succeeded = result.is_ok();
         if let Some(egui) = self.ui.egui.as_mut() {
             egui.profile_change_finished(
                 action,
@@ -367,8 +368,30 @@ impl WinitApp {
                 self.boot.profile_config.ui.locale(),
             );
         }
+        self.finish_profile_change_in_settings_folder(action, succeeded);
         self.sync_select_maintenance_gate();
         self.request_redraw();
+    }
+
+    /// A profile made from the settings folder: say how it went and refresh the list.
+    fn finish_profile_change_in_settings_folder(
+        &mut self,
+        action: &ProfileManagerAction,
+        succeeded: bool,
+    ) {
+        if !matches!(action, ProfileManagerAction::Create { activate: false, .. })
+            || !in_settings_stack(&self.select.folder_stack)
+        {
+            return;
+        }
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        let key = if succeeded {
+            "toast-settings-profile-created"
+        } else {
+            "toast-settings-profile-create-failed"
+        };
+        self.show_left_overlay_toast(text.text(key));
+        self.reload_select_items();
     }
 
     fn clear_profile_input(&mut self) {

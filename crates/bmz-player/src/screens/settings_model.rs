@@ -364,6 +364,31 @@ pub enum SettingsActionKind {
     FetchEnabledTables,
     /// Open the BMZ menu's data migration page.
     OpenDataMigration,
+    /// Text rows: confirming opens the on-screen keyboard (`TextInputRequest`).
+    ProfileCreate,
+    ProfileRename,
+    SongRootAdd,
+    TableAdd,
+    /// BMS-IR login id and game token (kept in memory until the login runs).
+    IrSetId,
+    IrSetToken,
+    /// Log in to BMS-IR with the id and token typed above.
+    IrLogin,
+}
+
+impl SettingsActionKind {
+    /// True when confirming the row opens the on-screen keyboard.
+    pub fn is_text_input(self) -> bool {
+        matches!(
+            self,
+            Self::ProfileCreate
+                | Self::ProfileRename
+                | Self::SongRootAdd
+                | Self::TableAdd
+                | Self::IrSetId
+                | Self::IrSetToken
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -371,6 +396,8 @@ pub struct SettingsActionRow {
     pub kind: SettingsActionKind,
     pub label: String,
     pub description: String,
+    /// Shown as the row's value (text rows). Empty for plain operations.
+    pub value: String,
 }
 
 /// Data the settings folder needs besides the two configs. The app collects it
@@ -385,6 +412,9 @@ pub struct SettingsFolderExtras {
     pub skin: Option<SkinFolderExtras>,
     /// Fetched difficulty tables as `(source url, name)`.
     pub table_names: Vec<(String, String)>,
+    /// The BMS-IR id typed in the IR folder (not yet logged in), and whether a token is typed.
+    pub ir_login_id: String,
+    pub ir_token_typed: bool,
 }
 
 /// What the folder of one skin type needs from the installed skins.
@@ -398,8 +428,14 @@ pub struct SkinFolderExtras {
 }
 
 impl SettingsFolderExtras {
-    pub const EMPTY: Self =
-        Self { gamepads: Vec::new(), profiles: Vec::new(), skin: None, table_names: Vec::new() };
+    pub const EMPTY: Self = Self {
+        gamepads: Vec::new(),
+        profiles: Vec::new(),
+        skin: None,
+        table_names: Vec::new(),
+        ir_login_id: String::new(),
+        ir_token_typed: false,
+    };
 }
 
 pub fn settings_root_item() -> SelectItem {
@@ -571,7 +607,9 @@ pub fn load_settings_items_for_config(
         Some(SettingsPath::LibraryDownloads) => {
             library::download_folder_items(locale, app_config, profile_config)
         }
-        Some(SettingsPath::Ir) => library::ir_folder_items(locale, app_config, profile_config),
+        Some(SettingsPath::Ir) => {
+            library::ir_folder_items(locale, app_config, profile_config, extras)
+        }
         Some(SettingsPath::System) => {
             library::system_folder_items(locale, app_config, profile_config)
         }
@@ -756,6 +794,7 @@ fn input_items(
             kind,
             label: text.text(label_key),
             description: help.clone(),
+            value: String::new(),
         }));
     }
     items
@@ -776,13 +815,29 @@ fn profile_items(
         choices.push(SettingsChoice::new(profile_config.id.clone(), profile_config.id.clone()));
     }
     let current = choices.iter().position(|choice| choice.key == profile_config.id).unwrap_or(0);
-    vec![SelectItem::SettingsChoice(SettingsChoiceRow {
-        target: SettingsChoiceTarget::Profile,
-        label: text.text("settings-profile-switch"),
-        description: text.text("settings-profile-switch-help"),
-        choices,
-        current,
-    })]
+    vec![
+        SelectItem::SettingsChoice(SettingsChoiceRow {
+            target: SettingsChoiceTarget::Profile,
+            label: text.text("settings-profile-switch"),
+            description: text.text("settings-profile-switch-help"),
+            choices,
+            current,
+        }),
+        library::text_row(
+            text,
+            SettingsActionKind::ProfileCreate,
+            "settings-profile-create",
+            "settings-profile-create-help",
+            String::new(),
+        ),
+        library::text_row(
+            text,
+            SettingsActionKind::ProfileRename,
+            "settings-profile-rename",
+            "settings-profile-rename-help",
+            profile_config.display_name.clone(),
+        ),
+    ]
 }
 
 fn library_folder_items(locale: AppLocale) -> Vec<SelectItem> {

@@ -188,6 +188,19 @@ impl WinitApp {
                 self.play_system_sound(crate::system_sound::SoundType::OptionChange);
                 return;
             }
+            SettingsActionKind::ProfileCreate
+            | SettingsActionKind::ProfileRename
+            | SettingsActionKind::SongRootAdd
+            | SettingsActionKind::TableAdd
+            | SettingsActionKind::IrSetId
+            | SettingsActionKind::IrSetToken => {
+                self.open_settings_text_input(kind);
+                return;
+            }
+            SettingsActionKind::IrLogin => {
+                self.start_settings_ir_login();
+                return;
+            }
             SettingsActionKind::OpenDataMigration => {
                 if let Some(egui) = self.ui.egui.as_mut() {
                     egui.open_data_migration();
@@ -272,7 +285,12 @@ impl WinitApp {
             .into_iter()
             .map(|pad| (pad.stable_id, format!("#{} {}", pad.backend_id, pad.name)))
             .collect();
-        let mut extras = SettingsFolderExtras { gamepads, ..Default::default() };
+        let mut extras = SettingsFolderExtras {
+            gamepads,
+            ir_login_id: self.ui.text_input.ir_login_id.clone(),
+            ir_token_typed: !self.ui.text_input.ir_login_token.is_empty(),
+            ..Default::default()
+        };
         match shown.and_then(parse_settings_path) {
             Some(SettingsPath::Profile) => extras.profiles = self.settings_folder_profiles(),
             Some(SettingsPath::LibraryTables) => {
@@ -383,7 +401,14 @@ pub(super) fn apply_gamepad_assignment_action(
         SettingsActionKind::LibraryRescan
         | SettingsActionKind::LibraryReparseAll
         | SettingsActionKind::FetchEnabledTables
-        | SettingsActionKind::OpenDataMigration => {}
+        | SettingsActionKind::OpenDataMigration
+        | SettingsActionKind::ProfileCreate
+        | SettingsActionKind::ProfileRename
+        | SettingsActionKind::SongRootAdd
+        | SettingsActionKind::TableAdd
+        | SettingsActionKind::IrSetId
+        | SettingsActionKind::IrSetToken
+        | SettingsActionKind::IrLogin => {}
     }
 }
 

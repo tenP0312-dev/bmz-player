@@ -262,6 +262,12 @@ fn select_snapshot_row(
             row.value_text(),
             row.description.clone(),
         ),
+        SelectItem::SettingsAction(row) if !row.value.is_empty() => select_config_snapshot(
+            index,
+            row.label.clone(),
+            row.value.clone(),
+            row.description.clone(),
+        ),
         SelectItem::SettingsAction(row) => SelectRowSnapshot {
             index: index as u32,
             title: row.label.clone(),

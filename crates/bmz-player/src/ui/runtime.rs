@@ -126,6 +126,49 @@ impl EguiLayer {
         tracing::info!("egui data migration opened from select");
     }
 
+    /// 選曲画面の設定フォルダから BMS-IR のログインを始める。
+    /// 始められないとき（実行中・BMS-IR の枠がない）は false。
+    pub fn start_settings_ir_login(
+        &mut self,
+        profile: &ProfileConfig,
+        profile_root: &Path,
+        login_id: &str,
+        token: &str,
+    ) -> bool {
+        if self.ir_login.busy {
+            return false;
+        }
+        let Some((index, provider)) = profile
+            .ir
+            .providers
+            .iter()
+            .enumerate()
+            .find(|(_, provider)| crate::ir::bms_ir::is_bms_ir_config(provider))
+        else {
+            return false;
+        };
+        let form = self.ir_login.provider_form_mut(index);
+        form.email = login_id.to_string();
+        form.password = token.to_string();
+        self.ir_login.start_login(
+            index,
+            profile_root.to_path_buf(),
+            provider.provider.clone(),
+            provider.base_url.clone(),
+        );
+        true
+    }
+
+    /// ログインの実行中か。
+    pub fn ir_login_busy(&self) -> bool {
+        self.ir_login.busy
+    }
+
+    /// 直近のログイン結果（成功か、表示する文）。
+    pub fn ir_login_result(&self) -> Option<(bool, String)> {
+        self.ir_login.message.as_ref().map(|message| (message.ok, message.text.clone()))
+    }
+
     /// 選曲スキンの beatoraja event 14 からスキン設定を直接開く。
     pub fn open_skin_settings(&mut self) {
         open_menu_window(&self.ctx, &mut self.visible);

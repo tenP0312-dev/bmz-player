@@ -51,6 +51,10 @@ fn screen_state(screen: ArenaScreen) -> ScreenState {
         ArenaScreen::Decide => ScreenState::Decide,
         ArenaScreen::Play => ScreenState::Play,
         ArenaScreen::Result => ScreenState::Result,
+        ArenaScreen::Course => ScreenState::Course,
+        ArenaScreen::Practice => ScreenState::Practice,
+        ArenaScreen::Autoplay => ScreenState::Autoplay,
+        ArenaScreen::Replay => ScreenState::Replay,
     }
 }
 
@@ -117,6 +121,13 @@ impl ArenaSlot {
         });
     }
 
+    /// 結果画面の通常の IR 送信が済んだか（`ready` の条件）。閉じているときは何もしない。
+    pub fn set_result_settled(&self, settled: bool) {
+        if let Some(running) = &self.running {
+            running.controller.handle().set_result_settled(settled);
+        }
+    }
+
     /// 切断・`replaced` のあとの手動の再接続。閉じているときは何もしない。
     pub fn reconnect(&self) {
         if let Some(running) = &self.running {
@@ -126,6 +137,9 @@ impl ArenaSlot {
 
     /// 画面が変わったときに呼ぶ。閉じているあいだは値を覚えるだけ。
     pub fn set_screen(&mut self, screen: ArenaScreen) {
+        if self.screen == screen {
+            return;
+        }
         self.screen = screen;
         if let Some(running) = &self.running {
             running.controller.set_screen(screen_state(screen));

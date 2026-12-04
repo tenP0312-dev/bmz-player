@@ -335,6 +335,9 @@ pub(super) struct IntegrationRuntimeState {
     /// Arena の選択オプション欄の最後の送信値（開いているときだけ使う）。
     #[cfg(feature = "arena")]
     pub(super) arena_option_choice: Option<u32>,
+    /// Last `result_settled` told to Arena (`None` outside the result screen).
+    #[cfg(feature = "arena")]
+    pub(super) arena_result_settled: Option<bool>,
     pub(super) exit_configs_saved: bool,
     /// Sparkle の再起動継続前と通常の `exiting` から共有する終了準備の冪等ガード。
     pub(super) exit_prepared: bool,

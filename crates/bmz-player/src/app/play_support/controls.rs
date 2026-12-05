@@ -260,6 +260,10 @@ pub(in crate::app) fn effective_autoplay_replay_playback_rate(
 }
 
 /// Factor of the held speed key, or `None` to return to the session's own rate.
+///
+/// Keyboard digit keys that no lane / E-action claims count, and so do the controller's
+/// KEY1〜4 (1P / 2P alike). The lowest key number wins when several are held. The controller
+/// keys are ignored while E1 / E2 is held, because that combination edits the play options.
 fn held_autoplay_replay_playback_rate(
     pressed_inputs: &HashSet<(DeviceId, PhysicalControl)>,
     play_input: Option<&PlayOptionInput>,
@@ -274,12 +278,28 @@ fn held_autoplay_replay_playback_rate(
         ("4", 300),
         ("Numpad4", 300),
     ];
-    SPEED_KEYS.into_iter().find_map(|(control, rate)| {
+    const SPEED_FACTORS: [u16; 4] = [25, 50, 200, 300];
+    let keyboard = SPEED_KEYS.into_iter().find_map(|(control, rate)| {
         let control = PhysicalControl::KeyboardKey(control.to_string());
         (pressed_inputs.contains(&(W_KEYBOARD_DEVICE_ID, control.clone()))
             && !play_input.is_some_and(|input| play_input_claims_control(input, &control)))
         .then_some(rate)
-    })
+    });
+    let controller = play_input.and_then(|input| {
+        let (e1_held, e2_held, _) =
+            play_control_hold_state_from_pressed_inputs(pressed_inputs, input);
+        if e1_held || e2_held {
+            return None;
+        }
+        pressed_inputs
+            .iter()
+            .filter(|(device, _)| *device != W_KEYBOARD_DEVICE_ID)
+            .filter_map(|(device, control)| input.resolve_control(*device, control).ui_key())
+            .filter(|key| (1..=4).contains(key))
+            .min()
+            .map(|key| SPEED_FACTORS[usize::from(key) - 1])
+    });
+    keyboard.or(controller)
 }
 
 fn play_input_claims_control(input: &PlayOptionInput, control: &PhysicalControl) -> bool {

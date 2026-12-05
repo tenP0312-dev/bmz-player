@@ -1226,3 +1226,126 @@ fn one_side_disconnect_and_reconnect_mid_play() {
     assert_eq!(pipeline.event(pad(RIGHT, "Button21", true)).scene().slot, Some(PlayerSide::P2));
     assert_eq!(note_lane(&pipeline, RIGHT, "Button21"), Some(Lane::Key8));
 }
+
+// ---------------------------------------------------------------------------
+// プレイ中のコントローラー操作：Autoplay / Replay の再生速度と判定調整 (Issue #109)
+// ---------------------------------------------------------------------------
+
+fn playback_rate(pipeline: &Pipeline, base_rate: u16) -> u16 {
+    crate::app::effective_autoplay_replay_playback_rate(
+        &pipeline.runtime.pressed_play_inputs,
+        pipeline.play.as_ref(),
+        base_rate,
+    )
+}
+
+#[test]
+fn controller_keys_1_to_4_change_autoplay_replay_speed_while_held() {
+    let mut pipeline = Pipeline::new(profile().input, both_slots());
+    pipeline.start_play(KeyMode::K7);
+    assert_eq!(playback_rate(&pipeline, 100), 100);
+    for (button, expected) in [("Button1", 25), ("Button2", 50), ("Button3", 200), ("Button4", 300)]
+    {
+        pipeline.event(pad(LEFT, button, true));
+        assert_eq!(playback_rate(&pipeline, 100), expected, "{button}");
+        pipeline.event(pad(LEFT, button, false));
+        assert_eq!(playback_rate(&pipeline, 100), 100, "{button} released");
+    }
+    // KEY5〜7 は速度に使わない。
+    pipeline.event(pad(LEFT, "Button5", true));
+    assert_eq!(playback_rate(&pipeline, 100), 100);
+    pipeline.event(pad(LEFT, "Button5", false));
+    // セッション自身の速度に掛け合わせる。
+    pipeline.event(pad(LEFT, "Button1", true));
+    assert_eq!(playback_rate(&pipeline, 200), 50);
+}
+
+#[test]
+fn controller_speed_keys_prefer_lower_key_and_yield_to_e1_e2_holds() {
+    let mut pipeline = Pipeline::new(profile().input, both_slots());
+    pipeline.start_play(KeyMode::K7);
+    pipeline.event(pad(LEFT, "Button4", true));
+    pipeline.event(pad(LEFT, "Button2", true));
+    assert_eq!(playback_rate(&pipeline, 100), 50);
+    // E1 hold 中は、HS・レーンカバーの操作を優先して速度を変えない。
+    pipeline.event(pad(LEFT, "Button9", true));
+    assert_eq!(playback_rate(&pipeline, 100), 100);
+    pipeline.event(pad(LEFT, "Button9", false));
+    pipeline.event(pad(LEFT, "Button10", true));
+    assert_eq!(playback_rate(&pipeline, 100), 100);
+}
+
+#[test]
+fn controller_speed_keys_use_the_same_numbers_on_the_2p_side() {
+    let mut pipeline = Pipeline::new(profile().input, both_slots());
+    pipeline.start_play(KeyMode::K14);
+    // 14K の 2P 側の鍵盤は、既定の割り当てでは Button 以外のため、2P 側の KEY2 を割り当てる。
+    let mut input = profile().input;
+    set_key(&mut input, KeyMode::K14, LaneConfig::Key9, KeyBindingSlot::Controller2P, "Button20");
+    let mut pipeline2 = Pipeline::new(input, both_slots());
+    pipeline2.start_play(KeyMode::K14);
+    pipeline2.event(pad(RIGHT, "Button20", true));
+    assert_eq!(playback_rate(&pipeline2, 100), 50);
+    pipeline.event(pad(RIGHT, "Button20", true));
+    assert_eq!(playback_rate(&pipeline, 100), 100);
+}
+
+fn judge_adjust(
+    pipeline: &mut Pipeline,
+    event: ControlInputEvent,
+) -> Option<crate::app::PlayLaneAction> {
+    let held = |pipeline: &Pipeline| {
+        let (e1, e2, e3) = crate::app::play_control_hold_state_from_pressed_inputs(
+            &pipeline.runtime.pressed_play_inputs,
+            pipeline.play.as_ref().unwrap(),
+        );
+        (e1, e2, e3)
+    };
+    let input = pipeline.event(event);
+    let (e1, e2, e3) = held(pipeline);
+    crate::app::play_judge_adjust_control(&input, e1, e2, e3)
+}
+
+#[test]
+fn e3_hold_scratch_adjusts_judge_timing_by_one_ms() {
+    use crate::app::PlayLaneAction;
+    let mut pipeline = Pipeline::new(profile().input, both_slots());
+    pipeline.start_play(KeyMode::K7);
+    // E3 を押していなければ何も起きない。
+    assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Axis1+", true)), None);
+    assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Axis1+", false)), None);
+    assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Button11", true)), None);
+    assert_eq!(
+        judge_adjust(&mut pipeline, pad(LEFT, "Axis1+", true)),
+        Some(PlayLaneAction::VisualOffsetDelta(1))
+    );
+    assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Axis1+", false)), None);
+    assert_eq!(
+        judge_adjust(&mut pipeline, pad(LEFT, "Axis1-", true)),
+        Some(PlayLaneAction::VisualOffsetDelta(-1))
+    );
+    // 鍵盤は判定調整に使わない。
+    assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Button1", true)), None);
+}
+
+#[test]
+fn e3_hold_e1_press_toggles_auto_judge_adjust_and_e2_e3_stays_exit() {
+    use crate::app::PlayLaneAction;
+    let mut pipeline = Pipeline::new(profile().input, both_slots());
+    pipeline.start_play(KeyMode::K7);
+    assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Button11", true)), None);
+    assert_eq!(
+        judge_adjust(&mut pipeline, pad(LEFT, "Button9", true)),
+        Some(PlayLaneAction::ToggleVisualOffsetAutoAdjust)
+    );
+    // E4 はプレイ中は E1 と同じ。
+    assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Button9", false)), None);
+    assert_eq!(
+        judge_adjust(&mut pipeline, pad(LEFT, "Button12", true)),
+        Some(PlayLaneAction::ToggleVisualOffsetAutoAdjust)
+    );
+    assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Button12", false)), None);
+    // E2 hold 中（E2 + E3 は中断）は判定調整にしない。
+    assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Button10", true)), None);
+    assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Axis1+", true)), None);
+}

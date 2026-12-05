@@ -79,6 +79,36 @@ pub(in crate::app) fn play_option_control_for_input(
     }
 }
 
+/// プレイ中の E3 hold によるコントローラーの判定調整。
+///
+/// - E3 hold + 皿 Up / Down: 判定タイミングの表示オフセットを +1ms / -1ms。
+/// - E3 hold + E1（E4）の押下: 自動判定調整の入 / 切。
+///
+/// E1 / E2 hold 中は、HS・レーンカバー・緑数字の操作を優先して `None` を返す。
+/// E2 + E3 は中断なので、E2 を押している間も `None`。
+pub(in crate::app) fn play_judge_adjust_control(
+    input: &ResolvedInput,
+    e1_held: bool,
+    e2_held: bool,
+    e3_held: bool,
+) -> Option<PlayLaneAction> {
+    if !input.pressed() || input.repeat() || !e3_held || e2_held {
+        return None;
+    }
+    let control = input.play()?;
+    if let Some(resolved) = control.lane() {
+        if e1_held {
+            return None;
+        }
+        return match resolved.scratch? {
+            ScratchDirection::Up => Some(PlayLaneAction::VisualOffsetDelta(1)),
+            ScratchDirection::Down => Some(PlayLaneAction::VisualOffsetDelta(-1)),
+        };
+    }
+    matches!(control.e_action(), Some(InputActionConfig::E1 | InputActionConfig::E4))
+        .then_some(PlayLaneAction::ToggleVisualOffsetAutoAdjust)
+}
+
 /// Practice 設定 egui がゲーム入力を占有している間でも、プレイ操作へ渡すべき入力か。
 ///
 /// E1/E2 自体の Press を先にプレイ側へ渡すことでホールドを開始できるようにし、

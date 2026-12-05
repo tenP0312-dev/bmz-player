@@ -369,6 +369,7 @@ impl WinitApp {
         let mode = match (self.play.play_e1_held, self.play.play_e2_held) {
             (true, false) => PlayAnalogOptionMode::LaneCover,
             (false, true) => PlayAnalogOptionMode::GreenNumber,
+            (false, false) if self.play.play_e3_held => PlayAnalogOptionMode::VisualOffset,
             _ => {
                 self.reset_play_analog_scroll();
                 return false;
@@ -384,7 +385,7 @@ impl WinitApp {
                 .pending_play_start
                 .as_ref()
                 .is_some_and(|pending| pending.lane.lane_cover_changing);
-        if !lane_value_changing {
+        if mode != PlayAnalogOptionMode::VisualOffset && !lane_value_changing {
             self.reset_play_analog_scroll();
             return false;
         }
@@ -415,6 +416,8 @@ impl WinitApp {
             PlayAnalogOptionMode::LaneCover => PlayLaneAction::AnalogLaneCoverDelta(
                 lane_cover_change_step(change) * steps.abs() as f32,
             ),
+            // 皿を上へ回す（steps < 0）と +1ms、下へ回すと -1ms。ボタンの Up / Down と同じ向き。
+            PlayAnalogOptionMode::VisualOffset => PlayLaneAction::VisualOffsetDelta(-steps),
             PlayAnalogOptionMode::GreenNumber => PlayLaneAction::GreenNumberDelta(
                 green_number_change_step(green_number_change_from_analog_steps(steps))
                     * steps.abs(),
@@ -620,6 +623,17 @@ impl WinitApp {
                 return;
             }
             play_e1_control = update.e1;
+        }
+        if has_play_control_context
+            && let Some(action) = play_judge_adjust_control(
+                input,
+                self.play.play_e1_held,
+                self.play.play_e2_held,
+                self.play.play_e3_held,
+            )
+        {
+            self.apply_play_lane_action(action);
+            return;
         }
         let play_option_control = pressed
             .then(|| {

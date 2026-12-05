@@ -65,6 +65,13 @@ pub fn binding_slots_for_group(group: KeyBindingGroup) -> &'static [KeyBindingSl
     }
 }
 
+/// キーコンフィグの入力待ちで押された機器の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyConfigDeviceKind {
+    Keyboard,
+    Controller,
+}
+
 impl KeyBindingSlot {
     pub fn suffix(self) -> &'static str {
         match self {
@@ -87,6 +94,18 @@ impl KeyBindingSlot {
 
     pub fn is_controller(self) -> bool {
         matches!(self, Self::Controller | Self::Controller1P | Self::Controller2P)
+    }
+
+    /// 入力待ちのスロットと違う種類の機器が押されたときの案内文のi18nキー。
+    /// 機器の種類が合っていれば `None`。
+    pub fn device_mismatch_hint_key(self, pressed: KeyConfigDeviceKind) -> Option<&'static str> {
+        match (self.is_controller(), pressed) {
+            (false, KeyConfigDeviceKind::Controller) => {
+                Some("profile-key-config-hint-use-controller")
+            }
+            (true, KeyConfigDeviceKind::Keyboard) => Some("profile-key-config-hint-use-keyboard"),
+            _ => None,
+        }
     }
 
     pub fn listen_hint(self) -> &'static str {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::key_config::KeyConfigDeviceKind;
 use winit::event::ElementState;
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
@@ -251,6 +252,10 @@ impl EguiLayer {
 
     pub fn key_config_controller_listening(&self) -> bool {
         self.key_config.listening.is_some_and(|active| active.target.slot().is_controller())
+    }
+
+    pub fn key_config_listen_slot(&self) -> Option<crate::config::key_config::KeyBindingSlot> {
+        self.key_config.listening.map(|active| active.target.slot())
     }
 
     pub fn cancel_key_config_listening(&mut self) {
@@ -927,7 +932,9 @@ impl EguiKeyConfigUiState {
                     target: active.target,
                 })
             }
-            _ if active.target.slot().is_controller() => EguiKeyConfigInput::Consumed,
+            _ if active.target.slot().is_controller() => {
+                EguiKeyConfigInput::WrongDevice(KeyConfigDeviceKind::Keyboard)
+            }
             _ => {
                 self.listening = None;
                 EguiKeyConfigInput::Action(EguiKeyConfigAction::Bind {
@@ -944,7 +951,12 @@ impl EguiKeyConfigUiState {
             return EguiKeyConfigInput::NotHandled;
         };
         if !active.target.slot().is_controller() {
-            return EguiKeyConfigInput::Consumed;
+            // アナログ軸の動きでは案内しない（押した時だけ）。
+            return if control.starts_with("Axis") {
+                EguiKeyConfigInput::Consumed
+            } else {
+                EguiKeyConfigInput::WrongDevice(KeyConfigDeviceKind::Controller)
+            };
         }
         self.listening = None;
         EguiKeyConfigInput::Action(EguiKeyConfigAction::Bind {
@@ -1013,7 +1025,11 @@ mod key_config_capture_tests {
     fn keyboard_listener_ignores_gamepad_and_captures_keyboard() {
         let mut state =
             EguiKeyConfigUiState { listening: Some(keyboard_target()), ..Default::default() };
-        assert_eq!(state.capture_gamepad("Button1"), EguiKeyConfigInput::Consumed);
+        assert_eq!(
+            state.capture_gamepad("Button1"),
+            EguiKeyConfigInput::WrongDevice(KeyConfigDeviceKind::Controller)
+        );
+        assert_eq!(state.capture_gamepad("Axis1+"), EguiKeyConfigInput::Consumed);
         assert!(state.listening.is_some());
         assert!(matches!(
             state.capture_keyboard("Q"),
@@ -1040,5 +1056,16 @@ mod key_config_capture_tests {
         state.listening = Some(controller_target());
         assert_eq!(state.capture_keyboard("Escape"), EguiKeyConfigInput::Consumed);
         assert!(state.listening.is_none());
+    }
+
+    #[test]
+    fn controller_listener_hints_on_keyboard_and_keeps_listening() {
+        let mut state =
+            EguiKeyConfigUiState { listening: Some(controller_target()), ..Default::default() };
+        assert_eq!(
+            state.capture_keyboard("Q"),
+            EguiKeyConfigInput::WrongDevice(KeyConfigDeviceKind::Keyboard)
+        );
+        assert!(state.listening.is_some());
     }
 }

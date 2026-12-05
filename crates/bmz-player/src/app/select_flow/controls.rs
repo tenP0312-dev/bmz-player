@@ -425,10 +425,10 @@ impl WinitApp {
         if !session.listening {
             return;
         }
-        if !matches!(
-            session.target.slot(),
-            KeyBindingSlot::KeyboardPrimary | KeyBindingSlot::KeyboardSecondary
-        ) {
+        if let Some(key) =
+            session.target.slot().device_mismatch_hint_key(KeyConfigDeviceKind::Keyboard)
+        {
+            self.show_key_config_device_hint(key);
             return;
         }
         let target = session.target;
@@ -446,7 +446,16 @@ impl WinitApp {
         let Some(session) = self.select.key_config_edit.as_ref() else {
             return;
         };
-        if !session.listening || !session.target.slot().is_controller() {
+        if !session.listening {
+            return;
+        }
+        if let Some(key) =
+            session.target.slot().device_mismatch_hint_key(KeyConfigDeviceKind::Controller)
+        {
+            // アナログ軸の動きでは案内しない（押した時だけ）。
+            if !control.starts_with("Axis") {
+                self.show_key_config_device_hint(key);
+            }
             return;
         }
         let target = session.target;
@@ -458,6 +467,12 @@ impl WinitApp {
             return;
         }
         self.commit_key_config_edit();
+    }
+
+    fn show_key_config_device_hint(&mut self, key: &str) {
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        // 通知は1件を置き換えるため、連打しても積み重ならない。
+        self.show_left_overlay_toast(text.text(key));
     }
 
     pub(super) fn clear_key_config_binding(&mut self) {

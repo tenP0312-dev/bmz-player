@@ -54,6 +54,10 @@ impl WinitApp {
         match input {
             EguiKeyConfigInput::NotHandled => false,
             EguiKeyConfigInput::Consumed => true,
+            EguiKeyConfigInput::WrongDevice(kind) => {
+                self.show_egui_key_config_device_hint(kind);
+                true
+            }
             EguiKeyConfigInput::Action(action) => {
                 self.apply_egui_key_config_action(action);
                 true
@@ -202,6 +206,21 @@ impl WinitApp {
         self.play.play_media_cache = None;
         self.suppress_select_analog_until_idle();
         true
+    }
+
+    fn show_egui_key_config_device_hint(&mut self, pressed: KeyConfigDeviceKind) {
+        let Some(slot) = self.ui.egui.as_ref().and_then(|egui| egui.key_config_listen_slot())
+        else {
+            return;
+        };
+        let Some(key) = slot.device_mismatch_hint_key(pressed) else {
+            return;
+        };
+        let message = Localizer::new(self.boot.profile_config.ui.locale()).text(key);
+        if let Some(egui) = self.ui.egui.as_mut() {
+            egui.set_key_config_status(message, true);
+        }
+        self.request_redraw();
     }
 
     fn set_egui_key_config_status(&mut self, success: bool) {

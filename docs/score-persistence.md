@@ -574,11 +574,17 @@ profiles/<profile_id>/
   `score.rev<N>.db` に移して新しい DB を始めます（消しません）。同じ `rule_revision` の `.wasm` の更新は、同じ記録に入ります。
 - 記録の区分の列（`rule_mode`）は、プロファイルの内蔵ルールの設定によらず一定（Beatoraja）です。
 - リプレイには `[judge_plugin]`（`plugin_id`・`rule_revision`・`wasm_sha256`）を書きます。
-  再生用の読み込み（`load_replay_player` / `load_replay_for_chart`）は、プラグインが無い（`data/judges/<id>.wasm` が無い）、
-  版が違う（SHA-256 が違う）ときは理由を付けて止めます。同じプラグインがあっても、プラグインのリプレイの再生は今は未対応で、
-  内蔵ルールで再生することはしません。
+  再生は、選曲のスロット再生だけで対応しています。同じプラグインの `data/judges/<id>.wasm` があり、
+  SHA-256 と `rule_revision` が記録と同じなら、そのプラグインで採点して再生します（保存はしません）。
+  プラグインが無い・版が違うときは、理由を付けて止めます。Viewer・コース・動画出力など、ほかの
+  再生用の読み込み（`load_replay_player` / `load_replay_for_chart`）は、同じプラグインがあっても止めます
+  （内蔵ルールで再生することはしません）。リプレイには内蔵ルールの種類を残さないので、プラグインの下地になる
+  内蔵ルール（プロファイルの `rule_mode`）は、再生のときの設定が使われます。
 - プラグインのプレイでは、選曲画面の成績の更新・結果の IR 取得・IR ジョブの作成をしません
-  （`StoredPlayResult.score_history_id` は 0、`score_data_changed` は偽）。結果画面は、バッジと「IR に送りません」の表示だけを出します（[rule.md](rule.md#判定プラグインの選び方)）。選曲画面での表示は次の変更です。
+  （`StoredPlayResult.score_history_id` は 0、`score_data_changed` は偽）。結果画面は、バッジと「IR に送りません」の表示を出します（[rule.md](rule.md#判定プラグインの選び方)）。
+  選曲画面は、プラグインを選んでいる間、`judges/<plugin_id>/score.db`（区分は beatoraja で一定）の点数・ランプ・
+  リプレイのスロットだけを表示し、内蔵ルールの `score.db` は読みません。まだ記録が無いプラグインは、空の `score.db` を作って読みます。
+  プラグインのプレイが終わると、一覧をその DB から読み直します。
 - IR：`JudgeId::ir_eligible()` が偽の判定は、ジョブを作る所（`enqueue_ir_jobs`）、送る直前（`ensure_score_payload_allowed`）、
   コース送信（`course_rule_allows_ir`）、一括登録（履歴の `rule_mode` を見て投入しない）のどれでも止まります。
 - 戻すときは `judges/` を消すだけです。既存の `score.db` には触りません。

@@ -257,7 +257,11 @@ impl WinitApp {
         phase.complete();
         let phase = StartupPhase::begin(startup_started_at, "select_folder_summary_runtime");
         let select_folder_summary_ln_policy = boot.profile_config.play.ln_mode_policy;
-        let select_folder_summary_rule_mode = boot.profile_config.play.rule_mode;
+        let select_folder_summary_rule_mode = crate::judge_plugins::select_score_source(
+            &boot.profile_paths,
+            &boot.profile_config.play,
+        )
+        .rule_mode;
         let select_folder_summaries = if viewer_mode {
             let summaries = SelectFolderSummaryRuntime::disabled(
                 &folder_stack,
@@ -269,7 +273,12 @@ impl WinitApp {
         } else {
             phase.result(SelectFolderSummaryRuntime::new(
                 boot.app_paths.library_db.clone(),
-                boot.profile_paths.score_db.clone(),
+                crate::judge_plugins::select_score_source(
+                    &boot.profile_paths,
+                    &boot.profile_config.play,
+                )
+                .score_db,
+                boot.profile_paths.root_dir.clone(),
                 &folder_stack,
                 select_folder_summary_ln_policy,
                 select_folder_summary_rule_mode,
@@ -332,6 +341,7 @@ impl WinitApp {
                 last_fail_measure: None,
                 course_builder: None,
                 select_items,
+                plugin_view_db: RefCell::new(None),
                 replay_slot_cache: RefCell::new(None),
                 select_distribution_cache: RefCell::new(HashMap::new()),
                 lr2_select_cache: Box::default(),

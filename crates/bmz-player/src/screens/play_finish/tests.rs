@@ -1253,6 +1253,7 @@ fn judge_plugin_play_is_saved_only_in_its_own_records_and_not_sent_to_ir() {
         auto_save: true,
         slot_rules: crate::config::profile_config::default_slot_rules(),
     };
+    let mut replayed = session();
     let mut session = session();
     session.install_plugin_rule(crate::judge_plugins::test_support::fixed_window_rule());
     assert!(session.judge.plugin().is_some());
@@ -1270,6 +1271,14 @@ fn judge_plugin_play_is_saved_only_in_its_own_records_and_not_sent_to_ir() {
         },
     );
     assert_eq!(outcome.events.len(), 1);
+    session.replay_recorder.events.push(bmz_core::replay::ReplayEvent {
+        applied_after: None,
+        lane: Lane::Key1,
+        kind: InputKind::Press,
+        time: TimeUs(5_000),
+        device_kind: InputDeviceKind::Keyboard,
+        scratch_direction: None,
+    });
     for event in &outcome.events {
         session.score.apply(event);
         session.gauge.apply_judge(event.judge, 1.0);
@@ -1348,6 +1357,20 @@ fn judge_plugin_play_is_saved_only_in_its_own_records_and_not_sent_to_ir() {
             rule_revision: 1,
             wasm_sha256: "test-sha256".into(),
         })
+    );
+
+    // 同じプラグインで入力を再生すると、記録したときと同じ判定・点数になる。
+    replayed.install_plugin_rule(crate::judge_plugins::test_support::fixed_window_rule());
+    let chart = replayed.chart.clone();
+    for input in replay.player().poll_until(TimeUs(i64::MAX / 4)) {
+        for event in replayed.judge.process_input(&chart, input).events {
+            replayed.score.apply(&event);
+        }
+    }
+    assert_eq!(
+        (replayed.score.judges.slow_pgreat, replayed.score.points),
+        (1, 1_000),
+        "replaying with the same plugin reproduces the recorded judgement"
     );
 
     std::fs::remove_dir_all(root).unwrap();

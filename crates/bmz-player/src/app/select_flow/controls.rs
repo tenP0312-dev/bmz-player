@@ -571,10 +571,36 @@ impl WinitApp {
             return;
         }
 
+        let score_source = crate::judge_plugins::select_score_source(
+            &self.boot.profile_paths,
+            &self.boot.profile_config.play,
+        );
+        if before.judge_plugin != after.judge_plugin {
+            // 成績の読み先の DB が変わるので、フォルダの集計の作業スレッドを作り直す。
+            match SelectFolderSummaryRuntime::new(
+                self.boot.app_paths.library_db.clone(),
+                score_source.score_db.clone(),
+                self.boot.profile_paths.root_dir.clone(),
+                &self.select.folder_stack,
+                self.boot.profile_config.play.ln_mode_policy,
+                score_source.rule_mode,
+            ) {
+                Ok(runtime) => self.select.select_folder_summaries = runtime,
+                Err(error) => tracing::warn!(%error, "failed to rebuild folder summaries"),
+            }
+            *self.select.plugin_view_db.borrow_mut() = None;
+            if let Some(id) = &after.judge_plugin {
+                let mut args = FluentArgs::new();
+                args.set("name", id.clone());
+                let text = Localizer::new(self.boot.profile_config.ui.locale());
+                self.show_left_overlay_toast(text.format("toast-select-judge-plugin", &args));
+            }
+            self.select.replay_slot_cache.replace(None);
+        }
         self.select.select_folder_summaries.sync_score_context(
             &mut self.select.select_items,
             self.boot.profile_config.play.ln_mode_policy,
-            self.boot.profile_config.play.rule_mode,
+            score_source.rule_mode,
         );
         self.reload_select_items();
         self.invalidate_play_preload();

@@ -67,17 +67,43 @@ impl Lr2SelectCache {
 }
 
 impl WinitApp {
+    /// 選曲画面の成績を読む DB と区分で `f` を呼ぶ。判定プラグインを選んでいるときは、その記録先
+    /// （区分は beatoraja で一定）。内蔵ルールでは `score.db` と選んでいるルール。
+    pub(super) fn with_select_score_db<R>(
+        &self,
+        f: impl FnOnce(&crate::storage::score_db::ScoreDatabase, RuleMode) -> R,
+    ) -> Option<R> {
+        let source = crate::judge_plugins::select_score_source(
+            &self.boot.profile_paths,
+            &self.boot.profile_config.play,
+        );
+        if source.plugin.is_none() {
+            return Some(f(&self.boot.score_db, source.rule_mode));
+        }
+        let mut cache = self.select.plugin_view_db.borrow_mut();
+        if cache.as_ref().is_none_or(|(path, _)| *path != source.score_db) {
+            let db = crate::storage::score_db::ScoreDatabase::open_read_only(&source.score_db)
+                .inspect_err(|error| tracing::warn!(%error, "failed to open judge plugin records"))
+                .ok()?;
+            *cache = Some((source.score_db, db));
+        }
+        cache.as_ref().map(|(_, db)| f(db, source.rule_mode))
+    }
+
     pub(super) fn selected_same_folder_difficulties(
         &self,
     ) -> Option<[SelectSameFolderDifficulty; 5]> {
         let folder = &self.selected_chart_row()?.chart.as_ref()?.folder_path;
-        self.select.lr2_select_cache.borrow_mut().folder_difficulties(
-            &self.boot.library_db,
-            &self.boot.score_db,
-            folder,
-            self.boot.profile_config.play.ln_mode_policy,
-            self.boot.profile_config.play.rule_mode,
-        )
+        self.with_select_score_db(|score_db, rule_mode| {
+            self.select.lr2_select_cache.borrow_mut().folder_difficulties(
+                &self.boot.library_db,
+                score_db,
+                folder,
+                self.boot.profile_config.play.ln_mode_policy,
+                rule_mode,
+            )
+        })
+        .flatten()
     }
 
     /// LR2 clear-option history of the selected chart, cached per chart.
@@ -93,14 +119,18 @@ impl WinitApp {
         {
             return bits;
         }
-        let bits = crate::screens::select_model::lr2_clear_option_history(
-            &self.boot.score_db,
-            chart,
-            self.boot.profile_config.play.ln_mode_policy,
-            self.boot.profile_config.play.rule_mode,
-        )
-        .inspect_err(|error| tracing::warn!(%error, "failed to load clear option history"))
-        .ok();
+        let bits = self
+            .with_select_score_db(|score_db, rule_mode| {
+                crate::screens::select_model::lr2_clear_option_history(
+                    score_db,
+                    chart,
+                    self.boot.profile_config.play.ln_mode_policy,
+                    rule_mode,
+                )
+                .inspect_err(|error| tracing::warn!(%error, "failed to load clear option history"))
+                .ok()
+            })
+            .flatten();
         self.select
             .lr2_select_cache
             .borrow_mut()

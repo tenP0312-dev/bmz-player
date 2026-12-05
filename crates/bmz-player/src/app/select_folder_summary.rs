@@ -95,13 +95,14 @@ impl SelectFolderSummaryRuntime {
     pub(super) fn new(
         library_db_path: PathBuf,
         score_db_path: PathBuf,
+        profile_root: PathBuf,
         folder_stack: &[String],
         ln_policy: LnPolicySetting,
         rule_mode: RuleMode,
     ) -> Result<Self> {
         let (request_tx, request_rx) = mpsc::channel();
         let (result_tx, result_rx) = mpsc::channel();
-        spawn_worker(library_db_path, score_db_path, request_rx, result_tx)?;
+        spawn_worker(library_db_path, score_db_path, profile_root, request_rx, result_tx)?;
         Ok(Self {
             requests: HashMap::new(),
             summaries: HashMap::new(),
@@ -297,6 +298,7 @@ impl SelectFolderSummaryRuntime {
 fn spawn_worker(
     library_db_path: PathBuf,
     score_db_path: PathBuf,
+    profile_root: PathBuf,
     request_rx: Receiver<SelectFolderSummaryWorkerCommand>,
     result_tx: mpsc::Sender<SelectFolderSummaryResult>,
 ) -> Result<()> {
@@ -349,13 +351,10 @@ fn spawn_worker(
                     let (library_db, score_db) = databases.as_ref().expect("databases initialized");
                     if matches!(request.kind, SelectRowKind::Command | SelectRowKind::NewSongFolder)
                     {
-                        let profile_root = score_db_path
-                            .parent()
-                            .context("score database has no profile directory")?;
                         return crate::screens::select_model::virtual_folder_summary(
                             library_db,
                             score_db,
-                            profile_root,
+                            &profile_root,
                             &request.path,
                             request.ln_policy_setting,
                             request.rule_mode,

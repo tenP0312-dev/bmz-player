@@ -470,27 +470,42 @@ impl std::fmt::Display for ReplayJudgePluginError {
 
 impl std::error::Error for ReplayJudgePluginError {}
 
+/// プラグインのリプレイを再生しない読み込み（Viewer・コース・動画出力など）は、
+/// 同じプラグインがあっても止める。再生できるのは、選曲のスロット再生だけ。
 pub fn ensure_replay_judge_plugin_available(replay: &ReplayFile) -> Result<()> {
-    let Some(plugin) = &replay.judge_plugin else { return Ok(()) };
+    match replay_judge_plugin_file(replay)? {
+        Some(file) => Err(ReplayJudgePluginError::NotSupportedYet(file.id).into()),
+        None => Ok(()),
+    }
+}
+
+/// リプレイを記録したプラグインのファイル。内蔵ルールのリプレイは `None`。
+/// プラグインが無い・`.wasm` の SHA-256 が違うときはエラー。
+pub fn replay_judge_plugin_file(
+    replay: &ReplayFile,
+) -> Result<Option<crate::judge_plugins::JudgePluginFile>> {
+    let Some(plugin) = &replay.judge_plugin else { return Ok(None) };
     let dir = crate::paths::resolve_app_paths()
         .map(|paths| crate::judge_plugins::judges_dir(&paths))
         .unwrap_or_default();
-    Err(judge_plugin_replay_error(plugin, &dir).into())
+    Ok(Some(matching_plugin_file(plugin, &dir)?))
 }
 
-fn judge_plugin_replay_error(plugin: &ReplayJudgePlugin, dir: &Path) -> ReplayJudgePluginError {
-    let installed = crate::judge_plugins::list_plugin_files(dir)
+fn matching_plugin_file(
+    plugin: &ReplayJudgePlugin,
+    dir: &Path,
+) -> Result<crate::judge_plugins::JudgePluginFile, ReplayJudgePluginError> {
+    let file = crate::judge_plugins::list_plugin_files(dir)
         .into_iter()
         .find(|file| file.id == plugin.plugin_id)
-        .and_then(|file| std::fs::read(file.path).ok())
-        .map(|bytes| crate::judge_plugins::wasm_sha256_hex(&bytes));
-    match installed {
-        None => ReplayJudgePluginError::Missing(plugin.plugin_id.clone()),
-        Some(sha) if sha != plugin.wasm_sha256 => {
-            ReplayJudgePluginError::Different(plugin.plugin_id.clone())
-        }
-        Some(_) => ReplayJudgePluginError::NotSupportedYet(plugin.plugin_id.clone()),
+        .ok_or_else(|| ReplayJudgePluginError::Missing(plugin.plugin_id.clone()))?;
+    let installed = std::fs::read(&file.path)
+        .map(|bytes| crate::judge_plugins::wasm_sha256_hex(&bytes))
+        .map_err(|_| ReplayJudgePluginError::Missing(plugin.plugin_id.clone()))?;
+    if installed != plugin.wasm_sha256 {
+        return Err(ReplayJudgePluginError::Different(plugin.plugin_id.clone()));
     }
+    Ok(file)
 }
 
 pub fn load_replay_player_for_chart(path: &Path, chart_sha256: [u8; 32]) -> Result<ReplayPlayer> {
@@ -499,11 +514,21 @@ pub fn load_replay_player_for_chart(path: &Path, chart_sha256: [u8; 32]) -> Resu
 }
 
 pub fn load_replay_for_chart(path: &Path, chart_sha256: [u8; 32]) -> Result<ReplayFile> {
+    let replay = load_replay_for_chart_allowing_plugin(path, chart_sha256)?;
+    ensure_replay_judge_plugin_available(&replay)?;
+    Ok(replay)
+}
+
+/// `load_replay_for_chart` から、プラグインの確認だけを外したもの。呼ぶ側が
+/// `replay_judge_plugin_file` で確かめ、同じプラグインで採点して再生する。
+pub fn load_replay_for_chart_allowing_plugin(
+    path: &Path,
+    chart_sha256: [u8; 32],
+) -> Result<ReplayFile> {
     let replay = load_replay(path)?;
     if replay.chart_sha256_bytes()? != chart_sha256 {
         bail!("replay chart hash does not match selected chart");
     }
-    ensure_replay_judge_plugin_available(&replay)?;
     Ok(replay)
 }
 
@@ -528,6 +553,29 @@ pub fn load_replay_for_chart_policy_and_double_option(
     double_option: DoubleOptionScoreBucket,
 ) -> Result<ReplayFile> {
     let replay = load_replay_for_chart_and_policy(path, chart_sha256, ln_policy)?;
+    check_double_option(replay, double_option)
+}
+
+/// 選曲のスロット再生用。プラグインのリプレイも読む（プラグインの確認は呼ぶ側）。
+pub fn load_slot_replay_allowing_plugin(
+    path: &Path,
+    chart_sha256: [u8; 32],
+    ln_policy: LnScorePolicy,
+    double_option: DoubleOptionScoreBucket,
+) -> Result<ReplayFile> {
+    let replay = load_replay_for_chart_allowing_plugin(path, chart_sha256)?;
+    if !replay.ln_policy.is_empty()
+        && LnScorePolicy::from_str_opt(&replay.ln_policy) != Some(ln_policy)
+    {
+        bail!("replay long note policy does not match selected chart policy");
+    }
+    check_double_option(replay, double_option)
+}
+
+fn check_double_option(
+    replay: ReplayFile,
+    double_option: DoubleOptionScoreBucket,
+) -> Result<ReplayFile> {
     if replay.double_option_bucket() != double_option {
         bail!("replay double option does not match selected score bucket");
     }
@@ -658,21 +706,18 @@ mod tests {
         };
         // プラグインが無い。
         assert_eq!(
-            judge_plugin_replay_error(&recorded, dir.path()),
+            matching_plugin_file(&recorded, dir.path()).unwrap_err(),
             ReplayJudgePluginError::Missing("osu".into())
         );
         // 別の `.wasm`（版が違う）。
         std::fs::write(dir.path().join("osu.wasm"), b"other").unwrap();
         assert_eq!(
-            judge_plugin_replay_error(&recorded, dir.path()),
+            matching_plugin_file(&recorded, dir.path()).unwrap_err(),
             ReplayJudgePluginError::Different("osu".into())
         );
-        // 同じ `.wasm`でも、プラグインのリプレイの再生は今は未対応（内蔵ルールで再生しない）。
+        // 同じ `.wasm` なら、そのファイルが返る（再生は選曲のスロット再生だけ）。
         std::fs::write(dir.path().join("osu.wasm"), b"recorded").unwrap();
-        assert_eq!(
-            judge_plugin_replay_error(&recorded, dir.path()),
-            ReplayJudgePluginError::NotSupportedYet("osu".into())
-        );
+        assert_eq!(matching_plugin_file(&recorded, dir.path()).unwrap().id, "osu");
         assert!(
             ReplayJudgePluginError::Missing("osu".into())
                 .to_string()

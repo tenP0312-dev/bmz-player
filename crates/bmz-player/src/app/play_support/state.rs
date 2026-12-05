@@ -240,10 +240,12 @@ pub(in crate::app) struct CurrentPlayOptions {
     pub(in crate::app) session_mode: SessionMode,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::app) struct SelectScoreContext {
     pub(in crate::app) rule_mode: RuleMode,
     pub(in crate::app) ln_mode_policy: LnPolicySetting,
+    /// 判定プラグインを選んでいるとき、その id（成績の読み先が変わる）。
+    pub(in crate::app) judge_plugin: Option<String>,
 }
 
 impl SelectScoreContext {
@@ -252,7 +254,11 @@ impl SelectScoreContext {
     }
 
     pub(in crate::app) fn from_play(play: &PlayDefaultsConfig) -> Self {
-        Self { rule_mode: play.rule_mode, ln_mode_policy: play.ln_mode_policy }
+        Self {
+            rule_mode: play.rule_mode,
+            ln_mode_policy: play.ln_mode_policy,
+            judge_plugin: play.judge_plugin.clone(),
+        }
     }
 }
 

@@ -656,6 +656,7 @@ fn saved_result_updates_select_lamps_before_the_list_worker_finishes() {
     app.select.select_folder_summaries = SelectFolderSummaryRuntime::new(
         app.boot.app_paths.library_db.clone(),
         app.boot.profile_paths.score_db.clone(),
+        app.boot.profile_paths.root_dir.clone(),
         &app.select.folder_stack,
         app.boot.profile_config.play.ln_mode_policy,
         app.boot.profile_config.play.rule_mode,

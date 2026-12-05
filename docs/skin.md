@@ -2397,6 +2397,23 @@ Rule Modeは次のindexとlabelを使います。ルール名を文字列で比�
 | 2 | `DX` | 1990 |
 
 `ref=1987`はnumber / event index / imageset refでは上表のindex、textではlabelを返します。
+判定プラグインを選んでいるときも、ref 1987とoption 1988〜1990は下地の内蔵ルール
+（プラグインの`rule_mode`）のままです。text 1011〜1015も内蔵ルール名のままで、プラグイン名は入りません。
+
+### BMZ Judge Plugin Refs
+
+判定プラグイン（`data/judges/`）の名前を出すBMZ独自拡張です。beatoraja互換ではありません。
+内蔵3ルールのref / optionの意味は変えていません。
+
+| ID | kind | meaning |
+| ---: | --- | --- |
+| 1991 | text | 判定プラグインの名前（プラグイン id）。内蔵ルールのときは空文字列 |
+| 1992 | option | 判定プラグインのときだけtrue。内蔵ルールのときはfalse（`op: [-1992]`で内蔵ルールのとき有効） |
+
+Selectは選んでいる判定、Decide / Playは開始する試行の判定、Resultはそのプレイの判定を返します。
+Selectでプラグインのファイルが`data/judges/`に無いときも、選んでいるidを返します。
+Luaでは`main_state.text(1991)` / `main_state.option(1992)`で参照できます。
+Luaのロード時（スキンを読み込む時点）の状態には入りません。描画時の値を使ってください。
 Selectでは現在のprofile設定、Decide / Playでは開始する試行のScoreKeyを使います。
 Resultは主ルールから開き、比較成績を選ぶと表示値が切り替わります。Replayとコースでは試行開始時に固定したルールを使います。
 
@@ -3248,7 +3265,7 @@ select snapshotへ予定配置を設定します。
 
 ### BMZ Hispeed Mode Refs
 
-`1900..1996`はBMZ共通extension、`1997..1999`はLR2変換のJudge Detail用に予約し、
+`1900..1996`はBMZ共通extension（判定プラグインはtext 1991 / option 1992）、`1997..1999`はLR2変換のJudge Detail用に予約し、
 `19000`以降はBMZの高位extensionとして扱います。beatoraja互換ref / option / timerと
 衝突させないため、BMZ独自状態はこれらの管理済み範囲へ追加します。
 

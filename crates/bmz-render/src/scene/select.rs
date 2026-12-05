@@ -104,6 +104,8 @@ pub struct SelectSnapshot {
     pub select_ln_mode: String,
     /// BMZ extension: current profile scoring rule mode index.
     pub rule_mode_index: usize,
+    /// BMZ extension: judge plugin name currently selected (`None` = built-in rule).
+    pub judge_plugin_name: Option<std::sync::Arc<str>>,
     /// BMZ extension: current profile LN setting index before normalization.
     pub ln_policy_setting_index: usize,
     /// BMZ extension: selected chart/course score-key LN policy index.
@@ -348,6 +350,7 @@ impl Default for SelectSnapshot {
             select_sort: String::new(),
             select_ln_mode: String::new(),
             rule_mode_index: 0,
+            judge_plugin_name: None,
             ln_policy_setting_index: 0,
             ln_score_policy_index: None,
             judge_algorithm: String::new(),

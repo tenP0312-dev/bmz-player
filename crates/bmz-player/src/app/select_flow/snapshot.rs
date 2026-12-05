@@ -464,6 +464,13 @@ impl WinitApp {
             rule_mode_index: crate::skin_extension::rule_mode_index(
                 self.boot.profile_config.play.rule_mode,
             ),
+            judge_plugin_name: self
+                .boot
+                .profile_config
+                .play
+                .judge_plugin
+                .as_deref()
+                .map(Into::into),
             ln_policy_setting_index: crate::skin_extension::ln_policy_setting_index(
                 ln_policy_setting,
             ),

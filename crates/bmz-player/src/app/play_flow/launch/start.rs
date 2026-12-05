@@ -269,6 +269,7 @@ impl WinitApp {
         self.resolve_play_target_from_cache(chart_id, &mut options);
         if let Some(score_key) = self.play_skin_score_key_for_chart_id(chart_id, &options) {
             snapshot.rule_mode_index = crate::skin_extension::rule_mode_index(score_key.rule_mode);
+            snapshot.judge_plugin_name = options.judge_plugin.as_ref().map(|rule| rule.id().into());
             snapshot.ln_score_policy_index =
                 Some(crate::skin_extension::ln_score_policy_index(score_key.ln_policy));
         }

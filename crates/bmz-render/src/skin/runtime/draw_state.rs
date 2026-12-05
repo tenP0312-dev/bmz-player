@@ -72,6 +72,8 @@ pub struct SkinDrawState {
     pub result_ln_mode_index: Option<usize>,
     /// BMZ extension: frozen scoring rule mode (0=BEATORAJA, 1=LR2ORAJA, 2=DX).
     pub rule_mode_index: usize,
+    /// BMZ extension: judge plugin name (`None` = built-in rule).
+    pub judge_plugin_name: Option<std::sync::Arc<str>>,
     /// BMZ extension: Select profile LN setting before chart normalization.
     pub ln_policy_setting_index: Option<usize>,
     /// BMZ extension: chart/attempt score-key LN policy after normalization.
@@ -589,6 +591,7 @@ impl Default for SkinDrawState {
             chart_has_long_notes: None,
             result_ln_mode_index: None,
             rule_mode_index: 0,
+            judge_plugin_name: None,
             ln_policy_setting_index: None,
             ln_score_policy_index: None,
             select_gauge_index: 2,

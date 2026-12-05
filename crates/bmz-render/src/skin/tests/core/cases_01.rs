@@ -414,6 +414,28 @@ fn bmz_rule_and_ln_policy_refs_keep_setting_score_key_and_effective_mode_separat
 }
 
 #[test]
+fn judge_plugin_name_text_and_option_follow_the_selected_plugin() {
+    let text = SkinTextState::default();
+    let builtin = SkinDrawState { rule_mode_index: 1, ..SkinDrawState::default() };
+    assert_eq!(skin_main_state_text(SKIN_TEXT_BMZ_JUDGE_PLUGIN_NAME, Some(&builtin), &text), "");
+    assert!(!test_skin_op(SKIN_OPTION_BMZ_JUDGE_PLUGIN, &[], &builtin));
+
+    let plugin = SkinDrawState {
+        rule_mode_index: 1,
+        judge_plugin_name: Some("osu".into()),
+        ..SkinDrawState::default()
+    };
+    assert_eq!(skin_main_state_text(SKIN_TEXT_BMZ_JUDGE_PLUGIN_NAME, Some(&plugin), &text), "osu");
+    assert!(test_skin_op(SKIN_OPTION_BMZ_JUDGE_PLUGIN, &[], &plugin));
+    // The built-in rule refs keep the base rule; the plugin does not change them.
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_RULE_MODE, &plugin), Some(1));
+    assert!(test_skin_op(SKIN_OPTION_BMZ_RULE_MODE_BASE + 1, &[], &plugin));
+    assert_eq!(skin_main_state_text(1011, Some(&plugin), &text), "");
+    let lua_text = lua_main_state_text_values(&plugin, &text);
+    assert_eq!(lua_text.get(&SKIN_TEXT_BMZ_JUDGE_PLUGIN_NAME).map(String::as_str), Some("osu"));
+}
+
+#[test]
 fn result_rule_refs_follow_the_displayed_rule_and_keep_primary_details() {
     let mut state = SkinDrawState {
         rule_mode_index: 2,

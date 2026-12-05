@@ -529,6 +529,8 @@ pub struct RenderSnapshot {
     pub replay_playback: bool,
     /// BMZ extension: frozen scoring rule mode index for Decide/Play.
     pub rule_mode_index: usize,
+    /// BMZ extension: judge plugin name for Decide/Play (`None` = built-in rule).
+    pub judge_plugin_name: Option<std::sync::Arc<str>>,
     /// BMZ extension: normalized LN policy index stored in the score key.
     pub ln_score_policy_index: Option<usize>,
     /// プラクティス再生中かどうか。beatoraja OPTION_PRACTICE (1080) 用。

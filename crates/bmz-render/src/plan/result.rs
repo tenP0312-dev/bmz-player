@@ -172,6 +172,7 @@ pub(super) fn build_result_skin_draw_state(
         chart_has_long_notes: Some(snapshot.has_long_notes),
         result_ln_mode_index: Some(snapshot.ln_mode_index),
         rule_mode_index: snapshot.rule_mode_index,
+        judge_plugin_name: snapshot.judge_plugin_name.clone(),
         ln_score_policy_index: snapshot.ln_score_policy_index,
         assist_flags: snapshot.assist_flags,
         assist_extra_note_depth: snapshot.assist_extra_note_depth,

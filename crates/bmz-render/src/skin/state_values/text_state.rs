@@ -288,6 +288,10 @@ pub(super) fn skin_main_state_text(
                 )
             })
             .unwrap_or_default(),
+        SKIN_TEXT_BMZ_JUDGE_PLUGIN_NAME => draw_state
+            .and_then(|state| state.judge_plugin_name.as_deref())
+            .unwrap_or_default()
+            .to_string(),
         SKIN_REF_BMZ_RULE_MODE => draw_state
             .map(|state| rule_mode_label(state.displayed_rule_mode_index()).to_string())
             .unwrap_or_default(),
@@ -463,6 +467,7 @@ pub(super) fn lua_main_state_text_values(
         SKIN_REF_BMZ_SCORE_GRADE_NEXT,
         SKIN_REF_BMZ_SCORE_GRADE_NEAREST,
         SKIN_REF_BMZ_RULE_MODE,
+        SKIN_TEXT_BMZ_JUDGE_PLUGIN_NAME,
         STRING_PRIMARY_SCORING_RULE,
         STRING_DISPLAY_SCORING_RULE,
         STRING_CONFIGURED_PRIMARY_SCORING_RULE,

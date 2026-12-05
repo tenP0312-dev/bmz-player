@@ -38,6 +38,9 @@ impl GameplayRuntime {
         {
             consider(point.time.0.saturating_add(delay));
         }
+        if let Some(deadline) = session.judge.plugin_deadline() {
+            consider(deadline.0.saturating_add(delay));
+        }
         if let Some(time) = crate::session::conditional::next_evaluation(session) {
             consider(time.0);
         }

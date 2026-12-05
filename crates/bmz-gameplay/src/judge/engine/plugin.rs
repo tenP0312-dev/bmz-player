@@ -92,6 +92,57 @@ impl JudgeEngine {
         }
     }
 
+    /// 「次の締め切り」に達していれば Deadline を渡し、答えの辺を順に通常の入力として処理する。
+    pub(super) fn run_plugin_deadline(
+        &mut self,
+        chart: &PlayableChart,
+        now: TimeUs,
+        judge_time_offset: i64,
+    ) -> super::JudgeOutcome {
+        let mut outcome = super::JudgeOutcome::default();
+        if self.plugin_failure.is_some() {
+            return outcome;
+        }
+        let Some(rule) = self.plugin.clone() else { return outcome };
+        let Some(deadline) = rule.pending_deadline().filter(|&d| now.0 >= d) else {
+            return outcome;
+        };
+        let event = Event::new(EventKind::Deadline, Lane::ALL[0], deadline);
+        let response = match rule.call(&event) {
+            Ok(response) => response,
+            Err(error) => {
+                self.fail_plugin(error);
+                return outcome;
+            }
+        };
+        if response.edges.iter().any(|edge| edge.time_us > deadline) {
+            self.fail_plugin("an input edge is later than the deadline");
+            return outcome;
+        }
+        for edge in response.edges {
+            let input = InputEvent {
+                source: bmz_core::input::InputSource::Human,
+                lane: edge.lane,
+                kind: if edge.press { InputKind::Press } else { InputKind::Release },
+                time: TimeUs(edge.time_us),
+                device_kind: bmz_core::input::InputDeviceKind::Keyboard,
+                scratch_direction: None,
+            };
+            let judge_time = TimeUs(edge.time_us + judge_time_offset);
+            let edge_outcome = self.process_edge_at(chart, input, judge_time);
+            super::helpers::append_outcome(&mut outcome, edge_outcome);
+        }
+        outcome
+    }
+
+    /// プラグインの次の締め切り（絶対時刻 µs）。gameplay スレッドの起床に使う。
+    pub fn plugin_deadline(&self) -> Option<TimeUs> {
+        if self.plugin_failure.is_some() {
+            return None;
+        }
+        self.plugin.as_ref()?.pending_deadline().map(TimeUs)
+    }
+
     pub(super) fn plugin_press(
         &mut self,
         chart: &PlayableChart,
@@ -246,6 +297,62 @@ pub(super) fn release_judge(
             failure.get_or_insert_with(|| error.to_string());
             plain
         }
+    }
+}
+
+/// LN / CN / HCN の終端に、離されないまま達したときの判定。聞かないときは `default_judge`
+/// （LN は始点の判定、CN / HCN は POOR）のまま。候補は「押している途中のノーツ」1 つ。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn long_end_judge(
+    plugin: &Option<Arc<PluginRule>>,
+    failure: &mut Option<String>,
+    chart: &PlayableChart,
+    lane: Lane,
+    active: &ActiveLongNote,
+    now: TimeUs,
+    default_judge: Judge,
+) -> (Judge, JudgementOverrides) {
+    let plain = (default_judge, JudgementOverrides::default());
+    let Some(rule) = plugin else { return plain };
+    if failure.is_some() || !rule.wants(EventKind::LongEnd) {
+        return plain;
+    }
+    let mut event = Event::new(EventKind::LongEnd, lane, now.0);
+    event.aux_time_us = active.started_at.0;
+    event.holding = true;
+    event.candidates = vec![long_candidate(chart, active, rule, now)];
+    match rule.call(&event) {
+        Ok(response) => {
+            let judge = response.verdict.map_or(default_judge, |v| v.judge);
+            (judge, overrides_of(&response))
+        }
+        Err(error) => {
+            failure.get_or_insert_with(|| error.to_string());
+            plain
+        }
+    }
+}
+
+fn long_candidate(
+    chart: &PlayableChart,
+    active: &ActiveLongNote,
+    rule: &PluginRule,
+    now: TimeUs,
+) -> Candidate {
+    let start_time =
+        chart.note_by_id(active.start_note_id).map_or(active.started_at.0, |n| n.time.0);
+    Candidate {
+        kind: match active.mode {
+            LongNoteMode::Ln | LongNoteMode::Hln => NoteKind::Ln,
+            LongNoteMode::Cn => NoteKind::Cn,
+            LongNoteMode::Hcn => NoteKind::Hcn,
+        },
+        state: NoteState::Holding,
+        note_time_us: start_time,
+        end_time_us: active.end.end_time.0,
+        delta_us: rule
+            .rounded_delta_us(now.0, active.end.end_time.0)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
     }
 }
 

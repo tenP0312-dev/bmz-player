@@ -664,6 +664,8 @@ pub enum EguiKeyConfigAction {
 pub enum EguiKeyConfigInput {
     NotHandled,
     Consumed,
+    /// 入力待ちのスロットと違う種類の機器が押された。割り当てず、入力待ちも続ける。
+    WrongDevice(crate::config::key_config::KeyConfigDeviceKind),
     Action(EguiKeyConfigAction),
 }
 

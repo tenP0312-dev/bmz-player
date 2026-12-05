@@ -992,3 +992,24 @@ fn restoring_one_action_binding_returns_to_default() {
     restore_play_binding_default(&mut profile.input, KeyMode::K7, e4).unwrap();
     assert_eq!(format_play_binding(&profile, KeyMode::K7, e4), default_text);
 }
+
+#[test]
+fn device_mismatch_hint_only_for_other_device_kind() {
+    use super::KeyConfigDeviceKind::{Controller, Keyboard};
+    for slot in [KeyBindingSlot::KeyboardPrimary, KeyBindingSlot::KeyboardSecondary] {
+        assert_eq!(
+            slot.device_mismatch_hint_key(Controller),
+            Some("profile-key-config-hint-use-controller")
+        );
+        assert_eq!(slot.device_mismatch_hint_key(Keyboard), None);
+    }
+    for slot in
+        [KeyBindingSlot::Controller, KeyBindingSlot::Controller1P, KeyBindingSlot::Controller2P]
+    {
+        assert_eq!(
+            slot.device_mismatch_hint_key(Keyboard),
+            Some("profile-key-config-hint-use-keyboard")
+        );
+        assert_eq!(slot.device_mismatch_hint_key(Controller), None);
+    }
+}

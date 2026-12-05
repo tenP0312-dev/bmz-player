@@ -125,7 +125,7 @@ fn plugin_tick_gauge_delta_is_applied_instead_of_the_hcn_table() {
 
 #[test]
 fn plugin_gauge_change_can_be_a_ratio_of_the_current_or_remaining_gauge() {
-    use bmz_judge_plugin::GaugeBasis;
+    use bmz_judge_plugin::{GaugeBasis, GaugeBelow, GaugeScale};
     let tick = |gauge_delta, gauge_basis| crate::judge::model::HoldGaugeEvent {
         lane: Lane::Key1,
         time: TimeUs(100_000),
@@ -140,12 +140,32 @@ fn plugin_gauge_change_can_be_a_ratio_of_the_current_or_remaining_gauge() {
     let before = session.gauge.current().value;
     assert!((before - 20.0).abs() < 1e-3);
     // 今の値の -10%（20.00% × -0.1 = -2.00%）。
-    apply_judge_outcome(&mut session, outcome(tick(-1_000, GaugeBasis::OfCurrent)));
+    apply_judge_outcome(
+        &mut session,
+        outcome(tick(-1_000, GaugeBasis::new(GaugeScale::OfCurrent))),
+    );
     assert!((session.gauge.current().value - 18.0).abs() < 1e-3);
     // 残りの 25%（(100 - 18)% × 0.25 = 20.50%）。
-    apply_judge_outcome(&mut session, outcome(tick(2_500, GaugeBasis::OfRemaining)));
+    apply_judge_outcome(
+        &mut session,
+        outcome(tick(2_500, GaugeBasis::new(GaugeScale::OfRemaining))),
+    );
     assert!((session.gauge.current().value - 38.5).abs() < 1e-3);
     // 絶対値は今までどおり。
-    apply_judge_outcome(&mut session, outcome(tick(-500, GaugeBasis::Absolute)));
+    apply_judge_outcome(&mut session, outcome(tick(-500, GaugeBasis::new(GaugeScale::Absolute))));
     assert!((session.gauge.current().value - 33.5).abs() < 1e-3);
+    // 条件つき（Issue #123）：今の値（33.50%）がしきい値より下なら、「下の量」を使う。
+    let below = |threshold, delta| GaugeBasis {
+        scale: GaugeScale::Absolute,
+        below: Some(GaugeBelow { threshold, delta }),
+    };
+    // しきい値 30.00% より上（33.50%）：通常の量（-1.00%）。
+    apply_judge_outcome(&mut session, outcome(tick(-100, below(3_000, -50))));
+    assert!((session.gauge.current().value - 32.5).abs() < 1e-3);
+    // しきい値 40.00% より下（32.50%）：下の量（-0.50%）。
+    apply_judge_outcome(&mut session, outcome(tick(-100, below(4_000, -50))));
+    assert!((session.gauge.current().value - 32.0).abs() < 1e-3);
+    // 値と等しいときは「下」ではない（しきい値 32.00%、今 32.00%）：通常の量。
+    apply_judge_outcome(&mut session, outcome(tick(-100, below(3_200, -50))));
+    assert!((session.gauge.current().value - 31.0).abs() < 1e-3);
 }

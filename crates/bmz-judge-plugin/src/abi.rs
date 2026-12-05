@@ -33,6 +33,8 @@ pub const JUDGE_COUNT: usize = 6;
 pub const WINDOW_COUNT: usize = 5;
 
 pub const NO_DEADLINE: i64 = -1;
+/// 条件つきのゲージ量のしきい値の上限（ゲージ 100% = 10000）。
+pub const GAUGE_BELOW_MAX: i32 = 10_000;
 
 // ---- 出来事の種類 ----
 
@@ -516,11 +518,15 @@ pub enum NoteEffect {
     /// 判定済みにして消すが、LN 系の始点でも「押している途中」にしない（終端の判定なし）。
     /// そのあとの押下は普通に判定する。LN 系の始点以外では `Consume` と同じ。
     ConsumeNoHold,
+    /// `ConsumeNoHold` と同じく保持も終端の判定もないが、Tick と HCN の押し直しは続ける（Issue #123）。
+    /// 離している状態として一定間隔の判定が続き、押し直せば押している状態に戻る。
+    /// LN 系の始点以外では `Consume` と同じ。
+    ConsumeUnheld,
 }
 
 /// 答えのゲージの増減（`flags` の bit0）の読み方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GaugeBasis {
+pub enum GaugeScale {
     /// 値そのものが増減（1/10000）。
     #[default]
     Absolute,
@@ -528,6 +534,41 @@ pub enum GaugeBasis {
     OfCurrent,
     /// 値は「残り（最大 − 今の値）」への割合（1/10000）。増減 = 残り × 値 / 10000。
     OfRemaining,
+}
+
+/// 「今のゲージがしきい値より下なら、量を変える」（Issue #123、flags の bit5）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GaugeBelow {
+    /// しきい値（ゲージの値、1/10000）。今の値がこれより小さいとき `delta` を使う。
+    pub threshold: i32,
+    /// しきい値より下のときの量。読み方は `GaugeBasis::scale`（上のときの量と同じ）。
+    pub delta: i32,
+}
+
+/// 答えのゲージの増減の読み方と条件。今のゲージ値は要求に載せず、ホストが適用するときの値で決める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GaugeBasis {
+    pub scale: GaugeScale,
+    pub below: Option<GaugeBelow>,
+}
+
+impl GaugeBasis {
+    pub fn new(scale: GaugeScale) -> Self {
+        Self { scale, below: None }
+    }
+
+    /// 今のゲージ値（1/10000）と最大（1/10000）から、増減（1/10000）を整数で決める（0 方向へ丸め）。
+    pub fn resolve(self, delta: i32, value: i64, max: i64) -> i64 {
+        let delta = match self.below {
+            Some(below) if value < i64::from(below.threshold) => below.delta,
+            _ => delta,
+        };
+        match self.scale {
+            GaugeScale::Absolute => i64::from(delta),
+            GaugeScale::OfCurrent => value * i64::from(delta) / 10_000,
+            GaugeScale::OfRemaining => (max - value).max(0) * i64::from(delta) / 10_000,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -580,9 +621,6 @@ impl Response {
         if bytes.len() < RESPONSE_HEADER_BYTES {
             return Err(bad("short response"));
         }
-        if bytes[52..64].iter().any(|&b| b != 0) {
-            return Err(bad("reserved bytes are not zero"));
-        }
         let action = get_u32(bytes, 0);
         let verdict = match action {
             0 => None,
@@ -614,6 +652,7 @@ impl Response {
                     2 => NoteEffect::Hold,
                     3 => NoteEffect::Fail,
                     4 => NoteEffect::ConsumeNoHold,
+                    5 => NoteEffect::ConsumeUnheld,
                     _ => return Err(bad("unknown note_effect")),
                 };
                 if candidate.is_none() && note_effect != NoteEffect::Keep {
@@ -631,18 +670,35 @@ impl Response {
             _ => return Err(bad("unknown combo_op")),
         };
         let flags = get_u32(bytes, 28);
-        if flags & !0b11111 != 0 {
+        if flags & !0b111111 != 0 {
             return Err(bad("unknown response flags"));
         }
-        let gauge_basis = match (flags >> 3) & 3 {
-            0 => GaugeBasis::Absolute,
-            1 => GaugeBasis::OfCurrent,
-            2 => GaugeBasis::OfRemaining,
+        let scale = match (flags >> 3) & 3 {
+            0 => GaugeScale::Absolute,
+            1 => GaugeScale::OfCurrent,
+            2 => GaugeScale::OfRemaining,
             _ => return Err(bad("unknown gauge basis")),
         };
-        if flags & 1 == 0 && gauge_basis != GaugeBasis::Absolute {
+        if flags & 1 == 0 && (scale != GaugeScale::Absolute || flags & 0b100000 != 0) {
             return Err(bad("gauge basis needs the gauge flag"));
         }
+        // bytes 52〜59 = 条件つきのゲージ量（flags の bit5）。60〜63 は予約。
+        let below = if flags & 0b100000 != 0 {
+            let threshold = get_i32(bytes, 52);
+            if !(0..=GAUGE_BELOW_MAX).contains(&threshold) {
+                return Err(bad("gauge threshold is out of range"));
+            }
+            Some(GaugeBelow { threshold, delta: get_i32(bytes, 56) })
+        } else {
+            if bytes[52..60].iter().any(|&b| b != 0) {
+                return Err(bad("reserved bytes are not zero"));
+            }
+            None
+        };
+        if bytes[60..64].iter().any(|&b| b != 0) {
+            return Err(bad("reserved bytes are not zero"));
+        }
+        let gauge_basis = GaugeBasis { scale, below };
         let next = get_i64(bytes, 40);
         let next_deadline_us = if next == NO_DEADLINE {
             None

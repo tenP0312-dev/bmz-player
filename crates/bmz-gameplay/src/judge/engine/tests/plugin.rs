@@ -924,3 +924,86 @@ fn the_plugin_sees_the_total_notes_of_the_chart() {
     assert_eq!(engine.plugin_failure(), None);
     assert_eq!(events[0].overrides.gauge_delta, Some(1234));
 }
+
+// ---- Issue #123：保持しないが Tick と押し直しは続ける（作用 5） ----
+
+/// `tick_wat`（100ms ごとの Tick と HCN の押し直し）で、Press の答えを BAD・作用 5 にしたプラグイン。
+fn unheld_ticking_wat(effect: i32) -> String {
+    let wat = tick_wat().replace(
+        "(i32.store (i32.const 2064) (i32.const 1))     ;; Consume\n    i32.const 0)",
+        &format!(
+            "(i32.store (i32.const 2064) (i32.const {effect}))
+    (i32.store (i32.const 2056) (i32.const 3))     ;; BAD
+    i32.const 0)"
+        ),
+    );
+    assert_ne!(wat, tick_wat());
+    wat
+}
+
+fn hcn_chart() -> PlayableChart {
+    let mut chart = chart_with_long_start(TimeUs(1_000_000), TimeUs(1_450_000));
+    chart.metadata.long_note_mode = LongNoteMode::Hcn;
+    chart
+}
+
+#[test]
+fn an_unheld_long_start_keeps_ticking_and_takes_a_repress() {
+    let chart = hcn_chart();
+    let mut engine = engine_for(&unheld_ticking_wat(5));
+    engine.process_misses(&chart, TimeUs(900_000));
+    let events = engine.process_input(&chart, press(Lane::Key1, 1_000_000)).events;
+    // 始点は BAD。保持はしない。
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].judge, Judge::Bad);
+    assert!(engine.lanes[Lane::Key1.index()].active_long.is_none());
+    // 押している間（物理的に押したまま）の Tick。
+    let mut ticks = engine.process_misses(&chart, TimeUs(1_250_000)).hold_ticks;
+    // 離しても、終端の判定は出ない。離している間の Tick が続く。
+    let release = engine.process_input(&chart, release_lane_at(Lane::Key1, TimeUs(1_250_000)));
+    assert!(release.events.is_empty());
+    ticks.extend(engine.process_misses(&chart, TimeUs(1_349_000)).hold_ticks);
+    // 押し直すと、押している状態に戻る（Press として答えを聞く）。
+    let repress = engine.process_input(&chart, press(Lane::Key1, 1_350_000));
+    assert!(repress.consumed_input);
+    assert_eq!(repress.hold_ticks.len(), 1);
+    assert_eq!(repress.hold_ticks[0].gauge_delta, Some(500));
+    ticks.extend(engine.process_misses(&chart, TimeUs(3_000_000)).hold_ticks);
+    assert_eq!(engine.plugin_failure(), None);
+    let got: Vec<(i64, Option<i32>)> = ticks.iter().map(|t| (t.time.0, t.gauge_delta)).collect();
+    assert_eq!(
+        got,
+        vec![
+            (1_100_000, Some(100)),
+            (1_200_000, Some(100)),
+            (1_300_000, Some(-300)),
+            (1_400_000, Some(100)), // 押し直したあと
+        ]
+    );
+    // 終端の POOR などは出ない。
+    assert!(engine.process_misses(&chart, TimeUs(5_000_000)).events.is_empty());
+}
+
+#[test]
+fn an_unheld_long_start_without_ticks_stays_silent_as_before() {
+    // 作用 4（今まで）：Tick も押し直しも止まる。
+    let chart = hcn_chart();
+    let mut engine = engine_for(&unheld_ticking_wat(4));
+    engine.process_misses(&chart, TimeUs(900_000));
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    let ticks = engine.process_misses(&chart, TimeUs(1_449_000)).hold_ticks;
+    assert!(ticks.is_empty());
+    assert_eq!(engine.plugin_next_tick(&chart), None);
+    engine.process_input(&chart, release_lane_at(Lane::Key1, TimeUs(1_250_000)));
+    let repress = engine.process_input(&chart, press(Lane::Key1, 1_300_000));
+    assert!(repress.hold_ticks.is_empty());
+}
+
+#[test]
+fn an_unheld_ticking_start_is_not_scored_twice() {
+    // 始点は数えるノーツ 1 つ分として採点する（作用 4 と同じ）。
+    let chart = hcn_chart();
+    let mut engine = engine_for(&unheld_ticking_wat(5));
+    let events = engine.process_input(&chart, press(Lane::Key1, 1_000_000)).events;
+    assert!(events[0].affects_score && events[0].advances_score);
+}

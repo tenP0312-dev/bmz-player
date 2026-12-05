@@ -1130,6 +1130,8 @@ toast-everything-fallback = { $count ->
   }
 toast-chart-unavailable = Chart unavailable: { $error }
 toast-judge-plugin-error = Judge plugin error: { $error }
+toast-select-judge-plugin = Judge: [{ $name }]. Select shows only the records of this judge.
+toast-judge-plugin-replay-unavailable = Cannot play this judge plugin replay: { $error }
 toast-judge-plugin-missing = The judge plugin "{ $name }" is needed (data/judges/{ $name }.wasm)
 score-import-summary = scanned { $scanned }, matched { $matched }, imported { $imported }, corrected { $corrected }, skipped { $skipped }, failed { $failed }
 score-import-player-stats-imported = Imported cumulative player statistics.

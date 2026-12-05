@@ -385,8 +385,15 @@ pub fn play_session_options_from_start(
         && !start_options.autoplay
         && start_options.battle_target.is_none()
         && start_options.replay_player.is_none();
-    // 判定プラグインは単曲の手動プレイだけ。それ以外は内蔵ルールで動く。
-    let judge_plugin = start_options.judge_plugin.clone().filter(|_| manual_single_play);
+    // 判定プラグインは単曲の手動プレイと、そのプラグインで記録したリプレイの再生だけ。
+    // それ以外は内蔵ルールで動く。
+    let plugin_replay = start_options.course_gauge_override.is_none()
+        && start_options.session_mode == SessionMode::Normal
+        && !start_options.autoplay
+        && start_options.battle_target.is_none()
+        && start_options.replay_player.is_some();
+    let judge_plugin =
+        start_options.judge_plugin.clone().filter(|_| manual_single_play || plugin_replay);
     PlaySessionOptions {
         read_archive_assets: start_options.read_archive_assets,
         // プラグインのプレイでは、内蔵ルールを裏で同時に採点しない（Issue #26）。
@@ -1230,12 +1237,15 @@ mod tests {
             PlayStartOptions { session_mode: SessionMode::Practice, ..with_plugin() },
             PlayStartOptions { session_mode: SessionMode::GBattle, ..with_plugin() },
             PlayStartOptions { course_gauge_override: Some(GaugeType::Class), ..with_plugin() },
-            PlayStartOptions { replay_player: Some(Default::default()), ..with_plugin() },
         ] {
             let session_options = options(rejected);
             assert!(session_options.judge_plugin.is_none());
             assert!(!session_options.score_save_disabled);
         }
+        // そのプラグインで記録したリプレイの再生では、プラグインで採点し、保存はしない。
+        let replay =
+            options(PlayStartOptions { replay_player: Some(Default::default()), ..with_plugin() });
+        assert!(replay.judge_plugin.is_some() && !replay.compare_rules);
         // 選んでいなければ今までどおり。
         let builtin = options(PlayStartOptions::default());
         assert!(builtin.judge_plugin.is_none() && builtin.compare_rules);

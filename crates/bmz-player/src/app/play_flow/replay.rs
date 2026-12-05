@@ -66,6 +66,10 @@ impl WinitApp {
             return [false; 4];
         };
         let key_mode = KeyMode::from_str_opt(&chart.mode).unwrap_or_default();
+        let source = crate::judge_plugins::select_score_source(
+            &self.boot.profile_paths,
+            &self.boot.profile_config.play,
+        );
         let key = crate::storage::score_db::ScoreKey::with_options(
             chart.sha256,
             crate::ln_policy::score_ln_policy(
@@ -73,7 +77,7 @@ impl WinitApp {
                 chart.ln_profile,
             ),
             self.select.double_option.normalize_for_key_mode(key_mode).score_bucket(),
-            self.boot.profile_config.play.rule_mode,
+            source.rule_mode,
         );
         if let Some((cached_key, slots)) = *self.select.replay_slot_cache.borrow()
             && cached_key == key
@@ -81,9 +85,8 @@ impl WinitApp {
             return slots;
         }
         let slots = self
-            .boot
-            .score_db
-            .replay_slots_for_chart(key)
+            .with_select_score_db(|score_db, _| score_db.replay_slots_for_chart(key))
+            .unwrap_or_else(|| Ok([None, None, None, None]))
             .map(|slots| slots.map(|slot| slot.is_some()))
             .unwrap_or_else(|error| {
                 tracing::warn!(%error, "failed to load replay slots for selected score bucket");
@@ -200,6 +203,28 @@ impl WinitApp {
         }
     }
 
+    /// プラグインのリプレイを、同じプラグイン・同じ版・同じ `.wasm` で再生するために読み込む。
+    /// 内蔵ルールのリプレイは `Ok(None)`。合わないときは、画面に出す理由を返す。
+    fn load_replay_judge_plugin(
+        &self,
+        replay: &crate::storage::replay::ReplayFile,
+    ) -> Result<Option<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>, String> {
+        let Some(recorded) = &replay.judge_plugin else { return Ok(None) };
+        let file = crate::storage::replay::replay_judge_plugin_file(replay)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "judge plugin is missing".to_string())?;
+        let rule = crate::judge_plugins::load_plugin_rule(&file)?;
+        if rule.rule_revision() != recorded.rule_revision {
+            return Err(format!(
+                "judge plugin '{}' has rule_revision {} but the replay was recorded with {}",
+                recorded.plugin_id,
+                rule.rule_revision(),
+                recorded.rule_revision
+            ));
+        }
+        Ok(Some(rule))
+    }
+
     pub(super) fn try_start_replay_for_chart(
         &mut self,
         chart_id: i64,
@@ -209,6 +234,10 @@ impl WinitApp {
         if self.arena_blocks_normal_start() {
             return true;
         }
+        let source = crate::judge_plugins::select_score_source(
+            &self.boot.profile_paths,
+            &self.boot.profile_config.play,
+        );
         let chart = match crate::screens::play_session::load_source_chart_for_chart(
             &self.boot.library_db,
             chart_id,
@@ -229,14 +258,31 @@ impl WinitApp {
                 &chart,
             ),
             self.select.double_option.normalize_for_key_mode(key_mode).score_bucket(),
-            self.boot.profile_config.play.rule_mode,
+            source.rule_mode,
         );
-        let Some(slot_record) = self.boot.score_db.replay_slot(key, slot).ok().flatten() else {
+        // 判定プラグインを選んでいるときは、その記録先のスロット（パスは記録先が基準）。
+        let Some(slot_record) = self
+            .with_select_score_db(|score_db, _| score_db.replay_slot(key, slot).ok().flatten())
+            .flatten()
+        else {
             tracing::info!(slot, "no replay saved for slot");
             return false;
         };
-        let abs_path = self.boot.profile_paths.root_dir.join(&slot_record.replay_path);
-        let replay_file = match load_replay_for_chart_policy_and_double_option(
+        let record_root = match &source.plugin {
+            Some(id) => match crate::storage::judge_plugin_records::plugin_record_dir(
+                &self.boot.profile_paths,
+                id,
+            ) {
+                Ok(root) => root,
+                Err(error) => {
+                    tracing::warn!(%error, "judge plugin record folder is unavailable");
+                    return false;
+                }
+            },
+            None => self.boot.profile_paths.root_dir.clone(),
+        };
+        let abs_path = record_root.join(&slot_record.replay_path);
+        let replay_file = match crate::storage::replay::load_slot_replay_allowing_plugin(
             &abs_path,
             sha,
             slot_record.ln_policy,
@@ -245,6 +291,19 @@ impl WinitApp {
             Ok(file) => file,
             Err(error) => {
                 tracing::warn!(%error, path = %abs_path.display(), "replay load failed");
+                return false;
+            }
+        };
+        let judge_plugin = match self.load_replay_judge_plugin(&replay_file) {
+            Ok(rule) => rule,
+            Err(message) => {
+                tracing::warn!(error = %message, path = %abs_path.display(), "judge plugin replay unavailable");
+                let mut args = FluentArgs::new();
+                args.set("error", message);
+                self.show_left_overlay_toast(
+                    Localizer::new(self.boot.profile_config.ui.locale())
+                        .format("toast-judge-plugin-replay-unavailable", &args),
+                );
                 return false;
             }
         };
@@ -266,7 +325,7 @@ impl WinitApp {
         let freq_semitones = replay_file.recorded_freq_semitones();
         let options = PlayStartOptions {
             read_archive_assets: true,
-            judge_plugin: None,
+            judge_plugin,
             session_mode: SessionMode::Normal,
             autoplay: false,
             key_mode_conversion: self.boot.profile_config.play.key_mode_conversion,

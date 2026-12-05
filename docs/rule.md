@@ -66,8 +66,10 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
   裏で採点しません。
 - プラグインの判定はIRに送りません（`JudgeId::ir_eligible()`が偽）。
 - 選び方は BMZ メニュー（[settings.md](settings.md)）と CLI の `--judge`（[cli-overrides.md](cli-overrides.md)）です。
-- 単曲の手動プレイだけで使えます。コース・Practice・Autoplay・リプレイ視聴・Viewer・対戦では、
+- 単曲の手動プレイだけで使えます。コース・Practice・Autoplay・Viewer・対戦では、
   選んでいても内蔵ルール（`rule_mode`）で動きます（`play_session_options_from_start` が判断します）。
+  選曲のスロット再生は、プラグインで記録したリプレイに限り、同じプラグインで採点して再生します
+  （[score-persistence.md](score-persistence.md#判定プラグインの記録)）。
 
 ### プラグインのつなぎ方
 

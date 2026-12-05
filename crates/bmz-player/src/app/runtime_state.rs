@@ -33,6 +33,9 @@ pub(super) struct SelectRuntimeState {
     pub(super) select_items: Vec<SelectItem>,
     pub(super) list_loader: Box<super::select_list_loader::SelectListLoader>,
     pub(super) virtual_folders: Result<crate::screens::select_model::VirtualFolderCatalog, String>,
+    /// 判定プラグインを選んでいるときの、その記録先（読み取り）。`(score.db のパス, 接続)`。
+    pub(super) plugin_view_db:
+        RefCell<Option<(std::path::PathBuf, crate::storage::score_db::ScoreDatabase)>>,
     pub(super) replay_slot_cache: RefCell<Option<(crate::storage::score_db::ScoreKey, [bool; 4])>>,
     pub(super) select_distribution_cache: RefCell<HashMap<i64, CachedSelectChartDistribution>>,
     /// LR2 select data of the selected chart, cleared when the select list reloads.

@@ -101,6 +101,40 @@ pub fn resolve_judge_choice(play: &PlayDefaultsConfig, dir: &Path) -> JudgeChoic
     }
 }
 
+/// 選曲画面が成績を読む先。内蔵ルールなら `score.db` と選んでいるルール、プラグインなら
+/// `judges/<id>/score.db` と一定の区分（beatoraja。記録の保存と同じ）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectScoreSource {
+    pub score_db: PathBuf,
+    pub rule_mode: RuleMode,
+    pub plugin: Option<String>,
+}
+
+pub fn select_score_source(
+    profile_paths: &crate::paths::ProfilePaths,
+    play: &PlayDefaultsConfig,
+) -> SelectScoreSource {
+    if let Some(id) = &play.judge_plugin {
+        match crate::storage::judge_plugin_records::plugin_score_db_for_view(profile_paths, id) {
+            Ok(score_db) => {
+                return SelectScoreSource {
+                    score_db,
+                    rule_mode: RuleMode::Beatoraja,
+                    plugin: Some(id.clone()),
+                };
+            }
+            Err(error) => {
+                tracing::warn!(plugin = %id, %error, "judge plugin records are unavailable for select");
+            }
+        }
+    }
+    SelectScoreSource {
+        score_db: profile_paths.score_db.clone(),
+        rule_mode: play.rule_mode,
+        plugin: None,
+    }
+}
+
 /// BMZ メニューの「判定プラグイン」を 1 つ進める・戻す。
 /// 並び：なし（内蔵ルール）→ `ids` の順 →（一周して）なし。
 /// 選んでいるプラグインが `ids` に無い（ファイルが消えた）ときは、先頭か末尾へ移る。
@@ -231,6 +265,38 @@ mod tests {
         assert_eq!(cycle_plugin_choice(None, &[], false), None);
         // 消えたプラグインを選んでいるときは「なし」から数え直す。
         assert_eq!(cycle_plugin_choice(Some("gone"), &list, true).as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn select_reads_the_selected_judge_records() {
+        let dir = std::env::temp_dir().join(format!("bmz-select-source-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = crate::paths::ProfilePaths {
+            root_dir: dir.clone(),
+            profile_toml: dir.join("profile.toml"),
+            collection_db: dir.join("collection.db"),
+            score_db: dir.join("score.db"),
+            network_db: dir.join("network.db"),
+            replay_dir: dir.join("replay"),
+        };
+        let mut profile = ProfileConfig::new_default("p", "P", 0);
+        profile.play.rule_mode = RuleMode::Lr2Oraja;
+
+        let builtin = select_score_source(&paths, &profile.play);
+        assert_eq!(builtin.score_db, dir.join("score.db"));
+        assert_eq!((builtin.rule_mode, builtin.plugin), (RuleMode::Lr2Oraja, None));
+        assert!(!dir.join("judges").exists(), "a built-in rule creates nothing");
+
+        profile.play.judge_plugin = Some("osu".into());
+        let plugin = select_score_source(&paths, &profile.play);
+        assert_eq!(plugin.score_db, dir.join("judges/osu/score.db"));
+        assert_eq!(plugin.rule_mode, RuleMode::Beatoraja, "same bucket as the saved records");
+        assert_eq!(plugin.plugin.as_deref(), Some("osu"));
+        // まだ記録が無くても、空の DB を読める。
+        let db = crate::storage::score_db::ScoreDatabase::open_read_only(&plugin.score_db).unwrap();
+        assert!(db.recent_history(10, 0).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

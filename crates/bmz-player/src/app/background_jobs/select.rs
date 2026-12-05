@@ -48,6 +48,13 @@ impl WinitApp {
     }
 
     pub(in crate::app) fn apply_saved_score_to_select(&mut self, finished: &FinishedPlaySession) {
+        // 判定プラグインのプレイは別の DB に保存される。一覧は、その DB から読み直す。
+        if finished.summary.judge_plugin.is_some()
+            && !finished.result.autoplay
+            && !finished.replay_playback
+        {
+            self.reload_select_items();
+        }
         if !apply_saved_score_to_rows(
             &mut self.select.select_items,
             self.select.lr2_select_cache.get_mut(),
@@ -95,13 +102,22 @@ impl WinitApp {
             return true;
         }
         let settings_extras = self.settings_folder_extras(&action);
+        // 成績は、選んでいる判定の記録先から読む（プラグインなら `judges/<id>/score.db`）。
+        let score_source = crate::judge_plugins::select_score_source(
+            &self.boot.profile_paths,
+            &self.boot.profile_config.play,
+        );
+        let mut profile_config = self.boot.profile_config.clone();
+        profile_config.play.rule_mode = score_source.rule_mode;
+        let mut profile_paths = self.boot.profile_paths.clone();
+        profile_paths.score_db = score_source.score_db;
         self.select.list_loader.request(super::super::select_list_loader::SelectListRequest {
             action,
             settings_extras,
             app_config: self.boot.app_config.clone(),
-            profile_config: self.boot.profile_config.clone(),
+            profile_config,
             library_path: self.boot.app_paths.library_db.clone(),
-            profile_paths: self.boot.profile_paths.clone(),
+            profile_paths,
             folder_stack: self.select.folder_stack.clone(),
             selected_index_stack: self.select.selected_index_stack.clone(),
             selected_index: self.select.selected_index,
@@ -342,7 +358,11 @@ impl WinitApp {
             SELECT_VISIBLE_ROWS,
         );
         let ln_policy = self.boot.profile_config.play.ln_mode_policy;
-        let rule_mode = self.boot.profile_config.play.rule_mode;
+        let rule_mode = crate::judge_plugins::select_score_source(
+            &self.boot.profile_paths,
+            &self.boot.profile_config.play,
+        )
+        .rule_mode;
         let active_song_roots = enabled_root_paths(&self.boot.app_config);
         let current_folder = self.select.folder_stack.last().filter(|_| {
             !self.select.ir_battle.active

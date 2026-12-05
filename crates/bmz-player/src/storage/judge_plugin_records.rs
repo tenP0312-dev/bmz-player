@@ -59,6 +59,19 @@ pub fn plugin_record_dir(profile_paths: &ProfilePaths, plugin_id: &str) -> Resul
     Ok(profile_paths.root_dir.join(JUDGES_DIR).join(plugin_id))
 }
 
+/// 選曲画面が読む `judges/<plugin_id>/score.db`。まだ無いときは、中身が空の DB を作る
+/// （作った直後に止まって meta だけ無い空の DB は、記録の保存でそのまま使える）。
+pub fn plugin_score_db_for_view(profile_paths: &ProfilePaths, plugin_id: &str) -> Result<PathBuf> {
+    let root = plugin_record_dir(profile_paths, plugin_id)?;
+    let score_db = root.join(SCORE_DB_FILE);
+    if !score_db.exists() {
+        std::fs::create_dir_all(&root)
+            .with_context(|| format!("failed to create {}", root.display()))?;
+        super::migration::migrate_score_db(&score_db)?;
+    }
+    Ok(score_db)
+}
+
 /// プラグインの記録先を開く（無ければ作る）。`played_at` は初めて見た `.wasm` の記録に使う。
 pub fn open_plugin_record_store(
     profile_paths: &ProfilePaths,

@@ -28,6 +28,9 @@ fn select_score_context_changes_only_for_rule_or_ln_mode() {
     let mut rule_changed = profile.clone();
     rule_changed.play.rule_mode = RuleMode::Dx;
     assert_ne!(before, SelectScoreContext::from_profile(&rule_changed));
+    let mut plugin_changed = profile.clone();
+    plugin_changed.play.judge_plugin = Some("osu".into());
+    assert_ne!(before, SelectScoreContext::from_profile(&plugin_changed));
 
     let mut ln_changed = profile;
     ln_changed.play.ln_mode_policy = LnPolicySetting::ForceCn;

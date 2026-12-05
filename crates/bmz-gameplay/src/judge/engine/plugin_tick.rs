@@ -66,8 +66,9 @@ impl JudgeEngine {
             if pair.end_time.0 <= previous || pair.start_time.0 > now.0 {
                 continue;
             }
-            if !self.judged_notes.contains_key(&pair.start_note_id)
-                && !self.attempted_notes.contains(&pair.start_note_id)
+            if (!self.judged_notes.contains_key(&pair.start_note_id)
+                && !self.attempted_notes.contains(&pair.start_note_id))
+                || self.plugin_unheld_starts.contains(&pair.start_note_id)
             {
                 continue;
             }
@@ -142,6 +143,7 @@ impl JudgeEngine {
             .iter()
             .filter(|pair| {
                 pair.end_time.0 > through
+                    && !self.plugin_unheld_starts.contains(&pair.start_note_id)
                     && (self.judged_notes.contains_key(&pair.start_note_id)
                         || self.attempted_notes.contains(&pair.start_note_id))
             })
@@ -173,6 +175,7 @@ impl JudgeEngine {
                 && pair.start_time <= input.time
                 && input.time < pair.end_time
                 && self.judged_notes.contains_key(&pair.start_note_id)
+                && !self.plugin_unheld_starts.contains(&pair.start_note_id)
         })?;
         let mut event = Event::new(EventKind::Press, input.lane, input.time.0);
         event.aux_time_us = pair.start_time.0;

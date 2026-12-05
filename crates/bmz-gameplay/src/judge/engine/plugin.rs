@@ -13,7 +13,8 @@ use bmz_core::judge::Judge;
 use bmz_core::lane::Lane;
 use bmz_core::time::TimeUs;
 use bmz_judge_plugin::{
-    Candidate, Event, EventKind, InputEdge, NoteEffect, NoteKind, NoteState, RawInputKind,
+    Candidate, CandidateOrder, Event, EventKind, InputEdge, NoteEffect, NoteKind, NoteState,
+    RawInputKind,
 };
 
 use super::JudgeEngine;
@@ -24,7 +25,13 @@ use crate::plugin_rule::{PluginRule, overrides_of};
 /// 押下に対するプラグインの答えを、エンジンの形に直したもの。
 pub(super) enum PluginPress {
     /// 候補を選んだ。`consume` は、そのノーツを判定済みにして消すか。
-    Candidate { candidate: PressCandidate, consume: bool, overrides: JudgementOverrides },
+    Candidate {
+        candidate: PressCandidate,
+        consume: bool,
+        /// 消すが、LN 系の始点でも保持を始めない（`NoteEffect::ConsumeNoHold`）。
+        no_hold: bool,
+        overrides: JudgementOverrides,
+    },
     /// ノーツに結びつかない空 POOR。
     EmptyPoor { overrides: JudgementOverrides },
     /// 何もしない（候補が無い、プラグインが見送った、プラグインが失敗した）。
@@ -135,6 +142,14 @@ impl JudgeEngine {
         outcome
     }
 
+    /// プラグインが決める見逃しの時刻（gameplay スレッドの起床に使う）。プラグインが無いときは `None`。
+    pub fn plugin_miss_time(&self, lane: Lane, note_time: TimeUs) -> Option<TimeUs> {
+        let rule = self.plugin.as_ref()?;
+        let bad_slow =
+            super::press_window(self.window_set, self.scratch_lane_mask[lane.index()]).bad_slow_us;
+        Some(TimeUs(rule.miss_time_us(note_time.0, bad_slow)))
+    }
+
     /// プラグインの次の締め切り（絶対時刻 µs）。gameplay スレッドの起床に使う。
     pub fn plugin_deadline(&self) -> Option<TimeUs> {
         if self.plugin_failure.is_some() {
@@ -155,12 +170,14 @@ impl JudgeEngine {
         let late = i64::from(profile.candidate_late_us);
         let max = profile.candidate_max as usize;
 
+        let nearest = profile.candidate_order == CandidateOrder::Nearest;
         let notes = chart.notes_for_lane(lane);
         let start = notes.partition_point(|note| note.time.0 < input_time.0 - late);
         let mut ids: Vec<(NoteId, TimeUs)> = Vec::new();
         let mut candidates: Vec<Candidate> = Vec::new();
         for note in &notes[start..] {
-            if note.time.0 > input_time.0 + early || candidates.len() >= max {
+            // 近い順のときは、範囲の中の全部から選ぶ（古い順の上限で近いノーツを落とさない）。
+            if note.time.0 > input_time.0 + early || (!nearest && candidates.len() >= max) {
                 break;
             }
             if !is_press_reference_note(note) {
@@ -183,6 +200,19 @@ impl JudgeEngine {
             ids.push((note.id, TimeUs(delta)));
         }
 
+        if nearest {
+            // 距離（丸めた |入力 − ノーツ|）の昇順。同じ距離は `tie_break`（0 = 古い方）。
+            // 元の並びは古い順なので、安定ソートの前に必要なら逆順にする。
+            let mut order: Vec<usize> = (0..candidates.len()).collect();
+            if profile.tie_prefers_newer {
+                order.reverse();
+            }
+            order.sort_by_key(|&i| i64::from(candidates[i].delta_us).abs());
+            order.truncate(max);
+            candidates = order.iter().map(|&i| candidates[i]).collect();
+            ids = order.iter().map(|&i| ids[i]).collect();
+        }
+
         let mut event = Event::new(EventKind::Press, lane, input_time.0);
         event.candidates = candidates;
         let response = match rule.call(&event) {
@@ -200,6 +230,7 @@ impl JudgeEngine {
                 PluginPress::Candidate {
                     candidate: PressCandidate { note_id, judge: verdict.judge, delta },
                     consume: !matches!(verdict.note_effect, NoteEffect::Keep),
+                    no_hold: verdict.note_effect == NoteEffect::ConsumeNoHold,
                     overrides,
                 }
             }
@@ -221,8 +252,8 @@ pub(super) fn miss_judge(
     note_id: NoteId,
     note_time: TimeUs,
     now: TimeUs,
-) -> (Judge, JudgementOverrides) {
-    let plain = (Judge::Poor, JudgementOverrides::default());
+) -> (Judge, JudgementOverrides, bool) {
+    let plain = (Judge::Poor, JudgementOverrides::default(), false);
     let Some(rule) = plugin else { return plain };
     if failure.is_some() || !rule.wants(EventKind::Miss) {
         return plain;
@@ -242,12 +273,36 @@ pub(super) fn miss_judge(
     match rule.call(&event) {
         Ok(response) => {
             let judge = response.verdict.map_or(Judge::Poor, |v| v.judge);
-            (judge, overrides_of(&response))
+            (judge, overrides_of(&response), response.skip_tail)
         }
         Err(error) => {
             failure.get_or_insert_with(|| error.to_string());
             plain
         }
+    }
+}
+
+/// ノーツを見逃しにする最初の時刻。プラグインが無いときは「ノーツの時刻 + BAD の遅い窓」を過ぎた最初の µs。
+pub(super) fn miss_time(
+    plugin: &Option<Arc<PluginRule>>,
+    note_time: TimeUs,
+    bad_slow_us: i64,
+) -> TimeUs {
+    match plugin {
+        Some(rule) => TimeUs(rule.miss_time_us(note_time.0, bad_slow_us)),
+        None => TimeUs(note_time.0.saturating_add(bad_slow_us).saturating_add(1)),
+    }
+}
+
+/// 見逃しの出来事に付ける時刻（`PluginRule::miss_event_time_us`）。
+pub(super) fn miss_event_time(
+    plugin: &Option<Arc<PluginRule>>,
+    processed: TimeUs,
+    miss_at: TimeUs,
+) -> TimeUs {
+    match plugin {
+        Some(rule) => TimeUs(rule.miss_event_time_us(processed.0, miss_at.0)),
+        None => processed,
     }
 }
 

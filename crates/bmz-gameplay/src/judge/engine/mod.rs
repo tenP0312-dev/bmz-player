@@ -72,6 +72,8 @@ pub struct JudgeEngine {
     plugin_key_log: [Vec<(i64, bool)>; LANE_COUNT],
     /// Tick を処理し終えた時刻。
     plugin_tick_through: Option<i64>,
+    /// プラグインが `ConsumeNoHold` で消した LN 系の始点。保持を始めないので Tick の対象にしない。
+    plugin_unheld_starts: HashSet<NoteId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +166,7 @@ impl JudgeEngine {
             plugin_failure: None,
             plugin_key_log: Default::default(),
             plugin_tick_through: None,
+            plugin_unheld_starts: HashSet::new(),
         }
     }
 
@@ -222,6 +225,7 @@ impl JudgeEngine {
         self.judged_notes.clear();
         self.attempted_notes.clear();
         self.orphan_charge_ends = Default::default();
+        self.plugin_unheld_starts.clear();
         self.hln = Default::default();
         self.free_zone_scratched.clear();
         for lane in Lane::ALL {
@@ -357,20 +361,21 @@ impl JudgeEngine {
                 &self.judged_notes,
             ) {
                 let windows = press_window(self.window_set, self.scratch_lane_mask[lane.index()]);
-                if judge_time.0 <= note.time.0 + windows.bad_slow_us {
+                let miss_at = plugin::miss_time(&self.plugin, note.time, windows.bad_slow_us);
+                if judge_time.0 < miss_at.0 {
                     break;
                 }
 
                 lane_state.next_note_index = idx + 1;
                 let miss_was_already_scored = self.attempted_notes.remove(&note.id);
-                let (miss_judge, miss_overrides) = plugin::miss_judge(
+                let (miss_judge, miss_overrides, skip_tail) = plugin::miss_judge(
                     &self.plugin,
                     &mut self.plugin_failure,
                     chart,
                     lane,
                     note.id,
                     note.time,
-                    judge_time,
+                    plugin::miss_event_time(&self.plugin, judge_time, miss_at),
                 );
                 self.judged_notes.insert(note.id, miss_judge);
                 let miss_delta = TimeUs(judge_time.0 - note.time.0);
@@ -397,7 +402,9 @@ impl JudgeEngine {
                 // head and its paired tail become POOR immediately. If the head
                 // had already produced a non-vanishing BAD, only the tail adds
                 // another score event (MissCondition.ONE).
-                if let Some(end_note_id) = missed_charge_end_for_start(chart, note.id) {
+                if let Some(end_note_id) =
+                    missed_charge_end_for_start(chart, note.id).filter(|_| !skip_tail)
+                {
                     self.judged_notes.insert(end_note_id, Judge::Poor);
                     outcome.events.push(JudgementEvent::new(
                         Some(end_note_id),
@@ -414,7 +421,7 @@ impl JudgeEngine {
             let windows = press_window(self.window_set, self.scratch_lane_mask[lane.index()]);
             let orphan_ends = &mut self.orphan_charge_ends[lane.index()];
             while let Some(&(time, id)) = orphan_ends.first() {
-                if judge_time.0 <= time.0 + windows.bad_slow_us {
+                if judge_time.0 < plugin::miss_time(&self.plugin, time, windows.bad_slow_us).0 {
                     break;
                 }
                 orphan_ends.pop_first();
@@ -495,7 +502,14 @@ impl JudgeEngine {
                         // used when an actual Release input occurs.
                         let windows =
                             press_window(self.window_set, self.scratch_lane_mask[lane.index()]);
-                        if judge_time.0 > active.end.end_time.0 + windows.bad_slow_us {
+                        if judge_time.0
+                            >= plugin::miss_time(
+                                &self.plugin,
+                                active.end.end_time,
+                                windows.bad_slow_us,
+                            )
+                            .0
+                        {
                             lane_state.active_long = None;
                             let (end_judge, overrides) = plugin::long_end_judge(
                                 &self.plugin,
@@ -542,9 +556,8 @@ impl JudgeEngine {
     pub(crate) fn next_miss_due(&self, chart: &PlayableChart) -> Option<TimeUs> {
         let mut due = None;
         for lane in Lane::ALL {
-            let late = press_window(self.window_set, self.scratch_lane_mask[lane.index()])
-                .bad_slow_us
-                .saturating_add(1);
+            let bad_slow =
+                press_window(self.window_set, self.scratch_lane_mask[lane.index()]).bad_slow_us;
             let state = &self.lanes[lane.index()];
             let note = next_unjudged_press_reference_note(
                 chart,
@@ -555,7 +568,7 @@ impl JudgeEngine {
             .map(|(_, note)| note.time);
             let orphan = self.orphan_charge_ends[lane.index()].first().map(|&(time, _)| time);
             for time in note.into_iter().chain(orphan) {
-                let at = TimeUs(time.0.saturating_add(late));
+                let at = plugin::miss_time(&self.plugin, time, bad_slow);
                 due = Some(due.map_or(at, |due: TimeUs| due.min(at)));
             }
         }
@@ -750,11 +763,13 @@ impl JudgeEngine {
             return JudgeOutcome::default();
         }
         let mut plugin_consume = None;
+        let mut plugin_no_hold = false;
         let mut plugin_overrides = JudgementOverrides::default();
         let candidate = if self.plugin_wants(EventKind::Press) {
             match self.plugin_press(chart, input.lane, input.time) {
-                plugin::PluginPress::Candidate { candidate, consume, overrides } => {
+                plugin::PluginPress::Candidate { candidate, consume, no_hold, overrides } => {
                     plugin_consume = Some(consume);
+                    plugin_no_hold = no_hold;
                     plugin_overrides = overrides;
                     Some(candidate)
                 }
@@ -869,8 +884,14 @@ impl JudgeEngine {
             self.attempted_notes.insert(note.id);
         }
 
+        // 保持を始めない LN 系の始点：始点の判定だけで終わる（終端の判定なし）。
+        let unheld_long_start = plugin_no_hold && note_vanishes && note.kind == NoteKind::LongStart;
+        if unheld_long_start {
+            self.plugin_unheld_starts.insert(note.id);
+        }
         if note_vanishes
             && note.kind == NoteKind::LongStart
+            && !unheld_long_start
             && let Some(mut active) =
                 make_active_long(chart, note.id, candidate.judge, candidate.delta, event_time)
         {
@@ -897,11 +918,13 @@ impl JudgeEngine {
             .scored(
                 !note_vanishes
                     || note.kind != NoteKind::LongStart
+                    || unheld_long_start
                     || active_long_scores_on_start(chart, note.id),
             )
             .advancing(
                 note_vanishes
                     && (note.kind != NoteKind::LongStart
+                        || unheld_long_start
                         || active_long_scores_on_start(chart, note.id)),
             )
             .with_overrides(plugin_overrides),

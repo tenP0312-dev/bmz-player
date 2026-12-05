@@ -1,7 +1,7 @@
 use bmz_core::{judge::Judge, judge::TimingSide, lane::Lane};
 use bmz_judge_plugin::{
-    Candidate, Event, EventKind, JudgePlugin, JudgeRuntime, Limits, NoteEffect, NoteKind,
-    NoteState, PluginError, WasmiRuntime,
+    Candidate, CandidateOrder, Event, EventKind, JudgePlugin, JudgeRuntime, Limits, MissTimeMode,
+    NoteEffect, NoteKind, NoteState, PluginError, Response, RuleProfile, WasmiRuntime,
 };
 
 const FIXED_WINDOW: &str = include_str!("plugins/fixed_window.wat");
@@ -369,7 +369,10 @@ fn rejects_invalid_profiles() {
         (10, 0),          // candidate_max
         (10, 17),         // candidate_max
         (12, 2),          // flag
-        (15, 1),          // 予約語
+        (15, 3),          // miss_time_mode
+        (15, 2),          // miss_time_mode = 2 なのに miss_after_us = 0
+        (47, 5),          // miss_after_us は miss_time_mode = 2 のときだけ
+        (62, 2),          // candidate_order
         (16, -1),         // 負の窓
         (42, 5),          // gauge_initial > gauge_max(=0)
         (54, 64),         // combo_break_mask
@@ -503,4 +506,57 @@ fn too_many_candidates_is_refused_by_host() {
     let mut p = load(FIXED_WINDOW).unwrap();
     let e = press((0..17).map(|i| cand(i, 0)).collect());
     assert_eq!(p.call(&e), Err(PluginError::TooManyCandidates(17)));
+}
+
+// ---- Issue #120：v0 に後ろ足しした項目（0 = 今までの動き）----
+
+fn profile_bytes(words: &[(usize, i32)]) -> Vec<u8> {
+    let mut w = [0i32; 64];
+    w[2] = 510; // callback_mask
+    w[10] = 1; // candidate_max
+    for &(i, v) in words {
+        w[i] = v;
+    }
+    w.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+#[test]
+fn new_profile_words_default_to_the_old_behaviour() {
+    let p = RuleProfile::decode(&profile_bytes(&[])).unwrap();
+    assert_eq!(p.miss_time_mode, MissTimeMode::AfterBadWindow);
+    assert_eq!(p.candidate_order, CandidateOrder::Oldest);
+}
+
+#[test]
+fn new_profile_words_are_read() {
+    let p = RuleProfile::decode(&profile_bytes(&[(15, 1), (62, 1)])).unwrap();
+    assert_eq!(p.miss_time_mode, MissTimeMode::InputClosed);
+    assert_eq!(p.candidate_order, CandidateOrder::Nearest);
+    let p = RuleProfile::decode(&profile_bytes(&[(15, 2), (47, 250_000)])).unwrap();
+    assert_eq!(p.miss_time_mode, MissTimeMode::Fixed(250_000));
+}
+
+fn response_bytes(words: &[(usize, u32)]) -> Vec<u8> {
+    let mut b = vec![0u8; 64];
+    b[40..48].copy_from_slice(&(-1i64).to_le_bytes());
+    for &(o, v) in words {
+        b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    b
+}
+
+#[test]
+fn consume_without_hold_and_skip_tail_are_read() {
+    let mut event = Event::new(EventKind::Press, Lane::Key1, 1_000_000);
+    event.candidates = vec![cand(0, 0)];
+    // action = 判定、候補 0、BAD、作用 = 4（保持しない）。
+    let r = Response::decode(&response_bytes(&[(0, 1), (8, 3), (16, 4)]), &event).unwrap();
+    assert_eq!(r.verdict.unwrap().note_effect, NoteEffect::ConsumeNoHold);
+    assert!(!r.skip_tail);
+    // flags の bit2 = 終端の判定を出さない。
+    let r = Response::decode(&response_bytes(&[(0, 1), (8, 4), (28, 4)]), &event).unwrap();
+    assert!(r.skip_tail);
+    // ほかの bit は今までどおり断る。
+    assert!(Response::decode(&response_bytes(&[(28, 8)]), &event).is_err());
+    assert!(Response::decode(&response_bytes(&[(0, 1), (8, 3), (16, 5)]), &event).is_err());
 }

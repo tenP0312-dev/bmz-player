@@ -122,7 +122,8 @@ pub mod word {
     pub const INCLUDE_JUDGED: usize = 12;
     pub const EARLY_BAD_CONSUMES: usize = 13;
     pub const EMPTY_POOR_FLAGS: usize = 14;
-    /// 15 は予約。
+    /// 見逃しの時刻の決め方（`MissTimeMode`）。0 = 従来。
+    pub const MISS_TIME_MODE: usize = 15;
     pub const WINDOWS: usize = 16; // 5 組 × (early, late) = 10 語（16..26）
     pub const LONG_END_WINDOWS: usize = 26; // 10 語（26..36）
     pub const GAUGE_DELTA: usize = 36; // 6 語（36..42）
@@ -131,7 +132,8 @@ pub mod word {
     pub const GAUGE_MAX: usize = 44;
     pub const GAUGE_BORDER: usize = 45;
     pub const GAUGE_DEATH: usize = 46;
-    /// 47 は予約。
+    /// `miss_time_mode = 2` のときの、ノーツの時刻から見逃しまでの時間（µs）。
+    pub const MISS_AFTER_US: usize = 47;
     pub const SCORE_TABLE: usize = 48; // 6 語（48..54）
     pub const COMBO_BREAK_MASK: usize = 54;
     pub const COMBO_LN_MODE: usize = 55;
@@ -141,7 +143,9 @@ pub mod word {
     pub const TICK_ORIGIN: usize = 59;
     pub const TICK_HOLD_MASK: usize = 60;
     pub const HCN_REPRESS_MODE: usize = 61;
-    // 62, 63 は予約。
+    /// 候補の並び順（`CandidateOrder`）。0 = 従来（古い順）。
+    pub const CANDIDATE_ORDER: usize = 62;
+    // 63 は予約。
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +161,28 @@ pub enum Rounding {
     Floor,
     Nearest,
     Ceil,
+}
+
+/// 見逃しの時刻の決め方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissTimeMode {
+    /// ノーツの時刻 + BAD の遅い側の窓を過ぎたとき（今までの動き）。
+    AfterBadWindow,
+    /// 入力を受け付けられなくなる最初の瞬間（`time_mode = 1` では、刻みの境目）。
+    /// 丸めた「入力 − ノーツ」が BAD の遅い側の窓を超える最初の時刻。
+    InputClosed,
+    /// ノーツの時刻 + `miss_after_us`。
+    Fixed(u32),
+}
+
+/// 入力に対して渡す候補の並び順。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CandidateOrder {
+    /// ノーツの時刻の古い順（今までの動き）。範囲の中の古い方から `candidate_max` 個。
+    Oldest,
+    /// 入力との距離（丸めた |入力 − ノーツ|）が近い順。範囲の中の近い方から `candidate_max` 個。
+    /// 同じ距離は `tie_break` に従う。
+    Nearest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -177,6 +203,8 @@ pub struct RuleProfile {
     pub candidate_early_us: u32,
     pub candidate_late_us: u32,
     pub candidate_max: u32,
+    pub candidate_order: CandidateOrder,
+    pub miss_time_mode: MissTimeMode,
     /// 同じ距離のとき: false = 古い方、true = 新しい方。
     pub tie_prefers_newer: bool,
     pub include_judged: bool,
@@ -218,10 +246,8 @@ impl RuleProfile {
         if w[word::ABI_VERSION] != ABI_VERSION {
             return Err(bad("profile abi_version differs"));
         }
-        for i in [15, 47, 62, 63] {
-            if w[i] != 0 {
-                return Err(bad("reserved word is not zero"));
-            }
+        if w[63] != 0 {
+            return Err(bad("reserved word is not zero"));
         }
         let mask = w[word::CALLBACK_MASK];
         let all_bits: u32 = EventKind::ALL.iter().map(|k| k.bit()).sum();
@@ -257,6 +283,26 @@ impl RuleProfile {
         if !(1..=MAX_CANDIDATES as i32).contains(&cand_max) {
             return Err(bad("candidate_max must be 1..=16"));
         }
+        let miss_time_mode = match w[word::MISS_TIME_MODE] {
+            0 => MissTimeMode::AfterBadWindow,
+            1 => MissTimeMode::InputClosed,
+            2 => {
+                let after = w[word::MISS_AFTER_US];
+                if !(1..=10_000_000).contains(&after) {
+                    return Err(bad("miss_after_us must be 1..=10000000"));
+                }
+                MissTimeMode::Fixed(after as u32)
+            }
+            _ => return Err(bad("unknown miss_time_mode")),
+        };
+        if w[word::MISS_TIME_MODE] != 2 && w[word::MISS_AFTER_US] != 0 {
+            return Err(bad("miss_after_us needs miss_time_mode = 2"));
+        }
+        let candidate_order = match w[word::CANDIDATE_ORDER] {
+            0 => CandidateOrder::Oldest,
+            1 => CandidateOrder::Nearest,
+            _ => return Err(bad("unknown candidate_order")),
+        };
         let windows = decode_windows(&w[word::WINDOWS..word::WINDOWS + 10])?;
         let long_end_windows =
             decode_windows(&w[word::LONG_END_WINDOWS..word::LONG_END_WINDOWS + 10])?;
@@ -309,6 +355,8 @@ impl RuleProfile {
             candidate_early_us: cand_early,
             candidate_late_us: cand_late,
             candidate_max: cand_max as u32,
+            candidate_order,
+            miss_time_mode,
             tie_prefers_newer: flag(w[word::TIE_BREAK])?,
             include_judged: flag(w[word::INCLUDE_JUDGED])?,
             early_bad_consumes: flag(w[word::EARLY_BAD_CONSUMES])?,
@@ -451,6 +499,9 @@ pub enum NoteEffect {
     Hold,
     /// LN 系を失敗にする（離した・猶予切れ）。
     Fail,
+    /// 判定済みにして消すが、LN 系の始点でも「押している途中」にしない（終端の判定なし）。
+    /// そのあとの押下は普通に判定する。LN 系の始点以外では `Consume` と同じ。
+    ConsumeNoHold,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -487,6 +538,8 @@ pub struct Response {
     pub gauge_delta: Option<i32>,
     /// `Some` のときは表の値の代わりに使う（1/1000 点）。
     pub score_delta: Option<i64>,
+    /// Miss の答えで、LN 系の始点の見逃しに、ホストが終端の判定（POOR）を足さない。
+    pub skip_tail: bool,
     /// 次にプラグインを呼んでほしい時刻（絶対時刻 µs）。`None` は「表から計算した締め切りだけ」。
     pub next_deadline_us: Option<i64>,
     /// RawInput から作った押下・離し。
@@ -532,6 +585,7 @@ impl Response {
                     1 => NoteEffect::Consume,
                     2 => NoteEffect::Hold,
                     3 => NoteEffect::Fail,
+                    4 => NoteEffect::ConsumeNoHold,
                     _ => return Err(bad("unknown note_effect")),
                 };
                 if candidate.is_none() && note_effect != NoteEffect::Keep {
@@ -549,7 +603,7 @@ impl Response {
             _ => return Err(bad("unknown combo_op")),
         };
         let flags = get_u32(bytes, 28);
-        if flags & !0b11 != 0 {
+        if flags & !0b111 != 0 {
             return Err(bad("unknown response flags"));
         }
         let next = get_i64(bytes, 40);
@@ -586,6 +640,7 @@ impl Response {
             combo_op,
             gauge_delta: (flags & 1 != 0).then(|| get_i32(bytes, 24)),
             score_delta: (flags & 2 != 0).then(|| get_i64(bytes, 32)),
+            skip_tail: flags & 4 != 0,
             next_deadline_us,
             edges,
         })

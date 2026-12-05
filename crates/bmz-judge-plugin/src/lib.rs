@@ -11,8 +11,9 @@ mod error;
 mod wasmi_backend;
 
 pub use abi::{
-    ABI_VERSION, Candidate, ComboOp, Event, EventKind, InputEdge, NoteEffect, NoteKind, NoteState,
-    RawInputKind, Response, Rounding, RuleProfile, TimeMode, Verdict, Window,
+    ABI_VERSION, Candidate, CandidateOrder, ComboOp, Event, EventKind, InputEdge, MissTimeMode,
+    NoteEffect, NoteKind, NoteState, RawInputKind, Response, Rounding, RuleProfile, TimeMode,
+    Verdict, Window,
 };
 pub use error::PluginError;
 pub use wasmi_backend::WasmiRuntime;

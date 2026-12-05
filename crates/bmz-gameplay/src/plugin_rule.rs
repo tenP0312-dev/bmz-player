@@ -17,8 +17,8 @@ use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::judge::Judge;
 use bmz_core::lane::KeyMode;
 use bmz_judge_plugin::{
-    ComboOp, Event, EventKind, JudgePlugin, JudgeRuntime, PluginError, Response, Rounding,
-    RuleProfile, TimeMode, Window,
+    ComboOp, Event, EventKind, JudgePlugin, JudgeRuntime, MissTimeMode, PluginError, Response,
+    Rounding, RuleProfile, TimeMode, Window,
 };
 
 use crate::gauge::{
@@ -146,6 +146,44 @@ impl PluginRule {
                 frame_time_us(input_us, fps_num, fps_den, self.profile.input_round)
                     - frame_time_us(note_us, fps_num, fps_den, self.profile.note_round)
             }
+        }
+    }
+
+    /// ノーツを見逃しにする最初の時刻（`judge_time >= この値` で見逃し）。
+    ///
+    /// `bad_slow_us` は、そのレーンの BAD の遅い側の窓（`MissTimeMode::AfterBadWindow` の基準）。
+    pub fn miss_time_us(&self, note_us: i64, bad_slow_us: i64) -> i64 {
+        match self.profile.miss_time_mode {
+            MissTimeMode::AfterBadWindow => note_us.saturating_add(bad_slow_us).saturating_add(1),
+            MissTimeMode::Fixed(after) => note_us.saturating_add(i64::from(after)),
+            MissTimeMode::InputClosed => {
+                // 丸めた「入力 − ノーツ」が BAD の遅い側の窓を超える最初の時刻を、二分探索で求める
+                // （丸めは単調なので、整数だけで同じ結果になる）。
+                let beyond = |t: i64| self.rounded_delta_us(t, note_us) > bad_slow_us;
+                let mut lo = note_us;
+                let mut hi = note_us.saturating_add(bad_slow_us).saturating_add(10_000_000);
+                if !beyond(hi) {
+                    return hi;
+                }
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    if beyond(mid) {
+                        hi = mid;
+                    } else {
+                        lo = mid + 1;
+                    }
+                }
+                lo
+            }
+        }
+    }
+
+    /// 見逃しの出来事に付ける時刻。今までの決め方では処理した時刻、新しい決め方では見逃しの時刻
+    /// （処理のまとめ方に依存しない）。
+    pub fn miss_event_time_us(&self, processed_us: i64, miss_us: i64) -> i64 {
+        match self.profile.miss_time_mode {
+            MissTimeMode::AfterBadWindow => processed_us,
+            _ => miss_us,
         }
     }
 

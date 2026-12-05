@@ -140,6 +140,7 @@ impl WinitApp {
             .as_ref()
             .is_some_and(|practice| practice.phase == PracticePhase::Config)
         {
+            self.apply_practice_gamepad_hold(Instant::now());
             self.refresh_practice_preview_snapshot();
             return;
         }

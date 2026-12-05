@@ -19,7 +19,8 @@ mod tests;
 
 pub(super) use menu::{QuickMenu, QuickMenuCommand, QuickMenuInput, QuickMenuPage};
 pub(super) use registry::{
-    QuickMenuAction, QuickMenuContext, quick_menu_shortcuts, shortcut_action_for,
+    QuickMenuAction, QuickMenuContext, ViewerWaitingAction, quick_menu_shortcuts,
+    shortcut_action_for,
 };
 
 pub(super) use menu::AnalogStepper;
@@ -151,6 +152,7 @@ impl WinitApp {
                 self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
             }
             QuickMenuAction::Result(shortcut) => self.run_result_shortcut(shortcut),
+            QuickMenuAction::Viewer(action) => self.run_viewer_waiting_action(action),
             QuickMenuAction::OpenSearch => self.open_select_search_input(),
             QuickMenuAction::ConfirmExit => {
                 tracing::info!("exit requested from quick menu");

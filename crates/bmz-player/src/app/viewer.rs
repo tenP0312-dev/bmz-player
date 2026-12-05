@@ -1,3 +1,4 @@
+use super::quick_menu::ViewerWaitingAction;
 use super::*;
 
 const VIEWER_SHORT_SEEK_US: i64 = 3_000_000;
@@ -264,6 +265,29 @@ impl WinitApp {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Viewer待機中のクイックメニューの操作。待機中のキーボード操作と同じ処理を呼ぶ。
+    pub(super) fn run_viewer_waiting_action(&mut self, action: ViewerWaitingAction) {
+        if !self.viewer_mode || !self.viewer_waiting || self.play.active_play.is_none() {
+            return;
+        }
+        match action {
+            ViewerWaitingAction::Resume => {
+                self.queue_viewer_seek(ViewerSeek::Seconds(0));
+                self.apply_pending_viewer_seek(true);
+            }
+            ViewerWaitingAction::Home => {
+                self.queue_viewer_seek(ViewerSeek::Home);
+                self.apply_pending_viewer_seek(true);
+            }
+            ViewerWaitingAction::Reload => {
+                if let Err(error) = self.reload_active_viewer(false) {
+                    tracing::warn!(%error, "viewer waiting reload failed");
+                    self.show_play_toast(format!("Viewer reload failed: {error:#}"));
+                }
+            }
         }
     }
 

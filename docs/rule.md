@@ -91,7 +91,7 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
 今つながっているのは次の範囲です。これ以外を求めるプラグインは、読み込みで断ります
 （「プラグインでエラー」）。
 
-- 出来事は RawInput・Press・Release・Miss・LongEnd・Mine・Deadline（`callback_mask` の bit 1・2・3・4・5・7・8）。ほかの出来事は表で処理します。
+- 出来事は RawInput・Press・Release・Miss・LongEnd・Tick・Mine・Deadline（`callback_mask` の bit 1〜8）。ほかの出来事は表で処理します。
   - Release：押している途中の LN / CN / HCN を離したとき、終端の判定を聞きます（候補は押している途中のノーツ 1 つ。
     `delta_us` は離した時刻 − 終端の時刻）。保留（beatoraja の早離しの遅延、release margin）の仕組みはホストのままで、
     答えの判定がその判定になります。
@@ -102,6 +102,15 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
   - Deadline：答えの `next_deadline` に達したとき（`process_misses` の呼び出しで確かめます）、Deadline を呼び、答えの辺を
     順に通常の入力として処理します。出来事の時刻は締め切りの時刻、レーンは 0 です。gameplay スレッドは、この時刻に起きます
     （`next_wake_after`）。最後に返した締め切りだけが有効で、プラグインが Deadline を受けない（mask の bit 8 が無い）ときは無視します。
+  - Tick（bit 6）：`tick_interval_us` ごと（`tick_origin`：0 = 各 LN 系の始点から、1 = 絶対時刻の倍数。始点そのものは数えない）に、
+    始点を判定したあとの LN / CN / HCN の区間で、`tick_hold_mask` の状態（bit0 = 押している間、bit1 = 離している間）の
+    ものだけ呼びます。押しているかどうかは、その Tick の時刻の状態（物理的な押下の履歴）で決めるので、呼び出しのまとめ方で変わりません。
+    答えに判定があれば、ノーツに結びつかない判定のイベント（処理済みノーツ数は増えない）として、上書きも含めて採点します。
+    判定が無くゲージの増減だけのときは、ゲージだけを動かします（コンボ・点数の上書きは判定と一緒に返します）。
+    Tick を使うプラグインでは、HCN の 200ms ごとのゲージ増減（beatoraja 互換）は止まり、Tick が代わりになります。
+    `tick_interval_us` と Tick の bit は、片方だけでは断ります。
+  - HCN の押し直し（`hcn_repress_mode = 1` で、Press を受けるとき）：始点を判定した HCN の区間で、離したあとに押し直した入力を、
+    押している途中の HCN の候補 1 つ（状態 1）つきの Press として渡します。この入力はノーツの選び方に回りません。
 - RawInput（`callback_mask` の bit 1）：生の入力を押下・離しの辺に直します。辺は順に通常の Press / Release として処理します。
   皿の向きつきの押下は `Analog`（`value` = 上 +1 / 下 -1）で渡します。辺の時刻は出来事の時刻以前に限ります
   （後ろの時刻はプラグインの失敗にします）。辺の無い答えは、その入力を捨てます。
@@ -110,7 +119,7 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
 - 時間は連続の µs か、fps の刻み（`time_mode = 1`）。刻みのときは、候補の `delta_us` を「入力側を `input_round`、
   ノーツ側を `note_round` で丸めた時刻の差」にします。刻み n の時刻は n × 1 000 000 × den / num（床で µs にする）。
   出来事の時刻と候補の `note_time_us` は丸める前の値です。判定イベントの `delta`（表示・保存）は、丸めない実時間の差です。
-- 一定間隔（Tick）、HCN の押し直しは未対応。
+- `combo_ln_mode` は 0 だけ（LN 系の数え方は、LongEnd・Tick の答えのコンボで決めます）。
 - 答えのゲージ・点数・コンボの上書きに対応しています。Press・Release・Miss の答えにある上書きは、その判定イベント
   （`JudgementEvent::overrides`）に載り、ゲージ（表の増減の代わり）・点数（`score_table` の代わり）・コンボ
   （増やす / そのまま / 切る。`combo_break_mask` の代わり）に反映します。内蔵ルールは上書きを持たず、挙動は変わりません。

@@ -32,6 +32,7 @@ use crate::score::ScoreState;
 pub const SUPPORTED_EVENTS: u32 = (1 << EventKind::Press as u32)
     | (1 << EventKind::RawInput as u32)
     | (1 << EventKind::Release as u32)
+    | (1 << EventKind::Tick as u32)
     | (1 << EventKind::LongEnd as u32)
     | (1 << EventKind::Deadline as u32)
     | (1 << EventKind::Miss as u32)
@@ -252,15 +253,16 @@ fn check_supported(profile: &RuleProfile) -> Result<(), PluginRuleError> {
             "callback_mask has an event that is not supported yet",
         ));
     }
-    if profile.tick_interval_us != 0 {
-        return Err(PluginRuleError::Unsupported("tick interval"));
+    if profile.tick_interval_us != 0 && !profile.wants(EventKind::Tick) {
+        // 間隔の Tick は、プラグインが答えを返す（ゲージの増減を決める）ものだけ。
+        return Err(PluginRuleError::Unsupported("tick interval without Tick"));
+    }
+    if profile.tick_interval_us == 0 && profile.wants(EventKind::Tick) {
+        return Err(PluginRuleError::Unsupported("Tick without tick_interval_us"));
     }
     if profile.scratch_by_direction && !profile.wants(EventKind::RawInput) {
         // 向きの変わり目を押下にする変換は、RawInput を受けるプラグインだけが行う。
         return Err(PluginRuleError::Unsupported("scratch by direction without RawInput"));
-    }
-    if profile.hcn_repress_event {
-        return Err(PluginRuleError::Unsupported("HCN repress event"));
     }
     if profile.combo_ln_mode != 0 {
         return Err(PluginRuleError::Unsupported("combo_ln_mode other than 0"));

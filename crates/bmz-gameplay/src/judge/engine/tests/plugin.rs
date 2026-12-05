@@ -128,7 +128,7 @@ fn plugin_failure_is_reported_and_stops_judging() {
 
 #[test]
 fn plugins_that_need_unsupported_features_are_refused() {
-    // callback_mask に Tick(6) も立てる（まだつないでいない出来事）。
+    // Tick(6) を受けるのに、間隔（tick_interval_us）が無い。
     let raw = FIXED_WINDOW_WAT.replace(
         "(call $w (i32.const 2) (i32.const 20))",
         "(call $w (i32.const 2) (i32.const 84))",
@@ -473,4 +473,100 @@ fn plugin_deadline_wakes_the_host_and_can_return_input_edges() {
     assert_eq!(outcome.events[0].delta, TimeUs(-10_000));
     // 辺の押下に対する答えが、新しい締め切り（100ms 後）を返した。
     assert_eq!(engine.plugin_deadline(), Some(TimeUs(1_200_000)));
+}
+
+/// 100ms ごとの Tick（bit6）で、押している間はゲージ +1%、離している間は -3% を返すプラグイン。
+/// HCN の押し直し（Press に押している途中の HCN 候補が来る）には、ゲージ +5% を返す。
+fn tick_wat() -> String {
+    let wat = FIXED_WINDOW_WAT
+        .replace("(call $w (i32.const 2) (i32.const 20))", "(call $w (i32.const 2) (i32.const 84))")
+        .replace(
+            "(call $w (i32.const 54) (i32.const 56))",
+            "(call $w (i32.const 54) (i32.const 56))
+    (call $w (i32.const 58) (i32.const 100000))   ;; tick_interval_us
+    (call $w (i32.const 60) (i32.const 3))        ;; 押している間・離している間
+    (call $w (i32.const 61) (i32.const 1))        ;; hcn_repress_mode",
+        )
+        .replace(
+            "(if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+            "(if (i32.eq (local.get $kind) (i32.const 6)) (then
+      (i32.store (i32.const 2076) (i32.const 1))
+      (i32.store (i32.const 2072)
+        (select (i32.const 100) (i32.const -300)
+          (i32.and (i32.load (i32.const 1072)) (i32.const 1))))
+      (return (i32.const 0))))
+    ;; 押している途中の候補（状態 1）への Press = HCN の押し直し。
+    (if (i32.and
+          (i32.eq (local.get $kind) (i32.const 2))
+          (i32.and (i32.eq (i32.load (i32.const 1076)) (i32.const 1))
+                   (i32.eq (i32.load (i32.const 1092)) (i32.const 1))))
+      (then
+        (i32.store (i32.const 2076) (i32.const 1))
+        (i32.store (i32.const 2072) (i32.const 500))
+        (return (i32.const 0))))
+    (if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+        );
+    assert_ne!(wat, FIXED_WINDOW_WAT);
+    wat
+}
+
+#[test]
+fn plugin_ticks_follow_the_interval_and_the_key_state() {
+    let chart = chart_with_long_start(TimeUs(1_000_000), TimeUs(1_450_000));
+    let mut engine = engine_for(&tick_wat());
+    engine.process_misses(&chart, TimeUs(900_000));
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    let mut ticks = engine.process_misses(&chart, TimeUs(1_250_000)).hold_ticks;
+    engine.process_input(&chart, release_lane_at(Lane::Key1, TimeUs(1_250_000)));
+    ticks.extend(engine.process_misses(&chart, TimeUs(1_449_000)).hold_ticks);
+    assert_eq!(engine.plugin_failure(), None);
+    let got: Vec<(i64, Option<i32>)> = ticks.iter().map(|t| (t.time.0, t.gauge_delta)).collect();
+    // 始点から 100ms ごと。離す前は +1%、離した後は -3%。
+    assert_eq!(
+        got,
+        vec![
+            (1_100_000, Some(100)),
+            (1_200_000, Some(100)),
+            (1_300_000, Some(-300)),
+            (1_400_000, Some(-300))
+        ]
+    );
+}
+
+#[test]
+fn plugin_ticks_do_not_depend_on_how_calls_are_batched() {
+    let chart = chart_with_long_start(TimeUs(1_000_000), TimeUs(1_450_000));
+    let run = |steps: &[i64]| {
+        let mut engine = engine_for(&tick_wat());
+        engine.process_misses(&chart, TimeUs(900_000));
+        engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+        let mut out = Vec::new();
+        for &t in steps {
+            if t == 1_250_000 {
+                engine.process_input(&chart, release_lane_at(Lane::Key1, TimeUs(t)));
+            }
+            out.extend(engine.process_misses(&chart, TimeUs(t)).hold_ticks);
+        }
+        out.into_iter().map(|t| (t.time.0, t.gauge_delta)).collect::<Vec<_>>()
+    };
+    // どちらの分け方でも、押しているかどうかは Tick の時刻の状態で決まる。
+    let coarse = run(&[1_250_000, 1_449_000]);
+    let fine = run(&[1_050_000, 1_150_000, 1_250_000, 1_350_000, 1_449_000]);
+    assert_eq!(coarse, fine);
+    assert_eq!(coarse.len(), 4);
+}
+
+#[test]
+fn plugin_gets_a_press_for_an_hcn_repress() {
+    let mut chart = chart_with_long_start(TimeUs(1_000_000), TimeUs(2_000_000));
+    chart.metadata.long_note_mode = LongNoteMode::Hcn;
+    let mut engine = engine_for(&tick_wat());
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    engine.process_input(&chart, release_lane_at(Lane::Key1, TimeUs(1_300_000)));
+    let outcome = engine.process_input(&chart, press(Lane::Key1, 1_400_000));
+    assert_eq!(engine.plugin_failure(), None);
+    assert!(outcome.consumed_input);
+    assert!(outcome.events.is_empty());
+    assert_eq!(outcome.hold_ticks.len(), 1);
+    assert_eq!(outcome.hold_ticks[0].gauge_delta, Some(500));
 }

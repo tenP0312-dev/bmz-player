@@ -17,6 +17,7 @@ use crate::rule::RuleMode;
 
 mod chart_index;
 mod plugin;
+mod plugin_tick;
 pub use chart_index::ChartIndex;
 
 const BSS_REVERSE_PRESS_SUPPRESSION_US: i64 = 30_000;
@@ -67,6 +68,10 @@ pub struct JudgeEngine {
     plugin: Option<std::sync::Arc<crate::plugin_rule::PluginRule>>,
     plugin_fixed_windows: bool,
     plugin_failure: Option<String>,
+    /// 物理的な押下（true）・離し（false）の履歴（時刻 µs）。Tick の「押している間」に使う。
+    plugin_key_log: [Vec<(i64, bool)>; LANE_COUNT],
+    /// Tick を処理し終えた時刻。
+    plugin_tick_through: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +162,8 @@ impl JudgeEngine {
             plugin: None,
             plugin_fixed_windows: false,
             plugin_failure: None,
+            plugin_key_log: Default::default(),
+            plugin_tick_through: None,
         }
     }
 
@@ -285,6 +292,7 @@ impl JudgeEngine {
         judge_time: TimeUs,
     ) -> JudgeOutcome {
         self.mark_free_zone_input(chart, input);
+        self.note_plugin_key(input);
         let mut outcome = self.advance_hln(chart, input.time);
         // HLN の保持中にも他ノートを捕捉できる。保留取消の Press だけは既存の
         // active-long 経路で消費し、Mine も通常どおり判定する。
@@ -335,6 +343,8 @@ impl JudgeEngine {
         let mut outcome = self.advance_hln(chart, now);
         let deadline_outcome = self.run_plugin_deadline(chart, now, 0);
         append_outcome(&mut outcome, deadline_outcome);
+        let tick_outcome = self.run_plugin_ticks(chart, now);
+        append_outcome(&mut outcome, tick_outcome);
 
         for lane in Lane::ALL {
             let judge_time = lane_judge_time(lane);
@@ -730,6 +740,9 @@ impl JudgeEngine {
             return JudgeOutcome::default();
         }
 
+        if let Some(outcome) = self.plugin_hcn_repress(chart, input) {
+            return outcome;
+        }
         let rule_mode = self.rule_mode;
         let windows = press_window(self.window_set, self.scratch_lane_mask[input.lane.index()]);
         if self.plugin_failure.is_some() {

@@ -207,7 +207,7 @@ fn hcn_ticks(
         if let Some(next_at) = at.0.checked_add(HCN_UPDATE_US).map(TimeUs).filter(|&t| t <= now) {
             next.push(Reverse((next_at, lane, held)));
         }
-        Some(HoldGaugeEvent { time: at, lane: Lane::ALL[lane], increase: held })
+        Some(HoldGaugeEvent { time: at, lane: Lane::ALL[lane], increase: held, gauge_delta: None })
     })
 }
 
@@ -260,7 +260,10 @@ pub(super) fn apply_battle_opponent_hcn_gauge(
 /// 始端を見逃しても途中から押し直せば回復する。
 pub fn apply_hcn_gauge(session: &mut GameSession, audio_now: TimeUs) -> Vec<JudgementEvent> {
     let mut events = Vec::new();
-    if session.lane_hcn_timer.iter().all(Option::is_none) {
+    if session.lane_hcn_timer.iter().all(Option::is_none)
+        // 判定プラグインの Tick が、200ms ごとの増減の代わりになる。
+        || session.judge.plugin_ticks_replace_hcn()
+    {
         session.last_hcn_gauge_at = None;
         return events;
     }

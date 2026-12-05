@@ -139,7 +139,8 @@ fn settings_folder_offers_bmz_menu_and_exit_only() {
 }
 
 #[test]
-fn viewer_offers_bmz_menu_only() {
+fn viewer_offers_resume_reload_home_and_the_bmz_menu() {
+    use super::registry::ViewerWaitingAction;
     let actions: Vec<_> =
         QuickMenu::open(SystemButtonScreen::ViewerWaiting, QuickMenuContext::default())
             .unwrap()
@@ -147,7 +148,15 @@ fn viewer_offers_bmz_menu_only() {
             .iter()
             .map(|item| item.action)
             .collect();
-    assert_eq!(actions, vec![QuickMenuAction::OpenBmzMenu]);
+    assert_eq!(
+        actions,
+        vec![
+            QuickMenuAction::Viewer(ViewerWaitingAction::Resume),
+            QuickMenuAction::Viewer(ViewerWaitingAction::Reload),
+            QuickMenuAction::Viewer(ViewerWaitingAction::Home),
+            QuickMenuAction::OpenBmzMenu,
+        ]
+    );
 }
 
 #[test]

@@ -77,6 +77,25 @@ mod tests {
     }
 
     #[test]
+    fn practice_gamepad_hold_repeats_after_the_delay_at_a_fixed_interval() {
+        let start = Instant::now();
+        let mut hold = PracticeGamepadHold::new(
+            (DeviceId(1), PhysicalControl::GamepadButton("Button1".into())),
+            PracticeGamepadAction::Adjust(true),
+            start,
+        );
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        assert_eq!(hold.take_due_ticks(at(0)), 0);
+        assert_eq!(hold.take_due_ticks(at(399)), 0);
+        assert_eq!(hold.take_due_ticks(at(400)), 1);
+        assert_eq!(hold.take_due_ticks(at(450)), 0);
+        assert_eq!(hold.take_due_ticks(at(500)), 1);
+        // 描画が止まった後も、1回に動かす数の上限を超えない。
+        assert_eq!(hold.take_due_ticks(at(10_000)), 10);
+        assert_eq!(hold.take_due_ticks(at(10_000)), 0);
+    }
+
+    #[test]
     fn next_practice_round_waits_for_the_retired_callback_pcm() {
         use bmz_audio::{command::AudioEngineHandle, engine::AudioEngine, sample::DecodedSample};
         use bmz_core::ids::SoundId;
@@ -127,6 +146,48 @@ pub(super) enum PracticeGamepadAction {
     Move(bool),
     Adjust(bool),
     Ignore,
+}
+
+/// プラクティス設定でコントローラーのボタンを押し続けたときの連続移動。
+/// 押した瞬間に1回動かし、待機時間の後は一定間隔で動かし続ける。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) struct PracticeGamepadHold {
+    pub(super) control: (DeviceId, PhysicalControl),
+    pub(super) action: PracticeGamepadAction,
+    started_at: Instant,
+    applied_ticks: u32,
+}
+
+/// 連続移動を始めるまでの待機時間。
+const PRACTICE_HOLD_DELAY: Duration = Duration::from_millis(400);
+/// 連続移動の間隔。
+const PRACTICE_HOLD_INTERVAL: Duration = Duration::from_millis(100);
+/// フレームが止まった後に一度に動かす回数の上限。
+const PRACTICE_HOLD_MAX_TICKS_PER_UPDATE: u32 = 10;
+
+impl PracticeGamepadHold {
+    pub(super) fn new(
+        control: (DeviceId, PhysicalControl),
+        action: PracticeGamepadAction,
+        started_at: Instant,
+    ) -> Self {
+        Self { control, action, started_at, applied_ticks: 0 }
+    }
+
+    /// `now` までに動かすべき未適用の回数を返し、適用済みにする。
+    pub(super) fn take_due_ticks(&mut self, now: Instant) -> u32 {
+        let Some(holding) =
+            now.saturating_duration_since(self.started_at).checked_sub(PRACTICE_HOLD_DELAY)
+        else {
+            return 0;
+        };
+        let due = u32::try_from(holding.as_millis() / PRACTICE_HOLD_INTERVAL.as_millis())
+            .unwrap_or(u32::MAX)
+            .saturating_add(1);
+        let ticks = due.saturating_sub(self.applied_ticks).min(PRACTICE_HOLD_MAX_TICKS_PER_UPDATE);
+        self.applied_ticks = due;
+        ticks
+    }
 }
 
 pub(super) fn practice_gamepad_action(
@@ -213,20 +274,45 @@ impl WinitApp {
         if self.play.play_e1_held || self.play.play_e2_held {
             return false;
         }
-        if !pressed {
-            return true;
-        }
-
         let (Some(device), Some(control)) = (input.device(), input.physical()) else {
             return true;
         };
+        if !pressed {
+            if self
+                .play
+                .practice_gamepad_hold
+                .as_ref()
+                .is_some_and(|hold| hold.control.0 == device && &hold.control.1 == control)
+            {
+                self.play.practice_gamepad_hold = None;
+            }
+            return true;
+        }
         let action = practice_gamepad_action(
             device,
             control,
             input.synthesized_analog_axis(),
             self.play.play_option_input.as_ref(),
         );
+        let applied = self.apply_practice_gamepad_action(action);
+        // 設定の移動・値の変更だけ連続移動の対象にする。開始・退出は繰り返さない。
+        let repeats = match action {
+            PracticeGamepadAction::Move(_) => true,
+            PracticeGamepadAction::Adjust(_) => {
+                applied == Some(crate::screens::practice::PracticeCursorAction::None)
+            }
+            PracticeGamepadAction::Ignore => false,
+        };
+        self.play.practice_gamepad_hold = (repeats && !input.repeat())
+            .then(|| PracticeGamepadHold::new((device, control.clone()), action, Instant::now()));
+        true
+    }
 
+    /// 設定画面のカーソル移動・値の変更を1回行う。値の変更は結果の操作を返す。
+    fn apply_practice_gamepad_action(
+        &mut self,
+        action: PracticeGamepadAction,
+    ) -> Option<crate::screens::practice::PracticeCursorAction> {
         match action {
             PracticeGamepadAction::Move(forward) => {
                 if let Some(practice) = &mut self.play.practice_session {
@@ -236,6 +322,7 @@ impl WinitApp {
                         forward,
                     );
                 }
+                None
             }
             PracticeGamepadAction::Adjust(increment) => {
                 let cursor_action = self
@@ -264,10 +351,46 @@ impl WinitApp {
                         self.stop_play_like_escape("practice gamepad leave requested");
                     }
                 }
+                Some(cursor_action)
             }
-            PracticeGamepadAction::Ignore => {}
+            PracticeGamepadAction::Ignore => None,
         }
-        true
+    }
+
+    /// 押し続けているボタンの連続移動。毎フレーム呼ぶ。
+    pub(super) fn apply_practice_gamepad_hold(&mut self, now: Instant) {
+        let in_config = self
+            .play
+            .practice_session
+            .as_ref()
+            .is_some_and(|practice| practice.phase == PracticePhase::Config);
+        let still_pressed = self
+            .play
+            .practice_gamepad_hold
+            .as_ref()
+            .is_some_and(|hold| self.input.pressed_play_inputs.contains(&hold.control));
+        if !in_config
+            || !still_pressed
+            || self.play.play_e1_held
+            || self.play.play_e2_held
+            || self.play.play_ending.is_some()
+        {
+            self.play.practice_gamepad_hold = None;
+            return;
+        }
+        let Some(hold) = &mut self.play.practice_gamepad_hold else {
+            return;
+        };
+        let (ticks, action) = (hold.take_due_ticks(now), hold.action);
+        for _ in 0..ticks {
+            // 値の変更で開始・退出になる操作は、押した瞬間の1回だけ。
+            if self.apply_practice_gamepad_action(action).is_some_and(|result| {
+                result != crate::screens::practice::PracticeCursorAction::None
+            }) {
+                self.play.practice_gamepad_hold = None;
+                return;
+            }
+        }
     }
 
     pub(super) fn start_chart(&mut self, chart_id: i64) {

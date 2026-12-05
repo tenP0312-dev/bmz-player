@@ -25,6 +25,8 @@ pub(in crate::app) enum QuickMenuAction {
     OpenSearch,
     /// リザルトの操作（リプレイ保存・お気に入り・OPEN IR）。
     Result(ResultShortcut),
+    /// Viewer待機中の操作（再開・再読み込み・先頭へ）。
+    Viewer(ViewerWaitingAction),
     /// 終了の確認を表示する。
     RequestExit,
     /// 確認後に終了する。
@@ -35,6 +37,17 @@ pub(in crate::app) enum QuickMenuAction {
     RestoreKeyBindingDefault,
     /// キーコンフィグで選んでいる割り当てを、解除する。
     ClearKeyBinding,
+}
+
+/// Viewer待機中のクイックメニューから実行する操作。キーボードのSpace / F5 / Homeと同じ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum ViewerWaitingAction {
+    /// 保持中の位置から再生を再開する（Space）。
+    Resume,
+    /// 現在小節から再読み込みする（F5）。
+    Reload,
+    /// 先頭から再生する（Home）。
+    Home,
 }
 
 /// メニューを開いた時点の画面の状態。項目の出し分けに使う。
@@ -138,7 +151,12 @@ const RESULT_ITEMS: &[QuickMenuEntry] = &[
     OPEN_BMZ_MENU,
 ];
 
-const VIEWER_WAITING_ITEMS: &[QuickMenuEntry] = &[OPEN_BMZ_MENU];
+const VIEWER_WAITING_ITEMS: &[QuickMenuEntry] = &[
+    entry(QuickMenuAction::Viewer(ViewerWaitingAction::Resume), "quick-menu-viewer-resume"),
+    entry(QuickMenuAction::Viewer(ViewerWaitingAction::Reload), "quick-menu-viewer-reload"),
+    entry(QuickMenuAction::Viewer(ViewerWaitingAction::Home), "quick-menu-viewer-home"),
+    OPEN_BMZ_MENU,
+];
 
 /// 終了の確認。カーソルは取消（2番目）から始める。
 pub(in crate::app) const EXIT_CONFIRM_ITEMS: &[QuickMenuEntry] = &[

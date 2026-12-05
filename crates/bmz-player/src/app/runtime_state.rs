@@ -158,6 +158,8 @@ pub(super) struct PlayRuntimeState {
     pub(super) play_analog_last_tick_at: Option<Instant>,
     /// ↑↓によるレーンカバー操作の長押し状態。
     pub(super) lane_cover_key_hold: Option<super::play_control::LaneCoverKeyHold>,
+    /// プラクティス設定でコントローラーのボタンを押し続けたときの連続移動。
+    pub(super) practice_gamepad_hold: Option<super::play_flow_practice::PracticeGamepadHold>,
     /// プレイ中のマウスホイール回転量の端数。
     pub(super) lane_cover_wheel: super::play_control::LaneCoverWheelAccumulator,
     /// 現在のPlay入場で開始/READY演出を表示するかを表すapp側の表現状態。

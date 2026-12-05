@@ -505,6 +505,7 @@ fn landmine_se_should_play_respects_auto_keysound_mine_flag() {
         lane: Lane::Key1,
         damage: 10.0,
         gauge_delta: None,
+        gauge_basis: Default::default(),
         sound: None,
         time: TimeUs(0),
     };

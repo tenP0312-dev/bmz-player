@@ -382,6 +382,21 @@ impl GaugeState {
         self.auto_shift_if_needed();
     }
 
+    /// `apply_delta` に、増減の読み方（`GaugeBasis`）を加えたもの。割合の基準は、選んでいるゲージの今の値。
+    pub fn apply_delta_basis(&mut self, delta: i32, basis: bmz_judge_plugin::GaugeBasis) {
+        use bmz_judge_plugin::GaugeBasis;
+        let current = self.current();
+        // 1/10000 単位の整数で計算する（割合は 0 方向へ丸める）。
+        let value = (f64::from(current.value) * 100.0).round() as i64;
+        let max = (f64::from(current.definition.max) * 100.0).round() as i64;
+        let resolved = match basis {
+            GaugeBasis::Absolute => i64::from(delta),
+            GaugeBasis::OfCurrent => value * i64::from(delta) / 10_000,
+            GaugeBasis::OfRemaining => (max - value).max(0) * i64::from(delta) / 10_000,
+        };
+        self.apply_delta(resolved.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
+    }
+
     /// Mine ノーツを踏んだときの直接ダメージ適用（beatoraja 準拠で
     /// gauge から `damage` を引く）。コンボ/スコアには影響しない。
     pub fn apply_mine(&mut self, damage: f64) {

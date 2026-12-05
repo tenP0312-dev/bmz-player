@@ -128,6 +128,13 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
     判定エンジンの見逃し・孤立した終端の POOR・CN / HCN の押し続けの終端・`next_miss_due`・gameplay スレッドの起床に同じ時刻を使います。
     1 と 2 では Miss の出来事の時刻を見逃しの時刻にします。
   - `candidate_order`：0 = 古い順（今まで）、1 = 入力に近い順（範囲の全部から選んで上限まで）。
+- Tick の位相・frame の入力の辺・ゲージの読み方（Issue #120、2/2）：
+  - `tick_phase_us`・`tick_origin = 2`：Tick の時刻 = 基準 + 位相 + 間隔 × k。2 は次の刻みの境目に切り上げます（`plugin_tick.rs` の `first_tick_after`。
+    二分探索なので、gameplay スレッドの起床（`plugin_next_tick`）と処理が同じ時刻になります）。
+  - `time_mode = 1` のとき、RawInput の答えの辺は、入力が入る刻みの終わりまで後ろの時刻にできます。ホストは待ち辺として持ち、時刻に達したときに処理します
+    （`process_misses` の中。gameplay スレッドは `plugin_deadline` でその時刻に起きます）。seek（`skip_before`）では捨てます。
+  - 答えのゲージの読み方（bit3〜4）は、`JudgementOverrides` / `HoldGaugeEvent` / `MineHitEvent` の `gauge_basis` に載せ、`GaugeState::apply_delta_basis` が適用時の値で計算します。
+  - 要求の位置 56 に総ノーツ数を載せます（`PluginRule::set_total_notes`。`install_plugin_rule` が設定）。
 - `combo_ln_mode` は 0 だけ（LN 系の数え方は、LongEnd・Tick の答えのコンボで決めます）。
 - 答えのゲージ・点数・コンボの上書きに対応しています。Press・Release・Miss の答えにある上書きは、その判定イベント
   （`JudgementEvent::overrides`）に載り、ゲージ（表の増減の代わり）・点数（`score_table` の代わり）・コンボ

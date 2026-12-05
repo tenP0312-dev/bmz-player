@@ -65,6 +65,7 @@ fn plugin_overrides_change_gauge_score_and_combo_in_the_session() {
         );
         e.overrides = crate::judge::model::JudgementOverrides {
             gauge_delta: Some(555),
+            gauge_basis: Default::default(),
             score_delta: Some(-42),
             combo,
         };
@@ -94,6 +95,7 @@ fn plugin_mine_gauge_change_replaces_the_note_damage() {
         lane: Lane::Key1,
         damage: 10.0,
         gauge_delta,
+        gauge_basis: Default::default(),
         sound: None,
         time: TimeUs(0),
     };
@@ -114,8 +116,36 @@ fn plugin_tick_gauge_delta_is_applied_instead_of_the_hcn_table() {
         time: TimeUs(100_000),
         increase: true,
         gauge_delta,
+        gauge_basis: Default::default(),
     };
     let outcome = |tick| JudgeOutcome { hold_ticks: vec![tick], ..Default::default() };
     apply_judge_outcome(&mut session, outcome(tick(Some(-300))));
     assert!((session.gauge.current().value - (before - 3.0)).abs() < 1e-3);
+}
+
+#[test]
+fn plugin_gauge_change_can_be_a_ratio_of_the_current_or_remaining_gauge() {
+    use bmz_judge_plugin::GaugeBasis;
+    let tick = |gauge_delta, gauge_basis| crate::judge::model::HoldGaugeEvent {
+        lane: Lane::Key1,
+        time: TimeUs(100_000),
+        increase: true,
+        gauge_delta: Some(gauge_delta),
+        gauge_basis,
+    };
+    let outcome = |tick| JudgeOutcome { hold_ticks: vec![tick], ..Default::default() };
+    // ゲージは 20.00%（最大 100.00%）から始まる。
+    let mut session = session_with_autoplay(chart_with_keysound());
+    session.install_plugin_rule(failing_plugin());
+    let before = session.gauge.current().value;
+    assert!((before - 20.0).abs() < 1e-3);
+    // 今の値の -10%（20.00% × -0.1 = -2.00%）。
+    apply_judge_outcome(&mut session, outcome(tick(-1_000, GaugeBasis::OfCurrent)));
+    assert!((session.gauge.current().value - 18.0).abs() < 1e-3);
+    // 残りの 25%（(100 - 18)% × 0.25 = 20.50%）。
+    apply_judge_outcome(&mut session, outcome(tick(2_500, GaugeBasis::OfRemaining)));
+    assert!((session.gauge.current().value - 38.5).abs() < 1e-3);
+    // 絶対値は今までどおり。
+    apply_judge_outcome(&mut session, outcome(tick(-500, GaugeBasis::Absolute)));
+    assert!((session.gauge.current().value - 33.5).abs() < 1e-3);
 }

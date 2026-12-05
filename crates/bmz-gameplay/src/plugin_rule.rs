@@ -42,6 +42,7 @@ pub const SUPPORTED_EVENTS: u32 = (1 << EventKind::Press as u32)
 pub fn overrides_of(response: &Response) -> JudgementOverrides {
     JudgementOverrides {
         gauge_delta: response.gauge_delta,
+        gauge_basis: response.gauge_basis,
         score_delta: response.score_delta,
         combo: match response.combo_op {
             ComboOp::Default => ComboOverride::Table,
@@ -68,6 +69,8 @@ pub struct PluginRule {
     plugin: Mutex<Box<dyn JudgePlugin>>,
     /// プラグインが答えで返した「次の締め切り」（絶対時刻 µs）。最後に返したものが有効。
     deadline: Mutex<Option<i64>>,
+    /// 今の譜面の総ノーツ数。出来事の要求に付ける（0 = 未設定）。
+    total_notes: std::sync::atomic::AtomicU32,
 }
 
 impl std::fmt::Debug for PluginRule {
@@ -97,6 +100,7 @@ impl PluginRule {
             profile,
             plugin: Mutex::new(plugin),
             deadline: Mutex::new(None),
+            total_notes: std::sync::atomic::AtomicU32::new(0),
         }))
     }
 
@@ -106,6 +110,11 @@ impl PluginRule {
 
     pub fn wasm_sha256(&self) -> &str {
         &self.wasm_sha256
+    }
+
+    /// 今の譜面の総ノーツ数を、以降の出来事の要求（位置 56）に付ける。
+    pub fn set_total_notes(&self, total: u32) {
+        self.total_notes.store(total, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn rule_revision(&self) -> u32 {
@@ -123,7 +132,14 @@ impl PluginRule {
     /// 出来事を 1 つ渡して答えを受け取る。失敗した後は `reset` まで失敗し続ける。
     pub fn call(&self, event: &Event) -> Result<Response, PluginError> {
         let mut plugin = self.plugin.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let response = plugin.call(event)?;
+        let total = self.total_notes.load(std::sync::atomic::Ordering::Relaxed);
+        let response = if event.total_notes == 0 && total != 0 {
+            let mut stamped = event.clone();
+            stamped.total_notes = total;
+            plugin.call(&stamped)?
+        } else {
+            plugin.call(event)?
+        };
         *self.deadline.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
             response.next_deadline_us;
         Ok(response)
@@ -174,6 +190,20 @@ impl PluginRule {
                     }
                 }
                 lo
+            }
+        }
+    }
+
+    /// RawInput の答えの辺に許す、いちばん後ろの時刻。連続の時間では入力の時刻そのもの
+    /// （後ろの時刻は断る）。`time_mode = 1` では、入力が入る刻みの終わり（次の刻みの境目）まで。
+    /// 後ろの辺は、その時刻に達してから処理する（`run_plugin_deadline`）。
+    pub fn latest_edge_us(&self, input_us: i64) -> i64 {
+        match self.profile.time_mode {
+            TimeMode::Continuous => input_us,
+            TimeMode::Frame { fps_num, fps_den } => {
+                let denom = 1_000_000_i128 * i128::from(fps_den);
+                let frame = (i128::from(input_us) * i128::from(fps_num)).div_euclid(denom) + 1;
+                (frame * denom).div_euclid(i128::from(fps_num)) as i64
             }
         }
     }

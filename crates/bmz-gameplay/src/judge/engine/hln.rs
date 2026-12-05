@@ -239,6 +239,7 @@ impl JudgeEngine {
                                 time: body.last,
                                 increase: body.held,
                                 gauge_delta: None,
+                                gauge_basis: Default::default(),
                             });
                         }
                         body.counter += if body.held { -INTERVAL_US } else { INTERVAL_US };

@@ -158,6 +158,9 @@ fn system_button_runs_only_on_select_settings_result_and_viewer_wait() {
     assert_eq!(screen(AppViewState::Select, false, true, false), Some(SettingsFolder));
     assert_eq!(screen(AppViewState::Result, false, false, false), Some(Result));
     assert_eq!(screen(AppViewState::Play, true, false, false), Some(ViewerWaiting));
+    // モード選択ではクイックメニューを出す。タイトルでは何を押しても進むだけなので動かさない。
+    assert_eq!(screen(AppViewState::ModeSelect, false, false, false), Some(ModeSelect));
+    assert_eq!(screen(AppViewState::Title, false, false, false), None);
     // 決定・プレイ・プラクティス・終了演出中は動かさない。
     assert_eq!(screen(AppViewState::Decide, false, false, false), None);
     assert_eq!(screen(AppViewState::Play, false, false, false), None);

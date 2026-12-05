@@ -275,12 +275,17 @@ impl DrawPlan {
             AppSceneSnapshot::Result(snapshot) => {
                 (plan_result(snapshot, skin, dynamic_timers), &snapshot.overlay)
             }
+            AppSceneSnapshot::Front(snapshot) => (
+                DrawPlan { clear: Color::rgb(0.04, 0.05, 0.09), commands: Vec::new() },
+                &snapshot.overlay,
+            ),
         };
         let document = skin.document().filter(|document| match scene {
             AppSceneSnapshot::Select(_) => document.skin_type == 5,
             AppSceneSnapshot::Decide(_) => document.skin_type == 6,
             AppSceneSnapshot::Play(_) => false,
             AppSceneSnapshot::Result(_) => matches!(document.skin_type, 7 | 15),
+            AppSceneSnapshot::Front(_) => false,
         });
         let mut message_top = 0.015;
         if let AppSceneSnapshot::Select(snapshot) = scene
@@ -439,7 +444,7 @@ fn push_exit_hold_indicator(commands: &mut Vec<DrawCommand>, progress: f32) {
     });
     push_output_text(
         commands,
-        "HOLD ESC TO EXIT",
+        "HOLD ESC FOR MODE SELECT",
         Point { x: PANEL.x + ACCENT_WIDTH, y: PANEL.y + LABEL_TOP },
         TextStyle {
             color: Color::rgba(1.0, 1.0, 1.0, alpha),

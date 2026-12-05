@@ -92,6 +92,9 @@ fn screenshot_name(
     decide_chart: Option<&RenderSnapshot>,
 ) -> ScreenshotName {
     let (body, clear_type) = match scene {
+        AppSceneSnapshot::Front(snapshot) => {
+            (if snapshot.mode_select { "Mode_Select" } else { "Title" }.to_string(), None)
+        }
         AppSceneSnapshot::Select(snapshot) => {
             let folder = sanitize_component(&snapshot.current_folder);
             let body = if folder.is_empty() {

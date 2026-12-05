@@ -53,9 +53,33 @@ pub struct AppOptions {
     /// Lua skin developer mode. `Compat` keeps supported function fields in a
     /// persistent runtime VM instead of compiling them at load time.
     pub lua_skin_runtime_mode: bmz_skin::LuaSkinRuntimeMode,
+    /// 起動時にタイトル → モード選択を通す。通常起動の入口（`run_with_options_*`）が
+    /// [`AppOptions::starts_at_title`] で決める。CLI引数では指定しない。
+    pub front_menu: bool,
 }
 
 impl AppOptions {
+    /// 通常起動（引数なし・設定やプレイ補助だけ）ならタイトルから始める。
+    /// 譜面・コース・リプレイの直接起動、Viewer、デバッグ用のsample/smokeは通さない。
+    pub fn starts_at_title(&self, skip_title: bool) -> bool {
+        !skip_title
+            && !self.viewer_play
+            && !self.viewer_stop
+            && !self.boot_play_sample
+            && !self.boot_result_sample
+            && self.boot_play_path.is_none()
+            && self.boot_replay_file.is_none()
+            && self.boot_replay_slot.is_none()
+            && self.boot_course_replay_id.is_none()
+            && self.boot_course_id.is_none()
+            && !self.boot_practice
+            && self.smoke_exit_after_frames.is_none()
+            && self.smoke_exit_after_play_frames.is_none()
+            && self.smoke_exit_after_result_frames.is_none()
+            && !self.smoke_exit_on_result
+            && self.smoke_screenshot_path.is_none()
+    }
+
     pub fn parse_args<I, S>(args: I) -> Result<Self>
     where
         I: IntoIterator<Item = S>,

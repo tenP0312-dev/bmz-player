@@ -71,6 +71,7 @@ impl WinitApp {
 
     pub(super) fn current_skin_video_context(&self) -> Option<(SkinKind, i64)> {
         match self.view_state() {
+            AppViewState::Title | AppViewState::ModeSelect => None,
             AppViewState::Select => Some((SkinKind::Select, self.select_time().0)),
             AppViewState::Decide => self
                 .play

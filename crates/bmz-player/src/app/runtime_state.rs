@@ -95,6 +95,8 @@ pub(super) struct SelectRuntimeState {
     /// 選曲画面でESCを長押し中の開始時刻。離されたり画面を抜けると None になる。
     pub(super) select_exit_hold_started_at: Option<Instant>,
     pub(super) select_exit_requested: bool,
+    /// 長押し時間0のEscapeで、選曲からモード選択へ戻る要求。
+    pub(super) mode_select_requested: bool,
     /// 選曲画面のメタ画像・試聴音源のキャッシュと非同期ロード状態。
     pub(super) select_assets: SelectAssetRuntime,
     /// 設定画面で編集中の項目。`None` なら一覧操作モード。

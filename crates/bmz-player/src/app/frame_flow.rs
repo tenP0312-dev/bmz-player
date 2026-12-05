@@ -12,6 +12,8 @@ struct EguiProfileBefore {
 
 fn egui_scene_name(scene_kind: AppSceneKind) -> &'static str {
     match scene_kind {
+        AppSceneKind::Title => "Title",
+        AppSceneKind::ModeSelect => "ModeSelect",
         AppSceneKind::Select => "Select",
         AppSceneKind::Decide => "Decide",
         AppSceneKind::Play => "Play",
@@ -279,6 +281,7 @@ impl WinitApp {
             None
         };
         let quick_menu_panel = self.quick_menu_panel();
+        let front_menu_panel = self.front_menu_panel();
         let soft_keyboard_panel = self.soft_keyboard_panel();
         let mut practice_panel_ctx = practice_panel_context(
             self.play.practice_session.as_mut(),
@@ -339,6 +342,7 @@ impl WinitApp {
                 }),
                 practice: practice_panel_ctx.as_mut(),
                 quick_menu: quick_menu_panel.as_ref(),
+                front_menu: front_menu_panel.as_ref(),
                 soft_keyboard: soft_keyboard_panel.as_ref(),
                 result_ir: result_ir_panel,
                 profile_root: &self.boot.profile_paths.root_dir,
@@ -385,6 +389,7 @@ impl WinitApp {
         let select_course_builder = self.select.course_builder.is_some();
         let use_idle_frame = scene_allows_idle
             && !self.ui.quick_menu.is_open()
+            && !self.front_active()
             && !self.ui.text_input.is_open()
             && self.ui.egui.as_ref().is_some_and(|egui| {
                 !egui.needs_full_frame(
@@ -886,6 +891,7 @@ impl WinitApp {
         profile_before: EguiProfileBefore,
     ) {
         self.reconcile_rian_table_identity();
+        self.apply_front_menu_output(output.front_menu);
         if profile_before.experimental_detail_options
             != self.boot.app_config.select.experimental_detail_options
         {

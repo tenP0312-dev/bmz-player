@@ -3,7 +3,7 @@ use super::*;
 use bmz_render::scene::SelectSnapshot;
 use bmz_render::snapshot::{ExitHoldSnapshot, OverlaySnapshot};
 
-const BUILTIN_LABEL: &str = "HOLD ESC TO EXIT";
+const BUILTIN_LABEL: &str = "HOLD ESC FOR MODE SELECT";
 
 fn plan_texts(renderer: &mut Renderer, elapsed_ms: Option<i32>) -> Vec<String> {
     select_texts(

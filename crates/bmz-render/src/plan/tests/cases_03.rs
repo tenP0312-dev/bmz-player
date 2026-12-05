@@ -1514,7 +1514,7 @@ fn empty_select_skin_keeps_overlays_and_exit_indicator() {
     assert!(plan.commands.iter().any(|command| matches!(command,
         DrawCommand::Text { text, .. } if text == "FPS 60")));
     assert!(plan.commands.iter().any(|command| matches!(command,
-        DrawCommand::Text { text, .. } if text == "HOLD ESC TO EXIT")));
+        DrawCommand::Text { text, .. } if text == "HOLD ESC FOR MODE SELECT")));
     assert!(!plan.commands.iter().any(|command| matches!(command,
         DrawCommand::Text { text, .. } if text == "SELECT")));
 }

@@ -71,7 +71,9 @@ impl WinitApp {
     pub(super) fn discord_presence_for_scene(&self, scene_kind: AppSceneKind) -> DiscordPresence {
         let started_at = now_unix_seconds();
         match scene_kind {
-            AppSceneKind::Select => DiscordPresence::select(started_at),
+            AppSceneKind::Title | AppSceneKind::ModeSelect | AppSceneKind::Select => {
+                DiscordPresence::select(started_at)
+            }
             AppSceneKind::Decide => DiscordPresence::decide(started_at),
             AppSceneKind::Play => {
                 if let Some(active_play) = &self.play.active_play {
@@ -212,7 +214,9 @@ impl WinitApp {
         scene_kind: AppSceneKind,
     ) -> crate::obs::ObsEventKey {
         match scene_kind {
-            AppSceneKind::Select => crate::obs::ObsEventKey::MusicSelect,
+            AppSceneKind::Title | AppSceneKind::ModeSelect | AppSceneKind::Select => {
+                crate::obs::ObsEventKey::MusicSelect
+            }
             AppSceneKind::Decide => crate::obs::ObsEventKey::Decide,
             AppSceneKind::Play => crate::obs::ObsEventKey::Play,
             AppSceneKind::Result if self.result.finished_course.is_some() => {
@@ -237,7 +241,7 @@ impl WinitApp {
         match scene_kind {
             AppSceneKind::Select => self.play_pending_select_bgm(),
             AppSceneKind::Decide => self.play_system_sound(SoundType::Decide),
-            AppSceneKind::Play => {}
+            AppSceneKind::Title | AppSceneKind::ModeSelect | AppSceneKind::Play => {}
             AppSceneKind::Result => {
                 if let Some(course) = self.result.finished_course.as_ref() {
                     self.play_course_result_entry_sound(course.final_clear_type);

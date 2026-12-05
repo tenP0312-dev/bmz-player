@@ -386,7 +386,10 @@ pub(in crate::app) fn arena_screen_for(
 ) -> crate::arena::ArenaScreen {
     use crate::arena::ArenaScreen;
     match scene_kind {
-        AppSceneKind::Select => ArenaScreen::Select,
+        // タイトル・モード選択ではアリーナを動かさない（Select 相当の待機）。
+        AppSceneKind::Title | AppSceneKind::ModeSelect | AppSceneKind::Select => {
+            ArenaScreen::Select
+        }
         AppSceneKind::Decide => ArenaScreen::Decide,
         AppSceneKind::Play if kind.course => ArenaScreen::Course,
         AppSceneKind::Play if kind.practice => ArenaScreen::Practice,

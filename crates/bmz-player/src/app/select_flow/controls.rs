@@ -1,9 +1,17 @@
 use super::*;
 
 impl WinitApp {
-    pub(super) fn should_exit_via_select_hold(&mut self) -> bool {
+    /// 選曲・モード選択での終了/戻る操作を1回分だけ取り出す。
+    ///
+    /// - クイックメニューの「終了」確認 → 終了。
+    /// - Escape長押しの完了、または長押し時間0のEscape → モード選択へ戻る。
+    ///   Viewerだけはモード選択を持たないので、従来どおり終了する。
+    pub(super) fn take_select_exit_action(&mut self) -> Option<SelectExitAction> {
         let view = self.view_state();
-        select_exit_due(
+        let in_select_view = matches!(view, AppViewState::Select);
+        let quit_requested = self.select.select_exit_requested;
+        let back_requested = std::mem::take(&mut self.select.mode_select_requested);
+        let due = select_exit_due(
             &mut self.select.select_exit_requested,
             &mut self.select.select_exit_hold_started_at,
             view,
@@ -11,7 +19,19 @@ impl WinitApp {
             self.input.keyboard_key_held("Escape"),
             Instant::now(),
             Duration::from_millis(u64::from(self.boot.profile_config.select.exit_hold_ms)),
-        )
+        );
+        let in_select = in_select_view && self.select.select_option_panel == 0;
+        if due && quit_requested {
+            return Some(SelectExitAction::Quit);
+        }
+        if due || (back_requested && in_select) {
+            return Some(if self.viewer_mode || self.viewer_waiting {
+                SelectExitAction::Quit
+            } else {
+                SelectExitAction::ModeSelect
+            });
+        }
+        None
     }
 
     pub(super) fn select_exit_hold_snapshot(&self) -> ExitHoldSnapshot {
@@ -1067,6 +1087,13 @@ impl WinitApp {
     }
 }
 
+/// 選曲・モード選択で取り出した終了/戻る操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum SelectExitAction {
+    Quit,
+    ModeSelect,
+}
+
 fn select_exit_due(
     requested: &mut bool,
     started_at: &mut Option<Instant>,
@@ -1077,9 +1104,11 @@ fn select_exit_due(
     duration: Duration,
 ) -> bool {
     let allowed = matches!(view, AppViewState::Select) && option_panel == 0;
+    // 終了の確認は、モード選択（パネルなし）からも受ける。
+    let request_allowed = allowed || matches!(view, AppViewState::ModeSelect);
     let requested = std::mem::take(requested);
     let hold_due = select_exit_hold_due_after(started_at, allowed && escape_held, now, duration);
-    (allowed && requested) || hold_due
+    (request_allowed && requested) || hold_due
 }
 
 #[cfg(test)]

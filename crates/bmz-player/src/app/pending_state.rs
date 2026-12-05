@@ -366,6 +366,10 @@ pub(super) enum DeferredBoot {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum AppViewState {
+    /// 起動直後のタイトル。
+    Title,
+    /// タイトルの次、または選曲から戻ったモード選択。
+    ModeSelect,
     Select,
     Decide,
     Play,
@@ -374,6 +378,8 @@ pub(super) enum AppViewState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AppSceneKind {
+    Title,
+    ModeSelect,
     Select,
     Decide,
     Play,

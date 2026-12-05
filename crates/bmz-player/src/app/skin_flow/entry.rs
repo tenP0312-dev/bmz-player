@@ -26,6 +26,7 @@ impl WinitApp {
 
     pub(super) fn scene_skin_entry_loading(&self) -> bool {
         match self.current_scene_kind() {
+            AppSceneKind::Title | AppSceneKind::ModeSelect => false,
             AppSceneKind::Select => self.scene_skin_entry_waiting(SkinKind::Select),
             AppSceneKind::Decide => self.scene_skin_entry_waiting(SkinKind::Decide),
             AppSceneKind::Play => {
@@ -44,6 +45,7 @@ impl WinitApp {
         }
         let now = Instant::now();
         match self.current_scene_kind() {
+            AppSceneKind::Title | AppSceneKind::ModeSelect => {}
             AppSceneKind::Select => self.restart_select_scene_timers(),
             AppSceneKind::Decide => {
                 let lr2 = self.renderer.decide_skin_document().is_some_and(|doc| doc.lr2);

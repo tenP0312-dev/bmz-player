@@ -7,7 +7,11 @@ fn select_maintenance_allowed(
 ) -> bool {
     first_frame_startup_completed
         && !deferred_boot_pending
-        && matches!(view_state, AppViewState::Select)
+        // 起動時の曲スキャン・難易度表取得は、選曲に入るまで待たせずタイトル・モード選択でも動かす。
+        && matches!(
+            view_state,
+            AppViewState::Select | AppViewState::Title | AppViewState::ModeSelect
+        )
 }
 
 impl WinitApp {
@@ -137,6 +141,10 @@ mod tests {
         assert!(select_maintenance_allowed(true, false, AppViewState::Select));
         assert!(!select_maintenance_allowed(false, false, AppViewState::Select));
         assert!(!select_maintenance_allowed(true, true, AppViewState::Select));
+        assert!(select_maintenance_allowed(true, false, AppViewState::Title));
+        assert!(select_maintenance_allowed(true, false, AppViewState::ModeSelect));
+        assert!(!select_maintenance_allowed(true, true, AppViewState::Title));
+        assert!(!select_maintenance_allowed(false, false, AppViewState::ModeSelect));
         assert!(!select_maintenance_allowed(true, false, AppViewState::Decide));
         assert!(!select_maintenance_allowed(true, false, AppViewState::Play));
         assert!(!select_maintenance_allowed(true, false, AppViewState::Result));

@@ -70,7 +70,11 @@ pub(super) fn system_bgm_stop_targets_on_scene_enter(
         with_result_bgms([SoundType::Select, SoundType::SelectEnter, SoundType::Decide]);
     match scene_kind {
         AppSceneKind::Play => &PLAY,
-        AppSceneKind::Select | AppSceneKind::Decide | AppSceneKind::Result => &NON_PLAY,
+        AppSceneKind::Title
+        | AppSceneKind::ModeSelect
+        | AppSceneKind::Select
+        | AppSceneKind::Decide
+        | AppSceneKind::Result => &NON_PLAY,
     }
 }
 

@@ -33,6 +33,9 @@ pub struct AppConfig {
     pub discord: DiscordConfig,
     #[serde(default)]
     pub oraja_helper_enabled: bool,
+    /// true なら、タイトルとモード選択を飛ばして通常プレイの選曲から始める。
+    #[serde(default)]
+    pub skip_title: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -927,6 +930,7 @@ impl Default for AppConfig {
             updates: UpdatesConfig::default(),
             discord: DiscordConfig::default(),
             oraja_helper_enabled: false,
+            skip_title: false,
         }
     }
 }

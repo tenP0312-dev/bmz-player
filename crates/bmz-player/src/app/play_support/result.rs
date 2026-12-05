@@ -70,6 +70,7 @@ pub(in crate::app) fn apply_operating_time_ms_to_scene(
         AppSceneSnapshot::Result(snapshot) => {
             snapshot.operating_time_ms = operating_time_ms;
         }
+        AppSceneSnapshot::Front(_) => {}
     }
 }
 
@@ -91,6 +92,7 @@ pub(in crate::app) fn apply_skin_runtime_info_to_scene(
             snapshot.player_name = player_name.to_string();
             snapshot.current_fps = current_fps;
         }
+        AppSceneSnapshot::Front(_) => {}
     }
 }
 

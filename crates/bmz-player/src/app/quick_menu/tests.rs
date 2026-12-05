@@ -50,6 +50,7 @@ fn select_quick_menu_opens_with_the_agreed_items_and_wraps() {
             QuickMenuAction::Select(SelectAction::FavoriteChart),
             QuickMenuAction::Select(SelectAction::ReplayPlay),
             QuickMenuAction::OpenBmzMenu,
+            QuickMenuAction::OpenModeSelect,
             QuickMenuAction::RequestExit,
         ]
     );
@@ -135,7 +136,14 @@ fn settings_folder_offers_bmz_menu_and_exit_only() {
             .iter()
             .map(|item| item.action)
             .collect();
-    assert_eq!(actions, vec![QuickMenuAction::OpenBmzMenu, QuickMenuAction::RequestExit]);
+    assert_eq!(
+        actions,
+        vec![
+            QuickMenuAction::OpenBmzMenu,
+            QuickMenuAction::OpenModeSelect,
+            QuickMenuAction::RequestExit
+        ]
+    );
 }
 
 #[test]
@@ -267,6 +275,7 @@ fn key_binding_items_appear_only_in_the_settings_folder_on_a_binding_row() {
             QuickMenuAction::RestoreKeyBindingDefault,
             QuickMenuAction::ClearKeyBinding,
             QuickMenuAction::OpenBmzMenu,
+            QuickMenuAction::OpenModeSelect,
             QuickMenuAction::RequestExit,
         ]
     );
@@ -389,4 +398,59 @@ fn replay_slots_are_zero_based_and_limited_to_four() {
     assert_eq!(replay_slot_from_number(0), None);
     assert_eq!([1, 2, 3, 4].map(replay_slot_from_number), [Some(0), Some(1), Some(2), Some(3)]);
     assert_eq!(replay_slot_from_number(5), None);
+}
+
+#[test]
+fn settings_folder_and_mode_select_quick_menus_have_the_agreed_items() {
+    let actions = |screen| {
+        QuickMenu::open(screen, QuickMenuContext::default())
+            .unwrap()
+            .items()
+            .iter()
+            .map(|item| item.action)
+            .collect::<Vec<_>>()
+    };
+    // 設定フォルダでも、選曲と同じく「モード選択へ」を出す。
+    assert_eq!(
+        actions(SystemButtonScreen::SettingsFolder),
+        vec![
+            QuickMenuAction::OpenBmzMenu,
+            QuickMenuAction::OpenModeSelect,
+            QuickMenuAction::RequestExit
+        ]
+    );
+    // モード選択自身には「モード選択へ」を出さない。
+    assert_eq!(
+        actions(SystemButtonScreen::ModeSelect),
+        vec![QuickMenuAction::OpenBmzMenu, QuickMenuAction::RequestExit]
+    );
+    // Resultとviewer待機には出さない（選曲へ戻る操作が別にある）。
+    for screen in [SystemButtonScreen::Result, SystemButtonScreen::ViewerWaiting] {
+        assert!(!actions(screen).contains(&QuickMenuAction::OpenModeSelect));
+    }
+}
+
+#[test]
+fn exit_confirm_can_open_directly_and_cancel_closes_the_menu() {
+    let mut menu =
+        QuickMenu::open_exit_confirm(SystemButtonScreen::ModeSelect, QuickMenuContext::default())
+            .unwrap();
+    assert_eq!(menu.page(), QuickMenuPage::ConfirmExit);
+    // カーソルは取消から始める。
+    assert_eq!(menu.items()[menu.cursor()].action, QuickMenuAction::CancelExit);
+    assert_eq!(menu.handle(QuickMenuInput::Run), QuickMenuCommand::Close);
+
+    let mut menu =
+        QuickMenu::open_exit_confirm(SystemButtonScreen::ModeSelect, QuickMenuContext::default())
+            .unwrap();
+    assert_eq!(menu.handle(QuickMenuInput::Close), QuickMenuCommand::Close);
+
+    let mut menu =
+        QuickMenu::open_exit_confirm(SystemButtonScreen::ModeSelect, QuickMenuContext::default())
+            .unwrap();
+    assert_eq!(menu.handle(QuickMenuInput::Up), QuickMenuCommand::Moved);
+    assert_eq!(
+        menu.handle(QuickMenuInput::Run),
+        QuickMenuCommand::Execute(QuickMenuAction::ConfirmExit)
+    );
 }

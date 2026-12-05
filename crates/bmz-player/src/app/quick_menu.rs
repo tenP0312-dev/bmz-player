@@ -73,7 +73,9 @@ impl WinitApp {
                 self.select.settings_edit.is_some() || self.select.key_config_edit.is_some()
             }
             SystemButtonScreen::Result => self.result.result_exit.is_some(),
-            SystemButtonScreen::Select | SystemButtonScreen::ViewerWaiting => false,
+            SystemButtonScreen::Select
+            | SystemButtonScreen::ViewerWaiting
+            | SystemButtonScreen::ModeSelect => false,
         };
         if blocked {
             return;
@@ -151,6 +153,7 @@ impl WinitApp {
                 self.update_select_option_panel();
                 self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
             }
+            QuickMenuAction::OpenModeSelect => self.return_to_mode_select(),
             QuickMenuAction::Result(shortcut) => self.run_result_shortcut(shortcut),
             QuickMenuAction::Viewer(action) => self.run_viewer_waiting_action(action),
             QuickMenuAction::OpenSearch => self.open_select_search_input(),

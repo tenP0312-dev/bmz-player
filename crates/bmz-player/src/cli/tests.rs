@@ -1080,3 +1080,33 @@ fn legacy_wayland_presentation_is_only_an_explicit_comparison_override() {
     assert!(!options.latency_event_loop_probe);
     assert!(dev_help_text().contains("--latency-legacy-wayland-present"));
 }
+
+#[test]
+fn normal_launch_starts_at_title_unless_skipped_or_direct() {
+    let normal = AppOptions::parse_args(Vec::<String>::new()).unwrap();
+    assert!(normal.starts_at_title(false));
+    assert!(!normal.starts_at_title(true), "skip_title starts at the normal-play select");
+    // 通常プレイの補助オプションだけなら、タイトルから始める。
+    let assisted = AppOptions::parse_args(["--autoplay-on-start"]).unwrap();
+    assert!(assisted.starts_at_title(false));
+    // 直接起動はタイトルを通らない。
+    for args in [
+        vec!["--boot-play-sample"],
+        vec!["--boot-result-sample"],
+        vec!["song.bms"],
+        vec!["--boot-course", "1"],
+        vec!["--boot-course-replay", "1"],
+        vec!["--boot-replay-file", "a.bmzr"],
+        vec!["-r1", "song.bms"],
+        vec!["--smoke-exit-after-frames=3"],
+        vec!["--smoke-exit-after-play-frames=3"],
+        vec!["--smoke-exit-after-result-frames=3"],
+        vec!["--smoke-screenshot=out.png"],
+        vec!["-P", "song.bms"],
+        vec!["-S"],
+        vec!["--practice", "song.bms"],
+    ] {
+        let options = AppOptions::parse_args(args.clone()).unwrap();
+        assert!(!options.starts_at_title(false), "{args:?} must not pass the title");
+    }
+}

@@ -6,7 +6,7 @@ use crate::skin::{
 };
 use crate::snapshot::ExitHoldSnapshot;
 
-const LABEL: &str = "HOLD ESC TO EXIT";
+const LABEL: &str = "HOLD ESC FOR MODE SELECT";
 
 fn held(elapsed_ms: i32) -> ExitHoldSnapshot {
     ExitHoldSnapshot { elapsed_ms: Some(elapsed_ms), duration_ms: 1_200 }

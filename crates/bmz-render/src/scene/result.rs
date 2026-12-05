@@ -264,6 +264,8 @@ pub struct ResultSnapshot {
     pub ln_mode_index: usize,
     /// BMZ extension: frozen scoring rule mode index for this attempt.
     pub rule_mode_index: usize,
+    /// BMZ extension: judge plugin name of this attempt (`None` = built-in rule).
+    pub judge_plugin_name: Option<std::sync::Arc<str>>,
     /// BMZ extension: normalized LN policy index stored in this attempt's score key.
     pub ln_score_policy_index: Option<usize>,
     pub result_gauge_graph_type: i32,

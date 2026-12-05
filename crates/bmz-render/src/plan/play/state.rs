@@ -46,6 +46,7 @@ pub(in crate::plan) fn build_play_skin_state(
         fail_measure: snapshot.fail_measure,
         chart_has_long_notes: snapshot.has_long_notes,
         rule_mode_index: snapshot.rule_mode_index,
+        judge_plugin_name: snapshot.judge_plugin_name.clone(),
         ln_score_policy_index: snapshot.ln_score_policy_index,
         logical_input_held: snapshot.skin_input.held,
         keyboard_held: snapshot.skin_input.keyboard,

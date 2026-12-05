@@ -622,6 +622,7 @@ macro_rules! skin_document_render_select_render_methods {
                 select_sort_index: select_sort_index(&snapshot.select_sort),
                 select_ln_mode_index: select_ln_mode_index(&snapshot.select_ln_mode),
                 rule_mode_index: snapshot.rule_mode_index,
+                judge_plugin_name: snapshot.judge_plugin_name.clone(),
                 ln_policy_setting_index: Some(snapshot.ln_policy_setting_index),
                 ln_score_policy_index: snapshot.ln_score_policy_index,
                 select_judge_algorithm_index: select_judge_algorithm_index(

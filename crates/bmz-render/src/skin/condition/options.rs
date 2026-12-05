@@ -164,6 +164,7 @@ pub(in crate::skin) fn test_skin_op(
                 state.play_screen && state.best_ex_score.is_none()
             }
         }
+        SKIN_OPTION_BMZ_JUDGE_PLUGIN => state.judge_plugin_name.is_some(),
         SKIN_OPTION_BMZ_RULE_MODE_BASE..=SKIN_OPTION_BMZ_RULE_MODE_LAST => {
             state.displayed_rule_mode_index() == (op - SKIN_OPTION_BMZ_RULE_MODE_BASE) as usize
         }

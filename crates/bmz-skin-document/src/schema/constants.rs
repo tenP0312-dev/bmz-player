@@ -191,6 +191,10 @@ pub const SKIN_REF_BMZ_RULE_MODE: i32 = 1987;
 pub const SKIN_OPTION_BMZ_RULE_MODE_BASE: i32 = 1988;
 pub const SKIN_OPTION_BMZ_RULE_MODE_COUNT: usize = 3;
 pub const SKIN_OPTION_BMZ_RULE_MODE_LAST: i32 = 1990;
+/// BMZ extension: judge plugin name (text; empty for the built-in rules).
+pub const SKIN_TEXT_BMZ_JUDGE_PLUGIN_NAME: i32 = 1991;
+/// BMZ extension: ON only while a judge plugin is selected / was used.
+pub const SKIN_OPTION_BMZ_JUDGE_PLUGIN: i32 = 1992;
 /// BMZ LR2 conversion bridge: built-in Judge Detail selection.
 /// Keep 1997..=1999 reserved so public BMZ extensions cannot shadow generated LR2 ops.
 pub const SKIN_OPTION_BMZ_LR2_JUDGE_DETAIL_OFF: i32 = 1997;

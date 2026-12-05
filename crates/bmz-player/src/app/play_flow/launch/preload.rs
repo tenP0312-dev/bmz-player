@@ -222,6 +222,7 @@ impl WinitApp {
         });
         let (ln_policy_setting, rule_mode) = self.effective_ln_policy_and_rule();
         snapshot.rule_mode_index = crate::skin_extension::rule_mode_index(rule_mode);
+        snapshot.judge_plugin_name = options.judge_plugin.as_ref().map(|rule| rule.id().into());
         snapshot.ln_score_policy_index = chart_metadata.as_ref().map(|chart| {
             crate::skin_extension::ln_score_policy_index(crate::ln_policy::course_score_ln_policy(
                 ln_policy_setting,

@@ -58,6 +58,9 @@ impl GameplayRuntime {
                         .saturating_add(1)
                         .saturating_add(delay),
                 );
+                if let Some(miss) = session.judge.plugin_miss_time(lane, note.time) {
+                    consider(miss.0.saturating_add(delay));
+                }
             }
             if let Some(long) = state.active_long {
                 consider(

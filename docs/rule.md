@@ -119,6 +119,15 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
 - 時間は連続の µs か、fps の刻み（`time_mode = 1`）。刻みのときは、候補の `delta_us` を「入力側を `input_round`、
   ノーツ側を `note_round` で丸めた時刻の差」にします。刻み n の時刻は n × 1 000 000 × den / num（床で µs にする）。
   出来事の時刻と候補の `note_time_us` は丸める前の値です。判定イベントの `delta`（表示・保存）は、丸めない実時間の差です。
+- LN 始点の BAD・見逃し・見逃しの時刻・候補の並び（Issue #120、[ABI](judge-plugin-abi.md#6-次の締め切り)）：
+  - 作用 4（`ConsumeNoHold`）：始点を判定して消し、保持を始めません。終端の判定・Release・LongEnd・Tick・HCN の押し直しは、その LN には来ません。
+    始点の判定は数えるノーツ 1 つとして採点します。
+  - Miss の答えの `skip_tail`（flags bit2）：CN / HCN の始点の見逃しに、ホストが足す終端の POOR を出しません。
+  - `miss_time_mode`：見逃しにする時刻（`PluginRule::miss_time_us`）。0 = ノーツ + BAD の遅い窓 + 1（今まで）、
+    1 = 丸めた入力が窓を超える最初の時刻（frame の時間では刻みの境目）、2 = ノーツ + `miss_after_us`。
+    判定エンジンの見逃し・孤立した終端の POOR・CN / HCN の押し続けの終端・`next_miss_due`・gameplay スレッドの起床に同じ時刻を使います。
+    1 と 2 では Miss の出来事の時刻を見逃しの時刻にします。
+  - `candidate_order`：0 = 古い順（今まで）、1 = 入力に近い順（範囲の全部から選んで上限まで）。
 - `combo_ln_mode` は 0 だけ（LN 系の数え方は、LongEnd・Tick の答えのコンボで決めます）。
 - 答えのゲージ・点数・コンボの上書きに対応しています。Press・Release・Miss の答えにある上書きは、その判定イベント
   （`JudgementEvent::overrides`）に載り、ゲージ（表の増減の代わり）・点数（`score_table` の代わり）・コンボ

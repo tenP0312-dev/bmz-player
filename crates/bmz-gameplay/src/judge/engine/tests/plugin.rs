@@ -570,3 +570,200 @@ fn plugin_gets_a_press_for_an_hcn_repress() {
     assert_eq!(outcome.hold_ticks.len(), 1);
     assert_eq!(outcome.hold_ticks[0].gauge_delta, Some(500));
 }
+
+// ---- Issue #120：LN 始点の BAD・見逃し・見逃しの時刻・候補の並び ----
+
+/// 始点を BAD にして、ノーツは消すが保持しない（作用 = 4）プラグイン。
+fn no_hold_wat() -> String {
+    let wat = FIXED_WINDOW_WAT.replace(
+        "(i32.store (i32.const 2064) (i32.const 1))     ;; Consume\n    i32.const 0)",
+        "(i32.store (i32.const 2064) (i32.const 4))     ;; ConsumeNoHold
+    (i32.store (i32.const 2056) (i32.const 3))     ;; BAD
+    i32.const 0)",
+    );
+    assert_ne!(wat, FIXED_WINDOW_WAT);
+    wat
+}
+
+#[test]
+fn plugin_can_consume_a_long_start_without_holding() {
+    let ln = chart_with_long_start(TimeUs(1_000_000), TimeUs(2_000_000));
+    let run = |wat: &str| {
+        let mut engine = engine_for(wat);
+        let mut events = engine.process_input(&ln, press(Lane::Key1, 1_000_000)).events;
+        let holding = engine.lanes[Lane::Key1.index()].active_long.is_some();
+        events.extend(
+            engine.process_input(&ln, release_lane_at(Lane::Key1, TimeUs(1_500_000))).events,
+        );
+        events.extend(engine.process_misses(&ln, TimeUs(3_000_000)).events);
+        assert_eq!(engine.plugin_failure(), None);
+        (events, holding)
+    };
+    // 今までの Consume は、LN の始点を押している途中にする。終端で最後の判定が出る。
+    let (events, holding) = run(FIXED_WINDOW_WAT);
+    assert!(holding);
+    assert_eq!(events.len(), 2);
+    // 保持しない：始点の BAD だけ。終端の判定は出ず、数えるノーツとして進む。
+    let (events, holding) = run(&no_hold_wat());
+    assert!(!holding);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].judge, Judge::Bad);
+    assert!(events[0].affects_score && events[0].advances_score);
+}
+
+#[test]
+fn a_press_after_an_unheld_long_start_is_judged_normally() {
+    // 始点 1.0s（保持しない）のあと、同じレーンの普通のノーツ（3.0s）が普通に判定される。
+    let mut chart = chart_with_long_start(TimeUs(1_000_000), TimeUs(2_000_000));
+    let tap = chart_with_lane_tap(Lane::Key1, TimeUs(3_000_000)).lane_notes[Lane::Key1.index()][0]
+        .clone();
+    chart.lane_notes[Lane::Key1.index()].push(bmz_chart::model::NoteEvent { id: NoteId(3), ..tap });
+    let mut engine = engine_for(&no_hold_wat());
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    // 押しっぱなしのまま、次のノーツの時刻に押し直す。
+    let events = engine.process_input(&chart, press(Lane::Key1, 3_000_000)).events;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].note_id, Some(NoteId(3)));
+}
+
+/// Miss の答えに「終端の判定を出さない」（flags の bit2）を足したプラグイン。
+fn skip_tail_wat() -> String {
+    let wat = FIXED_WINDOW_WAT.replace(
+        "(i32.store (i32.const 2064) (i32.const 1))   ;; Consume\n      (return (i32.const 0))))",
+        "(i32.store (i32.const 2064) (i32.const 1))   ;; Consume
+      (i32.store (i32.const 2076) (i32.const 4))   ;; flags = skip_tail
+      (return (i32.const 0))))",
+    );
+    assert_ne!(wat, FIXED_WINDOW_WAT);
+    wat
+}
+
+#[test]
+fn plugin_decides_whether_a_missed_charge_head_also_scores_its_tail() {
+    let mut cn = chart_with_long_start(TimeUs(1_000_000), TimeUs(2_000_000));
+    cn.metadata.long_note_mode = LongNoteMode::Cn;
+    // 今までの動き：始点の POOR と終端の POOR。
+    let mut engine = engine_for(FIXED_WINDOW_WAT);
+    let events = engine.process_misses(&cn, TimeUs(1_200_000)).events;
+    assert_eq!(events.len(), 2);
+    // 出さない：始点の POOR だけ。
+    let mut engine = engine_for(&skip_tail_wat());
+    let events = engine.process_misses(&cn, TimeUs(1_200_000)).events;
+    assert_eq!(engine.plugin_failure(), None);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].note_id, Some(NoteId(1)));
+    assert!(engine.process_misses(&cn, TimeUs(3_000_000)).events.is_empty());
+}
+
+/// 60fps の刻み（丸めは切り捨て）で、見逃しの決め方（`miss_time_mode`）を変えたプラグイン。
+fn miss_mode_wat(mode: i32, after_us: i32) -> String {
+    frame_wat(0, 0).replace(
+        "(call $w (i32.const 54) (i32.const 56))",
+        &format!(
+            "(call $w (i32.const 54) (i32.const 56))
+    (call $w (i32.const 15) (i32.const {mode})) (call $w (i32.const 47) (i32.const {after_us}))"
+        ),
+    )
+}
+
+#[test]
+fn plugin_decides_the_time_a_note_is_missed() {
+    let chart = chart_with_tap(TimeUs(1_000_000));
+    // 今までの動き：ノーツ + BAD の遅い窓（150ms）を過ぎたとき。
+    let mut engine = engine_for(&miss_mode_wat(0, 0));
+    assert!(engine.process_misses(&chart, TimeUs(1_150_000)).events.is_empty());
+    assert_eq!(engine.process_misses(&chart, TimeUs(1_150_001)).events.len(), 1);
+
+    // 刻みの境目：入力が BAD の窓を出る最初の刻み（70 刻み目 = 1_166_666µs。入力は切り捨てなので
+    // 1_166_667µs から 70 刻み目になる）まで見逃しにしない。その手前の入力は、まだ BAD になる。
+    let mut engine = engine_for(&miss_mode_wat(1, 0));
+    assert_eq!(engine.next_miss_due(&chart), Some(TimeUs(1_166_667)));
+    assert!(engine.process_misses(&chart, TimeUs(1_160_000)).events.is_empty());
+    assert_eq!(engine.plugin_miss_time(Lane::Key1, TimeUs(1_000_000)), Some(TimeUs(1_166_667)));
+    let late_press = engine.process_input(&chart, press(Lane::Key1, 1_150_000));
+    assert_eq!(late_press.events[0].judge, Judge::Bad);
+    let mut engine = engine_for(&miss_mode_wat(1, 0));
+    assert_eq!(engine.process_misses(&chart, TimeUs(1_166_667)).events.len(), 1);
+
+    // ノーツ + 固定の時間。
+    let mut engine = engine_for(&miss_mode_wat(2, 300_000));
+    assert_eq!(engine.next_miss_due(&chart), Some(TimeUs(1_300_000)));
+    assert!(engine.process_misses(&chart, TimeUs(1_299_999)).events.is_empty());
+    assert_eq!(engine.process_misses(&chart, TimeUs(1_300_000)).events.len(), 1);
+}
+
+#[test]
+fn a_plugin_miss_time_is_not_changed_by_when_it_is_processed() {
+    let chart = chart_with_tap(TimeUs(1_000_000));
+    // 新しい決め方では、見逃しの出来事の時刻は見逃しの時刻（処理した時刻ではない）。
+    let rule = load_wat(&miss_mode_wat(1, 0)).unwrap();
+    assert_eq!(rule.miss_event_time_us(9_999_999, 1_166_667), 1_166_667);
+    let rule = load_wat(&miss_mode_wat(0, 0)).unwrap();
+    assert_eq!(rule.miss_event_time_us(9_999_999, 1_150_001), 9_999_999);
+    // 連続の時間では、刻みの決め方も今までと同じ時刻になる。
+    let continuous = FIXED_WINDOW_WAT.replace(
+        "(call $w (i32.const 54) (i32.const 56))",
+        "(call $w (i32.const 54) (i32.const 56)) (call $w (i32.const 15) (i32.const 1))",
+    );
+    let engine = engine_for(&continuous);
+    assert_eq!(engine.next_miss_due(&chart), Some(TimeUs(1_150_001)));
+}
+
+/// 候補の並び順（`candidate_order`）を変えたプラグイン。
+fn order_wat(order: i32) -> String {
+    FIXED_WINDOW_WAT.replace(
+        "(call $w (i32.const 54) (i32.const 56))",
+        &format!(
+            "(call $w (i32.const 54) (i32.const 56)) (call $w (i32.const 62) (i32.const {order}))"
+        ),
+    )
+}
+
+/// 20ms 間隔の通常ノーツが 9 個（1_000_000〜1_160_000）。
+fn dense_chart() -> PlayableChart {
+    let mut chart = chart_with_tap(TimeUs(1_000_000));
+    let base = chart.lane_notes[Lane::Key1.index()][0].clone();
+    chart.lane_notes[Lane::Key1.index()] = (0..9)
+        .map(|i| bmz_chart::model::NoteEvent {
+            id: NoteId(i as u32 + 1),
+            time: TimeUs(1_000_000 + i * 20_000),
+            ..base.clone()
+        })
+        .collect();
+    chart.total_notes = 9;
+    chart
+}
+
+#[test]
+fn plugin_can_get_the_nearest_candidates_first() {
+    let chart = dense_chart();
+    // 1_160_000 に押す。範囲（±150ms）には 1_020_000 以降の 8 個があり、古い順の上限（4 個）では
+    // 近いノーツが見えない：見える中でいちばん近いのは 1_080_000（差 80ms = GOOD）。
+    let mut engine = engine_for(&order_wat(0));
+    let events = engine.process_input(&chart, press(Lane::Key1, 1_160_000)).events;
+    assert_eq!(events[0].judge, Judge::Good);
+    assert_eq!(events[0].note_id, Some(NoteId(5)));
+    // 近い順：真上のノーツ（差 0）が見える。
+    let mut engine = engine_for(&order_wat(1));
+    let events = engine.process_input(&chart, press(Lane::Key1, 1_160_000)).events;
+    assert_eq!(engine.plugin_failure(), None);
+    assert_eq!(events[0].judge, Judge::PGreat);
+    assert_eq!(events[0].note_id, Some(NoteId(9)));
+}
+
+#[test]
+fn nearest_candidates_use_the_tie_break_for_equal_distances() {
+    let chart = dense_chart();
+    // 1_110_000 は 1_100_000 と 1_120_000 の真ん中（どちらも差 10ms）。
+    let first_note = |wat: &str| {
+        let mut engine = engine_for(wat);
+        engine.process_input(&chart, press(Lane::Key1, 1_110_000)).events[0].note_id
+    };
+    // fixed_window は同じ距離なら先に見つけた候補（= 並びの先頭）を選ぶ。
+    assert_eq!(first_note(&order_wat(1)), Some(NoteId(6)));
+    let newer = order_wat(1).replace(
+        "(call $w (i32.const 13) (i32.const 1))",
+        "(call $w (i32.const 13) (i32.const 1)) (call $w (i32.const 11) (i32.const 1))",
+    );
+    assert_eq!(first_note(&newer), Some(NoteId(7)));
+}

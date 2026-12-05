@@ -278,7 +278,7 @@ impl JudgeEngine {
         self.process_edge_at(chart, input, judge_time)
     }
 
-    fn process_edge_at(
+    pub(super) fn process_edge_at(
         &mut self,
         chart: &PlayableChart,
         input: InputEvent,
@@ -333,6 +333,8 @@ impl JudgeEngine {
         play_keysound: bool,
     ) -> JudgeOutcome {
         let mut outcome = self.advance_hln(chart, now);
+        let deadline_outcome = self.run_plugin_deadline(chart, now, 0);
+        append_outcome(&mut outcome, deadline_outcome);
 
         for lane in Lane::ALL {
             let judge_time = lane_judge_time(lane);
@@ -456,14 +458,20 @@ impl JudgeEngine {
                     LongNoteMode::Ln | LongNoteMode::Hln => {
                         if judge_time.0 > active.end.end_time.0 {
                             lane_state.active_long = None;
-                            self.judged_notes.insert(active.start_note_id, active.start_judge);
-                            outcome.events.push(ln_final_event(
+                            let (end_judge, overrides) = plugin::long_end_judge(
+                                &self.plugin,
+                                &mut self.plugin_failure,
+                                chart,
                                 lane,
-                                active,
+                                &active,
+                                judge_time,
                                 active.start_judge,
-                                active.start_delta,
-                                now,
-                            ));
+                            );
+                            self.judged_notes.insert(active.start_note_id, end_judge);
+                            outcome.events.push(
+                                ln_final_event(lane, active, end_judge, active.start_delta, now)
+                                    .with_overrides(overrides),
+                            );
                             outcome.keysounds.push(KeySoundEvent {
                                 note_id: active.end.end_note_id,
                                 time: now,
@@ -479,7 +487,16 @@ impl JudgeEngine {
                             press_window(self.window_set, self.scratch_lane_mask[lane.index()]);
                         if judge_time.0 > active.end.end_time.0 + windows.bad_slow_us {
                             lane_state.active_long = None;
-                            self.judged_notes.insert(active.end.end_note_id, Judge::Poor);
+                            let (end_judge, overrides) = plugin::long_end_judge(
+                                &self.plugin,
+                                &mut self.plugin_failure,
+                                chart,
+                                lane,
+                                &active,
+                                judge_time,
+                                Judge::Poor,
+                            );
+                            self.judged_notes.insert(active.end.end_note_id, end_judge);
                             if play_keysound {
                                 outcome.keysounds.push(KeySoundEvent {
                                     note_id: active.end.end_note_id,
@@ -487,14 +504,17 @@ impl JudgeEngine {
                                     trigger: KeySoundTrigger::Miss,
                                 });
                             }
-                            outcome.events.push(JudgementEvent::new(
-                                Some(active.end.end_note_id),
-                                lane,
-                                Judge::Poor,
-                                TimingSide::Slow,
-                                TimeUs(judge_time.0 - active.end.end_time.0),
-                                now,
-                            ));
+                            outcome.events.push(
+                                JudgementEvent::new(
+                                    Some(active.end.end_note_id),
+                                    lane,
+                                    end_judge,
+                                    TimingSide::Slow,
+                                    TimeUs(judge_time.0 - active.end.end_time.0),
+                                    now,
+                                )
+                                .with_overrides(overrides),
+                            );
                         }
                     }
                 }

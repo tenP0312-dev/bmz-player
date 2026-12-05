@@ -32,6 +32,8 @@ use crate::score::ScoreState;
 pub const SUPPORTED_EVENTS: u32 = (1 << EventKind::Press as u32)
     | (1 << EventKind::RawInput as u32)
     | (1 << EventKind::Release as u32)
+    | (1 << EventKind::LongEnd as u32)
+    | (1 << EventKind::Deadline as u32)
     | (1 << EventKind::Miss as u32)
     | (1 << EventKind::Mine as u32);
 
@@ -63,6 +65,8 @@ pub struct PluginRule {
     wasm_sha256: String,
     profile: RuleProfile,
     plugin: Mutex<Box<dyn JudgePlugin>>,
+    /// プラグインが答えで返した「次の締め切り」（絶対時刻 µs）。最後に返したものが有効。
+    deadline: Mutex<Option<i64>>,
 }
 
 impl std::fmt::Debug for PluginRule {
@@ -91,6 +95,7 @@ impl PluginRule {
             wasm_sha256: wasm_sha256.to_string(),
             profile,
             plugin: Mutex::new(plugin),
+            deadline: Mutex::new(None),
         }))
     }
 
@@ -117,7 +122,18 @@ impl PluginRule {
     /// 出来事を 1 つ渡して答えを受け取る。失敗した後は `reset` まで失敗し続ける。
     pub fn call(&self, event: &Event) -> Result<Response, PluginError> {
         let mut plugin = self.plugin.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        plugin.call(event)
+        let response = plugin.call(event)?;
+        *self.deadline.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            response.next_deadline_us;
+        Ok(response)
+    }
+
+    /// 次の締め切り（絶対時刻 µs）。`Deadline` を受けるプラグインだけが持つ。
+    pub fn pending_deadline(&self) -> Option<i64> {
+        if !self.wants(EventKind::Deadline) {
+            return None;
+        }
+        *self.deadline.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// 候補に渡す「入力 − ノーツ」（µs）。`time_mode = 1` のときは、ノーツ側を `note_round`、
@@ -134,6 +150,7 @@ impl PluginRule {
 
     /// 最初の状態に戻す。
     pub fn reset(&self) -> Result<(), PluginError> {
+        *self.deadline.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         self.plugin.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).reset()
     }
 

@@ -89,16 +89,22 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
 今つながっているのは次の範囲です。これ以外を求めるプラグインは、読み込みで断ります
 （「プラグインでエラー」）。
 
-- 出来事は RawInput・Press・Release・Miss・Mine（`callback_mask` の bit 1・2・3・4・7）。ほかの出来事は表で処理します。
+- 出来事は RawInput・Press・Release・Miss・LongEnd・Mine・Deadline（`callback_mask` の bit 1・2・3・4・5・7・8）。ほかの出来事は表で処理します。
   - Release：押している途中の LN / CN / HCN を離したとき、終端の判定を聞きます（候補は押している途中のノーツ 1 つ。
     `delta_us` は離した時刻 − 終端の時刻）。保留（beatoraja の早離しの遅延、release margin）の仕組みはホストのままで、
-    答えの判定がその判定になります。終端の時刻まで離さないときの LN / CN / HCN の判定（LongEnd）は、まだ表です。
+    答えの判定がその判定になります。
   - Mine：地雷を踏んだとき、答えのゲージの増減（flags の bit0）があれば、ノーツの `damage` の代わりに使います。
+  - LongEnd：離されないまま終端に達したとき（LN / HLN は終端の時刻を過ぎたとき、CN / HCN は終端 + BAD の遅い側の窓を過ぎたとき）、
+    終端の判定を聞きます。聞かないときは、LN は始点の判定、CN / HCN は POOR です。候補は押している途中のノーツ 1 つ
+    （`delta_us` は終端の時刻との差。丸めは frame の設定どおり）。
+  - Deadline：答えの `next_deadline` に達したとき（`process_misses` の呼び出しで確かめます）、Deadline を呼び、答えの辺を
+    順に通常の入力として処理します。出来事の時刻は締め切りの時刻、レーンは 0 です。gameplay スレッドは、この時刻に起きます
+    （`next_wake_after`）。最後に返した締め切りだけが有効で、プラグインが Deadline を受けない（mask の bit 8 が無い）ときは無視します。
 - RawInput（`callback_mask` の bit 1）：生の入力を押下・離しの辺に直します。辺は順に通常の Press / Release として処理します。
   皿の向きつきの押下は `Analog`（`value` = 上 +1 / 下 -1）で渡します。辺の時刻は出来事の時刻以前に限ります
   （後ろの時刻はプラグインの失敗にします）。辺の無い答えは、その入力を捨てます。
   地雷の判定が使う「押している間」は、物理的な押下のままです（辺では変わりません）。
-  皿の向きでの押下（`scratch_mode = 1`）は、RawInput を受けるプラグインだけが使えます（止まったとみなす離しは Deadline が要るため、3 本目）。
+  皿の向きでの押下（`scratch_mode = 1`）は、RawInput を受けるプラグインだけが使えます（止まったとみなす離しは、Deadline で返す辺で作ります）。
 - 時間は連続の µs か、fps の刻み（`time_mode = 1`）。刻みのときは、候補の `delta_us` を「入力側を `input_round`、
   ノーツ側を `note_round` で丸めた時刻の差」にします。刻み n の時刻は n × 1 000 000 × den / num（床で µs にする）。
   出来事の時刻と候補の `note_time_us` は丸める前の値です。判定イベントの `delta`（表示・保存）は、丸めない実時間の差です。

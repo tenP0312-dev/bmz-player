@@ -128,10 +128,10 @@ fn plugin_failure_is_reported_and_stops_judging() {
 
 #[test]
 fn plugins_that_need_unsupported_features_are_refused() {
-    // callback_mask に LongEnd(5) も立てる（まだつないでいない出来事）。
+    // callback_mask に Tick(6) も立てる（まだつないでいない出来事）。
     let raw = FIXED_WINDOW_WAT.replace(
         "(call $w (i32.const 2) (i32.const 20))",
-        "(call $w (i32.const 2) (i32.const 52))",
+        "(call $w (i32.const 2) (i32.const 84))",
     );
     assert!(matches!(load_wat(&raw), Err(PluginRuleError::Unsupported(_))));
     // 一定間隔の処理。
@@ -394,4 +394,83 @@ fn an_input_edge_in_the_future_stops_the_plugin() {
     let outcome = engine.process_input(&chart, press(Lane::Key1, 1_000_000));
     assert!(outcome.events.is_empty());
     assert!(engine.plugin_failure().is_some());
+}
+
+/// LongEnd（bit5）を GOOD（コンボは切る）にし、Press で 100ms 後の締め切りを返すプラグイン。
+/// Deadline（bit8）では、締め切りの時刻に Key1 の押下の辺を 1 つ返す。
+fn long_end_deadline_wat() -> String {
+    let wat = FIXED_WINDOW_WAT
+        .replace(
+            "(call $w (i32.const 2) (i32.const 20))",
+            "(call $w (i32.const 2) (i32.const 308))",
+        )
+        .replace(
+            "(if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+            "(if (i32.eq (local.get $kind) (i32.const 5)) (then
+      (i32.store (i32.const 2048) (i32.const 1))
+      (i32.store (i32.const 2052) (i32.const 0))
+      (i32.store (i32.const 2056) (i32.const 2))   ;; GOOD
+      (i32.store (i32.const 2068) (i32.const 3))   ;; combo = Break
+      (return (i32.const 0))))
+    (if (i32.eq (local.get $kind) (i32.const 8)) (then
+      (i32.store (i32.const 2096) (i32.const 1))                  ;; 辺は 1 つ
+      (i32.store (i32.const 2112) (i32.const 1))                  ;; Key1
+      (i32.store (i32.const 2116) (i32.const 0))                  ;; 押下
+      (i64.store (i32.const 2120) (i64.load (i32.const 1032)))    ;; 締め切りの時刻
+      (return (i32.const 0))))
+    (if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+        )
+        .replace(
+            "(i32.store (i32.const 2064) (i32.const 1))     ;; Consume\n    i32.const 0)",
+            "(i32.store (i32.const 2064) (i32.const 1))     ;; Consume
+    (i64.store (i32.const 2088) (i64.add (i64.load (i32.const 1032)) (i64.const 100000)))
+    i32.const 0)",
+        );
+    assert_ne!(wat, FIXED_WINDOW_WAT);
+    wat
+}
+
+#[test]
+fn plugin_judges_a_long_note_that_reaches_its_end() {
+    let end_events = |engine: &mut JudgeEngine, chart: &PlayableChart, at: i64| {
+        engine.process_input(chart, press(Lane::Key1, 1_000_000));
+        engine.process_misses(chart, TimeUs(at)).events
+    };
+    // LN：離さないまま終端を過ぎると、表では始点の判定（PG）。
+    let ln = chart_with_long_start(TimeUs(1_000_000), TimeUs(2_000_000));
+    let events = end_events(&mut plugin_engine(), &ln, 2_100_000);
+    assert_eq!(events.last().unwrap().judge, Judge::PGreat);
+    let mut engine = engine_for(&long_end_deadline_wat());
+    let events = end_events(&mut engine, &ln, 2_100_000);
+    assert_eq!(engine.plugin_failure(), None);
+    assert_eq!(events.last().unwrap().judge, Judge::Good);
+    assert_eq!(events.last().unwrap().overrides.combo, crate::judge::model::ComboOverride::Break);
+    // CN：表では POOR。
+    let mut cn = chart_with_long_start(TimeUs(1_000_000), TimeUs(2_000_000));
+    cn.metadata.long_note_mode = LongNoteMode::Cn;
+    let events = end_events(&mut plugin_engine(), &cn, 2_200_000);
+    assert_eq!(events.last().unwrap().judge, Judge::Poor);
+    let mut engine = engine_for(&long_end_deadline_wat());
+    let events = end_events(&mut engine, &cn, 2_200_000);
+    assert_eq!(events.last().unwrap().judge, Judge::Good);
+}
+
+#[test]
+fn plugin_deadline_wakes_the_host_and_can_return_input_edges() {
+    let chart = chart_with_two_taps(TimeUs(1_000_000), TimeUs(1_110_000));
+    let mut engine = engine_for(&long_end_deadline_wat());
+    assert_eq!(engine.plugin_deadline(), None);
+    let outcome = engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    assert_eq!(outcome.events.len(), 1);
+    assert_eq!(engine.plugin_deadline(), Some(TimeUs(1_100_000)));
+    // 締め切り前は何も起きない。
+    assert!(engine.process_misses(&chart, TimeUs(1_099_000)).events.is_empty());
+    // 締め切りに達すると Deadline が呼ばれ、答えの押下の辺が 2 つ目のノーツを判定する。
+    let outcome = engine.process_misses(&chart, TimeUs(1_100_500));
+    assert_eq!(engine.plugin_failure(), None);
+    assert_eq!(outcome.events.len(), 1);
+    assert_eq!(outcome.events[0].judge, Judge::PGreat);
+    assert_eq!(outcome.events[0].delta, TimeUs(-10_000));
+    // 辺の押下に対する答えが、新しい締め切り（100ms 後）を返した。
+    assert_eq!(engine.plugin_deadline(), Some(TimeUs(1_200_000)));
 }

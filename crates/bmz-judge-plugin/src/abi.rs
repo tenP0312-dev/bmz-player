@@ -145,7 +145,8 @@ pub mod word {
     pub const HCN_REPRESS_MODE: usize = 61;
     /// 候補の並び順（`CandidateOrder`）。0 = 従来（古い順）。
     pub const CANDIDATE_ORDER: usize = 62;
-    // 63 は予約。
+    /// Tick の位相（µs、符号つき）。Tick の時刻 = 基準 + 位相 + 間隔 × k。
+    pub const TICK_PHASE_US: usize = 63;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,7 +225,11 @@ pub struct RuleProfile {
     pub scratch_by_direction: bool,
     pub scratch_stop_us: u32,
     pub tick_interval_us: u32,
+    /// `tick_origin` が 1（絶対時刻）または 2（絶対時刻 + frame の格子）。
     pub tick_origin_absolute: bool,
+    /// `tick_origin = 2`：Tick の時刻を、次の刻みの境目（`time_mode = 1`）に切り上げる。
+    pub tick_frame_grid: bool,
+    pub tick_phase_us: i32,
     pub tick_hold_mask: u32,
     pub hcn_repress_event: bool,
 }
@@ -245,9 +250,6 @@ impl RuleProfile {
         let bad = PluginError::InvalidProfile;
         if w[word::ABI_VERSION] != ABI_VERSION {
             return Err(bad("profile abi_version differs"));
-        }
-        if w[63] != 0 {
-            return Err(bad("reserved word is not zero"));
         }
         let mask = w[word::CALLBACK_MASK];
         let all_bits: u32 = EventKind::ALL.iter().map(|k| k.bit()).sum();
@@ -329,6 +331,12 @@ impl RuleProfile {
         if !(0..=3).contains(&tick_hold) {
             return Err(bad("tick_hold_mask has unknown bits"));
         }
+        if w[word::TICK_ORIGIN] == 2 && time_mode == TimeMode::Continuous {
+            return Err(bad("tick_origin 2 needs time_mode = 1"));
+        }
+        if w[word::TICK_PHASE_US].unsigned_abs() > 10_000_000 {
+            return Err(bad("tick_phase_us is too large"));
+        }
         let tick = nonneg(w[word::TICK_INTERVAL_US])?;
         if tick > 10_000_000 {
             return Err(bad("tick_interval_us is too large"));
@@ -377,9 +385,11 @@ impl RuleProfile {
             tick_interval_us: tick,
             tick_origin_absolute: match w[word::TICK_ORIGIN] {
                 0 => false,
-                1 => true,
+                1 | 2 => true,
                 _ => return Err(bad("unknown tick_origin")),
             },
+            tick_frame_grid: w[word::TICK_ORIGIN] == 2,
+            tick_phase_us: w[word::TICK_PHASE_US],
             tick_hold_mask: tick_hold as u32,
             hcn_repress_event: flag(w[word::HCN_REPRESS_MODE])?,
         })
@@ -435,6 +445,8 @@ pub struct Event {
     pub gauge: i32,
     pub score: i64,
     pub holding: bool,
+    /// 譜面の総ノーツ数（ホストが付ける。要求の位置 56）。
+    pub total_notes: u32,
     pub candidates: Vec<Candidate>,
 }
 
@@ -451,6 +463,7 @@ impl Event {
             gauge: 0,
             score: 0,
             holding: false,
+            total_notes: 0,
             candidates: Vec::new(),
         }
     }
@@ -475,6 +488,7 @@ impl Event {
         }
         put_u32(&mut b, 48, flags);
         put_u32(&mut b, 52, self.candidates.len() as u32);
+        put_u32(&mut b, 56, self.total_notes);
         for (i, c) in self.candidates.iter().enumerate() {
             let o = REQUEST_HEADER_BYTES + i * CANDIDATE_BYTES;
             put_u32(&mut b, o, c.kind as u32);
@@ -502,6 +516,18 @@ pub enum NoteEffect {
     /// 判定済みにして消すが、LN 系の始点でも「押している途中」にしない（終端の判定なし）。
     /// そのあとの押下は普通に判定する。LN 系の始点以外では `Consume` と同じ。
     ConsumeNoHold,
+}
+
+/// 答えのゲージの増減（`flags` の bit0）の読み方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GaugeBasis {
+    /// 値そのものが増減（1/10000）。
+    #[default]
+    Absolute,
+    /// 値は「今のゲージ値」への割合（1/10000）。増減 = 今の値 × 値 / 10000。
+    OfCurrent,
+    /// 値は「残り（最大 − 今の値）」への割合（1/10000）。増減 = 残り × 値 / 10000。
+    OfRemaining,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -538,6 +564,8 @@ pub struct Response {
     pub gauge_delta: Option<i32>,
     /// `Some` のときは表の値の代わりに使う（1/1000 点）。
     pub score_delta: Option<i64>,
+    /// `gauge_delta` の読み方（flags の bit3〜4）。
+    pub gauge_basis: GaugeBasis,
     /// Miss の答えで、LN 系の始点の見逃しに、ホストが終端の判定（POOR）を足さない。
     pub skip_tail: bool,
     /// 次にプラグインを呼んでほしい時刻（絶対時刻 µs）。`None` は「表から計算した締め切りだけ」。
@@ -603,8 +631,17 @@ impl Response {
             _ => return Err(bad("unknown combo_op")),
         };
         let flags = get_u32(bytes, 28);
-        if flags & !0b111 != 0 {
+        if flags & !0b11111 != 0 {
             return Err(bad("unknown response flags"));
+        }
+        let gauge_basis = match (flags >> 3) & 3 {
+            0 => GaugeBasis::Absolute,
+            1 => GaugeBasis::OfCurrent,
+            2 => GaugeBasis::OfRemaining,
+            _ => return Err(bad("unknown gauge basis")),
+        };
+        if flags & 1 == 0 && gauge_basis != GaugeBasis::Absolute {
+            return Err(bad("gauge basis needs the gauge flag"));
         }
         let next = get_i64(bytes, 40);
         let next_deadline_us = if next == NO_DEADLINE {
@@ -640,6 +677,7 @@ impl Response {
             combo_op,
             gauge_delta: (flags & 1 != 0).then(|| get_i32(bytes, 24)),
             score_delta: (flags & 2 != 0).then(|| get_i64(bytes, 32)),
+            gauge_basis,
             skip_tail: flags & 4 != 0,
             next_deadline_us,
             edges,

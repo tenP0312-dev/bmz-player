@@ -410,6 +410,7 @@ impl GameSession {
         let windows = rule.windows();
         self.base_judge_windows = windows;
         self.base_judge_window = windows.note;
+        rule.set_total_notes(self.chart.total_notes);
         self.judge.install_plugin(rule.clone());
         self.judge.set_window_set(windows);
         self.gauge = rule.gauge_state();

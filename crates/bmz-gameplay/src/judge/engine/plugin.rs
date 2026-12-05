@@ -13,14 +13,22 @@ use bmz_core::judge::Judge;
 use bmz_core::lane::Lane;
 use bmz_core::time::TimeUs;
 use bmz_judge_plugin::{
-    Candidate, CandidateOrder, Event, EventKind, InputEdge, NoteEffect, NoteKind, NoteState,
-    RawInputKind,
+    Candidate, CandidateOrder, Event, EventKind, GaugeBasis, InputEdge, NoteEffect, NoteKind,
+    NoteState, RawInputKind,
 };
 
 use super::JudgeEngine;
 use super::helpers::{PressCandidate, is_press_reference_note};
 use crate::judge::model::{ActiveLongNote, JudgementOverrides};
 use crate::plugin_rule::{PluginRule, overrides_of};
+
+/// RawInput の答えのうち、時刻に達するまで待つ辺。
+#[derive(Debug, Clone)]
+pub(super) struct PendingEdge {
+    input: InputEvent,
+    /// 判定の時刻 − 辺の時刻（入力の遅れの補正）。
+    judge_offset: i64,
+}
 
 /// 押下に対するプラグインの答えを、エンジンの形に直したもの。
 pub(super) enum PluginPress {
@@ -86,7 +94,8 @@ impl JudgeEngine {
         event.holding = self.lanes[input.lane.index()].active_long.is_some();
         match rule.call(&event) {
             Ok(response) => {
-                if response.edges.iter().any(|edge| edge.time_us > input.time.0) {
+                let latest = rule.latest_edge_us(input.time.0);
+                if response.edges.iter().any(|edge| edge.time_us > latest) {
                     self.fail_plugin("an input edge is later than the raw input");
                     return None;
                 }
@@ -99,7 +108,34 @@ impl JudgeEngine {
         }
     }
 
+    /// 後ろの時刻の辺を、時刻の順に待たせる。
+    pub(super) fn queue_plugin_edge(&mut self, input: InputEvent, judge_offset: i64) {
+        let at = input.time.0;
+        let index = self.plugin_pending_edges.partition_point(|p| p.input.time.0 <= at);
+        self.plugin_pending_edges.insert(index, PendingEdge { input, judge_offset });
+    }
+
+    /// 時刻に達した待ち辺（`limit` があればその時刻まで）を、順に通常の入力として処理する。
+    fn drain_pending_edges(
+        &mut self,
+        chart: &PlayableChart,
+        now: TimeUs,
+        limit: Option<i64>,
+        outcome: &mut super::JudgeOutcome,
+    ) {
+        let bound = limit.map_or(now.0, |limit| limit.min(now.0));
+        while self.plugin_failure.is_none()
+            && self.plugin_pending_edges.first().is_some_and(|p| p.input.time.0 <= bound)
+        {
+            let pending = self.plugin_pending_edges.remove(0);
+            let judge_time = TimeUs(pending.input.time.0 + pending.judge_offset);
+            let edge_outcome = self.process_edge_at(chart, pending.input, judge_time);
+            super::helpers::append_outcome(outcome, edge_outcome);
+        }
+    }
+
     /// 「次の締め切り」に達していれば Deadline を渡し、答えの辺を順に通常の入力として処理する。
+    /// 待ち辺（`queue_plugin_edge`）も、時刻に達したものを同じ順序で処理する。
     pub(super) fn run_plugin_deadline(
         &mut self,
         chart: &PlayableChart,
@@ -111,7 +147,10 @@ impl JudgeEngine {
             return outcome;
         }
         let Some(rule) = self.plugin.clone() else { return outcome };
-        let Some(deadline) = rule.pending_deadline().filter(|&d| now.0 >= d) else {
+        let due_deadline = rule.pending_deadline().filter(|&d| now.0 >= d);
+        // 締め切りより前（同じ時刻を含む）の待ち辺を先に、そのあとに Deadline、残りの待ち辺を最後に処理する。
+        self.drain_pending_edges(chart, now, due_deadline, &mut outcome);
+        let Some(deadline) = due_deadline else {
             return outcome;
         };
         let event = Event::new(EventKind::Deadline, Lane::ALL[0], deadline);
@@ -139,6 +178,7 @@ impl JudgeEngine {
             let edge_outcome = self.process_edge_at(chart, input, judge_time);
             super::helpers::append_outcome(&mut outcome, edge_outcome);
         }
+        self.drain_pending_edges(chart, now, None, &mut outcome);
         outcome
     }
 
@@ -155,7 +195,9 @@ impl JudgeEngine {
         if self.plugin_failure.is_some() {
             return None;
         }
-        self.plugin.as_ref()?.pending_deadline().map(TimeUs)
+        let deadline = self.plugin.as_ref()?.pending_deadline();
+        let edge = self.plugin_pending_edges.first().map(|p| p.input.time.0);
+        deadline.into_iter().chain(edge).min().map(TimeUs)
     }
 
     pub(super) fn plugin_press(
@@ -419,7 +461,7 @@ pub(super) fn mine_gauge_delta(
     lane: Lane,
     note_time: TimeUs,
     now: TimeUs,
-) -> Option<i32> {
+) -> Option<(i32, GaugeBasis)> {
     let rule = plugin.as_ref()?;
     if failure.is_some() || !rule.wants(EventKind::Mine) {
         return None;
@@ -436,7 +478,7 @@ pub(super) fn mine_gauge_delta(
             .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
     }];
     match rule.call(&event) {
-        Ok(response) => response.gauge_delta,
+        Ok(response) => response.gauge_delta.map(|delta| (delta, response.gauge_basis)),
         Err(error) => {
             failure.get_or_insert_with(|| error.to_string());
             None

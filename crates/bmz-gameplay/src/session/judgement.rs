@@ -80,7 +80,7 @@ pub(super) fn apply_judge_outcome_with_display_time(
                     if let Some(gauge) = gauge {
                         let previous = gauge.current().value;
                         if let Some(delta) = event.gauge_delta {
-                            gauge.apply_delta(delta);
+                            gauge.apply_delta_basis(delta, event.gauge_basis);
                         } else if event.increase {
                             gauge.apply_hcn_hold();
                         } else {
@@ -255,7 +255,7 @@ fn apply_untimed_judge_outcome(
             update_course_combo_state(session, &event);
             let previous_gauge = session.gauge.current().value;
             match event.overrides.gauge_delta {
-                Some(delta) => session.gauge.apply_delta(delta),
+                Some(delta) => session.gauge.apply_delta_basis(delta, event.overrides.gauge_basis),
                 None => session.gauge.apply_judge(event.judge, 1.0),
             }
             update_gauge_increase_timer(session, previous_gauge, event.time);
@@ -294,7 +294,7 @@ fn apply_untimed_judge_outcome(
         // Mine はスコア/コンボに影響を与えず、ゲージのみ削る。譜面指定音は通常の
         // keysound scheduler へ渡し、未指定時の既定SE判定はフレーム終端へ運ぶ。
         match hit.gauge_delta {
-            Some(delta) => session.gauge.apply_delta(delta),
+            Some(delta) => session.gauge.apply_delta_basis(delta, hit.gauge_basis),
             None => session.gauge.apply_mine(hit.damage),
         }
         if session.comparison_only {

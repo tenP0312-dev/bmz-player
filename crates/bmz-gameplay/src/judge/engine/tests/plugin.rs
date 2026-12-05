@@ -767,3 +767,160 @@ fn nearest_candidates_use_the_tie_break_for_equal_distances() {
     );
     assert_eq!(first_note(&newer), Some(NoteId(7)));
 }
+
+// ---- Issue #120（2/2）：Tick の位相・frame の入力の辺・総ノーツ数 ----
+
+/// `tick_wat`（100ms ごと）に、基準・位相・frame の設定を足したプラグイン。
+fn tick_phase_wat(origin: i32, phase_us: i32, frame: bool) -> String {
+    let frame_words = if frame {
+        "(call $w (i32.const 3) (i32.const 1)) (call $w (i32.const 4) (i32.const 60))
+    (call $w (i32.const 5) (i32.const 1))"
+    } else {
+        ""
+    };
+    tick_wat().replace(
+        "(call $w (i32.const 54) (i32.const 56))",
+        &format!(
+            "(call $w (i32.const 54) (i32.const 56)) {frame_words}
+    (call $w (i32.const 59) (i32.const {origin})) (call $w (i32.const 63) (i32.const {phase_us}))"
+        ),
+    )
+}
+
+fn tick_times(wat: &str) -> Vec<i64> {
+    let chart = chart_with_long_start(TimeUs(1_000_000), TimeUs(1_450_000));
+    let mut engine = engine_for(wat);
+    engine.process_misses(&chart, TimeUs(900_000));
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    let ticks = engine.process_misses(&chart, TimeUs(1_449_000)).hold_ticks;
+    assert_eq!(engine.plugin_failure(), None);
+    ticks.iter().map(|t| t.time.0).collect()
+}
+
+#[test]
+fn plugin_chooses_the_phase_of_the_ticks() {
+    // 始点から数え、位相 +30ms。
+    assert_eq!(
+        tick_times(&tick_phase_wat(0, 30_000, false)),
+        vec![1_030_000, 1_130_000, 1_230_000, 1_330_000, 1_430_000]
+    );
+    // 絶対時刻の倍数に、位相 +25ms。始点より前の倍数は呼ばない。
+    assert_eq!(
+        tick_times(&tick_phase_wat(1, 25_000, false)),
+        vec![1_025_000, 1_125_000, 1_225_000, 1_325_000, 1_425_000]
+    );
+    // 位相 0 は今までと同じ（始点そのものは数えない）。
+    assert_eq!(
+        tick_times(&tick_phase_wat(0, 0, false)),
+        vec![1_100_000, 1_200_000, 1_300_000, 1_400_000]
+    );
+}
+
+#[test]
+fn ticks_can_be_aligned_to_the_frame_grid() {
+    // 60fps。基準の時刻（1_110_000 など）を、次の刻みの境目に切り上げる。
+    assert_eq!(
+        tick_times(&tick_phase_wat(2, 10_000, true)),
+        vec![1_016_666, 1_116_666, 1_216_666, 1_316_666, 1_416_666]
+    );
+    // 呼び出しのまとめ方が違っても同じ。
+    let chart = chart_with_long_start(TimeUs(1_000_000), TimeUs(1_450_000));
+    let mut engine = engine_for(&tick_phase_wat(2, 10_000, true));
+    engine.process_misses(&chart, TimeUs(900_000));
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    let mut times = Vec::new();
+    for t in (1_000_000..=1_449_000).step_by(37_000) {
+        times.extend(engine.process_misses(&chart, TimeUs(t)).hold_ticks.iter().map(|t| t.time.0));
+    }
+    times.extend(
+        engine.process_misses(&chart, TimeUs(1_449_000)).hold_ticks.iter().map(|t| t.time.0),
+    );
+    assert_eq!(times, vec![1_016_666, 1_116_666, 1_216_666, 1_316_666, 1_416_666]);
+}
+
+#[test]
+fn the_next_tick_follows_the_phase() {
+    let chart = chart_with_long_start(TimeUs(1_000_000), TimeUs(1_450_000));
+    let mut engine = engine_for(&tick_phase_wat(2, 10_000, true));
+    engine.process_misses(&chart, TimeUs(900_000));
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    engine.process_misses(&chart, TimeUs(1_050_000));
+    assert_eq!(engine.plugin_next_tick(&chart), Some(TimeUs(1_116_666)));
+}
+
+/// 60fps の刻みで、RawInput の押下の辺を `delay_us` 後ろの時刻にして返すプラグイン。
+fn delayed_edge_wat(delay_us: i64) -> String {
+    let raw = raw_input_wat()
+        .replace(
+            "(i64.sub (i64.load (i32.const 1032)) (i64.const 10000))",
+            &format!("(i64.add (i64.load (i32.const 1032)) (i64.const {delay_us}))"),
+        )
+        .replace(
+            "(call $w (i32.const 54) (i32.const 56))",
+            "(call $w (i32.const 54) (i32.const 56))
+    (call $w (i32.const 3) (i32.const 1)) (call $w (i32.const 4) (i32.const 60))
+    (call $w (i32.const 5) (i32.const 1))",
+        );
+    assert!(raw.contains("i64.add"));
+    raw
+}
+
+#[test]
+fn plugin_can_delay_an_input_edge_to_the_end_of_the_frame() {
+    let chart = chart_with_tap(TimeUs(1_000_000));
+    // 入力は 1_000_000（60 刻み目の始め）。辺は 10ms 後（刻みの終わり 1_016_666 まで）。
+    let mut engine = engine_for(&delayed_edge_wat(10_000));
+    let outcome = engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    assert_eq!(engine.plugin_failure(), None);
+    assert!(outcome.events.is_empty());
+    // ホストは、その時刻に起きる。
+    assert_eq!(engine.plugin_deadline(), Some(TimeUs(1_010_000)));
+    assert!(engine.process_misses(&chart, TimeUs(1_009_999)).events.is_empty());
+    let events = engine.process_misses(&chart, TimeUs(1_010_000)).events;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].judge, Judge::PGreat);
+    assert_eq!(events[0].delta, TimeUs(10_000));
+    assert_eq!(engine.plugin_deadline(), None);
+    // 呼び出しのまとめ方が違っても同じ（待ち辺は 1 回だけ処理する）。
+    let mut engine = engine_for(&delayed_edge_wat(10_000));
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    assert_eq!(engine.process_misses(&chart, TimeUs(1_500_000)).events.len(), 1);
+    assert!(engine.process_misses(&chart, TimeUs(1_600_000)).events.is_empty());
+}
+
+#[test]
+fn an_input_edge_later_than_the_frame_end_stops_the_plugin() {
+    let chart = chart_with_tap(TimeUs(1_000_000));
+    // 刻みの終わりは 1_016_666。20ms 後は、その外。
+    let mut engine = engine_for(&delayed_edge_wat(20_000));
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    assert!(engine.plugin_failure().is_some());
+    // 連続の時間では、今までどおり入力の時刻より後ろは断る。
+    let continuous = delayed_edge_wat(10_000)
+        .replace("(call $w (i32.const 3) (i32.const 1))", "(call $w (i32.const 3) (i32.const 0))");
+    let mut engine = engine_for(&continuous);
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    assert!(engine.plugin_failure().is_some());
+}
+
+#[test]
+fn the_plugin_sees_the_total_notes_of_the_chart() {
+    // Press の答えのゲージの増減を、要求の総ノーツ数（位置 56）にするプラグイン。
+    let wat = FIXED_WINDOW_WAT.replace(
+        "(i32.store (i32.const 2064) (i32.const 1))     ;; Consume\n    i32.const 0)",
+        "(i32.store (i32.const 2064) (i32.const 1))     ;; Consume
+    (i32.store (i32.const 2072) (i32.load (i32.const 1080)))
+    (i32.store (i32.const 2076) (i32.const 1))
+    i32.const 0)",
+    );
+    assert_ne!(wat, FIXED_WINDOW_WAT);
+    let rule = load_wat(&wat).unwrap();
+    rule.set_total_notes(1234);
+    let mut engine = JudgeEngine::new(windows());
+    engine.install_plugin(rule.clone());
+    engine.set_window_set(rule.windows());
+    let chart = chart_with_tap(TimeUs(1_000_000));
+    let events = engine.process_input(&chart, press(Lane::Key1, 1_000_000)).events;
+    assert_eq!(engine.plugin_failure(), None);
+    assert_eq!(events[0].overrides.gauge_delta, Some(1234));
+}

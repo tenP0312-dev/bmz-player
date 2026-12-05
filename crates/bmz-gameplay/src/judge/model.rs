@@ -3,6 +3,7 @@ use bmz_core::ids::NoteId;
 use bmz_core::judge::{Judge, TimingSide};
 use bmz_core::lane::Lane;
 use bmz_core::time::{ChartTick, TimeUs};
+pub use bmz_judge_plugin::GaugeBasis;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum JudgeAlgorithm {
@@ -235,6 +236,8 @@ pub enum ComboOverride {
 pub struct JudgementOverrides {
     /// ゲージの増減（1/10000 = 0.01%。表の値の代わりに使う）。
     pub gauge_delta: Option<i32>,
+    /// `gauge_delta` の読み方（絶対値・今の値への割合・残りへの割合）。
+    pub gauge_basis: GaugeBasis,
     /// 点数の増減（1/1000 点。表の値の代わりに使う）。
     pub score_delta: Option<i64>,
     pub combo: ComboOverride,
@@ -295,6 +298,7 @@ pub struct MineHitEvent {
     pub damage: f64,
     /// 判定プラグインが Mine の答えでゲージの増減を返したとき、`damage` の代わりに使う（1/10000）。
     pub gauge_delta: Option<i32>,
+    pub gauge_basis: GaugeBasis,
     pub sound: Option<bmz_core::ids::SoundId>,
     pub time: TimeUs,
 }
@@ -339,6 +343,7 @@ pub struct HoldGaugeEvent {
     pub increase: bool,
     /// 判定プラグインの Tick が返したゲージの増減（1/10000）。`Some` のときは `increase` の表の増減の代わりに使う。
     pub gauge_delta: Option<i32>,
+    pub gauge_basis: GaugeBasis,
 }
 
 #[derive(Debug, Clone, Copy)]

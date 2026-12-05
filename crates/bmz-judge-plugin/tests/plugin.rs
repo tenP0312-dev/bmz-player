@@ -1,7 +1,8 @@
 use bmz_core::{judge::Judge, judge::TimingSide, lane::Lane};
 use bmz_judge_plugin::{
-    Candidate, CandidateOrder, Event, EventKind, JudgePlugin, JudgeRuntime, Limits, MissTimeMode,
-    NoteEffect, NoteKind, NoteState, PluginError, Response, RuleProfile, WasmiRuntime,
+    Candidate, CandidateOrder, Event, EventKind, GaugeBasis, JudgePlugin, JudgeRuntime, Limits,
+    MissTimeMode, NoteEffect, NoteKind, NoteState, PluginError, Response, RuleProfile,
+    WasmiRuntime,
 };
 
 const FIXED_WINDOW: &str = include_str!("plugins/fixed_window.wat");
@@ -377,7 +378,8 @@ fn rejects_invalid_profiles() {
         (42, 5),          // gauge_initial > gauge_max(=0)
         (54, 64),         // combo_break_mask
         (58, 20_000_000), // tick_interval
-        (63, 1),          // 予約語
+        (63, 20_000_000), // tick_phase_us
+        (59, 2),          // tick_origin = 2 は time_mode = 1 のときだけ
     ];
     for &(idx, value) in cases {
         let init = format!(
@@ -559,4 +561,40 @@ fn consume_without_hold_and_skip_tail_are_read() {
     // ほかの bit は今までどおり断る。
     assert!(Response::decode(&response_bytes(&[(28, 8)]), &event).is_err());
     assert!(Response::decode(&response_bytes(&[(0, 1), (8, 3), (16, 5)]), &event).is_err());
+}
+
+// ---- Issue #120（2/2）：Tick の位相・ゲージの読み方・総ノーツ数 ----
+
+#[test]
+fn tick_phase_and_frame_grid_are_read() {
+    let p = RuleProfile::decode(&profile_bytes(&[(58, 100_000), (63, -25_000)])).unwrap();
+    assert_eq!(p.tick_phase_us, -25_000);
+    assert!(!p.tick_origin_absolute && !p.tick_frame_grid);
+    let p = RuleProfile::decode(&profile_bytes(&[(59, 2), (3, 1), (4, 60), (5, 1)])).unwrap();
+    assert!(p.tick_origin_absolute && p.tick_frame_grid);
+}
+
+#[test]
+fn gauge_basis_is_read_from_the_flags() {
+    let mut event = Event::new(EventKind::Tick, Lane::Key1, 1_000_000);
+    event.candidates = vec![cand(0, 0)];
+    let r = Response::decode(&response_bytes(&[(28, 1)]), &event).unwrap();
+    assert_eq!(r.gauge_basis, GaugeBasis::Absolute);
+    let r = Response::decode(&response_bytes(&[(28, 1 | (1 << 3))]), &event).unwrap();
+    assert_eq!(r.gauge_basis, GaugeBasis::OfCurrent);
+    let r = Response::decode(&response_bytes(&[(28, 1 | (2 << 3))]), &event).unwrap();
+    assert_eq!(r.gauge_basis, GaugeBasis::OfRemaining);
+    // 3 は未定義。ゲージの bit0 が無いのに読み方だけあるのも断る。
+    assert!(Response::decode(&response_bytes(&[(28, 1 | (3 << 3))]), &event).is_err());
+    assert!(Response::decode(&response_bytes(&[(28, 1 << 3)]), &event).is_err());
+    assert!(Response::decode(&response_bytes(&[(28, 1 << 5)]), &event).is_err());
+}
+
+#[test]
+fn total_notes_is_written_into_the_request() {
+    let mut event = Event::new(EventKind::Press, Lane::Key1, 1_000_000);
+    event.total_notes = 1234;
+    let bytes = event.encode().unwrap();
+    assert_eq!(u32::from_le_bytes(bytes[56..60].try_into().unwrap()), 1234);
+    assert_eq!(&bytes[60..64], &[0, 0, 0, 0]);
 }

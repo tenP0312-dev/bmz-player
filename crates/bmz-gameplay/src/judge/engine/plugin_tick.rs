@@ -5,19 +5,65 @@
 //! 範囲を、時刻の順（同時刻はレーン順）に 1 つずつ処理する。押しているかどうかは、
 //! その Tick の時刻の状態（物理的な押下の履歴）で決める。
 
+use bmz_chart::model::LongNotePair;
 use bmz_chart::model::{LongNoteMode, PlayableChart};
 use bmz_core::input::{InputEvent, InputKind};
 use bmz_core::judge::TimingSide;
 use bmz_core::lane::Lane;
 use bmz_core::time::TimeUs;
-use bmz_judge_plugin::{Candidate, Event, EventKind, NoteKind, NoteState};
+use bmz_judge_plugin::{
+    Candidate, Event, EventKind, NoteKind, NoteState, Rounding, RuleProfile, TimeMode,
+};
 
 use super::{JudgeEngine, JudgeOutcome};
 use crate::judge::model::{HoldGaugeEvent, JudgementEvent};
-use crate::plugin_rule::{PluginRule, overrides_of};
+use crate::plugin_rule::{PluginRule, frame_time_us, overrides_of};
 
 /// 押下・離しの履歴の長さの上限（レーンごと）。古いものから捨てる。
 const KEY_LOG_LIMIT: usize = 64;
+
+/// k 番目の Tick の基準の時刻（丸める前）。基準 + 位相 + 間隔 × k。
+fn tick_nominal(profile: &RuleProfile, pair: &LongNotePair, k: i64) -> i64 {
+    let origin = if profile.tick_origin_absolute { 0 } else { pair.start_time.0 };
+    origin + i64::from(profile.tick_phase_us) + k * i64::from(profile.tick_interval_us)
+}
+
+/// Tick の時刻。`tick_origin = 2`（frame の格子）では、次の刻みの境目に切り上げる。
+fn tick_at(rule: &PluginRule, nominal: i64) -> i64 {
+    match rule.profile().time_mode {
+        TimeMode::Frame { fps_num, fps_den } if rule.profile().tick_frame_grid => {
+            frame_time_us(nominal, fps_num, fps_den, Rounding::Ceil)
+        }
+        _ => nominal,
+    }
+}
+
+/// `after` より後ろの、最初の Tick（k と時刻）。始点から数えるときは始点そのものを含めず、
+/// 絶対時刻の基準では始点より前の Tick を含めない。丸めは単調なので二分探索で求める。
+fn first_tick_after(rule: &PluginRule, pair: &LongNotePair, after: i64) -> (i64, i64) {
+    let profile = rule.profile();
+    let interval = i64::from(profile.tick_interval_us);
+    let start = pair.start_time.0;
+    let threshold = after.max(if profile.tick_origin_absolute { start - 1 } else { start });
+    let slack = match profile.time_mode {
+        TimeMode::Frame { fps_num, fps_den } if profile.tick_frame_grid => {
+            1_000_000 * i64::from(fps_den) / i64::from(fps_num) + 2
+        }
+        _ => 0,
+    };
+    let base = tick_nominal(profile, pair, 0);
+    let mut lo = (threshold - base - slack).div_euclid(interval) - 1; // ここは threshold 以下
+    let mut hi = (threshold - base).div_euclid(interval) + 1; // ここは threshold より後ろ
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if tick_at(rule, tick_nominal(profile, pair, mid)) > threshold {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    (hi, tick_at(rule, tick_nominal(profile, pair, hi)))
+}
 
 impl JudgeEngine {
     /// 物理的な押下・離しを覚える（Tick の「押している間」の判定に使う）。
@@ -72,17 +118,14 @@ impl JudgeEngine {
             {
                 continue;
             }
-            let origin = if profile.tick_origin_absolute { 0 } else { pair.start_time.0 };
-            let first = (previous - origin).div_euclid(interval) + 1;
-            let last = (now.0.min(pair.end_time.0 - 1) - origin).div_euclid(interval);
-            for k in first..=last {
-                let at = origin + k * interval;
-                // 始点から数えるときは、始点そのもの（0 番目）は Tick にしない。
-                if at < pair.start_time.0 || (!profile.tick_origin_absolute && at == origin) {
-                    continue;
-                }
-                let nth = (at - pair.start_time.0).div_euclid(interval);
+            let last = now.0.min(pair.end_time.0 - 1);
+            let (mut k, mut at) = first_tick_after(&rule, pair, previous);
+            while at <= last {
+                let nominal = tick_nominal(profile, pair, k);
+                let nth = (nominal - pair.start_time.0).div_euclid(interval);
                 due.push((at, pair.lane.index(), index, nth));
+                k += 1;
+                at = tick_at(&rule, nominal + interval);
             }
         }
         due.sort_unstable();
@@ -122,6 +165,7 @@ impl JudgeEngine {
                             time: TimeUs(at),
                             increase: delta >= 0,
                             gauge_delta: Some(delta),
+                            gauge_basis: response.gauge_basis,
                         });
                     }
                 }
@@ -135,8 +179,7 @@ impl JudgeEngine {
         if self.plugin_failure.is_some() || !self.plugin_ticks_replace_hcn() {
             return None;
         }
-        let interval = i64::from(self.plugin.as_ref()?.profile().tick_interval_us);
-        let absolute = self.plugin.as_ref()?.profile().tick_origin_absolute;
+        let rule = self.plugin.as_ref()?;
         let through = self.plugin_tick_through?;
         chart
             .long_notes
@@ -147,11 +190,7 @@ impl JudgeEngine {
                     && (self.judged_notes.contains_key(&pair.start_note_id)
                         || self.attempted_notes.contains(&pair.start_note_id))
             })
-            .map(|pair| {
-                let origin = if absolute { 0 } else { pair.start_time.0 };
-                let k = (through - origin).div_euclid(interval) + 1;
-                TimeUs((origin + k * interval).max(pair.start_time.0))
-            })
+            .map(|pair| TimeUs(first_tick_after(rule, pair, through).1))
             .min()
     }
 
@@ -202,6 +241,7 @@ impl JudgeEngine {
                 time: input.time,
                 increase: delta >= 0,
                 gauge_delta: Some(delta),
+                gauge_basis: response.gauge_basis,
             });
         }
         Some(outcome)

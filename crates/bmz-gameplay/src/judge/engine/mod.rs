@@ -74,6 +74,9 @@ pub struct JudgeEngine {
     plugin_tick_through: Option<i64>,
     /// プラグインが `ConsumeNoHold` で消した LN 系の始点。保持を始めないので Tick の対象にしない。
     plugin_unheld_starts: HashSet<NoteId>,
+    /// RawInput の答えのうち、まだ時刻に達していない辺（frame の時間で、刻みの終わりまで遅らせたもの）。
+    /// 時刻の順（同じ時刻は受け取った順）。
+    plugin_pending_edges: Vec<plugin::PendingEdge>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +170,7 @@ impl JudgeEngine {
             plugin_key_log: Default::default(),
             plugin_tick_through: None,
             plugin_unheld_starts: HashSet::new(),
+            plugin_pending_edges: Vec::new(),
         }
     }
 
@@ -226,6 +230,7 @@ impl JudgeEngine {
         self.attempted_notes.clear();
         self.orphan_charge_ends = Default::default();
         self.plugin_unheld_starts.clear();
+        self.plugin_pending_edges.clear();
         self.hln = Default::default();
         self.free_zone_scratched.clear();
         for lane in Lane::ALL {
@@ -281,6 +286,11 @@ impl JudgeEngine {
                     ..input
                 };
                 let edge_judge_time = TimeUs(judge_time.0 - input.time.0 + edge.time_us);
+                if edge.time_us > input.time.0 {
+                    // 刻みの終わりまで遅らせた辺。その時刻に達してから処理する。
+                    self.queue_plugin_edge(edge_input, edge_judge_time.0 - edge.time_us);
+                    continue;
+                }
                 let edge_outcome = self.process_edge_at(chart, edge_input, edge_judge_time);
                 append_outcome(&mut outcome, edge_outcome);
             }
@@ -654,7 +664,7 @@ impl JudgeEngine {
                 }
 
                 let hit_time = if mine_time.is_some() { now } else { note.time };
-                let gauge_delta = plugin::mine_gauge_delta(
+                let mine_gauge = plugin::mine_gauge_delta(
                     &self.plugin,
                     &mut self.plugin_failure,
                     lane,
@@ -665,7 +675,8 @@ impl JudgeEngine {
                     note_id: note.id,
                     lane,
                     damage: note.damage.unwrap_or(0.0),
-                    gauge_delta,
+                    gauge_delta: mine_gauge.map(|(delta, _)| delta),
+                    gauge_basis: mine_gauge.map(|(_, basis)| basis).unwrap_or_default(),
                     sound: note.sound,
                     time: if mine_time.is_some() { now } else { note.time },
                 });

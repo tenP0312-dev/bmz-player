@@ -238,6 +238,7 @@ impl JudgeEngine {
                                 lane: pair.lane,
                                 time: body.last,
                                 increase: body.held,
+                                gauge_delta: None,
                             });
                         }
                         body.counter += if body.held { -INTERVAL_US } else { INTERVAL_US };

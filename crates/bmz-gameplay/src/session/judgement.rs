@@ -79,7 +79,9 @@ pub(super) fn apply_judge_outcome_with_display_time(
                     };
                     if let Some(gauge) = gauge {
                         let previous = gauge.current().value;
-                        if event.increase {
+                        if let Some(delta) = event.gauge_delta {
+                            gauge.apply_delta(delta);
+                        } else if event.increase {
                             gauge.apply_hcn_hold();
                         } else {
                             gauge.apply_hcn_drain();

@@ -337,6 +337,8 @@ pub struct HoldGaugeEvent {
     pub lane: Lane,
     pub time: TimeUs,
     pub increase: bool,
+    /// 判定プラグインの Tick が返したゲージの増減（1/10000）。`Some` のときは `increase` の表の増減の代わりに使う。
+    pub gauge_delta: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy)]

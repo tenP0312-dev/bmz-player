@@ -103,3 +103,19 @@ fn plugin_mine_gauge_change_replaces_the_note_damage() {
     apply_judge_outcome(&mut session, outcome(hit(Some(-250))));
     assert!((session.gauge.current().value - (before - 12.5)).abs() < 1e-3);
 }
+
+#[test]
+fn plugin_tick_gauge_delta_is_applied_instead_of_the_hcn_table() {
+    let mut session = session_with_autoplay(chart_with_keysound());
+    session.install_plugin_rule(failing_plugin());
+    let before = session.gauge.current().value;
+    let tick = |gauge_delta| crate::judge::model::HoldGaugeEvent {
+        lane: Lane::Key1,
+        time: TimeUs(100_000),
+        increase: true,
+        gauge_delta,
+    };
+    let outcome = |tick| JudgeOutcome { hold_ticks: vec![tick], ..Default::default() };
+    apply_judge_outcome(&mut session, outcome(tick(Some(-300))));
+    assert!((session.gauge.current().value - (before - 3.0)).abs() < 1e-3);
+}

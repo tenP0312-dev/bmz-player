@@ -5,7 +5,7 @@
 //! `callback_mask` が立っている種類だけ判定エンジンが呼ぶ。
 //!
 //! 今つながっている範囲（それ以外を求めるプラグインは読み込みで断る）：
-//! - 時間は連続の µs（`time_mode = 0`）
+//! - 時間は連続の µs か、fps の刻み（`rounded_delta_us`）
 //! - 呼ぶ出来事は Press と Miss だけ。ほかは表（ホスト）で処理する
 //! - 一定間隔（Tick）、皿の向きでの押下、HCN の押し直しの出来事は使わない
 //! - 答えの「ゲージ・点数・コンボの上書き」は [`overrides_of`] で `JudgementEvent` に載せる
@@ -17,8 +17,8 @@ use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::judge::Judge;
 use bmz_core::lane::KeyMode;
 use bmz_judge_plugin::{
-    ComboOp, Event, EventKind, JudgePlugin, JudgeRuntime, PluginError, Response, RuleProfile,
-    TimeMode, Window,
+    ComboOp, Event, EventKind, JudgePlugin, JudgeRuntime, PluginError, Response, Rounding,
+    RuleProfile, TimeMode, Window,
 };
 
 use crate::gauge::{
@@ -30,6 +30,7 @@ use crate::score::ScoreState;
 
 /// 今つながっている出来事の種類。
 pub const SUPPORTED_EVENTS: u32 = (1 << EventKind::Press as u32)
+    | (1 << EventKind::RawInput as u32)
     | (1 << EventKind::Release as u32)
     | (1 << EventKind::Miss as u32)
     | (1 << EventKind::Mine as u32);
@@ -119,6 +120,18 @@ impl PluginRule {
         plugin.call(event)
     }
 
+    /// 候補に渡す「入力 − ノーツ」（µs）。`time_mode = 1` のときは、ノーツ側を `note_round`、
+    /// 入力側を `input_round` で fps の刻みに丸めてから引く（丸めは整数で行う）。
+    pub fn rounded_delta_us(&self, input_us: i64, note_us: i64) -> i64 {
+        match self.profile.time_mode {
+            TimeMode::Continuous => input_us - note_us,
+            TimeMode::Frame { fps_num, fps_den } => {
+                frame_time_us(input_us, fps_num, fps_den, self.profile.input_round)
+                    - frame_time_us(note_us, fps_num, fps_den, self.profile.note_round)
+            }
+        }
+    }
+
     /// 最初の状態に戻す。
     pub fn reset(&self) -> Result<(), PluginError> {
         self.plugin.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).reset()
@@ -186,6 +199,18 @@ impl PluginRule {
     }
 }
 
+/// `t_us` を fps の刻みに丸めて、µs に戻した値。刻み `n` の時刻は `n × 1_000_000 × den / num`（切り捨て）。
+pub fn frame_time_us(t_us: i64, fps_num: u32, fps_den: u32, rounding: Rounding) -> i64 {
+    let numer = i128::from(t_us) * i128::from(fps_num);
+    let denom = 1_000_000_i128 * i128::from(fps_den);
+    let frame = match rounding {
+        Rounding::Floor => numer.div_euclid(denom),
+        Rounding::Ceil => -((-numer).div_euclid(denom)),
+        Rounding::Nearest => (2 * numer + denom).div_euclid(2 * denom),
+    };
+    (frame * denom).div_euclid(i128::from(fps_num)) as i64
+}
+
 fn to_judge_window(w: &[Window; 5]) -> JudgeWindow {
     let [pg, gr, gd, bad, poor] = *w;
     let bad = if bad == Window::default() { gd } else { bad };
@@ -210,14 +235,12 @@ fn check_supported(profile: &RuleProfile) -> Result<(), PluginRuleError> {
             "callback_mask has an event that is not supported yet",
         ));
     }
-    if profile.time_mode != TimeMode::Continuous {
-        return Err(PluginRuleError::Unsupported("frame time mode"));
-    }
     if profile.tick_interval_us != 0 {
         return Err(PluginRuleError::Unsupported("tick interval"));
     }
-    if profile.scratch_by_direction {
-        return Err(PluginRuleError::Unsupported("scratch by direction"));
+    if profile.scratch_by_direction && !profile.wants(EventKind::RawInput) {
+        // 向きの変わり目を押下にする変換は、RawInput を受けるプラグインだけが行う。
+        return Err(PluginRuleError::Unsupported("scratch by direction without RawInput"));
     }
     if profile.hcn_repress_event {
         return Err(PluginRuleError::Unsupported("HCN repress event"));

@@ -8,10 +8,13 @@ use std::sync::Arc;
 
 use bmz_chart::model::{LongNoteMode, NoteKind as ChartNoteKind, PlayableChart};
 use bmz_core::ids::NoteId;
+use bmz_core::input::{InputEvent, InputKind, ScratchDirection};
 use bmz_core::judge::Judge;
 use bmz_core::lane::Lane;
 use bmz_core::time::TimeUs;
-use bmz_judge_plugin::{Candidate, Event, EventKind, NoteEffect, NoteKind, NoteState};
+use bmz_judge_plugin::{
+    Candidate, Event, EventKind, InputEdge, NoteEffect, NoteKind, NoteState, RawInputKind,
+};
 
 use super::JudgeEngine;
 use super::helpers::{PressCandidate, is_press_reference_note};
@@ -55,6 +58,40 @@ impl JudgeEngine {
         }
     }
 
+    /// 生の入力（鍵盤・皿）を RawInput としてプラグインに渡し、押下・離しの辺を受け取る。
+    ///
+    /// 皿の向きつきの入力は `Analog`（`value` = 上 +1 / 下 -1）、ほかは押した・離した。
+    /// 失敗したとき（辺が出来事の時刻より後ろのときも含む）は `None`。
+    pub(super) fn plugin_raw_edges(&mut self, input: InputEvent) -> Option<Vec<InputEdge>> {
+        let rule = self.plugin.clone()?;
+        let mut event = Event::new(EventKind::RawInput, input.lane, input.time.0);
+        match (input.scratch_direction, input.kind) {
+            (Some(direction), InputKind::Press) => {
+                event.raw_kind = RawInputKind::Analog;
+                event.value = match direction {
+                    ScratchDirection::Up => 1,
+                    ScratchDirection::Down => -1,
+                };
+            }
+            (_, InputKind::Press) => event.raw_kind = RawInputKind::Down,
+            (_, InputKind::Release) => event.raw_kind = RawInputKind::Up,
+        }
+        event.holding = self.lanes[input.lane.index()].active_long.is_some();
+        match rule.call(&event) {
+            Ok(response) => {
+                if response.edges.iter().any(|edge| edge.time_us > input.time.0) {
+                    self.fail_plugin("an input edge is later than the raw input");
+                    return None;
+                }
+                Some(response.edges)
+            }
+            Err(error) => {
+                self.fail_plugin(error);
+                None
+            }
+        }
+    }
+
     pub(super) fn plugin_press(
         &mut self,
         chart: &PlayableChart,
@@ -83,13 +120,14 @@ impl JudgeEngine {
                 continue;
             }
             let delta = input_time.0 - note.time.0;
+            let rounded = rule.rounded_delta_us(input_time.0, note.time.0);
             let (kind, end_time_us) = long_kind(chart, note.id, note.kind);
             candidates.push(Candidate {
                 kind,
                 state: if judged { NoteState::Judged } else { NoteState::Unjudged },
                 note_time_us: note.time.0,
                 end_time_us,
-                delta_us: delta.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                delta_us: rounded.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
             });
             ids.push((note.id, TimeUs(delta)));
         }
@@ -146,7 +184,9 @@ pub(super) fn miss_judge(
         state: NoteState::Unjudged,
         note_time_us: note_time.0,
         end_time_us,
-        delta_us: (now.0 - note_time.0).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+        delta_us: rule
+            .rounded_delta_us(now.0, note_time.0)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
     }];
     match rule.call(&event) {
         Ok(response) => {
@@ -172,7 +212,6 @@ pub(super) fn release_judge(
     lane: Lane,
     active: &ActiveLongNote,
     input_time: TimeUs,
-    end_delta: TimeUs,
     table_judge: Judge,
 ) -> (Judge, JudgementOverrides) {
     let plain = (table_judge, JudgementOverrides::default());
@@ -194,7 +233,9 @@ pub(super) fn release_judge(
         state: NoteState::Holding,
         note_time_us: start_time,
         end_time_us: active.end.end_time.0,
-        delta_us: end_delta.0.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+        delta_us: rule
+            .rounded_delta_us(input_time.0, active.end.end_time.0)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
     }];
     match rule.call(&event) {
         Ok(response) => {
@@ -228,7 +269,9 @@ pub(super) fn mine_gauge_delta(
         state: NoteState::Unjudged,
         note_time_us: note_time.0,
         end_time_us: 0,
-        delta_us: (now.0 - note_time.0).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+        delta_us: rule
+            .rounded_delta_us(now.0, note_time.0)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
     }];
     match rule.call(&event) {
         Ok(response) => response.gauge_delta,

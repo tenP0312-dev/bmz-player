@@ -767,6 +767,7 @@ impl EguiLayer {
                         result_ir
                             .as_deref_mut()
                             .filter(|_| play_result.is_none_or(|play| play.comparison().is_none())),
+                        play_result.and_then(|play| play.summary.judge_plugin.as_deref()),
                         result_started_at,
                         text,
                     );

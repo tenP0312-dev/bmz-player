@@ -254,6 +254,7 @@ mod tests {
                             ui.ctx(),
                             ResultPanelDetails::Play(None),
                             Some(&mut state),
+                            None,
                             started_at,
                             text,
                         );
@@ -319,5 +320,43 @@ mod tests {
         let output = frame(vec![], Some(started_at + std::time::Duration::from_secs(1)));
         assert!(visible_label(&output, "Player 100").is_some());
         assert!(visible_label(&output, "Lane results are unavailable.").is_none());
+    }
+
+    #[test]
+    fn plugin_result_shows_badge_and_not_sent_notice() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 300.0));
+        let text = Localizer::new(AppLocale::En);
+        let mut overlay = ResultPanelState::default();
+        let started_at = std::time::Instant::now();
+        let texts = |output: &egui::FullOutput| -> Vec<String> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let run = |plugin: Option<&str>, overlay: &mut ResultPanelState| {
+            ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                overlay.show(
+                    ui.ctx(),
+                    ResultPanelDetails::Play(None),
+                    None,
+                    plugin,
+                    started_at,
+                    text,
+                );
+            })
+        };
+        run(Some("osu"), &mut overlay);
+        let labels = texts(&run(Some("osu"), &mut overlay));
+        assert!(labels.iter().any(|label| label == "[osu]"), "{labels:?}");
+        run(None, &mut overlay);
+        let labels = texts(&run(None, &mut overlay));
+        assert!(!labels.iter().any(|label| label == "[osu]"), "{labels:?}");
+        assert_eq!(judge_badge("osu"), "[osu]");
     }
 }

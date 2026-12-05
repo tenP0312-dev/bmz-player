@@ -132,6 +132,7 @@ pub(super) fn course_result_summary_for_skin(course: &CourseResultSummary) -> Re
             .entry_summaries
             .iter()
             .find_map(|summary| summary.ir_last_error.clone()),
+        judge_plugin: None,
         title: course.title.clone(),
         subtitle: String::new(),
         artist: String::new(),
@@ -413,6 +414,7 @@ pub(super) fn debug_boot_result_summary() -> ResultSummary {
         target_clear_type: Some(ClearType::Hard),
         ir_queued_jobs: 0,
         ir_last_error: None,
+        judge_plugin: None,
         title: "Debug Result Boot [ANOTHER]".to_string(),
         subtitle: "synthetic result".to_string(),
         artist: "bmz-player".to_string(),

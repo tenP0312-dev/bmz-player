@@ -111,6 +111,10 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
 プラグインのプレイは、`score.db` にも IR にも入れません（`JudgeId::Plugin` は `ir_eligible()` が偽）。
 記録は `profiles/<id>/judges/<plugin_id>/` に保存します（[score-persistence.md](score-persistence.md#判定プラグインの記録)）。
 
+結果画面（BMZ メニューのリザルトパネル）は、プラグインのプレイに判定の名前のバッジ（`[<plugin_id>]`）を出します。
+IR のタブは、IR の送信状態やランキングの代わりに「この判定のプレイは IR に送りません」と表示します。
+内蔵ルールのプレイにはバッジを出しません。バッジの元は `ResultSummary.judge_plugin`（プラグインの id）です。
+
 ## 判定幅
 
 ### リプレイ視聴速度とPractice

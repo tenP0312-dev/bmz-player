@@ -336,6 +336,8 @@ random-trainer-shift-right = 右移
 result-panel-title = 結算
 result-panel-details = 詳情
 result-panel-ranking-unavailable = 此成績的 IR 排名無法使用
+result-panel-judge-plugin = 使用判定外掛遊玩。
+result-ir-judge-plugin-not-sent = 使用此判定的遊玩不會傳送到 IR。
 result-panel-lanes-unavailable = 分軌成績無法使用
 result-panel-lanes = 分軌成績
 result-panel-lane = 軌道
@@ -1637,6 +1639,8 @@ settings-folder-toggle-help = 選擇 ON 或 OFF。確定後儲存，返回則不
 settings-library-data-migration = 開啟資料遷移
 settings-library-data-migration-help = 在 BMZ 選單中開啟資料遷移頁面。成績、回放和 beatoraja 曲庫的匯入在那裡進行。
 settings-ir-send-policy-help = 選擇向 BMS-IR 傳送成績的條件。確定後儲存。
+settings-judge-choice = 判定
+settings-judge-choice-help = 選擇遊玩時的判定：內建規則，或 data/judges 資料夾中的外掛。外掛的遊玩會另外儲存，不會傳送到 IR。確認後儲存。
 
 # Settings folder: text rows (on-screen keyboard)
 settings-profile-create = 新增設定檔

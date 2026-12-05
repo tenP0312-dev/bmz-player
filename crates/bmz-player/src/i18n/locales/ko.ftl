@@ -335,6 +335,8 @@ random-trainer-shift-right = 오른쪽 시프트
 result-panel-title = 결과
 result-panel-details = 상세
 result-panel-ranking-unavailable = 이 결과의 IR 랭킹을 볼 수 없습니다
+result-panel-judge-plugin = 판정 플러그인으로 플레이했습니다.
+result-ir-judge-plugin-not-sent = 이 판정으로 플레이한 기록은 IR에 보내지 않습니다.
 result-panel-lanes-unavailable = 레인별 성적을 볼 수 없습니다
 result-panel-lanes = 레인별 성적
 result-panel-lane = 레인
@@ -1636,6 +1638,8 @@ settings-folder-toggle-help = ON 또는 OFF를 고릅니다. 결정하면 저장
 settings-library-data-migration = 데이터 이전 열기
 settings-library-data-migration-help = BMZ 메뉴의 데이터 이전 페이지를 엽니다. 스코어·리플레이·beatoraja 곡 DB 가져오기는 그곳에서 합니다.
 settings-ir-send-policy-help = BMS-IR로 스코어를 보내는 조건을 고릅니다. 결정하면 저장합니다.
+settings-judge-choice = 판정
+settings-judge-choice-help = 플레이 판정을 선택합니다. 내장 규칙 또는 data/judges 폴더의 플러그인입니다. 플러그인 플레이는 따로 저장되며 IR에 보내지 않습니다. 결정하면 저장됩니다.
 
 # Settings folder: text rows (on-screen keyboard)
 settings-profile-create = 새 프로필

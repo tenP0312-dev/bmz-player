@@ -114,7 +114,8 @@ impl WinitApp {
             | SettingsChoiceTarget::SongRootRecursive(_)
             | SettingsChoiceTarget::TableEnabled(_)
             | SettingsChoiceTarget::LogLevel
-            | SettingsChoiceTarget::IrSendPolicy => self.apply_config_choice(target, &choice.key),
+            | SettingsChoiceTarget::IrSendPolicy
+            | SettingsChoiceTarget::Judge => self.apply_config_choice(target, &choice.key),
         }
     }
 
@@ -123,6 +124,9 @@ impl WinitApp {
     fn apply_config_choice(&mut self, target: SettingsChoiceTarget, key: &str) -> bool {
         let app_before = self.boot.app_config.clone();
         let ir_before = self.boot.profile_config.ir.clone();
+        let play_before =
+            (target == SettingsChoiceTarget::Judge).then(|| self.boot.profile_config.play.clone());
+        let score_context_before = SelectScoreContext::from_profile(&self.boot.profile_config);
         let Some(changed) = apply_choice_to_config(
             &mut self.boot.app_config,
             &mut self.boot.profile_config,
@@ -139,6 +143,9 @@ impl WinitApp {
             tracing::error!(%error, ?target, "failed to save settings folder choice");
             self.boot.app_config = app_before;
             self.boot.profile_config.ir = ir_before;
+            if let Some(play) = play_before {
+                self.boot.profile_config.play = play;
+            }
             return false;
         }
         match target {
@@ -152,6 +159,10 @@ impl WinitApp {
             SettingsChoiceTarget::TableEnabled(_) => {
                 self.invalidate_difficulty_table_memberships();
                 self.invalidate_select_folder_summaries();
+            }
+            SettingsChoiceTarget::Judge => {
+                // BMZ メニューと同じく、選曲画面の成績の見え方を判定に合わせる。
+                self.sync_changed_select_score_context(score_context_before);
             }
             _ => {}
         }
@@ -293,6 +304,14 @@ impl WinitApp {
         };
         match shown.and_then(parse_settings_path) {
             Some(SettingsPath::Profile) => extras.profiles = self.settings_folder_profiles(),
+            Some(SettingsPath::Play) => {
+                extras.judge_plugins = crate::judge_plugins::list_plugin_files(
+                    &crate::judge_plugins::judges_dir(&self.boot.app_paths),
+                )
+                .into_iter()
+                .map(|file| file.id)
+                .collect();
+            }
             Some(SettingsPath::LibraryTables) => {
                 extras.table_names = self
                     .select

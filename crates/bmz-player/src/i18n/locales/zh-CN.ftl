@@ -335,6 +335,8 @@ random-trainer-shift-right = 右移
 result-panel-title = 结算
 result-panel-details = 详情
 result-panel-ranking-unavailable = 此成绩的 IR 排名不可用
+result-panel-judge-plugin = 使用判定插件游玩。
+result-ir-judge-plugin-not-sent = 使用此判定的游玩不会发送到 IR。
 result-panel-lanes-unavailable = 分轨成绩不可用
 result-panel-lanes = 分轨成绩
 result-panel-lane = 轨道
@@ -1636,6 +1638,8 @@ settings-folder-toggle-help = 选择 ON 或 OFF。确定后保存，返回则不
 settings-library-data-migration = 打开数据迁移
 settings-library-data-migration-help = 在 BMZ 菜单中打开数据迁移页面。成绩、回放和 beatoraja 曲库的导入在那里进行。
 settings-ir-send-policy-help = 选择向 BMS-IR 发送成绩的条件。确定后保存。
+settings-judge-choice = 判定
+settings-judge-choice-help = 选择游玩时的判定：内置规则，或 data/judges 文件夹中的插件。插件的游玩会单独保存，不会发送到 IR。确认后保存。
 
 # Settings folder: text rows (on-screen keyboard)
 settings-profile-create = 新建配置文件

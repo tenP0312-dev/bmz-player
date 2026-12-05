@@ -131,6 +131,7 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
             target_clear_type: None,
             ir_queued_jobs: 0,
             ir_last_error: None,
+            judge_plugin: None,
             title: String::new(),
             subtitle: String::new(),
             artist: String::new(),

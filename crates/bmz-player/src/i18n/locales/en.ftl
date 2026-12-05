@@ -335,6 +335,8 @@ random-trainer-shift-right = Shift right
 result-panel-title = Result
 result-panel-details = Details
 result-panel-ranking-unavailable = IR rankings are unavailable for this result.
+result-panel-judge-plugin = Played with a judge plugin.
+result-ir-judge-plugin-not-sent = Plays with this judge are not sent to IR.
 result-panel-lanes-unavailable = Lane results are unavailable.
 result-panel-lanes = Lane results
 result-panel-lane = Lane
@@ -1648,6 +1650,8 @@ settings-folder-toggle-help = Choose ON or OFF. The change is saved when you con
 settings-library-data-migration = Open data import
 settings-library-data-migration-help = Opens the BMZ menu on the data import page. Import scores, replays and the beatoraja song database there.
 settings-ir-send-policy-help = Choose when scores are sent to BMS-IR. The change is saved when you confirm.
+settings-judge-choice = Judge
+settings-judge-choice-help = Choose the judge for play: a built-in rule or a plugin from the data/judges folder. Plugin plays are saved separately and are not sent to IR. The change is saved when you confirm.
 
 # Settings folder: text rows (on-screen keyboard)
 settings-profile-create = New profile

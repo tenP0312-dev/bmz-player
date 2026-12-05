@@ -763,6 +763,7 @@ mod tests {
             target_clear_type: None,
             ir_queued_jobs: 0,
             ir_last_error: None,
+            judge_plugin: None,
             title: String::new(),
             subtitle: String::new(),
             artist: String::new(),

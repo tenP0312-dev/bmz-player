@@ -439,6 +439,7 @@ impl EguiLayer {
             mut select_course_builder,
             mut practice,
             quick_menu,
+            front_menu,
             soft_keyboard,
             mut result_ir,
             profile_root,
@@ -501,6 +502,7 @@ impl EguiLayer {
         let mut update_dialog_action = None;
         let mut practice_start = false;
         let mut soft_keyboard_actions = Vec::new();
+        let mut front_menu_output = crate::front_menu_ui::FrontMenuUiOutput::default();
         let mut practice_leave = false;
         let mut course_editor_action = None;
         let mut select_course_builder_action = None;
@@ -543,6 +545,9 @@ impl EguiLayer {
                 let panel = build_practice_panel(ui.ctx(), practice_ctx, text);
                 practice_start |= panel.start_play;
                 practice_leave |= panel.leave;
+            }
+            if let Some(panel) = front_menu {
+                front_menu_output = crate::front_menu_ui::build_front_menu_panel(ui.ctx(), panel);
             }
             if let Some(panel) = quick_menu {
                 build_quick_menu_panel(ui.ctx(), panel);
@@ -827,6 +832,7 @@ impl EguiLayer {
             course_editor_action,
             select_course_builder_action,
             soft_keyboard_actions,
+            front_menu: front_menu_output,
         }
     }
 }

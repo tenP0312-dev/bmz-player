@@ -110,7 +110,9 @@ impl WinitApp {
 
 pub(super) fn skin_runtime_scene(scene_kind: AppSceneKind) -> SkinRuntimeScene {
     match scene_kind {
-        AppSceneKind::Select => SkinRuntimeScene::Select,
+        AppSceneKind::Title | AppSceneKind::ModeSelect | AppSceneKind::Select => {
+            SkinRuntimeScene::Select
+        }
         AppSceneKind::Decide => SkinRuntimeScene::Decide,
         AppSceneKind::Play => SkinRuntimeScene::Play,
         AppSceneKind::Result => SkinRuntimeScene::Result,

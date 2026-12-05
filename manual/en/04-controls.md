@@ -16,7 +16,7 @@ By default, KEY1 to KEY7 are **Z S X D C F V**, and E1 to E4 are **Q W E R**.
 Click the triangle on the left of the BMZ Menu title bar to collapse or expand the menu.
 
 Assign a shortcut in Key Config → Common / Song Selection → RANDOM TRAINER to open the tool directly. No key is assigned by default.
-In Settings → **Song selection**, set **ESC exit hold time (ms)** to 0 to quit with a single press.
+In Settings → **Song selection**, set **ESC hold time to return to mode select (ms)** to 0 to return to mode select with a single press.
 Register another profile under Rivals on the same page to compare against past scores. Press 7 to cycle rivals and F5 to reload.
 
 Screenshot filenames start with the capture date and time. Decide and Play add the song title and
@@ -26,6 +26,27 @@ Songs in a difficulty table add the table symbol and level (such as `s15`) befor
 Music Select adds the open folder's display name, omitted at the root.
 Empty subtitles are omitted. Invalid characters and long names are adjusted, and duplicate names get a number.
 Example: `20261105_203045_123_Song_[ANOTHER]_Hard.png`.
+
+## Title and mode select
+
+When you start BMZ Player, the title screen comes first, then mode select.
+On the title screen, press any key or button (or click) to go on to mode select.
+
+Mode select lists Normal play, Course / Dan, Arena, Settings and Quit.
+Course / Dan and Arena are coming soon and cannot be chosen yet.
+
+| Key | Action |
+| --- | --- |
+| ↑ / ↓, turntable | Choose an item |
+| Enter, KEY1 / KEY3 / KEY5 / KEY7, click | Confirm |
+| Esc, KEY2 / KEY4 / KEY6, E2, E4 | Go back (from mode select to the title) |
+
+- **Normal play**: go to song select.
+- **Settings**: open the BMZ Menu. When you close it, you are back at mode select.
+- **Quit**: asks for confirmation. Choose "Quit" to close BMZ Player.
+
+To go back to mode select from song select, tap E4 and choose "Back to mode select" in the quick menu, or hold Esc at the top level.
+To start at song select without the title and mode select, turn on **Skip the title and mode select** in Settings → **General**.
 
 ## Song select
 
@@ -39,7 +60,7 @@ Example: `20261105_203045_123_Song_[ANOTHER]_Hard.png`.
 | Left, KEY2 / KEY4 / KEY6 | Close the folder |
 | / | Search for songs |
 | Esc | Close the BMZ Menu if it is open, otherwise close the folder |
-| Esc (hold at the top level) | Quit BMZ Player |
+| Esc (hold at the top level) | Return to mode select |
 
 You can also use the mouse. Scroll the wheel to move the cursor, click the selected row to confirm, and right-click to close the folder.
 

@@ -8,6 +8,8 @@ pub(super) fn clear_window_cursor_state(
     *slider_drag = SkinSliderDrag::Idle;
 }
 
+use super::select_flow_controls::SelectExitAction;
+
 impl ApplicationHandler<AppUserEvent> for WinitApp {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         match cause {
@@ -255,6 +257,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                     return;
                 }
                 if !egui_consumed
+                    && !self.front_active()
                     && self.select.key_config_edit.is_none()
                     && event.state == ElementState::Pressed
                     && !event.repeat
@@ -606,11 +609,15 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                         "skin reload redraw timings"
                     );
                 }
-                if self.should_exit_via_select_hold() {
-                    tracing::info!("select escape exit requested; exiting app");
-                    self.save_configs_for_exit(self.active_hispeed(), "select exit hold");
-                    event_loop.exit();
-                    return;
+                match self.take_select_exit_action() {
+                    Some(SelectExitAction::Quit) => {
+                        tracing::info!("select exit requested; exiting app");
+                        self.save_configs_for_exit(self.active_hispeed(), "select exit hold");
+                        event_loop.exit();
+                        return;
+                    }
+                    Some(SelectExitAction::ModeSelect) => self.return_to_mode_select(),
+                    None => {}
                 }
                 self.handle_smoke_exit_after_redraw(event_loop);
             }
@@ -835,6 +842,8 @@ impl WinitApp {
         }
         let context = event_loop_probe::Context {
             scene: match self.current_scene_kind() {
+                AppSceneKind::Title => "title",
+                AppSceneKind::ModeSelect => "mode_select",
                 AppSceneKind::Select => "select",
                 AppSceneKind::Decide => "decide",
                 AppSceneKind::Play => "play",

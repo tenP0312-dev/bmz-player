@@ -21,6 +21,8 @@ pub(in crate::app) enum QuickMenuAction {
     /// 選曲画面の既存操作。
     Select(SelectAction),
     OpenBmzMenu,
+    /// 選曲画面からモード選択へ戻る。
+    OpenModeSelect,
     /// 曲名の検索を、画面キーボードで始める（英数字だけ）。
     OpenSearch,
     /// リザルトの操作（リプレイ保存・お気に入り・OPEN IR）。
@@ -81,6 +83,8 @@ const fn shortcut(lane: Lane, action: QuickMenuAction) -> QuickMenuShortcut {
 
 const OPEN_BMZ_MENU: QuickMenuEntry =
     entry(QuickMenuAction::OpenBmzMenu, "quick-menu-open-bmz-menu");
+const OPEN_MODE_SELECT: QuickMenuEntry =
+    entry(QuickMenuAction::OpenModeSelect, "quick-menu-open-mode-select");
 const REQUEST_EXIT: QuickMenuEntry = entry(QuickMenuAction::RequestExit, "quick-menu-exit");
 
 const SELECT_SORT: QuickMenuEntry =
@@ -129,10 +133,14 @@ const SELECT_ITEMS: &[QuickMenuEntry] = &[
     SELECT_FAVORITE_CHART,
     SELECT_REPLAY_PLAY,
     OPEN_BMZ_MENU,
+    OPEN_MODE_SELECT,
     REQUEST_EXIT,
 ];
 
-const SETTINGS_FOLDER_ITEMS: &[QuickMenuEntry] = &[OPEN_BMZ_MENU, REQUEST_EXIT];
+const SETTINGS_FOLDER_ITEMS: &[QuickMenuEntry] = &[OPEN_BMZ_MENU, OPEN_MODE_SELECT, REQUEST_EXIT];
+
+/// モード選択。「設定」「終了」は画面の項目にもあるが、E4でも同じ決まりで開けるようにする。
+const MODE_SELECT_ITEMS: &[QuickMenuEntry] = &[OPEN_BMZ_MENU, REQUEST_EXIT];
 
 /// キーコンフィグの割り当ての行を選んでいるときだけ、先頭に出す項目。
 const KEY_BINDING_ITEMS: &[QuickMenuEntry] = &[
@@ -176,6 +184,7 @@ const SELECT_SHORTCUTS: &[QuickMenuShortcut] = &[
     shortcut(Lane::Key7, SELECT_REPLAY_PLAY.action),
 ];
 const SETTINGS_FOLDER_SHORTCUTS: &[QuickMenuShortcut] = &[];
+const MODE_SELECT_SHORTCUTS: &[QuickMenuShortcut] = &[];
 /// E4 hold + KEY1〜4 でリプレイ保存（スロット1〜4）、KEY5 / 6 でお気に入り（曲・譜面）、KEY7 でOPEN IR。
 const RESULT_SHORTCUTS: &[QuickMenuShortcut] = &[
     shortcut(Lane::Key1, RESULT_SAVE_REPLAY[0].action),
@@ -195,6 +204,7 @@ pub(in crate::app) fn quick_menu_entries(
     let screen_items = match screen {
         SystemButtonScreen::Select => SELECT_ITEMS,
         SystemButtonScreen::SettingsFolder => SETTINGS_FOLDER_ITEMS,
+        SystemButtonScreen::ModeSelect => MODE_SELECT_ITEMS,
         SystemButtonScreen::Result => RESULT_ITEMS,
         SystemButtonScreen::ViewerWaiting => VIEWER_WAITING_ITEMS,
     };
@@ -212,6 +222,7 @@ pub(in crate::app) fn quick_menu_shortcuts(
     match screen {
         SystemButtonScreen::Select => SELECT_SHORTCUTS,
         SystemButtonScreen::SettingsFolder => SETTINGS_FOLDER_SHORTCUTS,
+        SystemButtonScreen::ModeSelect => MODE_SELECT_SHORTCUTS,
         SystemButtonScreen::Result => RESULT_SHORTCUTS,
         SystemButtonScreen::ViewerWaiting => VIEWER_WAITING_SHORTCUTS,
     }

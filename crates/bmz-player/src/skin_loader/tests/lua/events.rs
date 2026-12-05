@@ -346,7 +346,7 @@ fn timer_audio_effects_reach_the_app_adapter_in_every_scene() {
                     snapshot.play_elapsed_time = TimeUs(1_000_000);
                 }
                 AppSceneSnapshot::Result(snapshot) => snapshot.elapsed_time = TimeUs(1_000_000),
-                AppSceneSnapshot::Select(_) => {}
+                AppSceneSnapshot::Select(_) | AppSceneSnapshot::Front(_) => {}
             }
             let path = root.join(format!("skin{skin_type}.lua"));
             fs::write(

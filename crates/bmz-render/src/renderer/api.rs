@@ -895,6 +895,7 @@ impl Renderer {
                 snapshot.screen_size = size
             }
             AppSceneSnapshot::Result(snapshot) => snapshot.screen_size = size,
+            AppSceneSnapshot::Front(snapshot) => snapshot.screen_size = size,
         }
         let entering_scene = self.last_scene.as_ref().is_none_or(|previous| {
             std::mem::discriminant(previous) != std::mem::discriminant(&scene)
@@ -913,6 +914,7 @@ impl Renderer {
                 AppSceneSnapshot::Result(_) => self
                     .result_dynamic_timer_runtime
                     .reset_for_document(self.result_skin_context.document()),
+                AppSceneSnapshot::Front(_) => {}
             }
         }
         let plan_start = Instant::now();
@@ -936,6 +938,11 @@ impl Renderer {
                 &scene,
                 &self.result_skin_context,
                 &mut self.result_dynamic_timer_runtime,
+            ),
+            AppSceneSnapshot::Front(_) => DrawPlan::from_scene_with_skin(
+                &scene,
+                &self.select_skin_context,
+                &mut self.select_dynamic_timer_runtime,
             ),
         };
         let plan_us = plan_start.elapsed().as_micros();
@@ -1204,6 +1211,7 @@ impl Renderer {
             AppSceneSnapshot::Decide(_) => self.decide_skin_canvas_render_policy(),
             AppSceneSnapshot::Play(_) => self.play_skin_canvas_render_policy(),
             AppSceneSnapshot::Result(_) => self.result_skin_canvas_render_policy(),
+            AppSceneSnapshot::Front(_) => CanvasRenderPolicy::default(),
         }
     }
 

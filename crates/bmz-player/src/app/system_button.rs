@@ -29,6 +29,8 @@ use listen::{ListenE4Hold, ListenE4Outcome};
 pub(super) enum SystemButtonScreen {
     Select,
     SettingsFolder,
+    /// タイトルの次のモード選択。タイトルでは動かさない。
+    ModeSelect,
     Result,
     ViewerWaiting,
 }
@@ -107,7 +109,8 @@ pub(super) fn system_button_screen_for(
         AppViewState::Select if in_settings => Some(SystemButtonScreen::SettingsFolder),
         AppViewState::Select => Some(SystemButtonScreen::Select),
         AppViewState::Result => Some(SystemButtonScreen::Result),
-        AppViewState::Decide | AppViewState::Play => None,
+        AppViewState::ModeSelect => Some(SystemButtonScreen::ModeSelect),
+        AppViewState::Title | AppViewState::Decide | AppViewState::Play => None,
     }
 }
 
@@ -240,6 +243,9 @@ impl WinitApp {
         ticks: i32,
     ) -> bool {
         if self.route_quick_menu_axis_ticks(device, axis, ticks) {
+            return true;
+        }
+        if self.route_front_axis_ticks(device, axis, ticks) {
             return true;
         }
         if !self.input.system_button.held() {

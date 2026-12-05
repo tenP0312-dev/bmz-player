@@ -119,6 +119,16 @@ impl WinitApp {
             self.route_text_input_event(&input);
             return;
         }
+        if self.front_active() {
+            // タイトル・モード選択。選曲・プレイの操作へ流さない。
+            let control_event = ControlInputEvent::gamepad_button(event);
+            self.input.track_control(&control_event);
+            let input = self.resolve_control_event(control_event);
+            let device_event = crate::input::gamepad::to_device_input_event(event);
+            let accepted = self.filter_app_input_bounce(device_event).is_some();
+            self.route_front_gamepad(&input, accepted);
+            return;
+        }
         let control_event = ControlInputEvent::gamepad_button(event);
         let navigation_blocked = self.select_navigation_blocks_gamepad_input(event.timestamp);
         if self.route_select_navigation_control(&control_event, navigation_blocked) {

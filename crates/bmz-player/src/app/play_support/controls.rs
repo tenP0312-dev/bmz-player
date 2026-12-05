@@ -198,6 +198,7 @@ pub(in crate::app) fn apply_skin_logical_input_to_scene(
             snapshot.skin_input = skin_input;
         }
         AppSceneSnapshot::Result(snapshot) => snapshot.skin_input = skin_input,
+        AppSceneSnapshot::Front(_) => {}
     }
 }
 

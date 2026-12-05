@@ -3,6 +3,11 @@ use crate::app::difficulty_table_memberships::ChartTableHashes;
 
 impl WinitApp {
     pub(super) fn view_state(&self) -> AppViewState {
+        match self.front.stage() {
+            Some(FrontStage::Title) => return AppViewState::Title,
+            Some(FrontStage::ModeSelect) => return AppViewState::ModeSelect,
+            None => {}
+        }
         if self.play.pending_decide.is_some() {
             return AppViewState::Decide;
         }
@@ -26,6 +31,11 @@ impl WinitApp {
     }
 
     pub(super) fn current_scene_kind(&self) -> AppSceneKind {
+        match self.front.stage() {
+            Some(FrontStage::Title) => return AppSceneKind::Title,
+            Some(FrontStage::ModeSelect) => return AppSceneKind::ModeSelect,
+            None => {}
+        }
         if self.play.pending_decide.is_some() {
             return AppSceneKind::Decide;
         }
@@ -96,6 +106,12 @@ impl WinitApp {
 
     pub(super) fn scene_snapshot(&self) -> AppSceneSnapshot {
         let mut scene = match self.view_state() {
+            AppViewState::Title | AppViewState::ModeSelect => {
+                AppSceneSnapshot::Front(bmz_render::scene::FrontSnapshot {
+                    mode_select: self.view_state() == AppViewState::ModeSelect,
+                    ..Default::default()
+                })
+            }
             AppViewState::Select => AppSceneSnapshot::Select(self.select_snapshot()),
             AppViewState::Decide => {
                 let mut snapshot = self
@@ -360,7 +376,7 @@ impl WinitApp {
     /// 段位の0固定やreplayの記録値は開始optionsへ反映済みなので、それを優先する。
     pub(super) fn freq_for_scene(&self, scene: AppSceneKind) -> i8 {
         let session = match scene {
-            AppSceneKind::Select => None,
+            AppSceneKind::Title | AppSceneKind::ModeSelect | AppSceneKind::Select => None,
             AppSceneKind::Decide => {
                 self.play.pending_decide.as_ref().map(|decide| decide.options.freq_semitones)
             }
@@ -515,7 +531,9 @@ impl WinitApp {
                 .as_ref()
                 .map(|pending| pending.options.session_mode)
                 .unwrap_or(self.select.session_mode),
-            AppViewState::Select => self.select.session_mode,
+            AppViewState::Title | AppViewState::ModeSelect | AppViewState::Select => {
+                self.select.session_mode
+            }
         }
     }
 
@@ -542,7 +560,10 @@ impl WinitApp {
                     (autoplay, replay_playback)
                 })
                 .unwrap_or_default(),
-            AppViewState::Select | AppViewState::Result => (false, false),
+            AppViewState::Title
+            | AppViewState::ModeSelect
+            | AppViewState::Select
+            | AppViewState::Result => (false, false),
         }
     }
 
@@ -560,6 +581,7 @@ impl WinitApp {
                 snapshot.chart_text_overlay = true;
             }
             AppSceneSnapshot::Result(snapshot) => snapshot.overlay = overlay,
+            AppSceneSnapshot::Front(snapshot) => snapshot.overlay = overlay,
         }
     }
 
@@ -688,7 +710,7 @@ pub(super) fn left_overlay_text(
         return toast.into();
     }
     let mut left_text = background_tasks();
-    if *view == AppViewState::Select
+    if matches!(view, AppViewState::Select | AppViewState::Title | AppViewState::ModeSelect)
         && let Some(status) = song_scan_status.filter(|status| !status.is_empty())
     {
         if !left_text.is_empty() {

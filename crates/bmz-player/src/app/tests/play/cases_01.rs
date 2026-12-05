@@ -30,6 +30,7 @@ fn player_name_and_fps_are_applied_to_every_scene() {
                 assert_eq!(snapshot.player_name, "Test Player");
                 assert_eq!(snapshot.current_fps, 237);
             }
+            AppSceneSnapshot::Front(_) => {}
         }
     }
 }

@@ -11,6 +11,10 @@ impl WinitApp {
         if self.jobs.profile_change.is_some() {
             return;
         }
+        // タイトル・モード選択が出ている間は、選曲・プレイの操作へ流さない。
+        if self.route_front_keyboard(event) {
+            return;
+        }
         let mut event = event.clone();
         event.repeat = self.input.keyboard_repeat(event.physical_key, event.repeat);
         let event = &event;
@@ -450,7 +454,7 @@ impl WinitApp {
                     }
                     SelectEscapePress::ArmExitHold => {
                         if self.boot.profile_config.select.exit_hold_ms == 0 {
-                            self.select.select_exit_requested =
+                            self.select.mode_select_requested =
                                 self.select.select_option_panel == 0;
                             return;
                         }

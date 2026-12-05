@@ -331,6 +331,8 @@ pub struct EguiRunContext<'a, 'practice> {
     pub practice: Option<&'a mut PracticePanelContext<'practice>>,
     /// E4 短押しで開くクイックメニュー。操作はアプリ側が行い、ここでは表示だけ。
     pub quick_menu: Option<&'a crate::quick_menu_ui::QuickMenuPanel>,
+    /// タイトル・モード選択。操作はアプリ側がキー・パッドで行い、マウスの結果だけ返す。
+    pub front_menu: Option<&'a crate::front_menu_ui::FrontMenuPanel>,
     /// 文字入力の依頼で開く画面キーボード。操作はアプリ側がパッド入力で行う。
     pub soft_keyboard: Option<&'a SoftKeyboardPanel>,
     pub result_ir: Option<&'a mut crate::screens::result_ir::ResultIrState>,
@@ -394,6 +396,8 @@ pub struct EguiOutput {
     pub select_course_builder_action: Option<SelectCourseBuilderAction>,
     /// 画面キーボードの文字盤へ、マウスで入れた操作。
     pub soft_keyboard_actions: Vec<super::soft_keyboard::SoftKeyboardAction>,
+    /// タイトル・モード選択へのマウス操作。
+    pub front_menu: crate::front_menu_ui::FrontMenuUiOutput,
 }
 
 /// 1フレーム分の画面キーボードの表示内容。

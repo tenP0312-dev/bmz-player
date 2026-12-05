@@ -52,6 +52,17 @@ pub(super) fn build_integration_settings_sections(
             }
         });
 
+    SettingsSection::new(SettingsPage::General, tr!(text, "settings-startup-title"))
+        .scope(tr!(text, "settings-scope-app"))
+        .id_salt("settings_startup")
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let label = tr!(text, "settings-skip-title");
+                ui.checkbox(&mut config.skip_title, &label);
+                setting_help(ui, text, &label, "settings-skip-title-help");
+            });
+        });
+
     SettingsSection::new(SettingsPage::Integration, "Discord")
         .scope(tr!(text, "settings-scope-app"))
         .show(ui, |ui| {

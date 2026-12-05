@@ -197,6 +197,7 @@ use bmz_render::skin::{
 
 mod app_support;
 mod arena_flow;
+mod front_menu;
 mod startup_diagnostics;
 mod system_button;
 use startup_diagnostics::StartupPhase;
@@ -359,6 +360,7 @@ mod update_runtime;
 
 use app_support::*;
 use course_metrics_state::*;
+use front_menu::{FrontMenuRuntime, FrontStage};
 use pending_state::*;
 use play_preload::PlayPreloadSource;
 use play_preload_state::*;
@@ -562,6 +564,7 @@ pub async fn run_with_options_log_buffer_paths_and_profile(
                 options.play_overrides = Default::default();
             }
             boot.profile_config.set_cli_play(options.play_overrides.clone());
+            options.front_menu = options.starts_at_title(boot.app_config.skip_title);
             Ok((boot, viewer_cleanup))
         })(),
         startup_diagnostics::bootstrap_error_for_log,
@@ -921,6 +924,8 @@ struct WinitApp {
     skin: SkinRuntimeState,
     audio: AppAudioRuntimeState,
     ui: UiRuntimeState,
+    /// タイトル・モード選択。`stage()` が `Some` の間は選曲より前の画面を出す。
+    front: FrontMenuRuntime,
     course_editor_cache: course_editor::CourseEditorDataCache,
 }
 

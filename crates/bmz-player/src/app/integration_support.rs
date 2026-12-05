@@ -6,11 +6,15 @@ pub(super) fn scene_kind(scene: &AppSceneSnapshot) -> AppSceneKind {
         AppSceneSnapshot::Decide(_) => AppSceneKind::Decide,
         AppSceneSnapshot::Play(_) => AppSceneKind::Play,
         AppSceneSnapshot::Result(_) => AppSceneKind::Result,
+        AppSceneSnapshot::Front(snapshot) if snapshot.mode_select => AppSceneKind::ModeSelect,
+        AppSceneSnapshot::Front(_) => AppSceneKind::Title,
     }
 }
 
 pub(super) fn window_title_for_scene(scene_kind: AppSceneKind) -> &'static str {
     match scene_kind {
+        AppSceneKind::Title => "bmz-player - Title",
+        AppSceneKind::ModeSelect => "bmz-player - Mode Select",
         AppSceneKind::Select => "bmz-player - Select",
         AppSceneKind::Decide => "bmz-player - Decide",
         AppSceneKind::Play => "bmz-player - Play",

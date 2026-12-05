@@ -106,7 +106,10 @@ impl WinitApp {
         if let Some(scene) = match self.view_state() {
             AppViewState::Decide => Some(SkinRuntimeScene::Decide),
             AppViewState::Play => Some(SkinRuntimeScene::Play),
-            AppViewState::Select | AppViewState::Result => None,
+            AppViewState::Title
+            | AppViewState::ModeSelect
+            | AppViewState::Select
+            | AppViewState::Result => None,
         } {
             self.select.slider_drag = SkinSliderDrag::Idle;
             self.handle_skin_lua_act_click(scene, button, x, y);

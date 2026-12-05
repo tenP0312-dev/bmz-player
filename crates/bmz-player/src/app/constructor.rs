@@ -390,6 +390,7 @@ impl WinitApp {
                 detail_options: Default::default(),
                 select_exit_hold_started_at: None,
                 select_exit_requested: false,
+                mode_select_requested: false,
                 select_assets,
                 settings_edit: None,
                 key_config_edit: None,
@@ -589,6 +590,7 @@ impl WinitApp {
                 quick_menu: Default::default(),
                 text_input: Default::default(),
             },
+            front: FrontMenuRuntime::starting_at_title(options.front_menu),
             course_editor_cache: course_editor::CourseEditorDataCache::default(),
             meta_animations: Default::default(),
         });

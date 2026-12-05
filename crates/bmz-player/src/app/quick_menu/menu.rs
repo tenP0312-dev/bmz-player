@@ -52,6 +52,8 @@ pub(in crate::app) struct QuickMenu {
     main_items: Vec<QuickMenuItem>,
     main_cursor: usize,
     cursor: usize,
+    /// 終了の確認だけを開いた。取消すとメニューごと閉じる。
+    confirm_only: bool,
 }
 
 impl QuickMenu {
@@ -72,7 +74,26 @@ impl QuickMenu {
         if main_items.is_empty() {
             return None;
         }
-        Some(Self { screen, page: QuickMenuPage::Main, main_items, main_cursor: 0, cursor: 0 })
+        Some(Self {
+            screen,
+            page: QuickMenuPage::Main,
+            main_items,
+            main_cursor: 0,
+            cursor: 0,
+            confirm_only: false,
+        })
+    }
+
+    /// 終了の確認ページから開く（モード選択の「終了」）。カーソルは取消から始める。
+    pub(in crate::app) fn open_exit_confirm(
+        screen: SystemButtonScreen,
+        context: QuickMenuContext,
+    ) -> Option<Self> {
+        let mut menu = Self::open(screen, context)?;
+        menu.page = QuickMenuPage::ConfirmExit;
+        menu.cursor = cancel_exit_index();
+        menu.confirm_only = true;
+        Some(menu)
     }
 
     pub(in crate::app) fn screen(&self) -> SystemButtonScreen {
@@ -136,10 +157,7 @@ impl QuickMenu {
                     QuickMenuAction::RequestExit => {
                         self.main_cursor = self.cursor;
                         self.page = QuickMenuPage::ConfirmExit;
-                        self.cursor = EXIT_CONFIRM_ITEMS
-                            .iter()
-                            .position(|entry| entry.action == QuickMenuAction::CancelExit)
-                            .unwrap_or(0);
+                        self.cursor = cancel_exit_index();
                         QuickMenuCommand::Moved
                     }
                     QuickMenuAction::CancelExit => self.leave_confirm(),
@@ -154,10 +172,20 @@ impl QuickMenu {
     }
 
     fn leave_confirm(&mut self) -> QuickMenuCommand {
+        if self.confirm_only {
+            return QuickMenuCommand::Close;
+        }
         self.page = QuickMenuPage::Main;
         self.cursor = self.main_cursor;
         QuickMenuCommand::Moved
     }
+}
+
+fn cancel_exit_index() -> usize {
+    EXIT_CONFIRM_ITEMS
+        .iter()
+        .position(|entry| entry.action == QuickMenuAction::CancelExit)
+        .unwrap_or(0)
 }
 
 /// アナログ皿のtickを、一定量ごとのカーソル移動へ変える。

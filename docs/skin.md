@@ -3615,8 +3615,8 @@ Lua skinはロード結果のtableに同じキーを設定します。`leadMs`�
 
 ### BMZ Exit Hold Refs
 
-選曲画面のルートでEscapeを長押しして終了するときの進捗を、選曲skinが自前のデザインで
-表示するためのBMZ拡張です。既定では本体が画面左上に「HOLD ESC TO EXIT」のパネルと
+選曲画面のルートでEscapeを長押ししてモード選択へ戻るとき（Viewerでは終了するとき）の進捗を、選曲skinが自前のデザインで
+表示するためのBMZ拡張です。既定では本体が画面左上に「HOLD ESC FOR MODE SELECT」のパネルと
 進捗バーを重ねます。skinが次の宣言をすると、本体の表示を出さずにskinの表示だけを使います。
 
 ```json
@@ -3630,9 +3630,9 @@ Lua skinはロード結果のtableに同じキー（`bmzExitHold = { builtin = f
 | ID | kind | meaning |
 | ---: | --- | --- |
 | 19070 | number / graph | 進捗です。numberは`0..100`（切り捨て）、graphの`type`では`0.0..1.0` |
-| 19071 | number | 終了までの残りms。長押ししていない間は`0` |
-| 19072 | number | 終了に必要な長押し時間（ms）。既定は1000ms、0msは単押し終了。 |
-| 19073 | option | Escapeを終了に向けて長押ししている |
+| 19071 | number | モード選択へ戻るまでの残りms。長押ししていない間は`0` |
+| 19072 | number | 必要な長押し時間（ms）。既定は1000ms、0msは単押し。 |
+| 19073 | option | Escapeを長押ししている |
 | 19074 | timer | 長押し開始からの経過ms。長押ししていない間はOFF |
 
 - 長押しの開始・取消の条件は操作仕様（[controls.md](controls.md)）と同じです。

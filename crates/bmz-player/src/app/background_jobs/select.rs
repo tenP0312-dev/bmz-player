@@ -137,6 +137,7 @@ impl WinitApp {
             self.cancel_select_option_session();
             self.sync_select_holds_from_pressed_controls();
             self.select.select_exit_requested = false;
+            self.select.mode_select_requested = false;
             self.select.select_exit_hold_started_at = None;
             if last_analog_tick.is_some() {
                 self.select.select_analog_last_tick_at = last_analog_tick;

@@ -25,6 +25,7 @@ pub enum SettingsToggle {
     HttpKeepArchive,
     ScreenshotClipboard,
     LogFile,
+    SkipTitle,
     IrPrefetchGlobal,
     IrPrefetchRival,
 }
@@ -47,6 +48,7 @@ impl SettingsToggle {
             Self::HttpKeepArchive => "settings-downloads-keep-archive",
             Self::ScreenshotClipboard => "settings-screenshot-copy-clipboard",
             Self::LogFile => "settings-logging-file",
+            Self::SkipTitle => "settings-skip-title",
             Self::IrPrefetchGlobal => "profile-ir-prefetch-global",
             Self::IrPrefetchRival => "profile-ir-prefetch-rival",
         }
@@ -56,6 +58,7 @@ impl SettingsToggle {
         match self {
             Self::HttpKeepArchive => "settings-downloads-keep-archive-help",
             Self::LogFile => "settings-logging-help",
+            Self::SkipTitle => "settings-skip-title-help",
             _ => "settings-folder-toggle-help",
         }
     }
@@ -70,6 +73,7 @@ impl SettingsToggle {
             Self::HttpKeepArchive => app.downloads.http_keep_archive,
             Self::ScreenshotClipboard => app.screenshot.copy_to_clipboard,
             Self::LogFile => app.logging.file_logging,
+            Self::SkipTitle => app.skip_title,
             Self::IrPrefetchGlobal => profile.ir.prefetch_global_ranking_on_score_submit,
             Self::IrPrefetchRival => profile.ir.prefetch_rival_ranking_on_score_submit,
         }
@@ -85,6 +89,7 @@ impl SettingsToggle {
             Self::HttpKeepArchive => app.downloads.http_keep_archive = value,
             Self::ScreenshotClipboard => app.screenshot.copy_to_clipboard = value,
             Self::LogFile => app.logging.file_logging = value,
+            Self::SkipTitle => app.skip_title = value,
             Self::IrPrefetchGlobal => profile.ir.prefetch_global_ranking_on_score_submit = value,
             Self::IrPrefetchRival => profile.ir.prefetch_rival_ranking_on_score_submit = value,
         }
@@ -473,6 +478,7 @@ pub fn system_folder_items(
         ),
         toggle_row(text, SettingsToggle::LogFile, app, profile),
         toggle_row(text, SettingsToggle::ScreenshotClipboard, app, profile),
+        toggle_row(text, SettingsToggle::SkipTitle, app, profile),
     ]
 }
 

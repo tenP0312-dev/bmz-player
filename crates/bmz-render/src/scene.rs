@@ -22,6 +22,17 @@ pub enum AppSceneSnapshot {
     Decide(RenderSnapshot),
     Play(RenderSnapshot),
     Result(ResultSnapshot),
+    /// タイトル・モード選択。スキンを持たず、背景だけを描いて egui の画面を重ねる。
+    Front(FrontSnapshot),
+}
+
+/// タイトル・モード選択の描画用 snapshot。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FrontSnapshot {
+    pub screen_size: [u32; 2],
+    pub overlay: OverlaySnapshot,
+    /// true ならモード選択、false ならタイトル。
+    pub mode_select: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

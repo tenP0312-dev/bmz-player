@@ -384,16 +384,11 @@ impl GaugeState {
 
     /// `apply_delta` に、増減の読み方（`GaugeBasis`）を加えたもの。割合の基準は、選んでいるゲージの今の値。
     pub fn apply_delta_basis(&mut self, delta: i32, basis: bmz_judge_plugin::GaugeBasis) {
-        use bmz_judge_plugin::GaugeBasis;
         let current = self.current();
-        // 1/10000 単位の整数で計算する（割合は 0 方向へ丸める）。
+        // 1/10000 単位の整数で計算する（割合は 0 方向へ丸める）。条件は適用する時点の値で決める。
         let value = (f64::from(current.value) * 100.0).round() as i64;
         let max = (f64::from(current.definition.max) * 100.0).round() as i64;
-        let resolved = match basis {
-            GaugeBasis::Absolute => i64::from(delta),
-            GaugeBasis::OfCurrent => value * i64::from(delta) / 10_000,
-            GaugeBasis::OfRemaining => (max - value).max(0) * i64::from(delta) / 10_000,
-        };
+        let resolved = basis.resolve(delta, value, max);
         self.apply_delta(resolved.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
     }
 

@@ -38,6 +38,8 @@ pub(super) enum PluginPress {
         consume: bool,
         /// 消すが、LN 系の始点でも保持を始めない（`NoteEffect::ConsumeNoHold`）。
         no_hold: bool,
+        /// `no_hold` のまま、Tick と HCN の押し直しは続ける（`NoteEffect::ConsumeUnheld`）。
+        keep_ticks: bool,
         overrides: JudgementOverrides,
     },
     /// ノーツに結びつかない空 POOR。
@@ -272,7 +274,11 @@ impl JudgeEngine {
                 PluginPress::Candidate {
                     candidate: PressCandidate { note_id, judge: verdict.judge, delta },
                     consume: !matches!(verdict.note_effect, NoteEffect::Keep),
-                    no_hold: verdict.note_effect == NoteEffect::ConsumeNoHold,
+                    no_hold: matches!(
+                        verdict.note_effect,
+                        NoteEffect::ConsumeNoHold | NoteEffect::ConsumeUnheld
+                    ),
+                    keep_ticks: verdict.note_effect == NoteEffect::ConsumeUnheld,
                     overrides,
                 }
             }

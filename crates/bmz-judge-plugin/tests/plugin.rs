@@ -1,8 +1,8 @@
 use bmz_core::{judge::Judge, judge::TimingSide, lane::Lane};
 use bmz_judge_plugin::{
-    Candidate, CandidateOrder, Event, EventKind, GaugeBasis, JudgePlugin, JudgeRuntime, Limits,
-    MissTimeMode, NoteEffect, NoteKind, NoteState, PluginError, Response, RuleProfile,
-    WasmiRuntime,
+    Candidate, CandidateOrder, Event, EventKind, GaugeBasis, GaugeBelow, GaugeScale, JudgePlugin,
+    JudgeRuntime, Limits, MissTimeMode, NoteEffect, NoteKind, NoteState, PluginError, Response,
+    RuleProfile, WasmiRuntime,
 };
 
 const FIXED_WINDOW: &str = include_str!("plugins/fixed_window.wat");
@@ -560,7 +560,7 @@ fn consume_without_hold_and_skip_tail_are_read() {
     assert!(r.skip_tail);
     // ほかの bit は今までどおり断る。
     assert!(Response::decode(&response_bytes(&[(28, 8)]), &event).is_err());
-    assert!(Response::decode(&response_bytes(&[(0, 1), (8, 3), (16, 5)]), &event).is_err());
+    assert!(Response::decode(&response_bytes(&[(0, 1), (8, 3), (16, 6)]), &event).is_err());
 }
 
 // ---- Issue #120（2/2）：Tick の位相・ゲージの読み方・総ノーツ数 ----
@@ -579,15 +579,73 @@ fn gauge_basis_is_read_from_the_flags() {
     let mut event = Event::new(EventKind::Tick, Lane::Key1, 1_000_000);
     event.candidates = vec![cand(0, 0)];
     let r = Response::decode(&response_bytes(&[(28, 1)]), &event).unwrap();
-    assert_eq!(r.gauge_basis, GaugeBasis::Absolute);
+    assert_eq!(r.gauge_basis, GaugeBasis::new(GaugeScale::Absolute));
     let r = Response::decode(&response_bytes(&[(28, 1 | (1 << 3))]), &event).unwrap();
-    assert_eq!(r.gauge_basis, GaugeBasis::OfCurrent);
+    assert_eq!(r.gauge_basis, GaugeBasis::new(GaugeScale::OfCurrent));
     let r = Response::decode(&response_bytes(&[(28, 1 | (2 << 3))]), &event).unwrap();
-    assert_eq!(r.gauge_basis, GaugeBasis::OfRemaining);
+    assert_eq!(r.gauge_basis, GaugeBasis::new(GaugeScale::OfRemaining));
     // 3 は未定義。ゲージの bit0 が無いのに読み方だけあるのも断る。
     assert!(Response::decode(&response_bytes(&[(28, 1 | (3 << 3))]), &event).is_err());
     assert!(Response::decode(&response_bytes(&[(28, 1 << 3)]), &event).is_err());
+    // bit5 = 条件つき。ゲージの bit0 が無いと断る。
     assert!(Response::decode(&response_bytes(&[(28, 1 << 5)]), &event).is_err());
+}
+
+// ---- Issue #123：条件つきのゲージ量・保持しないが Tick は続ける作用 ----
+
+#[test]
+fn a_conditional_gauge_amount_is_read_from_the_answer() {
+    let mut event = Event::new(EventKind::Press, Lane::Key1, 1_000_000);
+    event.candidates = vec![cand(0, 0)];
+    // しきい値 3000（30%）、下のときの量 -50、上のときの量 -100（位置 24）。
+    let words = [
+        (0, 1),
+        (8, 3),
+        (24, (-100i32) as u32),
+        (28, 1 | (1 << 5)),
+        (52, 3_000),
+        (56, (-50i32) as u32),
+    ];
+    let r = Response::decode(&response_bytes(&words), &event).unwrap();
+    assert_eq!(r.gauge_delta, Some(-100));
+    let basis = r.gauge_basis;
+    assert_eq!(basis.below, Some(GaugeBelow { threshold: 3_000, delta: -50 }));
+    // ホストが適用するときの値で決める。しきい値より下だけ、量が変わる（整数）。
+    assert_eq!(basis.resolve(-100, 2_999, 10_000), -50);
+    assert_eq!(basis.resolve(-100, 3_000, 10_000), -100);
+    assert_eq!(basis.resolve(-100, 9_000, 10_000), -100);
+    // 読み方（残りへの割合）も、上・下どちらの量にもかかる。
+    let words = [(28, 1 | (2 << 3) | (1 << 5)), (24, 1_000), (52, 5_000), (56, 2_000)];
+    let r = Response::decode(&response_bytes(&words), &event).unwrap();
+    assert_eq!(r.gauge_basis.resolve(1_000, 2_000, 10_000), 1_600); // 下：残り 8000 × 0.2
+    assert_eq!(r.gauge_basis.resolve(1_000, 6_000, 10_000), 400); // 上：残り 4000 × 0.1
+    // 条件が無いとき（今まで）は何も変わらない。
+    assert_eq!(GaugeBasis::default().resolve(-100, 0, 10_000), -100);
+}
+
+#[test]
+fn a_bad_conditional_gauge_answer_is_refused() {
+    let mut event = Event::new(EventKind::Press, Lane::Key1, 1_000_000);
+    event.candidates = vec![cand(0, 0)];
+    let flags = 1 | (1 << 5);
+    // しきい値が範囲外（負・100% 超）。
+    assert!(
+        Response::decode(&response_bytes(&[(28, flags), (52, (-1i32) as u32)]), &event).is_err()
+    );
+    assert!(Response::decode(&response_bytes(&[(28, flags), (52, 10_001)]), &event).is_err());
+    // 条件を立てないのに 52〜59 が 0 でない / 60〜63 が 0 でない。
+    assert!(Response::decode(&response_bytes(&[(28, 1), (52, 100)]), &event).is_err());
+    assert!(Response::decode(&response_bytes(&[(28, 1), (56, 100)]), &event).is_err());
+    assert!(Response::decode(&response_bytes(&[(28, flags), (60, 1)]), &event).is_err());
+}
+
+#[test]
+fn consume_unheld_is_read_as_action_five() {
+    let mut event = Event::new(EventKind::Press, Lane::Key1, 1_000_000);
+    event.candidates = vec![cand(0, 0)];
+    let r = Response::decode(&response_bytes(&[(0, 1), (8, 3), (16, 5)]), &event).unwrap();
+    assert_eq!(r.verdict.unwrap().note_effect, NoteEffect::ConsumeUnheld);
+    assert!(Response::decode(&response_bytes(&[(0, 1), (8, 3), (16, 6)]), &event).is_err());
 }
 
 #[test]

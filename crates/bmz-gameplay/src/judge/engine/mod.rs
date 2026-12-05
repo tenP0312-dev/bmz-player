@@ -775,12 +775,20 @@ impl JudgeEngine {
         }
         let mut plugin_consume = None;
         let mut plugin_no_hold = false;
+        let mut plugin_keep_ticks = false;
         let mut plugin_overrides = JudgementOverrides::default();
         let candidate = if self.plugin_wants(EventKind::Press) {
             match self.plugin_press(chart, input.lane, input.time) {
-                plugin::PluginPress::Candidate { candidate, consume, no_hold, overrides } => {
+                plugin::PluginPress::Candidate {
+                    candidate,
+                    consume,
+                    no_hold,
+                    keep_ticks,
+                    overrides,
+                } => {
                     plugin_consume = Some(consume);
                     plugin_no_hold = no_hold;
+                    plugin_keep_ticks = keep_ticks;
                     plugin_overrides = overrides;
                     Some(candidate)
                 }
@@ -897,7 +905,8 @@ impl JudgeEngine {
 
         // 保持を始めない LN 系の始点：始点の判定だけで終わる（終端の判定なし）。
         let unheld_long_start = plugin_no_hold && note_vanishes && note.kind == NoteKind::LongStart;
-        if unheld_long_start {
+        if unheld_long_start && !plugin_keep_ticks {
+            // 押している途中にならず、Tick も押し直しも来ない。keep_ticks のときは Tick と押し直しを続ける。
             self.plugin_unheld_starts.insert(note.id);
         }
         if note_vanishes

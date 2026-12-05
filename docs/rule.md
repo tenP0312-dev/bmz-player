@@ -135,6 +135,11 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
     （`process_misses` の中。gameplay スレッドは `plugin_deadline` でその時刻に起きます）。seek（`skip_before`）では捨てます。
   - 答えのゲージの読み方（bit3〜4）は、`JudgementOverrides` / `HoldGaugeEvent` / `MineHitEvent` の `gauge_basis` に載せ、`GaugeState::apply_delta_basis` が適用時の値で計算します。
   - 要求の位置 56 に総ノーツ数を載せます（`PluginRule::set_total_notes`。`install_plugin_rule` が設定）。
+- 保持しないが Tick と押し直しは続ける作用・条件つきのゲージ量（Issue #123、[ABI](judge-plugin-abi.md#5-答えbmz_event-の答え)）：
+  - 作用 5（`ConsumeUnheld`）：作用 4 と同じく保持も終端の判定も無いが、`plugin_unheld_starts` に入れないので、Tick（`plugin_tick.rs`）と
+    HCN の押し直し（`plugin_hcn_repress`）はその LN に続きます。押しているかは、Tick の時刻の物理的な押下の履歴で決めます。
+  - answer flags の bit5：しきい値（位置 52）と下の量（位置 56）を `GaugeBasis::below` に載せ、`GaugeBasis::resolve` が `GaugeState::apply_delta_basis` の中で、
+    適用時のゲージ値で整数で決めます（今のゲージ値は要求に載せません）。
 - `combo_ln_mode` は 0 だけ（LN 系の数え方は、LongEnd・Tick の答えのコンボで決めます）。
 - 答えのゲージ・点数・コンボの上書きに対応しています。Press・Release・Miss の答えにある上書きは、その判定イベント
   （`JudgementEvent::overrides`）に載り、ゲージ（表の増減の代わり）・点数（`score_table` の代わり）・コンボ

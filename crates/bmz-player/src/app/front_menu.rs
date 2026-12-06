@@ -40,9 +40,9 @@ impl FrontMode {
     pub(super) const ALL: [Self; 5] =
         [Self::Normal, Self::Course, Self::Arena, Self::Settings, Self::Exit];
 
-    /// 段階1ではコース・段位とアリーナを「準備中」にして選べなくする。
+    /// アリーナは段階3まで「準備中」にして選べなくする。
     pub(super) const fn available(self) -> bool {
-        matches!(self, Self::Normal | Self::Settings | Self::Exit)
+        matches!(self, Self::Normal | Self::Course | Self::Settings | Self::Exit)
     }
 
     pub(super) const fn label_key(self) -> &'static str {
@@ -351,18 +351,43 @@ impl WinitApp {
                     self.play_system_sound(crate::system_sound::SoundType::OptionOpen);
                 }
             }
-            // 段階1では選べない（`FrontMode::available`）。
-            FrontMode::Course | FrontMode::Arena => {}
+            FrontMode::Course => self.enter_course_select(),
+            // 段階3まで選べない（`FrontMode::available`）。
+            FrontMode::Arena => {}
         }
     }
 
     /// 通常プレイの選曲画面へ入る。
     fn enter_normal_play_select(&mut self) {
+        self.set_select_course_only(false);
         self.front.leave();
         // 選曲の演出はここから始める。スキンが読み込み中なら読み込み完了を待つ。
         self.request_scene_skin(SkinKind::Select);
         self.restart_select_scene_timers();
         self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
+    }
+
+    /// コース・段位だけを並べた選曲画面へ入る。
+    fn enter_course_select(&mut self) {
+        self.set_select_course_only(true);
+        self.front.leave();
+        self.request_scene_skin(SkinKind::Select);
+        self.restart_select_scene_timers();
+        self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
+    }
+
+    /// 選曲のモード（通常 / コース・段位）を切り替える。変わるときは一覧をルートから読み直す。
+    pub(super) fn set_select_course_only(&mut self, course_only: bool) {
+        if self.select.course_only == course_only {
+            return;
+        }
+        self.select.course_only = course_only;
+        self.set_search_mode(false);
+        self.select.folder_stack.clear();
+        self.select.selected_index_stack.clear();
+        self.select.selected_index = 0;
+        self.select.selection_generation = self.select.selection_generation.wrapping_add(1);
+        self.reload_select_items();
     }
 
     /// アナログ皿の回転量。モード選択では上下の移動に使う。処理したら true。
@@ -505,6 +530,8 @@ mod tests {
     fn cursor_skips_unavailable_modes_and_wraps() {
         let mut front = mode_select();
         assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(FrontMode::ALL[front.cursor()], FrontMode::Course);
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
         assert_eq!(FrontMode::ALL[front.cursor()], FrontMode::Settings);
         assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
         assert_eq!(FrontMode::ALL[front.cursor()], FrontMode::Exit);
@@ -520,10 +547,13 @@ mod tests {
         let mut front = mode_select();
         let course = FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Course).unwrap();
         let arena = FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Arena).unwrap();
-        assert_eq!(front.click(course), FrontCommand::None);
         assert_eq!(front.click(arena), FrontCommand::None);
-        front.hover(course);
+        front.hover(arena);
         assert_eq!(front.cursor(), 0);
+        // コース・段位は段階2から選べる。
+        assert_eq!(front.click(course), FrontCommand::Run(FrontMode::Course));
+        assert_eq!(front.cursor(), course);
+        front.hover(0);
         let settings = FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Settings).unwrap();
         assert_eq!(front.click(settings), FrontCommand::Run(FrontMode::Settings));
         assert_eq!(front.cursor(), settings);

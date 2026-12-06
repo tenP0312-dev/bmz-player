@@ -20,6 +20,7 @@ fn benchmark_request() -> Result<SelectListRequest> {
         difficulty: SelectDifficultyFilter::All,
         sort: SelectSort::Title,
         settings_extras: Default::default(),
+        course_only: false,
     })
 }
 

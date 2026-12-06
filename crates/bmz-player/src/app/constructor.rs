@@ -391,6 +391,7 @@ impl WinitApp {
                 select_exit_hold_started_at: None,
                 select_exit_requested: false,
                 mode_select_requested: false,
+                course_only: false,
                 select_assets,
                 settings_edit: None,
                 key_config_edit: None,

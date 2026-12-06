@@ -33,7 +33,7 @@ When you start BMZ Player, the title screen comes first, then mode select.
 On the title screen, press any key or button (or click) to go on to mode select.
 
 Mode select lists Normal play, Course / Dan, Arena, Settings and Quit.
-Course / Dan and Arena are coming soon and cannot be chosen yet.
+Arena is coming soon and cannot be chosen yet.
 
 | Key | Action |
 | --- | --- |
@@ -42,6 +42,7 @@ Course / Dan and Arena are coming soon and cannot be chosen yet.
 | Esc, KEY2 / KEY4 / KEY6, E2, E4 | Go back (from mode select to the title) |
 
 - **Normal play**: go to song select.
+- **Course / Dan**: go to a song select that lists only courses and dan. It shows the courses and dan from your difficulty tables, courses you made, and RANDOM MIX, and never leads to song folders. Go back, or choose "Back to mode select" in the quick menu, to return to mode select. To make a new course, use song select from Normal play.
 - **Settings**: open the BMZ Menu. When you close it, you are back at mode select.
 - **Quit**: asks for confirmation. Choose "Quit" to close BMZ Player.
 

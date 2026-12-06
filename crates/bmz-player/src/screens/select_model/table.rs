@@ -94,6 +94,42 @@ pub fn load_select_items_for_courses(
         .collect())
 }
 
+/// コース・段位モードのルートに並べるコースを返す。
+///
+/// 有効な難易度表のコース・段位（表の並び順）に続けて、利用者が作った・取り込んだコースを並べる。
+/// 曲・難易度のフォルダは含めない。RANDOM MIX で作った一時コースも除く。
+pub fn load_select_items_for_course_mode_root(
+    library_db: &LibraryDatabase,
+    score_db: &ScoreDatabase,
+    active_table_sources: &[String],
+    ln_policy_setting: LnPolicySetting,
+    rule_mode: RuleMode,
+) -> Result<Vec<SelectItem>> {
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    for source_url in active_table_sources {
+        if !seen.insert(source_url.as_str()) {
+            continue;
+        }
+        for stored in library_db.list_courses_by_source(&format!("table:{source_url}"))? {
+            items.push(build_select_course_row(
+                library_db,
+                score_db,
+                ln_policy_setting,
+                rule_mode,
+                stored,
+            ));
+        }
+    }
+    items.extend(load_select_items_for_courses(
+        library_db,
+        score_db,
+        ln_policy_setting,
+        rule_mode,
+    )?);
+    Ok(items)
+}
+
 /// Loads a course's stages in definition order, retaining unresolved entries as
 /// selectable missing-chart rows.
 pub fn load_select_items_for_course_contents(

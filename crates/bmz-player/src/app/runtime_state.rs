@@ -97,6 +97,9 @@ pub(super) struct SelectRuntimeState {
     pub(super) select_exit_requested: bool,
     /// 長押し時間0のEscapeで、選曲からモード選択へ戻る要求。
     pub(super) mode_select_requested: bool,
+    /// モード選択の「コース・段位」から入った選曲。一覧のルートがコース・段位だけになり、
+    /// 曲フォルダ・検索・設定などへは出ない。「通常プレイ」では false。
+    pub(super) course_only: bool,
     /// 選曲画面のメタ画像・試聴音源のキャッシュと非同期ロード状態。
     pub(super) select_assets: SelectAssetRuntime,
     /// 設定画面で編集中の項目。`None` なら一覧操作モード。

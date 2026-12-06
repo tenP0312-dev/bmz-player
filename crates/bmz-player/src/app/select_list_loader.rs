@@ -17,6 +17,8 @@ pub(super) struct SelectListRequest {
     pub difficulty: SelectDifficultyFilter,
     pub sort: SelectSort,
     pub settings_extras: crate::screens::settings_model::SettingsFolderExtras,
+    /// コース・段位モードの選曲。ルートをコース・段位だけにする。
+    pub course_only: bool,
 }
 
 pub(super) struct LoadedSelectList {
@@ -276,6 +278,7 @@ fn load(request: &SelectListRequest) -> Result<LoadedSelectList> {
                         score_db,
                         collection_db,
                         settings_extras: &request.settings_extras,
+                        course_only: request.course_only,
                     },
                     collections: &mut collections,
                     virtual_folders: &virtual_folders,
@@ -365,6 +368,7 @@ mod tests {
             difficulty: SelectDifficultyFilter::All,
             sort: SelectSort::Title,
             settings_extras: Default::default(),
+            course_only: false,
         }
     }
 
@@ -377,6 +381,68 @@ mod tests {
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    fn course_definition(key: &str, title: &str) -> bmz_core::course::CourseDefinition {
+        bmz_core::course::CourseDefinition {
+            key: key.to_string(),
+            title: title.to_string(),
+            kind: bmz_core::course::CourseKind::Course,
+            entries: vec![bmz_core::course::CourseEntry {
+                title_hint: String::new(),
+                md5: Some("0".repeat(32)),
+                sha256: None,
+                chart_id: None,
+            }],
+            constraints: Default::default(),
+            trophies: Vec::new(),
+            release: true,
+        }
+    }
+
+    #[test]
+    fn course_mode_root_lists_only_courses() {
+        let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+        let mut boot = data.boot();
+        let table_url = "https://example.invalid/table/header.json";
+        boot.app_config.tables.sources = vec![crate::config::app_config::DifficultyTableSource {
+            url: table_url.into(),
+            enabled: true,
+        }];
+        let library = &mut boot.library_db;
+        library.upsert_course("manual", &course_definition("mine", "My course"), 0, 1).unwrap();
+        library
+            .upsert_course(
+                &format!("table:{table_url}"),
+                &course_definition("dan", "Table dan"),
+                0,
+                1,
+            )
+            .unwrap();
+
+        let titles = |course_only: bool| {
+            let mut req = request(&boot, SelectListAction::Refresh);
+            req.course_only = course_only;
+            load(&req).unwrap().prepared.unwrap().items
+        };
+        let course_mode = titles(true);
+        assert!(!course_mode.is_empty());
+        assert!(
+            course_mode.iter().all(|item| matches!(
+                item,
+                SelectItem::Course(_)
+                    | SelectItem::Executable(crate::screens::select_model::SelectExecutableRow {
+                        kind: SelectExecutableKind::RandomMix,
+                        ..
+                    })
+            )),
+            "course mode must not list folders or charts: {course_mode:?}"
+        );
+        let names: Vec<_> = course_mode.iter().map(SelectItem::display_name).collect();
+        assert_eq!(names[..2], ["Table dan", "My course"]);
+
+        let normal = titles(false);
+        assert!(normal.iter().any(|item| matches!(item, SelectItem::Folder { .. })));
     }
 
     #[test]

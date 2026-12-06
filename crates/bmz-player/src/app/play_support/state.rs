@@ -257,7 +257,7 @@ impl SelectScoreContext {
         Self {
             rule_mode: play.rule_mode,
             ln_mode_policy: play.ln_mode_policy,
-            judge_plugin: play.judge_plugin.clone(),
+            judge_plugin: play.active_judge_plugin.clone(),
         }
     }
 }

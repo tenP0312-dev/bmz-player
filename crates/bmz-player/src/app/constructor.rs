@@ -257,6 +257,12 @@ impl WinitApp {
         });
         phase.complete();
         let phase = StartupPhase::begin(startup_started_at, "select_folder_summary_runtime");
+        let front_plugin_ids = crate::judge_plugins::list_plugin_files(
+            &crate::judge_plugins::judges_dir(&boot.app_paths),
+        )
+        .into_iter()
+        .map(|f| f.id)
+        .collect::<Vec<_>>();
         let select_folder_summary_ln_policy = boot.profile_config.play.ln_mode_policy;
         let select_folder_summary_rule_mode = crate::judge_plugins::select_score_source(
             &boot.profile_paths,
@@ -593,7 +599,11 @@ impl WinitApp {
                 quick_menu: Default::default(),
                 text_input: Default::default(),
             },
-            front: FrontMenuRuntime::starting_at_title(options.front_menu),
+            front: {
+                let mut front = FrontMenuRuntime::starting_at_title(options.front_menu);
+                front.set_plugin_ids(front_plugin_ids);
+                front
+            },
             hand_camera: crate::hand_camera::HandCameraRuntime::new(),
             course_editor_cache: course_editor::CourseEditorDataCache::default(),
             meta_animations: Default::default(),

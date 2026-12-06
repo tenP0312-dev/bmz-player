@@ -123,6 +123,9 @@ fn load_items_for_stack_with_startup(
         search_history,
         startup,
     ))?;
+    if boot.profile_config.play.active_judge_plugin.is_some() {
+        retain_single_play_items(&mut items);
+    }
     let phase = StartupPhase::optional(startup, "select_list_db_and_formatting");
     let result = (|| {
         let collection_cache = context.collections;
@@ -169,6 +172,19 @@ fn load_items_for_stack_with_startup(
         Ok((items, resolved))
     })();
     phase.result(result)
+}
+
+/// プラグインモードの選曲は単曲だけ。コース・段位・RANDOM MIX・コース作成の行を取り除く
+/// （判定プラグインは単曲の手動プレイだけで使える）。
+pub(in crate::app) fn retain_single_play_items(items: &mut Vec<SelectItem>) {
+    items.retain(|item| match item {
+        SelectItem::Course(_) => false,
+        SelectItem::Executable(row) => {
+            !matches!(row.kind, SelectExecutableKind::RandomMix | SelectExecutableKind::NewCourse)
+        }
+        SelectItem::Folder { path, .. } => path != COURSE_ROOT_PATH,
+        _ => true,
+    });
 }
 
 pub(in crate::app) fn build_select_items_for_stack(
@@ -406,3 +422,33 @@ fn build_select_items_for_stack_with_startup(
     })
 }
 use super::*;
+
+#[cfg(test)]
+mod single_play_tests {
+    use super::*;
+    use crate::screens::select_model::{
+        COURSE_ROOT_PATH, course_root_item, new_course_item_for_locale, random_mix_item,
+    };
+
+    #[test]
+    fn plugin_mode_keeps_only_single_play_items() {
+        let folder = SelectItem::Folder {
+            path: "bmz-folder:a".into(),
+            name: "a".into(),
+            kind: bmz_render::scene::SelectRowKind::Container,
+            summary: None,
+        };
+        let mut items = vec![
+            folder.clone(),
+            course_root_item(),
+            new_course_item_for_locale(crate::i18n::AppLocale::DEFAULT),
+            random_mix_item(),
+        ];
+        assert!(items.iter().any(
+            |item| matches!(item, SelectItem::Folder { path, .. } if path == COURSE_ROOT_PATH)
+        ));
+        retain_single_play_items(&mut items);
+        assert_eq!(items.len(), 1);
+        assert!(matches!(&items[0], SelectItem::Folder { path, .. } if path == "bmz-folder:a"));
+    }
+}

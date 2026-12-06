@@ -2,6 +2,7 @@
 
 WASM の判定プラグインを読み込む仕組み（`crates/bmz-judge-plugin`）の、プラグイン側とホスト側の約束です。
 設計の経緯は Issue #26、この crate の作業は Issue #30 を見てください。
+プラグインを選んで遊ぶ入口は、モード選択の「プラグイン」だけです（Issue #143。[controls.md](controls.md#タイトルとモード選択)）。ABI は変わりません。
 
 > **状態**：`bmz-gameplay` の判定エンジンにつながっています（単曲の手動プレイだけ）。つながっている範囲（RawInput・Press・Release・Miss・LongEnd・Tick・Mine・Deadline、HCN の押し直し、frame の時間、答えの上書き）と未対応の機能は [rule.md](rule.md#プラグインのつなぎ方) を見てください。未対応の機能を求めるプラグインは、読み込みで断ります。
 > 「ホストが表で処理する」と書いた部分の実装は、接続する段階で入れます。ここでは意味を固定しておきます。

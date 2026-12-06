@@ -163,9 +163,9 @@ pub fn apply_choice_to_config(
             Some(ChangedConfig::App)
         }
         SettingsChoiceTarget::Judge => {
-            let selection = crate::judge_plugins::parse_judge_selection(key).ok()?;
-            (profile.play.judge_selection() != selection)
-                .then(|| profile.play.set_judge_selection(selection))?;
+            // 判定プラグインはモード選択の「プラグイン」で選ぶ。ここは内蔵ルールだけ。
+            let mode = BUILTIN_JUDGES.iter().find(|(name, _)| *name == key)?.1;
+            (profile.play.rule_mode != mode).then(|| profile.play.set_primary_rule(mode))?;
             Some(ChangedConfig::Profile)
         }
         SettingsChoiceTarget::IrSendPolicy => {
@@ -178,42 +178,24 @@ pub fn apply_choice_to_config(
     }
 }
 
-/// Play フォルダの「判定」。内蔵 3 ルールと `data/judges/` のプラグインを並べる。
-/// 選択肢のキーは CLI の `--judge` と同じ（`beatoraja` / `lr2oraja` / `dx` / `plugin:<id>`）。
-/// 選んでいるプラグインのファイルが無いときも、その値を末尾に出す（黙って内蔵ルールに見せない）。
-pub fn judge_choice_row(
-    text: Localizer,
-    profile: &ProfileConfig,
-    extras: &SettingsFolderExtras,
-) -> SelectItem {
-    use crate::config::profile_config::JudgeSelection;
-    use bmz_gameplay::rule::RuleMode;
-    let mut choices: Vec<SettingsChoice> = [
-        ("beatoraja", RuleMode::Beatoraja),
-        ("lr2oraja", RuleMode::Lr2Oraja),
-        ("dx", RuleMode::Dx),
-    ]
-    .into_iter()
-    .map(|(key, mode)| SettingsChoice::new(key, mode.display_name()))
-    .collect();
-    choices.extend(
-        extras
-            .judge_plugins
-            .iter()
-            .map(|id| SettingsChoice::new(format!("plugin:{id}"), format!("[{id}]"))),
-    );
-    let current_key = match profile.play.judge_selection() {
-        JudgeSelection::Builtin(mode) => mode.as_str().to_ascii_lowercase(),
-        JudgeSelection::Plugin(id) => format!("plugin:{id}"),
-    };
-    let current = match choices.iter().position(|choice| choice.key == current_key) {
-        Some(index) => index,
-        None => {
-            let id = current_key.strip_prefix("plugin:").unwrap_or(&current_key);
-            choices.push(SettingsChoice::new(current_key.clone(), format!("[{id}] (missing)")));
-            choices.len() - 1
-        }
-    };
+const BUILTIN_JUDGES: [(&str, bmz_gameplay::rule::RuleMode); 3] = [
+    ("beatoraja", bmz_gameplay::rule::RuleMode::Beatoraja),
+    ("lr2oraja", bmz_gameplay::rule::RuleMode::Lr2Oraja),
+    ("dx", bmz_gameplay::rule::RuleMode::Dx),
+];
+
+/// Play フォルダの「判定」。内蔵 3 ルールだけを並べる。
+/// 判定プラグインはモード選択の「プラグイン」でだけ選ぶ（Issue #143）。
+/// 選択肢のキーは CLI の `--judge` の内蔵ルールと同じ（`beatoraja` / `lr2oraja` / `dx`）。
+pub fn judge_choice_row(text: Localizer, profile: &ProfileConfig) -> SelectItem {
+    let choices: Vec<SettingsChoice> = BUILTIN_JUDGES
+        .iter()
+        .map(|(key, mode)| SettingsChoice::new(*key, mode.display_name()))
+        .collect();
+    let current = BUILTIN_JUDGES
+        .iter()
+        .position(|(_, mode)| *mode == profile.play.rule_mode)
+        .unwrap_or_default();
     choice_row(
         SettingsChoiceTarget::Judge,
         text.text("settings-judge-choice"),
@@ -501,60 +483,45 @@ mod tests {
             .collect()
     }
 
-    fn judge_row(profile: &ProfileConfig, plugins: &[&str]) -> SettingsChoiceRow {
-        let extras = SettingsFolderExtras {
-            judge_plugins: plugins.iter().map(|id| id.to_string()).collect(),
-            ..SettingsFolderExtras::default()
-        };
-        match judge_choice_row(Localizer::new(AppLocale::En), profile, &extras) {
+    fn judge_row(profile: &ProfileConfig) -> SettingsChoiceRow {
+        match judge_choice_row(Localizer::new(AppLocale::En), profile) {
             SelectItem::SettingsChoice(row) => row,
             other => panic!("expected a choice row: {other:?}"),
         }
     }
 
     #[test]
-    fn judge_row_lists_builtin_rules_then_plugins() {
+    fn judge_row_lists_only_builtin_rules() {
         let (_, mut profile) = configs();
-        let row = judge_row(&profile, &["iidx-like", "osu"]);
+        let row = judge_row(&profile);
         assert_eq!(row.target, SettingsChoiceTarget::Judge);
         let keys: Vec<&str> = row.choices.iter().map(|c| c.key.as_str()).collect();
-        assert_eq!(keys, ["beatoraja", "lr2oraja", "dx", "plugin:iidx-like", "plugin:osu"]);
+        assert_eq!(keys, ["beatoraja", "lr2oraja", "dx"], "plugins are chosen in the plugin mode");
         assert_eq!(row.value_text(), "beatoraja");
 
-        profile.play.set_judge_selection(crate::config::profile_config::JudgeSelection::Plugin(
-            "osu".into(),
-        ));
-        let row = judge_row(&profile, &["iidx-like", "osu"]);
-        assert_eq!(row.value_text(), "[osu]");
-        assert_eq!(row.current, 4);
+        // 最後に選んだプラグインがあっても、判定の行は内蔵ルールを指す。
+        profile.play.judge_plugin = Some("osu".into());
+        profile.play.rule_mode = bmz_gameplay::rule::RuleMode::Dx;
+        let row = judge_row(&profile);
+        assert_eq!(row.value_text(), "DX");
+        assert_eq!(row.current, 2);
     }
 
     #[test]
-    fn judge_row_keeps_a_missing_plugin_visible() {
-        let (_, mut profile) = configs();
-        profile.play.judge_plugin = Some("gone".into());
-        let row = judge_row(&profile, &["osu"]);
-        assert_eq!(row.choices.len(), 5, "3 built-in + 1 installed + the missing one");
-        assert_eq!(row.value_text(), "[gone] (missing)");
-    }
-
-    #[test]
-    fn judge_row_writes_the_same_fields_as_the_menu() {
+    fn judge_row_writes_the_builtin_rule_only() {
         let (mut app, mut profile) = configs();
         profile.play.additional_rules = vec![bmz_gameplay::rule::RuleMode::Dx];
+        profile.play.judge_plugin = Some("osu".into());
         let mut apply =
             |key| apply_choice_to_config(&mut app, &mut profile, SettingsChoiceTarget::Judge, key);
-        assert_eq!(apply("plugin:osu"), Some(ChangedConfig::Profile));
-        assert_eq!(profile.play.judge_plugin.as_deref(), Some("osu"));
-        // 同じ値・不正な値は何も変えない。
-        let mut apply =
-            |key| apply_choice_to_config(&mut app, &mut profile, SettingsChoiceTarget::Judge, key);
+        // プラグインはここでは選べない。同じ値・不正な値は何も変えない。
         assert_eq!(apply("plugin:osu"), None);
-        assert_eq!(apply("plugin:Bad_ID"), None);
         assert_eq!(apply("nonsense"), None);
+        assert_eq!(apply("beatoraja"), None);
         assert_eq!(apply("lr2oraja"), Some(ChangedConfig::Profile));
-        assert_eq!(profile.play.judge_plugin, None);
         assert_eq!(profile.play.rule_mode, bmz_gameplay::rule::RuleMode::Lr2Oraja);
+        assert_eq!(profile.play.judge_plugin.as_deref(), Some("osu"), "last chosen plugin is kept");
+        assert_eq!(profile.play.active_judge_plugin, None);
     }
 
     #[test]

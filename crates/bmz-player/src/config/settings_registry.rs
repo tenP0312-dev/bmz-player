@@ -52,7 +52,6 @@ impl SettingsEntryId {
     pub const PLAY_ENTRIES: &'static [Self] = &[
         Self::Gauge,
         Self::RuleMode,
-        Self::JudgePlugin,
         Self::LnModePolicy,
         Self::GaugeAutoShift,
         Self::BottomShiftableGauge,
@@ -237,7 +236,6 @@ impl SettingsEntryId {
             Self::FastSlowDisplayScope => "FAST/SLOW MODE",
             Self::FastSlowDisplayThresholdMs => "FAST/SLOW LIMIT",
             Self::RuleMode => "RULE MODE",
-            Self::JudgePlugin => "JUDGE PLUGIN",
             Self::LnModePolicy => "LN MODE",
             Self::Gauge => "GAUGE",
             Self::GaugeAutoShift => "GAUGE SHIFT",
@@ -386,7 +384,6 @@ impl SettingsEntryId {
                 "settings-entry-description-fast-slow-display-threshold"
             }
             Self::RuleMode => "settings-entry-description-rule-mode",
-            Self::JudgePlugin => "settings-entry-description-judge-plugin",
             Self::LnModePolicy => "settings-entry-description-ln-mode-policy",
             Self::Gauge => "settings-entry-description-gauge",
             Self::GaugeAutoShift => "settings-entry-description-gauge-auto-shift",
@@ -692,19 +689,6 @@ mod tests {
         profile.play.gauge = GaugeTypeConfig::Hazard;
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::Gauge, 1));
         assert_eq!(profile.play.gauge, GaugeTypeConfig::AutoShift);
-    }
-
-    #[test]
-    fn judge_plugin_entry_is_off_by_default_and_restores_from_snapshot() {
-        let mut profile = ProfileConfig::new_default("default", "Default", 0);
-        assert_eq!(format_settings_value(&profile, SettingsEntryId::JudgePlugin), "OFF");
-
-        let snapshot = SettingsEntryId::JudgePlugin.capture(&profile);
-        profile.play.judge_plugin = Some("osu".into());
-        assert_eq!(format_settings_value(&profile, SettingsEntryId::JudgePlugin), "osu (missing)");
-        snapshot.restore(&mut profile);
-        assert_eq!(profile.play.judge_plugin, None);
-        assert!(SettingsEntryId::PLAY_ENTRIES.contains(&SettingsEntryId::JudgePlugin));
     }
 
     #[test]

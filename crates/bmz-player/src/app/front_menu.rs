@@ -24,6 +24,8 @@ use super::*;
 pub(super) enum FrontStage {
     Title,
     ModeSelect,
+    /// 「プラグイン」モードで、使う判定プラグインを選ぶ（2つ以上あるとき）。
+    PluginSelect,
 }
 
 /// モード選択に並べる項目。ノンストップミックスは別 Issue で扱うため枠を作らない。
@@ -32,15 +34,18 @@ pub(super) enum FrontMode {
     Normal,
     Course,
     Arena,
+    /// 判定プラグインで遊ぶ。判定プラグインはここだけで使う（Issue #143）。
+    Plugin,
     Settings,
     Exit,
 }
 
 impl FrontMode {
-    pub(super) const ALL: [Self; 5] =
-        [Self::Normal, Self::Course, Self::Arena, Self::Settings, Self::Exit];
+    pub(super) const ALL: [Self; 6] =
+        [Self::Normal, Self::Course, Self::Arena, Self::Plugin, Self::Settings, Self::Exit];
 
     /// アリーナは feature `arena` があるビルドだけ選べる。
+    /// プラグインは `data/judges/` に1つもないと選べない（`FrontMenuRuntime::is_available`）。
     pub(super) const fn available(self) -> bool {
         match self {
             Self::Arena => crate::arena::MODE_AVAILABLE,
@@ -52,6 +57,7 @@ impl FrontMode {
     pub(super) const fn unavailable_key(self) -> &'static str {
         match self {
             Self::Arena => "front-mode-arena-not-in-build",
+            Self::Plugin => "front-mode-plugin-none",
             _ => "front-mode-unavailable",
         }
     }
@@ -61,6 +67,7 @@ impl FrontMode {
             Self::Normal => "front-mode-normal",
             Self::Course => "front-mode-course",
             Self::Arena => "front-mode-arena",
+            Self::Plugin => "front-mode-plugin",
             Self::Settings => "front-mode-settings",
             Self::Exit => "front-mode-exit",
         }
@@ -71,6 +78,7 @@ impl FrontMode {
             Self::Normal => "front-mode-normal-description",
             Self::Course => "front-mode-course-description",
             Self::Arena => "front-mode-arena-description",
+            Self::Plugin => "front-mode-plugin-description",
             Self::Settings => "front-mode-settings-description",
             Self::Exit => "front-mode-exit-description",
         }
@@ -96,6 +104,8 @@ pub(super) enum FrontCommand {
     StageChanged,
     /// 項目を決定した。
     Run(FrontMode),
+    /// プラグインの選択画面で、`plugin_ids` の何番目かを決定した。
+    RunPlugin(usize),
 }
 
 /// タイトル・モード選択の状態。
@@ -108,6 +118,8 @@ pub(super) struct FrontMenuRuntime {
     /// 直前の操作で入れなかった理由の翻訳キー。カーソルを動かすか画面が変わると消える。
     notice: Option<&'static str>,
     analog: AnalogStepper,
+    /// `data/judges/` にある判定プラグインの id（id 順）。モード選択へ入るたびに読み直す。
+    plugin_ids: Vec<String>,
 }
 
 impl FrontMenuRuntime {
@@ -118,7 +130,38 @@ impl FrontMenuRuntime {
             has_title: start_at_title,
             notice: None,
             analog: AnalogStepper::default(),
+            plugin_ids: Vec::new(),
         }
+    }
+
+    pub(super) fn plugin_ids(&self) -> &[String] {
+        &self.plugin_ids
+    }
+
+    /// 見つかった判定プラグインを覚える。
+    pub(super) fn set_plugin_ids(&mut self, ids: Vec<String>) {
+        self.plugin_ids = ids;
+    }
+
+    /// 項目を選べるか。プラグインは1つも見つからないと選べない。
+    pub(super) fn is_available(&self, mode: FrontMode) -> bool {
+        mode.available() && (mode != FrontMode::Plugin || !self.plugin_ids.is_empty())
+    }
+
+    /// カーソルを動かす一覧の項目数。
+    fn item_count(&self) -> usize {
+        match self.stage {
+            Some(FrontStage::PluginSelect) => self.plugin_ids.len(),
+            _ => FrontMode::ALL.len(),
+        }
+    }
+
+    /// プラグインを選ぶ画面を出す。`last` が見つかればそこへカーソルを置く。
+    pub(super) fn show_plugin_select(&mut self, last: Option<&str>) {
+        self.stage = Some(FrontStage::PluginSelect);
+        self.cursor = last.and_then(|id| self.plugin_ids.iter().position(|v| v == id)).unwrap_or(0);
+        self.notice = None;
+        self.analog.reset();
     }
 
     pub(super) fn stage(&self) -> Option<FrontStage> {
@@ -158,19 +201,25 @@ impl FrontMenuRuntime {
 
     /// 選べる項目だけを巡るようにカーソルを動かす。動いたら true。
     pub(super) fn move_cursor(&mut self, steps: i32) -> bool {
-        if self.stage != Some(FrontStage::ModeSelect) || steps == 0 {
+        if !matches!(self.stage, Some(FrontStage::ModeSelect | FrontStage::PluginSelect))
+            || steps == 0
+        {
             return false;
         }
         let before = self.cursor;
         self.notice = None;
         let direction = steps.signum();
-        let count = FrontMode::ALL.len() as i32;
+        let count = self.item_count() as i32;
+        if count == 0 {
+            return false;
+        }
+        let in_plugins = self.stage == Some(FrontStage::PluginSelect);
         for _ in 0..steps.unsigned_abs() {
             let mut next = self.cursor as i32;
             // 選べない項目は飛ばす。選べる項目が1つもなければ動かさない。
             for _ in 0..count {
                 next = (next + direction).rem_euclid(count);
-                if FrontMode::ALL[next as usize].available() {
+                if in_plugins || self.is_available(FrontMode::ALL[next as usize]) {
                     self.cursor = next as usize;
                     break;
                 }
@@ -195,7 +244,11 @@ impl FrontMenuRuntime {
                 FrontInput::Down => self.moved(1),
                 FrontInput::Confirm => {
                     let mode = FrontMode::ALL[self.cursor.min(FrontMode::ALL.len() - 1)];
-                    if mode.available() { FrontCommand::Run(mode) } else { FrontCommand::None }
+                    if self.is_available(mode) {
+                        FrontCommand::Run(mode)
+                    } else {
+                        FrontCommand::None
+                    }
                 }
                 FrontInput::Back if self.has_title => {
                     self.stage = Some(FrontStage::Title);
@@ -204,6 +257,23 @@ impl FrontMenuRuntime {
                     FrontCommand::StageChanged
                 }
                 FrontInput::Back => FrontCommand::None,
+            },
+            Some(FrontStage::PluginSelect) => match input {
+                FrontInput::Up => self.moved(-1),
+                FrontInput::Down => self.moved(1),
+                FrontInput::Confirm if self.cursor < self.plugin_ids.len() => {
+                    FrontCommand::RunPlugin(self.cursor)
+                }
+                FrontInput::Confirm => FrontCommand::None,
+                FrontInput::Back => {
+                    // モード選択へ戻る。カーソルは「プラグイン」に置く。
+                    self.show_mode_select();
+                    self.cursor = FrontMode::ALL
+                        .iter()
+                        .position(|mode| *mode == FrontMode::Plugin)
+                        .unwrap_or(0);
+                    FrontCommand::StageChanged
+                }
             },
         }
     }
@@ -217,20 +287,32 @@ impl FrontMenuRuntime {
                 let Some(mode) = FrontMode::ALL.get(index).copied() else {
                     return FrontCommand::None;
                 };
-                if !mode.available() {
+                if !self.is_available(mode) {
                     return FrontCommand::None;
                 }
                 self.cursor = index;
                 FrontCommand::Run(mode)
+            }
+            Some(FrontStage::PluginSelect) => {
+                if index >= self.plugin_ids.len() {
+                    return FrontCommand::None;
+                }
+                self.cursor = index;
+                FrontCommand::RunPlugin(index)
             }
         }
     }
 
     /// マウスが項目の上にある。選べる項目ならカーソルを合わせる。
     pub(super) fn hover(&mut self, index: usize) {
-        if self.stage == Some(FrontStage::ModeSelect)
-            && FrontMode::ALL.get(index).is_some_and(|mode| mode.available())
-        {
+        let selectable = match self.stage {
+            Some(FrontStage::ModeSelect) => {
+                FrontMode::ALL.get(index).is_some_and(|mode| self.is_available(*mode))
+            }
+            Some(FrontStage::PluginSelect) => index < self.plugin_ids.len(),
+            _ => false,
+        };
+        if selectable {
             self.cursor = index;
         }
     }
@@ -272,20 +354,37 @@ impl WinitApp {
         let text = Localizer::new(self.boot.profile_config.ui.locale());
         let mut args = FluentArgs::new();
         args.set("version", env!("CARGO_PKG_VERSION"));
-        let items = FrontMode::ALL
-            .iter()
-            .map(|mode| crate::front_menu_ui::FrontMenuPanelItem {
-                label: text.text(mode.label_key()),
-                description: text.text(mode.description_key()),
-                available: mode.available(),
-                status: (!mode.available()).then(|| text.text(mode.unavailable_key())),
-            })
-            .collect();
+        let in_plugins = stage == FrontStage::PluginSelect;
+        let items = if in_plugins {
+            self.front
+                .plugin_ids()
+                .iter()
+                .map(|id| crate::front_menu_ui::FrontMenuPanelItem {
+                    label: id.clone(),
+                    description: text.text("front-plugin-item-description"),
+                    available: true,
+                    status: None,
+                })
+                .collect()
+        } else {
+            FrontMode::ALL
+                .iter()
+                .map(|mode| {
+                    let available = self.front.is_available(*mode);
+                    crate::front_menu_ui::FrontMenuPanelItem {
+                        label: text.text(mode.label_key()),
+                        description: text.text(mode.description_key()),
+                        available,
+                        status: (!available).then(|| text.text(mode.unavailable_key())),
+                    }
+                })
+                .collect()
+        };
         Some(crate::front_menu_ui::FrontMenuPanel {
-            mode_select: stage == FrontStage::ModeSelect,
+            mode_select: stage != FrontStage::Title,
             version: text.format("front-title-version", &args),
             press_any: text.text("front-title-press-any"),
-            heading: text.text("front-mode-title"),
+            heading: text.text(if in_plugins { "front-plugin-title" } else { "front-mode-title" }),
             items,
             cursor: self.front.cursor(),
             hint: text.text("front-mode-hint"),
@@ -327,6 +426,9 @@ impl WinitApp {
         // アリーナが開いていれば閉じる（BMZ メニューの「閉じる」と同じ）。
         // モード選択では、何も接続しない・何も動かさない。
         self.close_arena_on_leaving_select();
+        // 判定プラグインはプラグインモードの中だけ。モード選択へ戻ると外れる。
+        self.set_active_judge_plugin(None);
+        self.refresh_front_plugins();
         self.front.show_mode_select();
         self.play_system_sound(crate::system_sound::SoundType::FolderClose);
     }
@@ -371,7 +473,60 @@ impl WinitApp {
                 self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
             }
             FrontCommand::Run(mode) => self.run_front_mode(mode),
+            FrontCommand::RunPlugin(index) => {
+                if let Some(id) = self.front.plugin_ids().get(index).cloned() {
+                    self.enter_plugin_play_select(id);
+                }
+            }
         }
+    }
+
+    /// `data/judges/` の判定プラグインを読み直す。
+    pub(super) fn refresh_front_plugins(&mut self) {
+        let dir = crate::judge_plugins::judges_dir(&self.boot.app_paths);
+        let ids = crate::judge_plugins::list_plugin_files(&dir).into_iter().map(|f| f.id).collect();
+        self.front.set_plugin_ids(ids);
+    }
+
+    /// 判定プラグインを使う・外す。成績の読み先（`judges/<id>/score.db`）と選曲の一覧が変わる。
+    pub(super) fn set_active_judge_plugin(&mut self, id: Option<String>) {
+        if self.boot.profile_config.play.active_judge_plugin == id {
+            return;
+        }
+        let before = SelectScoreContext::from_profile(&self.boot.profile_config);
+        match id {
+            Some(id) => self.boot.profile_config.play.enter_plugin_mode(id),
+            None => self.boot.profile_config.play.leave_plugin_mode(),
+        }
+        self.sync_changed_select_score_context(before);
+    }
+
+    /// プラグインモード。1つなら選ばずに入り、2つ以上なら選ぶ画面を出す。
+    fn enter_plugin_mode(&mut self) {
+        self.refresh_front_plugins();
+        match self.front.plugin_ids() {
+            [] => self.front.set_notice("front-mode-plugin-none"),
+            [only] => {
+                let id = only.clone();
+                self.enter_plugin_play_select(id);
+            }
+            _ => {
+                let last = self.boot.profile_config.play.judge_plugin.clone();
+                self.front.show_plugin_select(last.as_deref());
+                self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
+            }
+        }
+    }
+
+    /// 判定プラグインで遊ぶ選曲画面へ入る（単曲だけ）。
+    fn enter_plugin_play_select(&mut self, id: String) {
+        tracing::info!(plugin = %id, "entering plugin mode");
+        self.set_active_judge_plugin(Some(id));
+        self.set_select_course_only(false);
+        self.front.leave();
+        self.request_scene_skin(SkinKind::Select);
+        self.restart_select_scene_timers();
+        self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
     }
 
     fn run_front_mode(&mut self, mode: FrontMode) {
@@ -397,6 +552,7 @@ impl WinitApp {
             }
             FrontMode::Course => self.enter_course_select(),
             FrontMode::Arena => self.enter_arena_select(),
+            FrontMode::Plugin => self.enter_plugin_mode(),
         }
     }
 
@@ -421,6 +577,7 @@ impl WinitApp {
 
     /// 通常プレイの選曲画面へ入る。
     fn enter_normal_play_select(&mut self) {
+        self.set_active_judge_plugin(None);
         self.set_select_course_only(false);
         self.front.leave();
         // 選曲の演出はここから始める。スキンが読み込み中なら読み込み完了を待つ。
@@ -431,6 +588,7 @@ impl WinitApp {
 
     /// コース・段位だけを並べた選曲画面へ入る。
     fn enter_course_select(&mut self) {
+        self.set_active_judge_plugin(None);
         self.set_select_course_only(true);
         self.front.leave();
         self.request_scene_skin(SkinKind::Select);
@@ -459,7 +617,7 @@ impl WinitApp {
         axis: &str,
         ticks: i32,
     ) -> bool {
-        if self.front.stage() != Some(FrontStage::ModeSelect) {
+        if !matches!(self.front.stage(), Some(FrontStage::ModeSelect | FrontStage::PluginSelect)) {
             return false;
         }
         if self.ui.quick_menu.is_open() {
@@ -540,7 +698,7 @@ impl WinitApp {
         let system = classify_system_input(input.scene());
         // アナログ皿の合成ボタンは回転量（route_front_axis_ticks）で動かす。
         let analog = input.uses_analog_scroll();
-        if self.front.stage() == Some(FrontStage::ModeSelect)
+        if matches!(self.front.stage(), Some(FrontStage::ModeSelect | FrontStage::PluginSelect))
             && analog
             && matches!(system, SystemInput::ScratchUp | SystemInput::ScratchDown)
         {
@@ -588,14 +746,15 @@ mod tests {
         assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::Run(FrontMode::Normal));
     }
 
-    fn available_modes() -> Vec<FrontMode> {
-        FrontMode::ALL.iter().copied().filter(|mode| mode.available()).collect()
+    fn available_modes(front: &FrontMenuRuntime) -> Vec<FrontMode> {
+        FrontMode::ALL.iter().copied().filter(|mode| front.is_available(*mode)).collect()
     }
 
     #[test]
     fn cursor_visits_only_available_modes_and_wraps() {
-        let modes = available_modes();
         let mut front = mode_select();
+        let modes = available_modes(&front);
+        assert!(!modes.contains(&FrontMode::Plugin), "no plugins installed");
         for expected in modes.iter().skip(1) {
             assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
             assert_eq!(FrontMode::ALL[front.cursor()], *expected);
@@ -700,5 +859,95 @@ mod tests {
             front_input_for(Some(StandardKey::Escape), SystemInput::Other),
             Some(FrontInput::Back)
         );
+    }
+
+    fn mode_select_with_plugins(ids: &[&str]) -> FrontMenuRuntime {
+        let mut front = mode_select();
+        front.set_plugin_ids(ids.iter().map(|id| id.to_string()).collect());
+        front
+    }
+
+    fn plugin_index() -> usize {
+        FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Plugin).unwrap()
+    }
+
+    #[test]
+    fn mode_order_puts_plugin_between_arena_and_settings() {
+        assert_eq!(
+            FrontMode::ALL,
+            [
+                FrontMode::Normal,
+                FrontMode::Course,
+                FrontMode::Arena,
+                FrontMode::Plugin,
+                FrontMode::Settings,
+                FrontMode::Exit
+            ]
+        );
+    }
+
+    #[test]
+    fn plugin_cannot_be_chosen_without_plugins() {
+        let mut front = mode_select();
+        assert!(!front.is_available(FrontMode::Plugin));
+        assert_eq!(FrontMode::Plugin.unavailable_key(), "front-mode-plugin-none");
+        front.hover(plugin_index());
+        assert_eq!(front.cursor(), 0, "hover skips an unavailable item");
+        assert_eq!(front.click(plugin_index()), FrontCommand::None);
+        // カーソルを回しても止まらない。
+        for _ in 0..FrontMode::ALL.len() {
+            front.handle(FrontInput::Down);
+            assert_ne!(FrontMode::ALL[front.cursor()], FrontMode::Plugin);
+        }
+    }
+
+    #[test]
+    fn plugin_is_chosen_when_plugins_exist() {
+        let mut front = mode_select_with_plugins(&["a"]);
+        assert!(front.is_available(FrontMode::Plugin));
+        assert_eq!(front.click(plugin_index()), FrontCommand::Run(FrontMode::Plugin));
+        assert_eq!(front.cursor(), plugin_index());
+    }
+
+    #[test]
+    fn plugin_select_starts_at_the_last_chosen_plugin() {
+        let mut front = mode_select_with_plugins(&["a", "b", "c"]);
+        front.show_plugin_select(Some("b"));
+        assert_eq!(front.stage(), Some(FrontStage::PluginSelect));
+        assert_eq!(front.cursor(), 1);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::RunPlugin(1));
+        // 知らない id・未選択は先頭。
+        front.show_plugin_select(Some("gone"));
+        assert_eq!(front.cursor(), 0);
+        front.show_plugin_select(None);
+        assert_eq!(front.cursor(), 0);
+    }
+
+    #[test]
+    fn plugin_select_moves_wraps_and_goes_back_to_mode_select() {
+        let mut front = mode_select_with_plugins(&["a", "b"]);
+        front.show_plugin_select(None);
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(front.cursor(), 1);
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(front.cursor(), 0, "wraps");
+        assert_eq!(front.handle(FrontInput::Up), FrontCommand::Moved);
+        assert_eq!(front.cursor(), 1);
+        assert_eq!(front.click(0), FrontCommand::RunPlugin(0));
+        assert_eq!(front.click(5), FrontCommand::None);
+        // 戻ると、モード選択の「プラグイン」に戻る。
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
+        assert_eq!(front.stage(), Some(FrontStage::ModeSelect));
+        assert_eq!(front.cursor(), plugin_index());
+    }
+
+    #[test]
+    fn plugin_select_goes_back_one_step_at_a_time() {
+        let mut front = mode_select_with_plugins(&["a", "b"]);
+        front.show_plugin_select(None);
+        front.handle(FrontInput::Back);
+        // もう一度戻ると、タイトルから始めたときはタイトルへ。
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
+        assert_eq!(front.stage(), Some(FrontStage::Title));
     }
 }

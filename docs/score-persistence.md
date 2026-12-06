@@ -582,7 +582,7 @@ profiles/<profile_id>/
   内蔵ルール（プロファイルの `rule_mode`）は、再生のときの設定が使われます。
 - プラグインのプレイでは、選曲画面の成績の更新・結果の IR 取得・IR ジョブの作成をしません
   （`StoredPlayResult.score_history_id` は 0、`score_data_changed` は偽）。結果画面は、バッジと「IR に送りません」の表示を出します（[rule.md](rule.md#判定プラグインの選び方)）。
-  選曲画面は、プラグインを選んでいる間、`judges/<plugin_id>/score.db`（区分は beatoraja で一定）の点数・ランプ・
+  選曲画面は、プラグインモードの間（モード選択の「プラグイン」に入っている間）、`judges/<plugin_id>/score.db`（区分は beatoraja で一定）の点数・ランプ・
   リプレイのスロットだけを表示し、内蔵ルールの `score.db` は読みません。まだ記録が無いプラグインは、空の `score.db` を作って読みます。
   プラグインのプレイが終わると、一覧をその DB から読み直します。
 - IR：`JudgeId::ir_eligible()` が偽の判定は、ジョブを作る所（`enqueue_ir_jobs`）、送る直前（`ensure_score_payload_allowed`）、

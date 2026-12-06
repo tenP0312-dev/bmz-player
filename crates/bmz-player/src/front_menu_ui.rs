@@ -201,3 +201,20 @@ fn build_mode_select(
         Color32::from_gray(140),
     );
 }
+
+/// プラグインモードで遊んでいる間、選曲画面の隅に出す小さな表示。
+pub fn build_plugin_mode_badge(ctx: &Context, text: &str) {
+    egui::Area::new(egui::Id::new("bmz_plugin_mode_badge"))
+        .order(egui::Order::Foreground)
+        .anchor(Align2::RIGHT_TOP, Vec2::new(-12.0, 10.0))
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(20, 26, 44, 210))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(10, 5))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(text).color(ACCENT).size(15.0));
+                });
+        });
+}

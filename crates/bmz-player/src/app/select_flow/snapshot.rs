@@ -487,7 +487,7 @@ impl WinitApp {
                 .boot
                 .profile_config
                 .play
-                .judge_plugin
+                .active_judge_plugin
                 .as_deref()
                 .map(Into::into),
             ln_policy_setting_index: crate::skin_extension::ln_policy_setting_index(

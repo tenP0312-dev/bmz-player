@@ -81,7 +81,7 @@ impl SettingsPage {
         !matches!(self, Self::CourseEditor | Self::VideoExport)
     }
 
-    const ALL: [Self; PAGE_COUNT] = [
+    pub(super) const ALL: [Self; PAGE_COUNT] = [
         Self::General,
         Self::Profile,
         Self::Audio,
@@ -442,16 +442,59 @@ pub(super) fn build_menu_window(
                         let owns_scroll = navigation.page.owns_scroll()
                             || (navigation.page == SettingsPage::Skin
                                 && ui.available_height() >= 380.0);
-                        if owns_scroll {
-                            ui.push_id(content_id, contents);
+                        let show_body = |ui: &mut egui::Ui| {
+                            if owns_scroll {
+                                ui.push_id(content_id, contents);
+                            } else {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("settings_content")
+                                    .auto_shrink([false, false])
+                                    .max_height(ui.available_height())
+                                    .show(ui, |ui| {
+                                        ui.push_id(content_id, contents);
+                                    });
+                            }
+                        };
+                        // 項目ごとの説明欄。広いときは右側、狭いときは下側に出す。
+                        // 狭いときは各項目の ⓘ も残す。
+                        let has_info = navigation.page.has_info_pane() && !course_stage_result;
+                        let info_right = has_info && info_pane_fits_right(ui.available_width());
+                        settings_info_begin(ctx, info_right);
+                        if info_right {
+                            let height = ui.available_height();
+                            ui.horizontal_top(|ui| {
+                                let body_width = (ui.available_width()
+                                    - info_pane_width()
+                                    - ui.spacing().item_spacing.x * 2.0
+                                    - 8.0)
+                                    .max(0.0);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(body_width, height),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    show_body,
+                                );
+                                ui.separator();
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(info_pane_width(), height),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| build_info_pane(ui, text, navigation.page),
+                                );
+                            });
+                        } else if has_info {
+                            let height =
+                                (ui.available_height() - info_pane_bottom_height()).max(40.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(ui.available_width(), height),
+                                egui::Layout::top_down(egui::Align::Min),
+                                show_body,
+                            );
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(ui.available_width(), info_pane_bottom_height() - 8.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| build_info_pane(ui, text, navigation.page),
+                            );
                         } else {
-                            egui::ScrollArea::vertical()
-                                .id_salt("settings_content")
-                                .auto_shrink([false, false])
-                                .max_height(ui.available_height())
-                                .show(ui, |ui| {
-                                    ui.push_id(content_id, contents);
-                                });
+                            show_body(ui);
                         }
                     },
                 );
@@ -513,6 +556,10 @@ pub(super) fn setting_help_with(
     setting_label: &str,
     description: impl Fn(&mut egui::Ui),
 ) {
+    // 説明欄が右側にあるときは、ⓘ の代わりに説明欄へ出す。
+    if info_pane_is_wide(ui.ctx()) {
+        return;
+    }
     let font = egui::FontSelection::Default
         .resolve_with_fallback(ui.style(), egui::TextStyle::Button.into());
     let icon = if ui.fonts_mut(|fonts| fonts.has_glyph(&font, 'ⓘ')) { "ⓘ" } else { "[i]" };

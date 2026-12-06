@@ -112,17 +112,23 @@ pub(in crate::ui::profile_panel) fn build_profile_judge_section(
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "profile-judge-input-offset");
-                offset_ms_slider(ui, &mut profile.judge.input_offset_us, &label);
+                offset_ms_slider(ui, &mut profile.judge.input_offset_us, &label)
+                    .info_entry(&label, SettingsEntryId::InputOffsetMs);
                 setting_help(ui, text, &label, "settings-entry-description-input-offset");
             });
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "profile-judge-visual-offset");
-                offset_ms_slider(ui, &mut profile.judge.visual_offset_us, &label);
+                offset_ms_slider(ui, &mut profile.judge.visual_offset_us, &label)
+                    .info_entry(&label, SettingsEntryId::VisualOffsetMs);
                 setting_help(ui, text, &label, "settings-entry-description-visual-offset");
             });
             ui.checkbox(
                 &mut profile.judge.visual_offset_auto_adjust,
                 tr!(text, "profile-judge-auto-adjust"),
+            )
+            .info_entry(
+                tr!(text, "profile-judge-auto-adjust"),
+                SettingsEntryId::VisualOffsetAutoAdjust,
             );
             egui::ComboBox::new("profile_judge_algorithm", tr!(text, "profile-judge-algorithm"))
                 .selected_text(judge_algorithm_label(profile.judge.judge_algorithm))
@@ -142,7 +148,9 @@ pub(in crate::ui::profile_panel) fn build_profile_judge_section(
                         JudgeAlgorithmConfig::Lowest,
                         judge_algorithm_label(JudgeAlgorithmConfig::Lowest),
                     );
-                });
+                })
+                .response
+                .info_entry(tr!(text, "profile-judge-algorithm"), SettingsEntryId::JudgeAlgorithm);
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "profile-fast-slow-mode");
                 egui::ComboBox::new("profile_fast_slow_scope", &label)
@@ -161,13 +169,19 @@ pub(in crate::ui::profile_panel) fn build_profile_judge_section(
                             FastSlowDisplayScope::ThresholdMs,
                             fast_slow_scope_label(text, FastSlowDisplayScope::ThresholdMs),
                         );
-                    });
+                    })
+                    .response
+                    .info_entry(&label, SettingsEntryId::FastSlowDisplayScope);
                 setting_help(ui, text, &label, "profile-fast-slow-mode-help");
             });
             if profile.judge.fast_slow_display_scope == FastSlowDisplayScope::ThresholdMs {
                 ui.add(
                     egui::Slider::new(&mut profile.judge.fast_slow_display_threshold_ms, 0..=50)
                         .text(tr!(text, "profile-fast-slow-threshold")),
+                )
+                .info_entry(
+                    tr!(text, "profile-fast-slow-threshold"),
+                    SettingsEntryId::FastSlowDisplayThresholdMs,
                 );
                 ui.label(tr!(text, "profile-fast-slow-threshold-help"));
             }
@@ -253,7 +267,8 @@ pub(in crate::ui::profile_panel) fn build_profile_replay_section(
             if !unrestricted {
                 ui.disable();
             }
-            ui.checkbox(&mut profile.replay.auto_save, tr!(text, "profile-replay-auto-save"));
+            ui.checkbox(&mut profile.replay.auto_save, tr!(text, "profile-replay-auto-save"))
+                .info_entry(tr!(text, "profile-replay-auto-save"), SettingsEntryId::ReplayAutoSave);
             for (index, rule) in profile.replay.slot_rules.iter_mut().enumerate() {
                 egui::ComboBox::new(
                     ("profile_replay_slot", index),
@@ -271,7 +286,12 @@ pub(in crate::ui::profile_panel) fn build_profile_replay_section(
                     ] {
                         ui.selectable_value(rule, value, replay_slot_rule_label(value));
                     }
-                });
+                })
+                .response
+                .info_entry(
+                    tr!(text, "profile-replay-slot", "number" => index + 1),
+                    SettingsEntryId::ReplaySlot1Rule,
+                );
             }
         });
 }

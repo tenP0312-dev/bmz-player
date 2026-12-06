@@ -26,7 +26,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                     for rule in RuleMode::ALL {
                         ui.selectable_value(&mut selected, rule, rule.display_name());
                     }
-                });
+                })
+                .response
+                .info_entry(tr!(text, "profile-play-rule"), SettingsEntryId::RuleMode);
             profile.play.set_primary_rule(selected);
             let plugin_ids = crate::judge_plugins::installed_plugin_ids();
             egui::ComboBox::new("profile_judge_plugin", tr!(text, "profile-play-judge-plugin"))
@@ -39,11 +41,14 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                     for id in &plugin_ids {
                         ui.selectable_value(&mut profile.play.judge_plugin, Some(id.clone()), id);
                     }
-                });
+                })
+                .response
+                .info_entry(tr!(text, "profile-play-judge-plugin"), SettingsEntryId::JudgePlugin);
             let primary = profile.play.rule_mode;
             let rules = &mut profile.play.additional_rules;
             ui.horizontal_wrapped(|ui| {
-                ui.label(tr!(text, "profile-play-score-rules"));
+                ui.label(tr!(text, "profile-play-score-rules"))
+                    .info(tr!(text, "profile-play-score-rules"), "settings-info-score-rules");
                 for rule in RuleMode::ALL {
                     let mut checked = primary == rule || rules.contains(&rule);
                     if ui
@@ -70,7 +75,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                             value.display_label(),
                         );
                     }
-                });
+                })
+                .response
+                .info_entry(tr!(text, "profile-play-ln-mode"), SettingsEntryId::LnModePolicy);
             egui::ComboBox::new("profile_gauge", tr!(text, "profile-play-gauge"))
                 .selected_text(gauge_label(profile.play.gauge))
                 .show_ui(ui, |ui| {
@@ -85,7 +92,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                     ] {
                         ui.selectable_value(&mut profile.play.gauge, value, label);
                     }
-                });
+                })
+                .response
+                .info_entry(tr!(text, "profile-play-gauge"), SettingsEntryId::Gauge);
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "profile-play-gauge-auto-shift");
                 egui::ComboBox::new("profile_gauge_auto_shift", &label)
@@ -100,7 +109,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                         ] {
                             ui.selectable_value(&mut profile.play.gauge_auto_shift, value, label);
                         }
-                    });
+                    })
+                    .response
+                    .info_entry(&label, SettingsEntryId::GaugeAutoShift);
                 setting_help(ui, text, &label, "settings-entry-description-gauge-auto-shift");
             });
             egui::ComboBox::new("profile_gas_floor", tr!(text, "profile-play-gas-floor"))
@@ -113,21 +124,30 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                     ] {
                         ui.selectable_value(&mut profile.play.bottom_shiftable_gauge, value, label);
                     }
-                });
+                })
+                .response
+                .info_entry(
+                    tr!(text, "profile-play-gas-floor"),
+                    SettingsEntryId::BottomShiftableGauge,
+                );
             egui::ComboBox::new("profile_random", tr!(text, "profile-play-random"))
                 .selected_text(random_label(profile.play.random))
                 .show_ui(ui, |ui| {
                     for (value, label) in random_options() {
                         ui.selectable_value(&mut profile.play.random, value, label);
                     }
-                });
+                })
+                .response
+                .info_entry(tr!(text, "profile-play-random"), SettingsEntryId::Random);
             egui::ComboBox::new("profile_random_2p", tr!(text, "profile-play-random-2p"))
                 .selected_text(random_label(profile.play.random2))
                 .show_ui(ui, |ui| {
                     for (value, label) in random_options() {
                         ui.selectable_value(&mut profile.play.random2, value, label);
                     }
-                });
+                })
+                .response
+                .info_entry(tr!(text, "profile-play-random-2p"), SettingsEntryId::Random);
             egui::ComboBox::new("profile_dp_option", tr!(text, "profile-play-dp-option"))
                 .selected_text(double_option_label(profile.play.double_option))
                 .show_ui(ui, |ui| {
@@ -139,7 +159,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                     ] {
                         ui.selectable_value(&mut profile.play.double_option, value, label);
                     }
-                });
+                })
+                .response
+                .info_entry(tr!(text, "profile-play-dp-option"), SettingsEntryId::DoubleOption);
             egui::ComboBox::from_label("HS-FIX")
                 .selected_text(hs_fix_label(profile.play.hs_fix))
                 .show_ui(ui, |ui| {
@@ -152,7 +174,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                     ] {
                         ui.selectable_value(&mut profile.play.hs_fix, value, label);
                     }
-                });
+                })
+                .response
+                .info_entry("HS-FIX", SettingsEntryId::HsFix);
             egui::ComboBox::new("profile_target", tr!(text, "profile-play-target"))
                 .selected_text(target_label(profile.play.target))
                 .show_ui(ui, |ui| {
@@ -173,7 +197,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                     ] {
                         ui.selectable_value(&mut profile.play.target, value, label);
                     }
-                });
+                })
+                .response
+                .info_entry(tr!(text, "profile-play-target"), SettingsEntryId::Target);
             egui::ComboBox::from_label("BGA")
                 .selected_text(bga_mode_label(profile.play.bga))
                 .show_ui(ui, |ui| {
@@ -184,7 +210,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                     ] {
                         ui.selectable_value(&mut profile.play.bga, value, label);
                     }
-                });
+                })
+                .response
+                .info_entry("BGA", SettingsEntryId::BgaMode);
             egui::ComboBox::new("profile_bga_expand", tr!(text, "profile-play-bga-display"))
                 .selected_text(bga_expand_label(profile.play.bga_expand))
                 .show_ui(ui, |ui| {
@@ -195,7 +223,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                     ] {
                         ui.selectable_value(&mut profile.play.bga_expand, value, label);
                     }
-                });
+                })
+                .response
+                .info_entry(tr!(text, "profile-play-bga-display"), SettingsEntryId::BgaExpand);
             let mut session_mode = profile.play.session_mode.unwrap_or(if profile.play.auto_play {
                 SessionMode::Autoplay
             } else {
@@ -209,7 +239,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                         for value in SessionMode::VALUES {
                             ui.selectable_value(&mut session_mode, value, value.as_str());
                         }
-                    });
+                    })
+                    .response
+                    .info_entry(&label, SettingsEntryId::SessionMode);
                 setting_help(ui, text, &label, "profile-play-session-mode-help");
             });
             profile.play.session_mode = Some(session_mode);
@@ -227,7 +259,12 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                         value.label(),
                     );
                 }
-            });
+            })
+            .response
+            .info_entry(
+                tr!(text, "profile-play-s-random-correction"),
+                SettingsEntryId::SRandomCorrection,
+            );
             let previous_conversion = profile.play.key_mode_conversion;
             egui::ComboBox::new(
                 "profile_key_mode_conversion",
@@ -242,7 +279,12 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                         value.as_str(),
                     );
                 }
-            });
+            })
+            .response
+            .info_entry(
+                tr!(text, "profile-play-key-mode-conversion"),
+                SettingsEntryId::KeyModeConversion,
+            );
             ui.label(tr!(text, "profile-play-key-mode-conversion-help"));
             if profile.play.key_mode_conversion != previous_conversion
                 && profile.play.key_mode_conversion != KeyModeConversionConfig::Off
@@ -263,7 +305,12 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                             value.label(),
                         );
                     }
-                });
+                })
+                .response
+                .info_entry(
+                    tr!(text, "profile-play-seven-to-nine-pattern"),
+                    SettingsEntryId::SevenToNinePattern,
+                );
                 egui::ComboBox::new(
                     "profile_seven_to_nine_type",
                     tr!(text, "profile-play-seven-to-nine-type"),
@@ -277,7 +324,12 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                             value.label(),
                         );
                     }
-                });
+                })
+                .response
+                .info_entry(
+                    tr!(text, "profile-play-seven-to-nine-type"),
+                    SettingsEntryId::SevenToNineType,
+                );
                 egui::ComboBox::new("profile_seven_to_nine_rule_mode", "7K TO 9K RULE")
                     .selected_text(profile.play.seven_to_nine_rule_mode.as_str())
                     .show_ui(ui, |ui| {
@@ -288,7 +340,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                                 value.as_str(),
                             );
                         }
-                    });
+                    })
+                    .response
+                    .info_entry("7K TO 9K RULE", SettingsEntryId::SevenToNineRuleMode);
                 ui.label(match profile.play.seven_to_nine_rule_mode {
                     SevenToNineRuleMode::Keys7 => {
                         "7K judging/gauge; score, lamp, replay and IR can be saved"
@@ -304,7 +358,11 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         let mut auto_scratch = profile.play.assist.auto_scratch;
-                        if ui.checkbox(&mut auto_scratch, "AUTO SCRATCH").changed() {
+                        if ui
+                            .checkbox(&mut auto_scratch, "AUTO SCRATCH")
+                            .info_entry("AUTO SCRATCH", SettingsEntryId::AssistAutoScratch)
+                            .changed()
+                        {
                             profile.play.set_auto_scratch(auto_scratch);
                         }
                         setting_help(
@@ -316,7 +374,8 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                     });
                     ui.horizontal_wrapped(|ui| {
                         let label = tr!(text, "profile-play-hide-auto-scratch-notes");
-                        ui.checkbox(&mut profile.play.hide_auto_scratch_notes, &label);
+                        ui.checkbox(&mut profile.play.hide_auto_scratch_notes, &label)
+                            .info_entry(&label, SettingsEntryId::HideAutoScratchNotes);
                         setting_help(
                             ui,
                             text,
@@ -325,10 +384,14 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                         );
                     });
                     let assist = &mut profile.play.assist;
-                    ui.checkbox(&mut assist.expand_judge, "EXPAND JUDGE");
-                    ui.checkbox(&mut assist.judge_area, "JUDGE AREA");
-                    ui.checkbox(&mut assist.mark_note, "MARK NOTE");
-                    ui.checkbox(&mut assist.bpm_guide, "BPM GUIDE");
+                    ui.checkbox(&mut assist.expand_judge, "EXPAND JUDGE")
+                        .info_entry("EXPAND JUDGE", SettingsEntryId::AssistExpandJudge);
+                    ui.checkbox(&mut assist.judge_area, "JUDGE AREA")
+                        .info_entry("JUDGE AREA", SettingsEntryId::AssistJudgeArea);
+                    ui.checkbox(&mut assist.mark_note, "MARK NOTE")
+                        .info_entry("MARK NOTE", SettingsEntryId::AssistMarkNote);
+                    ui.checkbox(&mut assist.bpm_guide, "BPM GUIDE")
+                        .info_entry("BPM GUIDE", SettingsEntryId::AssistBpmGuide);
 
                     egui::ComboBox::from_label("SCROLL")
                         .selected_text(match assist.scroll_mode {
@@ -352,16 +415,20 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                                 AssistScrollMode::Add,
                                 "ADD",
                             );
-                        });
+                        })
+                        .response
+                        .info_entry("SCROLL", SettingsEntryId::AssistScrollMode);
                     if assist.scroll_mode == AssistScrollMode::Add {
                         ui.add(
                             egui::Slider::new(&mut assist.scroll_section, 1..=64)
                                 .text("SCROLL SECTION"),
-                        );
+                        )
+                        .info_entry("SCROLL SECTION", SettingsEntryId::AssistScrollSection);
                         ui.add(
                             egui::Slider::new(&mut assist.scroll_rate, 0.0..=1.0)
                                 .text("SCROLL RATE"),
-                        );
+                        )
+                        .info_entry("SCROLL RATE", SettingsEntryId::AssistScrollRate);
                     }
 
                     egui::ComboBox::from_label("LONGNOTE")
@@ -384,12 +451,15 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                             ] {
                                 ui.selectable_value(&mut assist.long_note_mode, value, label);
                             }
-                        });
+                        })
+                        .response
+                        .info_entry("LONGNOTE", SettingsEntryId::AssistLongNoteMode);
                     if assist.long_note_mode != AssistLongNoteMode::Off {
                         ui.add(
                             egui::Slider::new(&mut assist.long_note_rate, 0.0..=1.0)
                                 .text("LONGNOTE RATE"),
-                        );
+                        )
+                        .info_entry("LONGNOTE RATE", SettingsEntryId::AssistLongNoteRate);
                     }
 
                     egui::ComboBox::from_label("MINE")
@@ -410,7 +480,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                             ] {
                                 ui.selectable_value(&mut assist.mine_mode, value, label);
                             }
-                        });
+                        })
+                        .response
+                        .info_entry("MINE", SettingsEntryId::AssistMineMode);
 
                     ui.horizontal_wrapped(|ui| {
                         ui.add(
@@ -419,7 +491,8 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                                 0..=EXTRA_NOTE_MAX_DEPTH,
                             )
                             .text("EXTRA NOTE DEPTH"),
-                        );
+                        )
+                        .info_entry("EXTRA NOTE DEPTH", SettingsEntryId::AssistExtraNoteDepth);
                         setting_help(
                             ui,
                             text,
@@ -427,10 +500,15 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                             "settings-entry-description-assist-extra-note-depth",
                         );
                     });
-                    ui.checkbox(&mut assist.extra_note_scratch, "EXTRA NOTE SCRATCH");
+                    ui.checkbox(&mut assist.extra_note_scratch, "EXTRA NOTE SCRATCH")
+                        .info_entry("EXTRA NOTE SCRATCH", SettingsEntryId::AssistExtraNoteScratch);
                     ui.add(
                         egui::Slider::new(&mut assist.extra_note_type, 0..=2)
                             .text("EXTRA NOTE TYPE (beatoraja reserved)"),
+                    )
+                    .info_entry(
+                        "EXTRA NOTE TYPE (beatoraja reserved)",
+                        SettingsEntryId::AssistExtraNoteType,
                     );
                     ui.horizontal_wrapped(|ui| {
                         ui.add(
@@ -443,7 +521,8 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                             .custom_parser(|text| {
                                 text.split_whitespace().next()?.parse::<i8>().ok().map(f64::from)
                             }),
-                        );
+                        )
+                        .info_entry("FREQ", SettingsEntryId::Freq);
                         setting_help(ui, text, "FREQ", "settings-entry-description-freq");
                     });
                     ui.horizontal_wrapped(|ui| {
@@ -457,7 +536,9 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                                         mode.label(),
                                     );
                                 }
-                            });
+                            })
+                            .response
+                            .info_entry("FREQ AUDIO", SettingsEntryId::FreqAudio);
                         setting_help(
                             ui,
                             text,
@@ -469,53 +550,111 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                     if assist.expand_judge {
                         ui.separator();
                         ui.label("JUDGE WINDOW RATE (%)");
-                        for (value, label) in [
-                            (&mut assist.key_pgreat_rate, "KEY PGREAT"),
-                            (&mut assist.key_great_rate, "KEY GREAT"),
-                            (&mut assist.key_good_rate, "KEY GOOD"),
-                            (&mut assist.scratch_pgreat_rate, "SCRATCH PGREAT"),
-                            (&mut assist.scratch_great_rate, "SCRATCH GREAT"),
-                            (&mut assist.scratch_good_rate, "SCRATCH GOOD"),
-                            (&mut assist.long_note_margin_rate, "LN MARGIN"),
+                        for (value, label, entry) in [
+                            (
+                                &mut assist.key_pgreat_rate,
+                                "KEY PGREAT",
+                                SettingsEntryId::AssistKeyPgreatRate,
+                            ),
+                            (
+                                &mut assist.key_great_rate,
+                                "KEY GREAT",
+                                SettingsEntryId::AssistKeyGreatRate,
+                            ),
+                            (
+                                &mut assist.key_good_rate,
+                                "KEY GOOD",
+                                SettingsEntryId::AssistKeyGoodRate,
+                            ),
+                            (
+                                &mut assist.scratch_pgreat_rate,
+                                "SCRATCH PGREAT",
+                                SettingsEntryId::AssistScratchPgreatRate,
+                            ),
+                            (
+                                &mut assist.scratch_great_rate,
+                                "SCRATCH GREAT",
+                                SettingsEntryId::AssistScratchGreatRate,
+                            ),
+                            (
+                                &mut assist.scratch_good_rate,
+                                "SCRATCH GOOD",
+                                SettingsEntryId::AssistScratchGoodRate,
+                            ),
+                            (
+                                &mut assist.long_note_margin_rate,
+                                "LN MARGIN",
+                                SettingsEntryId::AssistLongNoteMarginRate,
+                            ),
                         ] {
-                            ui.add(egui::Slider::new(value, 0..=400).text(label));
+                            ui.add(egui::Slider::new(value, 0..=400).text(label))
+                                .info_entry(label, entry);
                         }
                     }
                 });
-            ui.checkbox(&mut profile.play.note_retention, tr!(text, "profile-play-note-retention"));
+            ui.checkbox(&mut profile.play.note_retention, tr!(text, "profile-play-note-retention"))
+                .info_entry(
+                    tr!(text, "profile-play-note-retention"),
+                    SettingsEntryId::NoteRetention,
+                );
             ui.checkbox(
                 &mut profile.play.ready_first_notes,
                 tr!(text, "profile-play-ready-first-notes"),
+            )
+            .info_entry(
+                tr!(text, "profile-play-ready-first-notes"),
+                SettingsEntryId::ReadyFirstNotes,
             );
             ui.checkbox(&mut profile.play.one_bass_input, tr!(text, "profile-play-one-bass-input"))
+                .info_entry(tr!(text, "profile-play-one-bass-input"), SettingsEntryId::OneBassInput)
                 .on_hover_text(tr!(text, "profile-play-one-bass-input-help"));
-            ui.checkbox(&mut profile.play.show_ln_tail_cap, tr!(text, "profile-play-ln-tail-cap"));
-            ui.checkbox(&mut profile.play.guide_se, tr!(text, "profile-play-guide-se"));
+            ui.checkbox(&mut profile.play.show_ln_tail_cap, tr!(text, "profile-play-ln-tail-cap"))
+                .info_entry(tr!(text, "profile-play-ln-tail-cap"), SettingsEntryId::ShowLnTailCap);
+            ui.checkbox(&mut profile.play.guide_se, tr!(text, "profile-play-guide-se"))
+                .info_entry(tr!(text, "profile-play-guide-se"), SettingsEntryId::GuideSe);
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "profile-play-wait-all-notes-result");
-                ui.checkbox(&mut profile.play.wait_all_notes_result, &label);
+                ui.checkbox(&mut profile.play.wait_all_notes_result, &label)
+                    .info_entry(&label, SettingsEntryId::WaitAllNotesResult);
                 setting_help(ui, text, &label, "settings-entry-description-wait-all-notes-result");
             });
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "profile-play-play-keysound-on-miss");
-                ui.checkbox(&mut profile.play.play_keysound_on_miss, &label);
+                ui.checkbox(&mut profile.play.play_keysound_on_miss, &label)
+                    .info_entry(&label, SettingsEntryId::PlayKeysoundOnMiss);
                 setting_help(ui, text, &label, "settings-entry-description-play-keysound-on-miss");
             });
             ui.add(
                 egui::Slider::new(&mut profile.play.misslayer_duration_ms, 0..=5000)
                     .text(tr!(text, "profile-play-miss-layer-duration")),
+            )
+            .info_entry(
+                tr!(text, "profile-play-miss-layer-duration"),
+                SettingsEntryId::MisslayerDurationMs,
             );
             ui.checkbox(
                 &mut profile.play.hide_misslayer_on_good,
                 tr!(text, "profile-play-hide-misslayer-on-good"),
+            )
+            .info_entry(
+                tr!(text, "profile-play-hide-misslayer-on-good"),
+                SettingsEntryId::HideMisslayerOnGood,
             );
             ui.add(
                 egui::Slider::new(&mut profile.play.play_exit_hold_ms, 100..=5000)
                     .text(tr!(text, "profile-play-exit-hold-duration")),
+            )
+            .info_entry(
+                tr!(text, "profile-play-exit-hold-duration"),
+                SettingsEntryId::PlayExitHoldMs,
             );
             ui.checkbox(
                 &mut profile.play.playback_seek_controls,
                 tr!(text, "profile-playback-seek-controls"),
+            )
+            .info(
+                tr!(text, "profile-playback-seek-controls"),
+                "profile-playback-seek-controls-help",
             );
             ui.small(tr!(text, "profile-playback-seek-controls-help"));
         });

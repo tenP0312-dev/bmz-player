@@ -265,6 +265,8 @@ bmz-player songs import-beatoraja ~/beatoraja --dry-run --map /Volumes/BMS/songs
 - `path`は相対でも絶対でも読みます。`--map FROM=TO`（複数可）で、beatoraja側のパスの前半をBMZ側へ
   置き換えます（曲を移した場合、Macの`/Volumes/...`をWindowsの`E:/...`へ変える場合など）。
   BMZの曲root（有効なもの）の下に入らない行は数えてskipします。
+- 利用者が登録した有効な曲rootが0件のときは、`--dry-run`も含めて読み始めず、`songs add <PATH>`を促すエラーで止まります
+  （全部が「曲rootの外」になるだけの確認は役に立たないため。画面と同じ扱い）。同梱サンプルのrootは自動で足されるので数えません。
 - skipの理由は件数で出します：書庫内（BMZの`pack.zip!/entry`の規則と同じ判定。`!`だけでは書庫としない）、
   曲rootの外、ファイルなし、読めない、更新時刻が合わない、未対応のモード、不正なハッシュ。
   曲root下のファイルが1つも見つからないときは、ドライブ未接続の疑いを表示します。

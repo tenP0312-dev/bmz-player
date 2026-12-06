@@ -27,6 +27,9 @@ pub use real::{ArenaSlot, OpenError};
 #[cfg(not(feature = "arena"))]
 pub use stub::ArenaSlot;
 
+/// モード選択の「アリーナ」を選べるビルドか。feature `arena` が無いビルドでは選べない。
+pub const MODE_AVAILABLE: bool = cfg!(feature = "arena");
+
 /// Arena に伝える、いまの画面。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ArenaScreen {

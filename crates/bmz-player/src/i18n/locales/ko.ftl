@@ -1698,4 +1698,5 @@ front-mode-settings-description = BMZ 메뉴를 열어 설정을 바꿉니다.
 front-mode-exit = 종료
 front-mode-exit-description = BMZ Player를 종료합니다.
 front-mode-unavailable = 준비 중
+front-mode-arena-not-in-build = 이 빌드에는 포함되어 있지 않습니다
 front-mode-hint = 턴테이블·↑↓: 선택 / 홀수 건반·Enter·클릭: 결정 / 짝수 건반·Escape: 뒤로

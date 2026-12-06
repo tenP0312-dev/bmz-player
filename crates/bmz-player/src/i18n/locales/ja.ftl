@@ -1698,4 +1698,5 @@ front-mode-settings-description = BMZ メニューを開いて、設定を変え
 front-mode-exit = 終了
 front-mode-exit-description = BMZ Player を終了します。
 front-mode-unavailable = 準備中
+front-mode-arena-not-in-build = このビルドには入っていません
 front-mode-hint = 皿・↑↓で選択 / 奇数鍵・Enter・クリックで決定 / 偶数鍵・Escapeで戻る

@@ -146,6 +146,22 @@ impl ArenaSlot {
         }
     }
 
+    /// モード選択の「アリーナ」で選んだとき: `open` と同じ処理で接続する。
+    /// 開けなければ、モード選択に出す理由の翻訳キーを返す（何も作られていない）。
+    pub fn enter_mode(
+        &mut self,
+        profile_root: &Path,
+        profile_id: &str,
+        rule_mode: RuleMode,
+    ) -> Result<(), &'static str> {
+        self.open(profile_root, profile_id, rule_mode).map_err(|error| match error {
+            OpenError::NoCredentials => "arena-status-no-credentials",
+            OpenError::UnsupportedRule => "arena-status-unsupported-rule",
+            OpenError::EndpointRefused => "arena-open-endpoint-refused",
+            OpenError::StartFailed => "arena-open-start-failed",
+        })
+    }
+
     /// Arena を開く。ここで初めて BMS-IR のログインを読み、接続スレッドを作る。
     pub fn open(
         &mut self,

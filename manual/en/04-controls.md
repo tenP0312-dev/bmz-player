@@ -33,7 +33,7 @@ When you start BMZ Player, the title screen comes first, then mode select.
 On the title screen, press any key or button (or click) to go on to mode select.
 
 Mode select lists Normal play, Course / Dan, Arena, Settings and Quit.
-Arena is coming soon and cannot be chosen yet.
+Arena connects to BMS-IR Arena and goes to song select. If you are not logged in to BMS-IR, it shows why and stays on mode select. Going back to mode select disconnects it. In a build without Arena, it shows "Not in this build" and cannot be chosen.
 
 | Key | Action |
 | --- | --- |

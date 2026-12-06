@@ -1710,4 +1710,5 @@ front-mode-settings-description = Open the BMZ menu and change settings.
 front-mode-exit = Quit
 front-mode-exit-description = Quit BMZ Player.
 front-mode-unavailable = Coming soon
+front-mode-arena-not-in-build = Not in this build
 front-mode-hint = Turntable / Up, Down: select / Odd keys, Enter, click: confirm / Even keys, Escape: back

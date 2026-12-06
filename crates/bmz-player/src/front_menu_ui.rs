@@ -19,6 +19,8 @@ pub struct FrontMenuPanel {
     pub cursor: usize,
     /// 操作の案内。
     pub hint: String,
+    /// 直前の操作で入れなかった理由（アリーナにログインしていない等）。
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,6 +183,15 @@ fn build_mode_select(
                 Color32::from_gray(130),
             );
         }
+    }
+    if let Some(notice) = panel.notice.as_deref() {
+        ui.painter().text(
+            Pos2::new(screen.center().x, top + 70.0 + list_height + 58.0),
+            Align2::CENTER_CENTER,
+            notice,
+            FontId::proportional(16.0),
+            Color32::from_rgb(255, 150, 120),
+        );
     }
     ui.painter().text(
         Pos2::new(screen.center().x, top + 70.0 + list_height + 34.0),

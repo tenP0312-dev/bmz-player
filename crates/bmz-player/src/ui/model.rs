@@ -591,6 +591,8 @@ pub struct EguiLayer {
     pub(super) audio_device_picker: AudioDevicePickerState,
     /// 本体設定パネル: OBS scene list 取得状態。
     pub(super) obs_scene_picker: ObsScenePickerState,
+    /// 本体設定パネル: 手元カメラの一覧（更新ボタンを押したときだけ列挙）。
+    pub(super) hand_camera_picker: HandCameraPickerState,
     /// プロファイル設定パネル: IR ログインフォームの状態。
     pub(super) ir_login: IrLoginUiState,
     /// プロファイル設定パネル: IR device key 操作用の状態。

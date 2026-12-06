@@ -15,6 +15,7 @@ members = [
     "crates/bmz-skin-convert",
     "crates/bmz-video",
     "crates/bmz-ffmpeg",
+    "crates/bmz-camera",
     "crates/bmz-font",
     "crates/bmz-updater",
 ]

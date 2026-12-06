@@ -23,9 +23,10 @@ Environment:
   BMZ_FFMPEG_SOURCE_ARCHIVE       Use an existing source archive instead of downloading.
   BMZ_MACOS_DEPLOYMENT_TARGET     Minimum macOS version (default: 10.13).
 
-The build intentionally excludes libavdevice, libavfilter, external codec
-libraries, network protocols, and FFmpeg command-line programs. BMZ Player uses
-local-file demuxing/decoding plus software scaling/resampling only. Apple
+The build intentionally excludes libavfilter, external codec libraries, network
+protocols, and FFmpeg command-line programs. BMZ Player uses local-file
+demuxing/decoding plus software scaling/resampling, and libavdevice with only
+the avfoundation input device for the hand camera (docs/hand-camera.md). Apple
 Silicon targets require macOS 11.0 or newer.
 USAGE
 }
@@ -168,7 +169,11 @@ main() {
     "--disable-programs"
     "--disable-doc"
     "--disable-network"
-    "--disable-avdevice"
+    "--enable-avdevice"
+    "--disable-outdevs"
+    "--disable-indevs"
+    "--enable-avfoundation"
+    "--enable-indev=avfoundation"
     "--disable-avfilter"
     "--disable-encoders"
     "--disable-muxers"
@@ -200,7 +205,7 @@ main() {
   make -C "${source_dir}" -j "${jobs}"
   make -C "${source_dir}" install
 
-  [[ ! -e "${prefix}/lib/libavdevice.dylib" ]] || die "unexpected libavdevice build"
+  [[ -e "${prefix}/lib/libavdevice.dylib" ]] || die "libavdevice was not built (hand camera needs avfoundation)"
   [[ ! -e "${prefix}/lib/libavfilter.dylib" ]] || die "unexpected libavfilter build"
 
   local dylib

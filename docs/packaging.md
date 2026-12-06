@@ -317,6 +317,11 @@ BMZ Player.app/
 Finder / Dock上のiconは`Contents/Resources/bmz-player.icns`を
 `Info.plist`の`CFBundleIconFile`で参照します。
 
+手元カメラ（[hand-camera.md](hand-camera.md)）のため、`Info.plist`に`NSCameraUsageDescription`を入れます。
+これが無いと、macOSはカメラを開くアプリを強制終了します。FFmpegのビルドでは
+`libavdevice`をavfoundation入力だけ有効にして同梱します。配布物のカメラ許可の出し方は
+[手元カメラ](hand-camera.md#macos)を参照してください。
+
 同梱スキンは`resource_dir/skins`に置きます。編集したい場合はbundle内を直接
 変更せず、ユーザーが`data_dir/skins`へコピーしてユーザースキンとして選びます。
 Rust crateのlicense reportは`cargo-about`で
@@ -387,9 +392,9 @@ scripts/package-macos-app.sh --skip-rust-license-report
 公開用macOS artifactではHomebrewのFFmpeg bottleを同梱しません。bottleの
 deployment targetはrunner / Homebrew更新に追従して変わるため、
 `scripts/build-ffmpeg-macos.sh`でFFmpeg 9.1の公式source archiveを検証して
-artifactの最低対応OS向けshared libraryを作ります。BMZが使用しない`libavdevice` /
-`libavfilter`、encoder / muxer、外部codec library、network protocol、CLI programは
-無効化します。
+artifactの最低対応OS向けshared libraryを作ります。BMZが使用しない`libavfilter`、
+encoder / muxer、外部codec library、network protocol、CLI programは無効化します。
+`libavdevice`は手元カメラ用にavfoundation入力だけ有効にします。
 
 ```sh
 brew install nasm pkg-config

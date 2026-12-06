@@ -17,7 +17,8 @@ tar -xf "ffmpeg-${version}.tar.xz"
 cd "ffmpeg-${version}"
 args=(--prefix="$prefix" --arch=x86_64 --cpu=x86-64 --enable-shared
       --disable-static --disable-autodetect --disable-programs --disable-doc
-      --disable-network --disable-avdevice --disable-avfilter --disable-encoders
+      --disable-network --enable-avdevice --disable-outdevs --disable-indevs
+      --enable-indev=v4l2 --disable-avfilter --disable-encoders
       --disable-muxers --disable-debug --enable-pthreads --enable-zlib --enable-bzlib)
 ./configure "${args[@]}"
 {

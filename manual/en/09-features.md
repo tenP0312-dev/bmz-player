@@ -1,6 +1,6 @@
 # Feature guide
 
-Play against a replay or an IR score, or change how fast a song plays.
+Play against a replay or an IR score, or change how fast a song plays. It also covers the hand camera.
 
 ## G-BATTLE
 
@@ -31,3 +31,22 @@ To choose how BGM and key sounds play at the changed speed, use **FREQ AUDIO** r
 | UNPROCESSED | Sounds play at their original speed and pitch without processing. Slower speeds leave gaps between sounds, and faster speeds can make sounds overlap |
 
 Below 0, the game does not save the score, clear lamp, or replay, or submit the score to IR. DAN courses lock FREQ to 0 and always run at normal speed.
+
+## Hand camera
+
+You can show a webcam pointed at your hands on the play screen. Use it to show your hands on stream or in a recording without OBS.
+
+1. Go to Settings → **Video**, press "Refresh camera list" in "Hand camera", and choose your camera.
+2. Turn on "Use the hand camera".
+3. In "Display", choose whether to overlay it on the play screen or show it in the BGA frame.
+
+The camera is opened only on the play screen. While the setting is off, or no camera is chosen, the camera is not opened. The video is only shown on screen and is never saved or sent. It does appear in a full-screen recording or stream.
+
+If the camera cannot be used (permission not granted, unplugged, or an unsupported size or frame rate), only the video disappears and the game continues. When the camera comes back, it appears again on its own.
+
+Choose a video size and frame rate that your camera supports. Zoom, crop position, display position, and flipping can be changed from Settings and apply immediately. "Show in the BGA frame" is not shown in practice mode.
+
+### Camera permission
+
+- **macOS**: the OS asks the first time. If you declined, turn on BMZ Player in System Settings → Privacy & Security → Camera, then reopen BMZ Player.
+- **Windows**: in Settings → Privacy & security → Camera, turn on camera access and camera access for desktop apps.

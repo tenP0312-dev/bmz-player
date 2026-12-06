@@ -209,6 +209,35 @@ fn play_plan_applies_constant_fade_alpha_to_notes() {
 }
 
 #[test]
+fn play_plan_draws_hand_camera_overlay_only_when_present() {
+    let without = DrawPlan::from_scene(&AppSceneSnapshot::Play(RenderSnapshot::default()));
+    assert!(!without.commands.iter().any(|command| matches!(
+        command,
+        DrawCommand::Image { texture, .. } if *texture == HAND_CAMERA_TEXTURE
+    )));
+
+    let snapshot = RenderSnapshot {
+        screen_size: [1280, 720],
+        hand_camera: Some(crate::hand_camera::HandCameraOverlay {
+            texture_id: HAND_CAMERA_TEXTURE.0,
+            frame_size: [640, 480],
+            x_percent: 70.0,
+            y_percent: 5.0,
+            width_percent: 25.0,
+            opacity: 0.5,
+            view: Default::default(),
+        }),
+        ..Default::default()
+    };
+    let plan = DrawPlan::from_scene(&AppSceneSnapshot::Play(snapshot));
+    assert!(plan.commands.iter().any(|command| matches!(
+        command,
+        DrawCommand::Image { texture, tint, .. }
+            if *texture == HAND_CAMERA_TEXTURE && approx_eq(tint.a, 0.5)
+    )));
+}
+
+#[test]
 fn play_plan_renders_judge_area_and_processed_note_fallback() {
     let mut snapshot = RenderSnapshot {
         judge_area: true,

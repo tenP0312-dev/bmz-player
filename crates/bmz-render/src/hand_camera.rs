@@ -1,0 +1,260 @@
+//! 手元カメラの表示計算（切り抜き・拡大・位置・反転）。
+//!
+//! 映像（RGBA テクスチャ）は app 側が `HAND_CAMERA_TEXTURE` へ上げる。ここは
+//! 「枠の中のどこを、どう映すか」を決める純粋な計算だけを持つ。
+
+use crate::plan::{Rect, UvRect};
+
+/// 映す範囲と位置の調整値。意味は Arena oraja の HandCameraView と同じ。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HandCameraView {
+    pub flip_horizontal: bool,
+    pub flip_vertical: bool,
+    /// 拡大率。1.0〜4.0（100〜400%）。
+    pub zoom: f32,
+    /// 切り抜き位置。0〜1、0.5 が中央。映像全体に対する割合で、反転後の見た目の向き
+    /// （X は大きいほど右、Y は大きいほど下）。
+    pub crop_x: f32,
+    pub crop_y: f32,
+    /// 表示位置。枠の幅・高さに対する割合（-1〜1）。X は正で右、Y は正で下。
+    pub offset_x: f32,
+    pub offset_y: f32,
+}
+
+impl Default for HandCameraView {
+    fn default() -> Self {
+        Self {
+            flip_horizontal: false,
+            flip_vertical: false,
+            zoom: 1.0,
+            crop_x: 0.5,
+            crop_y: 0.5,
+            offset_x: 0.0,
+            offset_y: 0.0,
+        }
+    }
+}
+
+/// プレイ画面の上に重ねる手元カメラ。位置・大きさは画面に対する割合（0〜100%）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HandCameraOverlay {
+    pub texture_id: u32,
+    pub frame_size: [u32; 2],
+    /// 枠の左上の位置（画面に対する%）。
+    pub x_percent: f32,
+    pub y_percent: f32,
+    /// 枠の幅（画面に対する%）。高さは映像の縦横比から決める。
+    pub width_percent: f32,
+    pub opacity: f32,
+    pub view: HandCameraView,
+}
+
+/// 枠（正規化された描画領域）とその中の映像範囲。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HandCameraLayout {
+    pub rect: Rect,
+    pub uv: UvRect,
+}
+
+/// 映像全体のうち映す範囲（反転前、見た目の向きで 0〜1）の左上と大きさ。
+pub fn crop_window(view: &HandCameraView) -> (f32, f32, f32) {
+    let size = 1.0 / view.zoom.clamp(1.0, 4.0);
+    let place = |crop: f32| (crop.clamp(0.0, 1.0) - 0.5 + 0.5 - size / 2.0).clamp(0.0, 1.0 - size);
+    (place(view.crop_x), place(view.crop_y), size)
+}
+
+/// 枠 `frame` の中へ、映像の `crop_window` を `offset` ずらして映す。
+/// 枠の外へは出さない。枠の外へ全部ずれたときは `None`。
+pub fn layout_in_frame(frame: Rect, view: &HandCameraView) -> Option<HandCameraLayout> {
+    let (wx, wy, size) = crop_window(view);
+    let shifted_x = frame.x + view.offset_x.clamp(-1.0, 1.0) * frame.width;
+    let shifted_y = frame.y + view.offset_y.clamp(-1.0, 1.0) * frame.height;
+    let x0 = shifted_x.max(frame.x);
+    let y0 = shifted_y.max(frame.y);
+    let x1 = (shifted_x + frame.width).min(frame.x + frame.width);
+    let y1 = (shifted_y + frame.height).min(frame.y + frame.height);
+    if x1 - x0 <= f32::EPSILON || y1 - y0 <= f32::EPSILON {
+        return None;
+    }
+    // 見た目の向きでの uv。反転は最後に写す。
+    let u0 = wx + (x0 - shifted_x) / frame.width * size;
+    let u1 = wx + (x1 - shifted_x) / frame.width * size;
+    let v0 = wy + (y0 - shifted_y) / frame.height * size;
+    let v1 = wy + (y1 - shifted_y) / frame.height * size;
+    let (u0, u1) = if view.flip_horizontal { (1.0 - u0, 1.0 - u1) } else { (u0, u1) };
+    let (v0, v1) = if view.flip_vertical { (1.0 - v0, 1.0 - v1) } else { (v0, v1) };
+    Some(HandCameraLayout {
+        rect: Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
+        uv: UvRect { x: u0, y: v0, width: u1 - u0, height: v1 - v0 },
+    })
+}
+
+/// 重ね表示の枠（正規化キャンバス座標）。画面からはみ出さないよう収める。
+/// `canvas_aspect` はキャンバスの幅/高さ。
+pub fn overlay_frame(overlay: &HandCameraOverlay, canvas_aspect: f32) -> Option<Rect> {
+    let [frame_w, frame_h] = overlay.frame_size;
+    if frame_w == 0 || frame_h == 0 || canvas_aspect <= 0.0 || !canvas_aspect.is_finite() {
+        return None;
+    }
+    let width = (overlay.width_percent / 100.0).clamp(0.02, 1.0);
+    let mut height = width * (frame_h as f32 / frame_w as f32) * canvas_aspect;
+    let mut width = width;
+    if height > 1.0 {
+        width /= height;
+        height = 1.0;
+    }
+    let x = (overlay.x_percent / 100.0).clamp(0.0, 1.0 - width);
+    let y = (overlay.y_percent / 100.0).clamp(0.0, 1.0 - height);
+    Some(Rect { x, y, width, height })
+}
+
+/// 重ね表示の描画コマンド。映すものがなければ `None`。
+pub fn overlay_command(
+    overlay: &HandCameraOverlay,
+    canvas_aspect: f32,
+) -> Option<crate::plan::DrawCommand> {
+    let frame = overlay_frame(overlay, canvas_aspect)?;
+    let layout = layout_in_frame(frame, &overlay.view)?;
+    let alpha = overlay.opacity.clamp(0.0, 1.0);
+    if alpha <= 0.0 {
+        return None;
+    }
+    Some(crate::plan::DrawCommand::Image {
+        rect: layout.rect,
+        uv: layout.uv,
+        source_size: None,
+        texture: crate::plan::HAND_CAMERA_TEXTURE,
+        tint: crate::plan::Color::rgba(1.0, 1.0, 1.0, alpha),
+        blend: crate::skin::BlendMode::Normal,
+        linear_filter: true,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAME: Rect = Rect { x: 0.2, y: 0.1, width: 0.4, height: 0.3 };
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-5
+    }
+
+    #[test]
+    fn default_view_shows_whole_frame() {
+        let layout = layout_in_frame(FRAME, &HandCameraView::default()).unwrap();
+        let (r, uv) = (layout.rect, layout.uv);
+        assert!(close(r.x, FRAME.x) && close(r.y, FRAME.y));
+        assert!(close(r.width, FRAME.width) && close(r.height, FRAME.height));
+        assert!(close(uv.x, 0.0) && close(uv.y, 0.0));
+        assert!(close(uv.width, 1.0) && close(uv.height, 1.0));
+    }
+
+    #[test]
+    fn crop_position_is_inert_without_zoom() {
+        let view = HandCameraView { crop_x: 0.0, crop_y: 1.0, ..Default::default() };
+        assert_eq!(crop_window(&view), (0.0, 0.0, 1.0));
+    }
+
+    #[test]
+    fn zoom_halves_the_window_and_crop_moves_it_within_the_video() {
+        let center = HandCameraView { zoom: 2.0, ..Default::default() };
+        assert_eq!(crop_window(&center), (0.25, 0.25, 0.5));
+        let left_top = HandCameraView { zoom: 2.0, crop_x: 0.0, crop_y: 0.0, ..Default::default() };
+        assert_eq!(crop_window(&left_top), (0.0, 0.0, 0.5));
+        let right_bottom =
+            HandCameraView { zoom: 2.0, crop_x: 1.0, crop_y: 1.0, ..Default::default() };
+        assert_eq!(crop_window(&right_bottom), (0.5, 0.5, 0.5));
+        let one_percent = HandCameraView { zoom: 2.0, crop_x: 0.51, ..Default::default() };
+        assert!(close(crop_window(&one_percent).0, 0.26));
+    }
+
+    #[test]
+    fn zoom_is_limited_to_400_percent() {
+        let view = HandCameraView { zoom: 9.0, ..Default::default() };
+        assert_eq!(crop_window(&view).2, 0.25);
+        let view = HandCameraView { zoom: 0.1, ..Default::default() };
+        assert_eq!(crop_window(&view).2, 1.0);
+    }
+
+    #[test]
+    fn flip_mirrors_uv_and_both_flips_rotate_180() {
+        let h = HandCameraView { flip_horizontal: true, ..Default::default() };
+        let uv = layout_in_frame(FRAME, &h).unwrap().uv;
+        assert!(close(uv.x, 1.0) && close(uv.width, -1.0), "{uv:?}");
+        assert!(close(uv.y, 0.0) && close(uv.height, 1.0), "{uv:?}");
+        let both =
+            HandCameraView { flip_horizontal: true, flip_vertical: true, ..Default::default() };
+        let uv = layout_in_frame(FRAME, &both).unwrap().uv;
+        assert!(close(uv.x, 1.0) && close(uv.width, -1.0), "{uv:?}");
+        assert!(close(uv.y, 1.0) && close(uv.height, -1.0), "{uv:?}");
+    }
+
+    #[test]
+    fn crop_x_follows_the_flipped_picture() {
+        // 左右反転しても「Xが大きいほど見た目で右」。見た目の右半分は元映像の左半分。
+        let view =
+            HandCameraView { zoom: 2.0, crop_x: 1.0, flip_horizontal: true, ..Default::default() };
+        let uv = layout_in_frame(FRAME, &view).unwrap().uv;
+        assert!(close(uv.x, 0.5) && close(uv.width, -0.5), "{uv:?}");
+    }
+
+    #[test]
+    fn offset_shifts_inside_the_frame_and_never_leaves_it() {
+        let view = HandCameraView { offset_x: 0.5, ..Default::default() };
+        let layout = layout_in_frame(FRAME, &view).unwrap();
+        assert!(close(layout.rect.x, FRAME.x + FRAME.width * 0.5));
+        assert!(close(layout.rect.width, FRAME.width * 0.5));
+        assert!(close(layout.rect.x + layout.rect.width, FRAME.x + FRAME.width));
+        assert!(close(layout.uv.x, 0.0) && close(layout.uv.width, 0.5));
+        let view = HandCameraView { offset_y: -0.25, ..Default::default() };
+        let layout = layout_in_frame(FRAME, &view).unwrap();
+        assert!(close(layout.rect.y, FRAME.y));
+        assert!(close(layout.uv.y, 0.25) && close(layout.uv.height, 0.75));
+        let gone = HandCameraView { offset_x: 1.0, ..Default::default() };
+        assert!(layout_in_frame(FRAME, &gone).is_none());
+    }
+
+    fn overlay() -> HandCameraOverlay {
+        HandCameraOverlay {
+            texture_id: 24,
+            frame_size: [640, 480],
+            x_percent: 76.0,
+            y_percent: 3.0,
+            width_percent: 22.0,
+            opacity: 1.0,
+            view: HandCameraView::default(),
+        }
+    }
+
+    #[test]
+    fn overlay_height_follows_video_and_canvas_aspect() {
+        let rect = overlay_frame(&overlay(), 16.0 / 9.0).unwrap();
+        assert!(close(rect.width, 0.22));
+        assert!(close(rect.height, 0.22 * 0.75 * 16.0 / 9.0));
+    }
+
+    #[test]
+    fn overlay_stays_on_screen() {
+        let mut o = overlay();
+        o.x_percent = 100.0;
+        o.y_percent = 100.0;
+        let rect = overlay_frame(&o, 16.0 / 9.0).unwrap();
+        assert!(close(rect.x + rect.width, 1.0) && close(rect.y + rect.height, 1.0));
+        o.width_percent = 100.0;
+        let rect = overlay_frame(&o, 1.0).unwrap();
+        assert!(rect.height <= 1.0 && rect.width <= 1.0);
+    }
+
+    #[test]
+    fn invisible_or_empty_overlay_draws_nothing() {
+        let mut o = overlay();
+        o.opacity = 0.0;
+        assert!(overlay_command(&o, 1.6).is_none());
+        let mut o = overlay();
+        o.frame_size = [0, 0];
+        assert!(overlay_command(&o, 1.6).is_none());
+        assert!(overlay_command(&overlay(), 0.0).is_none());
+        assert!(overlay_command(&overlay(), 1.6).is_some());
+    }
+}

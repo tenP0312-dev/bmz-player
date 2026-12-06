@@ -46,6 +46,8 @@ pub const PLAY_BACKBMP_TEXTURE: TextureId = TextureId(21);
 pub const SELECT_BANNER_TEXTURE: TextureId = TextureId(22);
 /// Play中のアニメーション `#STAGEFILE` のフレーム。runtime image IDは100のまま。
 pub const PLAY_PRESENTATION_TEXTURE: TextureId = TextureId(23);
+/// プレイ画面の手元カメラ映像。app が最新フレームを上げる。
+pub const HAND_CAMERA_TEXTURE: TextureId = TextureId(24);
 /// 譜面 BGA (静止画/動画) 用テクスチャ ID の起点。
 /// beatoraja スキンは scene ごとに 10000 刻み (play=10000, select=20000, …) を使うため、
 /// 20000 帯に置くと select スキン PNG をプレイ中に上書きし、リザルト復帰後も背景が壊れたままになる。

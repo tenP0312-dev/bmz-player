@@ -29,6 +29,11 @@ export PKG_CONFIG_PATH=/opt/homebrew/lib/pkgconfig:/opt/homebrew/opt/ffmpeg/lib/
 Intel Macのように`/opt/homebrew`でない場合は、`brew --prefix`の下の`lib/pkgconfig`を指定します。
 （実機での確認結果は[Issue #42](https://github.com/tenP0312-dev/bmz-player/issues/42)）
 
+### 手元カメラの許可（開発ビルド）
+
+ターミナルから起動した開発ビルドでは、カメラの許可がターミナルアプリに対して出ます。
+手順は[手元カメラ](hand-camera.md#macos)を参照してください。HomebrewのFFmpegはlibavdevice（avfoundation）を含みます。
+
 ## ビルド識別情報
 
 `bmz-player`はGitのHEADとコードのdirty状態をビルド時に記録します。

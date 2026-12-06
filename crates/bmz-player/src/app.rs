@@ -227,6 +227,7 @@ mod download_flow;
 mod event_loop_probe;
 mod frame_flow;
 mod frame_runtime;
+mod hand_camera_flow;
 mod input_resolve;
 mod input_runtime;
 mod integration_support;
@@ -926,6 +927,8 @@ struct WinitApp {
     ui: UiRuntimeState,
     /// タイトル・モード選択。`stage()` が `Some` の間は選曲より前の画面を出す。
     front: FrontMenuRuntime,
+    /// 手元カメラ。OFF・デバイス未選択・プレイ以外の画面では何も開かない。
+    hand_camera: crate::hand_camera::HandCameraRuntime,
     course_editor_cache: course_editor::CourseEditorDataCache,
 }
 

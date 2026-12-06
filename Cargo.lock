@@ -632,6 +632,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmz-camera"
+version = "0.5.4"
+dependencies = [
+ "bmz-ffmpeg",
+ "ffmpeg-next",
+ "libc",
+ "tracing",
+]
+
+[[package]]
 name = "bmz-chart"
 version = "0.5.4"
 dependencies = [
@@ -712,6 +722,7 @@ dependencies = [
  "base64",
  "bmz-arena",
  "bmz-audio",
+ "bmz-camera",
  "bmz-chart",
  "bmz-core",
  "bmz-gameplay",

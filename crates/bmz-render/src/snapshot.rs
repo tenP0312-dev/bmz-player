@@ -369,6 +369,8 @@ pub struct PlayNoteGraphs {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RenderSnapshot {
+    /// 手元カメラの重ね表示。映すものがなければ `None`（BGA 枠表示は `bga_base` に入る）。
+    pub hand_camera: Option<crate::hand_camera::HandCameraOverlay>,
     /// Actual output PCM, 32 logarithmic frequency bands normalized to 0..1.
     pub audio_spectrum: [f32; 32],
     /// Physical output dimensions injected by Renderer before skin evaluation.

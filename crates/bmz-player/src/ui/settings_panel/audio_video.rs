@@ -358,6 +358,8 @@ pub(super) fn build_audio_video_settings_sections(
                 });
             ui.label(tr!(text, "settings-video-apply-help"));
         });
+
+    super::hand_camera::build_hand_camera_section(ui, config, text, state.hand_camera_picker);
 }
 
 fn fullscreen_monitor_label(

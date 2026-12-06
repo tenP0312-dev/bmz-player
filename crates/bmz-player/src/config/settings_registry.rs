@@ -33,6 +33,9 @@ impl SettingsEntryId {
         Self::SystemBgmVolume,
         Self::SystemSeVolume,
         Self::SongPreviewMode,
+        Self::AutoKeysound,
+        Self::AutoKeysoundFallback,
+        Self::AutoKeysoundMine,
     ];
 
     pub const JUDGE_ENTRIES: &'static [Self] = &[

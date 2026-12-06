@@ -681,8 +681,6 @@ impl EguiLayer {
                             ui,
                             window,
                             app_config,
-                            profile_config,
-                            show_fps,
                             settings_editable,
                             difficulty_tables,
                             text,

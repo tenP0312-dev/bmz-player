@@ -1,0 +1,236 @@
+//! 手元カメラ（Webカメラ）の本体設定。このPCだけの設定として app config に保存する。
+//!
+//! 既定は OFF。OFF の間と、ON でもデバイス未選択の間は、カメラの列挙も取得もしない。
+//! 範囲外の値は [`HandCameraConfig::normalized`] で丸める。
+
+use serde::{Deserialize, Serialize};
+
+pub const WIDTH_RANGE: (u32, u32) = (160, 1920);
+pub const HEIGHT_RANGE: (u32, u32) = (120, 1080);
+pub const FPS_RANGE: (u32, u32) = (1, 60);
+pub const ZOOM_RANGE: (u32, u32) = (100, 400);
+pub const CROP_RANGE: (u32, u32) = (0, 100);
+pub const OFFSET_RANGE: (i32, i32) = (-100, 100);
+/// 重ね表示の幅（画面に対する%）。
+pub const OVERLAY_WIDTH_RANGE: (u32, u32) = (5, 100);
+
+/// 設定画面に出す、よく使う大きさと FPS。
+pub const COMMON_SIZES: [(u32, u32); 5] =
+    [(320, 240), (640, 480), (800, 600), (1280, 720), (1920, 1080)];
+pub const COMMON_FPS: [u32; 4] = [15, 24, 30, 60];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandCameraDisplayMode {
+    /// プレイ画面の上に、位置・大きさ・不透明度を決めて重ねる。
+    #[default]
+    Overlay,
+    /// BGA の代わりに BGA 枠へ映す。カメラが映るまでは通常の BGA。練習モードでは映さない。
+    BgaFrame,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HandCameraConfig {
+    pub enabled: bool,
+    /// 選んだカメラの名前。開くたびに探し直し、見つからなければ別のカメラにはつながない。
+    pub device_name: String,
+    /// 取れれば固有ID（Windows は DirectShow の Alternative name、Linux は `/dev/videoN`）。
+    pub device_id: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub display: HandCameraDisplayMode,
+    pub flip_horizontal: bool,
+    pub flip_vertical: bool,
+    /// 拡大率（%）。
+    pub zoom_percent: u32,
+    /// 切り抜き位置 X / Y（%、50 が中央）。
+    pub crop_x_percent: u32,
+    pub crop_y_percent: u32,
+    /// 表示位置 X / Y（枠に対する%）。
+    pub offset_x_percent: i32,
+    pub offset_y_percent: i32,
+    /// 重ね表示の左上の位置と幅（画面に対する%）。
+    pub overlay_x_percent: u32,
+    pub overlay_y_percent: u32,
+    pub overlay_width_percent: u32,
+    /// 重ね表示の不透明度（%）。
+    pub overlay_opacity_percent: u32,
+}
+
+impl Default for HandCameraConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            device_name: String::new(),
+            device_id: String::new(),
+            width: 640,
+            height: 480,
+            fps: 30,
+            display: HandCameraDisplayMode::Overlay,
+            flip_horizontal: false,
+            flip_vertical: false,
+            zoom_percent: 100,
+            crop_x_percent: 50,
+            crop_y_percent: 50,
+            offset_x_percent: 0,
+            offset_y_percent: 0,
+            overlay_x_percent: 76,
+            overlay_y_percent: 3,
+            overlay_width_percent: 22,
+            overlay_opacity_percent: 100,
+        }
+    }
+}
+
+impl HandCameraConfig {
+    /// すべての値を範囲内へ丸めた設定。
+    pub fn normalized(&self) -> Self {
+        let clamp = |value: u32, (low, high): (u32, u32)| value.clamp(low, high);
+        Self {
+            width: clamp(self.width, WIDTH_RANGE),
+            height: clamp(self.height, HEIGHT_RANGE),
+            fps: clamp(self.fps, FPS_RANGE),
+            zoom_percent: clamp(self.zoom_percent, ZOOM_RANGE),
+            crop_x_percent: clamp(self.crop_x_percent, CROP_RANGE),
+            crop_y_percent: clamp(self.crop_y_percent, CROP_RANGE),
+            offset_x_percent: self.offset_x_percent.clamp(OFFSET_RANGE.0, OFFSET_RANGE.1),
+            offset_y_percent: self.offset_y_percent.clamp(OFFSET_RANGE.0, OFFSET_RANGE.1),
+            overlay_x_percent: self.overlay_x_percent.min(100),
+            overlay_y_percent: self.overlay_y_percent.min(100),
+            overlay_width_percent: clamp(self.overlay_width_percent, OVERLAY_WIDTH_RANGE),
+            overlay_opacity_percent: self.overlay_opacity_percent.min(100),
+            ..self.clone()
+        }
+    }
+
+    /// カメラを開く条件を満たすか。OFF またはデバイス未選択なら開かない。
+    pub fn wants_capture(&self) -> bool {
+        self.enabled && !self.device_name.trim().is_empty()
+    }
+
+    /// 取得側へ渡す設定。これが変わったときだけカメラを開き直す。
+    pub fn capture_settings(&self) -> bmz_camera::CaptureSettings {
+        let config = self.normalized();
+        bmz_camera::CaptureSettings {
+            device_name: config.device_name,
+            device_id: config.device_id,
+            width: config.width,
+            height: config.height,
+            fps: config.fps,
+        }
+    }
+
+    /// 表示の調整値。カメラを開き直さずに次のフレームから反映する。
+    pub fn view(&self) -> bmz_render::hand_camera::HandCameraView {
+        let config = self.normalized();
+        bmz_render::hand_camera::HandCameraView {
+            flip_horizontal: config.flip_horizontal,
+            flip_vertical: config.flip_vertical,
+            zoom: config.zoom_percent as f32 / 100.0,
+            crop_x: config.crop_x_percent as f32 / 100.0,
+            crop_y: config.crop_y_percent as f32 / 100.0,
+            offset_x: config.offset_x_percent as f32 / 100.0,
+            offset_y: config.offset_y_percent as f32 / 100.0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_is_off_and_does_not_want_capture() {
+        let config = HandCameraConfig::default();
+        assert!(!config.enabled);
+        assert!(!config.wants_capture());
+        assert_eq!(config.normalized(), config);
+    }
+
+    #[test]
+    fn enabled_without_device_does_not_want_capture() {
+        let config = HandCameraConfig { enabled: true, ..Default::default() };
+        assert!(!config.wants_capture());
+        let config = HandCameraConfig { device_name: "  ".into(), ..config };
+        assert!(!config.wants_capture());
+        let config = HandCameraConfig { device_name: "Cam".into(), ..config };
+        assert!(config.wants_capture());
+        let off = HandCameraConfig { enabled: false, ..config };
+        assert!(!off.wants_capture());
+    }
+
+    #[test]
+    fn values_are_rounded_into_their_ranges() {
+        let wild = HandCameraConfig {
+            width: 99_999,
+            height: 1,
+            fps: 0,
+            zoom_percent: 1000,
+            crop_x_percent: 500,
+            crop_y_percent: 101,
+            offset_x_percent: -500,
+            offset_y_percent: 500,
+            overlay_x_percent: 300,
+            overlay_y_percent: 101,
+            overlay_width_percent: 0,
+            overlay_opacity_percent: 400,
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!((wild.width, wild.height, wild.fps), (1920, 120, 1));
+        assert_eq!((wild.zoom_percent, wild.crop_x_percent, wild.crop_y_percent), (400, 100, 100));
+        assert_eq!((wild.offset_x_percent, wild.offset_y_percent), (-100, 100));
+        assert_eq!((wild.overlay_x_percent, wild.overlay_y_percent), (100, 100));
+        assert_eq!((wild.overlay_width_percent, wild.overlay_opacity_percent), (5, 100));
+        let low = HandCameraConfig { width: 0, height: 5000, fps: 999, ..Default::default() }
+            .normalized();
+        assert_eq!((low.width, low.height, low.fps), (160, 1080, 60));
+    }
+
+    #[test]
+    fn missing_and_unknown_fields_fall_back_to_defaults() {
+        let parsed: HandCameraConfig =
+            toml::from_str("enabled = true\nzoom_percent = 250\n").unwrap();
+        assert!(parsed.enabled);
+        assert_eq!(parsed.zoom_percent, 250);
+        assert_eq!(parsed.width, 640);
+        assert_eq!(parsed.display, HandCameraDisplayMode::Overlay);
+        let parsed: HandCameraConfig = toml::from_str("display = \"bga_frame\"").unwrap();
+        assert_eq!(parsed.display, HandCameraDisplayMode::BgaFrame);
+    }
+
+    #[test]
+    fn view_and_capture_settings_use_rounded_values() {
+        let config = HandCameraConfig {
+            device_name: "Cam".into(),
+            width: 5,
+            zoom_percent: 9999,
+            offset_x_percent: -20,
+            flip_horizontal: true,
+            ..Default::default()
+        };
+        assert_eq!(config.capture_settings().width, 160);
+        let view = config.view();
+        assert_eq!(view.zoom, 4.0);
+        assert_eq!(view.offset_x, -0.2);
+        assert!(view.flip_horizontal && !view.flip_vertical);
+    }
+
+    #[test]
+    fn display_changes_do_not_change_capture_settings() {
+        let base =
+            HandCameraConfig { enabled: true, device_name: "Cam".into(), ..Default::default() };
+        let tweaked = HandCameraConfig {
+            flip_horizontal: true,
+            zoom_percent: 300,
+            crop_x_percent: 10,
+            offset_y_percent: 30,
+            overlay_opacity_percent: 40,
+            display: HandCameraDisplayMode::BgaFrame,
+            ..base.clone()
+        };
+        assert_eq!(base.capture_settings(), tweaked.capture_settings());
+    }
+}

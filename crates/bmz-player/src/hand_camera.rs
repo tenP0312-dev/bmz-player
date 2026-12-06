@@ -1,0 +1,441 @@
+//! 手元カメラのアプリ側の管理。
+//!
+//! 取得は `bmz-camera` の専用スレッドが行い、ここは「いつ開くか」「最新フレームを
+//! どう表示へ渡すか」だけを決める。描画スレッドはデバイスを開かず、最新フレームを
+//! GPU へ上げるだけ。gameplay スレッドと音声には関わらない。
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use bmz_camera::{CameraCapture, CameraFrame, CaptureStatus, CaptureTimings, Opener};
+use bmz_render::hand_camera::{HandCameraOverlay, HandCameraView, crop_window};
+use bmz_render::plan::HAND_CAMERA_TEXTURE;
+use bmz_render::snapshot::{DisplayBgaFrame, RenderSnapshot};
+
+use crate::config::hand_camera::{HandCameraConfig, HandCameraDisplayMode};
+
+/// カメラを開く・閉じる判断と、最新フレームの保持。
+pub struct HandCameraRuntime {
+    capture: Option<CameraCapture>,
+    opener: Arc<Opener>,
+    timings: CaptureTimings,
+    /// GPU に上げ済みの内容。同じなら再アップロードしない。
+    uploaded: Option<UploadedFrame>,
+    upload_error_logged: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct UploadedFrame {
+    seq: u64,
+    /// BGA 枠表示では切り出した内容が表示設定で変わる。重ね表示は `None`。
+    baked: Option<BakeKey>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct BakeKey {
+    view: [u32; 7],
+}
+
+impl HandCameraRuntime {
+    pub fn new() -> Self {
+        Self::with_opener(bmz_camera::ffmpeg_opener(), CaptureTimings::default())
+    }
+
+    pub fn with_opener(opener: Arc<Opener>, timings: CaptureTimings) -> Self {
+        Self { capture: None, opener, timings, uploaded: None, upload_error_logged: false }
+    }
+
+    /// 設定と「今カメラが要る画面か」に合わせて取得の開始・停止・開き直しをする。
+    ///
+    /// OFF・デバイス未選択・プレイ画面以外では何も開かず、開いていれば閉じる。
+    /// 表示の調整値が変わっても開き直さない（取得設定が変わったときだけ）。
+    pub fn sync(&mut self, config: &HandCameraConfig, needed: bool) {
+        if !(needed && config.wants_capture()) {
+            self.capture = None;
+            self.uploaded = None;
+            return;
+        }
+        let settings = config.capture_settings();
+        if self.capture.as_ref().is_some_and(|capture| capture.settings() == &settings) {
+            return;
+        }
+        self.uploaded = None;
+        self.capture =
+            Some(CameraCapture::spawn(settings, self.timings.clone(), self.opener.clone()));
+    }
+
+    /// GPU への転送に失敗したとき。映像だけ消し、ログは1回だけ残す。
+    pub fn report_upload_error(&mut self, error: &str) {
+        self.uploaded = None;
+        if !std::mem::replace(&mut self.upload_error_logged, true) {
+            tracing::warn!(%error, "手元カメラの映像を転送できません");
+        }
+    }
+
+    pub fn is_capturing(&self) -> bool {
+        self.capture.is_some()
+    }
+
+    pub fn status(&self) -> Option<CaptureStatus> {
+        self.capture.as_ref().map(CameraCapture::status)
+    }
+
+    /// 最後の取得から1秒以内のフレーム。古い映像は出さない。
+    pub fn fresh_frame(&self, now: Instant) -> Option<Arc<CameraFrame>> {
+        self.capture.as_ref()?.latest_fresh(now)
+    }
+
+    /// プレイ画面のスナップショットへ手元カメラの表示を足す。
+    ///
+    /// 戻り値は GPU へ上げるべきテクスチャ（`None` なら上げ済みか、映すものがない）。
+    pub fn apply_to_snapshot(
+        &mut self,
+        snapshot: &mut RenderSnapshot,
+        config: &HandCameraConfig,
+        practice_mode: bool,
+        now: Instant,
+    ) -> Option<CameraTexture> {
+        let frame = self.fresh_frame(now)?;
+        let view = config.view();
+        match config.display {
+            HandCameraDisplayMode::Overlay => {
+                snapshot.hand_camera = Some(HandCameraOverlay {
+                    texture_id: HAND_CAMERA_TEXTURE.0,
+                    frame_size: [frame.width, frame.height],
+                    x_percent: config.normalized().overlay_x_percent as f32,
+                    y_percent: config.normalized().overlay_y_percent as f32,
+                    width_percent: config.normalized().overlay_width_percent as f32,
+                    opacity: config.normalized().overlay_opacity_percent as f32 / 100.0,
+                    view,
+                });
+                self.take_upload(&frame, None, || (frame.rgba.clone(), frame.width, frame.height))
+            }
+            HandCameraDisplayMode::BgaFrame => {
+                // 練習モードではBGA枠に練習設定が出るため映さない。
+                if practice_mode {
+                    return None;
+                }
+                let key = bake_key(&view);
+                let texture = self.take_upload(&frame, Some(key), || bake_window(&frame, &view));
+                // 映る間だけ BGA を置き換える。映るまでは通常の BGA のまま。
+                let (width, height) = baked_size(&frame, &view);
+                snapshot.bga_base = Some(DisplayBgaFrame::opaque(
+                    HAND_CAMERA_TEXTURE.0,
+                    width as f32,
+                    height as f32,
+                ));
+                snapshot.bga_layer = None;
+                snapshot.bga_layer2 = None;
+                snapshot.bga_poor = None;
+                texture
+            }
+        }
+    }
+
+    fn take_upload(
+        &mut self,
+        frame: &CameraFrame,
+        baked: Option<BakeKey>,
+        build: impl FnOnce() -> (Vec<u8>, u32, u32),
+    ) -> Option<CameraTexture> {
+        let current = UploadedFrame { seq: frame.seq, baked };
+        if self.uploaded.as_ref() == Some(&current) {
+            return None;
+        }
+        self.uploaded = Some(current);
+        let (rgba, width, height) = build();
+        Some(CameraTexture { rgba, width, height })
+    }
+}
+
+impl Default for HandCameraRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// GPU へ上げるテクスチャ内容。
+pub struct CameraTexture {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn bake_key(view: &HandCameraView) -> BakeKey {
+    let q = |value: f32| (value * 1000.0).round() as i64 as u32;
+    BakeKey {
+        view: [
+            u32::from(view.flip_horizontal) | (u32::from(view.flip_vertical) << 1),
+            q(view.zoom),
+            q(view.crop_x),
+            q(view.crop_y),
+            q(view.offset_x),
+            q(view.offset_y),
+            0,
+        ],
+    }
+}
+
+/// BGA 枠表示で切り出す範囲（元映像のピクセル）。
+///
+/// 枠の大きさと拡大方法はスキンが決めるため、アプリ側では映す範囲だけを切り出す。
+/// 表示位置のずれは、映す範囲を逆向きに動かして表す（範囲は映像の端で止まる）。
+fn bake_rect(frame_size: [u32; 2], view: &HandCameraView) -> [u32; 4] {
+    let (mut wx, mut wy, size) = crop_window(view);
+    wx = (wx - view.offset_x.clamp(-1.0, 1.0) * size).clamp(0.0, 1.0 - size);
+    wy = (wy - view.offset_y.clamp(-1.0, 1.0) * size).clamp(0.0, 1.0 - size);
+    let [fw, fh] = frame_size;
+    let w = ((size * fw as f32).round() as u32).clamp(1, fw);
+    let h = ((size * fh as f32).round() as u32).clamp(1, fh);
+    let x = ((wx * fw as f32).round() as u32).min(fw - w);
+    let y = ((wy * fh as f32).round() as u32).min(fh - h);
+    [x, y, w, h]
+}
+
+fn baked_size(frame: &CameraFrame, view: &HandCameraView) -> (u32, u32) {
+    let [_, _, w, h] = bake_rect([frame.width, frame.height], view);
+    (w, h)
+}
+
+/// 見た目の向き（反転後）の範囲を切り出した RGBA。
+fn bake_window(frame: &CameraFrame, view: &HandCameraView) -> (Vec<u8>, u32, u32) {
+    let [x, y, w, h] = bake_rect([frame.width, frame.height], view);
+    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+    // 反転は見た目の向きの範囲に対して行う。見た目の範囲は反転前の元映像では鏡像の位置にある。
+    let src_x = if view.flip_horizontal { frame.width - x - w } else { x };
+    let src_y = if view.flip_vertical { frame.height - y - h } else { y };
+    for row in 0..h {
+        let source_row = if view.flip_vertical { src_y + (h - 1 - row) } else { src_y + row };
+        let start = (source_row as usize * frame.width as usize + src_x as usize) * 4;
+        let line = &frame.rgba[start..start + w as usize * 4];
+        if view.flip_horizontal {
+            out.extend(line.chunks_exact(4).rev().flatten());
+        } else {
+            out.extend_from_slice(line);
+        }
+    }
+    (out, w, h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    fn config(enabled: bool, device: &str) -> HandCameraConfig {
+        HandCameraConfig { enabled, device_name: device.into(), ..Default::default() }
+    }
+
+    struct Counting(Arc<AtomicUsize>);
+    fn counting_runtime() -> (HandCameraRuntime, Arc<AtomicUsize>) {
+        let opens = Arc::new(AtomicUsize::new(0));
+        let counter = Counting(opens.clone());
+        let opener: Arc<Opener> = Arc::new(move |_, _, _| {
+            counter.0.fetch_add(1, Ordering::Relaxed);
+            Err("no camera in tests".to_string())
+        });
+        let timings = CaptureTimings {
+            retry_delays: vec![Duration::from_secs(60)],
+            ..CaptureTimings::default()
+        };
+        (HandCameraRuntime::with_opener(opener, timings), opens)
+    }
+
+    fn wait_for(opens: &AtomicUsize, count: usize) {
+        for _ in 0..200 {
+            if opens.load(Ordering::Relaxed) >= count {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("opener was not called {count} times");
+    }
+
+    #[test]
+    fn off_or_no_device_or_wrong_screen_creates_nothing() {
+        let (mut runtime, opens) = counting_runtime();
+        runtime.sync(&config(false, "Cam"), true);
+        runtime.sync(&config(true, ""), true);
+        runtime.sync(&config(true, "Cam"), false);
+        assert!(!runtime.is_capturing());
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(opens.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn opens_once_for_play_and_closes_on_leaving_or_turning_off() {
+        let (mut runtime, opens) = counting_runtime();
+        let on = config(true, "Cam");
+        runtime.sync(&on, true);
+        runtime.sync(&on, true);
+        assert!(runtime.is_capturing());
+        wait_for(&opens, 1);
+        runtime.sync(&on, false);
+        assert!(!runtime.is_capturing());
+        runtime.sync(&on, true);
+        wait_for(&opens, 2);
+        runtime.sync(&config(false, "Cam"), true);
+        assert!(!runtime.is_capturing());
+    }
+
+    #[test]
+    fn display_changes_do_not_reopen_but_capture_changes_do() {
+        let (mut runtime, opens) = counting_runtime();
+        let base = config(true, "Cam");
+        runtime.sync(&base, true);
+        wait_for(&opens, 1);
+        let tweaked = HandCameraConfig {
+            flip_horizontal: true,
+            zoom_percent: 250,
+            display: HandCameraDisplayMode::BgaFrame,
+            ..base.clone()
+        };
+        runtime.sync(&tweaked, true);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(opens.load(Ordering::Relaxed), 1);
+        runtime.sync(&HandCameraConfig { fps: 15, ..base }, true);
+        wait_for(&opens, 2);
+    }
+
+    #[test]
+    fn open_failure_leaves_snapshot_untouched() {
+        let (mut runtime, opens) = counting_runtime();
+        let on = config(true, "Cam");
+        runtime.sync(&on, true);
+        wait_for(&opens, 1);
+        let mut snapshot = RenderSnapshot::default();
+        assert!(runtime.apply_to_snapshot(&mut snapshot, &on, false, Instant::now()).is_none());
+        assert!(snapshot.hand_camera.is_none() && snapshot.bga_base.is_none());
+    }
+
+    struct Steady;
+    impl bmz_camera::FrameSource for Steady {
+        fn next_frame(&mut self) -> Result<Option<CameraFrame>, String> {
+            std::thread::sleep(Duration::from_millis(100));
+            Ok(Some(CameraFrame {
+                width: 4,
+                height: 2,
+                rgba: vec![9; 32],
+                seq: 0,
+                captured_at: Instant::now(),
+            }))
+        }
+    }
+
+    fn streaming_runtime(stale_after: Duration) -> HandCameraRuntime {
+        let opener: Arc<Opener> = Arc::new(|_, _, _| Ok(Box::new(Steady)));
+        let timings = CaptureTimings { stale_after, ..CaptureTimings::default() };
+        HandCameraRuntime::with_opener(opener, timings)
+    }
+
+    fn wait_for_frame(runtime: &HandCameraRuntime) {
+        for _ in 0..300 {
+            if runtime.fresh_frame(Instant::now()).is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no frame arrived");
+    }
+
+    #[test]
+    fn overlay_is_added_and_uploaded_once_per_frame() {
+        let mut runtime = streaming_runtime(Duration::from_secs(5));
+        let on = config(true, "Cam");
+        runtime.sync(&on, true);
+        wait_for_frame(&runtime);
+        let mut snapshot = RenderSnapshot::default();
+        let first = runtime.apply_to_snapshot(&mut snapshot, &on, false, Instant::now());
+        assert!(first.is_some_and(|t| (t.width, t.height) == (4, 2) && t.rgba.len() == 32));
+        let overlay = snapshot.hand_camera.expect("overlay");
+        assert_eq!(overlay.frame_size, [4, 2]);
+        assert_eq!(overlay.width_percent, 22.0);
+        assert!(snapshot.bga_base.is_none());
+        // 同じフレームは再アップロードしない。表示の調整が変わっても生フレームは同じ。
+        let again = HandCameraConfig { zoom_percent: 200, ..on.clone() };
+        let mut next = RenderSnapshot::default();
+        assert!(runtime.apply_to_snapshot(&mut next, &again, false, Instant::now()).is_none());
+        assert_eq!(next.hand_camera.expect("overlay").view.zoom, 2.0);
+    }
+
+    #[test]
+    fn bga_frame_mode_replaces_bga_but_not_in_practice() {
+        let mut runtime = streaming_runtime(Duration::from_secs(5));
+        let on =
+            HandCameraConfig { display: HandCameraDisplayMode::BgaFrame, ..config(true, "Cam") };
+        runtime.sync(&on, true);
+        wait_for_frame(&runtime);
+        let mut practice = RenderSnapshot::default();
+        assert!(runtime.apply_to_snapshot(&mut practice, &on, true, Instant::now()).is_none());
+        assert!(practice.bga_base.is_none() && practice.hand_camera.is_none());
+
+        let mut snapshot = RenderSnapshot {
+            bga_layer: Some(DisplayBgaFrame::opaque(50_000, 1.0, 1.0)),
+            ..Default::default()
+        };
+        let texture = runtime.apply_to_snapshot(&mut snapshot, &on, false, Instant::now());
+        assert!(texture.is_some());
+        let base = snapshot.bga_base.expect("camera replaces BGA");
+        assert_eq!(base.texture_id, HAND_CAMERA_TEXTURE.0);
+        assert!(snapshot.bga_layer.is_none() && snapshot.hand_camera.is_none());
+        // 表示の調整を変えると、切り出し直して上げ直す。
+        let zoomed = HandCameraConfig { zoom_percent: 200, ..on };
+        let mut next = RenderSnapshot::default();
+        let texture = runtime.apply_to_snapshot(&mut next, &zoomed, false, Instant::now());
+        assert!(texture.is_some_and(|t| (t.width, t.height) == (2, 1)));
+    }
+
+    #[test]
+    fn stale_frame_is_not_shown() {
+        let mut runtime = streaming_runtime(Duration::from_millis(500));
+        let on = config(true, "Cam");
+        runtime.sync(&on, true);
+        wait_for_frame(&runtime);
+        let mut snapshot = RenderSnapshot::default();
+        let later = Instant::now() + Duration::from_secs(2);
+        assert!(runtime.apply_to_snapshot(&mut snapshot, &on, false, later).is_none());
+        assert!(snapshot.hand_camera.is_none());
+    }
+
+    fn frame_4x2() -> CameraFrame {
+        // 画素の赤成分に 0..8 を入れる。
+        let mut rgba = Vec::new();
+        for i in 0..8u8 {
+            rgba.extend_from_slice(&[i, 0, 0, 255]);
+        }
+        CameraFrame { width: 4, height: 2, rgba, seq: 1, captured_at: Instant::now() }
+    }
+
+    fn reds(rgba: &[u8]) -> Vec<u8> {
+        rgba.chunks_exact(4).map(|p| p[0]).collect()
+    }
+
+    #[test]
+    fn bake_without_changes_is_the_whole_frame() {
+        let (rgba, w, h) = bake_window(&frame_4x2(), &HandCameraView::default());
+        assert_eq!((w, h), (4, 2));
+        assert_eq!(reds(&rgba), [0, 1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn bake_flips_follow_the_picture() {
+        let h = HandCameraView { flip_horizontal: true, ..Default::default() };
+        assert_eq!(reds(&bake_window(&frame_4x2(), &h).0), [3, 2, 1, 0, 7, 6, 5, 4]);
+        let v = HandCameraView { flip_vertical: true, ..Default::default() };
+        assert_eq!(reds(&bake_window(&frame_4x2(), &v).0), [4, 5, 6, 7, 0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn bake_zoom_crops_and_crop_position_moves_the_window() {
+        let zoomed = HandCameraView { zoom: 2.0, crop_x: 0.0, crop_y: 0.0, ..Default::default() };
+        let (rgba, w, h) = bake_window(&frame_4x2(), &zoomed);
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(reds(&rgba), [0, 1]);
+        let right = HandCameraView { zoom: 2.0, crop_x: 1.0, crop_y: 1.0, ..Default::default() };
+        assert_eq!(reds(&bake_window(&frame_4x2(), &right).0), [6, 7]);
+        // 左右反転しても、見た目で右（X が大きい）側を映す。見た目の右は元映像の左。
+        let flipped = HandCameraView { flip_horizontal: true, ..right };
+        assert_eq!(reds(&bake_window(&frame_4x2(), &flipped).0), [5, 4]);
+    }
+}

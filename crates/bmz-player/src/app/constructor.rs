@@ -592,6 +592,7 @@ impl WinitApp {
                 text_input: Default::default(),
             },
             front: FrontMenuRuntime::starting_at_title(options.front_menu),
+            hand_camera: crate::hand_camera::HandCameraRuntime::new(),
             course_editor_cache: course_editor::CourseEditorDataCache::default(),
             meta_animations: Default::default(),
         });

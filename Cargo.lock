@@ -722,6 +722,7 @@ dependencies = [
  "base64",
  "bmz-arena",
  "bmz-audio",
+ "bmz-camera",
  "bmz-chart",
  "bmz-core",
  "bmz-gameplay",

@@ -83,6 +83,7 @@ tempfile = "3"
 bmz-core = { path = "../bmz-core" }
 bmz-chart = { path = "../bmz-chart" }
 bmz-audio = { path = "../bmz-audio" }
+bmz-camera = { path = "../bmz-camera" }
 bmz-arena = { path = "../bmz-arena", optional = true }
 bmz-gameplay = { path = "../bmz-gameplay" }
 bmz-judge-plugin = { path = "../bmz-judge-plugin" }

@@ -18,6 +18,9 @@ pub struct AppConfig {
     pub screenshot: ScreenshotConfig,
     #[serde(default)]
     pub obs: ObsConfig,
+    /// 手元カメラ。このPCだけの設定（既定OFF）。
+    #[serde(default)]
+    pub hand_camera: super::hand_camera::HandCameraConfig,
     #[serde(default)]
     pub select: MusicSelectConfig,
     pub input: GlobalInputConfig,
@@ -913,6 +916,7 @@ impl Default for AppConfig {
             },
             screenshot: ScreenshotConfig::default(),
             obs: ObsConfig::default(),
+            hand_camera: Default::default(),
             select: MusicSelectConfig::default(),
             input: GlobalInputConfig {
                 linux_evdev_devices: Vec::new(),

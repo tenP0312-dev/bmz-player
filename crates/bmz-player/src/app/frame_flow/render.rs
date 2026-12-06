@@ -66,6 +66,7 @@ impl WinitApp {
                 snapshot.ready_elapsed_time.is_some() || snapshot.seamless_play_entry,
             );
         }
+        self.update_hand_camera(&mut scene, play_view);
         let snapshot_us = snapshot_start.elapsed().as_micros();
         let scene_kind = scene_kind(&scene);
         let detail_frame = if let AppSceneSnapshot::Select(snapshot) = &scene {

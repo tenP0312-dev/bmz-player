@@ -196,6 +196,7 @@ pub(in crate::plan) fn build_play_skin_state(
         bga_layer2: snapshot.bga_layer2.map(skin_bga_frame_from_display),
         bga_poor: snapshot.bga_poor.map(skin_bga_frame_from_display),
         bga_stretch: snapshot.bga_stretch,
+        hand_camera: snapshot.hand_camera_part,
         judge_timing_ms: judge_region_state.judge_timing_ms,
         best_ex_score: snapshot.best_ex_score,
         projected_best_ex_score: snapshot.projected_best_ex_score,

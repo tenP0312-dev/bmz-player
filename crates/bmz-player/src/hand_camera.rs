@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bmz_camera::{CameraCapture, CameraFrame, CaptureStatus, CaptureTimings, Opener};
-use bmz_render::hand_camera::{HandCameraOverlay, HandCameraView, crop_window};
+use bmz_render::hand_camera::{HandCameraOverlay, HandCameraPart, HandCameraView, crop_window};
 use bmz_render::plan::HAND_CAMERA_TEXTURE;
 use bmz_render::snapshot::{DisplayBgaFrame, RenderSnapshot};
 
@@ -47,7 +47,8 @@ impl HandCameraRuntime {
 
     /// 設定と「今カメラが要る画面か」に合わせて取得の開始・停止・開き直しをする。
     ///
-    /// OFF・デバイス未選択・プレイ画面以外では何も開かず、開いていれば閉じる。
+    /// `needed` は選曲・決定・プレイ・結果のとき true（[`camera_screen`]）。OFF・デバイス未選択・
+    /// それ以外の画面（タイトル・モード選択）では何も開かず、開いていれば閉じる。
     /// 表示の調整値が変わっても開き直さない（取得設定が変わったときだけ）。
     pub fn sync(&mut self, config: &HandCameraConfig, needed: bool) {
         if !(needed && config.wants_capture()) {
@@ -87,16 +88,29 @@ impl HandCameraRuntime {
 
     /// プレイ画面のスナップショットへ手元カメラの表示を足す。
     ///
+    /// `skin_part` はプレイスキンが `camera` 部品を置いているとき true。カメラの位置はスキンに任せ、
+    /// 重ね表示・BGA 枠表示とは二重に出さない（映像全体を渡し、切り出しはスキンの部品が決める）。
+    ///
     /// 戻り値は GPU へ上げるべきテクスチャ（`None` なら上げ済みか、映すものがない）。
     pub fn apply_to_snapshot(
         &mut self,
         snapshot: &mut RenderSnapshot,
         config: &HandCameraConfig,
         practice_mode: bool,
+        skin_part: bool,
         now: Instant,
     ) -> Option<CameraTexture> {
         let frame = self.fresh_frame(now)?;
         let view = config.view();
+        if skin_part {
+            snapshot.hand_camera_part = Some(HandCameraPart {
+                texture_id: HAND_CAMERA_TEXTURE.0,
+                frame_size: [frame.width, frame.height],
+                view,
+            });
+            return self
+                .take_upload(&frame, None, || (frame.rgba.clone(), frame.width, frame.height));
+        }
         match config.display {
             HandCameraDisplayMode::Overlay => {
                 snapshot.hand_camera = Some(HandCameraOverlay {
@@ -152,6 +166,15 @@ impl Default for HandCameraRuntime {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// 手元カメラを開いておく画面か。
+///
+/// 選曲・決定・プレイ・結果のあいだは開いたままにする（曲ごとに開き直すと、プレイの頭で映像が出るまで
+/// 間が空くため）。タイトル・モード選択では開かない。映像をGPUへ上げて描くのはプレイ画面だけで、
+/// ほかの画面では取得するだけ。
+pub fn camera_screen(select: bool, decide: bool, play: bool, result: bool) -> bool {
+    select || decide || play || result
 }
 
 /// GPU へ上げるテクスチャ内容。
@@ -305,7 +328,9 @@ mod tests {
         runtime.sync(&on, true);
         wait_for(&opens, 1);
         let mut snapshot = RenderSnapshot::default();
-        assert!(runtime.apply_to_snapshot(&mut snapshot, &on, false, Instant::now()).is_none());
+        assert!(
+            runtime.apply_to_snapshot(&mut snapshot, &on, false, false, Instant::now()).is_none()
+        );
         assert!(snapshot.hand_camera.is_none() && snapshot.bga_base.is_none());
     }
 
@@ -346,7 +371,7 @@ mod tests {
         runtime.sync(&on, true);
         wait_for_frame(&runtime);
         let mut snapshot = RenderSnapshot::default();
-        let first = runtime.apply_to_snapshot(&mut snapshot, &on, false, Instant::now());
+        let first = runtime.apply_to_snapshot(&mut snapshot, &on, false, false, Instant::now());
         assert!(first.is_some_and(|t| (t.width, t.height) == (4, 2) && t.rgba.len() == 32));
         let overlay = snapshot.hand_camera.expect("overlay");
         assert_eq!(overlay.frame_size, [4, 2]);
@@ -355,7 +380,9 @@ mod tests {
         // 同じフレームは再アップロードしない。表示の調整が変わっても生フレームは同じ。
         let again = HandCameraConfig { zoom_percent: 200, ..on.clone() };
         let mut next = RenderSnapshot::default();
-        assert!(runtime.apply_to_snapshot(&mut next, &again, false, Instant::now()).is_none());
+        assert!(
+            runtime.apply_to_snapshot(&mut next, &again, false, false, Instant::now()).is_none()
+        );
         assert_eq!(next.hand_camera.expect("overlay").view.zoom, 2.0);
     }
 
@@ -367,14 +394,16 @@ mod tests {
         runtime.sync(&on, true);
         wait_for_frame(&runtime);
         let mut practice = RenderSnapshot::default();
-        assert!(runtime.apply_to_snapshot(&mut practice, &on, true, Instant::now()).is_none());
+        assert!(
+            runtime.apply_to_snapshot(&mut practice, &on, true, false, Instant::now()).is_none()
+        );
         assert!(practice.bga_base.is_none() && practice.hand_camera.is_none());
 
         let mut snapshot = RenderSnapshot {
             bga_layer: Some(DisplayBgaFrame::opaque(50_000, 1.0, 1.0)),
             ..Default::default()
         };
-        let texture = runtime.apply_to_snapshot(&mut snapshot, &on, false, Instant::now());
+        let texture = runtime.apply_to_snapshot(&mut snapshot, &on, false, false, Instant::now());
         assert!(texture.is_some());
         let base = snapshot.bga_base.expect("camera replaces BGA");
         assert_eq!(base.texture_id, HAND_CAMERA_TEXTURE.0);
@@ -382,8 +411,92 @@ mod tests {
         // 表示の調整を変えると、切り出し直して上げ直す。
         let zoomed = HandCameraConfig { zoom_percent: 200, ..on };
         let mut next = RenderSnapshot::default();
-        let texture = runtime.apply_to_snapshot(&mut next, &zoomed, false, Instant::now());
+        let texture = runtime.apply_to_snapshot(&mut next, &zoomed, false, false, Instant::now());
         assert!(texture.is_some_and(|t| (t.width, t.height) == (2, 1)));
+    }
+
+    #[test]
+    fn skin_part_gets_the_whole_frame_and_replaces_overlay_and_bga_frame() {
+        for display in [HandCameraDisplayMode::Overlay, HandCameraDisplayMode::BgaFrame] {
+            let mut runtime = streaming_runtime(Duration::from_secs(5));
+            let on = HandCameraConfig {
+                display,
+                zoom_percent: 200,
+                flip_horizontal: true,
+                ..config(true, "Cam")
+            };
+            runtime.sync(&on, true);
+            wait_for_frame(&runtime);
+            let mut snapshot = RenderSnapshot {
+                bga_base: Some(DisplayBgaFrame::opaque(50_000, 1.0, 1.0)),
+                ..Default::default()
+            };
+            let texture =
+                runtime.apply_to_snapshot(&mut snapshot, &on, false, true, Instant::now());
+            // 切り出しはスキンの部品が決めるので、映像全体を上げる（本体の切り出しは焼き込まない）。
+            assert!(texture.is_some_and(|t| (t.width, t.height) == (4, 2)), "{display:?}");
+            let part = snapshot.hand_camera_part.expect("part");
+            assert_eq!(part.frame_size, [4, 2]);
+            assert_eq!(part.texture_id, HAND_CAMERA_TEXTURE.0);
+            assert!(part.view.flip_horizontal && part.view.zoom == 2.0);
+            // 二重に出さない。BGA はそのまま。
+            assert!(snapshot.hand_camera.is_none(), "{display:?}");
+            assert_eq!(snapshot.bga_base.map(|b| b.texture_id), Some(50_000), "{display:?}");
+        }
+    }
+
+    #[test]
+    fn skin_part_is_shown_in_practice_and_hidden_when_stale() {
+        let mut runtime = streaming_runtime(Duration::from_millis(500));
+        let on = config(true, "Cam");
+        runtime.sync(&on, true);
+        wait_for_frame(&runtime);
+        let mut snapshot = RenderSnapshot::default();
+        assert!(
+            runtime.apply_to_snapshot(&mut snapshot, &on, true, true, Instant::now()).is_some()
+        );
+        assert!(snapshot.hand_camera_part.is_some());
+        let mut stale = RenderSnapshot::default();
+        let later = Instant::now() + Duration::from_secs(2);
+        assert!(runtime.apply_to_snapshot(&mut stale, &on, false, true, later).is_none());
+        assert!(stale.hand_camera_part.is_none());
+    }
+
+    #[test]
+    fn camera_stays_open_from_select_to_result_and_closes_elsewhere() {
+        assert!(!camera_screen(false, false, false, false));
+        for (select, decide, play, result) in [
+            (true, false, false, false),
+            (false, true, false, false),
+            (false, false, true, false),
+            (false, false, false, true),
+        ] {
+            assert!(camera_screen(select, decide, play, result));
+        }
+    }
+
+    #[test]
+    fn camera_stays_open_while_moving_between_screens_and_closes_off_screen() {
+        let mut runtime = streaming_runtime(Duration::from_secs(5));
+        let on = config(true, "Cam");
+        runtime.sync(&on, camera_screen(true, false, false, false));
+        wait_for_frame(&runtime);
+        // 選曲 → 決定 → プレイ → 結果 → 選曲: 開き直さない（同じ取得のまま）。
+        for screen in [
+            (false, true, false, false),
+            (false, false, true, false),
+            (false, false, false, true),
+            (true, false, false, false),
+        ] {
+            runtime.sync(&on, camera_screen(screen.0, screen.1, screen.2, screen.3));
+            assert!(runtime.fresh_frame(Instant::now()).is_some());
+        }
+        // モード選択へ戻る（どの画面でもない）と閉じる。
+        runtime.sync(&on, camera_screen(false, false, false, false));
+        assert!(!runtime.is_capturing());
+        // OFFなら選曲でも開かない。
+        runtime.sync(&config(false, "Cam"), camera_screen(true, false, false, false));
+        assert!(!runtime.is_capturing());
     }
 
     #[test]
@@ -394,7 +507,7 @@ mod tests {
         wait_for_frame(&runtime);
         let mut snapshot = RenderSnapshot::default();
         let later = Instant::now() + Duration::from_secs(2);
-        assert!(runtime.apply_to_snapshot(&mut snapshot, &on, false, later).is_none());
+        assert!(runtime.apply_to_snapshot(&mut snapshot, &on, false, false, later).is_none());
         assert!(snapshot.hand_camera.is_none());
     }
 

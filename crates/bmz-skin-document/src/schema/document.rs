@@ -155,6 +155,9 @@ pub struct SkinDocument {
     #[serde(default)]
     pub pmchara: Vec<SkinPmCharaDef>,
     pub bga: Option<SkinBgaDef>,
+    /// Hand-camera parts (Arena oraja `camera`). Only the play screen draws them.
+    #[serde(default)]
+    pub camera: Vec<SkinCameraDef>,
     /// beatoraja play skin の Practice 設定表示領域。
     ///
     /// 表示内容自体は app 側 egui が担うが、同じ id の destination 座標を

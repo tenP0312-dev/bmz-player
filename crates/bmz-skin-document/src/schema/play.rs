@@ -152,6 +152,50 @@ pub struct SkinBgaDef {
     pub id: String,
 }
 
+/// Hand-camera part (Arena oraja `camera`). Play skins only.
+///
+/// The skin only declares which part of the camera image a destination shows;
+/// it can never pick the device, size, fps or any network source. The device
+/// and the on/off switch stay in the player's own settings.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SkinCameraDef {
+    #[serde(default, deserialize_with = "deserialize_skin_id")]
+    pub id: String,
+    /// Normalized top-left of the crop (the camera image's top-left is 0,0).
+    #[serde(default, rename = "cropX")]
+    pub crop_x: f32,
+    #[serde(default, rename = "cropY")]
+    pub crop_y: f32,
+    #[serde(default = "default_camera_crop_extent", rename = "cropWidth")]
+    pub crop_width: f32,
+    #[serde(default = "default_camera_crop_extent", rename = "cropHeight")]
+    pub crop_height: f32,
+}
+
+fn default_camera_crop_extent() -> f32 {
+    1.0
+}
+
+impl SkinCameraDef {
+    /// Same rule as Arena oraja `CameraCrop.valid()`: finite, start >= 0,
+    /// size > 0 and the crop stays inside the image. An invalid part is
+    /// ignored when the skin is loaded.
+    pub fn is_valid(&self) -> bool {
+        [self.crop_x, self.crop_y, self.crop_width, self.crop_height].iter().all(|v| v.is_finite())
+            && self.crop_x >= 0.0
+            && self.crop_y >= 0.0
+            && self.crop_width > 0.0
+            && self.crop_height > 0.0
+            && self.crop_x + self.crop_width <= 1.0
+            && self.crop_y + self.crop_height <= 1.0
+    }
+
+    /// Crop as `[x, y, width, height]` in normalized camera-image coordinates.
+    pub fn crop(&self) -> [f32; 4] {
+        [self.crop_x, self.crop_y, self.crop_width, self.crop_height]
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SkinPmCharaDef {
     #[serde(default, deserialize_with = "deserialize_skin_id")]

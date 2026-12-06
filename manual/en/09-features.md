@@ -40,11 +40,13 @@ You can show a webcam pointed at your hands on the play screen. Use it to show y
 2. Turn on "Use the hand camera".
 3. In "Display", choose whether to overlay it on the play screen or show it in the BGA frame.
 
-The camera is opened only on the play screen. While the setting is off, or no camera is chosen, the camera is not opened. The video is only shown on screen and is never saved or sent. It does appear in a full-screen recording or stream.
+While the setting is off, or no camera is chosen, the camera is not opened. While it is on, the camera stays open from song select through the result screen so the video is already there when play starts (the camera light stays on during that time). It is not opened on the title or mode select screens. The video itself is shown only on the play screen. The video is only shown on screen and is never saved or sent. It does appear in a full-screen recording or stream.
 
 If the camera cannot be used (permission not granted, unplugged, or an unsupported size or frame rate), only the video disappears and the game continues. When the camera comes back, it appears again on its own.
 
 Choose a video size and frame rate that your camera supports. Zoom, crop position, display position, and flipping can be changed from Settings and apply immediately. "Show in the BGA frame" is not shown in practice mode.
+
+If the play skin has a hand camera part, the skin decides where the camera appears. In that case "Display" (overlay or BGA frame) is not used, so the camera never appears twice. Zoom, crop position, display position, and flipping are added on top of the area the skin chose.
 
 ### Camera permission
 

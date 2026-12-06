@@ -269,6 +269,14 @@ macro_rules! skin_document_render_core_resolve_methods {
                     });
                 }
 
+                if let Some(items) =
+                    self.resolve_camera_destination_items(destination, frame, state)
+                {
+                    return items.map(|items| {
+                        wrap_ambient_destination(destination, frame, self.w, self.h, items)
+                    });
+                }
+
                 // imageset (キービーム・ボム等) を destination 自身のタイマー駆動で描画する。
                 // timer が非アクティブな destination は上の skin_timer_elapsed_ms で除外済み。
                 if let Some(items) = self.resolve_imageset_destination_items(
@@ -602,6 +610,87 @@ macro_rules! skin_document_render_core_resolve_methods {
                 });
             }
             Some(Some(items))
+        }
+
+        /// Arena oraja `SkinCamera` 相当。枠（destination）の中へ、スキンの切り出しに本体の
+        /// 拡大・切り抜き位置を足した映像の範囲を、`stretch` に従って収める。
+        /// 表示位置のずれは枠の中でずらし、枠の外へは出さない。反転は表示だけ。
+        fn resolve_camera_destination_items(
+            &self,
+            destination: &SkinDestinationDef,
+            frame: ResolvedSkinFrame,
+            state: &SkinDrawState,
+        ) -> Option<Option<Vec<SkinRenderItem>>> {
+            let part = self.camera_part(&destination.id)?;
+            let Some(camera) = state.hand_camera else {
+                return Some(None);
+            };
+            let rect = normalize_skin_frame_rect(frame, self.w, self.h);
+            if frame.a == 0 || rect.width <= 0.0 || rect.height <= 0.0 {
+                return Some(None);
+            }
+            let [fw, fh] = camera.frame_size;
+            if fw == 0 || fh == 0 {
+                return Some(None);
+            }
+            let base = crate::hand_camera::skin_crop_pixels(part.crop(), camera.frame_size);
+            let [sx, sy, sw, sh] =
+                crate::hand_camera::skin_source_window(base, camera.frame_size, &camera.view);
+            let source_size = SkinImageSize { width: fw as f32, height: fh as f32 };
+            let uv = TextureRegion {
+                x: sx as f32 / fw as f32,
+                y: sy as f32 / fh as f32,
+                width: sw as f32 / fw as f32,
+                height: sh as f32 / fh as f32,
+            };
+            // stretch が未指定なら、縦横比を保って枠の内側へ収める（Arena oraja と同じ）。
+            let stretch = if destination.stretch < 0 { 1 } else { destination.stretch };
+            let (placed, mut uv) =
+                stretch_skin_image_geometry(stretch, rect, uv, source_size, self.w, self.h);
+            // 表示位置のずれ。枠そのものは動かさず、はみ出した所は切り落とす。
+            let view = &camera.view;
+            let shifted = Rect {
+                x: placed.x + view.offset_x.clamp(-1.0, 1.0) * rect.width,
+                y: placed.y + view.offset_y.clamp(-1.0, 1.0) * rect.height,
+                width: placed.width,
+                height: placed.height,
+            };
+            let x0 = shifted.x.max(rect.x);
+            let y0 = shifted.y.max(rect.y);
+            let x1 = (shifted.x + shifted.width).min(rect.x + rect.width);
+            let y1 = (shifted.y + shifted.height).min(rect.y + rect.height);
+            if x1 - x0 <= f32::EPSILON
+                || y1 - y0 <= f32::EPSILON
+                || shifted.width <= 0.0
+                || shifted.height <= 0.0
+            {
+                return Some(None);
+            }
+            let (u_per, v_per) = (uv.width / shifted.width, uv.height / shifted.height);
+            uv = TextureRegion {
+                x: uv.x + (x0 - shifted.x) * u_per,
+                y: uv.y + (y0 - shifted.y) * v_per,
+                width: (x1 - x0) * u_per,
+                height: (y1 - y0) * v_per,
+            };
+            if view.flip_horizontal {
+                uv.x += uv.width;
+                uv.width = -uv.width;
+            }
+            if view.flip_vertical {
+                uv.y += uv.height;
+                uv.height = -uv.height;
+            }
+            Some(Some(vec![skin_image_item_for_frame(
+                SkinTextureId(camera.texture_id),
+                Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
+                uv,
+                frame,
+                destination.center,
+                skin_blend_mode(destination.blend),
+                Some(source_size),
+                true,
+            )]))
         }
 
         fn resolve_imageset_destination_items(

@@ -477,3 +477,47 @@ fn note_auto_sprites_also_accept_the_earlier_lr2_auto_name() {
         assert_eq!(note.auto.expect("auto sprites").note, ["", "scratch-auto"], "{key}");
     }
 }
+
+#[test]
+fn camera_part_decodes_with_arena_oraja_defaults_and_validates_the_crop() {
+    let document: SkinDocument = serde_json::from_str(
+        r#"{
+            "camera": [
+                { "id": "full" },
+                { "id": "mid", "cropX": 0.25, "cropY": 0.25, "cropWidth": 0.5, "cropHeight": 0.5 },
+                { "id": "out", "cropX": 0.6, "cropWidth": 0.5 },
+                { "id": "zero", "cropWidth": 0 },
+                { "id": "neg", "cropX": -0.1 }
+            ],
+            "destination": [
+                { "id": "full", "dst": [{ "x": 0, "y": 0, "w": 10, "h": 10 }] }
+            ]
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(document.camera[0].crop(), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(document.camera[1].crop(), [0.25, 0.25, 0.5, 0.5]);
+    assert!(document.camera_part("full").is_some());
+    assert!(document.camera_part("mid").is_some());
+    for invalid in ["out", "zero", "neg", "missing"] {
+        assert!(document.camera_part(invalid).is_none(), "{invalid}");
+    }
+}
+
+#[test]
+fn camera_part_counts_only_when_a_destination_is_on() {
+    let document: SkinDocument = serde_json::from_str(
+        r#"{
+            "camera": [{ "id": "cam" }, { "id": "bad", "cropWidth": 2 }],
+            "destination": [
+                { "id": "bad", "dst": [{ "w": 1, "h": 1 }] },
+                { "if": [901], "values": [{ "id": "cam", "dst": [{ "w": 1, "h": 1 }] }] }
+            ]
+        }"#,
+    )
+    .unwrap();
+    assert!(!document.has_camera_part(&[]));
+    assert!(document.has_camera_part(&[901]));
+    let none: SkinDocument = serde_json::from_str(r#"{"destination":[{"id":"cam"}]}"#).unwrap();
+    assert!(!none.has_camera_part(&[]));
+}

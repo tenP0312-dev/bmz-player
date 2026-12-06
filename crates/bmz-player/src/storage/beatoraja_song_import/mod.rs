@@ -397,12 +397,12 @@ pub fn run_command(
     } else {
         Default::default()
     };
-    let entries = crate::songs_cmd::configured_library_roots(&app_config, app_paths);
-    let roots = SongRoot::from_entries(&entries);
     anyhow::ensure!(
-        !roots.is_empty(),
+        SongRoot::any_user_registered(&app_config),
         "no enabled song roots; add them with `songs add <PATH>` first"
     );
+    let entries = crate::songs_cmd::configured_library_roots(&app_config, app_paths);
+    let roots = SongRoot::from_entries(&entries);
     let scanned_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);

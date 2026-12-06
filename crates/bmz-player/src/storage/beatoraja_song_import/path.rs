@@ -64,6 +64,12 @@ impl SongRoot {
             .filter(|root| !root.path.is_empty())
             .collect()
     }
+
+    /// 利用者が登録した曲 root に有効なものがあるか。同梱サンプルは自動で足されるので数えない
+    /// （`configured_library_roots` の結果で数えると、登録が0件でも常に1件になる）。
+    pub fn any_user_registered(config: &crate::config::app_config::AppConfig) -> bool {
+        !Self::from_entries(&config.songs.roots).is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

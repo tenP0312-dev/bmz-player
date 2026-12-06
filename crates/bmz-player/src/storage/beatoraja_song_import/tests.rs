@@ -828,3 +828,29 @@ fn beatoraja_dash_archive_form_and_bmz_virtual_paths_are_archives_but_plain_bang
     assert!(!is_archive_path("/Volumes/X/Hello! World/a.bms"));
     assert!(!is_archive_path("/Volumes/X/pack.zip!x/a.bms"));
 }
+
+#[test]
+fn bundled_sample_root_does_not_count_as_a_registered_song_folder() {
+    let mut config = crate::config::app_config::AppConfig::default();
+    assert!(!SongRoot::any_user_registered(&config), "no roots registered");
+    config.songs.roots = vec![PathEntry { path: "D:/off".into(), enabled: false, recursive: true }];
+    assert!(!SongRoot::any_user_registered(&config), "all disabled");
+    config.songs.roots.push(PathEntry { path: "D:/on".into(), enabled: true, recursive: true });
+    assert!(SongRoot::any_user_registered(&config));
+}
+
+#[test]
+fn cli_stops_before_reading_when_no_song_folder_is_registered() {
+    let dir = temp();
+    let paths = crate::paths::AppPaths::from_dirs(
+        dir.path().join("res"),
+        dir.path().join("data"),
+        dir.path().join("cache"),
+        dir.path().join("logs"),
+    );
+    for dry_run in [true, false] {
+        let error = run_command(&paths, "missing-beatoraja", dry_run, &[], false).unwrap_err();
+        assert!(error.to_string().contains("no enabled song roots"), "{error}");
+    }
+    assert!(!paths.library_db.exists(), "nothing is written");
+}

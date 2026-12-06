@@ -36,15 +36,16 @@ impl WinitApp {
             }
             return;
         }
-        let entries =
-            crate::songs_cmd::configured_library_roots(&self.boot.app_config, &self.boot.app_paths);
-        let roots = SongRoot::from_entries(&entries);
-        if roots.is_empty() {
+        // 確認（dry-run）も取り込みも、曲フォルダが未登録・全部無効なら始めない。
+        if !SongRoot::any_user_registered(&self.boot.app_config) {
             if let Some(egui) = self.ui.egui.as_mut() {
                 egui.reject_song_import(text.text("settings-song-import-error-no-roots"));
             }
             return;
         }
+        let entries =
+            crate::songs_cmd::configured_library_roots(&self.boot.app_config, &self.boot.app_paths);
+        let roots = SongRoot::from_entries(&entries);
         let scanned_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX));

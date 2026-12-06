@@ -242,11 +242,12 @@ pub(in crate::ui) fn system_sound_path_row(
     text: Localizer,
     label: &str,
     value: &mut String,
+    description_key: &'static str,
 ) {
     ui.horizontal(|ui| {
-        ui.label(label);
-        ui.add(egui::TextEdit::singleline(value).desired_width(260.0));
-        if ui.button(tr!(text, "common-choose-folder")).clicked()
+        ui.label(label).info(label, description_key);
+        ui.add(egui::TextEdit::singleline(value).desired_width(260.0)).info(label, description_key);
+        if ui.button(tr!(text, "common-choose-folder")).info(label, description_key).clicked()
             && let Some(folder) = rfd::FileDialog::new().pick_folder()
         {
             *value = folder.to_string_lossy().into_owned();

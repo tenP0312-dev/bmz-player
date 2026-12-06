@@ -41,7 +41,7 @@ pub(super) fn build_audio_video_settings_sections(
                             audio_backend_label(backend, text),
                         );
                     }
-                });
+                }).response.info(tr!(text, "settings-backend"), AppSettingsEntryId::AudioBackend.description_key());
             if config.audio.backend != previous_backend {
                 // Device names belong to a host namespace. Re-select explicitly.
                 config.audio.output_device.clear();
@@ -65,7 +65,7 @@ pub(super) fn build_audio_video_settings_sections(
                             AudioOutputMode::Exclusive,
                             tr!(text, "settings-audio-output-mode-exclusive"),
                         );
-                    });
+                    }).response.info(tr!(text, "settings-audio-output-mode"), AppSettingsEntryId::AudioOutputMode.description_key());
                 if config.audio.output_mode == AudioOutputMode::SharedLowLatency {
                     ui.label(tr!(text, "settings-audio-low-latency-help"));
                 } else if config.audio.output_mode == AudioOutputMode::Exclusive {
@@ -95,7 +95,7 @@ pub(super) fn build_audio_video_settings_sections(
                             config.audio.sample_rate = hz;
                         }
                     }
-                });
+                }).response.info(tr!(text, "settings-audio-sample-rate"), AppSettingsEntryId::AudioSampleRate.description_key());
             egui::ComboBox::new("audio_buffer_mode", tr!(text, "settings-audio-buffer-mode"))
                 .selected_text(audio_buffer_size_mode_label(&config.audio.buffer_size_mode, text))
                 .show_ui(ui, |ui| {
@@ -109,16 +109,23 @@ pub(super) fn build_audio_video_settings_sections(
                         AudioBufferSizeMode::Fixed,
                         tr!(text, "common-fixed"),
                     );
-                });
+                }).response.info(tr!(text, "settings-audio-buffer-mode"), AppSettingsEntryId::AudioBufferMode.description_key());
             if config.audio.buffer_size_mode == AudioBufferSizeMode::Fixed {
                 ui.add(
                     egui::Slider::new(&mut config.audio.buffer_size, 16..=4096)
                         .text(tr!(text, "settings-audio-buffer-frames")),
-                );
+                ).info(tr!(text, "settings-audio-buffer-frames"), AppSettingsEntryId::AudioBufferSize.description_key());
                 ui.horizontal(|ui| {
                     ui.label(tr!(text, "settings-audio-presets"));
                     for frames in [16u32, 32, 48, 64, 96, 128, 256] {
-                        if ui.button(frames.to_string()).clicked() {
+                        if ui
+                            .button(frames.to_string())
+                            .info(
+                                tr!(text, "settings-audio-buffer-frames"),
+                                AppSettingsEntryId::AudioBufferSize.description_key(),
+                            )
+                            .clicked()
+                        {
                             config.audio.buffer_size = frames;
                             config.audio.buffer_size_mode = AudioBufferSizeMode::Fixed;
                         }
@@ -141,6 +148,10 @@ pub(super) fn build_audio_video_settings_sections(
                     .add_enabled(
                         unrestricted || config.audio.backend != AudioBackend::Asio,
                         egui::Button::new(tr!(text, "settings-audio-refresh-devices")),
+                    )
+                    .info(
+                        tr!(text, "settings-audio-refresh-devices"),
+                        "settings-info-audio-refresh-devices",
                     )
                     .clicked()
                 {
@@ -171,7 +182,7 @@ pub(super) fn build_audio_video_settings_sections(
                         for name in state.audio_device_picker.names.iter() {
                             ui.selectable_value(&mut config.audio.asio_driver, name.clone(), name);
                         }
-                    });
+                    }).response.info(tr!(text, "settings-audio-asio-driver"), AppSettingsEntryId::AudioAsioDriver.description_key());
             } else {
                 egui::ComboBox::new(
                     "audio_output_device",
@@ -191,7 +202,7 @@ pub(super) fn build_audio_video_settings_sections(
                     for name in state.audio_device_picker.names.iter() {
                         ui.selectable_value(&mut config.audio.output_device, name.clone(), name);
                     }
-                });
+                }).response.info(tr!(text, "settings-audio-output-device"), AppSettingsEntryId::AudioOutputDevice.description_key());
             }
             if config.audio.backend == AudioBackend::Asio {
                 egui::ComboBox::new(
@@ -207,11 +218,15 @@ pub(super) fn build_audio_video_settings_sections(
                             audio_channel_pair_label(pair),
                         );
                     }
-                });
+                }).response.info(tr!(text, "settings-audio-output-channel"), AppSettingsEntryId::AudioOutputChannelPair.description_key());
                 ui.label(tr!(text, "settings-audio-channel-help"));
             }
             ui.label(tr!(text, "settings-audio-asio-buffer-help"));
-            if ui.button(tr!(text, "settings-audio-apply")).clicked() {
+            if ui
+                .button(tr!(text, "settings-audio-apply"))
+                .info(tr!(text, "settings-audio-apply"), "settings-audio-apply-help")
+                .clicked()
+            {
                 *apply_audio = true;
             }
             ui.label(tr!(text, "settings-audio-apply-help"));
@@ -239,14 +254,27 @@ pub(super) fn build_audio_video_settings_sections(
                         WindowMode::ExclusiveFullscreen,
                         tr!(text, "settings-exclusive-fullscreen"),
                     );
-                });
+                })
+                .response
+                .info(
+                    tr!(text, "settings-video-window-mode"),
+                    AppSettingsEntryId::VideoWindowMode.description_key(),
+                );
             ui.add(
                 egui::Slider::new(&mut config.video.width, 640..=3840)
                     .text(tr!(text, "settings-video-width")),
+            )
+            .info(
+                tr!(text, "settings-video-width"),
+                AppSettingsEntryId::VideoWidth.description_key(),
             );
             ui.add(
                 egui::Slider::new(&mut config.video.height, 480..=2160)
                     .text(tr!(text, "settings-video-height")),
+            )
+            .info(
+                tr!(text, "settings-video-height"),
+                AppSettingsEntryId::VideoHeight.description_key(),
             );
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "settings-video-internal-resolution");
@@ -266,7 +294,9 @@ pub(super) fn build_audio_video_settings_sections(
                             InternalResolutionModeConfig::Skin,
                             tr!(text, "settings-video-internal-resolution-skin"),
                         );
-                    });
+                    })
+                    .response
+                    .info(&label, AppSettingsEntryId::VideoInternalResolution.description_key());
                 setting_help(ui, text, &label, "settings-video-internal-resolution-help");
             });
             let available_monitors = describe_monitors(window.available_monitors())
@@ -292,7 +322,12 @@ pub(super) fn build_audio_video_settings_sections(
                             monitor.label(),
                         );
                     }
-                });
+                })
+                .response
+                .info(
+                    tr!(text, "settings-video-monitor"),
+                    AppSettingsEntryId::VideoMonitor.description_key(),
+                );
             egui::ComboBox::new("video_vsync_mode", tr!(text, "settings-video-vsync-mode"))
                 .selected_text(vsync_mode_label(&config.video.vsync_mode))
                 .show_ui(ui, |ui| {
@@ -316,7 +351,12 @@ pub(super) fn build_audio_video_settings_sections(
                         VsyncModeConfig::FastVsync,
                         vsync_mode_label(&VsyncModeConfig::FastVsync),
                     );
-                });
+                })
+                .response
+                .info(
+                    tr!(text, "settings-video-vsync-mode"),
+                    AppSettingsEntryId::VideoVsyncMode.description_key(),
+                );
             egui::ComboBox::new(
                 "video_frame_latency_mode",
                 tr!(text, "settings-video-frame-latency"),
@@ -334,12 +374,24 @@ pub(super) fn build_audio_video_settings_sections(
                         frame_latency_mode_label(mode, text),
                     );
                 }
-            });
-            target_fps_editor(ui, &mut config.video.target_fps);
+            })
+            .response
+            .info(
+                tr!(text, "settings-video-frame-latency"),
+                AppSettingsEntryId::VideoFrameLatencyMode.description_key(),
+            );
+            target_fps_editor(ui, &mut config.video.target_fps).info(
+                tr!(text, "settings-video-target-fps"),
+                AppSettingsEntryId::VideoTargetFps.description_key(),
+            );
             ui.label(tr!(text, "settings-video-target-fps-unlimited"));
             ui.add(
                 egui::Slider::new(&mut config.video.frame_limit_in_background, 1..=120)
                     .text(tr!(text, "settings-video-background-fps")),
+            )
+            .info(
+                tr!(text, "settings-video-background-fps"),
+                AppSettingsEntryId::VideoBackgroundFps.description_key(),
             );
             let available_renderer_backends = available_renderer_backends();
             if !available_renderer_backends.contains(&config.video.renderer) {
@@ -355,7 +407,12 @@ pub(super) fn build_audio_video_settings_sections(
                             renderer_backend_label(backend, text),
                         );
                     }
-                });
+                })
+                .response
+                .info(
+                    tr!(text, "settings-video-renderer"),
+                    AppSettingsEntryId::VideoRenderer.description_key(),
+                );
             ui.label(tr!(text, "settings-video-apply-help"));
         });
 

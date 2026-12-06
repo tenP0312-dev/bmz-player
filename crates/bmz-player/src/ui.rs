@@ -28,6 +28,7 @@ use crate::config::app_config::{
     InternalResolutionModeConfig, LogLevel, ObsRecordingMode, PathEntry, RendererBackend,
     UpdateChannelConfig, VsyncModeConfig, WindowMode,
 };
+use crate::config::app_settings_registry::AppSettingsEntryId;
 use crate::config::key_config::{KeyBindingSlot, KeyBindingTarget};
 use crate::config::play::{TARGET_GREEN_NUMBER_MAX, TARGET_GREEN_NUMBER_MIN};
 use crate::config::profile_config::{

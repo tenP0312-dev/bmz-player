@@ -1,8 +1,8 @@
 use bmz_core::{judge::Judge, judge::TimingSide, lane::Lane};
 use bmz_judge_plugin::{
-    Candidate, CandidateOrder, Event, EventKind, GaugeBasis, GaugeBelow, GaugeScale, JudgePlugin,
-    JudgeRuntime, Limits, MissTimeMode, NoteEffect, NoteKind, NoteState, PluginError, Response,
-    RuleProfile, WasmiRuntime,
+    Candidate, CandidateOrder, Event, EventKind, GaugeBasis, GaugeBelow, GaugeFail, GaugeScale,
+    JudgePlugin, JudgeRuntime, Limits, MissTimeMode, NoteEffect, NoteKind, NoteState, PluginError,
+    Response, RuleProfile, WasmiRuntime,
 };
 
 const FIXED_WINDOW: &str = include_str!("plugins/fixed_window.wat");
@@ -655,4 +655,200 @@ fn total_notes_is_written_into_the_request() {
     let bytes = event.encode().unwrap();
     assert_eq!(u32::from_le_bytes(bytes[56..60].try_into().unwrap()), 1234);
     assert_eq!(&bytes[60..64], &[0, 0, 0, 0]);
+    assert_eq!(&bytes[32..36], &[0, 0, 0, 0]);
+}
+
+// ---- ゲージの種類の宣言（Issue #145）----
+
+/// 答えの先頭（`bmz_init` のプロファイル）の語 `index` を書く WAT。io_ptr = 1024 なので、答えは 2048 から。
+fn put_word(index: usize, value: i32) -> String {
+    format!("(i32.store (i32.const {}) (i32.const {value}))", 2048 + index * 4)
+}
+
+/// 一覧の領域（答えの先頭から 256 バイト後）の語 `index`。
+fn put_kind_word(index: usize, value: i32) -> String {
+    put_word(64 + index, value)
+}
+
+/// 種類 `i`（0 始まり）の語 `j`。
+fn put_kind_field(i: usize, j: usize, value: i32) -> String {
+    put_kind_word(8 + i * 22 + j, value)
+}
+
+/// 名前（NUL で埋める 24 バイト）を data で書く。
+fn put_kind_name(i: usize, name: &str) -> String {
+    let at = 2048 + 256 + (8 + i * 22) * 4;
+    format!("(data (i32.const {at}) \"{name}\")")
+}
+
+/// 標準の 2 種類（回復型と生存型）。基本の語は既定（添字 0）に合わせる。
+fn kinds_parts(edit: impl Fn(&mut Vec<String>)) -> (String, String) {
+    let mut init = vec![
+        put_word(2, 510),
+        put_word(10, 1),
+        // 基本のゲージ = 既定の種類（回復型）：初期 2000、下限 200、最大 10000、クリア 8000、delta は 36〜41。
+        put_word(42, 2000),
+        put_word(43, 200),
+        put_word(44, 10000),
+        put_word(45, 8000),
+        put_word(36 + 3, -400),
+        put_word(36 + 4, -800),
+        put_word(36 + 5, -300),
+        put_word(36, 100),
+        put_kind_word(0, 2),
+        put_kind_word(1, 0),
+    ];
+    // 種類 0：回復型（Normal 系）。
+    for (j, v) in [
+        (6, 11),
+        (7, 2),
+        (8, 2000),
+        (9, 200),
+        (10, 10000),
+        (11, 8000),
+        (12, 0),
+        (13, 0),
+        (14, 100),
+        (15, 100),
+        (18, -400),
+        (19, -800),
+        (20, -300),
+    ] {
+        init.push(put_kind_field(0, j, v));
+    }
+    // 種類 1：生存型（2% 未満で失敗）。
+    for (j, v) in [
+        (6, 12),
+        (7, 3),
+        (8, 10000),
+        (9, 0),
+        (10, 10000),
+        (11, 0),
+        (12, 2),
+        (13, 200),
+        (14, 0),
+        (18, -500),
+        (19, -1000),
+        (20, -500),
+    ] {
+        init.push(put_kind_field(1, j, v));
+    }
+    edit(&mut init);
+    (init.join("\n"), format!("{}\n{}", put_kind_name(0, "Recover"), put_kind_name(1, "Survive")))
+}
+
+fn kinds_plugin(edit: impl Fn(&mut Vec<String>)) -> Result<Box<dyn JudgePlugin>, PluginError> {
+    let (init, data) = kinds_parts(edit);
+    let parts = Parts { init: &init, extra: &data, ..Parts::default() };
+    load(&parts.build())
+}
+
+#[test]
+fn plugin_without_gauge_kinds_has_an_empty_list() {
+    let plugin = load(FIXED_WINDOW).unwrap();
+    assert!(plugin.profile().gauge_kinds.is_empty());
+    assert_eq!(plugin.profile().default_gauge_kind(), None);
+}
+
+#[test]
+fn gauge_kinds_are_read() {
+    let plugin = kinds_plugin(|_| {}).unwrap();
+    let p = plugin.profile();
+    assert_eq!(p.gauge_kinds.len(), 2);
+    assert_eq!(p.default_gauge_kind, 0);
+    let (a, b) = (&p.gauge_kinds[0], &p.gauge_kinds[1]);
+    assert_eq!((a.id, a.name.as_str(), a.display), (11, "Recover", 2));
+    assert_eq!((a.initial, a.min, a.max, a.border), (2000, 200, 10000, 8000));
+    assert_eq!(a.fail, GaugeFail::Never);
+    assert_eq!(a.display_step, 100);
+    assert_eq!(a.gauge_delta, [100, 0, 0, -400, -800, -300]);
+    assert_eq!((b.id, b.name.as_str(), b.display), (12, "Survive", 3));
+    assert_eq!(b.fail, GaugeFail::Below(200));
+    assert_eq!(p.gauge_kind(12), Some(b));
+    assert_eq!(p.gauge_kind(13), None);
+}
+
+#[test]
+fn broken_gauge_kind_lists_are_load_errors() {
+    type Edit = Box<dyn Fn(&mut Vec<String>)>;
+    let cases: Vec<(&str, Edit)> = vec![
+        ("count over the limit", Box::new(|v| v.push(put_kind_word(0, 9)))),
+        ("negative count", Box::new(|v| v.push(put_kind_word(0, -1)))),
+        ("default out of range", Box::new(|v| v.push(put_kind_word(1, 2)))),
+        ("id 0", Box::new(|v| v.push(put_kind_field(0, 6, 0)))),
+        ("id too large", Box::new(|v| v.push(put_kind_field(1, 6, 65_536)))),
+        ("duplicate id", Box::new(|v| v.push(put_kind_field(1, 6, 11)))),
+        ("display 5", Box::new(|v| v.push(put_kind_field(0, 7, 5)))),
+        ("initial below min", Box::new(|v| v.push(put_kind_field(0, 8, 100)))),
+        ("border above max", Box::new(|v| v.push(put_kind_field(0, 11, 10001)))),
+        ("unknown fail mode", Box::new(|v| v.push(put_kind_field(1, 12, 3)))),
+        ("fail_below without mode 2", Box::new(|v| v.push(put_kind_field(0, 13, 100)))),
+        ("fail_below zero in mode 2", Box::new(|v| v.push(put_kind_field(1, 13, 0)))),
+        ("fail_below above initial", Box::new(|v| v.push(put_kind_field(1, 13, 10001)))),
+        ("failing kind with a floor", Box::new(|v| v.push(put_kind_field(1, 9, 100)))),
+        ("display_step over 100%", Box::new(|v| v.push(put_kind_field(0, 14, 10001)))),
+        ("reserved word in a kind", Box::new(|v| v.push(put_kind_field(0, 21, 1)))),
+        ("junk after the used area", Box::new(|v| v.push(put_kind_word(8 + 2 * 22, 1)))),
+        ("header reserved word", Box::new(|v| v.push(put_kind_word(2, 1)))),
+        ("base gauge differs from the default kind", Box::new(|v| v.push(put_word(42, 2100)))),
+        ("base gauge_death differs", Box::new(|v| v.push(put_word(46, 1)))),
+        ("base delta differs", Box::new(|v| v.push(put_word(36 + 3, -401)))),
+    ];
+    for (what, edit) in cases {
+        match kinds_plugin(|v| edit(v)) {
+            Err(PluginError::InvalidProfile(_)) => {}
+            Err(e) => panic!("{what}: wrong error {e:?}"),
+            Ok(_) => panic!("{what}: was accepted"),
+        }
+    }
+}
+
+#[test]
+fn gauge_kind_names_are_checked() {
+    let with_name = |name: &str| {
+        let (init, _) = kinds_parts(|_| {});
+        let data = format!("{}\n{}", put_kind_name(0, name), put_kind_name(1, "Survive"));
+        load(&Parts { init: &init, extra: &data, ..Parts::default() }.build())
+    };
+    assert!(with_name("Recover").is_ok());
+    assert!(with_name("").is_err(), "empty name");
+    assert!(with_name("Survive").is_err(), "duplicate name");
+    assert!(with_name("a\\01b").is_err(), "control character");
+    assert!(with_name("\\ff\\fe").is_err(), "not UTF-8");
+    // 24 バイトちょうどは通り、NUL のあとに文字が残るものは断る。
+    assert!(with_name("abcdefghijklmnopqrstuvwx").is_ok());
+    assert!(with_name("ab\\00cd").is_err(), "bytes after the end");
+}
+
+#[test]
+fn kinds_default_can_be_the_second_entry() {
+    // 既定を 1 にすると、基本の語は 2 つ目の種類に合わせる必要がある。
+    let plugin = kinds_plugin(|v| {
+        v.push(put_kind_word(1, 1));
+        for (i, x) in [(42, 10000), (43, 0), (44, 10000), (45, 0), (46, 1)] {
+            v.push(put_word(i, x));
+        }
+        v.push(put_word(36 + 3, -500));
+        v.push(put_word(36 + 4, -1000));
+        v.push(put_word(36 + 5, -500));
+        v.push(put_word(36, 0));
+    })
+    .unwrap();
+    assert_eq!(plugin.profile().default_gauge_kind().map(|k| k.id), Some(12));
+}
+
+#[test]
+fn gauge_kind_and_total_judgments_are_written_into_the_request() {
+    let mut event = Event::new(EventKind::Press, Lane::Key1, 1_000_000);
+    event.total_notes = 10;
+    event.total_judgments = 14;
+    event.gauge_kind = 12;
+    let bytes = event.encode().unwrap();
+    assert_eq!(u32::from_le_bytes(bytes[32..36].try_into().unwrap()), 14);
+    assert_eq!(u32::from_le_bytes(bytes[56..60].try_into().unwrap()), 10);
+    assert_eq!(u32::from_le_bytes(bytes[60..64].try_into().unwrap()), 12);
+    // 付けないときは今までどおり 0。
+    let bytes = Event::new(EventKind::Press, Lane::Key1, 0).encode().unwrap();
+    assert_eq!(&bytes[32..36], &[0; 4]);
+    assert_eq!(&bytes[60..64], &[0; 4]);
 }

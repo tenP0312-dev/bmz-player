@@ -244,7 +244,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         .iter()
         .map(|gauge| ResultGaugeGraphPoint {
             time_ms: gauge_graph_time_ms,
-            value: gauge.value,
+            value: gauge.display_value(),
             max: gauge.definition.max,
             border: gauge.definition.border,
             gauge_type: gauge.definition.gauge_type as i32,
@@ -345,7 +345,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         past_notes: session.score.past_notes,
         judge_counts: display_judge_counts(session),
         fast_slow_counts: display_fast_slow_counts(session),
-        gauge: session.gauge.current().value,
+        gauge: session.gauge.current().display_value(),
         gauge_type: session.gauge.current().definition.gauge_type as i32,
         gauge_graph_points,
         gauge_auto_shift: session.gauge.auto_shift,

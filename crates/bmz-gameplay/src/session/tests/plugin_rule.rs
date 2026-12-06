@@ -169,3 +169,78 @@ fn plugin_gauge_change_can_be_a_ratio_of_the_current_or_remaining_gauge() {
     apply_judge_outcome(&mut session, outcome(tick(-100, below(3_200, -50))));
     assert!((session.gauge.current().value - 31.0).abs() < 1e-3);
 }
+
+#[test]
+fn total_judgments_counts_both_ends_of_long_notes() {
+    let mut chart = chart_with_keysound();
+    chart.total_notes = 1;
+    assert_eq!(total_judgments(&chart), 1);
+    let note = |id, kind, time| NoteEvent {
+        id: NoteId(id),
+        lane: Lane::Key2,
+        kind,
+        tick: ChartTick(0),
+        sub_tick: 0,
+        time: TimeUs(time),
+        sound: None,
+        layered_sounds: Vec::new(),
+        damage: None,
+    };
+    // 長いノーツ 2 本（始点は総ノーツ数に入っている）と、地雷 1 つ。
+    chart.lane_notes[Lane::Key2.index()].extend([
+        note(2, NoteKind::LongStart, 1_000),
+        note(3, NoteKind::LongEnd, 2_000),
+        note(4, NoteKind::LongStart, 3_000),
+        note(5, NoteKind::LongEnd, 4_000),
+    ]);
+    chart.total_notes = 3;
+    assert_eq!(total_judgments(&chart), 5);
+}
+
+#[test]
+fn installing_a_plugin_uses_the_chosen_gauge_kind() {
+    let wat = include_str!("../../../../bmz-judge-plugin/tests/plugins/fixed_window.wat");
+    // 種類を 1 つだけ宣言する（基本のゲージの語と同じ値）。
+    let marker = "(call $w (i32.const 54) (i32.const 56))";
+    let mut body = vec![
+        "(call $w (i32.const 64) (i32.const 1))".to_string(),
+        "(call $w (i32.const 65) (i32.const 0))".to_string(),
+    ];
+    for (j, v) in [
+        (6, 31),
+        (7, 3),
+        (8, 7000),
+        (9, 0),
+        (10, 10000),
+        (11, 0),
+        (12, 2),
+        (13, 300),
+        (14, 100),
+        (15, 100),
+        (16, 100),
+        (17, 50),
+        (18, -200),
+        (19, -400),
+        (20, -100),
+    ] {
+        body.push(format!("(call $w (i32.const {}) (i32.const {v}))", 64 + 8 + j));
+    }
+    // 基本の語も、その種類にそろえる。
+    for (i, v) in [(42, 7000), (43, 0), (44, 10000), (45, 0), (46, 1)] {
+        body.push(format!("(call $w (i32.const {i}) (i32.const {v}))"));
+    }
+    let at = 2048 + 256 + 8 * 4;
+    let wat = wat.replace(marker, &format!("{marker}\n{}", body.join("\n"))).replacen(
+        "(memory (export \"memory\") 1)",
+        &format!("(memory (export \"memory\") 1)\n(data (i32.const {at}) \"Solo\")"),
+        1,
+    );
+    let rule = load_wat(&wat).unwrap();
+    let mut session = session_with_autoplay(chart_with_keysound());
+    session.install_plugin_rule(rule);
+    let gauge = session.gauge.current();
+    assert!((gauge.value - 70.0).abs() < 1e-4);
+    assert_eq!(gauge.definition.gauge_type, bmz_core::clear::GaugeType::Hard);
+    assert_eq!(gauge.definition.fail_on_floor, Some(true));
+    assert!((gauge.definition.death - 3.0).abs() < 1e-4);
+}

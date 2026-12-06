@@ -17,8 +17,8 @@ use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::judge::Judge;
 use bmz_core::lane::KeyMode;
 use bmz_judge_plugin::{
-    ComboOp, Event, EventKind, JudgePlugin, JudgeRuntime, MissTimeMode, PluginError, Response,
-    Rounding, RuleProfile, TimeMode, Window,
+    ComboOp, Event, EventKind, GaugeFail, GaugeKind, JudgePlugin, JudgeRuntime, MissTimeMode,
+    PluginError, Response, Rounding, RuleProfile, TimeMode, Window,
 };
 
 use crate::gauge::{
@@ -59,6 +59,8 @@ pub enum PluginRuleError {
     Plugin(#[from] PluginError),
     #[error("the plugin needs a feature that is not supported yet: {0}")]
     Unsupported(&'static str),
+    #[error("the plugin has no gauge kind with id {0}")]
+    UnknownGaugeKind(u16),
 }
 
 /// 読み込み済みのプラグイン 1 つ。複数の場所から共有する（呼び出しは 1 つずつ）。
@@ -71,6 +73,10 @@ pub struct PluginRule {
     deadline: Mutex<Option<i64>>,
     /// 今の譜面の総ノーツ数。出来事の要求に付ける（0 = 未設定）。
     total_notes: std::sync::atomic::AtomicU32,
+    /// 今の譜面の総判定数（LN 系の始点と終点を別々に数えた数）。要求の位置 32（0 = 未設定）。
+    total_judgments: std::sync::atomic::AtomicU32,
+    /// プレイヤーが選んだゲージの種類の `id`（0 = 選んでいない。宣言があれば既定の種類を使う）。
+    gauge_kind: std::sync::atomic::AtomicU32,
 }
 
 impl std::fmt::Debug for PluginRule {
@@ -101,6 +107,8 @@ impl PluginRule {
             plugin: Mutex::new(plugin),
             deadline: Mutex::new(None),
             total_notes: std::sync::atomic::AtomicU32::new(0),
+            total_judgments: std::sync::atomic::AtomicU32::new(0),
+            gauge_kind: std::sync::atomic::AtomicU32::new(0),
         }))
     }
 
@@ -115,6 +123,32 @@ impl PluginRule {
     /// 今の譜面の総ノーツ数を、以降の出来事の要求（位置 56）に付ける。
     pub fn set_total_notes(&self, total: u32) {
         self.total_notes.store(total, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// 今の譜面の総判定数（LN / CN / HCN の始点と終点を別々に数えた数）を、以降の出来事の要求（位置 32）に付ける。
+    pub fn set_total_judgments(&self, total: u32) {
+        self.total_judgments.store(total, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// プレイヤーが選んだゲージの種類を決める（`None` = 既定）。宣言に無い `id` は断る。
+    /// プレイを始める前に呼ぶ。プラグインが種類を宣言していないときは、`None` だけ受け付ける。
+    pub fn set_gauge_kind(&self, id: Option<u16>) -> Result<(), PluginRuleError> {
+        if let Some(id) = id
+            && self.profile.gauge_kind(id).is_none()
+        {
+            return Err(PluginRuleError::UnknownGaugeKind(id));
+        }
+        self.gauge_kind.store(u32::from(id.unwrap_or(0)), std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// 今のプレイで使うゲージの種類（選んだもの、無ければ既定）。宣言が無いプラグインでは `None`。
+    pub fn selected_gauge_kind(&self) -> Option<&GaugeKind> {
+        let chosen = self.gauge_kind.load(std::sync::atomic::Ordering::Relaxed);
+        u16::try_from(chosen)
+            .ok()
+            .and_then(|id| self.profile.gauge_kind(id))
+            .or_else(|| self.profile.default_gauge_kind())
     }
 
     pub fn rule_revision(&self) -> u32 {
@@ -133,9 +167,22 @@ impl PluginRule {
     pub fn call(&self, event: &Event) -> Result<Response, PluginError> {
         let mut plugin = self.plugin.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let total = self.total_notes.load(std::sync::atomic::Ordering::Relaxed);
-        let response = if event.total_notes == 0 && total != 0 {
+        let judgments = self.total_judgments.load(std::sync::atomic::Ordering::Relaxed);
+        let kind = self.selected_gauge_kind().map_or(0, |k| u32::from(k.id));
+        let response = if (event.total_notes == 0 && total != 0)
+            || (event.total_judgments == 0 && judgments != 0)
+            || (event.gauge_kind == 0 && kind != 0)
+        {
             let mut stamped = event.clone();
-            stamped.total_notes = total;
+            if stamped.total_notes == 0 {
+                stamped.total_notes = total;
+            }
+            if stamped.total_judgments == 0 {
+                stamped.total_judgments = judgments;
+            }
+            if stamped.gauge_kind == 0 {
+                stamped.gauge_kind = kind;
+            }
             plugin.call(&stamped)?
         } else {
             plugin.call(event)?
@@ -243,26 +290,51 @@ impl PluginRule {
         }
     }
 
-    /// 表から作るゲージ（1 本だけ）。`gauge_death` のときは 0 で終了する型にする。
+    /// 表から作るゲージ（1 本だけ）。プラグインがゲージの種類を宣言していれば、選んだ種類（無ければ既定）の
+    /// 値で作る。宣言が無いときは基本のプロファイルの値で、`gauge_death` のときは 0 で終了する型にする。
     pub fn gauge_state(&self) -> GaugeState {
         let p = &self.profile;
         let percent = |v: i32| v as f32 / 100.0;
-        let (gauge_type, clear_type) = if p.gauge_death {
-            (GaugeType::Hard, ClearType::Hard)
+        let definition = if let Some(kind) = self.selected_gauge_kind() {
+            // スキンに見せる型とクリアランプは、種類が決める（回復型 = Normal 系、生存型 = Hard 系など）。
+            let (gauge_type, clear_type) = display_gauge(kind.display);
+            GaugeRuntimeDefinition {
+                gauge_type,
+                clear_type: Some(clear_type),
+                min: percent(kind.min),
+                max: percent(kind.max),
+                init: percent(kind.initial),
+                border: percent(kind.border),
+                death: match kind.fail {
+                    GaugeFail::Below(x) => percent(x),
+                    GaugeFail::Never | GaugeFail::AtZero => 0.0,
+                },
+                values: kind.gauge_delta.map(percent),
+                guts: &[],
+                fail_on_floor: Some(kind.fail != GaugeFail::Never),
+                display_step: percent(kind.display_step),
+            }
         } else {
-            (GaugeType::Normal, ClearType::Normal)
+            let (gauge_type, clear_type) = if p.gauge_death {
+                (GaugeType::Hard, ClearType::Hard)
+            } else {
+                (GaugeType::Normal, ClearType::Normal)
+            };
+            GaugeRuntimeDefinition {
+                gauge_type,
+                clear_type: Some(clear_type),
+                min: percent(p.gauge_min),
+                max: percent(p.gauge_max),
+                init: percent(p.gauge_initial),
+                border: percent(p.gauge_border),
+                death: 0.0,
+                values: p.gauge_delta.map(percent),
+                guts: &[],
+                fail_on_floor: None,
+                display_step: 0.0,
+            }
         };
-        let definition = GaugeRuntimeDefinition {
-            gauge_type,
-            clear_type: Some(clear_type),
-            min: percent(p.gauge_min),
-            max: percent(p.gauge_max),
-            init: percent(p.gauge_initial),
-            border: percent(p.gauge_border),
-            death: 0.0,
-            values: p.gauge_delta.map(percent),
-            guts: &[],
-        };
+        let gauge_type = definition.gauge_type;
         GaugeState {
             selected: gauge_type,
             original: gauge_type,
@@ -282,6 +354,18 @@ impl PluginRule {
             point_table: Some(self.profile.score_table),
             ..Default::default()
         }
+    }
+}
+
+/// ゲージの種類の `display`（0〜4）から、スキンに見せるゲージの型とクリアランプを決める。
+/// ランプは、同じ型の内蔵ゲージのクリアランプ（ASSIST EASY の型は LIGHT ASSIST EASY）に合わせる。
+fn display_gauge(display: u8) -> (GaugeType, ClearType) {
+    match display {
+        0 => (GaugeType::AssistEasy, ClearType::LightAssistEasy),
+        1 => (GaugeType::Easy, ClearType::Easy),
+        2 => (GaugeType::Normal, ClearType::Normal),
+        3 => (GaugeType::Hard, ClearType::Hard),
+        _ => (GaugeType::ExHard, ClearType::ExHard),
     }
 }
 
@@ -381,3 +465,7 @@ impl JudgeRule for PluginRule {
         explicit.unwrap_or_else(|| GaugeProperty::from_keymode(key_mode))
     }
 }
+
+#[cfg(test)]
+#[path = "plugin_rule_gauge_tests.rs"]
+mod gauge_tests;

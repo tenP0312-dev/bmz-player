@@ -87,6 +87,21 @@ impl SingleGaugeState {
         self.apply_increase(self.definition.values[index as usize] * rate);
     }
 
+    /// 0 で失敗して止まった状態か（止まったゲージは、それ以上動かない）。
+    fn is_frozen(&self) -> bool {
+        match self.definition.fail_on_floor {
+            None => self.value <= 0.0,
+            Some(fails) => fails && self.value <= 0.0,
+        }
+    }
+
+    /// 値が下限に達したときに、プレイを終わらせるゲージか。
+    pub fn closes_play_on_zero(&self) -> bool {
+        self.definition
+            .fail_on_floor
+            .unwrap_or_else(|| gauge_closes_play_on_zero(self.definition.gauge_type))
+    }
+
     /// 増減（ゲージの % 単位）を直接適用する。判定プラグインの上書きでも使う。
     pub fn apply_increase(&mut self, mut inc: f32) {
         if inc < 0.0 {
@@ -98,35 +113,66 @@ impl SingleGaugeState {
             }
         }
 
-        if self.value > 0.0 {
+        if !self.is_frozen() {
             self.value = (self.value + inc).clamp(self.definition.min, self.definition.max);
+            self.snap_to_grid();
             self.apply_death_threshold();
         }
     }
 
     pub fn is_qualified(&self) -> bool {
-        self.value > 0.0 && self.value >= self.definition.border
+        match self.definition.fail_on_floor {
+            Some(false) => self.value >= self.definition.border,
+            _ => self.value > 0.0 && self.value >= self.definition.border,
+        }
+    }
+
+    /// スキンへ出す値。`display_step` があれば、刻みの倍数へ切り捨てる（記録・判定は実際の値のまま）。
+    pub fn display_value(&self) -> f32 {
+        let step = f64::from(self.definition.display_step);
+        if step <= 0.0 {
+            return self.value;
+        }
+        // 1/10000 の格子の誤差で、刻みちょうどの値が 1 つ下に落ちないようにする。
+        ((f64::from(self.value) / step + 1e-6).floor() * step) as f32
     }
 
     /// Mine 用の直接減算（beatoraja は `Gauge.addValue(-damage)` 相当）。
     /// 通常の `apply` と違って guts 補正を入れず、min..=max にだけクランプする。
     pub fn apply_mine(&mut self, damage: f64) {
-        if self.value <= 0.0 {
+        if self.is_frozen() {
             return;
         }
         self.value = (self.value - damage as f32).clamp(self.definition.min, self.definition.max);
+        self.snap_to_grid();
         self.apply_death_threshold();
     }
 
     pub fn apply_potion(&mut self, recovery: f64) {
-        if self.value > 0.0 && recovery.is_finite() && recovery > 0.0 {
+        if !self.is_frozen() && recovery.is_finite() && recovery > 0.0 {
             self.value =
                 (self.value + recovery as f32).clamp(self.definition.min, self.definition.max);
+            self.snap_to_grid();
+        }
+    }
+
+    /// プラグインのゲージは 1/10000 の格子に揃える（`f32` の足し算の誤差で、しきい値ちょうどの値が
+    /// 下に落ちないようにする）。
+    fn snap_to_grid(&mut self) {
+        if self.definition.fail_on_floor.is_some() {
+            self.value = ((f64::from(self.value) * 100.0).round() / 100.0) as f32;
         }
     }
 
     fn apply_death_threshold(&mut self) {
-        if self.value > self.definition.min && self.value < self.definition.death {
+        let below = if self.definition.fail_on_floor.is_some() {
+            let grid = |v: f32| (f64::from(v) * 100.0).round() as i64;
+            grid(self.value) > grid(self.definition.min)
+                && grid(self.value) < grid(self.definition.death)
+        } else {
+            self.value > self.definition.min && self.value < self.definition.death
+        };
+        if below {
             self.value = self.definition.min;
         }
     }

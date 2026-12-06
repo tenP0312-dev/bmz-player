@@ -700,6 +700,11 @@ impl WinitApp {
     }
 
     fn enter_select_folder(&mut self, path: String) -> bool {
+        // コース・段位モードでは、コースの中身以外のフォルダ（曲・検索・同一フォルダなど）へ出ない。
+        if !folder_allowed_in_mode(self.select.course_only, &path) {
+            tracing::debug!(%path, "folder entry ignored in course mode");
+            return false;
+        }
         self.change_select_list(SelectListAction::Enter(path))
     }
 
@@ -1128,6 +1133,11 @@ impl WinitApp {
     }
 }
 
+/// コース・段位モードでは、コースの中身のほかは開かない。通常プレイは何でも開ける。
+pub(super) fn folder_allowed_in_mode(course_only: bool, path: &str) -> bool {
+    !course_only || parse_course_contents_path(path).is_some()
+}
+
 #[cfg(all(test, target_os = "windows"))]
 #[test]
 #[ignore = "creates an isolated Winit event loop; run alone with --ignored"]
@@ -1217,4 +1227,25 @@ pub(in crate::app) fn push_key_config_folder_history(
     selected_index_stack.push(selected_index);
     folder_stack.push(CONFIG_KEYS_PATH.to_string());
     true
+}
+
+#[cfg(test)]
+mod course_mode_tests {
+    use super::*;
+
+    #[test]
+    fn course_mode_only_opens_course_contents() {
+        let contents = course_contents_path(7);
+        assert!(folder_allowed_in_mode(true, &contents));
+        for path in [
+            "C:/songs/pack",
+            "bmz-table:https://example.invalid/t.json",
+            "bmz-filter:level",
+            "bmz-search:abc",
+            "bmz-course:",
+        ] {
+            assert!(!folder_allowed_in_mode(true, path), "{path}");
+            assert!(folder_allowed_in_mode(false, path), "{path}");
+        }
+    }
 }

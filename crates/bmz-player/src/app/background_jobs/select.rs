@@ -130,6 +130,7 @@ impl WinitApp {
             mode: self.select.select_mode_filter,
             difficulty: self.select.select_difficulty_filter,
             sort: self.select.select_sort,
+            course_only: self.select.course_only,
         });
         if navigation {
             let last_analog_tick = self.select.select_analog_last_tick_at;

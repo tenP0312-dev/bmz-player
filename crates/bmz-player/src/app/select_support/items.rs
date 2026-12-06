@@ -16,6 +16,8 @@ pub(in crate::app) struct SelectListSource<'a> {
     /// Lists the settings folder needs (connected controllers), collected on the
     /// window thread.
     pub settings_extras: &'a crate::screens::settings_model::SettingsFolderExtras,
+    /// コース・段位モード。ルートの一覧をコース・段位だけにする。
+    pub course_only: bool,
 }
 
 static NO_SETTINGS_EXTRAS: crate::screens::settings_model::SettingsFolderExtras =
@@ -30,6 +32,7 @@ impl<'a> From<&'a BootstrappedApp> for SelectListSource<'a> {
             score_db: &boot.score_db,
             collection_db: &boot.collection_db,
             settings_extras: &NO_SETTINGS_EXTRAS,
+            course_only: false,
         }
     }
 }
@@ -335,6 +338,20 @@ fn build_select_items_for_stack_with_startup(
             Some(&active_song_roots),
             Some(&active_table_sources),
         )?,
+        None if boot.course_only => {
+            // コース・段位モードのルート。曲フォルダ・難易度表の段位フォルダ・検索履歴などは並べない。
+            let phase = StartupPhase::optional(startup, "select_root_course_mode");
+            let mut items = load_select_items_for_course_mode_root(
+                boot.library_db,
+                boot.score_db,
+                &active_table_sources,
+                boot.profile_config.play.ln_mode_policy,
+                boot.profile_config.play.rule_mode,
+            )?;
+            items.push(random_mix_item());
+            phase.complete();
+            items
+        }
         None => {
             let phase = StartupPhase::optional(startup, "select_root_base_items");
             // ルートには曲フォルダに続けて、コースフォルダ・各難易度表フォルダを並べる。

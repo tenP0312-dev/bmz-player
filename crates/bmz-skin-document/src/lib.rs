@@ -561,6 +561,23 @@ impl SkinDocument {
         None
     }
 
+    /// The valid hand-camera part with this id. Invalid crops count as absent.
+    pub fn camera_part(&self, id: &str) -> Option<&SkinCameraDef> {
+        self.camera.iter().find(|camera| camera.id == id && camera.is_valid())
+    }
+
+    /// Whether the skin places a hand-camera part under `enabled_options`
+    /// (a valid `camera` entry referenced by a destination that is on).
+    /// The app uses this to leave the camera position to the skin.
+    pub fn has_camera_part(&self, enabled_options: &[i32]) -> bool {
+        if self.camera.iter().all(|camera| !camera.is_valid()) {
+            return false;
+        }
+        self.all_destinations(enabled_options)
+            .into_iter()
+            .any(|destination| self.camera_part(&destination.id).is_some())
+    }
+
     pub fn all_destinations<'a>(&'a self, enabled_options: &[i32]) -> Vec<&'a SkinDestinationDef> {
         let mut result = Vec::new();
         for entry in &self.destination {

@@ -17,6 +17,13 @@ text・option `20400..=20411`から参照できます。BMZ独自拡張です。
 [仕様](skin.md#bmz-difficulty-table-refs)、[シーンとキャッシュのテスト](../crates/bmz-player/src/app/difficulty_table_memberships/tests.rs)、
 [Luaテスト](../crates/bmz-skin/src/tests/cases_06.rs)を参照してください。
 
+プレイスキンの`camera`部品で、手元カメラの映像をdestinationへ置けます（Arena oraja互換、BMZ / Arena orajaの拡張）。
+JSON / Luaの`id`・`cropX` / `cropY` / `cropWidth` / `cropHeight`と`destination.stretch`に対応し、
+スキンが選べるのは切り抜きと配置だけです（デバイスやネットワークは指定できません）。部品があるスキンでは
+本体の重ね表示・BGA枠表示は使いません。[仕様](skin.md#playの手元カメラ部品camera)、
+[描画テスト](../crates/bmz-render/src/skin/tests/play/camera.rs)を参照してください。
+実カメラの映像での見え方と、Arena orajaの同じスキンとの見比べは未実施です（運営者の実機確認）。
+
 Selectの `songlist.banner` で各曲バーに譜面ごとのバナーを描けます（BMZ拡張）。
 JSON / Lua、複数destination、通常の画像条件・clip・アニメーションとスクロールに対応します。
 画像は静止サムネイルとして非同期に読み、CPU/GPU各32 MiBのキャッシュを使用します。

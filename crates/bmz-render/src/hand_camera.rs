@@ -49,6 +49,51 @@ pub struct HandCameraOverlay {
     pub view: HandCameraView,
 }
 
+/// スキンの `camera` 部品に渡す映像。位置・大きさ・切り出しはスキンが決め、
+/// ここの `view`（拡大・切り抜き位置・表示位置・反転）がその上に足される。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HandCameraPart {
+    pub texture_id: u32,
+    pub frame_size: [u32; 2],
+    pub view: HandCameraView,
+}
+
+/// スキンの切り出し `base`（映像全体に対する 0〜1 の `[x, y, 幅, 高さ]`）を、映像のピクセルに直す。
+/// Arena oraja の `CameraCrop.pixels` と同じ丸め（始点は切り捨て、終点は四捨五入）。
+pub fn skin_crop_pixels(base: [f32; 4], frame_size: [u32; 2]) -> [u32; 4] {
+    let [fw, fh] = [frame_size[0].max(1), frame_size[1].max(1)];
+    let left = ((base[0] * fw as f32) as u32).min(fw - 1);
+    let top = ((base[1] * fh as f32) as u32).min(fh - 1);
+    let right = (((base[0] + base[2]) * fw as f32).round() as u32).max(left + 1).min(fw);
+    let bottom = (((base[1] + base[3]) * fh as f32).round() as u32).max(top + 1).min(fh);
+    [left, top, right - left, bottom - top]
+}
+
+/// スキンの切り出しに本体の拡大率・切り抜き位置を足した、映像の範囲（ピクセル `[x, y, 幅, 高さ]`、反転前）。
+///
+/// Arena oraja の `HandCameraView.source` と同じ。スキンの切り出しを中心から拡大率で縮め、
+/// 切り抜き位置（50 が中央）だけ映像全体の中で動かす（スキンの切り抜き位置に加算）。
+/// 範囲は映像の端で止まる。反転しているときは、見た目の向きに合わせてずらす向きを逆にする。
+pub fn skin_source_window(base: [u32; 4], frame_size: [u32; 2], view: &HandCameraView) -> [u32; 4] {
+    let [fw, fh] = [frame_size[0].max(1), frame_size[1].max(1)];
+    let zoom = view.zoom.clamp(1.0, 4.0);
+    let width = ((base[2] as f32 / zoom).round() as u32).clamp(1, fw);
+    let height = ((base[3] as f32 / zoom).round() as u32).clamp(1, fh);
+    let shift = |crop: f32, flipped: bool| {
+        let shift = crop.clamp(0.0, 1.0) - 0.5;
+        if flipped { -shift } else { shift }
+    };
+    let centre_x = base[0] as f32
+        + base[2] as f32 / 2.0
+        + fw as f32 * shift(view.crop_x, view.flip_horizontal);
+    let centre_y =
+        base[1] as f32 + base[3] as f32 / 2.0 + fh as f32 * shift(view.crop_y, view.flip_vertical);
+    let place = |centre: f32, size: u32, full: u32| {
+        ((centre - size as f32 / 2.0).round().max(0.0) as u32).min(full - size)
+    };
+    [place(centre_x, width, fw), place(centre_y, height, fh), width, height]
+}
+
 /// 枠（正規化された描画領域）とその中の映像範囲。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HandCameraLayout {
@@ -256,5 +301,45 @@ mod tests {
         assert!(overlay_command(&o, 1.6).is_none());
         assert!(overlay_command(&overlay(), 0.0).is_none());
         assert!(overlay_command(&overlay(), 1.6).is_some());
+    }
+
+    #[test]
+    fn skin_crop_pixels_round_like_arena_oraja() {
+        assert_eq!(skin_crop_pixels([0.0, 0.0, 1.0, 1.0], [640, 480]), [0, 0, 640, 480]);
+        assert_eq!(skin_crop_pixels([0.25, 0.25, 0.5, 0.5], [640, 480]), [160, 120, 320, 240]);
+        // 始点は切り捨て、終点は四捨五入。最低1画素。
+        assert_eq!(skin_crop_pixels([0.3, 0.0, 0.0001, 1.0], [10, 10]), [3, 0, 1, 10]);
+    }
+
+    #[test]
+    fn skin_window_zooms_around_the_crop_centre_and_stops_at_the_edges() {
+        let size = [640, 480];
+        let base = [0, 0, 640, 480];
+        let view = HandCameraView::default();
+        assert_eq!(skin_source_window(base, size, &view), [0, 0, 640, 480]);
+        // 切り抜き位置 50 でスキンの位置、200% で幅・高さが半分で中央。
+        let zoomed = HandCameraView { zoom: 2.0, ..view };
+        assert_eq!(skin_source_window(base, size, &zoomed), [160, 120, 320, 240]);
+        // 1あたり映像全体の1%。右端で止まる。
+        let right = HandCameraView { zoom: 2.0, crop_x: 1.0, crop_y: 0.0, ..view };
+        assert_eq!(skin_source_window(base, size, &right), [320, 0, 320, 240]);
+        // 100% でもスキンの切り出しが小さければ動かせる（スキンの位置に加算）。
+        let strip = [0, 192, 640, 96];
+        let moved = HandCameraView { crop_y: 0.6, ..view };
+        assert_eq!(skin_source_window(strip, size, &moved), [0, 240, 640, 96]);
+        let top = HandCameraView { crop_y: 0.0, ..view };
+        assert_eq!(skin_source_window(strip, size, &top), [0, 0, 640, 96]);
+    }
+
+    #[test]
+    fn skin_window_moves_with_the_picture_when_flipped() {
+        let size = [640, 480];
+        let base = [0, 0, 640, 480];
+        let view =
+            HandCameraView { zoom: 2.0, crop_x: 1.0, crop_y: 0.5, ..HandCameraView::default() };
+        // 反転すると、見た目の右＝元映像の左になる。
+        let mirrored = HandCameraView { flip_horizontal: true, ..view };
+        assert_eq!(skin_source_window(base, size, &mirrored)[0], 0);
+        assert_eq!(skin_source_window(base, size, &view)[0], 320);
     }
 }

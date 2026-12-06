@@ -919,6 +919,56 @@ JSON / Luaの`hiterrorvisualizer`は、直近100件のPGREAT / GREAT / GOOD / BA
 実スキンの配置とGPU上の影響範囲の回帰テストは
 [`hit_error.rs`](../crates/bmz-player/src/skin_loader/tests/lua/hit_error.rs)を参照してください。
 
+## Playの手元カメラ部品（`camera`）
+
+JSON / Luaの`camera`は、プレイスキンのdestinationに手元カメラの映像を置く部品です。
+Arena oraja（`SkinCamera`、`CameraCrop`）と同じ書き方で、同じ見え方になるように対応します。
+beatoraja本体にはなく、BMZ / Arena orajaの拡張です。**プレイスキンだけ**が描きます
+（選曲・決定・リザルトのスキンに書いても何も描きません）。
+
+```json
+{
+  "camera": [{ "id": "hand-camera" }],
+  "destination": [
+    { "id": "hand-camera", "stretch": 3,
+      "dst": [{ "time": 0, "x": 940, "y": 520, "w": 320, "h": 180 }] }
+  ]
+}
+```
+
+Luaでは同じフィールドを`skin.camera = { id = "hand-camera" }`のように書き、
+`skin.destination`へ同じ`id`のdestinationを足します。
+
+| 項目 | 意味 | 初期値 |
+|---|---|---|
+| `id` | `destination`が参照する部品ID（他の部品と重複させない） | 必須 |
+| `cropX`, `cropY` | 切り抜きの始点。映像の左上が0,0、右下が1,1 | 0, 0 |
+| `cropWidth`, `cropHeight` | 映像に対する切り抜きの幅・高さ | 1, 1 |
+
+- 切り抜きは有限値で、始点0以上、サイズ0より大きく、映像を超えない範囲だけ有効です。
+  範囲外の部品は読み込み時に無効になり、何も描きません（スキン全体の読み込みは失敗しません）。
+- 拡大方法は通常の`destination.stretch`です。未指定は縦横比を保って枠の内側へ収める`1`です。
+  領域いっぱいに中央を切り抜くなら`3`、引き伸ばすなら`0`です。表示条件は通常の`timer` / `op` / `draw`を使えます。
+  透明（`a`が0）と、大きさが0以下の枠は描きません。
+- カメラはスキンが選べません。デバイス・解像度・FPS・ON/OFF・ネットワークの指定はなく、
+  本体設定（映像 → 手元カメラ）で選んだ1台を使います。複数のdestinationに同じ`camera`を置いても、デバイスは1つです。
+- 本体設定の拡大率・切り抜き位置・表示位置・左右上下の反転は、スキンが決めた切り抜きに足されます。
+  切り抜き位置は50でスキンの位置、1あたり映像全体の1%動かします（スキンの切り抜き位置に加算）。
+  表示位置は枠の中で映像をずらし、枠の外には出しません。反転は切り抜きの後に適用します。
+  計算は`bmz-render`の`skin_crop_pixels` / `skin_source_window`に置き、Arena orajaの`CameraCrop.pixels` / `HandCameraView.source`と同じ丸めです。
+- スキンに有効な`camera`部品があり、そのdestinationが現在のオプションで有効なとき、カメラの位置はスキンに任せます。
+  このとき本体設定の「表示方法」（プレイ画面に重ねる・BGA枠に表示）は**使いません**。同じ映像を二重に出さないためです
+  （Arena orajaの「BGA枠に表示」と同じ扱いで、BMZの重ね表示も同様に出しません）。BGAは通常どおり表示します。
+- カメラを開くかどうかは本体設定が決めます。スキンに`camera`があっても、OFFやデバイス未選択なら開かず、何も描きません。
+  カメラが映らない間（未接続・最初のフレームの前・1秒以上止まったあと）は、部品も描きません。
+- スキン選択のプレビューではカメラを使いません。
+
+動作の全体は[手元カメラ](hand-camera.md#スキンのcamera部品)を参照してください。
+テストは[`camera.rs`](../crates/bmz-render/src/skin/tests/play/camera.rs)（描画）、
+[`tests.rs`](../crates/bmz-skin-document/src/tests.rs)（schema）、
+[`tests.rs`](../crates/bmz-skin/src/tests.rs)（JSON / Luaの宣言）です。第三者製スキンは書き換えず、
+テストは実行時に作るスキンで行います。
+
 ## 開いているフォルダのランプ分布
 
 Selectのトップレベルの `graph` に `distribution = "currentFolderLamp"` を指定し、

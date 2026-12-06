@@ -291,3 +291,55 @@ mod property_names;
 mod read_helpers;
 #[path = "tests/result_panels.rs"]
 mod result_panels;
+
+#[test]
+fn lua_skin_camera_part_matches_the_arena_oraja_declaration() {
+    let root = unique_test_dir("lua-camera-part");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("skin.luaskin");
+    fs::write(
+        &path,
+        r#"
+            local skin = { type = 0, w = 1280, h = 720, destination = {} }
+            skin.camera = {
+                { id = "hand-camera" },
+                { id = "strip", cropX = 0, cropY = 0.5, cropWidth = 1, cropHeight = 0.4 },
+            }
+            table.insert(skin.destination, {
+                id = "hand-camera", stretch = 3,
+                dst = {{ time = 0, x = 940, y = 520, w = 320, h = 180 }}
+            })
+            return skin
+        "#,
+    )
+    .unwrap();
+    let loaded = load_lua_skin(&path, SkinKind::Play, &BTreeMap::new(), &BTreeMap::new()).unwrap();
+    let document = loaded.document;
+    assert_eq!(document.camera.len(), 2);
+    assert_eq!(document.camera_part("hand-camera").unwrap().crop(), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(document.camera_part("strip").unwrap().crop(), [0.0, 0.5, 1.0, 0.4]);
+    assert!(document.has_camera_part(&document.enabled_options()));
+}
+
+#[test]
+fn json_skin_camera_part_matches_the_arena_oraja_declaration() {
+    let root = unique_test_dir("json-camera-part");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("skin.json");
+    fs::write(
+        &path,
+        r#"{
+            "type": 0, "name": "t", "w": 1280, "h": 720,
+            "camera": [{ "id": "hand-camera" }],
+            "destination": [
+                { "id": "hand-camera", "stretch": 3,
+                  "dst": [{ "time": 0, "x": 940, "y": 520, "w": 320, "h": 180 }] }
+            ]
+        }"#,
+    )
+    .unwrap();
+    let value = bmz_skin_document::load_json_value(&path).unwrap();
+    let document: SkinDocument = serde_json::from_value(value).unwrap();
+    assert!(document.camera_part("hand-camera").is_some());
+    assert!(document.has_camera_part(&document.enabled_options()));
+}

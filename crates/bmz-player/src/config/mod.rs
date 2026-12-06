@@ -7,4 +7,5 @@ pub mod play;
 pub mod play_input;
 pub mod profile_config;
 pub mod save;
+pub mod settings_catalog;
 pub mod settings_registry;

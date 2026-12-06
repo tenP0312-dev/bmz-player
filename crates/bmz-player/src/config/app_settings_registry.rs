@@ -46,6 +46,34 @@ pub enum AppSettingsSection {
 }
 
 impl AppSettingsEntryId {
+    /// 全項目（定義順）。
+    pub const ALL: &'static [Self] = &[
+        Self::AudioBackend,
+        Self::AudioOutputMode,
+        Self::AudioSampleRate,
+        Self::AudioBufferMode,
+        Self::AudioBufferSize,
+        Self::AudioOutputDevice,
+        Self::AudioAsioDriver,
+        Self::AudioOutputChannelPair,
+        Self::VideoWindowMode,
+        Self::VideoWidth,
+        Self::VideoHeight,
+        Self::VideoInternalResolution,
+        Self::VideoMonitor,
+        Self::VideoVsyncMode,
+        Self::VideoFrameLatencyMode,
+        Self::VideoTargetFps,
+        Self::VideoBackgroundFps,
+        Self::VideoRenderer,
+        Self::InputKeyboardBackend,
+        Self::InputGamepadBackend,
+        Self::InputKeyboardEnabled,
+        Self::SelectExperimentalDetailOptions,
+        Self::SelectScrollDurationLow,
+        Self::SelectScrollDurationHigh,
+    ];
+
     pub const VIDEO_ENTRIES: &'static [Self] = &[
         Self::VideoWindowMode,
         Self::VideoWidth,

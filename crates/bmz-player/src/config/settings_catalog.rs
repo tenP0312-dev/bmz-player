@@ -1,0 +1,346 @@
+//! 設定項目のカタログ（段階2: データだけ）。
+//!
+//! 設定画面再編（Issue #132）の土台です。registry の全項目を、タブ・見出し・保存先・
+//! 表示する面（BMZ メニュー / 選曲の設定フォルダ）に割り当てます。UI はこのカタログをまだ使いません。
+//! 保存先のキーとファイル形式は変えません。
+//!
+//! registry に載らない項目（曲フォルダ・難易度表・IR・データ移行などのカスタム項目）は、
+//! 段階4でこのカタログに見出しの位置だけ登録します。
+
+use super::app_settings_registry::AppSettingsEntryId;
+use super::settings_registry::SettingsEntryId;
+
+/// 設定画面のタブ（案A）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsTab {
+    Play,
+    DisplayAudio,
+    Input,
+    SongsData,
+    System,
+}
+
+/// 項目の保存先。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsScope {
+    /// `profile.toml`（プロファイルごと）。
+    Profile,
+    /// `config.toml`（本体共通）。
+    App,
+}
+
+/// タブの下の見出し。保存先は見出しごとに1つです。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsHeading {
+    Judge,
+    Gauge,
+    Layout,
+    HispeedLane,
+    Assist,
+    InPlay,
+    Replay,
+    Volume,
+    AudioOutput,
+    Window,
+    Rendering,
+    LanguageUi,
+    InputDevices,
+    SelectInput,
+    AnalogScratch,
+    LaneCoverControl,
+    Chatter,
+    SelectSongs,
+    SelectBehavior,
+}
+
+impl SettingsHeading {
+    pub const ALL: &'static [Self] = &[
+        Self::Judge,
+        Self::Gauge,
+        Self::Layout,
+        Self::HispeedLane,
+        Self::Assist,
+        Self::InPlay,
+        Self::Replay,
+        Self::Volume,
+        Self::AudioOutput,
+        Self::Window,
+        Self::Rendering,
+        Self::LanguageUi,
+        Self::InputDevices,
+        Self::SelectInput,
+        Self::AnalogScratch,
+        Self::LaneCoverControl,
+        Self::Chatter,
+        Self::SelectSongs,
+        Self::SelectBehavior,
+    ];
+
+    pub const fn tab(self) -> SettingsTab {
+        match self {
+            Self::Judge
+            | Self::Gauge
+            | Self::Layout
+            | Self::HispeedLane
+            | Self::Assist
+            | Self::InPlay
+            | Self::Replay => SettingsTab::Play,
+            Self::Volume
+            | Self::AudioOutput
+            | Self::Window
+            | Self::Rendering
+            | Self::LanguageUi => SettingsTab::DisplayAudio,
+            Self::InputDevices
+            | Self::SelectInput
+            | Self::AnalogScratch
+            | Self::LaneCoverControl
+            | Self::Chatter => SettingsTab::Input,
+            Self::SelectSongs | Self::SelectBehavior => SettingsTab::SongsData,
+        }
+    }
+
+    pub const fn scope(self) -> SettingsScope {
+        match self {
+            Self::AudioOutput
+            | Self::Window
+            | Self::Rendering
+            | Self::InputDevices
+            | Self::SelectBehavior => SettingsScope::App,
+            _ => SettingsScope::Profile,
+        }
+    }
+}
+
+/// カタログが指す registry 項目。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CatalogId {
+    Profile(SettingsEntryId),
+    App(AppSettingsEntryId),
+}
+
+impl CatalogId {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Profile(id) => id.label(),
+            Self::App(id) => id.label(),
+        }
+    }
+
+    pub fn description_key(self) -> &'static str {
+        match self {
+            Self::Profile(id) => id.description_key(),
+            Self::App(id) => id.description_key(),
+        }
+    }
+}
+
+/// 項目の定義。`menu` / `folder` は、その面に項目が出るかどうかです。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatalogEntry {
+    pub id: CatalogId,
+    pub heading: SettingsHeading,
+    /// BMZ メニュー（F1）に出るか。
+    pub menu: bool,
+    /// 選曲の設定フォルダに出るか。
+    pub folder: bool,
+}
+
+impl CatalogEntry {
+    pub const fn tab(&self) -> SettingsTab {
+        self.heading.tab()
+    }
+
+    pub const fn scope(&self) -> SettingsScope {
+        self.heading.scope()
+    }
+}
+
+const fn profile(id: SettingsEntryId, heading: SettingsHeading, menu: bool) -> CatalogEntry {
+    CatalogEntry { id: CatalogId::Profile(id), heading, menu, folder: true }
+}
+
+const fn app(id: AppSettingsEntryId, heading: SettingsHeading, menu: bool) -> CatalogEntry {
+    CatalogEntry { id: CatalogId::App(id), heading, menu, folder: true }
+}
+
+/// registry の全項目の定義。並びは見出し内の表示順（現行のフォルダの並びに近い順）です。
+///
+/// 旧単一行の `SettingsEntryId::Assist`（LEGACY NOTE だけを切り替える）は、
+/// どの面にも出さないため意図的に含めません。
+pub const CATALOG: &[CatalogEntry] = &[
+    profile(SettingsEntryId::RuleMode, SettingsHeading::Judge, true),
+    profile(SettingsEntryId::JudgePlugin, SettingsHeading::Judge, true),
+    profile(SettingsEntryId::JudgeAlgorithm, SettingsHeading::Judge, true),
+    profile(SettingsEntryId::InputOffsetMs, SettingsHeading::Judge, true),
+    profile(SettingsEntryId::VisualOffsetMs, SettingsHeading::Judge, true),
+    profile(SettingsEntryId::VisualOffsetAutoAdjust, SettingsHeading::Judge, true),
+    profile(SettingsEntryId::FastSlowDisplayScope, SettingsHeading::Judge, true),
+    profile(SettingsEntryId::FastSlowDisplayThresholdMs, SettingsHeading::Judge, true),
+    profile(SettingsEntryId::Gauge, SettingsHeading::Gauge, true),
+    profile(SettingsEntryId::GaugeAutoShift, SettingsHeading::Gauge, true),
+    profile(SettingsEntryId::BottomShiftableGauge, SettingsHeading::Gauge, true),
+    profile(SettingsEntryId::Random, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::Random2, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::DoubleOption, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::HsFix, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::SRandomCorrection, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::KeyModeConversion, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::SevenToNinePattern, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::SevenToNineType, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::SevenToNineRuleMode, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::LnModePolicy, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::Target, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::SessionMode, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::BgaMode, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::BgaExpand, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::HispeedMode, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::NormalHispeedLevel, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::Hispeed, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::ClassicHispeedStep, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::FloatingHispeedStep, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::HispeedChangeType, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::HispeedChangeRatio, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::TargetGreenNumber, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::NoteDisplayDurationMs, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::HispeedAutoAdjust, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::SuddenEnabled, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::Sudden, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::LiftEnabled, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::Lift, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::HiddenEnabled, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::Hidden, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::Constant, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::ConstantFadeMs, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::HispeedTransitionMs, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::InvertE2KeyGreenNumber, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::Hispeed8Key1, SettingsHeading::HispeedLane, false),
+    profile(SettingsEntryId::Hispeed8Key2, SettingsHeading::HispeedLane, false),
+    profile(SettingsEntryId::Hispeed8Key3, SettingsHeading::HispeedLane, false),
+    profile(SettingsEntryId::Hispeed8Key4, SettingsHeading::HispeedLane, false),
+    profile(SettingsEntryId::Hispeed8Key5, SettingsHeading::HispeedLane, false),
+    profile(SettingsEntryId::Hispeed8Key6, SettingsHeading::HispeedLane, false),
+    profile(SettingsEntryId::Hispeed8Key7, SettingsHeading::HispeedLane, false),
+    profile(SettingsEntryId::Hispeed8Key8, SettingsHeading::HispeedLane, false),
+    profile(SettingsEntryId::AssistExpandJudge, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistJudgeArea, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistMarkNote, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistBpmGuide, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistScrollMode, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistLongNoteMode, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistMineMode, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistAutoScratch, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::HideAutoScratchNotes, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistScrollSection, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistScrollRate, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistLongNoteRate, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistExtraNoteDepth, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistExtraNoteScratch, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistExtraNoteType, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistKeyPgreatRate, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistKeyGreatRate, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistKeyGoodRate, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistScratchPgreatRate, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistScratchGreatRate, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistScratchGoodRate, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::AssistLongNoteMarginRate, SettingsHeading::Assist, true),
+    profile(SettingsEntryId::MisslayerDurationMs, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::HideMisslayerOnGood, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::WaitAllNotesResult, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::PlayKeysoundOnMiss, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::NoteRetention, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::ReadyFirstNotes, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::OneBassInput, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::ShowLnTailCap, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::GuideSe, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::ShowHiddenNotes, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::PlayExitHoldMs, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::Freq, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::FreqAudio, SettingsHeading::InPlay, true),
+    profile(SettingsEntryId::ReplayAutoSave, SettingsHeading::Replay, true),
+    profile(SettingsEntryId::ReplaySlot1Rule, SettingsHeading::Replay, true),
+    profile(SettingsEntryId::ReplaySlot2Rule, SettingsHeading::Replay, true),
+    profile(SettingsEntryId::ReplaySlot3Rule, SettingsHeading::Replay, true),
+    profile(SettingsEntryId::ReplaySlot4Rule, SettingsHeading::Replay, true),
+    profile(SettingsEntryId::NormalizeChartVolume, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::NormalizeSystemBgmVolume, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::MasterVolume, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::KeyVolume, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::BgmVolume, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::PreviewVolume, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::SystemBgmVolume, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::SystemSeVolume, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::SongPreviewMode, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::AutoKeysound, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::AutoKeysoundFallback, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::AutoKeysoundMine, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::Language, SettingsHeading::LanguageUi, true),
+    profile(SettingsEntryId::ShowFps, SettingsHeading::LanguageUi, true),
+    profile(SettingsEntryId::UiScale, SettingsHeading::LanguageUi, true),
+    profile(SettingsEntryId::SelectInputMode, SettingsHeading::SelectInput, true),
+    profile(SettingsEntryId::AnalogScratch1P, SettingsHeading::AnalogScratch, true),
+    profile(SettingsEntryId::AnalogScratchSensitivity1P, SettingsHeading::AnalogScratch, true),
+    profile(SettingsEntryId::AnalogScratchThreshold1P, SettingsHeading::AnalogScratch, true),
+    profile(SettingsEntryId::AnalogScratch2P, SettingsHeading::AnalogScratch, true),
+    profile(SettingsEntryId::AnalogScratchSensitivity2P, SettingsHeading::AnalogScratch, true),
+    profile(SettingsEntryId::AnalogScratchThreshold2P, SettingsHeading::AnalogScratch, true),
+    profile(SettingsEntryId::AnalogTicksPerScroll, SettingsHeading::AnalogScratch, false),
+    profile(SettingsEntryId::LaneCoverStep, SettingsHeading::LaneCoverControl, false),
+    profile(SettingsEntryId::LaneCoverHoldDelayMs, SettingsHeading::LaneCoverControl, false),
+    profile(SettingsEntryId::LaneCoverHoldStep, SettingsHeading::LaneCoverControl, false),
+    profile(SettingsEntryId::LaneCoverWheelStep, SettingsHeading::LaneCoverControl, false),
+    profile(SettingsEntryId::KeyboardReleaseBounceMs, SettingsHeading::Chatter, true),
+    profile(SettingsEntryId::ControllerReleaseBounceMs, SettingsHeading::Chatter, true),
+    profile(SettingsEntryId::DifficultyTableLevelDisplay, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::SelectRandomSelect, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::SelectRandomNoPlay, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::SelectRandomFailed, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::SelectRandomNotEasy, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::SelectRandomNotClear, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::SelectRandomNotHard, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::SelectRandomNotExHard, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::SelectRandomNotFullCombo, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::RandomMixTargetLevel, SettingsHeading::SelectSongs, false),
+    profile(SettingsEntryId::RandomMixMaxLevel, SettingsHeading::SelectSongs, false),
+    profile(SettingsEntryId::RandomMixMinLevel, SettingsHeading::SelectSongs, false),
+    profile(SettingsEntryId::RandomMixBpmRange, SettingsHeading::SelectSongs, false),
+    profile(SettingsEntryId::RandomMixMaxBpm, SettingsHeading::SelectSongs, false),
+    profile(SettingsEntryId::RandomMixMinBpm, SettingsHeading::SelectSongs, false),
+    profile(SettingsEntryId::RandomMixStages, SettingsHeading::SelectSongs, false),
+    app(AppSettingsEntryId::AudioBackend, SettingsHeading::AudioOutput, true),
+    app(AppSettingsEntryId::AudioOutputMode, SettingsHeading::AudioOutput, true),
+    app(AppSettingsEntryId::AudioSampleRate, SettingsHeading::AudioOutput, true),
+    app(AppSettingsEntryId::AudioBufferMode, SettingsHeading::AudioOutput, true),
+    app(AppSettingsEntryId::AudioBufferSize, SettingsHeading::AudioOutput, true),
+    app(AppSettingsEntryId::AudioOutputDevice, SettingsHeading::AudioOutput, true),
+    app(AppSettingsEntryId::AudioAsioDriver, SettingsHeading::AudioOutput, true),
+    app(AppSettingsEntryId::AudioOutputChannelPair, SettingsHeading::AudioOutput, true),
+    app(AppSettingsEntryId::VideoWindowMode, SettingsHeading::Window, true),
+    app(AppSettingsEntryId::VideoWidth, SettingsHeading::Window, true),
+    app(AppSettingsEntryId::VideoHeight, SettingsHeading::Window, true),
+    app(AppSettingsEntryId::VideoInternalResolution, SettingsHeading::Window, true),
+    app(AppSettingsEntryId::VideoMonitor, SettingsHeading::Window, true),
+    app(AppSettingsEntryId::VideoVsyncMode, SettingsHeading::Rendering, true),
+    app(AppSettingsEntryId::VideoFrameLatencyMode, SettingsHeading::Rendering, true),
+    app(AppSettingsEntryId::VideoTargetFps, SettingsHeading::Rendering, true),
+    app(AppSettingsEntryId::VideoBackgroundFps, SettingsHeading::Rendering, true),
+    app(AppSettingsEntryId::VideoRenderer, SettingsHeading::Rendering, true),
+    app(AppSettingsEntryId::InputKeyboardEnabled, SettingsHeading::InputDevices, true),
+    app(AppSettingsEntryId::InputKeyboardBackend, SettingsHeading::InputDevices, true),
+    app(AppSettingsEntryId::InputGamepadBackend, SettingsHeading::InputDevices, true),
+    app(AppSettingsEntryId::SelectExperimentalDetailOptions, SettingsHeading::SelectBehavior, true),
+    app(AppSettingsEntryId::SelectScrollDurationLow, SettingsHeading::SelectBehavior, true),
+    app(AppSettingsEntryId::SelectScrollDurationHigh, SettingsHeading::SelectBehavior, true),
+];
+
+/// フォルダだけにあり、BMZ メニューのウィジェットが無い項目（意図した差）。
+/// 段階5で BMZ メニューにも出す。
+pub fn folder_only_entries() -> impl Iterator<Item = &'static CatalogEntry> {
+    CATALOG.iter().filter(|entry| entry.folder && !entry.menu)
+}
+
+pub fn entries_under(heading: SettingsHeading) -> impl Iterator<Item = &'static CatalogEntry> {
+    CATALOG.iter().filter(move |entry| entry.heading == heading)
+}
+
+#[cfg(test)]
+mod tests;

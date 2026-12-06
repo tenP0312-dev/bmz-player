@@ -94,7 +94,7 @@ impl SettingsPage {
     /// 説明欄は、そのページの全項目を `info` で登録してから有効にする（右側に出す間は ⓘ を消すため）。
     /// 段階3の PR ごとに、対応したページをここへ足す。
     pub(super) fn has_info_pane(self) -> bool {
-        matches!(self, Self::Play)
+        matches!(self, Self::Play | Self::Audio | Self::Video)
     }
 }
 
@@ -220,7 +220,7 @@ mod tests {
         assert!(!moved.contains(&text.text(KEY_A)));
 
         // 説明欄が無いページでは出さず、戻っても前のページの説明は残さない。
-        SettingsNavigation::select(&ctx, SettingsPage::Audio);
+        SettingsNavigation::select(&ctx, SettingsPage::Licenses);
         let other = texts(&run_menu(&ctx, text, screen, 0.5, Vec::new()));
         assert!(!other.contains(&text.text(KEY_B)));
         assert!(!other.contains(&tr!(text, "settings-info-placeholder")));
@@ -260,21 +260,27 @@ mod tests {
             }
         }
         assert!(SettingsPage::Play.has_info_pane());
+        assert!(SettingsPage::Audio.has_info_pane());
+        assert!(SettingsPage::Video.has_info_pane());
         assert!(!SettingsPage::Licenses.has_info_pane());
     }
 
-    /// 説明欄を持つページの、BMZ メニューに出る全項目が説明を登録している。
+    /// 説明欄を持つタブの、BMZ メニューに出る全項目が説明を登録している。
     #[test]
-    fn every_play_menu_entry_registers_its_description() {
+    fn every_menu_entry_of_the_covered_tabs_registers_its_description() {
         use crate::config::profile_config::{HispeedConfigPreset, KeyModeConversionConfig};
-        use crate::config::settings_catalog::{CATALOG, SettingsTab};
+        use crate::config::settings_catalog::{CATALOG, CatalogId, SettingsTab};
 
         let text = Localizer::new(AppLocale::En);
         let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
         let mut registered: std::collections::HashSet<&'static str> = Default::default();
-        for preset in HispeedConfigPreset::ORDER {
+        for (preset, page) in HispeedConfigPreset::ORDER.into_iter().flat_map(|preset| {
+            [SettingsPage::Play, SettingsPage::Audio, SettingsPage::General]
+                .into_iter()
+                .map(move |page| (preset, page))
+        }) {
             let ctx = egui::Context::default();
-            SettingsNavigation::select(&ctx, SettingsPage::Play);
+            SettingsNavigation::select(&ctx, page);
             let mut profile = ProfileConfig::new_default("test", "Test", 1);
             profile.lane.set_hispeed_config(preset);
             profile.lane.hispeed_change_type = HispeedChangeTypeConfig::Ratio;
@@ -314,12 +320,20 @@ mod tests {
                     .unwrap_or_default(),
             );
         }
+        // アプリ設定の行は `&Window` が要る画面で描くため、登録の呼び出しがソースにあるかで確かめる。
+        let app_source = include_str!("settings_panel/audio_video.rs");
+        let covered = |tab| matches!(tab, SettingsTab::Play | SettingsTab::DisplayAudio);
         let missing: Vec<_> = CATALOG
             .iter()
-            .filter(|entry| entry.menu && entry.tab() == SettingsTab::Play)
-            .filter(|entry| !registered.contains(entry.id.description_key()))
+            .filter(|entry| entry.menu && covered(entry.tab()))
+            .filter(|entry| match entry.id {
+                CatalogId::Profile(_) => !registered.contains(entry.id.description_key()),
+                CatalogId::App(id) => {
+                    !app_source.contains(&format!("AppSettingsEntryId::{id:?}.description_key()"))
+                }
+            })
             .map(|entry| entry.id)
             .collect();
-        assert!(missing.is_empty(), "Play entries without a description row: {missing:?}");
+        assert!(missing.is_empty(), "entries without a description row: {missing:?}");
     }
 }

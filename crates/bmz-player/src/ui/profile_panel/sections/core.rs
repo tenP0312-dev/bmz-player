@@ -40,31 +40,46 @@ pub(in crate::ui::profile_panel) fn build_profile_volume_section(
             ui.checkbox(
                 &mut profile.audio_mix.normalize_chart_volume,
                 tr!(text, "profile-volume-normalize"),
+            )
+            .info_entry(
+                tr!(text, "profile-volume-normalize"),
+                SettingsEntryId::NormalizeChartVolume,
             );
             ui.checkbox(
                 &mut profile.audio_mix.normalize_system_bgm_volume,
                 tr!(text, "profile-volume-normalize-system-bgm"),
+            )
+            .info_entry(
+                tr!(text, "profile-volume-normalize-system-bgm"),
+                SettingsEntryId::NormalizeSystemBgmVolume,
             );
             volume_slider(
                 ui,
                 &mut profile.audio_mix.master_volume,
                 &tr!(text, "profile-volume-master"),
-            );
+            )
+            .info_entry(tr!(text, "profile-volume-master"), SettingsEntryId::MasterVolume);
             volume_slider(
                 ui,
                 &mut profile.audio_mix.key_volume,
                 &tr!(text, "profile-volume-keysound"),
-            );
+            )
+            .info_entry(tr!(text, "profile-volume-keysound"), SettingsEntryId::KeyVolume);
             ui.checkbox(
                 &mut profile.audio_mix.auto_keysound,
                 tr!(text, "profile-volume-keysound-auto"),
-            );
+            )
+            .info_entry(tr!(text, "profile-volume-keysound-auto"), SettingsEntryId::AutoKeysound);
             ui.add_enabled(
                 profile.audio_mix.auto_keysound,
                 egui::Checkbox::new(
                     &mut profile.audio_mix.auto_keysound_fallback,
                     tr!(text, "profile-volume-keysound-auto-fallback"),
                 ),
+            )
+            .info_entry(
+                tr!(text, "profile-volume-keysound-auto-fallback"),
+                SettingsEntryId::AutoKeysoundFallback,
             );
             ui.add_enabled(
                 profile.audio_mix.auto_keysound,
@@ -72,23 +87,31 @@ pub(in crate::ui::profile_panel) fn build_profile_volume_section(
                     &mut profile.audio_mix.auto_keysound_mine,
                     tr!(text, "profile-volume-keysound-auto-mine"),
                 ),
+            )
+            .info_entry(
+                tr!(text, "profile-volume-keysound-auto-mine"),
+                SettingsEntryId::AutoKeysoundMine,
             );
-            volume_slider(ui, &mut profile.audio_mix.bgm_volume, "BGM");
+            volume_slider(ui, &mut profile.audio_mix.bgm_volume, "BGM")
+                .info_entry("BGM", SettingsEntryId::BgmVolume);
             volume_slider(
                 ui,
                 &mut profile.audio_mix.preview_volume,
                 &tr!(text, "profile-volume-preview"),
-            );
+            )
+            .info_entry(tr!(text, "profile-volume-preview"), SettingsEntryId::PreviewVolume);
             volume_slider(
                 ui,
                 &mut profile.audio_mix.system_bgm_volume,
                 &tr!(text, "profile-volume-system-bgm"),
-            );
+            )
+            .info_entry(tr!(text, "profile-volume-system-bgm"), SettingsEntryId::SystemBgmVolume);
             volume_slider(
                 ui,
                 &mut profile.audio_mix.system_se_volume,
                 &tr!(text, "profile-volume-system-se"),
-            );
+            )
+            .info_entry(tr!(text, "profile-volume-system-se"), SettingsEntryId::SystemSeVolume);
             let preview_mode = &mut profile.audio_mix.song_preview_mode;
             egui::ComboBox::new("song_preview_mode", tr!(text, "profile-preview-mode"))
                 .selected_text(text.text(preview_mode.label_key()))
@@ -96,7 +119,9 @@ pub(in crate::ui::profile_panel) fn build_profile_volume_section(
                     for mode in SongPreviewMode::ORDER {
                         ui.selectable_value(preview_mode, mode, text.text(mode.label_key()));
                     }
-                });
+                })
+                .response
+                .info_entry(tr!(text, "profile-preview-mode"), SettingsEntryId::SongPreviewMode);
         });
 }
 
@@ -311,18 +336,21 @@ pub(in crate::ui::profile_panel) fn build_profile_system_sound_section(
                 text,
                 &tr!(text, "profile-system-sound-bgm-root"),
                 &mut profile.system_sound.bgm_dir,
+                "settings-info-system-sound-set-root",
             );
             system_sound_path_row(
                 ui,
                 text,
                 &tr!(text, "profile-system-sound-se-root"),
                 &mut profile.system_sound.se_dir,
+                "settings-info-system-sound-se-root",
             );
             system_sound_path_row(
                 ui,
                 text,
                 &tr!(text, "profile-system-sound-fallback"),
                 &mut profile.system_sound.default_sound_dir,
+                "settings-info-system-sound-fallback",
             );
             if profile.system_sound.uses_default_bgm_dir()
                 || profile.system_sound.uses_default_se_dir()

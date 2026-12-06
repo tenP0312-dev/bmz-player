@@ -11,6 +11,7 @@ pub(in crate::ui) fn build_score_import_section(
     text: Localizer,
 ) {
     SettingsSection::new(SettingsPage::Import, tr!(text, "settings-score-import-title"))
+        .info(tr!(text, "settings-score-import-title"), "settings-info-score-import")
         .scope(tr!(text, "settings-scope-profile"))
         .id_salt("settings_score_import")
         .show(ui, |ui| {
@@ -99,6 +100,7 @@ pub(in crate::ui) fn build_replay_import_section(
     text: Localizer,
 ) {
     SettingsSection::new(SettingsPage::Import, "beatoraja Replay Import (.brd)")
+        .info("beatoraja Replay Import (.brd)", "settings-info-replay-import")
         .scope(tr!(text, "settings-scope-profile"))
         .subpage(1)
         .id_salt("settings_replay_import")

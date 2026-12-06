@@ -69,6 +69,26 @@ impl SettingInfoExt for egui::Response {
     }
 }
 
+/// セクション全体の説明。ポインターがセクション内にあり、項目ごとの説明がこのフレームで
+/// 登録されていないときだけ、説明欄に出す。
+pub(super) fn register_section_info(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    label: &str,
+    description_key: &'static str,
+) {
+    let ctx = ui.ctx();
+    let rect = rect.intersect(ui.clip_rect());
+    if !ui.rect_contains_pointer(rect)
+        || ctx.data(|data| data.get_temp::<SettingInfo>(current_id())).is_some()
+    {
+        return;
+    }
+    let page = SettingsNavigation::load(ctx).page;
+    let info = SettingInfo { page, label: label.to_owned(), description_key };
+    ctx.data_mut(|data| data.insert_temp(current_id(), info));
+}
+
 /// フレームの先頭で、前のフレームに登録された項目を表示中の項目にする。
 /// 項目から外れても、ページを移るまでは最後の説明を残す。
 pub(super) fn settings_info_begin(ctx: &egui::Context, wide: bool) {
@@ -94,7 +114,16 @@ impl SettingsPage {
     /// 説明欄は、そのページの全項目を `info` で登録してから有効にする（右側に出す間は ⓘ を消すため）。
     /// 段階3の PR ごとに、対応したページをここへ足す。
     pub(super) fn has_info_pane(self) -> bool {
-        matches!(self, Self::Play | Self::Audio | Self::Video)
+        matches!(
+            self,
+            Self::Play
+                | Self::Audio
+                | Self::Video
+                | Self::Select
+                | Self::Library
+                | Self::Tables
+                | Self::Import
+        )
     }
 }
 
@@ -253,6 +282,49 @@ mod tests {
     }
 
     #[test]
+    fn a_section_description_is_shown_unless_an_item_has_its_own() {
+        let ctx = egui::Context::default();
+        let text = Localizer::new(AppLocale::En);
+        let screen = egui::vec2(1400.0, 900.0);
+        SettingsNavigation::select(&ctx, SettingsPage::Select);
+        let frame = |time: f64, events: Vec<egui::Event>| {
+            let mut open = true;
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+                    ..Default::default()
+                },
+                |_| {
+                    build_menu_window(&ctx, &mut open, "Test", text, false, |ui, _| {
+                        SettingsSection::new(SettingsPage::Select, "Section")
+                            .info("Section", KEY_A)
+                            .show(ui, |ui| {
+                                ui.label("Plain row");
+                                ui.checkbox(&mut false, "Own row").info("Own row", KEY_B);
+                            });
+                    });
+                },
+            )
+        };
+        for time in [-0.2, -0.1] {
+            let _ = frame(time, Vec::new());
+        }
+        let first = frame(0.0, Vec::new());
+        let plain = center_of(&first, "Plain row");
+        let _ = frame(0.1, vec![egui::Event::PointerMoved(plain)]);
+        let section = texts(&frame(0.2, Vec::new()));
+        assert!(section.contains(&text.text(KEY_A)), "{section:?}");
+
+        let own = center_of(&first, "Own row");
+        let _ = frame(0.3, vec![egui::Event::PointerMoved(own)]);
+        let item = texts(&frame(0.4, Vec::new()));
+        assert!(item.contains(&text.text(KEY_B)), "{item:?}");
+        assert!(!item.contains(&text.text(KEY_A)));
+    }
+
+    #[test]
     fn only_setting_pages_have_a_description_pane() {
         for page in SettingsPage::ALL {
             if page.is_tool() {
@@ -262,6 +334,8 @@ mod tests {
         assert!(SettingsPage::Play.has_info_pane());
         assert!(SettingsPage::Audio.has_info_pane());
         assert!(SettingsPage::Video.has_info_pane());
+        assert!(SettingsPage::Select.has_info_pane());
+        assert!(!SettingsPage::General.has_info_pane());
         assert!(!SettingsPage::Licenses.has_info_pane());
     }
 
@@ -275,7 +349,7 @@ mod tests {
         let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
         let mut registered: std::collections::HashSet<&'static str> = Default::default();
         for (preset, page) in HispeedConfigPreset::ORDER.into_iter().flat_map(|preset| {
-            [SettingsPage::Play, SettingsPage::Audio, SettingsPage::General]
+            [SettingsPage::Play, SettingsPage::Audio, SettingsPage::General, SettingsPage::Select]
                 .into_iter()
                 .map(move |page| (preset, page))
         }) {
@@ -321,8 +395,14 @@ mod tests {
             );
         }
         // アプリ設定の行は `&Window` が要る画面で描くため、登録の呼び出しがソースにあるかで確かめる。
-        let app_source = include_str!("settings_panel/audio_video.rs");
-        let covered = |tab| matches!(tab, SettingsTab::Play | SettingsTab::DisplayAudio);
+        let app_source = [
+            include_str!("settings_panel/audio_video.rs"),
+            include_str!("settings_panel/library.rs"),
+        ]
+        .concat();
+        let covered = |tab| {
+            matches!(tab, SettingsTab::Play | SettingsTab::DisplayAudio | SettingsTab::SongsData)
+        };
         let missing: Vec<_> = CATALOG
             .iter()
             .filter(|entry| entry.menu && covered(entry.tab()))

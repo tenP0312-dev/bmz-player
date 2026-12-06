@@ -597,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-arena"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-audio"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "bmz-chart",
@@ -633,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-camera"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "bmz-ffmpeg",
  "ffmpeg-next",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-chart"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "bms-rs",
  "bmz-core",
@@ -661,7 +661,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-core"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "libc",
  "serde",
@@ -669,14 +669,14 @@ dependencies = [
 
 [[package]]
 name = "bmz-ffmpeg"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "ffmpeg-next",
 ]
 
 [[package]]
 name = "bmz-font"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "ab_glyph",
  "font-kit",
@@ -688,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-gameplay"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "bmz-audio",
@@ -705,7 +705,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-judge-plugin"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "bmz-core",
  "thiserror 1.0.69",
@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-player"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "arboard",
@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-render"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "ab_glyph",
  "ab_glyph_rasterizer",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-skin"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "bmz-skin-assets",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-skin-assets"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-skin-convert"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "bmz-skin",
@@ -869,7 +869,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-skin-document"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "bmz-core",
@@ -882,11 +882,11 @@ dependencies = [
 
 [[package]]
 name = "bmz-song-resource"
-version = "0.5.4"
+version = "0.5.5"
 
 [[package]]
 name = "bmz-updater"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "base64",
@@ -902,7 +902,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-video"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "bmz-ffmpeg",

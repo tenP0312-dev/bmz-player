@@ -337,6 +337,7 @@ impl WinitApp {
                 select_course_builder: self.select.course_builder.as_mut().map(|builder| {
                     SelectCourseBuilderData {
                         definition: &mut builder.definition,
+                        chart_titles: &builder.chart_titles,
                         max_entries: crate::course::LOCAL_COURSE_MAX_ENTRIES,
                     }
                 }),
@@ -603,6 +604,11 @@ impl WinitApp {
             ln_policy,
             rule_mode,
         );
+        if let (Some(state), Some(course)) =
+            (self.result.result_ir.as_mut(), self.result.finished_course.as_ref())
+        {
+            state.apply_local_submission_outcome(None, &course.ir_ineligible);
+        }
     }
 
     fn spawn_play_result_ir_if_needed(&mut self) {
@@ -639,7 +645,10 @@ impl WinitApp {
             self.bokutachi_result_ranking_game(finished),
         );
         if let Some(state) = self.result.result_ir.as_mut() {
-            state.local_submission_notice = finished.summary.ir_last_error.clone();
+            state.apply_local_submission_outcome(
+                finished.summary.ir_last_error.clone(),
+                &finished.summary.ir_ineligible,
+            );
         }
     }
 
@@ -775,8 +784,12 @@ impl WinitApp {
                     course.definition.constraints.gauge
                         != bmz_core::course::CourseGaugeConstraint::Keys24
                 })
-                .collect();
-            self.course_editor_cache.set_courses(courses);
+                .collect::<Vec<_>>();
+            let titles = self.boot.library_db.course_chart_titles().unwrap_or_else(|error| {
+                tracing::error!(%error, "failed to load course chart titles for editor");
+                ChartTitles::new()
+            });
+            self.course_editor_cache.set_courses(courses, titles);
             if let Some(egui) = &mut self.ui.egui {
                 egui.refresh_course_editor_selection(&self.course_editor_cache.data);
             }
@@ -797,6 +810,7 @@ impl WinitApp {
             .map(|chart| CourseEditorChart {
                 chart_id: chart.chart_id,
                 title: chart.title,
+                subtitle: chart.subtitle,
                 artist: chart.artist,
                 play_level: chart.play_level,
                 mode: chart.mode,
@@ -804,7 +818,8 @@ impl WinitApp {
                 sha256: crate::storage::common::hash_to_hex(&chart.sha256),
             })
             .collect();
-            self.course_editor_cache.set_charts(query, charts);
+            let draft = self.ui.egui.as_ref().map_or(&[][..], EguiLayer::course_editor_entries);
+            self.course_editor_cache.set_charts(query, charts, draft);
         }
     }
 

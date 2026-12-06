@@ -220,6 +220,7 @@ impl WinitApp {
         //   セットを集め、その中からランダム選択する(beatoraja 互換)。選曲画面へ戻る
         //   ときはスキャン済み候補から再抽選する。
         // - 空なら scan を省略し、`default_sound_dir` だけにフォールバックする。
+        // - 既定値のままセットが無ければ、同梱スキンのセットを直接参照する。
         let system_sound_catalog = if viewer_mode {
             crate::system_sound::SoundSetCatalog::default()
         } else {
@@ -350,6 +351,7 @@ impl WinitApp {
                 select_distributions: RefCell::new(Default::default()),
                 difficulty_tables: Vec::new(),
                 table_breadcrumb_cache: RefCell::new(HashMap::new()),
+                entered_folder_titles: Vec::new(),
                 difficulty_table_memberships: Default::default(),
                 difficulty_table_revision: 0,
                 select_folder_summaries,

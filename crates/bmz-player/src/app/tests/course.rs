@@ -132,6 +132,7 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
             ir_queued_jobs: 0,
             ir_last_error: None,
             judge_plugin: None,
+            ir_ineligible: Vec::new(),
             title: String::new(),
             subtitle: String::new(),
             artist: String::new(),
@@ -262,6 +263,7 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
             clear_count: 1,
             played_at: 1,
         }),
+        ir_ineligible: Vec::new(),
     };
 
     let first_window = bmz_gameplay::judge::model::JudgeWindow::symmetric(

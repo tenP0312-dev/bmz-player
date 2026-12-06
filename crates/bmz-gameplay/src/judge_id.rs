@@ -31,6 +31,15 @@ impl JudgeId {
         self.ir_rule_mode().is_some()
     }
 
+    /// IR に送れない理由（Result の IR パネルに出す文言）。送れる判定では `None`。
+    pub fn ir_ineligible_reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Builtin(RuleMode::Beatoraja | RuleMode::Lr2Oraja) => None,
+            Self::Builtin(RuleMode::Dx) => Some("DX MODE judge scores are not sent to IR"),
+            Self::Plugin { .. } => Some("Judge plugin scores are not sent to IR"),
+        }
+    }
+
     /// IR の送信内容に使えるルール。IR に送れない判定では `None`。
     pub fn ir_rule_mode(&self) -> Option<IrRuleMode> {
         match self {
@@ -168,6 +177,10 @@ mod tests {
         assert!(!plugin.ir_eligible());
         assert_eq!(plugin.ir_rule_mode(), None);
         assert_eq!(plugin.builtin(), None);
+        assert!(JudgeId::Builtin(RuleMode::Beatoraja).ir_ineligible_reason().is_none());
+        assert!(JudgeId::Builtin(RuleMode::Lr2Oraja).ir_ineligible_reason().is_none());
+        assert!(JudgeId::Builtin(RuleMode::Dx).ir_ineligible_reason().unwrap().contains("DX"));
+        assert!(plugin.ir_ineligible_reason().unwrap().contains("plugin"));
     }
 
     #[test]

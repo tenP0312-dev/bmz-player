@@ -309,26 +309,56 @@ pub struct SystemSoundConfig {
     /// BGM探索ルート。対応する音源を直接含む最初のディレクトリをセットrootとする。
     /// Select / Decide / RESULT BGMと任意のSEをまとめる。保存キーは従来の`bgm_dir`を維持。
     /// 空文字列ならスキャンせず、`default_sound_dir` だけを参照する。
-    #[serde(default)]
+    /// 既定値のままセットが見つからない場合は、同梱スキンのサウンドセットを使う。
+    /// キーが無い場合は`[system_sound]`自体が無い場合と同じく既定値とし、
+    /// 明示的な空文字列だけを無効化として扱う。
+    #[serde(default = "default_system_bgm_dir")]
     pub bgm_dir: String,
     /// システム SE セットのルート(`clear.wav` を含むディレクトリの親)。
     /// 空文字列ならスキャンせず、`default_sound_dir` だけを参照する。
-    #[serde(default)]
+    /// 既定値のままセットが見つからない場合は、同梱スキンのSEセットを使う。
+    /// キーが無い場合は既定値とする。
+    #[serde(default = "default_system_se_dir")]
     pub se_dir: String,
     /// 各システム音のフォールバック先(beatoraja 既定の `defaultsound/` 相当)。
     #[serde(default = "default_system_sound_default_dir")]
     pub default_sound_dir: String,
 }
 
+/// `bgm_dir` の既定値。データディレクトリ基準のパス参照として解決する。
+pub const DEFAULT_SYSTEM_BGM_DIR: &str = "data/bgm";
+/// `se_dir` の既定値。データディレクトリ基準のパス参照として解決する。
+pub const DEFAULT_SYSTEM_SE_DIR: &str = "data/se";
+
+pub fn default_system_bgm_dir() -> String {
+    DEFAULT_SYSTEM_BGM_DIR.to_string()
+}
+
+pub fn default_system_se_dir() -> String {
+    DEFAULT_SYSTEM_SE_DIR.to_string()
+}
+
 pub fn default_system_sound_default_dir() -> String {
     "data/defaultsound".to_string()
+}
+
+impl SystemSoundConfig {
+    /// `bgm_dir` が既定値のままか。同梱サウンドセットで補完するかの判定に使う。
+    pub fn uses_default_bgm_dir(&self) -> bool {
+        self.bgm_dir.trim() == DEFAULT_SYSTEM_BGM_DIR
+    }
+
+    /// `se_dir` が既定値のままか。同梱SEセットで補完するかの判定に使う。
+    pub fn uses_default_se_dir(&self) -> bool {
+        self.se_dir.trim() == DEFAULT_SYSTEM_SE_DIR
+    }
 }
 
 impl Default for SystemSoundConfig {
     fn default() -> Self {
         Self {
-            bgm_dir: "data/bgm".to_string(),
-            se_dir: "data/se".to_string(),
+            bgm_dir: default_system_bgm_dir(),
+            se_dir: default_system_se_dir(),
             default_sound_dir: default_system_sound_default_dir(),
         }
     }

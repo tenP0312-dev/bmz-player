@@ -909,6 +909,15 @@ fn finish_session_snapshot_result(
                 previous_best: previous_best.as_ref(),
             },
         );
+    } else if finish_mode.enqueue_score_ir()
+        && snapshot.assist.score_update_enabled()
+        && !conversion_persistence_disabled
+        && let Some(reason) = snapshot.judge_id.ir_ineligible_reason()
+    {
+        // IR に送れない判定（DX・プラグイン）は、送らない理由を各 provider に出す。
+        for provider in ir_config.providers.iter().filter(|p| p.enabled && !p.base_url.is_empty()) {
+            record_ir_ineligible(&mut summary, provider, reason.to_string());
+        }
     }
 
     let lane_details = ResultLaneDetails::new(
@@ -1137,7 +1146,7 @@ fn enqueue_ir_jobs(
         if let Some(reason) =
             crate::ir::kaleid::block_reason(provider, &snapshot.chart.metadata.kaleid)
         {
-            summary.ir_last_error = Some(reason.to_string());
+            record_ir_ineligible(summary, provider, reason.to_string());
             tracing::info!(provider = %provider.provider, reason, "IR submission unavailable; local result retained");
             continue;
         }
@@ -1149,7 +1158,7 @@ fn enqueue_ir_jobs(
             Ok(())
         };
         if let Err(error) = eligibility {
-            summary.ir_last_error = Some(error.to_string());
+            record_ir_ineligible(summary, provider, error.to_string());
             tracing::info!(provider = %provider.provider, %error, "IR submission unavailable; local result retained");
             continue;
         }
@@ -1214,7 +1223,7 @@ fn enqueue_ir_jobs(
                     Some(json)
                 }
                 Err(error) => {
-                    summary.ir_last_error = Some(error.to_string());
+                    record_ir_ineligible(summary, provider, error.to_string());
                     continue;
                 }
             }
@@ -1235,8 +1244,8 @@ fn enqueue_ir_jobs(
                 chart_length_ms.unwrap_or_default(),
                 play_duration_ms.unwrap_or_default()
             );
-            summary.ir_last_error = Some(error.clone());
             tracing::warn!(%error, "skipped implausible rianIR score job");
+            record_ir_ineligible(summary, provider, error);
             continue;
         }
         let Some(provider_key) = crate::ir::provider_key::configured_provider_key(provider) else {
@@ -1262,6 +1271,26 @@ fn enqueue_ir_jobs(
                 tracing::warn!(provider = provider.provider, provider_key, %error, "failed to enqueue IR score job");
             }
         }
+    }
+}
+
+/// providerの受入条件で送信しなかったことを記録する。
+///
+/// Result IRの表示行はprovider_keyで照合する。provider_keyが無いproviderは行が無いため、
+/// 従来どおり上部の注記へ回す。
+fn record_ir_ineligible(
+    summary: &mut ResultSummary,
+    provider: &crate::config::profile_config::IrProviderConfig,
+    reason: String,
+) {
+    match crate::ir::provider_key::configured_provider_key(provider) {
+        Some(provider_key) => {
+            summary.ir_ineligible.push(crate::screens::result_ir::ResultIrIneligibleProvider {
+                provider_key: provider_key.to_string(),
+                reason,
+            })
+        }
+        None => summary.ir_last_error = Some(reason),
     }
 }
 

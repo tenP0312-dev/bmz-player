@@ -13,9 +13,9 @@ pub(super) struct EnqueueIrCourseJobRequest<'a> {
     pub(super) random_seed: Option<i64>,
 }
 
-/// コースのプレイを IR に送ってよい判定か。内蔵の oraja 判定と LR2 判定だけ。
-pub(super) fn course_rule_allows_ir(rule_mode: bmz_gameplay::rule::RuleMode) -> bool {
-    bmz_gameplay::judge_id::JudgeId::Builtin(rule_mode).ir_eligible()
+/// コースのプレイを IR に送れない理由。送れる判定では `None`。
+fn course_rule_ir_block_reason(rule_mode: bmz_gameplay::rule::RuleMode) -> Option<&'static str> {
+    bmz_gameplay::judge_id::JudgeId::Builtin(rule_mode).ir_ineligible_reason()
 }
 
 impl WinitApp {
@@ -125,10 +125,21 @@ impl WinitApp {
             finished.rule_mode,
             self.bokutachi_result_ranking_game(finished),
         );
+        if let Some(state) = self.result.result_ir.as_mut() {
+            state.apply_local_submission_outcome(
+                finished.summary.ir_last_error.clone(),
+                &finished.summary.ir_ineligible,
+            );
+        }
     }
 
     /// コーススコアの IR 送信ジョブを enqueue する。IR 未設定 / 定義未解決なら no-op。
-    pub(super) fn enqueue_ir_course_job(&mut self, request: EnqueueIrCourseJobRequest<'_>) {
+    ///
+    /// providerの受入条件で送信しなかったproviderと理由を返す。Result IRの表示に使う。
+    pub(super) fn enqueue_ir_course_job(
+        &mut self,
+        request: EnqueueIrCourseJobRequest<'_>,
+    ) -> Vec<crate::screens::result_ir::ResultIrIneligibleProvider> {
         let EnqueueIrCourseJobRequest {
             bokutachi_dan,
             course_id,
@@ -142,8 +153,20 @@ impl WinitApp {
             random_seed,
         } = request;
         // IR に送れない判定（プラグイン・DX MODE）のコースは、どの IR にも送らない。
-        if !course_rule_allows_ir(rule_mode) {
-            return;
+        if let Some(reason) = course_rule_ir_block_reason(rule_mode) {
+            return self
+                .boot
+                .profile_config
+                .ir
+                .providers
+                .iter()
+                .filter(|p| p.enabled && !p.base_url.is_empty())
+                .filter_map(|p| crate::ir::provider_key::configured_provider_key(p))
+                .map(|provider_key| crate::screens::result_ir::ResultIrIneligibleProvider {
+                    provider_key: provider_key.to_string(),
+                    reason: reason.to_string(),
+                })
+                .collect();
         }
         // Independent of every single-score policy and of other providers'
         // generic course payloads. Use the captured attempt, not a library reread.
@@ -185,40 +208,48 @@ impl WinitApp {
                 tracing::warn!(%error, course_score_id, "failed to enqueue Bokutachi class update");
             }
         }
-        let enabled: Vec<_> = self
-            .boot
-            .profile_config
-            .ir
-            .providers
-            .iter()
-            .filter(|provider| {
-                provider.enabled
-                    && !provider.base_url.is_empty()
-                    && !crate::ir::bokutachi::is_config(provider)
-                    && (!crate::ir::rian_ir::is_rian_ir_config(provider)
-                        || crate::ir::rian_ir::course_submission_supported(
-                            self.boot.profile_config.play.ln_mode_policy,
-                            self.select.double_option,
-                        ))
-                    && (!crate::ir::bms_ir::is_bms_ir_config(provider)
-                        || matches!(
-                            rule_mode,
-                            bmz_gameplay::rule::RuleMode::Beatoraja
-                                | bmz_gameplay::rule::RuleMode::Lr2Oraja
-                        ))
-            })
-            .cloned()
-            .collect();
+        let mut ineligible = Vec::new();
+        let mut record_ineligible = |provider: &crate::config::profile_config::IrProviderConfig,
+                                     reason: String| {
+            if let Some(provider_key) = crate::ir::provider_key::configured_provider_key(provider) {
+                ineligible.push(crate::screens::result_ir::ResultIrIneligibleProvider {
+                    provider_key: provider_key.to_string(),
+                    reason,
+                });
+            }
+        };
+        let mut enabled = Vec::new();
+        for provider in self.boot.profile_config.ir.providers.iter().filter(|provider| {
+            provider.enabled
+                && !provider.base_url.is_empty()
+                && !crate::ir::bokutachi::is_config(provider)
+        }) {
+            match course_provider_block_reason(
+                provider,
+                self.boot.profile_config.play.ln_mode_policy,
+                self.select.double_option,
+                rule_mode,
+            ) {
+                Some(reason) => record_ineligible(provider, reason.to_string()),
+                None => enabled.push(provider.clone()),
+            }
+        }
         if enabled.is_empty() {
-            return;
+            return ineligible;
         }
         let Some((stored, identity)) = self.course_identity_with_stored(course_id) else {
             tracing::info!(course_id, "course has unresolved charts; skipping IR submission");
-            return;
+            return ineligible;
         };
         if !stored.definition.release {
             tracing::info!(course_id, "course IR submission is disabled");
-            return;
+            for provider in &enabled {
+                record_ineligible(
+                    provider,
+                    "course IR submission is disabled for this course".to_string(),
+                );
+            }
+            return ineligible;
         }
         let definition = &identity.definition;
         let ln_policy = course_result.ln_policy.as_str().to_string();
@@ -240,7 +271,7 @@ impl WinitApp {
         let provenance = self.course_kaleid_provenance(course_result);
         payload["play_options"]["entry_kaleid"] = serde_json::json!(provenance);
         let Ok(payload_json) = serde_json::to_string(&payload) else {
-            return;
+            return ineligible;
         };
         let first_chart = definition
             .charts
@@ -251,6 +282,7 @@ impl WinitApp {
         for provider in enabled {
             if let Err(error) = crate::ir::kaleid::ensure_course_supported(&provider, &payload) {
                 tracing::info!(provider = %provider.provider, %error, "course IR unavailable; local result retained");
+                record_ineligible(&provider, error.to_string());
                 continue;
             }
             let Some(provider_key) = crate::ir::provider_key::configured_provider_key(&provider)
@@ -276,6 +308,7 @@ impl WinitApp {
                 tracing::warn!(provider = provider.provider, provider_key, %error, "failed to enqueue IR course job");
             }
         }
+        ineligible
     }
 
     pub(super) fn update_course_replay_slots(
@@ -352,16 +385,69 @@ impl WinitApp {
     }
 }
 
+/// コーススコアを、providerの受入条件（オプション・ルール）で送れない理由。
+/// 送信ポリシーとは別に判定し、送れる場合は `None`。
+fn course_provider_block_reason(
+    provider: &crate::config::profile_config::IrProviderConfig,
+    ln_mode_policy: crate::ln_policy::LnPolicySetting,
+    double_option: crate::select_options::DoubleOption,
+    rule_mode: bmz_gameplay::rule::RuleMode,
+) -> Option<&'static str> {
+    if crate::ir::rian_ir::is_rian_ir_config(provider)
+        && !crate::ir::rian_ir::course_submission_supported(ln_mode_policy, double_option)
+    {
+        Some("rianIR does not accept BATTLE / BATTLE AS scores")
+    } else if crate::ir::bms_ir::is_bms_ir_config(provider)
+        && !matches!(
+            rule_mode,
+            bmz_gameplay::rule::RuleMode::Beatoraja | bmz_gameplay::rule::RuleMode::Lr2Oraja
+        )
+    {
+        Some("BMS-IR rule mode is not supported")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bmz_gameplay::rule::RuleMode;
 
-    use super::course_rule_allows_ir;
+    use super::course_provider_block_reason;
+    use crate::config::profile_config::IrProviderConfig;
+    use crate::ln_policy::LnPolicySetting;
+    use crate::select_options::DoubleOption;
 
     #[test]
     fn course_ir_is_only_for_oraja_and_lr2() {
-        assert!(course_rule_allows_ir(RuleMode::Beatoraja));
-        assert!(course_rule_allows_ir(RuleMode::Lr2Oraja));
-        assert!(!course_rule_allows_ir(RuleMode::Dx));
+        assert!(super::course_rule_ir_block_reason(RuleMode::Beatoraja).is_none());
+        assert!(super::course_rule_ir_block_reason(RuleMode::Lr2Oraja).is_none());
+        assert!(super::course_rule_ir_block_reason(RuleMode::Dx).is_some());
+    }
+
+    #[test]
+    fn course_provider_block_reasons_name_the_incompatible_option() {
+        let check = |provider: &IrProviderConfig, double, rule| {
+            course_provider_block_reason(provider, LnPolicySetting::AutoLn, double, rule)
+        };
+        let (bmz, rian, bms) =
+            (IrProviderConfig::bmz_ir(), IrProviderConfig::rian_ir(), IrProviderConfig::bms_ir());
+        for provider in [&bmz, &rian, &bms] {
+            assert_eq!(check(provider, DoubleOption::Off, RuleMode::Beatoraja), None);
+            assert_eq!(check(provider, DoubleOption::Flip, RuleMode::Lr2Oraja), None);
+        }
+        for double in [DoubleOption::Battle, DoubleOption::BattleAutoScratch] {
+            assert_eq!(
+                check(&rian, double, RuleMode::Beatoraja),
+                Some("rianIR does not accept BATTLE / BATTLE AS scores")
+            );
+            assert_eq!(check(&bmz, double, RuleMode::Beatoraja), None);
+        }
+        assert_eq!(
+            check(&bms, DoubleOption::Off, RuleMode::Dx),
+            Some("BMS-IR rule mode is not supported")
+        );
+        assert_eq!(check(&bmz, DoubleOption::Off, RuleMode::Dx), None);
+        assert_eq!(check(&rian, DoubleOption::Off, RuleMode::Dx), None);
     }
 }

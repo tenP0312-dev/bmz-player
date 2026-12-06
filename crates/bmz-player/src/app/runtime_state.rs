@@ -50,6 +50,8 @@ pub(super) struct SelectRuntimeState {
     /// Revision of the stored difficulty tables, shared by the Play membership cache.
     pub(super) difficulty_table_revision: u64,
     pub(super) table_breadcrumb_cache: RefCell<HashMap<String, TableBreadcrumb>>,
+    /// Bar title at each depth of the current navigation history.
+    pub(super) entered_folder_titles: Vec<Option<String>>,
     pub(super) select_folder_summaries: SelectFolderSummaryRuntime,
     pub(super) folder_stack: Vec<String>,
     /// `folder_stack` の各階層に入る直前の `selected_index`。
@@ -114,7 +116,10 @@ pub(super) struct SelectRuntimeState {
 
 pub(super) struct SelectCourseBuilderState {
     pub(super) definition: bmz_core::course::CourseDefinition,
+    /// Library names of the added charts, shown in the builder window.
+    pub(super) chart_titles: ChartTitles,
     pub(super) return_folder_stack: Vec<String>,
+    pub(super) return_folder_titles: Vec<Option<String>>,
     pub(super) return_selected_index_stack: Vec<usize>,
     pub(super) return_selected_index: usize,
 }

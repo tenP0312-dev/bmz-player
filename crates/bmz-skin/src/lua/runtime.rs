@@ -107,6 +107,8 @@ pub enum LuaRuntimeInput {
 pub(super) struct LuaResultPanelBindings {
     global: bool,
     locals: Vec<(Function, i32)>,
+    /// The app's panel while the current value callback read E2 as held.
+    e2_panel: std::sync::atomic::AtomicI32,
 }
 
 impl LuaResultPanelBindings {
@@ -126,7 +128,33 @@ impl LuaResultPanelBindings {
                 seen.insert(identity).then(|| (function.clone(), index))
             })
             .collect();
-        Self { global, locals }
+        Self { global, locals, ..Default::default() }
+    }
+
+    /// Records the app's panel when a callback reads E2 as held while the
+    /// panel is still the one the app set for this frame.
+    fn observe_e2(&self, lua: &Lua, state: &dyn LuaMainState) {
+        if self.global
+            && let Some(panel @ (1 | 2)) = state.result_panel()
+            && lua.globals().raw_get::<Value>("Expand_op").ok().and_then(lua_result_panel_value)
+                == Some(panel)
+        {
+            self.e2_panel.store(panel, Ordering::Relaxed);
+        }
+    }
+
+    fn restore_native_toggle(&self, lua: &Lua) -> mlua::Result<()> {
+        let native = self.e2_panel.load(Ordering::Relaxed);
+        // WMII's numeric input handler toggles the panel on E2. The app alone
+        // switches panels on E2, after its input delay, so undo the handler's
+        // toggle whether or not the app accepted this press. The handler's
+        // key/closure state keeps the press.
+        if matches!(native, 1 | 2)
+            && lua_result_panel_value(lua.globals().raw_get("Expand_op")?) == Some(3 - native)
+        {
+            lua.globals().raw_set("Expand_op", native)?;
+        }
+        Ok(())
     }
 
     fn bind<'a>(&'a self, lua: &'a Lua, panel: Option<i32>) -> ResultPanelGuard<'a> {
@@ -286,7 +314,22 @@ impl LuaSkinRuntime {
         self.begin_runtime_callback();
         let events = self.events.clone();
         let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-            self.with_optional_state(state, || events.call(&callback, arg1, arg2))
+            self.with_optional_state(state, || {
+                let globals = self.lua.globals();
+                let panel =
+                    || globals.raw_get::<Value>("Expand_op").ok().and_then(lua_result_panel_value);
+                let previous_panel = self.result_panel_bindings.global.then(panel).flatten();
+                if events.call(&callback, arg1, arg2)
+                    && let Some(previous_panel) = previous_panel
+                    && let Some(id) = panel()
+                        .filter(|&panel| panel != previous_panel)
+                        .and_then(result_panel_event)
+                {
+                    // The runtime scope restores its injected panel. Send the
+                    // click's change through the app's normal Result event path.
+                    events.push_effect(SkinLuaEffect::Event { id, arg1, arg2 });
+                }
+            })
         }));
         match result {
             Ok(Ok(())) => {}
@@ -728,7 +771,16 @@ impl LuaSkinRuntime {
             mlua::Error::runtime(format!("Lua callback was not registered at {}", callback.path))
         })?;
         self.with_optional_state(state, || {
-            function.call::<Value>(()).and_then(LuaRuntimeEvaluatedValue::from_lua)
+            let panel_value =
+                expected_kind == LuaRuntimeCallbackKind::Value && self.result_panel_bindings.global;
+            if panel_value {
+                self.result_panel_bindings.e2_panel.store(0, Ordering::Relaxed);
+            }
+            let result = function.call::<Value>(());
+            if panel_value {
+                self.result_panel_bindings.restore_native_toggle(&self.lua)?;
+            }
+            result.and_then(LuaRuntimeEvaluatedValue::from_lua)
         })?
     }
 
@@ -799,11 +851,17 @@ impl LuaRuntimeStateScope {
                 |lua, (operation, argument, second, third): (u8, Value, Value, Value)| {
                     let id = || <i32 as mlua::FromLua>::from_lua(argument.clone(), lua);
                     Ok(match operation {
-                        0 => {
-                            Value::Boolean(lua_boolean_property(lua, &argument)?.is_some_and(
-                                |property| state.option(property.id) ^ property.negated,
-                            ))
-                        }
+                        0 => Value::Boolean(lua_boolean_property(lua, &argument)?.is_some_and(
+                            |property| {
+                                let active = state.option(property.id);
+                                if property.id == bmz_skin_document::SKIN_OPTION_BMZ_INPUT_BASE + 1
+                                    && active
+                                {
+                                    self.result_panel_bindings.observe_e2(lua, state);
+                                }
+                                active ^ property.negated
+                            },
+                        )),
                         1 => Value::Integer(
                             lua_property_id(lua, &argument, PropertyFamily::Integer)?
                                 .map_or(0, |id| state.number(id)),

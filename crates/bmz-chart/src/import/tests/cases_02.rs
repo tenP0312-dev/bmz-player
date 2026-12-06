@@ -849,6 +849,156 @@ fn imports_lnmode_from_bms_header() {
     std::fs::remove_file(&path).unwrap();
 }
 
+fn import_lnmode_text(text: &str, random_choice: Option<i32>) -> ImportResult {
+    let random_source = match random_choice {
+        Some(choice) => BmsRandomSource::Choices { random: vec![choice], switches: Vec::new() },
+        None => BmsRandomSource::Seed(Some(1)),
+    };
+    import_chart_bytes_with_random_source(
+        std::path::Path::new("lnmode.bms"),
+        text.as_bytes(),
+        random_source,
+        false,
+    )
+    .unwrap()
+}
+
+/// The whole interpretation apart from the source bytes' hashes and raw header text.
+fn lnmode_interpretation(result: &ImportResult) -> String {
+    let mut chart = result.chart.clone();
+    chart.identity = compute_chart_identity(b"");
+    chart.metadata.bms_headers.clear();
+    format!("{chart:?}\n{:?}", result.warnings)
+}
+
+// Two backspin scratches (LNOBJ on the scratch lane) and an ordinary LNOBJ key note.
+const LNMODE_LNOBJ_CHART: &str = "#TITLE Lnmode\n#BPM 189\n#WAV01 a.wav\n#WAV02 b.wav\n\
+    #WAV03 c.wav\n#LNOBJ 02\n#LNMODE {}\n#00116:01000002\n#00216:0100000000000002\n\
+    #00111:0300\n#00212:01000200\n";
+
+#[test]
+fn zero_padded_lnmode_matches_plain_value_without_kaleid_diagnostics() {
+    use crate::model::LongNoteMode;
+    let import = |value: &str| import_lnmode_text(&LNMODE_LNOBJ_CHART.replace("{}", value), None);
+    for (plain, spellings, mode) in [
+        ("1", ["01", "001", "+1"], LongNoteMode::Ln),
+        ("2", ["02", "0002", "+02"], LongNoteMode::Cn),
+        ("3", ["03", "003", "+3"], LongNoteMode::Hcn),
+        ("4", ["04", "0004", "+4"], LongNoteMode::Hln),
+    ] {
+        let expected = import(plain);
+        let chart = &expected.chart;
+        assert_eq!(chart.metadata.long_note_mode, mode);
+        assert!(chart.metadata.long_note_mode_defined);
+        assert!(!chart.metadata.kaleid.partial(), "{:?}", chart.metadata.kaleid);
+        assert_eq!(chart.metadata.kaleid.declared.hln, mode == LongNoteMode::Hln);
+        let scratch = chart.long_notes.iter().filter(|pair| pair.lane == Lane::Scratch);
+        assert_eq!(scratch.count(), 2, "#LNMODE {plain}");
+        assert_eq!(chart.long_notes.len(), 3, "#LNMODE {plain}");
+        for value in spellings {
+            let result = import(value);
+            assert_eq!(
+                lnmode_interpretation(&result),
+                lnmode_interpretation(&expected),
+                "#LNMODE {value}"
+            );
+        }
+    }
+    // Upstream rejects these too. They keep the IR restriction and the earlier valid value.
+    for value in ["0", "-1", "5", "1.0", "1 2", "x", ""] {
+        let result = import(&format!("03\n#LNMODE {value}"));
+        assert!(result.chart.metadata.kaleid.partial(), "#LNMODE {value}");
+        assert_eq!(result.chart.metadata.long_note_mode, LongNoteMode::Hcn, "#LNMODE {value}");
+    }
+}
+
+#[test]
+fn zero_padded_lnmode_keeps_last_valid_declaration_across_random_branches() {
+    use crate::model::LongNoteMode;
+    let body = "#TITLE Lnmode\n#BPM 120\n#WAV01 a.wav\n#WAV02 b.wav\n#LNOBJ 02\n";
+    let notes = "#00111:01000002\n";
+    for (headers, choice, mode, partial) in [
+        ("#LNMODE {2}\n#LNMODE {4}\n", None, LongNoteMode::Hln, false),
+        ("#LNMODE {4}\n#LNMODE {3}\n", None, LongNoteMode::Hcn, false),
+        ("#LNMODE {4}\n#LNMODE 05\n", None, LongNoteMode::Hln, true),
+        (
+            "#LNMODE {2}\n#RANDOM 2\n#IF 1\n#LNMODE {4}\n#ENDIF\n#ENDRANDOM\n",
+            Some(1),
+            LongNoteMode::Hln,
+            false,
+        ),
+        (
+            "#LNMODE {2}\n#RANDOM 2\n#IF 1\n#LNMODE {4}\n#ENDIF\n#ENDRANDOM\n",
+            Some(2),
+            LongNoteMode::Cn,
+            false,
+        ),
+        (
+            "#RANDOM 2\n#IF 1\n#LNMODE {4}\n#ENDIF\n#ENDRANDOM\n#LNMODE {2}\n",
+            Some(1),
+            LongNoteMode::Cn,
+            false,
+        ),
+        (
+            "#RANDOM 2\n#IF 1\n#LNMODE {3}\n#ENDIF\n#IF 2\n#LNMODE {4}\n#ENDIF\n#ENDRANDOM\n",
+            Some(2),
+            LongNoteMode::Hln,
+            false,
+        ),
+    ] {
+        let source = |padded: bool| {
+            let mut text = format!("{body}{headers}{notes}");
+            for value in ["2", "3", "4"] {
+                let spelled = if padded { format!("0{value}") } else { value.to_string() };
+                text = text.replace(&format!("{{{value}}}"), &spelled);
+            }
+            text
+        };
+        let plain = import_lnmode_text(&source(false), choice);
+        let padded = import_lnmode_text(&source(true), choice);
+        assert_eq!(plain.chart.metadata.long_note_mode, mode, "{headers}");
+        assert_eq!(plain.chart.metadata.kaleid.partial(), partial, "{headers}");
+        assert_eq!(lnmode_interpretation(&padded), lnmode_interpretation(&plain), "{headers}");
+    }
+}
+
+#[test]
+fn integer_spellings_of_base_62_select_base62_object_ids() {
+    // Lower- and upper-case IDs name different sounds only in base62. The H4 dummy note
+    // sends the chart through the Kaleid passes before bms-rs.
+    for kaleid in ["", "#001H4:aa\n"] {
+        let source = |value: &str| {
+            format!(
+                "#TITLE Base\n#BPM 120\n#BASE {value}\n#WAVaa lower.wav\n#WAVAA upper.wav\n\
+                 #WAVzz end.wav\n#LNOBJ zz\n#00111:aA00zz00\n#00112:AA00\n#00113:aa00\n{kaleid}"
+            )
+        };
+        let chart_only = |result: &ImportResult| {
+            let mut chart = result.chart.clone();
+            chart.identity = compute_chart_identity(b"");
+            chart.metadata.bms_headers.clear();
+            format!("{chart:?}")
+        };
+        let base62 = import_lnmode_text(&source("62"), None);
+        let base36 = import_lnmode_text(&source("36"), None);
+        assert_ne!(chart_only(&base62), chart_only(&base36), "{kaleid}");
+        assert!(!base62.chart.metadata.kaleid.partial(), "{:?}", base62.chart.metadata.kaleid);
+
+        for value in ["062", "0062", "+62", "+062", " 62 ", "62\t"] {
+            let spelled = import_lnmode_text(&source(value), None);
+            assert_eq!(
+                lnmode_interpretation(&spelled),
+                lnmode_interpretation(&base62),
+                "#BASE {value:?} {kaleid}"
+            );
+        }
+        for value in ["", "6 2", "62.0", "620", "-62", "x62", "0x3E"] {
+            let ignored = import_lnmode_text(&source(value), None);
+            assert_eq!(chart_only(&ignored), chart_only(&base36), "#BASE {value:?} {kaleid}");
+        }
+    }
+}
+
 #[test]
 fn import_records_bms_and_pms_source_formats() {
     let text = "#TITLE Source Format\n#BPM 120\n#00111:01\n";

@@ -31,12 +31,20 @@ pub(in crate::ui) fn is_profile_id_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
 }
 
-pub(in crate::ui) fn volume_slider(ui: &mut egui::Ui, value: &mut u32, label: &str) {
-    ui.add(egui::Slider::new(value, 0..=100).text(label));
+pub(in crate::ui) fn volume_slider(
+    ui: &mut egui::Ui,
+    value: &mut u32,
+    label: &str,
+) -> egui::Response {
+    ui.add(egui::Slider::new(value, 0..=100).text(label))
 }
 
-pub(in crate::ui) fn lane_unit_slider(ui: &mut egui::Ui, value: &mut u32, label: &str) {
-    lane_unit_slider_with_max(ui, value, label, 1000);
+pub(in crate::ui) fn lane_unit_slider(
+    ui: &mut egui::Ui,
+    value: &mut u32,
+    label: &str,
+) -> egui::Response {
+    lane_unit_slider_with_max(ui, value, label, 1000)
 }
 
 pub(in crate::ui) fn lane_unit_slider_with_max(
@@ -44,16 +52,20 @@ pub(in crate::ui) fn lane_unit_slider_with_max(
     value: &mut u32,
     label: &str,
     max: u32,
-) {
+) -> egui::Response {
     *value = (*value).min(max);
-    ui.add(egui::Slider::new(value, 0..=max).text(label));
+    ui.add(egui::Slider::new(value, 0..=max).text(label))
 }
 
 const OFFSET_SLIDER_MIN_MS: i64 = -500;
 const OFFSET_SLIDER_MAX_MS: i64 = 500;
 const OFFSET_SLIDER_STEP_MS: f64 = 1.0;
 
-pub(in crate::ui) fn offset_ms_slider(ui: &mut egui::Ui, value_us: &mut i64, label: &str) {
+pub(in crate::ui) fn offset_ms_slider(
+    ui: &mut egui::Ui,
+    value_us: &mut i64,
+    label: &str,
+) -> egui::Response {
     let mut value_ms = (*value_us / 1_000).clamp(OFFSET_SLIDER_MIN_MS, OFFSET_SLIDER_MAX_MS);
     let response = ui.add(
         egui::Slider::new(&mut value_ms, OFFSET_SLIDER_MIN_MS..=OFFSET_SLIDER_MAX_MS)
@@ -65,6 +77,7 @@ pub(in crate::ui) fn offset_ms_slider(ui: &mut egui::Ui, value_us: &mut i64, lab
     if response.changed() {
         *value_us = value_ms * 1_000;
     }
+    response
 }
 
 pub(in crate::ui) fn judge_algorithm_label(value: JudgeAlgorithmConfig) -> &'static str {

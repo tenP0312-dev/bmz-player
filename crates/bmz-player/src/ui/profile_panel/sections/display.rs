@@ -17,7 +17,12 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                     for value in HispeedConfigPreset::ORDER {
                         ui.selectable_value(&mut preset, value, hispeed_mode_label(value));
                     }
-                });
+                })
+                .response
+                .info_entry(
+                    tr!(text, "profile-display-hispeed-mode"),
+                    SettingsEntryId::HispeedMode,
+                );
             profile.lane.set_hispeed_config(preset);
             if preset.supports_normal() {
                 let normal_green = crate::config::play::normal_hispeed_green_number(
@@ -33,6 +38,10 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                         "{} ({normal_green})",
                         tr!(text, "profile-display-normal-hispeed")
                     )),
+                )
+                .info_entry(
+                    tr!(text, "profile-display-normal-hispeed"),
+                    SettingsEntryId::NormalHispeedLevel,
                 );
             }
             if preset.supports_classic() {
@@ -45,7 +54,8 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                     )
                     .step_by(hispeed_step as f64)
                     .text(tr!(text, "profile-display-hispeed")),
-                );
+                )
+                .info_entry(tr!(text, "profile-display-hispeed"), SettingsEntryId::Hispeed);
                 ui.add(
                     egui::Slider::new(
                         &mut profile.lane.classic_hispeed_step,
@@ -53,6 +63,10 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                     )
                     .step_by(0.01)
                     .text(tr!(text, "profile-display-classic-hispeed-step")),
+                )
+                .info_entry(
+                    tr!(text, "profile-display-classic-hispeed-step"),
+                    SettingsEntryId::ClassicHispeedStep,
                 );
             }
             if preset.supports_floating() {
@@ -63,6 +77,10 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                     )
                     .step_by(0.05)
                     .text(tr!(text, "profile-display-floating-hispeed-step")),
+                )
+                .info_entry(
+                    tr!(text, "profile-display-floating-hispeed-step"),
+                    SettingsEntryId::FloatingHispeedStep,
                 );
             }
             if preset.supports_classic() || preset.supports_floating() {
@@ -90,7 +108,12 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                             change_type_label(value),
                         );
                     }
-                });
+                })
+                .response
+                .info_entry(
+                    tr!(text, "profile-display-hispeed-change-type"),
+                    SettingsEntryId::HispeedChangeType,
+                );
                 if profile.lane.hispeed_change_type == HispeedChangeTypeConfig::Ratio {
                     ui.add(
                         egui::Slider::new(
@@ -99,6 +122,10 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                         )
                         .step_by(f64::from(HISPEED_CHANGE_RATIO_UNIT))
                         .text(tr!(text, "profile-display-hispeed-change-ratio")),
+                    )
+                    .info_entry(
+                        tr!(text, "profile-display-hispeed-change-ratio"),
+                        SettingsEntryId::HispeedChangeRatio,
                     );
                     ui.label(tr!(text, "profile-display-hispeed-change-ratio-help"));
                 }
@@ -107,6 +134,10 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                 ui.checkbox(
                     &mut profile.lane.hispeed_auto_adjust,
                     tr!(text, "profile-display-auto-adjust-hispeed"),
+                )
+                .info_entry(
+                    tr!(text, "profile-display-auto-adjust-hispeed"),
+                    SettingsEntryId::HispeedAutoAdjust,
                 );
                 ui.add(
                     egui::Slider::new(
@@ -114,6 +145,10 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                         TARGET_GREEN_NUMBER_MIN..=TARGET_GREEN_NUMBER_MAX,
                     )
                     .text(tr!(text, "profile-display-green-number")),
+                )
+                .info_entry(
+                    tr!(text, "profile-display-green-number"),
+                    SettingsEntryId::TargetGreenNumber,
                 );
                 let mut note_display_duration_ms =
                     crate::config::play::duration_ms_from_green_number(
@@ -128,6 +163,10 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                         )
                         .text(tr!(text, "profile-display-note-duration")),
                     )
+                    .info_entry(
+                        tr!(text, "profile-display-note-duration"),
+                        SettingsEntryId::NoteDisplayDurationMs,
+                    )
                     .changed();
                 if duration_changed {
                     profile.lane.target_green_number =
@@ -140,26 +179,42 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
             let mut sudden_enabled = profile.play.lane_effect.sudden_enabled();
             if ui
                 .checkbox(&mut sudden_enabled, tr!(text, "profile-display-sudden-enabled"))
+                .info_entry(
+                    tr!(text, "profile-display-sudden-enabled"),
+                    SettingsEntryId::SuddenEnabled,
+                )
                 .changed()
             {
                 profile.play.lane_effect =
                     profile.play.lane_effect.with_sudden_enabled(sudden_enabled);
             }
             let sudden_max = crate::config::play::lane_unit_max_for_other(profile.lane.lift);
-            lane_unit_slider_with_max(ui, &mut profile.lane.sudden, "SUDDEN+", sudden_max);
+            lane_unit_slider_with_max(ui, &mut profile.lane.sudden, "SUDDEN+", sudden_max)
+                .info_entry("SUDDEN+", SettingsEntryId::Sudden);
             let lift_max = crate::config::play::lane_unit_max_for_other(profile.lane.sudden);
-            ui.checkbox(&mut profile.lane.lift_enabled, tr!(text, "profile-display-lift-enabled"));
-            lane_unit_slider_with_max(ui, &mut profile.lane.lift, "LIFT", lift_max);
+            ui.checkbox(&mut profile.lane.lift_enabled, tr!(text, "profile-display-lift-enabled"))
+                .info_entry(
+                    tr!(text, "profile-display-lift-enabled"),
+                    SettingsEntryId::LiftEnabled,
+                );
+            lane_unit_slider_with_max(ui, &mut profile.lane.lift, "LIFT", lift_max)
+                .info_entry("LIFT", SettingsEntryId::Lift);
             let mut hidden_enabled = profile.play.lane_effect.hidden_enabled();
             if ui
                 .checkbox(&mut hidden_enabled, tr!(text, "profile-display-hidden-enabled"))
+                .info_entry(
+                    tr!(text, "profile-display-hidden-enabled"),
+                    SettingsEntryId::HiddenEnabled,
+                )
                 .changed()
             {
                 profile.play.lane_effect =
                     profile.play.lane_effect.with_hidden_enabled(hidden_enabled);
             }
-            lane_unit_slider(ui, &mut profile.lane.hidden, "HIDDEN");
-            ui.checkbox(&mut profile.lane.constant_enabled, tr!(text, "profile-display-constant"));
+            lane_unit_slider(ui, &mut profile.lane.hidden, "HIDDEN")
+                .info_entry("HIDDEN", SettingsEntryId::Hidden);
+            ui.checkbox(&mut profile.lane.constant_enabled, tr!(text, "profile-display-constant"))
+                .info_entry(tr!(text, "profile-display-constant"), SettingsEntryId::Constant);
             ui.add_enabled(
                 profile.lane.constant_enabled,
                 egui::Slider::new(
@@ -168,6 +223,10 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                         ..=crate::config::play::CONSTANT_FADE_MAX_MS,
                 )
                 .text(tr!(text, "profile-display-constant-fade")),
+            )
+            .info_entry(
+                tr!(text, "profile-display-constant-fade"),
+                SettingsEntryId::ConstantFadeMs,
             );
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "profile-display-hispeed-transition");
@@ -178,17 +237,20 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                     )
                     .suffix(" ms")
                     .text(&label),
-                );
+                )
+                .info_entry(&label, SettingsEntryId::HispeedTransitionMs);
                 setting_help(ui, text, &label, "profile-display-hispeed-transition-help");
             });
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "profile-display-invert-e2-key-green-number");
-                ui.checkbox(&mut profile.input.invert_e2_key_green_number, &label);
+                ui.checkbox(&mut profile.input.invert_e2_key_green_number, &label)
+                    .info_entry(&label, SettingsEntryId::InvertE2KeyGreenNumber);
                 setting_help(ui, text, &label, "profile-display-invert-e2-key-green-number-help");
             });
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "profile-display-show-hidden-notes");
-                ui.checkbox(&mut profile.play.show_hidden_notes, &label);
+                ui.checkbox(&mut profile.play.show_hidden_notes, &label)
+                    .info_entry(&label, SettingsEntryId::ShowHiddenNotes);
                 setting_help(ui, text, &label, "settings-entry-description-show-hidden-notes");
             });
         });

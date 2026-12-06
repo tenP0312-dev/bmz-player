@@ -3,6 +3,18 @@ use crate::config::app_settings_registry::AppSettingsSection;
 use std::collections::HashSet;
 
 const EN_FTL: &str = include_str!("../../i18n/locales/en.ftl");
+const LOCALE_FTLS: [(&str, &str); 6] = [
+    ("ja", include_str!("../../i18n/locales/ja.ftl")),
+    ("en", EN_FTL),
+    ("ko", include_str!("../../i18n/locales/ko.ftl")),
+    ("zh-CN", include_str!("../../i18n/locales/zh-CN.ftl")),
+    ("zh-TW", include_str!("../../i18n/locales/zh-TW.ftl")),
+    ("zh-HK", include_str!("../../i18n/locales/zh-HK.ftl")),
+];
+
+fn ftl_message<'a>(ftl: &'a str, key: &str) -> Option<&'a str> {
+    ftl.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(" ="))
+}
 
 fn folder_lists() -> HashSet<CatalogId> {
     let profile_lists = [
@@ -86,6 +98,21 @@ fn every_heading_has_entries_and_every_entry_has_label_and_description() {
         assert!(!key.is_empty(), "{:?} has no description key", entry.id);
         let defined = EN_FTL.lines().any(|line| line.starts_with(&format!("{key} =")));
         assert!(defined, "{:?}: {key} is not defined in en.ftl", entry.id);
+    }
+}
+
+#[test]
+fn every_description_key_has_text_in_every_locale() {
+    for entry in CATALOG {
+        let key = entry.id.description_key();
+        for (locale, ftl) in LOCALE_FTLS {
+            let message = ftl_message(ftl, key).map(str::trim);
+            assert!(
+                message.is_some_and(|message| !message.is_empty()),
+                "{:?}: {key} has no text in {locale}",
+                entry.id
+            );
+        }
     }
 }
 

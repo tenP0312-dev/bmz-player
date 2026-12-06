@@ -237,3 +237,18 @@ async fn an_open_slot_passes_the_cursor_chart_to_arena_once() {
     }
     slot.close();
 }
+
+#[test]
+fn entering_arena_mode_without_a_login_or_with_dx_stays_closed_and_names_the_reason() {
+    const { assert!(crate::arena::MODE_AVAILABLE) };
+    let root = scratch_root("enter-mode");
+    let mut slot = ArenaSlot::default();
+    // Not chosen yet: nothing exists.
+    assert!(!slot.is_open());
+    assert!(slot.running.is_none());
+    assert_eq!(slot.enter_mode(&root, "p", RuleMode::Lr2Oraja), Err("arena-status-no-credentials"));
+    assert!(slot.running.is_none(), "no login: no thread, so the mode select stays");
+    assert_eq!(slot.enter_mode(&root, "p", RuleMode::Dx), Err("arena-status-unsupported-rule"));
+    assert!(slot.running.is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}

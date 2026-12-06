@@ -1698,4 +1698,5 @@ front-mode-settings-description = 打开 BMZ 菜单并更改设置。
 front-mode-exit = 退出
 front-mode-exit-description = 退出 BMZ Player。
 front-mode-unavailable = 敬请期待
+front-mode-arena-not-in-build = 此版本未包含
 front-mode-hint = 转盘、↑↓：选择 / 奇数键、Enter、点击：确定 / 偶数键、Escape：返回

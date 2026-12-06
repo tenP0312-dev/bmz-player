@@ -40,9 +40,20 @@ impl FrontMode {
     pub(super) const ALL: [Self; 5] =
         [Self::Normal, Self::Course, Self::Arena, Self::Settings, Self::Exit];
 
-    /// アリーナは段階3まで「準備中」にして選べなくする。
+    /// アリーナは feature `arena` があるビルドだけ選べる。
     pub(super) const fn available(self) -> bool {
-        matches!(self, Self::Normal | Self::Course | Self::Settings | Self::Exit)
+        match self {
+            Self::Arena => crate::arena::MODE_AVAILABLE,
+            _ => true,
+        }
+    }
+
+    /// 選べないときに右へ出す文言のキー。
+    pub(super) const fn unavailable_key(self) -> &'static str {
+        match self {
+            Self::Arena => "front-mode-arena-not-in-build",
+            _ => "front-mode-unavailable",
+        }
     }
 
     pub(super) const fn label_key(self) -> &'static str {
@@ -94,6 +105,8 @@ pub(super) struct FrontMenuRuntime {
     cursor: usize,
     /// タイトルから始めた。モード選択から Escape でタイトルへ戻れる。
     has_title: bool,
+    /// 直前の操作で入れなかった理由の翻訳キー。カーソルを動かすか画面が変わると消える。
+    notice: Option<&'static str>,
     analog: AnalogStepper,
 }
 
@@ -103,6 +116,7 @@ impl FrontMenuRuntime {
             stage: start_at_title.then_some(FrontStage::Title),
             cursor: 0,
             has_title: start_at_title,
+            notice: None,
             analog: AnalogStepper::default(),
         }
     }
@@ -119,16 +133,26 @@ impl FrontMenuRuntime {
         self.cursor
     }
 
+    pub(super) fn notice(&self) -> Option<&'static str> {
+        self.notice
+    }
+
+    pub(super) fn set_notice(&mut self, key: &'static str) {
+        self.notice = Some(key);
+    }
+
     /// 選曲画面などからモード選択へ戻る。カーソルは「通常プレイ」へ置く。
     pub(super) fn show_mode_select(&mut self) {
         self.stage = Some(FrontStage::ModeSelect);
         self.cursor = 0;
+        self.notice = None;
         self.analog.reset();
     }
 
     /// モード選択を抜けて選曲へ進む。
     pub(super) fn leave(&mut self) {
         self.stage = None;
+        self.notice = None;
         self.analog.reset();
     }
 
@@ -138,6 +162,7 @@ impl FrontMenuRuntime {
             return false;
         }
         let before = self.cursor;
+        self.notice = None;
         let direction = steps.signum();
         let count = FrontMode::ALL.len() as i32;
         for _ in 0..steps.unsigned_abs() {
@@ -161,6 +186,7 @@ impl FrontMenuRuntime {
                 // タイトルは「ボタンを押してください」。何を押しても進む。
                 self.stage = Some(FrontStage::ModeSelect);
                 self.cursor = 0;
+                self.notice = None;
                 self.analog.reset();
                 FrontCommand::StageChanged
             }
@@ -173,6 +199,7 @@ impl FrontMenuRuntime {
                 }
                 FrontInput::Back if self.has_title => {
                     self.stage = Some(FrontStage::Title);
+                    self.notice = None;
                     self.analog.reset();
                     FrontCommand::StageChanged
                 }
@@ -251,7 +278,7 @@ impl WinitApp {
                 label: text.text(mode.label_key()),
                 description: text.text(mode.description_key()),
                 available: mode.available(),
-                status: (!mode.available()).then(|| text.text("front-mode-unavailable")),
+                status: (!mode.available()).then(|| text.text(mode.unavailable_key())),
             })
             .collect();
         Some(crate::front_menu_ui::FrontMenuPanel {
@@ -262,6 +289,7 @@ impl WinitApp {
             items,
             cursor: self.front.cursor(),
             hint: text.text("front-mode-hint"),
+            notice: self.front.notice().map(|key| text.text(key)),
         })
     }
 
@@ -296,8 +324,24 @@ impl WinitApp {
         self.select.select_exit_hold_started_at = None;
         self.select.select_exit_requested = false;
         self.close_quick_menu(false);
+        // アリーナが開いていれば閉じる（BMZ メニューの「閉じる」と同じ）。
+        // モード選択では、何も接続しない・何も動かさない。
+        self.close_arena_on_leaving_select();
         self.front.show_mode_select();
         self.play_system_sound(crate::system_sound::SoundType::FolderClose);
+    }
+
+    /// モード選択へ戻るとき、開いている Arena を閉じる。閉じていれば何もしない。
+    fn close_arena_on_leaving_select(&mut self) {
+        if !self.integrations.arena.is_open() {
+            return;
+        }
+        self.integrations.arena.close();
+        #[cfg(feature = "arena")]
+        {
+            self.play.arena_play = None;
+            self.integrations.arena_option_choice = None;
+        }
     }
 
     /// タイトル・モード選択の操作を受ける。処理したら true。
@@ -352,8 +396,26 @@ impl WinitApp {
                 }
             }
             FrontMode::Course => self.enter_course_select(),
-            // 段階3まで選べない（`FrontMode::available`）。
-            FrontMode::Arena => {}
+            FrontMode::Arena => self.enter_arena_select(),
+        }
+    }
+
+    /// アリーナ: BMZ メニューの「Arena を開く」と同じ処理で接続し、選曲画面へ入る。
+    /// 開けない（BMS-IR にログインしていない等）ときは理由を出して、モード選択に留まる。
+    /// ここで初めて接続・スレッドができる。選ぶまでは何も作らない。
+    fn enter_arena_select(&mut self) {
+        let profile = &self.boot.profile_config;
+        let result = self.integrations.arena.enter_mode(
+            &self.boot.profile_paths.root_dir,
+            &profile.id,
+            profile.play.rule_mode,
+        );
+        match result {
+            Ok(()) => self.enter_normal_play_select(),
+            Err(key) => {
+                tracing::info!(reason = key, "arena mode could not be entered");
+                self.front.set_notice(key);
+            }
         }
     }
 
@@ -526,15 +588,18 @@ mod tests {
         assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::Run(FrontMode::Normal));
     }
 
+    fn available_modes() -> Vec<FrontMode> {
+        FrontMode::ALL.iter().copied().filter(|mode| mode.available()).collect()
+    }
+
     #[test]
-    fn cursor_skips_unavailable_modes_and_wraps() {
+    fn cursor_visits_only_available_modes_and_wraps() {
+        let modes = available_modes();
         let mut front = mode_select();
-        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
-        assert_eq!(FrontMode::ALL[front.cursor()], FrontMode::Course);
-        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
-        assert_eq!(FrontMode::ALL[front.cursor()], FrontMode::Settings);
-        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
-        assert_eq!(FrontMode::ALL[front.cursor()], FrontMode::Exit);
+        for expected in modes.iter().skip(1) {
+            assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+            assert_eq!(FrontMode::ALL[front.cursor()], *expected);
+        }
         assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
         assert_eq!(FrontMode::ALL[front.cursor()], FrontMode::Normal);
         assert_eq!(front.handle(FrontInput::Up), FrontCommand::Moved);
@@ -543,20 +608,50 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_modes_cannot_be_chosen_by_click() {
+    fn arena_is_chosen_only_in_builds_that_have_it() {
+        assert_eq!(FrontMode::Arena.available(), cfg!(feature = "arena"));
+        let arena = FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Arena).unwrap();
+        let mut front = mode_select();
+        front.hover(arena);
+        let command = front.click(arena);
+        if cfg!(feature = "arena") {
+            assert_eq!(command, FrontCommand::Run(FrontMode::Arena));
+            assert_eq!(front.cursor(), arena);
+        } else {
+            // feature なし: 「このビルドには入っていません」で、クリックも決定も効かない。
+            assert_eq!(command, FrontCommand::None);
+            assert_eq!(front.cursor(), 0);
+            assert_eq!(FrontMode::Arena.unavailable_key(), "front-mode-arena-not-in-build");
+        }
+    }
+
+    #[test]
+    fn course_and_settings_can_be_clicked() {
         let mut front = mode_select();
         let course = FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Course).unwrap();
-        let arena = FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Arena).unwrap();
-        assert_eq!(front.click(arena), FrontCommand::None);
-        front.hover(arena);
-        assert_eq!(front.cursor(), 0);
-        // コース・段位は段階2から選べる。
         assert_eq!(front.click(course), FrontCommand::Run(FrontMode::Course));
         assert_eq!(front.cursor(), course);
         front.hover(0);
         let settings = FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Settings).unwrap();
         assert_eq!(front.click(settings), FrontCommand::Run(FrontMode::Settings));
         assert_eq!(front.cursor(), settings);
+    }
+
+    #[test]
+    fn a_refusal_notice_stays_until_the_cursor_or_screen_changes() {
+        let mut front = mode_select();
+        front.set_notice("arena-status-no-credentials");
+        assert_eq!(front.notice(), Some("arena-status-no-credentials"));
+        // 選曲へは入らず、モード選択に留まる。
+        assert_eq!(front.stage(), Some(FrontStage::ModeSelect));
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(front.notice(), None);
+        front.set_notice("arena-status-no-credentials");
+        front.show_mode_select();
+        assert_eq!(front.notice(), None);
+        front.set_notice("arena-status-no-credentials");
+        front.leave();
+        assert_eq!(front.notice(), None);
     }
 
     #[test]

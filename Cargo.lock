@@ -632,6 +632,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmz-camera"
+version = "0.5.4"
+dependencies = [
+ "bmz-ffmpeg",
+ "ffmpeg-next",
+ "libc",
+ "tracing",
+]
+
+[[package]]
 name = "bmz-chart"
 version = "0.5.4"
 dependencies = [

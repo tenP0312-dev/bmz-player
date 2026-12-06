@@ -303,6 +303,8 @@ write_info_plist() {
   <string>public.app-category.games</string>
   <key>LSMinimumSystemVersion</key>
   <string>${minimum_system_version}</string>
+  <key>NSCameraUsageDescription</key>
+  <string>BMZ Player uses the camera only to show your hand camera on the play screen when you turn it on in Settings. The video is not recorded or sent.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key>

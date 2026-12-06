@@ -5,29 +5,17 @@ pub(super) struct AudioVideoSectionContext<'a, 'state> {
     pub(super) unrestricted: bool,
     pub(super) window: &'a Window,
     pub(super) config: &'a mut AppConfig,
-    pub(super) profile: &'a mut ProfileConfig,
-    pub(super) show_fps: &'a mut bool,
     pub(super) text: Localizer,
     pub(super) state: &'a mut SettingsPanelState<'state>,
     pub(super) apply_audio: &'a mut bool,
-    pub(super) save_profile: &'a mut bool,
 }
 
 pub(super) fn build_audio_video_settings_sections(
     ui: &mut egui::Ui,
     context: AudioVideoSectionContext<'_, '_>,
 ) {
-    let AudioVideoSectionContext {
-        unrestricted,
-        window,
-        config,
-        profile,
-        show_fps,
-        text,
-        state,
-        apply_audio,
-        save_profile,
-    } = context;
+    let AudioVideoSectionContext { unrestricted, window, config, text, state, apply_audio } =
+        context;
     SettingsSection::new(SettingsPage::Audio, tr!(text, "settings-audio-title"))
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_audio")
@@ -349,10 +337,6 @@ pub(super) fn build_audio_video_settings_sections(
             });
             target_fps_editor(ui, &mut config.video.target_fps);
             ui.label(tr!(text, "settings-video-target-fps-unlimited"));
-            if ui.checkbox(show_fps, tr!(text, "settings-show-fps")).changed() {
-                profile.ui.show_fps = *show_fps;
-                *save_profile = true;
-            }
             ui.add(
                 egui::Slider::new(&mut config.video.frame_limit_in_background, 1..=120)
                     .text(tr!(text, "settings-video-background-fps")),

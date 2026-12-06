@@ -4,8 +4,6 @@ pub(in crate::ui) fn build_settings_panel(
     ui: &mut egui::Ui,
     window: &Window,
     config: &mut AppConfig,
-    profile: &mut ProfileConfig,
-    show_fps: &mut bool,
     editable: bool,
     difficulty_tables: &[DifficultyTableRecord],
     text: Localizer,
@@ -13,7 +11,7 @@ pub(in crate::ui) fn build_settings_panel(
 ) -> SettingsPanelActions {
     let mut save_clicked = false;
     let mut obs_enabled_changed = false;
-    let mut save_profile = false;
+    let save_profile = false;
     let mut rescan_clicked = false;
     let mut full_rescan_clicked = false;
     let mut check_update_clicked = false;
@@ -60,12 +58,9 @@ pub(in crate::ui) fn build_settings_panel(
                 window,
                 unrestricted,
                 config,
-                profile,
-                show_fps,
                 text,
                 state: &mut state,
                 apply_audio: &mut apply_audio,
-                save_profile: &mut save_profile,
             },
         );
         build_integration_settings_sections(

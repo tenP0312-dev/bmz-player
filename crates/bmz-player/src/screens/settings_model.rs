@@ -1113,6 +1113,23 @@ mod tests {
     }
 
     #[test]
+    fn settings_volume_folder_includes_auto_keysound_entries() {
+        let items = load_settings_items(CONFIG_VOLUME_PATH);
+        for id in [
+            SettingsEntryId::AutoKeysound,
+            SettingsEntryId::AutoKeysoundFallback,
+            SettingsEntryId::AutoKeysoundMine,
+        ] {
+            assert!(
+                items
+                    .iter()
+                    .any(|item| matches!(item, SelectItem::Config(row) if row.entry_id == id)),
+                "{id:?} must be listed in the volume folder"
+            );
+        }
+    }
+
+    #[test]
     fn settings_volume_lists_entries() {
         let items = load_settings_items(CONFIG_VOLUME_PATH);
         assert_eq!(items.len(), SettingsEntryId::VOLUME_ENTRIES.len() + 1);
@@ -1127,7 +1144,7 @@ mod tests {
             matches!(&items[3], SelectItem::Config(row) if row.entry_id == SettingsEntryId::MasterVolume)
         );
         assert!(matches!(
-            items.last(), Some(SelectItem::Config(row)) if row.entry_id == SettingsEntryId::SongPreviewMode
+            items.last(), Some(SelectItem::Config(row)) if row.entry_id == SettingsEntryId::AutoKeysoundMine
         ));
     }
 

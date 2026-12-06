@@ -144,6 +144,13 @@ pub(super) fn plan_play(
         push_start_overlay(&text, &mut commands, snapshot);
         push_default_failed_overlay(&text, &mut commands, snapshot);
     }
+    if let Some(overlay) = &snapshot.hand_camera {
+        let canvas_aspect = skin.document().map_or_else(
+            || snapshot.screen_size[0] as f32 / snapshot.screen_size[1].max(1) as f32,
+            |document| document.w as f32 / document.h.max(1) as f32,
+        );
+        commands.extend(crate::hand_camera::overlay_command(overlay, canvas_aspect));
+    }
     push_play_entry_fade(
         &mut commands,
         snapshot,

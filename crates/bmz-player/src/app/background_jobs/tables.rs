@@ -21,6 +21,16 @@ impl WinitApp {
                 crate::storage::migration::repair_course_entry_chart_links_once(&library_db_path);
             let _ = tx.send(result);
             let _ = event_proxy.send_event(AppUserEvent::CourseLinkRepair);
+            // has_document が NULL の古い行は、起動前ではなくここで少しずつ埋める。
+            match crate::storage::migration::backfill_unknown_chart_document_flags_in_batches(
+                &library_db_path,
+                crate::storage::migration::DOCUMENT_BACKFILL_BATCH_FOLDERS,
+                || false,
+            ) {
+                Ok(0) => {}
+                Ok(folders) => tracing::info!(folders, "document flag backfill complete"),
+                Err(error) => tracing::warn!(%error, "document flag backfill failed"),
+            }
         }) {
             Ok(_) => {
                 self.jobs.pending_course_link_repair = Some(rx);

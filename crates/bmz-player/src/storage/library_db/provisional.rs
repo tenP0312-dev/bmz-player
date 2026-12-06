@@ -73,11 +73,11 @@ impl LibraryDatabase {
                 has_undefined_ln, has_defined_ln, has_defined_cn, has_defined_hcn,
                 undefined_ln_pairs, defined_ln_pairs, defined_cn_pairs, defined_hcn_pairs,
                 has_bms_random, source_url, append_url, headers_json, import_version,
-                has_defined_hln, defined_hln_pairs, kaleid_json
+                has_defined_hln, defined_hln_pairs, kaleid_json, has_document
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
                 ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27,
-                ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43
+                ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44
             )",
         )?
         .execute(params![
@@ -124,6 +124,8 @@ impl LibraryDatabase {
             chart.has_defined_hln,
             chart.defined_hln_pairs,
             chart.kaleid_json,
+            // beatoraja の値（仮）。BMZ の解析に置き換わるとき、フォルダを読んだ値で上書きされる。
+            chart.has_document,
         ])?;
         let chart_id = conn.last_insert_rowid();
         conn.prepare_cached(

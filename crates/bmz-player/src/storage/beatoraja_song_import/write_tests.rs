@@ -196,6 +196,24 @@ fn import_writes_provisional_rows_with_the_stat_mtime_and_analysis() {
 }
 
 #[test]
+fn provisional_rows_carry_the_document_flag_instead_of_null() {
+    // Issue #141: a NULL flag made the next startup read every imported folder.
+    let fixture = Fixture::new();
+    let a = fixture.chart("a.bms");
+    fixture.songdata(&[&a], true);
+    fixture.import();
+    let flags: Vec<Option<bool>> = fixture
+        .conn()
+        .prepare("SELECT has_document FROM charts")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(flags, vec![Some(false)]);
+}
+
+#[test]
 fn import_without_songinfo_writes_no_analysis_row() {
     let fixture = Fixture::new();
     let chart = fixture.chart("a.bms");

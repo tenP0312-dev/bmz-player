@@ -80,6 +80,9 @@ Current use sites:
 - `crates/bmz-ffmpeg` initializes FFmpeg once per process.
 - `crates/bmz-audio` decodes audio samples through FFmpeg.
 - `crates/bmz-video` decodes video BGA frames through FFmpeg.
+- `crates/bmz-camera` captures the hand camera through libavdevice (avfoundation on macOS, dshow on Windows, v4l2 on Linux) and converts frames with libswscale. See [hand-camera.md](hand-camera.md).
+
+libavdevice is part of the same FFmpeg source tree and follows the same license as the other FFmpeg libraries. The macOS and Linux release builds enable only the input device they need (`avfoundation` / `v4l2`), with no output devices and no external libraries, so the license of the resulting build does not change. The Windows vcpkg build already includes libavdevice with its default features. Record the `libavdevice` version in the same provenance files as the other FFmpeg libraries.
 
 FFmpeg itself is normally licensed under `LGPL-2.1-or-later`, but optional GPL components make the resulting FFmpeg build GPL. Optional nonfree components can make a build non-redistributable. The official FFmpeg legal page is the source of truth:
 
@@ -339,7 +342,7 @@ Before publishing a binary release:
 1. Confirm `Cargo.toml` still declares the intended BMZ Player license.
 2. Generate a third-party Rust dependency license report with `cargo-about --fail`.
 3. Record the FFmpeg version, configure flags, source URL, and binary source/provenance.
-4. Confirm no bundled FFmpeg build uses `--enable-nonfree`.
+4. Confirm no bundled FFmpeg build uses `--enable-nonfree`, and that `libavdevice` is present with the camera input device for that OS.
 5. Include `THIRD-PARTY-NOTICES.txt`, `rust-dependency-licenses.txt`, the Noto Sans CJK OFL text, FFmpeg, ASIO SDK, and bundled-skin notices in the release package.
 6. Confirm bundled skin submodules such as `data/skins/Rmz-skin`, `data/skins/mz-select`, and `data/skins/Luxez-Flat` point at the intended commits.
 7. Confirm Windows release artifacts built with default features are intended to include ASIO support.

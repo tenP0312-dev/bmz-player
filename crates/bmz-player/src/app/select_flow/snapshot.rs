@@ -1,5 +1,9 @@
 use super::*;
-use crate::screens::select_model::search_folder_name;
+use crate::screens::select_model::{VirtualFolderCatalog, search_folder_name};
+use crate::screens::settings_model::{CONFIG_ROOT_PATH, settings_folder_name_for_locale};
+
+/// The select list shown while browsing an IR ranking for G-BATTLE.
+const IR_BATTLE_FOLDER: &str = "IR RANKING / G-BATTLE";
 
 impl WinitApp {
     pub(super) fn select_snapshot(&self) -> SelectSnapshot {
@@ -55,8 +59,23 @@ impl WinitApp {
             .select_skin_document()
             .map(|document| document.select_ir_scope_binding)
             .unwrap_or_default();
+        let directory = if self.select.ir_battle.active {
+            directory_string([IR_BATTLE_FOLDER.to_string()])
+        } else {
+            let table = |source_url: &str| self.table_breadcrumb(source_url);
+            let sources = FolderNameSources {
+                text,
+                virtual_folders: self.select.virtual_folders.as_ref().ok(),
+                table: &table,
+            };
+            folder_directory(
+                &self.select.folder_stack,
+                &self.select.entered_folder_titles,
+                &sources,
+            )
+        };
         let current_folder = if self.select.ir_battle.active {
-            "IR RANKING / G-BATTLE".to_string()
+            IR_BATTLE_FOLDER.to_string()
         } else {
             match self.select.folder_stack.last() {
                 None => String::new(),
@@ -517,6 +536,7 @@ impl WinitApp {
                 self.boot.profile_config.audio_mix.bgm_volume,
             ),
             current_folder,
+            directory,
             current_folder_lamp_counts: current_folder_summary.map(|summary| summary.lamp_counts),
             current_folder_score_rank_counts: current_folder_summary
                 .map(|summary| summary.score_rank_counts),
@@ -699,5 +719,71 @@ impl WinitApp {
             in_settings_stack(&self.select.folder_stack),
             Localizer::new(self.boot.profile_config.ui.locale()).text("select-search-placeholder"),
         )
+    }
+}
+
+/// beatoraja's directory string for `ref=1000`: each open folder's name followed
+/// by " > ", from the top level down. Empty at the top level.
+pub(in crate::app) fn directory_string(names: impl IntoIterator<Item = String>) -> String {
+    names.into_iter().map(|name| format!("{name} > ")).collect()
+}
+
+/// What names an open folder besides its path.
+pub(in crate::app) struct FolderNameSources<'a> {
+    pub(in crate::app) text: Localizer,
+    pub(in crate::app) virtual_folders: Option<&'a VirtualFolderCatalog>,
+    pub(in crate::app) table: &'a dyn Fn(&str) -> TableBreadcrumb,
+}
+
+pub(in crate::app) fn folder_directory(
+    stack: &[String],
+    titles: &[Option<String>],
+    sources: &FolderNameSources<'_>,
+) -> String {
+    directory_string(stack.iter().enumerate().map(|(depth, path)| {
+        select_folder_name(path, titles.get(depth).and_then(Option::as_deref), sources)
+    }))
+}
+
+/// The name of an open folder as its bar shows it in the parent list. Names from
+/// the library and the settings follow the current data and locale; a same-folder
+/// view, a course's charts and a favorite song keep the title of the bar entered.
+fn select_folder_name(path: &str, title: Option<&str>, sources: &FolderNameSources<'_>) -> String {
+    let text = sources.text;
+    let file_name = |path: &str| {
+        std::path::Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(path)
+            .to_string()
+    };
+    match path {
+        _ if path == FAVORITE_ROOT_PATH => "FAVORITE".to_string(),
+        _ if path == FAVORITE_CHART_PATH => "FAVORITE CHART".to_string(),
+        _ if path == FAVORITE_SONG_PATH => "FAVORITE SONG".to_string(),
+        _ if path == COURSE_ROOT_PATH => "COURSE".to_string(),
+        _ if parse_favorite_song_detail_path(path).is_some() => {
+            title.unwrap_or("FAVORITE SONG").to_string()
+        }
+        _ if parse_course_contents_path(path).is_some() => title.unwrap_or("COURSE").to_string(),
+        _ if let Some(query) = parse_search_query(path) => search_folder_name(query, text),
+        _ if path.starts_with(VIRTUAL_FOLDER_PATH_PREFIX) => sources
+            .virtual_folders
+            .and_then(|catalog| catalog.folder_name(path))
+            .unwrap_or_default(),
+        _ if let Some(folder) = parse_same_folder_path(path) => {
+            title.map_or_else(|| file_name(folder), str::to_owned)
+        }
+        _ if path.starts_with(TABLE_ROOT_PATH) => match parse_table_path(path) {
+            Some(TablePath::Root) | None => text.text("select-difficulty-tables"),
+            Some(TablePath::Table { source_url }) => (sources.table)(source_url).name,
+            Some(TablePath::Level { source_url, level }) => {
+                format!("{}{level}", (sources.table)(source_url).symbol)
+            }
+        },
+        _ if path.starts_with(CONFIG_ROOT_PATH) => {
+            settings_folder_name_for_locale(path, text.locale())
+        }
+        _ => title.map_or_else(|| file_name(path), str::to_owned),
     }
 }

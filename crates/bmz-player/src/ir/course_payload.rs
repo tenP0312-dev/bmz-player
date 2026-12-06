@@ -431,6 +431,7 @@ mod tests {
             saved_replay_slots: [false; 4],
             best_score: None,
             previous_best_score: None,
+            ir_ineligible: Vec::new(),
         };
         let payload = build_course_submission(
             &definition,
@@ -497,6 +498,7 @@ mod tests {
             saved_replay_slots: [false; 4],
             best_score: None,
             previous_best_score: None,
+            ir_ineligible: Vec::new(),
         };
 
         let payload = build_course_submission(
@@ -565,6 +567,7 @@ mod tests {
             saved_replay_slots: [false; 4],
             best_score: None,
             previous_best_score: None,
+            ir_ineligible: Vec::new(),
         };
 
         let payload = build_course_submission(
@@ -629,6 +632,7 @@ mod tests {
             saved_replay_slots: [false; 4],
             best_score: None,
             previous_best_score: None,
+            ir_ineligible: Vec::new(),
         };
 
         let payload = build_course_submission(
@@ -691,6 +695,7 @@ mod tests {
             saved_replay_slots: [false; 4],
             best_score: None,
             previous_best_score: None,
+            ir_ineligible: Vec::new(),
         };
 
         let payload = build_course_submission(
@@ -764,6 +769,7 @@ mod tests {
             ir_queued_jobs: 0,
             ir_last_error: None,
             judge_plugin: None,
+            ir_ineligible: Vec::new(),
             title: String::new(),
             subtitle: String::new(),
             artist: String::new(),

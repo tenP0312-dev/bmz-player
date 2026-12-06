@@ -83,6 +83,7 @@ Resultのお気に入りは、単曲・コース曲間で`act = 89 / 90`とimage
 | 項目 | 現在の範囲・確認入口 |
 |---|---|
 | 曲バーの文字列 | beatoraja / LR2と同じく、JSON / Lua / LR2の全形式で曲バーにフルタイトル（タイトルと半角スペースとサブタイトル）を描画します。`ref=10`はタイトルのみを維持します。LR2の`disablesubtitle`相当の設定はありません。[回帰テスト](../crates/bmz-player/src/app/tests/select/cases_04.rs) |
+| 開いているフォルダ | beatorajaと同じく`ref=1000`に、開いているフォルダの名前を上の階層から順に「名前 > 」でつないで渡します（例: `COURSE > コース名 > `）。一番上の一覧では空です。同じフォルダの譜面一覧は開いた譜面のフルタイトル、コースの課題曲一覧はコース名を名前にします。[仕様](select-folders.md#スキンに表示するフォルダ名)、[回帰テスト](../crates/bmz-player/src/app/tests/select/cases_05.rs)、[描画テスト](../crates/bmz-render/src/skin/tests/select/cases_06.rs) |
 | アーティスト名 | 選曲中の譜面で `ref=14/15/16` を参照できます。beatoraja の `getFullArtist()` は主作者が空でも副作者の前に半角スペースを付けます。BMZ はこの場合、副作者名だけを返します。[仕様](skin.md#アーティスト名のtext-ref) |
 | LR2選曲バーの分類・装飾 | NEW COURSE・コース一覧・機能フォルダ・検索履歴をLR2の画像番号で描画します。NEWはルートと配下を新曲、設定カテゴリ（音量・音声など）は通常フォルダ（W-MIXの青）、設定入口・戻る・閉じるはライバルフォルダ（W-MIXの赤）、その他の仮想フォルダは分類階層を含めカスタムフォルダの画像とします（BMZ表示方針）。op 1..5、新着譜面のBAR_TITLE切替、各曲のライバルEXに応じたランプとBAR_RIVAL勝敗表示に対応します。BAR_RANKとフォルダの新着タイトル判定は未対応です。[仕様](skin.md#lr2のselect--result)、[回帰テスト](../crates/bmz-render/src/skin/tests/result/lr2.rs) |
 | LR2選曲バーの描画順 | 各BAR部品の最初のDST位置をinclude先も含めて保持し、通常画像・パネル・マスクと同じ宣言順で描画します。条件分岐では有効なdestination自身の位置を使います。発光の中央位置とJSON / Luaの行ごとの描画は維持します。[仕様](skin.md#lr2のselect--result)、[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lr2/select_bar_order.rs) |
@@ -179,7 +180,8 @@ closure/module stateを維持し、frameごとのmain_stateを参照します。
 | Lua文字列の`act` / `timer` | act script、関数・数値を返すtimer式を永続VMへ保持します。destinationの任意timer関数も描画時に評価し、クリックは最後の結果を参照します。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/events.rs) |
 | Lua destinationの入れ子`op` | beatorajaと同じく入れ子table・booleanを条件から除外し、他の条件を維持します。ORには解釈しません。SocialSkinのSelectにある条件の合成fixtureと7K Playのロードを確認します。[回帰テスト](../crates/bmz-skin/src/tests/lua_document_conversion.rs) |
 | 推論の順序 | tableのfieldを固定順で変換し、`pairs`順に依存しません。Luxe Flat Selectのランク画像とスコアレート帯を確認します。[回帰テスト](../crates/bmz-skin/src/tests/lua_inference_order.rs) |
-| Resultのパネル状態 | `Expand_op` / callbackが直接保持する`result_mode`を現在のパネルへ同期します。Luxe FlatのGRAPHとIRの混在を防止します。通常 / compat、左右配置、WMIIの回帰確認は[作業記録](../notes/2026/2026-10-03-result-panel-lua-state.md) |
+| Resultのパネル状態 | `Expand_op` / callbackが直接保持する`result_mode`を現在のパネルへ同期します。WMII FHDのIR利用可否でパネルを変更する描画条件はLuaで評価し、Luaボタンの切替をBMZの現在パネルへ反映します。[AutoとCompatの回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/result_panels.rs)、[Luxe FlatとWMIIの作業記録](../notes/2026/2026-10-03-result-panel-lua-state.md) |
+| Resultのパネルと入力 | 数値コールバックが更新したパネルは同じ描画中の後続の表示条件から参照できます。E2のパネル切替はBMZが行い、WMII FHDの入力処理による反転は表示しません。BMZが受け付けたE2はそのフレームから切替先を表示し、入力待機中のE2では1フレームも切り替えません。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/result_panels.rs)、[値の書き込みのテスト](../crates/bmz-skin/src/tests/cases_03.rs) |
 | value / text / graph / sliderの`value` | ロード時推論とruntime callback |
 | Select / Result sliderの`event` | Lua FloatWriterへ0〜1のfloat位置を渡します。actとの入力順序、最後の描画状態によるhit判定とドラッグ対象の区別を維持します。SocialSkinのヘルプ操作に必要です。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/events.rs) |
 | Lua数字の状態更新 | 数字のruntime valueをdestinationごとにdraw / timer判定前に1回評価です。cache hitでも実行を維持します。Luxe FlatのResult / Course ResultでMAX+0とランク境界を確認します。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/result_grade.rs) |

@@ -805,3 +805,108 @@ fn select_skin_explorer_target_accepts_chart_and_real_folder_only() {
     );
     assert_eq!(crate::app::select_flow_navigation::select_explorer_path(&virtual_folder), None);
 }
+
+#[test]
+fn directory_string_names_each_open_folder_like_beatoraja() {
+    use crate::app::select_flow_snapshot::{FolderNameSources, folder_directory};
+    use crate::screens::select_model::{
+        COURSE_ROOT_PATH, SEARCH_PATH_PREFIX, TABLE_LEVEL_SEPARATOR, TABLE_ROOT_PATH,
+        VirtualFolderCatalog, search_folder_name,
+    };
+    let text = Localizer::new(crate::i18n::AppLocale::Ja);
+    let catalog = VirtualFolderCatalog::load(Path::new("missing-profile")).unwrap();
+    let table = |source_url: &str| {
+        assert_eq!(source_url, "https://example.com/stella");
+        TableBreadcrumb { name: "Stella".into(), symbol: "st".into() }
+    };
+    let sources = FolderNameSources { text, virtual_folders: Some(&catalog), table: &table };
+    let directory = |stack: &[String]| folder_directory(stack, &[], &sources);
+
+    assert_eq!(directory(&[]), "");
+    assert_eq!(
+        folder_directory(
+            &[COURSE_ROOT_PATH.into(), course_contents_path(3)],
+            &[None, Some("Dan 3".into())],
+            &sources
+        ),
+        "COURSE > Dan 3 > "
+    );
+    let stella = format!("{TABLE_ROOT_PATH}https://example.com/stella");
+    assert_eq!(
+        directory(&[stella.clone(), format!("{stella}{TABLE_LEVEL_SEPARATOR}0")]),
+        "Stella > st0 > "
+    );
+    assert_eq!(
+        directory(&["bmz-filter:clear-type".into(), "bmz-filter:clear-type/full-combo".into()]),
+        "CLEAR TYPE > FULL COMBO > "
+    );
+    assert_eq!(
+        folder_directory(
+            &["C:/songs".into(), "C:/songs/set.7z!".into(), same_folder_path("songs/a")],
+            &[None, Some("set".into()), Some("Song [ANOTHER]".into())],
+            &sources
+        ),
+        "songs > set > Song [ANOTHER] > "
+    );
+    let same = same_folder_path("songs/a");
+    let stack = [same.clone(), format!("{SEARCH_PATH_PREFIX}song"), same];
+    let titles = [Some("Song [NORMAL]".into()), None, Some("Song [ANOTHER]".into())];
+    assert_eq!(
+        folder_directory(&stack, &titles, &sources),
+        format!("Song [NORMAL] > {} > Song [ANOTHER] > ", search_folder_name("song", text))
+    );
+    assert_eq!(folder_directory(&stack[..1], &titles[..1], &sources), "Song [NORMAL] > ");
+    // Without the entered bar's title, a same-folder view falls back to the folder name.
+    assert_eq!(directory(&[same_folder_path("songs/b")]), "b > ");
+    assert_eq!(
+        directory(&[format!("{SEARCH_PATH_PREFIX}angel")]),
+        format!("{} > ", search_folder_name("angel", text))
+    );
+}
+
+#[test]
+fn settings_folder_names_match_their_bars_in_every_locale() {
+    use crate::screens::settings_model::{
+        CONFIG_ROOT_PATH, load_settings_items_for_locale, settings_folder_name_for_locale,
+        settings_root_item_for_locale,
+    };
+    for locale in [crate::i18n::AppLocale::Ja, crate::i18n::AppLocale::En] {
+        let mut pending = vec![settings_root_item_for_locale(locale)];
+        let mut checked = 0;
+        while let Some(SelectItem::Folder { path, name, .. }) = pending.pop() {
+            assert_eq!(settings_folder_name_for_locale(&path, locale), name, "{path}");
+            checked += 1;
+            assert!(checked < 100, "settings folders should not loop");
+            pending.extend(load_settings_items_for_locale(&path, locale).into_iter().filter(
+                |item| matches!(item, SelectItem::Folder { path, .. } if path.starts_with(CONFIG_ROOT_PATH)),
+            ));
+        }
+        assert!(checked > 10, "{locale:?}: only {checked} settings folders");
+    }
+}
+
+#[test]
+fn entered_folder_title_uses_the_bar_beatoraja_enters() {
+    use crate::app::select_flow_navigation::entered_folder_title;
+    let mut row = select_chart_row(7);
+    row.chart.as_mut().unwrap().folder_path = "songs/a".into();
+    row.chart.as_mut().unwrap().subtitle = "[ANOTHER]".into();
+    let path = same_folder_path(&row.chart.as_ref().unwrap().folder_path);
+    assert_eq!(
+        entered_folder_title(&SelectItem::Chart(row), &path).as_deref(),
+        Some("Title 7 [ANOTHER]")
+    );
+    let course = SelectItem::Course(select_course_row(3, 4));
+    assert_eq!(
+        entered_folder_title(&course, &course_contents_path(3)).as_deref(),
+        Some("Course 3/4")
+    );
+    let folder = SelectItem::Folder {
+        path: "C:/songs/pack".into(),
+        name: "pack".into(),
+        kind: SelectRowKind::Folder,
+        summary: None,
+    };
+    assert_eq!(entered_folder_title(&folder, "C:/songs/pack").as_deref(), Some("pack"));
+    assert_eq!(entered_folder_title(&folder, "C:/songs/other"), None);
+}

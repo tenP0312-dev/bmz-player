@@ -426,8 +426,11 @@ pub enum ProfileManagerAction {
 
 pub struct SelectCourseBuilderData<'a> {
     pub definition: &'a mut bmz_core::course::CourseDefinition,
+    pub chart_titles: &'a ChartTitles,
     pub max_entries: usize,
 }
+
+pub use crate::storage::library_db::ChartTitles;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectCourseBuilderAction {
@@ -442,12 +445,15 @@ pub enum SelectCourseBuilderAction {
 pub struct CourseEditorData {
     pub courses: Vec<crate::storage::library_db::StoredCourse>,
     pub charts: Vec<CourseEditorChart>,
+    /// Library names for saved stages and charts picked from search.
+    pub chart_titles: ChartTitles,
 }
 
 #[derive(Debug, Clone)]
 pub struct CourseEditorChart {
     pub chart_id: i64,
     pub title: String,
+    pub subtitle: String,
     pub artist: String,
     pub play_level: String,
     pub mode: String,

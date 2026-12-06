@@ -14,7 +14,9 @@ impl WinitApp {
         let text = Localizer::new(self.boot.profile_config.ui.locale());
         let state = SelectCourseBuilderState {
             definition: crate::course::new_local_course(text.text("select-new-course")),
+            chart_titles: ChartTitles::new(),
             return_folder_stack: std::mem::take(&mut self.select.folder_stack),
+            return_folder_titles: std::mem::take(&mut self.select.entered_folder_titles),
             return_selected_index_stack: std::mem::take(&mut self.select.selected_index_stack),
             return_selected_index: self.select.selected_index,
         };
@@ -55,6 +57,9 @@ impl WinitApp {
                         sha256: Some(hash_to_hex(&chart.sha256)),
                         chart_id: Some(chart.chart_id),
                     });
+                    builder
+                        .chart_titles
+                        .insert(chart.chart_id, (chart.title.clone(), chart.subtitle.clone()));
                     builder.definition.entries.len()
                 };
                 let mut args = FluentArgs::new();
@@ -165,6 +170,7 @@ impl WinitApp {
         self.set_search_mode(false);
         self.select.list_loader.cancel();
         self.select.folder_stack = state.return_folder_stack;
+        self.select.entered_folder_titles = state.return_folder_titles;
         self.select.selected_index_stack = state.return_selected_index_stack;
         self.select.selected_index = state.return_selected_index;
         // reload 前の一覧は作成中に開いていた別フォルダのものなので、そこから

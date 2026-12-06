@@ -35,7 +35,6 @@ fn prepare_library_db(path: &Path, migrations: &[Migration]) -> Result<()> {
     let mut conn = Connection::open(path)?;
     configure_connection(&conn)?;
     run_migrations(&mut conn, migrations)?;
-    backfill_unknown_chart_document_flags(&mut conn)?;
     // Process start: let play/preview checks reuse hashes of unchanged archives.
     super::library_db::prime_archive_generations(&conn)
 }
@@ -81,31 +80,64 @@ pub fn repair_course_entry_chart_links_once(path: &Path) -> Result<CourseLinkRep
     })
 }
 
-fn backfill_unknown_chart_document_flags(conn: &mut Connection) -> Result<()> {
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT folder_path
-         FROM charts
-         WHERE has_document IS NULL",
-    )?;
-    let folders =
-        stmt.query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
+/// `has_document` が NULL の行が一度に調べるフォルダ数。1回ごとにコミットする。
+pub const DOCUMENT_BACKFILL_BATCH_FOLDERS: usize = 500;
 
-    if folders.is_empty() {
-        return Ok(());
+/// `has_document IS NULL` の行（古い版のDB・過去の仮登録）を、フォルダを読んで埋める。
+/// 起動の最初（ウィンドウを出す前）には走らせず、最初の描画後の裏のスレッドから呼ぶ。
+/// `batch_folders` 件ごとにコミットするので、途中で終わっても進んだ分は残る。
+/// NULL の間の表示は「ドキュメント無し」（`COALESCE(has_document, 0)`）。
+/// `should_stop` が true を返したらバッチの切れ目で止める。戻り値は埋めたフォルダ数。
+pub fn backfill_unknown_chart_document_flags_in_batches(
+    path: &Path,
+    batch_folders: usize,
+    should_stop: impl Fn() -> bool,
+) -> Result<usize> {
+    let mut conn = Connection::open(path)?;
+    configure_connection(&conn)?;
+    run_migrations(&mut conn, LIBRARY_MIGRATIONS)?;
+    let mut total = 0;
+    while !should_stop() {
+        let done = backfill_document_flags_batch(&mut conn, batch_folders.max(1))?;
+        if done == 0 {
+            break;
+        }
+        total += done;
     }
+    Ok(total)
+}
 
+fn backfill_document_flags_batch(conn: &mut Connection, limit: usize) -> Result<usize> {
+    let folders = {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT folder_path FROM charts
+             WHERE has_document IS NULL LIMIT ?1",
+        )?;
+        stmt.query_map([limit as i64], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if folders.is_empty() {
+        return Ok(0);
+    }
+    // 読み取り（外付けHDDで遅い）はトランザクションの外で済ませる。
+    let flags: Vec<(String, bool)> = folders
+        .into_iter()
+        .map(|folder| {
+            let has_document = super::scan::folder_has_document(Path::new(&folder));
+            (folder, has_document)
+        })
+        .collect();
     let tx = conn.transaction()?;
     {
-        let mut update =
-            tx.prepare_cached("UPDATE charts SET has_document = ?1 WHERE folder_path = ?2")?;
-        for folder in folders {
-            let has_document = super::scan::folder_has_document(Path::new(&folder));
+        let mut update = tx.prepare_cached(
+            "UPDATE charts SET has_document = ?1 WHERE folder_path = ?2 AND has_document IS NULL",
+        )?;
+        for (folder, has_document) in &flags {
             update.execute(params![has_document, folder])?;
         }
     }
     tx.commit()?;
-    Ok(())
+    Ok(flags.len())
 }
 
 pub fn migrate_score_db(path: &Path) -> Result<()> {
@@ -314,6 +346,65 @@ mod tests {
 
     use super::*;
 
+    fn document_flag_fixture(folders: usize) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        migrate_library_db(&db).unwrap();
+        let conn = Connection::open(&db).unwrap();
+        for i in 0..folders {
+            let folder = dir.path().join(format!("song{i}"));
+            std::fs::create_dir(&folder).unwrap();
+            if i == 0 {
+                std::fs::write(folder.join("readme.txt"), "x").unwrap();
+            }
+            conn.execute(
+                "INSERT INTO charts (sha256,md5,title,subtitle,artist,subartist,genre,difficulty_name,play_level,mode,total_notes,initial_bpm,ln_type,folder_path,stage_file,preview_file,import_version)
+                 VALUES (?1,?1,'t','','','','','','1','7K',1,120,'none',?2,'','',-1)",
+                params![format!("sha{i}"), folder.to_string_lossy()],
+            )
+            .unwrap();
+        }
+        (dir, db)
+    }
+
+    fn null_flag_count(db: &Path) -> i64 {
+        Connection::open(db)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM charts WHERE has_document IS NULL", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn startup_migration_leaves_unknown_document_flags_for_the_background_backfill() {
+        let (_dir, db) = document_flag_fixture(5);
+        migrate_library_db(&db).unwrap();
+        migrate_library_db_for_select(&db).unwrap();
+        assert_eq!(null_flag_count(&db), 5, "startup must not read song folders");
+    }
+
+    #[test]
+    fn document_flag_backfill_commits_per_batch_and_can_resume() {
+        let (_dir, db) = document_flag_fixture(5);
+        let calls = std::cell::Cell::new(0);
+        // Stop after two batches of two folders: the finished batches stay committed.
+        let done = backfill_unknown_chart_document_flags_in_batches(&db, 2, || {
+            calls.set(calls.get() + 1);
+            calls.get() > 2
+        })
+        .unwrap();
+        assert_eq!(done, 4);
+        assert_eq!(null_flag_count(&db), 1);
+        let rest = backfill_unknown_chart_document_flags_in_batches(&db, 2, || false).unwrap();
+        assert_eq!(rest, 1);
+        assert_eq!(null_flag_count(&db), 0);
+        let with_doc: i64 = Connection::open(&db)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM charts WHERE has_document = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(with_doc, 1);
+        assert_eq!(backfill_unknown_chart_document_flags_in_batches(&db, 2, || false).unwrap(), 0);
+    }
+
     #[test]
     fn library_migration_versions_are_strictly_increasing() {
         let versions: Vec<_> =
@@ -479,6 +570,14 @@ mod tests {
             .unwrap()
         };
         migrate_library_db_for_select(&path).unwrap();
+        // Startup no longer reads song folders; the first-frame worker fills the flag.
+        let flag: Option<bool> =
+            conn.query_row("SELECT has_document FROM charts", [], |r| r.get(0)).unwrap();
+        assert_eq!(flag, None);
+        assert_eq!(
+            backfill_unknown_chart_document_flags_in_batches(&path, 10, || false).unwrap(),
+            1
+        );
         let flag: bool =
             conn.query_row("SELECT has_document FROM charts", [], |r| r.get(0)).unwrap();
         assert!(flag);
@@ -610,7 +709,7 @@ mod tests {
         )
         .unwrap();
 
-        backfill_unknown_chart_document_flags(&mut conn).unwrap();
+        backfill_document_flags_batch(&mut conn, 10).unwrap();
 
         let has_document: bool =
             conn.query_row("SELECT has_document FROM charts", [], |row| row.get(0)).unwrap();

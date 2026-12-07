@@ -11,13 +11,17 @@ pub(in crate::ui) fn build_obs_settings_section(
     state.poll(text, &config.obs);
     let mut enabled_changed = false;
     SettingsSection::new(SettingsPage::Integration, "OBS WebSocket")
+        .info("OBS WebSocket", "settings-obs-enabled-help")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_obs")
         .show(ui, |ui| {
             ui.label(tr!(text, "settings-obs-deferred-help"));
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "settings-obs-enabled");
-                enabled_changed = ui.checkbox(&mut config.obs.enabled, &label).changed();
+                enabled_changed = ui
+                    .checkbox(&mut config.obs.enabled, &label)
+                    .info(&label, "settings-obs-enabled-help")
+                    .changed();
                 setting_help(ui, text, &label, "settings-obs-enabled-help");
             });
             let (status_label, status_color) =

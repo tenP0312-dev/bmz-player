@@ -423,6 +423,7 @@ pub(super) fn build_ir_queue_section(
         return;
     };
     SettingsSection::new(SettingsPage::Ir, tr!(text, "ir-queue-title"))
+        .info(tr!(text, "ir-queue-title"), "settings-info-ir-queue")
         .id_salt("settings_ir_queue")
         .show(ui, |ui| {
             let previous = target.provider_key.clone();

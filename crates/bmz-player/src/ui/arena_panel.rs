@@ -16,7 +16,10 @@ pub(super) fn build_arena_section(
     use crate::arena::OpenError;
     use bmz_arena::{ConnectionStatus, DisconnectReason, RefusalKind};
 
-    SettingsSection::new(SettingsPage::Ir, tr!(text, "arena-title")).id_salt("profile_arena").show(
+    SettingsSection::new(SettingsPage::Ir, tr!(text, "arena-title"))
+        .info(tr!(text, "arena-title"), "arena-help")
+        .id_salt("profile_arena")
+        .show(
         ui,
         |ui| {
             ui.label(tr!(text, "arena-help"));

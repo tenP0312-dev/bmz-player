@@ -44,6 +44,9 @@ impl WinitApp {
                 self.reload_select_items();
             }
             Lr2SelectButtonAction::Gauge => {
+                if self.cycle_plugin_gauge_kind(direction) {
+                    return;
+                }
                 self.select.gauge_option =
                     cycle_lr2_value(LR2_GAUGES, self.select.gauge_option, direction);
             }

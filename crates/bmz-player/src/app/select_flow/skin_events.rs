@@ -215,6 +215,9 @@ impl WinitApp {
     }
 
     pub(super) fn cycle_select_gauge(&mut self, arg: i32) {
+        if self.cycle_plugin_gauge_kind(arg) {
+            return;
+        }
         self.select.gauge_option = cycle_gauge_option_with_direction(self.select.gauge_option, arg);
         tracing::info!(gauge = ?self.select.gauge_option, "gauge option changed");
         self.play_system_sound(crate::system_sound::SoundType::OptionChange);

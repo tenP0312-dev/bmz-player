@@ -573,7 +573,11 @@ profiles/<profile_id>/
 - 記録をまとめる単位は `plugin_id + rule_revision` です。`rule_revision` が変わると、古い DB は
   `score.rev<N>.db` に移して新しい DB を始めます（消しません）。同じ `rule_revision` の `.wasm` の更新は、同じ記録に入ります。
 - 記録の区分の列（`rule_mode`）は、プロファイルの内蔵ルールの設定によらず一定（Beatoraja）です。
-- リプレイには `[judge_plugin]`（`plugin_id`・`rule_revision`・`wasm_sha256`）を書きます。
+- ゲージの種類（[ABI](judge-plugin-abi.md#ゲージの種類の一覧issue-145)）：プラグインが種類を宣言しているとき、そのプレイで使った種類の `id` を、
+  履歴（`score_history.gauge_option`）に `plugin-kind:<id>`、リプレイの `[judge_plugin].gauge_kind` に残します。宣言が無いプラグインは今までどおり（空 / 無し）です。
+  `gauge_type` と `gauge_value` は、種類が決める「スキンに見せる型」と実際の値です。最高記録（`score_best`）は種類ごとには分けず、同じ記録先の中でまとまります（履歴には種類が残ります）。
+  リプレイの再生は、記録した種類で採点します。その種類が今のプラグインに無いときは、理由を付けて止めます。
+- リプレイには `[judge_plugin]`（`plugin_id`・`rule_revision`・`wasm_sha256`、ゲージの種類を宣言するプラグインでは `gauge_kind`）を書きます。
   再生は、選曲のスロット再生だけで対応しています。同じプラグインの `data/judges/<id>.wasm` があり、
   SHA-256 と `rule_revision` が記録と同じなら、そのプラグインで採点して再生します（保存はしません）。
   プラグインが無い・版が違うときは、理由を付けて止めます。Viewer・コース・動画出力など、ほかの

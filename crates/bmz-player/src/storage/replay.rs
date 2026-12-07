@@ -33,6 +33,9 @@ pub struct ReplayJudgePlugin {
     pub plugin_id: String,
     pub rule_revision: u32,
     pub wasm_sha256: String,
+    /// 使ったゲージの種類の `id`（プラグインが種類を宣言しているときだけ）。再生では同じ種類で採点する。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gauge_kind: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -703,6 +706,7 @@ mod tests {
             plugin_id: "osu".into(),
             rule_revision: 1,
             wasm_sha256: crate::judge_plugins::wasm_sha256_hex(b"recorded"),
+            gauge_kind: None,
         };
         // プラグインが無い。
         assert_eq!(
@@ -734,6 +738,7 @@ mod tests {
             plugin_id: "osu".into(),
             rule_revision: 2,
             wasm_sha256: "abc".into(),
+            gauge_kind: Some(12),
         });
         let loaded = parse_replay(&toml::to_string(&replay).unwrap()).unwrap();
         assert_eq!(loaded.judge_plugin, replay.judge_plugin);

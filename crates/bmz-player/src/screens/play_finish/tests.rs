@@ -1255,7 +1255,10 @@ fn judge_plugin_play_is_saved_only_in_its_own_records_and_not_sent_to_ir() {
     };
     let mut replayed = session();
     let mut session = session();
-    session.install_plugin_rule(crate::judge_plugins::test_support::fixed_window_rule());
+    // ゲージの種類を宣言するプラグインで、2 つ目の種類（id 12）を選んで遊ぶ（Issue #145）。
+    let kinds_rule = crate::judge_plugins::test_support::gauge_kinds_rule("fixed-window");
+    kinds_rule.set_gauge_kind(Some(12)).unwrap();
+    session.install_plugin_rule(kinds_rule);
     assert!(session.judge.plugin().is_some());
     // プラグインが判定する：5ms 遅れの押下は、表の窓（PG 20ms）で PGREAT。
     let chart = session.chart.clone();
@@ -1356,11 +1359,21 @@ fn judge_plugin_play_is_saved_only_in_its_own_records_and_not_sent_to_ir() {
             plugin_id: "fixed-window".into(),
             rule_revision: 1,
             wasm_sha256: "test-sha256".into(),
+            gauge_kind: Some(12),
         })
     );
+    // 成績の行にも、選んだ種類が残る。
+    let option: String = plugin_db
+        .conn()
+        .query_row("SELECT gauge_option FROM score_history", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(option, "plugin-kind:12");
 
     // 同じプラグインで入力を再生すると、記録したときと同じ判定・点数になる。
-    replayed.install_plugin_rule(crate::judge_plugins::test_support::fixed_window_rule());
+    let replay_rule = crate::judge_plugins::test_support::gauge_kinds_rule("fixed-window");
+    replay_rule.set_gauge_kind(replay.judge_plugin.as_ref().and_then(|p| p.gauge_kind)).unwrap();
+    replayed.install_plugin_rule(replay_rule);
+    assert_eq!(replayed.gauge.current().definition.fail_on_floor, Some(true));
     let chart = replayed.chart.clone();
     for input in replay.player().poll_until(TimeUs(i64::MAX / 4)) {
         for event in replayed.judge.process_input(&chart, input).events {

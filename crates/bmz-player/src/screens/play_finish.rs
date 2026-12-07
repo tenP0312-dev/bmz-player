@@ -775,7 +775,12 @@ fn finish_session_snapshot_result(
                     double_option: score_key.double_option,
                     applied_double_option: applied_arrange.double_option,
                     random_seed,
-                    gauge_option: String::new(),
+                    // プラグインのプレイは、選んだゲージの種類（宣言があるときだけ）を残す。
+                    gauge_option: snapshot
+                        .judge_plugin
+                        .as_ref()
+                        .map(|meta| meta.gauge_option())
+                        .unwrap_or_default(),
                     // プラグインの記録先では、区分の列は一定の値（`score_key` と同じ）。
                     rule_mode: if plugin_play_stored {
                         bmz_gameplay::rule::RuleMode::Beatoraja.as_str().to_string()
@@ -814,6 +819,7 @@ fn finish_session_snapshot_result(
                         plugin_id: meta.plugin_id.clone(),
                         rule_revision: meta.rule_revision,
                         wasm_sha256: meta.wasm_sha256.clone(),
+                        gauge_kind: meta.gauge_kind,
                     }
                 }),
             )?

@@ -8,6 +8,7 @@ pub(in crate::ui) fn build_profile_manager_section(
 ) -> Option<ProfileManagerAction> {
     let mut action = None;
     SettingsSection::new(SettingsPage::Profile, tr!(text, "profile-manager-title"))
+        .info(tr!(text, "profile-manager-title"), "settings-info-profile-manager")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("profile_manager")
         .show(ui, |ui| {

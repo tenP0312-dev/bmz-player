@@ -747,6 +747,7 @@ impl EguiLayer {
                             SettingsPage::General,
                             tr!(text, "menu-open-directory"),
                         )
+                        .info(tr!(text, "menu-open-directory"), "settings-info-directories")
                         .id_salt("settings_general_directories")
                         .show(ui, |ui| {
                             build_directory_buttons(ui, app_paths, directory_open_status, text);

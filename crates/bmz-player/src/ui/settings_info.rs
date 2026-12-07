@@ -123,6 +123,11 @@ impl SettingsPage {
                 | Self::Library
                 | Self::Tables
                 | Self::Import
+                | Self::General
+                | Self::Profile
+                | Self::InputDevices
+                | Self::Integration
+                | Self::Ir
         )
     }
 }
@@ -335,7 +340,9 @@ mod tests {
         assert!(SettingsPage::Audio.has_info_pane());
         assert!(SettingsPage::Video.has_info_pane());
         assert!(SettingsPage::Select.has_info_pane());
-        assert!(!SettingsPage::General.has_info_pane());
+        assert!(SettingsPage::General.has_info_pane());
+        assert!(!SettingsPage::KeyConfig.has_info_pane());
+        assert!(!SettingsPage::Skin.has_info_pane());
         assert!(!SettingsPage::Licenses.has_info_pane());
     }
 
@@ -349,9 +356,15 @@ mod tests {
         let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
         let mut registered: std::collections::HashSet<&'static str> = Default::default();
         for (preset, page) in HispeedConfigPreset::ORDER.into_iter().flat_map(|preset| {
-            [SettingsPage::Play, SettingsPage::Audio, SettingsPage::General, SettingsPage::Select]
-                .into_iter()
-                .map(move |page| (preset, page))
+            [
+                SettingsPage::Play,
+                SettingsPage::Audio,
+                SettingsPage::General,
+                SettingsPage::Select,
+                SettingsPage::InputDevices,
+            ]
+            .into_iter()
+            .map(move |page| (preset, page))
         }) {
             let ctx = egui::Context::default();
             SettingsNavigation::select(&ctx, page);
@@ -398,11 +411,10 @@ mod tests {
         let app_source = [
             include_str!("settings_panel/audio_video.rs"),
             include_str!("settings_panel/library.rs"),
+            include_str!("settings_panel/integration.rs"),
         ]
         .concat();
-        let covered = |tab| {
-            matches!(tab, SettingsTab::Play | SettingsTab::DisplayAudio | SettingsTab::SongsData)
-        };
+        let covered = |tab| !matches!(tab, SettingsTab::System);
         let missing: Vec<_> = CATALOG
             .iter()
             .filter(|entry| entry.menu && covered(entry.tab()))

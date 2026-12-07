@@ -10,6 +10,7 @@ pub(in crate::ui::profile_panel) fn build_profile_basic_section(
     let unrestricted = section.unrestricted;
     let text = section.text;
     SettingsSection::new(SettingsPage::Profile, tr!(text, "profile-basic-title"))
+        .info(tr!(text, "profile-basic-title"), "settings-info-profile-basic")
         .scope(tr!(text, "settings-scope-profile"))
         .id_salt("profile_basic")
         .show(ui, |ui| {
@@ -239,7 +240,9 @@ pub(in crate::ui::profile_panel) fn build_profile_input_section(
                     SelectInputModeConfig::Key9,
                     SelectInputModeConfig::Key9.display_label(),
                 );
-            });
+            })
+            .response
+            .info_entry(tr!(text, "profile-input-select-device"), SettingsEntryId::SelectInputMode);
             ui.small(tr!(text, "settings-entry-description-select-input-mode"));
             ui.separator();
             for (label, config) in [
@@ -247,16 +250,28 @@ pub(in crate::ui::profile_panel) fn build_profile_input_section(
                 (tr!(text, "settings-input-controller-2p"), &mut profile.input.gamepad2),
             ] {
                 ui.label(label);
-                ui.checkbox(&mut config.analog_scratch, tr!(text, "profile-input-analog-scratch"));
+                ui.checkbox(&mut config.analog_scratch, tr!(text, "profile-input-analog-scratch"))
+                    .info_entry(
+                        tr!(text, "profile-input-analog-scratch"),
+                        SettingsEntryId::AnalogScratch1P,
+                    );
                 ui.add_enabled(
                     config.analog_scratch,
                     egui::Slider::new(&mut config.analog_scratch_sensitivity, 0.1..=5.0)
                         .text(tr!(text, "profile-input-analog-sensitivity")),
+                )
+                .info_entry(
+                    tr!(text, "profile-input-analog-sensitivity"),
+                    SettingsEntryId::AnalogScratchSensitivity1P,
                 );
                 ui.add_enabled(
                     config.analog_scratch,
                     egui::Slider::new(&mut config.analog_scratch_threshold, 1..=1000)
                         .text(tr!(text, "profile-input-analog-stop-threshold")),
+                )
+                .info_entry(
+                    tr!(text, "profile-input-analog-stop-threshold"),
+                    SettingsEntryId::AnalogScratchThreshold1P,
                 );
                 ui.separator();
             }
@@ -266,6 +281,10 @@ pub(in crate::ui::profile_panel) fn build_profile_input_section(
                     0..=RELEASE_BOUNCE_MS_MAX,
                 )
                 .text(tr!(text, "profile-input-keyboard-release-bounce-ms")),
+            )
+            .info_entry(
+                tr!(text, "profile-input-keyboard-release-bounce-ms"),
+                SettingsEntryId::KeyboardReleaseBounceMs,
             );
             ui.add(
                 egui::Slider::new(
@@ -273,6 +292,10 @@ pub(in crate::ui::profile_panel) fn build_profile_input_section(
                     0..=RELEASE_BOUNCE_MS_MAX,
                 )
                 .text(tr!(text, "profile-input-controller-release-bounce-ms")),
+            )
+            .info_entry(
+                tr!(text, "profile-input-controller-release-bounce-ms"),
+                SettingsEntryId::ControllerReleaseBounceMs,
             );
             ui.label(tr!(text, "profile-input-release-bounce-help"));
         });

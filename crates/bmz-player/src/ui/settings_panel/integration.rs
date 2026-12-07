@@ -10,14 +10,20 @@ pub(super) fn build_integration_settings_sections(
     obs_enabled_changed: &mut bool,
 ) {
     SettingsSection::new(SettingsPage::General, tr!(text, "settings-updates-title"))
+        .info(tr!(text, "settings-updates-title"), "settings-info-updates")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_updates")
         .show(ui, |ui| {
-            ui.checkbox(&mut config.updates.enabled, tr!(text, "settings-updates-notifications"));
+            ui.checkbox(&mut config.updates.enabled, tr!(text, "settings-updates-notifications"))
+                .info(
+                    tr!(text, "settings-updates-notifications"),
+                    "settings-info-updates-notifications",
+                );
             ui.checkbox(
                 &mut config.updates.check_on_startup,
                 tr!(text, "settings-updates-on-startup"),
-            );
+            )
+            .info(tr!(text, "settings-updates-on-startup"), "settings-info-updates-on-startup");
             egui::ComboBox::new("updates_channel", tr!(text, "settings-updates-channel"))
                 .selected_text(update_channel_label(config.updates.channel))
                 .show_ui(ui, |ui| {
@@ -31,7 +37,9 @@ pub(super) fn build_integration_settings_sections(
                         UpdateChannelConfig::Prerelease,
                         update_channel_label(UpdateChannelConfig::Prerelease),
                     );
-                });
+                })
+                .response
+                .info(tr!(text, "settings-updates-channel"), "settings-info-updates-channel");
             if config.updates.skipped_version.is_empty() {
                 ui.label(tr!(text, "settings-updates-no-skipped-release"));
             } else {
@@ -47,7 +55,11 @@ pub(super) fn build_integration_settings_sections(
                     }
                 });
             }
-            if ui.button(tr!(text, "settings-updates-check")).clicked() {
+            if ui
+                .button(tr!(text, "settings-updates-check"))
+                .info(tr!(text, "settings-updates-check"), "settings-info-updates-check")
+                .clicked()
+            {
                 *check_update_clicked = true;
             }
         });
@@ -58,22 +70,26 @@ pub(super) fn build_integration_settings_sections(
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "settings-skip-title");
-                ui.checkbox(&mut config.skip_title, &label);
+                ui.checkbox(&mut config.skip_title, &label)
+                    .info(&label, "settings-skip-title-help");
                 setting_help(ui, text, &label, "settings-skip-title-help");
             });
         });
 
     SettingsSection::new(SettingsPage::Integration, "Discord")
+        .info("Discord", "settings-info-discord")
         .scope(tr!(text, "settings-scope-app"))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut config.discord.enabled, "Rich Presence");
+                ui.checkbox(&mut config.discord.enabled, "Rich Presence")
+                    .info("Rich Presence", "settings-discord-rich-presence-help");
                 setting_help(ui, text, "Rich Presence", "settings-discord-rich-presence-help");
             });
             ui.checkbox(
                 &mut config.discord.show_song_details,
                 tr!(text, "settings-discord-song-details"),
-            );
+            )
+            .info(tr!(text, "settings-discord-song-details"), "settings-info-discord-song-details");
         });
 
     #[cfg(windows)]
@@ -82,7 +98,8 @@ pub(super) fn build_integration_settings_sections(
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "settings-oraja-helper-enabled");
-                ui.checkbox(&mut config.oraja_helper_enabled, &label);
+                ui.checkbox(&mut config.oraja_helper_enabled, &label)
+                    .info(&label, "settings-oraja-helper-enabled-help");
                 setting_help(ui, text, &label, "settings-oraja-helper-enabled-help");
             });
         });
@@ -96,6 +113,7 @@ pub(super) fn build_integration_settings_sections(
     );
 
     SettingsSection::new(SettingsPage::Integration, tr!(text, "settings-screenshot-title"))
+        .info(tr!(text, "settings-screenshot-title"), "settings-info-screenshot")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_screenshot")
         .show(ui, |ui| {
@@ -105,6 +123,10 @@ pub(super) fn build_integration_settings_sections(
                     egui::TextEdit::singleline(&mut config.screenshot.dir)
                         .desired_width(300.0)
                         .hint_text("screenshots"),
+                )
+                .info(
+                    tr!(text, "settings-screenshot-directory"),
+                    "settings-info-screenshot-directory",
                 );
             });
             ui.horizontal(|ui| {
@@ -116,11 +138,16 @@ pub(super) fn build_integration_settings_sections(
                 ui.checkbox(
                     &mut config.screenshot.copy_to_clipboard,
                     tr!(text, "settings-screenshot-copy-clipboard"),
+                )
+                .info(
+                    tr!(text, "settings-screenshot-copy-clipboard"),
+                    "settings-info-screenshot-clipboard",
                 );
             });
         });
 
     SettingsSection::new(SettingsPage::InputDevices, tr!(text, "settings-input-title"))
+        .info(tr!(text, "settings-input-title"), "settings-info-input-devices")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_input")
         .show(ui, |ui| {
@@ -132,7 +159,12 @@ pub(super) fn build_integration_settings_sections(
                         let label = input_backend_label(&backend, text);
                         ui.selectable_value(&mut config.input.backend, backend, label);
                     }
-                });
+                })
+                .response
+                .info(
+                    tr!(text, "settings-input-keyboard-backend"),
+                    AppSettingsEntryId::InputKeyboardBackend.description_key(),
+                );
             #[cfg(target_os = "macos")]
             if config.input.backend == InputBackendKind::MacOsGameController {
                 let key = match crate::input::gamecontroller::keyboard_status() {
@@ -226,7 +258,9 @@ pub(super) fn build_integration_settings_sections(
                             let label = gamepad_backend_label(&backend, text);
                             ui.selectable_value(&mut config.input.gamepad_backend, backend, label);
                         }
-                    });
+                    })
+                    .response
+                    .info(&label, AppSettingsEntryId::InputGamepadBackend.description_key());
                 setting_help(ui, text, &label, "settings-input-gamepad-backend-help");
             });
             let backend = match state.active_gamepad_backend {
@@ -245,8 +279,13 @@ pub(super) fn build_integration_settings_sections(
                     _ => "settings-input-gc-unavailable",
                 }));
             }
-            ui.checkbox(&mut config.input.keyboard_enabled, tr!(text, "settings-input-keyboard"));
-            ui.checkbox(&mut config.input.gamepad_enabled, tr!(text, "settings-input-gamepad"));
+            ui.checkbox(&mut config.input.keyboard_enabled, tr!(text, "settings-input-keyboard"))
+                .info(
+                    tr!(text, "settings-input-keyboard"),
+                    AppSettingsEntryId::InputKeyboardEnabled.description_key(),
+                );
+            ui.checkbox(&mut config.input.gamepad_enabled, tr!(text, "settings-input-gamepad"))
+                .info(tr!(text, "settings-input-gamepad"), "settings-info-input-gamepad-enabled");
             ui.separator();
             ui.label(tr!(text, "settings-input-controller-assignment"));
             ui.label(tr!(
@@ -299,30 +338,34 @@ pub(super) fn build_integration_settings_sections(
                         })
                         .unwrap_or_else(|| tr!(text, "settings-input-auto-order")),
                 };
-                egui::ComboBox::from_label(label).selected_text(selected_text).show_ui(ui, |ui| {
-                    if ui
-                        .selectable_value(
-                            &mut config.input.gamepad_slot_device_ids[slot_index],
-                            None,
-                            tr!(text, "settings-input-auto-order"),
-                        )
-                        .clicked()
-                    {
-                        config.input.gamepad_slot_gilrs_ids[slot_index] = None;
-                    }
-                    for pad in state.connected_gamepads {
+                egui::ComboBox::from_label(&label)
+                    .selected_text(selected_text)
+                    .show_ui(ui, |ui| {
                         if ui
                             .selectable_value(
                                 &mut config.input.gamepad_slot_device_ids[slot_index],
-                                Some(pad.stable_id.clone()),
-                                format!("#{} {}", pad.backend_id, pad.name),
+                                None,
+                                tr!(text, "settings-input-auto-order"),
                             )
                             .clicked()
                         {
                             config.input.gamepad_slot_gilrs_ids[slot_index] = None;
                         }
-                    }
-                });
+                        for pad in state.connected_gamepads {
+                            if ui
+                                .selectable_value(
+                                    &mut config.input.gamepad_slot_device_ids[slot_index],
+                                    Some(pad.stable_id.clone()),
+                                    format!("#{} {}", pad.backend_id, pad.name),
+                                )
+                                .clicked()
+                            {
+                                config.input.gamepad_slot_gilrs_ids[slot_index] = None;
+                            }
+                        }
+                    })
+                    .response
+                    .info(&label, "settings-entry-description-gamepad-slot");
             }
             ui.horizontal(|ui| {
                 if ui.button(tr!(text, "settings-input-auto-assign")).clicked() {
@@ -353,6 +396,7 @@ pub(super) fn build_integration_settings_sections(
         });
 
     SettingsSection::new(SettingsPage::General, tr!(text, "settings-logging-title"))
+        .info(tr!(text, "settings-logging-title"), "settings-info-logging-level")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_logging")
         .show(ui, |ui| {
@@ -384,8 +428,11 @@ pub(super) fn build_integration_settings_sections(
                         LogLevel::Error,
                         log_level_label(&LogLevel::Error),
                     );
-                });
-            ui.checkbox(&mut config.logging.file_logging, tr!(text, "settings-logging-file"));
+                })
+                .response
+                .info(tr!(text, "settings-logging-level"), "settings-info-logging-level");
+            ui.checkbox(&mut config.logging.file_logging, tr!(text, "settings-logging-file"))
+                .info(tr!(text, "settings-logging-file"), "settings-info-logging-file");
             ui.label(tr!(text, "settings-logging-help"));
         });
 

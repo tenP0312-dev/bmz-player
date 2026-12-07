@@ -104,6 +104,12 @@ pub struct GaugeRuntimeDefinition {
     pub death: f32,
     pub values: [f32; 6],
     pub guts: &'static [(f32, f32)],
+    /// 判定プラグインのゲージの種類（Issue #145）が決める、失敗の扱い。`None` = 型（`gauge_type`）で決まる今までの動き。
+    /// `Some(true)` = 値が 0 以下になると失敗、`Some(false)` = 失敗しない（回復型）。`Some` のとき、値は
+    /// 1/10000 の格子に揃え、`death` 未満の判定も格子の整数で行う。
+    pub fail_on_floor: Option<bool>,
+    /// 表示する値の丸めの刻み（ゲージの % 単位）。0 = 丸めない。スキンへ出す値だけに使う。
+    pub display_step: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -350,7 +356,7 @@ impl GaugeState {
     pub fn current_closes_play_on_zero(&self) -> bool {
         self.current().value <= self.current().definition.min
             && self.auto_shift_mode == GaugeAutoShiftMode::Off
-            && gauge_closes_play_on_zero(self.current().definition.gauge_type)
+            && self.current().closes_play_on_zero()
     }
 
     pub fn result_gauge(&self) -> &SingleGaugeState {
@@ -448,9 +454,7 @@ impl GaugeState {
             return;
         }
         let current = self.current();
-        if current.value <= current.definition.min
-            && gauge_closes_play_on_zero(current.definition.gauge_type)
-        {
+        if current.value <= current.definition.min && current.closes_play_on_zero() {
             self.reached_zero = true;
         }
     }

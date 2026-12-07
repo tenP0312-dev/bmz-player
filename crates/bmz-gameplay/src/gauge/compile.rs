@@ -40,6 +40,8 @@ pub(super) fn compile_gauge_definition_for_rule(
         death: base.death,
         values,
         guts: base.guts,
+        fail_on_floor: None,
+        display_step: 0.0,
     }
 }
 

@@ -411,6 +411,7 @@ impl GameSession {
         self.base_judge_windows = windows;
         self.base_judge_window = windows.note;
         rule.set_total_notes(self.chart.total_notes);
+        rule.set_total_judgments(total_judgments(&self.chart));
         self.judge.install_plugin(rule.clone());
         self.judge.set_window_set(windows);
         self.gauge = rule.gauge_state();
@@ -875,6 +876,18 @@ impl AutoKeysoundScheduler {
             }
         }
     }
+}
+
+/// 判定プラグインに渡す総判定数：総ノーツ数に、LN / CN / HCN の終点を足した数
+/// （始点と終点を別々に数える。地雷と free zone の内側は数えない）。
+pub fn total_judgments(chart: &PlayableChart) -> u32 {
+    let ends = chart
+        .lane_notes
+        .iter()
+        .flatten()
+        .filter(|note| note.kind == NoteKind::LongEnd && !chart.is_free_zone_inner(note.id))
+        .count() as u32;
+    chart.total_notes.saturating_add(ends)
 }
 
 pub fn compute_frame_times(session: &GameSession) -> FrameTimes {

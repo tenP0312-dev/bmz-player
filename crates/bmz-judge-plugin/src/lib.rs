@@ -12,8 +12,8 @@ mod wasmi_backend;
 
 pub use abi::{
     ABI_VERSION, Candidate, CandidateOrder, ComboOp, Event, EventKind, GaugeBasis, GaugeBelow,
-    GaugeScale, InputEdge, MissTimeMode, NoteEffect, NoteKind, NoteState, RawInputKind, Response,
-    Rounding, RuleProfile, TimeMode, Verdict, Window,
+    GaugeFail, GaugeKind, GaugeScale, InputEdge, MissTimeMode, NoteEffect, NoteKind, NoteState,
+    RawInputKind, Response, Rounding, RuleProfile, TimeMode, Verdict, Window,
 };
 pub use error::PluginError;
 pub use wasmi_backend::WasmiRuntime;

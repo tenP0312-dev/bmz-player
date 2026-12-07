@@ -5,8 +5,9 @@ use wasmi::{
 };
 
 use crate::abi::{
-    self, ABI_VERSION, Event, HOST_INFO_BYTES, MAX_EDGES, MAX_IO_LEN, MIN_IO_LEN, PROFILE_BYTES,
-    REQUEST_OFFSET, RESPONSE_HEADER_BYTES, RESPONSE_OFFSET, Response, RuleProfile,
+    self, ABI_VERSION, Event, HOST_INFO_BYTES, MAX_EDGES, MAX_IO_LEN, MIN_IO_LEN,
+    PROFILE_AREA_BYTES, REQUEST_OFFSET, RESPONSE_HEADER_BYTES, RESPONSE_OFFSET, Response,
+    RuleProfile,
 };
 use crate::{JudgePlugin, JudgeRuntime, Limits, PluginError};
 
@@ -199,7 +200,7 @@ fn instantiate(
     if status != 0 {
         return Err(PluginError::PluginStatus(status));
     }
-    let mut bytes = [0u8; PROFILE_BYTES];
+    let mut bytes = [0u8; PROFILE_AREA_BYTES];
     memory
         .read(&store, io_ptr + RESPONSE_OFFSET, &mut bytes)
         .map_err(|e| PluginError::Trap(e.to_string()))?;

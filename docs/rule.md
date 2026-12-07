@@ -83,7 +83,7 @@ CLI の `--judge plugin:ID`（直接起動）の間だけ `Some` で、モード
 | A 表 | 使い道 |
 |---|---|
 | `windows` / `long_end_windows` | 判定窓（`JudgeWindows`）。`#RANK` の倍率は掛けません |
-| `gauge_*` | ゲージ 1 本（`GaugeState`）。`gauge_death` なら 0 で終了する型 |
+| `gauge_*` | ゲージ 1 本（`GaugeState`）。`gauge_death` なら 0 で終了する型。プラグインが「ゲージの種類の一覧」を宣言していれば、選んだ種類（なければ既定）の値で作る（初期値・下限・クリアの値・失敗の決め方・表示の丸め・スキンに見せる型。[ABI](judge-plugin-abi.md#ゲージの種類の一覧issue-145)） |
 | `score_table` / `combo_break_mask` | `ScoreState` の点数（`points`）とコンボの切れ方 |
 | `early_bad_consumes` | 早い BAD でノーツを消すか |
 

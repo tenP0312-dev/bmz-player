@@ -17,6 +17,19 @@ pub const MAX_IO_LEN: usize = 64 * 1024;
 
 pub const PROFILE_WORDS: usize = 64;
 pub const PROFILE_BYTES: usize = PROFILE_WORDS * 4;
+/// ゲージの種類の一覧（Issue #145）を置く位置（答えの先頭からのバイト数）と、`bmz_init` の答えの全長。
+/// 基本のプロファイル（64 語）のあとから答えの終わりまでを、一覧の領域として読む。
+pub const GAUGE_KINDS_OFFSET: usize = PROFILE_BYTES;
+pub const PROFILE_AREA_BYTES: usize = RESPONSE_OFFSET;
+/// 宣言できるゲージの種類の数の上限。
+pub const MAX_GAUGE_KINDS: usize = 8;
+/// 一覧の先頭（語の数）。語 0 = 種類の数、語 1 = 既定の種類の添字、残りは予約（0）。
+pub const GAUGE_KIND_HEADER_WORDS: usize = 8;
+/// 種類 1 つの語の数と、名前のバイト数（語 0〜5）。
+pub const GAUGE_KIND_WORDS: usize = 22;
+pub const GAUGE_KIND_NAME_BYTES: usize = 24;
+/// 種類の `id` の範囲（0 は「選んでいない」）。
+pub const GAUGE_KIND_ID_MAX: i32 = 65_535;
 pub const HOST_INFO_BYTES: usize = 16;
 
 pub const REQUEST_HEADER_BYTES: usize = 64;
@@ -234,6 +247,178 @@ pub struct RuleProfile {
     pub tick_phase_us: i32,
     pub tick_hold_mask: u32,
     pub hcn_repress_event: bool,
+    /// プラグインが宣言したゲージの種類（Issue #145）。空 = 宣言なし（今までの 1 本のゲージだけ）。
+    pub gauge_kinds: Vec<GaugeKind>,
+    /// `gauge_kinds` の既定の種類の添字（宣言が無いときは 0）。
+    pub default_gauge_kind: usize,
+}
+
+/// ゲージの失敗の決め方（種類ごと）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GaugeFail {
+    /// 失敗しない（回復型）。値は下限（`min`）までしか下がらない。
+    Never,
+    /// 値が 0 以下になったら失敗（生存型）。
+    AtZero,
+    /// 更新後の値がこの値（1/10000）**未満**なら 0 にして失敗する。ちょうどこの値なら続く。
+    Below(i32),
+}
+
+/// プラグインが宣言するゲージの種類 1 つ（プレイヤーが選ぶ単位）。値は 1/10000（10000 = 100%）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GaugeKind {
+    /// 記録と選択の保存に使う番号（1〜65535、プラグインの中で一意）。要求の位置 60 にも載る。
+    pub id: u16,
+    /// 選択肢に出す名前（UTF-8、24 バイトまで）。
+    pub name: String,
+    /// スキンがどの型のゲージとして見せるか（`GaugeType` の 0 = ASSIST EASY … 4 = EX-HARD）。
+    /// クリアランプも、この型のランプになる。
+    pub display: u8,
+    pub initial: i32,
+    pub min: i32,
+    pub max: i32,
+    /// クリアの値。曲の終わりに、失敗していなくてこの値以上ならクリア。
+    pub border: i32,
+    pub fail: GaugeFail,
+    /// 表示の丸めの刻み（1/10000）。表示する値を刻みの倍数に切り捨てる。0 = 丸めない。
+    pub display_step: i32,
+    /// 判定ごとのゲージの増減（§1 の番号順、1/10000）。
+    pub gauge_delta: [i32; JUDGE_COUNT],
+}
+
+impl RuleProfile {
+    /// 種類の `id` から、宣言された種類を探す。
+    pub fn gauge_kind(&self, id: u16) -> Option<&GaugeKind> {
+        self.gauge_kinds.iter().find(|k| k.id == id)
+    }
+
+    /// 既定の種類（宣言があるときだけ）。
+    pub fn default_gauge_kind(&self) -> Option<&GaugeKind> {
+        self.gauge_kinds.get(self.default_gauge_kind)
+    }
+}
+
+fn decode_gauge_kinds(
+    area: &[u8],
+    base: &[i32; PROFILE_WORDS],
+) -> Result<(Vec<GaugeKind>, usize), PluginError> {
+    let bad = PluginError::InvalidProfile;
+    let rd = |i: usize| i32::from_le_bytes(area[i * 4..i * 4 + 4].try_into().unwrap());
+    let count = rd(0);
+    let default = rd(1);
+    let used_words = if count > 0 {
+        GAUGE_KIND_HEADER_WORDS + count as usize * GAUGE_KIND_WORDS
+    } else {
+        GAUGE_KIND_HEADER_WORDS
+    };
+    if !(0..=MAX_GAUGE_KINDS as i32).contains(&count) {
+        return Err(bad("gauge kind count is out of range"));
+    }
+    // 使っていない語（見出しの予約と、宣言した種類のあとの領域）は 0。
+    let header_ok = (2..GAUGE_KIND_HEADER_WORDS).all(|i| rd(i) == 0);
+    let tail_ok = area[used_words * 4..].iter().all(|&b| b == 0);
+    if !header_ok || !tail_ok {
+        return Err(bad("reserved bytes in the gauge kind area are not zero"));
+    }
+    if count == 0 {
+        if default != 0 {
+            return Err(bad("default gauge kind needs gauge kinds"));
+        }
+        return Ok((Vec::new(), 0));
+    }
+    if !(0..count).contains(&default) {
+        return Err(bad("default gauge kind is out of range"));
+    }
+    let mut kinds: Vec<GaugeKind> = Vec::with_capacity(count as usize);
+    for i in 0..count as usize {
+        let base_word = GAUGE_KIND_HEADER_WORDS + i * GAUGE_KIND_WORDS;
+        let w = |j: usize| rd(base_word + j);
+        let name_bytes = &area[base_word * 4..base_word * 4 + GAUGE_KIND_NAME_BYTES];
+        let name_len = name_bytes.iter().position(|&b| b == 0).unwrap_or(GAUGE_KIND_NAME_BYTES);
+        if name_bytes[name_len..].iter().any(|&b| b != 0) {
+            return Err(bad("gauge kind name has bytes after its end"));
+        }
+        let name = std::str::from_utf8(&name_bytes[..name_len])
+            .map_err(|_| bad("gauge kind name is not UTF-8"))?;
+        if name.trim().is_empty() || name.chars().any(char::is_control) {
+            return Err(bad("gauge kind name is empty or has control characters"));
+        }
+        let id = w(6);
+        if !(1..=GAUGE_KIND_ID_MAX).contains(&id) {
+            return Err(bad("gauge kind id must be 1..=65535"));
+        }
+        let display = w(7);
+        if !(0..=4).contains(&display) {
+            return Err(bad("gauge kind display type must be 0..=4"));
+        }
+        let (initial, min, max, border) = (w(8), w(9), w(10), w(11));
+        if min < 0 || !(min <= initial && initial <= max) {
+            return Err(bad("gauge kind needs 0 <= min <= initial <= max"));
+        }
+        if !(min..=max).contains(&border) {
+            return Err(bad("gauge kind border is out of range"));
+        }
+        let fail_below = w(13);
+        let fail = match w(12) {
+            0 => GaugeFail::Never,
+            1 => GaugeFail::AtZero,
+            2 => GaugeFail::Below(fail_below),
+            _ => return Err(bad("unknown gauge kind fail mode")),
+        };
+        match fail {
+            GaugeFail::Never if fail_below != 0 => {
+                return Err(bad("gauge kind fail_below needs fail mode 2"));
+            }
+            GaugeFail::AtZero if fail_below != 0 => {
+                return Err(bad("gauge kind fail_below needs fail mode 2"));
+            }
+            GaugeFail::Below(x) if !(1..=initial).contains(&x) => {
+                return Err(bad("gauge kind fail_below must be 1..=initial"));
+            }
+            _ => {}
+        }
+        if fail != GaugeFail::Never && min != 0 {
+            return Err(bad("a failing gauge kind needs min = 0"));
+        }
+        let display_step = w(14);
+        if !(0..=GAUGE_BELOW_MAX).contains(&display_step) {
+            return Err(bad("gauge kind display_step must be 0..=10000"));
+        }
+        if w(21) != 0 {
+            return Err(bad("reserved word in a gauge kind is not zero"));
+        }
+        let mut gauge_delta = [0; JUDGE_COUNT];
+        for (k, d) in gauge_delta.iter_mut().enumerate() {
+            *d = w(15 + k);
+        }
+        if kinds.iter().any(|o| o.id == id as u16 || o.name == name) {
+            return Err(bad("gauge kind id or name is used twice"));
+        }
+        kinds.push(GaugeKind {
+            id: id as u16,
+            name: name.to_string(),
+            display: display as u8,
+            initial,
+            min,
+            max,
+            border,
+            fail,
+            display_step,
+            gauge_delta,
+        });
+    }
+    // 古いホストは一覧を読まず、基本の語のゲージだけを使う。そのとき既定の種類と同じ動きになるよう、そろえさせる。
+    let d = &kinds[default as usize];
+    let same = base[word::GAUGE_INITIAL] == d.initial
+        && base[word::GAUGE_MIN] == d.min
+        && base[word::GAUGE_MAX] == d.max
+        && base[word::GAUGE_BORDER] == d.border
+        && (base[word::GAUGE_DEATH] == 1) == (d.fail != GaugeFail::Never)
+        && base[word::GAUGE_DELTA..word::GAUGE_DELTA + JUDGE_COUNT] == d.gauge_delta;
+    if !same {
+        return Err(bad("gauge words must match the default gauge kind"));
+    }
+    Ok((kinds, default as usize))
 }
 
 impl RuleProfile {
@@ -245,6 +430,10 @@ impl RuleProfile {
         if bytes.len() < PROFILE_BYTES {
             return Err(PluginError::InvalidProfile("short profile"));
         }
+        // 基本の 64 語のあと（一覧の領域）。短い入力（テスト用）は、一覧なしとして読む。
+        let mut kind_area = vec![0u8; PROFILE_AREA_BYTES - GAUGE_KINDS_OFFSET];
+        let extra = &bytes[PROFILE_BYTES..bytes.len().min(PROFILE_AREA_BYTES)];
+        kind_area[..extra.len()].copy_from_slice(extra);
         let mut w = [0i32; PROFILE_WORDS];
         for (i, v) in w.iter_mut().enumerate() {
             *v = i32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
@@ -352,6 +541,7 @@ impl RuleProfile {
         if cand_early > 10_000_000 || cand_late > 10_000_000 {
             return Err(bad("candidate range is too large"));
         }
+        let (gauge_kinds, default_gauge_kind) = decode_gauge_kinds(&kind_area, &w)?;
         let mut gauge_delta = [0; JUDGE_COUNT];
         gauge_delta.copy_from_slice(&w[word::GAUGE_DELTA..word::GAUGE_DELTA + JUDGE_COUNT]);
         let mut score_table = [0; JUDGE_COUNT];
@@ -394,6 +584,8 @@ impl RuleProfile {
             tick_phase_us: w[word::TICK_PHASE_US],
             tick_hold_mask: tick_hold as u32,
             hcn_repress_event: flag(w[word::HCN_REPRESS_MODE])?,
+            gauge_kinds,
+            default_gauge_kind,
         })
     }
 }
@@ -442,13 +634,16 @@ pub struct Event {
     pub raw_kind: RawInputKind,
     /// RawInput(Analog): 符号つきの動き / Tick: 何番目か。
     pub value: i32,
-    pub combo: u32,
+    /// 譜面の総判定数（LN / CN / HCN の始点と終点を別々に数えた数。ホストが付ける。要求の位置 32。未設定は 0）。
+    pub total_judgments: u32,
     /// 1/10000 単位（10000 = 100%）。
     pub gauge: i32,
     pub score: i64,
     pub holding: bool,
     /// 譜面の総ノーツ数（ホストが付ける。要求の位置 56）。
     pub total_notes: u32,
+    /// プレイヤーが選んだゲージの種類の `id`（要求の位置 60。0 = 選んでいない）。
+    pub gauge_kind: u32,
     pub candidates: Vec<Candidate>,
 }
 
@@ -461,11 +656,12 @@ impl Event {
             aux_time_us: 0,
             raw_kind: RawInputKind::Down,
             value: 0,
-            combo: 0,
+            total_judgments: 0,
             gauge: 0,
             score: 0,
             holding: false,
             total_notes: 0,
+            gauge_kind: 0,
             candidates: Vec::new(),
         }
     }
@@ -481,7 +677,7 @@ impl Event {
         put_i64(&mut b, 16, self.aux_time_us);
         put_u32(&mut b, 24, self.raw_kind as u32);
         put_i32(&mut b, 28, self.value);
-        put_u32(&mut b, 32, self.combo);
+        put_u32(&mut b, 32, self.total_judgments);
         put_i32(&mut b, 36, self.gauge);
         put_i64(&mut b, 40, self.score);
         let mut flags = 0;
@@ -491,6 +687,7 @@ impl Event {
         put_u32(&mut b, 48, flags);
         put_u32(&mut b, 52, self.candidates.len() as u32);
         put_u32(&mut b, 56, self.total_notes);
+        put_u32(&mut b, 60, self.gauge_kind);
         for (i, c) in self.candidates.iter().enumerate() {
             let o = REQUEST_HEADER_BYTES + i * CANDIDATE_BYTES;
             put_u32(&mut b, o, c.kind as u32);

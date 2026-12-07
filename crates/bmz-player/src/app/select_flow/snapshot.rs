@@ -430,7 +430,9 @@ impl WinitApp {
                 .chart_replication_mode
                 .as_str()
                 .to_string(),
-            gauge: gauge_option_as_str(self.select.gauge_option).to_string(),
+            gauge: self
+                .plugin_gauge_label()
+                .unwrap_or_else(|| gauge_option_as_str(self.select.gauge_option).to_string()),
             gauge_auto_shift: gauge_auto_shift_as_str(self.select.gauge_auto_shift_option)
                 .to_string(),
             bottom_shiftable_gauge: bottom_shiftable_gauge_as_str(

@@ -814,11 +814,17 @@ impl WinitApp {
         }
         match control.ui_key() {
             Some(3) => {
+                if self.cycle_plugin_gauge_kind(1) {
+                    return true;
+                }
                 self.select.gauge_option = cycle_gauge_option(self.select.gauge_option);
                 tracing::info!(gauge = ?self.select.gauge_option, "gauge option changed");
                 true
             }
             Some(4) => {
+                if self.cycle_plugin_gauge_kind(-1) {
+                    return true;
+                }
                 self.select.gauge_option = cycle_gauge_option_prev(self.select.gauge_option);
                 tracing::info!(gauge = ?self.select.gauge_option, "gauge option changed");
                 true

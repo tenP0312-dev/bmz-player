@@ -349,6 +349,7 @@ impl WinitApp {
                 course_builder: None,
                 select_items,
                 plugin_view_db: RefCell::new(None),
+                plugin_gauge_cache: RefCell::new(None),
                 replay_slot_cache: RefCell::new(None),
                 select_distribution_cache: RefCell::new(HashMap::new()),
                 lr2_select_cache: Box::default(),

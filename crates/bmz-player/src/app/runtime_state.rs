@@ -36,6 +36,8 @@ pub(super) struct SelectRuntimeState {
     /// 判定プラグインを選んでいるときの、その記録先（読み取り）。`(score.db のパス, 接続)`。
     pub(super) plugin_view_db:
         RefCell<Option<(std::path::PathBuf, crate::storage::score_db::ScoreDatabase)>>,
+    /// 今のプラグインが宣言したゲージの種類（選曲のゲージの行に使う）。プラグインごとに 1 回読む。
+    pub(super) plugin_gauge_cache: RefCell<Option<super::select_support::PluginGaugeKinds>>,
     pub(super) replay_slot_cache: RefCell<Option<(crate::storage::score_db::ScoreKey, [bool; 4])>>,
     pub(super) select_distribution_cache: RefCell<HashMap<i64, CachedSelectChartDistribution>>,
     /// LR2 select data of the selected chart, cleared when the select list reloads.

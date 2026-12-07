@@ -169,6 +169,20 @@ pub fn load_plugin_rule(
         .map_err(|e| format!("{}: {e}", file.id))
 }
 
+/// 選曲で選んだゲージの種類（プラグインごとに保存）を、読み込んだプラグインに渡す。
+/// 保存が無い・一覧に無い id（プラグインの更新で消えた）は、既定の種類のままにする。
+pub fn apply_saved_gauge_kind(
+    rule: &bmz_gameplay::plugin_rule::PluginRule,
+    play: &PlayDefaultsConfig,
+) {
+    let Some(&kind) = play.plugin_gauge_kinds.get(rule.id()) else {
+        return;
+    };
+    if let Err(error) = rule.set_gauge_kind(Some(kind)) {
+        tracing::warn!(plugin = %rule.id(), %error, "saved gauge kind is not available");
+    }
+}
+
 /// テスト用：`fixed_window.wat`（決まった幅で判定するだけの小さいプラグイン）。
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -185,6 +199,34 @@ pub(crate) mod test_support {
         PluginRule::load(id, &wasm, "test-sha256", &runtime).unwrap()
     }
 
+    /// ゲージの種類を 2 つ宣言するプラグイン（id 11 = 既定、id 12 = 0 で失敗する型）。
+    pub(crate) fn gauge_kinds_rule(id: &str) -> Arc<PluginRule> {
+        let word = |i: usize, v: i32| format!("(call $w (i32.const {i}) (i32.const {v}))");
+        let mut words = vec![word(64, 2), word(65, 0)];
+        let kinds = [
+            [(6, 11), (7, 2), (8, 2000), (9, 0), (10, 10000), (11, 8000), (12, 0), (13, 0)],
+            [(6, 12), (7, 3), (8, 10000), (9, 0), (10, 10000), (11, 0), (12, 1), (13, 0)],
+        ];
+        for (i, kind) in kinds.iter().enumerate() {
+            for (j, v) in kind {
+                words.push(word(64 + 8 + i * 22 + j, *v));
+            }
+            for (j, v) in [100, 100, 50, -200, -400, -100].into_iter().enumerate() {
+                words.push(word(64 + 8 + i * 22 + 15 + j, v));
+            }
+        }
+        let marker = "(call $w (i32.const 54) (i32.const 56))";
+        let names = [(0, "Soft"), (1, "Strict")]
+            .map(|(i, n)| format!("(data (i32.const {}) \"{n}\")", 2048 + 256 + (8 + i * 22) * 4));
+        let wat = FIXED_WINDOW_WAT.replace(marker, &format!("{marker}\n{}", words.join("\n")));
+        let wat = wat.replacen(
+            "(memory (export \"memory\") 1)",
+            &format!("(memory (export \"memory\") 1)\n{}", names.join("\n")),
+            1,
+        );
+        plugin_rule_from_wat(id, &wat)
+    }
+
     pub(crate) fn fixed_window_rule() -> Arc<PluginRule> {
         plugin_rule_from_wat("fixed-window", FIXED_WINDOW_WAT)
     }
@@ -197,6 +239,36 @@ mod tests {
 
     fn ids(values: &[&str]) -> Vec<String> {
         values.iter().map(|v| v.to_string()).collect()
+    }
+
+    #[test]
+    fn saved_gauge_kind_is_applied_and_unknown_ids_fall_back_to_the_default() {
+        use super::test_support::gauge_kinds_rule;
+        let mut play = ProfileConfig::new_default("p", "P", 0).play;
+        let rule = gauge_kinds_rule("osu");
+        // 保存が無ければ既定（先頭）。
+        apply_saved_gauge_kind(&rule, &play);
+        assert_eq!(rule.selected_gauge_kind().map(|k| k.id), Some(11));
+        // 保存した種類を使う。ほかのプラグインの保存は見ない。
+        play.plugin_gauge_kinds.insert("other".into(), 11);
+        play.plugin_gauge_kinds.insert("osu".into(), 12);
+        apply_saved_gauge_kind(&rule, &play);
+        assert_eq!(rule.selected_gauge_kind().map(|k| k.id), Some(12));
+        // 一覧に無い id は、既定のまま。
+        let rule = gauge_kinds_rule("osu");
+        play.plugin_gauge_kinds.insert("osu".into(), 99);
+        apply_saved_gauge_kind(&rule, &play);
+        assert_eq!(rule.selected_gauge_kind().map(|k| k.id), Some(11));
+    }
+
+    #[test]
+    fn saved_gauge_kinds_round_trip_and_an_empty_map_is_not_written() {
+        let mut profile = ProfileConfig::new_default("p", "P", 0);
+        let text = toml::to_string(&profile).unwrap();
+        assert!(!text.contains("plugin_gauge_kinds"), "{text}");
+        profile.play.plugin_gauge_kinds.insert("osu".into(), 12);
+        let back: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+        assert_eq!(back.play.plugin_gauge_kinds.get("osu"), Some(&12));
     }
 
     #[test]

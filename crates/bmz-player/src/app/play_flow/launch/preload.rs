@@ -72,6 +72,10 @@ impl WinitApp {
                 JudgeChoice::Builtin(_) => return true,
                 JudgeChoice::Plugin(file) => match load_plugin_rule(&file) {
                     Ok(rule) => {
+                        crate::judge_plugins::apply_saved_gauge_kind(
+                            &rule,
+                            &self.boot.profile_config.play,
+                        );
                         options.judge_plugin = Some(rule);
                         return true;
                     }

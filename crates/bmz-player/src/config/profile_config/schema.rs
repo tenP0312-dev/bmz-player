@@ -210,6 +210,10 @@ pub struct PlayDefaultsConfig {
     /// （`rule_mode`）で遊ぶ。
     #[serde(skip)]
     pub active_judge_plugin: Option<String>,
+    /// 判定プラグインごとに最後に選んだゲージの種類の id（プラグインが宣言した一覧の中から。Issue #145）。
+    /// 一覧に無い id（プラグインの更新で消えたなど）は使わず、既定の種類で遊ぶ。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_gauge_kinds: BTreeMap<String, u16>,
     #[serde(default)]
     pub ln_mode_policy: LnPolicySetting,
     /// Key-mode conversion applied before play. Unsupported source modes leave

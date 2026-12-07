@@ -222,6 +222,12 @@ impl WinitApp {
                 recorded.rule_revision
             ));
         }
+        // 記録したゲージの種類で採点する。種類が無くなったプラグインでは、結果が変わるので止める。
+        if let Some(kind) = recorded.gauge_kind {
+            rule.set_gauge_kind(Some(kind)).map_err(|error| {
+                format!("judge plugin '{}' cannot replay this record: {error}", recorded.plugin_id)
+            })?;
+        }
         Ok(Some(rule))
     }
 

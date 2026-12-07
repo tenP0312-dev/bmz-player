@@ -20,6 +20,8 @@ use super::score_db::ScoreDatabase;
 use crate::paths::ProfilePaths;
 
 pub const JUDGES_DIR: &str = "judges";
+/// 成績の行の `gauge_option` に、選んだゲージの種類の `id` を残すときの接頭辞（例：`plugin-kind:12`）。
+pub const GAUGE_KIND_OPTION_PREFIX: &str = "plugin-kind:";
 const SCORE_DB_FILE: &str = "score.db";
 const REPLAY_DIR: &str = "replay";
 
@@ -32,9 +34,16 @@ pub struct PluginRecordMeta {
     pub rule_revision: u32,
     pub wasm_sha256: String,
     pub abi_version: u32,
+    /// このプレイで使ったゲージの種類の `id`（プラグインが種類を宣言しているときだけ。Issue #145）。
+    pub gauge_kind: Option<u16>,
 }
 
 impl PluginRecordMeta {
+    /// 成績の行の `gauge_option` に残す文字列（種類を宣言していないプラグインは空）。
+    pub fn gauge_option(&self) -> String {
+        self.gauge_kind.map(|id| format!("{GAUGE_KIND_OPTION_PREFIX}{id}")).unwrap_or_default()
+    }
+
     pub fn from_rule(rule: &PluginRule) -> Self {
         Self {
             plugin_id: rule.id().to_string(),
@@ -42,6 +51,7 @@ impl PluginRecordMeta {
             rule_revision: rule.rule_revision(),
             wasm_sha256: rule.wasm_sha256().to_string(),
             abi_version: bmz_judge_plugin::ABI_VERSION as u32,
+            gauge_kind: rule.selected_gauge_kind().map(|k| k.id),
         }
     }
 }
@@ -202,11 +212,25 @@ mod tests {
             rule_revision: revision,
             wasm_sha256: sha.into(),
             abi_version: 0,
+            gauge_kind: None,
         }
     }
 
     fn meta_value(store: &PluginRecordStore, key: &str) -> Option<String> {
         read_meta(store.db.conn(), key).unwrap()
+    }
+
+    #[test]
+    fn the_chosen_gauge_kind_is_written_into_the_meta_of_the_play() {
+        let plain = crate::judge_plugins::test_support::fixed_window_rule();
+        let plain = PluginRecordMeta::from_rule(&plain);
+        assert_eq!((plain.gauge_kind, plain.gauge_option().as_str()), (None, ""));
+
+        let rule = crate::judge_plugins::test_support::gauge_kinds_rule("osu");
+        assert_eq!(PluginRecordMeta::from_rule(&rule).gauge_kind, Some(11), "the default kind");
+        rule.set_gauge_kind(Some(12)).unwrap();
+        let meta = PluginRecordMeta::from_rule(&rule);
+        assert_eq!((meta.gauge_kind, meta.gauge_option().as_str()), (Some(12), "plugin-kind:12"));
     }
 
     #[test]

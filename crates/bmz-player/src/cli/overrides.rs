@@ -709,10 +709,14 @@ mod tests {
         let Command::Run(o) = parse("chart.bms --judge plugin:osu").command else { panic!() };
         assert!(o.play_overrides.affects_replay());
         profile.set_cli_play(o.play_overrides);
-        assert_eq!(profile.play.judge_plugin.as_deref(), Some("osu"));
+        assert_eq!(profile.play.active_judge_plugin.as_deref(), Some("osu"));
+        assert_eq!(
+            profile.play.judge_plugin, None,
+            "the CLI does not touch the last chosen plugin"
+        );
         assert_eq!(profile.play.rule_mode, RuleMode::Lr2Oraja);
         profile.clear_cli_play();
-        assert_eq!(profile.play.judge_plugin, None);
+        assert_eq!(profile.play.active_judge_plugin, None);
 
         let Command::Run(o) = parse("chart.bms --judge=DX").command else { panic!() };
         profile.set_cli_play(o.play_overrides);

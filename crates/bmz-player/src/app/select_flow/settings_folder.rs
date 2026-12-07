@@ -304,14 +304,6 @@ impl WinitApp {
         };
         match shown.and_then(parse_settings_path) {
             Some(SettingsPath::Profile) => extras.profiles = self.settings_folder_profiles(),
-            Some(SettingsPath::Play) => {
-                extras.judge_plugins = crate::judge_plugins::list_plugin_files(
-                    &crate::judge_plugins::judges_dir(&self.boot.app_paths),
-                )
-                .into_iter()
-                .map(|file| file.id)
-                .collect();
-            }
             Some(SettingsPath::LibraryTables) => {
                 extras.table_names = self
                     .select

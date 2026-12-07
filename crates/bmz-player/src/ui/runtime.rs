@@ -570,6 +570,16 @@ impl EguiLayer {
                 select_course_builder_action =
                     build_select_course_builder_panel(ui.ctx(), builder, text);
             }
+            if info.scene == "Select"
+                && let Some(plugin) = profile_config.play.active_judge_plugin.as_deref()
+            {
+                let mut args = FluentArgs::new();
+                args.set("name", plugin);
+                crate::front_menu_ui::build_plugin_mode_badge(
+                    ui.ctx(),
+                    &text.format("plugin-mode-badge", &args),
+                );
+            }
             if info.scene == "Select" || info.scene == "Result" {
                 build_arena_select_panel(ui.ctx(), arena, text, info.scene == "Result");
             }

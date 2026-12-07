@@ -30,20 +30,6 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                 .response
                 .info_entry(tr!(text, "profile-play-rule"), SettingsEntryId::RuleMode);
             profile.play.set_primary_rule(selected);
-            let plugin_ids = crate::judge_plugins::installed_plugin_ids();
-            egui::ComboBox::new("profile_judge_plugin", tr!(text, "profile-play-judge-plugin"))
-                .selected_text(crate::judge_plugins::format_plugin_choice(
-                    profile.play.judge_plugin.as_deref(),
-                    &plugin_ids,
-                ))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut profile.play.judge_plugin, None, "OFF");
-                    for id in &plugin_ids {
-                        ui.selectable_value(&mut profile.play.judge_plugin, Some(id.clone()), id);
-                    }
-                })
-                .response
-                .info_entry(tr!(text, "profile-play-judge-plugin"), SettingsEntryId::JudgePlugin);
             let primary = profile.play.rule_mode;
             let rules = &mut profile.play.additional_rules;
             ui.horizontal_wrapped(|ui| {

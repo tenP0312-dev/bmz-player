@@ -73,14 +73,6 @@ pub fn list_plugin_files(dir: &Path) -> Vec<JudgePluginFile> {
     files
 }
 
-/// 今のデータフォルダにあるプラグインの id。見つからなければ空。
-pub fn installed_plugin_ids() -> Vec<String> {
-    let Ok(paths) = crate::paths::resolve_app_paths() else {
-        return Vec::new();
-    };
-    list_plugin_files(&judges_dir(&paths)).into_iter().map(|f| f.id).collect()
-}
-
 /// 設定した判定を、実際に使うものへ解決した結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JudgeChoice {
@@ -114,7 +106,7 @@ pub fn select_score_source(
     profile_paths: &crate::paths::ProfilePaths,
     play: &PlayDefaultsConfig,
 ) -> SelectScoreSource {
-    if let Some(id) = &play.judge_plugin {
+    if let Some(id) = &play.active_judge_plugin {
         match crate::storage::judge_plugin_records::plugin_score_db_for_view(profile_paths, id) {
             Ok(score_db) => {
                 return SelectScoreSource {
@@ -132,28 +124,6 @@ pub fn select_score_source(
         score_db: profile_paths.score_db.clone(),
         rule_mode: play.rule_mode,
         plugin: None,
-    }
-}
-
-/// BMZ メニューの「判定プラグイン」を 1 つ進める・戻す。
-/// 並び：なし（内蔵ルール）→ `ids` の順 →（一周して）なし。
-/// 選んでいるプラグインが `ids` に無い（ファイルが消えた）ときは、先頭か末尾へ移る。
-pub fn cycle_plugin_choice(current: Option<&str>, ids: &[String], forward: bool) -> Option<String> {
-    let position = match current {
-        None => 0,
-        Some(id) => ids.iter().position(|v| v == id).map_or(0, |i| i + 1),
-    };
-    let len = ids.len() + 1;
-    let next = if forward { (position + 1) % len } else { (position + len - 1) % len };
-    next.checked_sub(1).map(|i| ids[i].clone())
-}
-
-/// BMZ メニューに出す値。`None` は内蔵ルールを使うので「OFF」。
-pub fn format_plugin_choice(current: Option<&str>, ids: &[String]) -> String {
-    match current {
-        None => "OFF".to_string(),
-        Some(id) if ids.iter().any(|v| v == id) => id.to_string(),
-        Some(id) => format!("{id} (missing)"),
     }
 }
 
@@ -254,20 +224,6 @@ mod tests {
     }
 
     #[test]
-    fn cycle_walks_off_then_plugins_and_wraps() {
-        let list = ids(&["a", "b"]);
-        assert_eq!(cycle_plugin_choice(None, &list, true).as_deref(), Some("a"));
-        assert_eq!(cycle_plugin_choice(Some("a"), &list, true).as_deref(), Some("b"));
-        assert_eq!(cycle_plugin_choice(Some("b"), &list, true), None);
-        assert_eq!(cycle_plugin_choice(None, &list, false).as_deref(), Some("b"));
-        assert_eq!(cycle_plugin_choice(Some("a"), &list, false), None);
-        assert_eq!(cycle_plugin_choice(None, &[], true), None);
-        assert_eq!(cycle_plugin_choice(None, &[], false), None);
-        // 消えたプラグインを選んでいるときは「なし」から数え直す。
-        assert_eq!(cycle_plugin_choice(Some("gone"), &list, true).as_deref(), Some("a"));
-    }
-
-    #[test]
     fn select_reads_the_selected_judge_records() {
         let dir = std::env::temp_dir().join(format!("bmz-select-source-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -285,10 +241,13 @@ mod tests {
 
         let builtin = select_score_source(&paths, &profile.play);
         assert_eq!(builtin.score_db, dir.join("score.db"));
-        assert_eq!((builtin.rule_mode, builtin.plugin), (RuleMode::Lr2Oraja, None));
+        assert_eq!((builtin.rule_mode, &builtin.plugin), (RuleMode::Lr2Oraja, &None));
         assert!(!dir.join("judges").exists(), "a built-in rule creates nothing");
 
+        // 最後に選んだだけでは、成績の読み先は変わらない。
         profile.play.judge_plugin = Some("osu".into());
+        assert_eq!(select_score_source(&paths, &profile.play), builtin);
+        profile.play.enter_plugin_mode("osu".into());
         let plugin = select_score_source(&paths, &profile.play);
         assert_eq!(plugin.score_db, dir.join("judges/osu/score.db"));
         assert_eq!(plugin.rule_mode, RuleMode::Beatoraja, "same bucket as the saved records");
@@ -297,14 +256,6 @@ mod tests {
         let db = crate::storage::score_db::ScoreDatabase::open_read_only(&plugin.score_db).unwrap();
         assert!(db.recent_history(10, 0).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn format_marks_missing_plugin() {
-        let list = ids(&["a"]);
-        assert_eq!(format_plugin_choice(None, &list), "OFF");
-        assert_eq!(format_plugin_choice(Some("a"), &list), "a");
-        assert_eq!(format_plugin_choice(Some("gone"), &list), "gone (missing)");
     }
 
     #[test]
@@ -318,9 +269,19 @@ mod tests {
         assert_eq!(play.judge_selection(), JudgeSelection::Plugin("osu".into()));
         assert_eq!(play.rule_mode, RuleMode::Lr2Oraja);
 
-        play.set_judge_selection(JudgeSelection::Builtin(RuleMode::Dx));
+        // CLI の選び方は「最後に選んだ」へ記録しない。
         assert_eq!(play.judge_plugin, None);
+
+        play.set_judge_selection(JudgeSelection::Builtin(RuleMode::Dx));
+        assert_eq!(play.active_judge_plugin, None);
         assert_eq!(play.rule_mode, RuleMode::Dx);
+
+        // プラグインモード：入ると使い、出ても「最後に選んだ」は残る。
+        play.enter_plugin_mode("osu".into());
+        assert_eq!(play.judge_selection(), JudgeSelection::Plugin("osu".into()));
+        play.leave_plugin_mode();
+        assert_eq!(play.judge_selection(), JudgeSelection::Builtin(RuleMode::Dx));
+        assert_eq!(play.judge_plugin.as_deref(), Some("osu"));
     }
 
     #[test]

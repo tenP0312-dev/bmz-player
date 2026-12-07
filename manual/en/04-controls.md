@@ -32,7 +32,7 @@ Example: `20261105_203045_123_Song_[ANOTHER]_Hard.png`.
 When you start BMZ Player, the title screen comes first, then mode select.
 On the title screen, press any key or button (or click) to go on to mode select.
 
-Mode select lists Normal play, Course / Dan, Arena, Settings and Quit.
+Mode select lists Normal play, Course / Dan, Arena, Plugin, Settings and Quit.
 Arena connects to BMS-IR Arena and goes to song select. If you are not logged in to BMS-IR, it shows why and stays on mode select. Going back to mode select disconnects it. In a build without Arena, it shows "Not in this build" and cannot be chosen.
 
 | Key | Action |
@@ -43,6 +43,7 @@ Arena connects to BMS-IR Arena and goes to song select. If you are not logged in
 
 - **Normal play**: go to song select.
 - **Course / Dan**: go to a song select that lists only courses and dan. It shows the courses and dan from your difficulty tables, courses you made, and RANDOM MIX, and never leads to song folders. Go back, or choose "Back to mode select" in the quick menu, to return to mode select. To make a new course, use song select from Normal play.
+- **Plugin**: play with a judge plugin from the `data/judges` folder. Judge plugins can be used only in this mode. It cannot be chosen when there are no plugins. With two or more, you choose the plugin before song select. Song select lists only single songs and shows the plugin name at the top right. Records are saved separately for each plugin and are not sent to IR. Going back to mode select turns the plugin off.
 - **Settings**: open the BMZ Menu. When you close it, you are back at mode select.
 - **Quit**: asks for confirmation. Choose "Quit" to close BMZ Player.
 

@@ -28,9 +28,15 @@ fn select_score_context_changes_only_for_rule_or_ln_mode() {
     let mut rule_changed = profile.clone();
     rule_changed.play.rule_mode = RuleMode::Dx;
     assert_ne!(before, SelectScoreContext::from_profile(&rule_changed));
+    // 最後に選んだプラグインだけでは成績の読み先は変わらない。プラグインモードに入ると変わる。
+    let mut last_chosen = profile.clone();
+    last_chosen.play.judge_plugin = Some("osu".into());
+    assert_eq!(before, SelectScoreContext::from_profile(&last_chosen));
     let mut plugin_changed = profile.clone();
-    plugin_changed.play.judge_plugin = Some("osu".into());
+    plugin_changed.play.enter_plugin_mode("osu".into());
     assert_ne!(before, SelectScoreContext::from_profile(&plugin_changed));
+    plugin_changed.play.leave_plugin_mode();
+    assert_eq!(before, SelectScoreContext::from_profile(&plugin_changed));
 
     let mut ln_changed = profile;
     ln_changed.play.ln_mode_policy = LnPolicySetting::ForceCn;

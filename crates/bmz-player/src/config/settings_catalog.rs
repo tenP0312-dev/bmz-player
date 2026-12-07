@@ -169,7 +169,6 @@ const fn app(id: AppSettingsEntryId, heading: SettingsHeading, menu: bool) -> Ca
 /// どの面にも出さないため意図的に含めません。
 pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::RuleMode, SettingsHeading::Judge, true),
-    profile(SettingsEntryId::JudgePlugin, SettingsHeading::Judge, true),
     profile(SettingsEntryId::JudgeAlgorithm, SettingsHeading::Judge, true),
     profile(SettingsEntryId::InputOffsetMs, SettingsHeading::Judge, true),
     profile(SettingsEntryId::VisualOffsetMs, SettingsHeading::Judge, true),

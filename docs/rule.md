@@ -57,15 +57,19 @@ BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
 | 設定 | 意味 |
 |---|---|
 | `rule_mode` | 内蔵ルール。プラグインを選んでいても残り、`OFF`へ戻したときの値になる |
-| `judge_plugin` | プラグインのid。`OFF`のときはキー自体を書かない |
+| `judge_plugin` | 最後にプラグインモードで選んだプラグインのid。プラグインモードの初期選択に使うだけで、判定は変えない。未選択ならキー自体を書かない |
 
-- 内部では `JudgeSelection`（`Builtin(RuleMode)` / `Plugin(id)`）で表します。
+実際に判定へ使うプラグインは、保存しない実行時の値 `active_judge_plugin` です。モード選択の「プラグイン」に入っている間と、
+CLI の `--judge plugin:ID`（直接起動）の間だけ `Some` で、モード選択へ戻ると `None` になります
+（通常プレイ・コース・段位・アリーナでは使いません。[controls.md](controls.md#タイトルとモード選択)）。
+
+- 内部では `JudgeSelection`（`Builtin(RuleMode)` / `Plugin(id)`。`active_judge_plugin` に基づく）で表します。
   `bmz-player` の `judge_plugins` モジュールが `data/judges/` の探索（idの決まりに合わない名前は無視）と、
   選んだ判定の解決（`JudgeChoice`：内蔵 / プラグインのファイル / ファイル無し）を受け持ちます。
 - プラグインを選ぶと、同時採点（`additional_rules`）は使いません。プラグインのプレイで内蔵ルールを
   裏で採点しません。
 - プラグインの判定はIRに送りません（`JudgeId::ir_eligible()`が偽）。
-- 選び方は BMZ メニュー（[settings.md](settings.md)）と CLI の `--judge`（[cli-overrides.md](cli-overrides.md)）です。
+- 選び方はモード選択の「プラグイン」と CLI の `--judge`（[cli-overrides.md](cli-overrides.md)）です。BMZ メニューの設定からは選べません（[settings.md](settings.md)）。
 - 単曲の手動プレイだけで使えます。コース・Practice・Autoplay・Viewer・対戦では、
   選んでいても内蔵ルール（`rule_mode`）で動きます（`play_session_options_from_start` が判断します）。
   選曲のスロット再生は、プラグインで記録したリプレイに限り、同じプラグインで採点して再生します

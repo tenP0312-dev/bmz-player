@@ -15,26 +15,38 @@ pub(in crate::ui::profile_panel) fn build_profile_select_section(
                 ui.disable();
             }
             ui.group(|ui| {
-                ui.checkbox(&mut profile.select.random_select, "RANDOM SELECT");
-                ui.checkbox(&mut profile.select.random_select_no_play, "NO PLAY RANDOM SELECT");
-                ui.checkbox(&mut profile.select.random_select_failed, "FAILED RANDOM SELECT");
-                ui.checkbox(&mut profile.select.random_select_not_easy, "NOT EASY RANDOM SELECT");
-                ui.checkbox(&mut profile.select.random_select_not_clear, "NOT CLEAR RANDOM SELECT");
-                ui.checkbox(&mut profile.select.random_select_not_hard, "NOT HARD RANDOM SELECT");
+                ui.checkbox(&mut profile.select.random_select, "RANDOM SELECT")
+                    .info_entry("RANDOM SELECT", SettingsEntryId::SelectRandomSelect);
+                ui.checkbox(&mut profile.select.random_select_no_play, "NO PLAY RANDOM SELECT")
+                    .info_entry("NO PLAY RANDOM SELECT", SettingsEntryId::SelectRandomNoPlay);
+                ui.checkbox(&mut profile.select.random_select_failed, "FAILED RANDOM SELECT")
+                    .info_entry("FAILED RANDOM SELECT", SettingsEntryId::SelectRandomFailed);
+                ui.checkbox(&mut profile.select.random_select_not_easy, "NOT EASY RANDOM SELECT")
+                    .info_entry("NOT EASY RANDOM SELECT", SettingsEntryId::SelectRandomNotEasy);
+                ui.checkbox(&mut profile.select.random_select_not_clear, "NOT CLEAR RANDOM SELECT")
+                    .info_entry("NOT CLEAR RANDOM SELECT", SettingsEntryId::SelectRandomNotClear);
+                ui.checkbox(&mut profile.select.random_select_not_hard, "NOT HARD RANDOM SELECT")
+                    .info_entry("NOT HARD RANDOM SELECT", SettingsEntryId::SelectRandomNotHard);
                 ui.checkbox(
                     &mut profile.select.random_select_not_ex_hard,
                     "NOT EX-HARD RANDOM SELECT",
-                );
+                )
+                .info_entry("NOT EX-HARD RANDOM SELECT", SettingsEntryId::SelectRandomNotExHard);
                 ui.checkbox(
                     &mut profile.select.random_select_not_full_combo,
                     "NOT FULL COMBO RANDOM SELECT",
+                )
+                .info_entry(
+                    "NOT FULL COMBO RANDOM SELECT",
+                    SettingsEntryId::SelectRandomNotFullCombo,
                 );
             });
             ui.small(tr!(text, "settings-entry-description-random-select"));
             ui.add(
                 egui::Slider::new(&mut profile.select.exit_hold_ms, 0..=5000)
                     .text(tr!(text, "profile-select-exit-hold")),
-            );
+            )
+            .info(tr!(text, "profile-select-exit-hold"), "profile-select-exit-hold-help");
             ui.small(tr!(text, "profile-select-exit-hold-help"));
             ui.add_space(8.0);
             egui::ComboBox::new(
@@ -55,7 +67,12 @@ pub(in crate::ui::profile_panel) fn build_profile_select_section(
                         difficulty_table_level_display_label(text, value),
                     );
                 }
-            });
+            })
+            .response
+            .info_entry(
+                tr!(text, "profile-select-difficulty-table-level-display"),
+                SettingsEntryId::DifficultyTableLevelDisplay,
+            );
         });
 }
 

@@ -34,6 +34,7 @@ pub(super) fn build_library_settings_sections(
         cancel_song_import,
     } = actions;
     SettingsSection::new(SettingsPage::Library, tr!(text, "settings-song-folders"))
+        .info(tr!(text, "settings-song-folders"), "settings-info-song-folders")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_song_folders")
         .show(ui, |ui| {
@@ -192,25 +193,32 @@ pub(super) fn build_library_settings_sections(
         });
 
     SettingsSection::new(SettingsPage::Library, tr!(text, "settings-scan-title"))
+        .info(tr!(text, "settings-scan-title"), "settings-song-scan-help")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_scan")
         .show(ui, |ui| {
             ui.checkbox(
                 &mut config.scan.follow_symlinks,
                 tr!(text, "settings-scan-follow-symlinks"),
-            );
+            )
+            .info(tr!(text, "settings-scan-follow-symlinks"), "settings-info-scan-follow-symlinks");
             #[cfg(windows)]
             {
                 ui.checkbox(
                     &mut config.scan.use_everything,
                     tr!(text, "settings-scan-use-everything"),
+                )
+                .info(
+                    tr!(text, "settings-scan-use-everything"),
+                    "settings-scan-use-everything-help",
                 );
                 ui.small(tr!(text, "settings-scan-use-everything-help"));
             }
             ui.checkbox(
                 &mut config.scan.auto_rescan_on_startup,
                 tr!(text, "settings-scan-on-startup"),
-            );
+            )
+            .info(tr!(text, "settings-scan-on-startup"), "settings-info-scan-on-startup");
         });
 
     SettingsSection::new(SettingsPage::Select, tr!(text, "settings-select-title"))
@@ -219,20 +227,32 @@ pub(super) fn build_library_settings_sections(
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "settings-select-experimental-detail-options");
-                ui.checkbox(&mut config.select.experimental_detail_options, &label);
+                ui.checkbox(&mut config.select.experimental_detail_options, &label).info(
+                    &label,
+                    AppSettingsEntryId::SelectExperimentalDetailOptions.description_key(),
+                );
                 setting_help(ui, text, &label, "settings-select-experimental-detail-options-help");
             });
             ui.add(
                 egui::Slider::new(&mut config.select.scroll_duration_low_ms, 2..=1000)
                     .text(tr!(text, "settings-select-scroll-initial")),
+            )
+            .info(
+                tr!(text, "settings-select-scroll-initial"),
+                AppSettingsEntryId::SelectScrollDurationLow.description_key(),
             );
             ui.add(
                 egui::Slider::new(&mut config.select.scroll_duration_high_ms, 1..=1000)
                     .text(tr!(text, "settings-select-scroll-repeat")),
+            )
+            .info(
+                tr!(text, "settings-select-scroll-repeat"),
+                AppSettingsEntryId::SelectScrollDurationHigh.description_key(),
             );
         });
 
     SettingsSection::new(SettingsPage::Tables, tr!(text, "settings-tables-title"))
+        .info(tr!(text, "settings-tables-title"), "settings-info-tables")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_tables")
         .show(ui, |ui| {
@@ -379,6 +399,7 @@ pub(super) fn build_library_settings_sections(
         });
 
     SettingsSection::new(SettingsPage::Library, tr!(text, "settings-downloads-title"))
+        .info(tr!(text, "settings-downloads-title"), "settings-info-downloads")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_downloads")
         .show(ui, |ui| {

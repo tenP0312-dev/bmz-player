@@ -278,6 +278,8 @@ pub(super) struct SettingsSection {
     title: String,
     scope: String,
     id: egui::Id,
+    /// セクション全体の説明。セクション内の個別の項目に合わせていないときに、説明欄へ出す。
+    info: Option<(String, &'static str)>,
 }
 
 impl SettingsSection {
@@ -288,7 +290,14 @@ impl SettingsSection {
             title: title.into(),
             scope: String::new(),
             id: egui::Id::new(page),
+            info: None,
         }
+    }
+
+    /// セクション全体の説明を登録する。項目ごとの説明が出ていないときだけ、説明欄に出る。
+    pub(super) fn info(mut self, label: impl Into<String>, description_key: &'static str) -> Self {
+        self.info = Some((label.into(), description_key));
+        self
     }
 
     pub(super) fn scope(mut self, scope: String) -> Self {
@@ -311,7 +320,7 @@ impl SettingsSection {
         if state.page != self.page || state.subpage() != self.subpage {
             return;
         }
-        ui.push_id(self.id, |ui| {
+        let section = ui.push_id(self.id, |ui| {
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 ui.strong(&self.title);
@@ -321,6 +330,9 @@ impl SettingsSection {
             contents(ui);
             ui.add_space(12.0);
         });
+        if let Some((label, key)) = &self.info {
+            register_section_info(ui, section.response.rect, label, key);
+        }
     }
 }
 
@@ -483,18 +495,29 @@ pub(super) fn build_menu_window(
                         } else if has_info {
                             let height =
                                 (ui.available_height() - info_pane_bottom_height()).max(40.0);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(ui.available_width(), height),
-                                egui::Layout::top_down(egui::Align::Min),
-                                show_body,
-                            );
+                            ui.horizontal_top(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(ui.available_width(), height),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    show_body,
+                                );
+                            });
                             ui.allocate_ui_with_layout(
                                 egui::vec2(ui.available_width(), info_pane_bottom_height() - 8.0),
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| build_info_pane(ui, text, navigation.page),
                             );
                         } else {
-                            show_body(ui);
+                            // 説明欄の有無でウィジェット ID の親が変わらないよう、右側に出すときと
+                            // 同じ入れ子で描く。
+                            let height = ui.available_height();
+                            ui.horizontal_top(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(ui.available_width(), height),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    show_body,
+                                );
+                            });
                         }
                     },
                 );

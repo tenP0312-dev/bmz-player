@@ -221,35 +221,32 @@ pub(super) fn build_library_settings_sections(
             .info(tr!(text, "settings-scan-on-startup"), "settings-info-scan-on-startup");
         });
 
-    SettingsSection::new(SettingsPage::Select, tr!(text, "settings-select-title"))
-        .scope(tr!(text, "settings-scope-app"))
-        .id_salt("settings_select")
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let label = tr!(text, "settings-select-experimental-detail-options");
-                ui.checkbox(&mut config.select.experimental_detail_options, &label).info(
-                    &label,
-                    AppSettingsEntryId::SelectExperimentalDetailOptions.description_key(),
-                );
-                setting_help(ui, text, &label, "settings-select-experimental-detail-options-help");
-            });
-            ui.add(
-                egui::Slider::new(&mut config.select.scroll_duration_low_ms, 2..=1000)
-                    .text(tr!(text, "settings-select-scroll-initial")),
-            )
-            .info(
-                tr!(text, "settings-select-scroll-initial"),
-                AppSettingsEntryId::SelectScrollDurationLow.description_key(),
+    SettingsSection::for_heading(SettingsHeading::SelectBehavior, text).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            let label = tr!(text, "settings-select-experimental-detail-options");
+            ui.checkbox(&mut config.select.experimental_detail_options, &label).info(
+                &label,
+                AppSettingsEntryId::SelectExperimentalDetailOptions.description_key(),
             );
-            ui.add(
-                egui::Slider::new(&mut config.select.scroll_duration_high_ms, 1..=1000)
-                    .text(tr!(text, "settings-select-scroll-repeat")),
-            )
-            .info(
-                tr!(text, "settings-select-scroll-repeat"),
-                AppSettingsEntryId::SelectScrollDurationHigh.description_key(),
-            );
+            setting_help(ui, text, &label, "settings-select-experimental-detail-options-help");
         });
+        ui.add(
+            egui::Slider::new(&mut config.select.scroll_duration_low_ms, 2..=1000)
+                .text(tr!(text, "settings-select-scroll-initial")),
+        )
+        .info(
+            tr!(text, "settings-select-scroll-initial"),
+            AppSettingsEntryId::SelectScrollDurationLow.description_key(),
+        );
+        ui.add(
+            egui::Slider::new(&mut config.select.scroll_duration_high_ms, 1..=1000)
+                .text(tr!(text, "settings-select-scroll-repeat")),
+        )
+        .info(
+            tr!(text, "settings-select-scroll-repeat"),
+            AppSettingsEntryId::SelectScrollDurationHigh.description_key(),
+        );
+    });
 
     SettingsSection::new(SettingsPage::Tables, tr!(text, "settings-tables-title"))
         .info(tr!(text, "settings-tables-title"), "settings-info-tables")

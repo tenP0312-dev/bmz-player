@@ -16,10 +16,7 @@ pub(super) fn build_audio_video_settings_sections(
 ) {
     let AudioVideoSectionContext { unrestricted, window, config, text, state, apply_audio } =
         context;
-    SettingsSection::new(SettingsPage::Audio, tr!(text, "settings-audio-title"))
-        .scope(tr!(text, "settings-scope-app"))
-        .id_salt("settings_audio")
-        .show(ui, |ui| {
+    SettingsSection::for_heading(SettingsHeading::AudioOutput, text).show(ui, |ui| {
             if let Some(error) = state.audio_open_error {
                 ui.label(tr!(text, "settings-audio-open-error", "error" => error));
             }
@@ -232,135 +229,129 @@ pub(super) fn build_audio_video_settings_sections(
             ui.label(tr!(text, "settings-audio-apply-help"));
         });
 
-    SettingsSection::new(SettingsPage::Video, tr!(text, "settings-video-title"))
-        .scope(tr!(text, "settings-scope-app"))
-        .id_salt("settings_video")
-        .show(ui, |ui| {
-            egui::ComboBox::new("video_window_mode", tr!(text, "settings-video-window-mode"))
-                .selected_text(window_mode_label(&config.video.mode, text))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut config.video.mode,
-                        WindowMode::Windowed,
-                        tr!(text, "settings-windowed"),
-                    );
-                    ui.selectable_value(
-                        &mut config.video.mode,
-                        WindowMode::BorderlessFullscreen,
-                        tr!(text, "settings-borderless-fullscreen"),
-                    );
-                    ui.selectable_value(
-                        &mut config.video.mode,
-                        WindowMode::ExclusiveFullscreen,
-                        tr!(text, "settings-exclusive-fullscreen"),
-                    );
-                })
-                .response
-                .info(
-                    tr!(text, "settings-video-window-mode"),
-                    AppSettingsEntryId::VideoWindowMode.description_key(),
+    SettingsSection::for_heading(SettingsHeading::Window, text).show(ui, |ui| {
+        egui::ComboBox::new("video_window_mode", tr!(text, "settings-video-window-mode"))
+            .selected_text(window_mode_label(&config.video.mode, text))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(
+                    &mut config.video.mode,
+                    WindowMode::Windowed,
+                    tr!(text, "settings-windowed"),
                 );
-            ui.add(
-                egui::Slider::new(&mut config.video.width, 640..=3840)
-                    .text(tr!(text, "settings-video-width")),
-            )
+                ui.selectable_value(
+                    &mut config.video.mode,
+                    WindowMode::BorderlessFullscreen,
+                    tr!(text, "settings-borderless-fullscreen"),
+                );
+                ui.selectable_value(
+                    &mut config.video.mode,
+                    WindowMode::ExclusiveFullscreen,
+                    tr!(text, "settings-exclusive-fullscreen"),
+                );
+            })
+            .response
             .info(
-                tr!(text, "settings-video-width"),
-                AppSettingsEntryId::VideoWidth.description_key(),
+                tr!(text, "settings-video-window-mode"),
+                AppSettingsEntryId::VideoWindowMode.description_key(),
             );
-            ui.add(
-                egui::Slider::new(&mut config.video.height, 480..=2160)
-                    .text(tr!(text, "settings-video-height")),
-            )
-            .info(
-                tr!(text, "settings-video-height"),
-                AppSettingsEntryId::VideoHeight.description_key(),
-            );
-            ui.horizontal_wrapped(|ui| {
-                let label = tr!(text, "settings-video-internal-resolution");
-                egui::ComboBox::new("video_internal_resolution", &label)
-                    .selected_text(internal_resolution_mode_label(
-                        &config.video.internal_resolution,
-                        text,
-                    ))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut config.video.internal_resolution,
-                            InternalResolutionModeConfig::Native,
-                            tr!(text, "settings-video-internal-resolution-native"),
-                        );
-                        ui.selectable_value(
-                            &mut config.video.internal_resolution,
-                            InternalResolutionModeConfig::Skin,
-                            tr!(text, "settings-video-internal-resolution-skin"),
-                        );
-                    })
-                    .response
-                    .info(&label, AppSettingsEntryId::VideoInternalResolution.description_key());
-                setting_help(ui, text, &label, "settings-video-internal-resolution-help");
-            });
-            let available_monitors = describe_monitors(window.available_monitors())
-                .into_iter()
-                .map(|monitor| monitor.facts)
-                .collect::<Vec<_>>();
-            egui::ComboBox::new("video_monitor", tr!(text, "settings-video-monitor"))
-                .selected_text(fullscreen_monitor_label(
-                    &config.video.monitor_name,
-                    &available_monitors,
+        ui.add(
+            egui::Slider::new(&mut config.video.width, 640..=3840)
+                .text(tr!(text, "settings-video-width")),
+        )
+        .info(tr!(text, "settings-video-width"), AppSettingsEntryId::VideoWidth.description_key());
+        ui.add(
+            egui::Slider::new(&mut config.video.height, 480..=2160)
+                .text(tr!(text, "settings-video-height")),
+        )
+        .info(
+            tr!(text, "settings-video-height"),
+            AppSettingsEntryId::VideoHeight.description_key(),
+        );
+        ui.horizontal_wrapped(|ui| {
+            let label = tr!(text, "settings-video-internal-resolution");
+            egui::ComboBox::new("video_internal_resolution", &label)
+                .selected_text(internal_resolution_mode_label(
+                    &config.video.internal_resolution,
                     text,
                 ))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
+                        &mut config.video.internal_resolution,
+                        InternalResolutionModeConfig::Native,
+                        tr!(text, "settings-video-internal-resolution-native"),
+                    );
+                    ui.selectable_value(
+                        &mut config.video.internal_resolution,
+                        InternalResolutionModeConfig::Skin,
+                        tr!(text, "settings-video-internal-resolution-skin"),
+                    );
+                })
+                .response
+                .info(&label, AppSettingsEntryId::VideoInternalResolution.description_key());
+            setting_help(ui, text, &label, "settings-video-internal-resolution-help");
+        });
+        let available_monitors = describe_monitors(window.available_monitors())
+            .into_iter()
+            .map(|monitor| monitor.facts)
+            .collect::<Vec<_>>();
+        egui::ComboBox::new("video_monitor", tr!(text, "settings-video-monitor"))
+            .selected_text(fullscreen_monitor_label(
+                &config.video.monitor_name,
+                &available_monitors,
+                text,
+            ))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(
+                    &mut config.video.monitor_name,
+                    String::new(),
+                    tr!(text, "settings-video-primary-monitor"),
+                );
+                for monitor in &available_monitors {
+                    ui.selectable_value(
                         &mut config.video.monitor_name,
-                        String::new(),
-                        tr!(text, "settings-video-primary-monitor"),
+                        monitor.config_value(),
+                        monitor.label(),
                     );
-                    for monitor in &available_monitors {
-                        ui.selectable_value(
-                            &mut config.video.monitor_name,
-                            monitor.config_value(),
-                            monitor.label(),
-                        );
-                    }
-                })
-                .response
-                .info(
-                    tr!(text, "settings-video-monitor"),
-                    AppSettingsEntryId::VideoMonitor.description_key(),
+                }
+            })
+            .response
+            .info(
+                tr!(text, "settings-video-monitor"),
+                AppSettingsEntryId::VideoMonitor.description_key(),
+            );
+    });
+
+    SettingsSection::for_heading(SettingsHeading::Rendering, text).show(ui, |ui| {
+        egui::ComboBox::new("video_vsync_mode", tr!(text, "settings-video-vsync-mode"))
+            .selected_text(vsync_mode_label(&config.video.vsync_mode))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(
+                    &mut config.video.vsync_mode,
+                    VsyncModeConfig::Vsync,
+                    vsync_mode_label(&VsyncModeConfig::Vsync),
                 );
-            egui::ComboBox::new("video_vsync_mode", tr!(text, "settings-video-vsync-mode"))
-                .selected_text(vsync_mode_label(&config.video.vsync_mode))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut config.video.vsync_mode,
-                        VsyncModeConfig::Vsync,
-                        vsync_mode_label(&VsyncModeConfig::Vsync),
-                    );
-                    ui.selectable_value(
-                        &mut config.video.vsync_mode,
-                        VsyncModeConfig::AdaptiveVsync,
-                        vsync_mode_label(&VsyncModeConfig::AdaptiveVsync),
-                    );
-                    ui.selectable_value(
-                        &mut config.video.vsync_mode,
-                        VsyncModeConfig::VsyncOff,
-                        vsync_mode_label(&VsyncModeConfig::VsyncOff),
-                    );
-                    ui.selectable_value(
-                        &mut config.video.vsync_mode,
-                        VsyncModeConfig::FastVsync,
-                        vsync_mode_label(&VsyncModeConfig::FastVsync),
-                    );
-                })
-                .response
-                .info(
-                    tr!(text, "settings-video-vsync-mode"),
-                    AppSettingsEntryId::VideoVsyncMode.description_key(),
+                ui.selectable_value(
+                    &mut config.video.vsync_mode,
+                    VsyncModeConfig::AdaptiveVsync,
+                    vsync_mode_label(&VsyncModeConfig::AdaptiveVsync),
                 );
-            egui::ComboBox::new(
-                "video_frame_latency_mode",
-                tr!(text, "settings-video-frame-latency"),
-            )
+                ui.selectable_value(
+                    &mut config.video.vsync_mode,
+                    VsyncModeConfig::VsyncOff,
+                    vsync_mode_label(&VsyncModeConfig::VsyncOff),
+                );
+                ui.selectable_value(
+                    &mut config.video.vsync_mode,
+                    VsyncModeConfig::FastVsync,
+                    vsync_mode_label(&VsyncModeConfig::FastVsync),
+                );
+            })
+            .response
+            .info(
+                tr!(text, "settings-video-vsync-mode"),
+                AppSettingsEntryId::VideoVsyncMode.description_key(),
+            );
+        egui::ComboBox::new("video_frame_latency_mode", tr!(text, "settings-video-frame-latency"))
             .selected_text(frame_latency_mode_label(config.video.frame_latency_mode, text))
             .show_ui(ui, |ui| {
                 for mode in [
@@ -380,41 +371,41 @@ pub(super) fn build_audio_video_settings_sections(
                 tr!(text, "settings-video-frame-latency"),
                 AppSettingsEntryId::VideoFrameLatencyMode.description_key(),
             );
-            target_fps_editor(ui, &mut config.video.target_fps).info(
-                tr!(text, "settings-video-target-fps"),
-                AppSettingsEntryId::VideoTargetFps.description_key(),
-            );
-            ui.label(tr!(text, "settings-video-target-fps-unlimited"));
-            ui.add(
-                egui::Slider::new(&mut config.video.frame_limit_in_background, 1..=120)
-                    .text(tr!(text, "settings-video-background-fps")),
-            )
+        target_fps_editor(ui, &mut config.video.target_fps).info(
+            tr!(text, "settings-video-target-fps"),
+            AppSettingsEntryId::VideoTargetFps.description_key(),
+        );
+        ui.label(tr!(text, "settings-video-target-fps-unlimited"));
+        ui.add(
+            egui::Slider::new(&mut config.video.frame_limit_in_background, 1..=120)
+                .text(tr!(text, "settings-video-background-fps")),
+        )
+        .info(
+            tr!(text, "settings-video-background-fps"),
+            AppSettingsEntryId::VideoBackgroundFps.description_key(),
+        );
+        let available_renderer_backends = available_renderer_backends();
+        if !available_renderer_backends.contains(&config.video.renderer) {
+            config.video.renderer = RendererBackend::Auto;
+        }
+        egui::ComboBox::new("video_renderer", tr!(text, "settings-video-renderer"))
+            .selected_text(renderer_backend_label(&config.video.renderer, text))
+            .show_ui(ui, |ui| {
+                for backend in &available_renderer_backends {
+                    ui.selectable_value(
+                        &mut config.video.renderer,
+                        backend.clone(),
+                        renderer_backend_label(backend, text),
+                    );
+                }
+            })
+            .response
             .info(
-                tr!(text, "settings-video-background-fps"),
-                AppSettingsEntryId::VideoBackgroundFps.description_key(),
+                tr!(text, "settings-video-renderer"),
+                AppSettingsEntryId::VideoRenderer.description_key(),
             );
-            let available_renderer_backends = available_renderer_backends();
-            if !available_renderer_backends.contains(&config.video.renderer) {
-                config.video.renderer = RendererBackend::Auto;
-            }
-            egui::ComboBox::new("video_renderer", tr!(text, "settings-video-renderer"))
-                .selected_text(renderer_backend_label(&config.video.renderer, text))
-                .show_ui(ui, |ui| {
-                    for backend in &available_renderer_backends {
-                        ui.selectable_value(
-                            &mut config.video.renderer,
-                            backend.clone(),
-                            renderer_backend_label(backend, text),
-                        );
-                    }
-                })
-                .response
-                .info(
-                    tr!(text, "settings-video-renderer"),
-                    AppSettingsEntryId::VideoRenderer.description_key(),
-                );
-            ui.label(tr!(text, "settings-video-apply-help"));
-        });
+        ui.label(tr!(text, "settings-video-apply-help"));
+    });
 
     super::hand_camera::build_hand_camera_section(ui, config, text, state.hand_camera_picker);
 }

@@ -42,6 +42,7 @@ use crate::config::profile_config::{
     RELEASE_BOUNCE_MS_MAX, RandomOptionConfig, ReplaySlotRule, SkinConfig, SkinHistoryEntryConfig,
     SkinOffsetConfig, TargetOptionConfig, normalize_classic_hispeed_step, normalized_ir_base_url,
 };
+use crate::config::settings_catalog::SettingsHeading;
 use crate::config::settings_registry::SettingsEntryId;
 use crate::distribution::{Distribution, DistributionKind, PackageDataLocation, UpdateMethod};
 use crate::i18n::{AppLocale, FluentArgs, Localizer};

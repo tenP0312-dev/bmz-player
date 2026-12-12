@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::settings_catalog::SettingsTab;
+use crate::config::settings_catalog::{SettingsHeading, SettingsScope, SettingsTab};
 
 const MENU_WINDOW_ID: &str = "settings_workspace";
 
@@ -406,6 +406,19 @@ impl SettingsNavigation {
     }
 }
 
+fn current_heading_key() -> egui::Id {
+    egui::Id::new("settings_current_heading")
+}
+
+/// 今描いているセクションのカタログ上の見出し。
+pub(super) fn current_heading(ctx: &egui::Context) -> Option<SettingsHeading> {
+    ctx.data(|data| data.get_temp::<Option<SettingsHeading>>(current_heading_key())).flatten()
+}
+
+fn set_current_heading(ctx: &egui::Context, heading: Option<SettingsHeading>) {
+    ctx.data_mut(|data| data.insert_temp(current_heading_key(), heading));
+}
+
 /// 次に描くフレームでスクロールする見出し（ページ、セクションの ID）。
 type ScrollTarget = Option<(SettingsPage, egui::Id)>;
 
@@ -420,6 +433,8 @@ pub(super) struct SettingsSection {
     title: String,
     scope: String,
     id: egui::Id,
+    /// カタログの見出し（`for_heading` のセクションだけ）。
+    heading: Option<SettingsHeading>,
     /// セクション全体の説明。セクション内の個別の項目に合わせていないときに、説明欄へ出す。
     info: Option<(String, &'static str)>,
 }
@@ -431,8 +446,23 @@ impl SettingsSection {
             title: title.into(),
             scope: String::new(),
             id: egui::Id::new(page),
+            heading: None,
             info: None,
         }
+    }
+
+    /// カタログの見出しのセクション。名前・保存先の印・所属タブ・ID を見出しから決める。
+    pub(super) fn for_heading(heading: SettingsHeading, text: Localizer) -> Self {
+        let scope = match heading.scope() {
+            SettingsScope::Profile => "settings-scope-profile",
+            SettingsScope::App => "settings-scope-app",
+        };
+        let mut section =
+            Self::new(SettingsPage::tab_page(heading.tab()), text.text(heading.label_key()))
+                .scope(text.text(scope))
+                .id_salt(("settings_heading", heading));
+        section.heading = Some(heading);
+        section
     }
 
     /// セクション全体の説明を登録する。項目ごとの説明が出ていないときだけ、説明欄に出る。
@@ -470,7 +500,11 @@ impl SettingsSection {
                 ui.weak(&self.scope);
             });
             ui.separator();
+            // 項目の説明を登録するとき（テストでは、どの見出しの項目かも記録する）に使う。
+            let outer = current_heading(ui.ctx());
+            set_current_heading(ui.ctx(), self.heading.or(outer));
             contents(ui);
+            set_current_heading(ui.ctx(), outer);
             ui.add_space(12.0);
         });
         if let Some((label, key)) = &self.info {

@@ -686,8 +686,9 @@ mod tests {
         // In the settings folder an unselected row only moves the cursor; the
         // selected row starts editing.
         app.select.ir_battle.active = false;
-        app.select.folder_stack =
-            vec![format!("{}/display", crate::screens::settings_model::CONFIG_ROOT_PATH)];
+        app.select.folder_stack = vec![crate::screens::settings_model::heading_path(
+            crate::config::settings_catalog::SettingsHeading::HispeedLane,
+        )];
         app.select.select_items = [
             crate::config::settings_registry::SettingsEntryId::Sudden,
             crate::config::settings_registry::SettingsEntryId::Lift,

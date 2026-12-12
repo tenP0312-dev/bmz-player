@@ -36,7 +36,8 @@ fn settings_folder_ignores_e2_while_browsing_editing_and_listening() {
     use crate::config::key_config::{
         KeyBindingSlot, KeyBindingTarget, apply_play_binding, format_play_binding,
     };
-    use crate::screens::settings_model::{CONFIG_ROOT_PATH, load_settings_items};
+    use crate::config::settings_catalog::SettingsHeading;
+    use crate::screens::settings_model::{self, load_settings_items};
     use winit::platform::windows::EventLoopBuilderExtWindows;
 
     let event_loop =
@@ -55,7 +56,7 @@ fn settings_folder_ignores_e2_while_browsing_editing_and_listening() {
     )
     .unwrap();
     app.test_apply_input_config();
-    let path = format!("{CONFIG_ROOT_PATH}volume");
+    let path = settings_model::heading_path(SettingsHeading::Volume);
     app.select.folder_stack = vec![path.clone()];
     app.select.select_items = load_settings_items(&path);
     app.select.selected_index = 1;

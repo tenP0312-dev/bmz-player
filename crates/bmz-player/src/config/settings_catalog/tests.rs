@@ -123,7 +123,7 @@ fn folder_flag_matches_the_folder_lists() {
         assert_eq!(
             entry.folder,
             in_folder.contains(&entry.id),
-            "{:?}: catalog folder flag differs from settings_model",
+            "{:?}: catalog folder flag differs from the registry list",
             entry.id
         );
     }

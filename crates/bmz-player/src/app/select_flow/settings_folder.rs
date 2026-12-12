@@ -5,7 +5,7 @@
 use super::*;
 use crate::config::app_settings_registry::AppSettingsSection;
 use crate::screens::settings_edit::ChoiceEditSession;
-use crate::screens::settings_library::{ChangedConfig, apply_choice_to_config};
+use crate::screens::settings_library::{ChangedConfig, SettingsToggle, apply_choice_to_config};
 use crate::screens::settings_model::{
     SettingsActionKind, SettingsChoice, SettingsChoiceTarget, SettingsFolderExtras, SettingsPath,
     SkinFolderExtras, in_settings_stack, parse_settings_path,
@@ -164,6 +164,9 @@ impl WinitApp {
                 // BMZ メニューと同じく、選曲画面の成績の見え方を判定に合わせる。
                 self.sync_changed_select_score_context(score_context_before);
             }
+            SettingsChoiceTarget::Toggle(
+                SettingsToggle::DiscordEnabled | SettingsToggle::DiscordSongDetails,
+            ) => self.sync_discord_presence_config(),
             _ => {}
         }
         true

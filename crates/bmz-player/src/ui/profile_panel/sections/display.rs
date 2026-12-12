@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::settings_registry::{adjust_settings_value, format_settings_value};
 
 pub(in crate::ui::profile_panel) fn build_profile_display_section(
     ui: &mut egui::Ui,
@@ -247,5 +248,23 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                     .info_entry(&label, SettingsEntryId::InvertE2KeyGreenNumber);
                 setting_help(ui, text, &label, "profile-display-invert-e2-key-green-number-help");
             });
+            for id in SettingsEntryId::HISPEED_8K_ENTRIES.iter().copied() {
+                let label = id.label();
+                let current = format_settings_value(profile, id);
+                egui::ComboBox::from_label(label)
+                    .selected_text(&current)
+                    .show_ui(ui, |ui| {
+                        for value in ["DOWN", "UP"] {
+                            // Each press of the registry's adjust flips the direction.
+                            if ui.selectable_label(current == value, value).clicked()
+                                && current != value
+                            {
+                                adjust_settings_value(profile, id, 1);
+                            }
+                        }
+                    })
+                    .response
+                    .info_entry(label, id);
+            }
         });
 }

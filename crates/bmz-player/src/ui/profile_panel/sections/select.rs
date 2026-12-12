@@ -33,11 +33,44 @@ pub(in crate::ui::profile_panel) fn build_profile_select_section(
             .info_entry("NOT FULL COMBO RANDOM SELECT", SettingsEntryId::SelectRandomNotFullCombo);
         });
         ui.small(tr!(text, "settings-entry-description-random-select"));
+        ui.add_space(8.0);
+        let mix = &mut profile.select.random_mix;
+        let level = |zero: &'static str| move |value: u32| mix_level_text(value, zero);
+        mix_slider(
+            ui,
+            &mut mix.target_level,
+            99,
+            SettingsEntryId::RandomMixTargetLevel,
+            level("OFF"),
+        );
+        mix_slider(
+            ui,
+            &mut mix.max_level,
+            99,
+            SettingsEntryId::RandomMixMaxLevel,
+            level("NO LIMIT"),
+        );
+        mix_slider(
+            ui,
+            &mut mix.min_level,
+            99,
+            SettingsEntryId::RandomMixMinLevel,
+            level("NO LIMIT"),
+        );
+        mix_slider(ui, &mut mix.bpm_range, 99, SettingsEntryId::RandomMixBpmRange, |value| {
+            if value == 0 { "NO LIMIT".to_string() } else { format!("+- {value} BPM") }
+        });
+        mix_slider(ui, &mut mix.max_bpm, 990, SettingsEntryId::RandomMixMaxBpm, mix_bpm_text);
+        mix_slider(ui, &mut mix.min_bpm, 990, SettingsEntryId::RandomMixMinBpm, mix_bpm_text);
+        mix_slider(ui, &mut mix.stages, 5, SettingsEntryId::RandomMixStages, |value| {
+            if value == 0 { "RANDOM".to_string() } else { format!("{value} STAGE") }
+        });
+        ui.add_space(8.0);
         ui.add(
             egui::Slider::new(&mut profile.select.exit_hold_ms, 0..=5000)
                 .text(tr!(text, "profile-select-exit-hold")),
         )
-        .info(tr!(text, "profile-select-exit-hold"), "profile-select-exit-hold-help");
+        .info_entry(tr!(text, "profile-select-exit-hold"), SettingsEntryId::SelectExitHoldMs);
         ui.small(tr!(text, "profile-select-exit-hold-help"));
         ui.add_space(8.0);
         egui::ComboBox::new(
@@ -63,6 +96,31 @@ pub(in crate::ui::profile_panel) fn build_profile_select_section(
             SettingsEntryId::DifficultyTableLevelDisplay,
         );
     });
+}
+
+fn mix_level_text(value: u32, zero: &str) -> String {
+    if value == 0 { zero.to_string() } else { format!("LEVEL {value}") }
+}
+
+fn mix_bpm_text(value: u32) -> String {
+    if value == 0 { "NO LIMIT".to_string() } else { format!("{value} BPM") }
+}
+
+/// A RANDOM MIX row. The value text matches the settings folder's row.
+fn mix_slider(
+    ui: &mut egui::Ui,
+    value: &mut u32,
+    max: u32,
+    id: SettingsEntryId,
+    format: impl Fn(u32) -> String,
+) {
+    let label = id.label();
+    ui.add(
+        egui::Slider::new(value, 0..=max)
+            .custom_formatter(move |value, _| format(value as u32))
+            .text(label),
+    )
+    .info_entry(label, id);
 }
 
 pub(in crate::ui) fn difficulty_table_level_display_label(

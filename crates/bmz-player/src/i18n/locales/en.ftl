@@ -651,6 +651,7 @@ settings-updates-channel = Channel
 settings-updates-no-skipped-release = No release is currently skipped.
 settings-updates-skipping = Skipping BMZ Player { $version }
 settings-updates-check = Check for updates
+settings-discord-rich-presence = Rich Presence
 settings-discord-song-details = Show title and artist
 settings-discord-rich-presence-help = Shows activity such as song selection and gameplay on your Discord profile. Turn on Show title and artist to also show the current song during play.
 settings-input-title = Input Devices

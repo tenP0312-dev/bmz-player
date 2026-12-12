@@ -1,4 +1,7 @@
 use super::value::{format_random_mix_bpm, format_random_mix_level};
+
+/// Upper bound of the song-select ESC hold, as the BMZ menu's slider.
+pub const SELECT_EXIT_HOLD_MAX_MS: u32 = 5000;
 use super::*;
 use crate::config::profile_config::{
     EXTRA_NOTE_MAX_DEPTH, LANE_COVER_HOLD_DELAY_MS_MAX, LANE_COVER_HOLD_STEP_MAX,
@@ -423,6 +426,22 @@ define_settings! {
             )
         },
         format: |profile| format!("{} ms", profile.play.play_exit_hold_ms),
+    }
+    PlaybackSeekControls(bool) {
+        value: [field play.playback_seek_controls],
+        adjust: |profile, _delta| {
+            profile.play.playback_seek_controls = !profile.play.playback_seek_controls;
+            true
+        },
+        format: |profile| format_bool_on_off(profile.play.playback_seek_controls),
+    }
+    PreStartE3QuickRetry(bool) {
+        value: [field play.pre_start_e3_quick_retry],
+        adjust: |profile, _delta| {
+            profile.play.pre_start_e3_quick_retry = !profile.play.pre_start_e3_quick_retry;
+            true
+        },
+        format: |profile| format_bool_on_off(profile.play.pre_start_e3_quick_retry),
     }
     AssistExpandJudge(AssistOptionConfig) {
         value: [field play.assist],
@@ -1347,6 +1366,13 @@ define_settings! {
                 .expect("8K key lane has a hispeed direction"),
             )
         },
+    }
+    SelectExitHoldMs(u32) {
+        value: [field select.exit_hold_ms],
+        adjust: |profile, delta| {
+            adjust_u32(&mut profile.select.exit_hold_ms, delta, 0, SELECT_EXIT_HOLD_MAX_MS)
+        },
+        format: |profile| format!("{} ms", profile.select.exit_hold_ms),
     }
     DifficultyTableLevelDisplay(DifficultyTableLevelDisplay) {
         value: [field select.difficulty_table_level_display],

@@ -620,14 +620,18 @@ pub(in crate::ui::profile_panel) fn build_profile_in_play_section(
                 &mut profile.play.playback_seek_controls,
                 tr!(text, "profile-playback-seek-controls"),
             )
-            .info(
+            .info_entry(
                 tr!(text, "profile-playback-seek-controls"),
-                "profile-playback-seek-controls-help",
+                SettingsEntryId::PlaybackSeekControls,
             );
             ui.small(tr!(text, "profile-playback-seek-controls-help"));
             ui.checkbox(
                 &mut profile.play.pre_start_e3_quick_retry,
                 tr!(text, "profile-pre-start-e3-quick-retry"),
+            )
+            .info_entry(
+                tr!(text, "profile-pre-start-e3-quick-retry"),
+                SettingsEntryId::PreStartE3QuickRetry,
             );
             ui.small(tr!(text, "profile-pre-start-e3-quick-retry-help"));
         });

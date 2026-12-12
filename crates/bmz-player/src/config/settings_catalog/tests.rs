@@ -1,5 +1,4 @@
 use super::*;
-use crate::config::app_settings_registry::AppSettingsSection;
 use std::collections::HashSet;
 
 const EN_FTL: &str = include_str!("../../i18n/locales/en.ftl");
@@ -14,43 +13,6 @@ const LOCALE_FTLS: [(&str, &str); 6] = [
 
 fn ftl_message<'a>(ftl: &'a str, key: &str) -> Option<&'a str> {
     ftl.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(" ="))
-}
-
-fn folder_lists() -> HashSet<CatalogId> {
-    let profile_lists = [
-        SettingsEntryId::VOLUME_ENTRIES,
-        SettingsEntryId::JUDGE_ENTRIES,
-        SettingsEntryId::PLAY_ENTRIES,
-        SettingsEntryId::SEVEN_TO_NINE_ENTRIES,
-        SettingsEntryId::ASSIST_ENTRIES,
-        SettingsEntryId::ASSIST_NOTE_ENTRIES,
-        SettingsEntryId::ASSIST_JUDGE_ENTRIES,
-        SettingsEntryId::DISPLAY_ENTRIES,
-        SettingsEntryId::INPUT_ENTRIES,
-        SettingsEntryId::SELECT_ENTRIES,
-        SettingsEntryId::HISPEED_8K_ENTRIES,
-        SettingsEntryId::REPLAY_ENTRIES,
-        SettingsEntryId::UI_ENTRIES,
-    ];
-    let app_lists = [
-        AppSettingsEntryId::VIDEO_ENTRIES,
-        AppSettingsEntryId::INPUT_ENTRIES,
-        AppSettingsEntryId::SELECT_ENTRIES,
-    ];
-    let mut set = HashSet::new();
-    for id in profile_lists.iter().flat_map(|list| list.iter()) {
-        set.insert(CatalogId::Profile(*id));
-    }
-    for id in app_lists.iter().flat_map(|list| list.iter()) {
-        set.insert(CatalogId::App(*id));
-    }
-    // 音声のフォルダは、バックエンドに応じて出す項目を決める（全項目が出うる）。
-    for id in AppSettingsEntryId::ALL {
-        if id.section() == AppSettingsSection::Audio {
-            set.insert(CatalogId::App(*id));
-        }
-    }
-    set
 }
 
 #[test]
@@ -116,46 +78,15 @@ fn every_description_key_has_text_in_every_locale() {
     }
 }
 
+/// 面の差は無い: 全項目が BMZ メニューにも設定フォルダにも出る（Issue #132 段階5）。
+/// 意図して片方に出さない項目を足すときは、ここに理由つきで一覧にする。
 #[test]
-fn folder_flag_matches_the_folder_lists() {
-    let in_folder = folder_lists();
-    for entry in CATALOG {
-        assert_eq!(
-            entry.folder,
-            in_folder.contains(&entry.id),
-            "{:?}: catalog folder flag differs from the registry list",
-            entry.id
-        );
-    }
-    for id in &in_folder {
-        assert!(CATALOG.iter().any(|entry| entry.id == *id), "{id:?} is not in the catalog");
-    }
-}
-
-#[test]
-fn folder_only_entries_are_the_intended_ones() {
-    use SettingsEntryId as S;
-    let mut expected: HashSet<CatalogId> = [
-        S::RandomMixTargetLevel,
-        S::RandomMixMaxLevel,
-        S::RandomMixMinLevel,
-        S::RandomMixBpmRange,
-        S::RandomMixMaxBpm,
-        S::RandomMixMinBpm,
-        S::RandomMixStages,
-        S::AnalogTicksPerScroll,
-        S::LaneCoverStep,
-        S::LaneCoverHoldDelayMs,
-        S::LaneCoverHoldStep,
-        S::LaneCoverWheelStep,
-    ]
-    .into_iter()
-    .map(CatalogId::Profile)
-    .collect();
-    expected.extend(S::HISPEED_8K_ENTRIES.iter().copied().map(CatalogId::Profile));
-    let actual: HashSet<CatalogId> = folder_only_entries().map(|entry| entry.id).collect();
-    assert_eq!(actual, expected);
-    assert_eq!(actual.len(), 20);
+fn surface_differences_are_the_intended_ones() {
+    let folder_only: Vec<_> = folder_only_entries().map(|entry| entry.id).collect();
+    assert!(folder_only.is_empty(), "folder-only entries: {folder_only:?}");
+    let menu_only: Vec<_> =
+        CATALOG.iter().filter(|entry| entry.menu && !entry.folder).map(|entry| entry.id).collect();
+    assert!(menu_only.is_empty(), "menu-only entries: {menu_only:?}");
 }
 
 #[test]

@@ -64,7 +64,10 @@ pub(super) fn build_hand_camera_section(
         .id_salt("settings_hand_camera")
         .show(ui, |ui| {
             ui.label(tr!(text, "settings-hand-camera-help"));
-            ui.checkbox(&mut camera.enabled, tr!(text, "settings-hand-camera-enabled"));
+            ui.checkbox(&mut camera.enabled, tr!(text, "settings-hand-camera-enabled")).info(
+                tr!(text, "settings-hand-camera-enabled"),
+                "settings-info-hand-camera-enabled",
+            );
 
             ui.horizontal_wrapped(|ui| {
                 let selected = if camera.device_name.is_empty() {
@@ -93,12 +96,21 @@ pub(super) fn build_hand_camera_section(
                                 camera.device_id = device.id.clone().unwrap_or_default();
                             }
                         }
-                    });
+                    })
+                    .response
+                    .info(
+                        tr!(text, "settings-hand-camera-device"),
+                        "settings-info-hand-camera-device",
+                    );
                 let busy = picker.receiver.is_some();
                 if ui
                     .add_enabled(
                         !busy,
                         egui::Button::new(tr!(text, "settings-hand-camera-refresh")),
+                    )
+                    .info(
+                        tr!(text, "settings-hand-camera-refresh"),
+                        "settings-info-hand-camera-refresh",
                     )
                     .clicked()
                 {
@@ -135,7 +147,12 @@ pub(super) fn build_hand_camera_section(
                             display_mode_label(mode, text),
                         );
                     }
-                });
+                })
+                .response
+                .info(
+                    tr!(text, "settings-hand-camera-display"),
+                    "settings-info-hand-camera-display",
+                );
             if camera.display == HandCameraDisplayMode::BgaFrame {
                 ui.label(tr!(text, "settings-hand-camera-bga-frame-help"));
             } else {
@@ -172,8 +189,16 @@ pub(super) fn build_hand_camera_section(
             ui.checkbox(
                 &mut camera.flip_horizontal,
                 tr!(text, "settings-hand-camera-flip-horizontal"),
+            )
+            .info(
+                tr!(text, "settings-hand-camera-flip-horizontal"),
+                "settings-info-hand-camera-flip-horizontal",
             );
-            ui.checkbox(&mut camera.flip_vertical, tr!(text, "settings-hand-camera-flip-vertical"));
+            ui.checkbox(&mut camera.flip_vertical, tr!(text, "settings-hand-camera-flip-vertical"))
+                .info(
+                    tr!(text, "settings-hand-camera-flip-vertical"),
+                    "settings-info-hand-camera-flip-vertical",
+                );
             percent_slider(
                 ui,
                 &mut camera.zoom_percent,
@@ -200,12 +225,20 @@ pub(super) fn build_hand_camera_section(
                     egui::Slider::new(value, OFFSET_RANGE.0..=OFFSET_RANGE.1)
                         .suffix("%")
                         .text(text.text(key)),
-                );
+                )
+                .info(text.text(key), info_key_for(key));
             };
             offset(ui, &mut camera.offset_x_percent, "settings-hand-camera-offset-x");
             offset(ui, &mut camera.offset_y_percent, "settings-hand-camera-offset-y");
             ui.label(tr!(text, "settings-hand-camera-view-help"));
-            if ui.button(tr!(text, "settings-hand-camera-reset-view")).clicked() {
+            if ui
+                .button(tr!(text, "settings-hand-camera-reset-view"))
+                .info(
+                    tr!(text, "settings-hand-camera-reset-view"),
+                    "settings-info-hand-camera-reset-view",
+                )
+                .clicked()
+            {
                 let defaults = HandCameraConfig::default();
                 camera.flip_horizontal = defaults.flip_horizontal;
                 camera.flip_vertical = defaults.flip_vertical;
@@ -226,8 +259,39 @@ fn percent_slider(
     text: Localizer,
     key: &str,
 ) {
-    ui.add(egui::Slider::new(value, range).suffix("%").text(text.text(key)));
+    ui.add(egui::Slider::new(value, range).suffix("%").text(text.text(key)))
+        .info(text.text(key), info_key_for(key));
 }
+
+/// 行の表示名キー（`settings-hand-camera-*`）に対応する説明キー（`settings-info-hand-camera-*`）。
+fn info_key_for(key: &str) -> &'static str {
+    HAND_CAMERA_INFO_KEYS
+        .iter()
+        .find(|(label, _)| *label == key)
+        .map(|(_, info)| *info)
+        .unwrap_or_else(|| panic!("missing hand camera info key for {key}"))
+}
+
+/// 手元カメラの各行の表示名キーと説明キー。
+pub(super) const HAND_CAMERA_INFO_KEYS: [(&str, &str); 17] = [
+    ("settings-hand-camera-enabled", "settings-info-hand-camera-enabled"),
+    ("settings-hand-camera-device", "settings-info-hand-camera-device"),
+    ("settings-hand-camera-refresh", "settings-info-hand-camera-refresh"),
+    ("settings-hand-camera-size", "settings-info-hand-camera-size"),
+    ("settings-hand-camera-fps", "settings-info-hand-camera-fps"),
+    ("settings-hand-camera-display", "settings-info-hand-camera-display"),
+    ("settings-hand-camera-overlay-x", "settings-info-hand-camera-overlay-x"),
+    ("settings-hand-camera-overlay-y", "settings-info-hand-camera-overlay-y"),
+    ("settings-hand-camera-overlay-width", "settings-info-hand-camera-overlay-width"),
+    ("settings-hand-camera-overlay-opacity", "settings-info-hand-camera-overlay-opacity"),
+    ("settings-hand-camera-flip-horizontal", "settings-info-hand-camera-flip-horizontal"),
+    ("settings-hand-camera-flip-vertical", "settings-info-hand-camera-flip-vertical"),
+    ("settings-hand-camera-zoom", "settings-info-hand-camera-zoom"),
+    ("settings-hand-camera-crop-x", "settings-info-hand-camera-crop-x"),
+    ("settings-hand-camera-crop-y", "settings-info-hand-camera-crop-y"),
+    ("settings-hand-camera-offset-x", "settings-info-hand-camera-offset-x"),
+    ("settings-hand-camera-offset-y", "settings-info-hand-camera-offset-y"),
+];
 
 fn display_mode_label(mode: HandCameraDisplayMode, text: Localizer) -> String {
     match mode {
@@ -255,7 +319,9 @@ fn size_combo(ui: &mut egui::Ui, camera: &mut HandCameraConfig, text: Localizer)
                     camera.height = height;
                 }
             }
-        });
+        })
+        .response
+        .info(tr!(text, "settings-hand-camera-size"), "settings-info-hand-camera-size");
 }
 
 fn fps_combo(ui: &mut egui::Ui, camera: &mut HandCameraConfig, text: Localizer) {
@@ -269,5 +335,61 @@ fn fps_combo(ui: &mut egui::Ui, camera: &mut HandCameraConfig, text: Localizer) 
             for fps in choices {
                 ui.selectable_value(&mut camera.fps, fps, fps.to_string());
             }
-        });
+        })
+        .response
+        .info(tr!(text, "settings-hand-camera-fps"), "settings-info-hand-camera-fps");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 手元カメラの全行が、説明欄に出す説明キーを登録している。
+    #[test]
+    fn every_hand_camera_row_registers_its_description() {
+        let text = Localizer::new(AppLocale::En);
+        let mut registered = std::collections::HashSet::new();
+        // 表示方法で出る行が変わるため、両方を描く。
+        for display in [HandCameraDisplayMode::Overlay, HandCameraDisplayMode::BgaFrame] {
+            let ctx = egui::Context::default();
+            SettingsNavigation::select(&ctx, SettingsPage::Audio);
+            let mut config = AppConfig::default();
+            config.hand_camera.display = display;
+            let mut picker = HandCameraPickerState::default();
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                build_hand_camera_section(ui, &mut config, text, &mut picker);
+            });
+            registered.extend(crate::ui::settings_info::registered_keys(&ctx));
+        }
+        let missing: Vec<_> = HAND_CAMERA_INFO_KEYS
+            .iter()
+            .filter(|(_, info)| !registered.contains(info))
+            .map(|(_, info)| *info)
+            .collect();
+        assert!(missing.is_empty(), "hand camera rows without a description: {missing:?}");
+    }
+
+    /// 説明キーが全ロケールにある。
+    #[test]
+    fn hand_camera_description_keys_exist_in_every_locale() {
+        let locales = [
+            ("ja", include_str!("../../i18n/locales/ja.ftl")),
+            ("en", include_str!("../../i18n/locales/en.ftl")),
+            ("ko", include_str!("../../i18n/locales/ko.ftl")),
+            ("zh-CN", include_str!("../../i18n/locales/zh-CN.ftl")),
+            ("zh-TW", include_str!("../../i18n/locales/zh-TW.ftl")),
+            ("zh-HK", include_str!("../../i18n/locales/zh-HK.ftl")),
+        ];
+        for (locale, source) in locales {
+            for (label, info) in HAND_CAMERA_INFO_KEYS {
+                for key in [label, info] {
+                    let defined = source.lines().any(|line| {
+                        line.strip_prefix(key)
+                            .is_some_and(|rest| rest.trim_start().starts_with('='))
+                    });
+                    assert!(defined, "{key} is missing in {locale}");
+                }
+            }
+        }
+    }
 }

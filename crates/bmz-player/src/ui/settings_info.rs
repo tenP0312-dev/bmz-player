@@ -34,6 +34,12 @@ fn registered_id() -> egui::Id {
 }
 
 /// テスト用。説明キーを、登録したときの見出しと一緒に記録する。
+/// テストで、このコンテキストに登録された説明キーを取り出す。
+#[cfg(test)]
+pub(super) fn registered_keys(ctx: &egui::Context) -> Vec<&'static str> {
+    ctx.data(|data| data.get_temp::<Vec<&'static str>>(registered_id())).unwrap_or_default()
+}
+
 #[cfg(test)]
 fn registered_headings_id() -> egui::Id {
     egui::Id::new("settings_info_registered_headings")

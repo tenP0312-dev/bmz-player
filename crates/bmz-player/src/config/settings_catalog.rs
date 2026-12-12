@@ -25,6 +25,21 @@ impl SettingsTab {
     pub const ALL: [Self; 5] =
         [Self::Play, Self::DisplayAudio, Self::Input, Self::SongsData, Self::System];
 
+    /// 設定フォルダの経路などに使う短い名前。
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Play => "play",
+            Self::DisplayAudio => "display-audio",
+            Self::Input => "input",
+            Self::SongsData => "songs-data",
+            Self::System => "system",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tab| tab.key() == key)
+    }
+
     /// タブ名の Fluent キー（BMZ メニューの左の列と見出し）。
     pub const fn label_key(self) -> &'static str {
         match self {
@@ -94,6 +109,36 @@ impl SettingsHeading {
         Self::Rivals,
         Self::SelectBehavior,
     ];
+
+    /// 設定フォルダの経路などに使う短い名前。
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Judge => "judge",
+            Self::Gauge => "gauge",
+            Self::Layout => "layout",
+            Self::HispeedLane => "hispeed-lane",
+            Self::Assist => "assist",
+            Self::InPlay => "in-play",
+            Self::Replay => "replay",
+            Self::Volume => "volume",
+            Self::AudioOutput => "audio-output",
+            Self::Window => "window",
+            Self::Rendering => "rendering",
+            Self::LanguageUi => "language-ui",
+            Self::InputDevices => "input-devices",
+            Self::SelectInput => "select-input",
+            Self::AnalogScratch => "analog-scratch",
+            Self::LaneCoverControl => "lane-cover-control",
+            Self::Chatter => "chatter",
+            Self::SelectSongs => "select-songs",
+            Self::Rivals => "rivals",
+            Self::SelectBehavior => "select-behavior",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|heading| heading.key() == key)
+    }
 
     /// 見出し名の Fluent キー。BMZ メニューの見出しに使う。
     pub const fn label_key(self) -> &'static str {

@@ -10,6 +10,7 @@ use crate::config::key_config::{
     key_mode_settings_path,
 };
 use crate::config::profile_config::ProfileConfig;
+use crate::config::settings_catalog::{CatalogId, SettingsHeading, SettingsTab, entries_under};
 use crate::config::settings_registry::{SettingsEntryId, format_settings_value};
 use crate::i18n::{AppLocale, Localizer};
 use crate::screens::select_model::SelectItem;
@@ -18,60 +19,35 @@ pub use crate::screens::settings_library::SettingsToggle;
 use crate::ui::{Lr2SkinItemChoices, Lr2SkinTarget};
 
 pub const CONFIG_ROOT_PATH: &str = "bmz-settings:";
-const CONFIG_VOLUME_PATH: &str = "bmz-settings:volume";
-const CONFIG_AUDIO_PATH: &str = "bmz-settings:audio";
-const CONFIG_JUDGE_PATH: &str = "bmz-settings:judge";
-const CONFIG_PLAY_PATH: &str = "bmz-settings:play";
-const CONFIG_PLAY_SEVEN_TO_NINE_PATH: &str = "bmz-settings:play:seven-to-nine";
-const CONFIG_PLAY_ASSIST_PATH: &str = "bmz-settings:play:assist";
-const CONFIG_PLAY_ASSIST_NOTE_PATH: &str = "bmz-settings:play:assist:note";
-const CONFIG_PLAY_ASSIST_JUDGE_PATH: &str = "bmz-settings:play:assist:judge";
-const CONFIG_DISPLAY_PATH: &str = "bmz-settings:display";
-const CONFIG_VIDEO_PATH: &str = "bmz-settings:video";
-const CONFIG_INPUT_PATH: &str = "bmz-settings:input";
-const CONFIG_SELECT_PATH: &str = "bmz-settings:select";
-const CONFIG_REPLAY_PATH: &str = "bmz-settings:replay";
-const CONFIG_UI_PATH: &str = "bmz-settings:ui";
+const CONFIG_TAB_PREFIX: &str = "bmz-settings:tab:";
+const CONFIG_HEADING_PREFIX: &str = "bmz-settings:heading:";
 const CONFIG_PROFILE_PATH: &str = "bmz-settings:profile";
 const CONFIG_SKIN_PATH: &str = "bmz-settings:skin";
 const CONFIG_SKIN_PREFIX: &str = "bmz-settings:skin:";
-const CONFIG_LIBRARY_PATH: &str = "bmz-settings:library";
 const CONFIG_LIBRARY_SONGS_PATH: &str = "bmz-settings:library:songs";
 const CONFIG_LIBRARY_TABLES_PATH: &str = "bmz-settings:library:tables";
 const CONFIG_LIBRARY_DOWNLOADS_PATH: &str = "bmz-settings:library:downloads";
 const CONFIG_IR_PATH: &str = "bmz-settings:ir";
-const CONFIG_SYSTEM_PATH: &str = "bmz-settings:system";
 pub const CONFIG_KEYS_PATH: &str = "bmz-settings:keys";
 const CONFIG_KEYS_COMMON_SELECT_PATH: &str = "bmz-settings:keys:common";
 const CONFIG_KEYS_PLAY_PATH: &str = "bmz-settings:keys:play";
 const CONFIG_KEYS_RESULT_PATH: &str = "bmz-settings:keys:result";
 
+/// A settings folder. The tree follows the settings catalog: tab → heading → items, the
+/// same order and names as the BMZ menu. Folders that hold lists (songs, tables, IR,
+/// profiles, skins, key bindings) hang under the tab or root they belong to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPath<'a> {
     Root,
-    Volume,
-    Audio,
-    Judge,
-    Play,
-    PlaySevenToNine,
-    PlayAssist,
-    PlayAssistNote,
-    PlayAssistJudge,
-    Display,
-    Video,
-    Input,
-    Select,
-    Replay,
-    Ui,
+    Tab(SettingsTab),
+    Heading(SettingsHeading),
     Profile,
     Skin,
     SkinSlot(Lr2SkinTarget),
-    Library,
     LibrarySongs,
     LibraryTables,
     LibraryDownloads,
     Ir,
-    System,
     KeysRoot,
     KeysCommonSelect,
     KeysPlay,
@@ -80,36 +56,35 @@ pub enum SettingsPath<'a> {
     Unknown(&'a str),
 }
 
+pub fn tab_path(tab: SettingsTab) -> String {
+    format!("{CONFIG_TAB_PREFIX}{}", tab.key())
+}
+
+pub fn heading_path(heading: SettingsHeading) -> String {
+    format!("{CONFIG_HEADING_PREFIX}{}", heading.key())
+}
+
 pub fn parse_settings_path(path: &str) -> Option<SettingsPath<'_>> {
     let rest = path.strip_prefix(CONFIG_ROOT_PATH)?;
     match rest {
         "" => Some(SettingsPath::Root),
-        "volume" => Some(SettingsPath::Volume),
-        "audio" => Some(SettingsPath::Audio),
-        "judge" => Some(SettingsPath::Judge),
-        "play" => Some(SettingsPath::Play),
-        "play:seven-to-nine" => Some(SettingsPath::PlaySevenToNine),
-        "play:assist" => Some(SettingsPath::PlayAssist),
-        "play:assist:note" => Some(SettingsPath::PlayAssistNote),
-        "play:assist:judge" => Some(SettingsPath::PlayAssistJudge),
-        "display" => Some(SettingsPath::Display),
-        "video" => Some(SettingsPath::Video),
-        "input" => Some(SettingsPath::Input),
-        "select" => Some(SettingsPath::Select),
-        "replay" => Some(SettingsPath::Replay),
-        "ui" => Some(SettingsPath::Ui),
         "profile" => Some(SettingsPath::Profile),
         "skin" => Some(SettingsPath::Skin),
+        _ if let Some(key) = rest.strip_prefix("tab:") => {
+            Some(SettingsTab::from_key(key).map_or(SettingsPath::Unknown(rest), SettingsPath::Tab))
+        }
+        _ if let Some(key) = rest.strip_prefix("heading:") => Some(
+            SettingsHeading::from_key(key)
+                .map_or(SettingsPath::Unknown(rest), SettingsPath::Heading),
+        ),
         _ if let Some(key) = rest.strip_prefix("skin:") => Some(
             Lr2SkinTarget::from_key(key)
                 .map_or(SettingsPath::Unknown(rest), SettingsPath::SkinSlot),
         ),
-        "library" => Some(SettingsPath::Library),
         "library:songs" => Some(SettingsPath::LibrarySongs),
         "library:tables" => Some(SettingsPath::LibraryTables),
         "library:downloads" => Some(SettingsPath::LibraryDownloads),
         "ir" => Some(SettingsPath::Ir),
-        "system" => Some(SettingsPath::System),
         "keys" => Some(SettingsPath::KeysRoot),
         "keys:common" | "keys:select" => Some(SettingsPath::KeysCommonSelect),
         "keys:play" => Some(SettingsPath::KeysPlay),
@@ -129,139 +104,62 @@ pub fn settings_breadcrumb(path: &str) -> String {
     settings_breadcrumb_for_locale(path, AppLocale::DEFAULT)
 }
 
-pub fn settings_breadcrumb_for_locale(path: &str, locale: AppLocale) -> String {
+/// The folder names from just under the root down to `path`.
+fn settings_path_names(path: &str, locale: AppLocale) -> Vec<String> {
     let text = Localizer::new(locale);
-    let root = text.text("settings-category-root");
+    let tab = |tab: SettingsTab| text.text(tab.label_key());
     match parse_settings_path(path) {
-        Some(SettingsPath::Root) | None => root,
-        Some(SettingsPath::Volume) => breadcrumb(&root, &text.text("settings-category-volume")),
-        Some(SettingsPath::Audio) => breadcrumb(&root, &text.text("settings-audio-title")),
-        Some(SettingsPath::Judge) => breadcrumb(&root, &text.text("settings-category-judge")),
-        Some(SettingsPath::Play) => breadcrumb(&root, &text.text("settings-category-play")),
-        Some(SettingsPath::PlaySevenToNine) => format!(
-            "{} > {} > {}",
-            root,
-            text.text("settings-category-play"),
-            text.text("settings-category-seven-to-nine")
-        ),
-        Some(SettingsPath::PlayAssist) => format!(
-            "{} > {} > {}",
-            root,
-            text.text("settings-category-play"),
-            text.text("settings-category-assist")
-        ),
-        Some(SettingsPath::PlayAssistNote) => {
-            assist_breadcrumb(&root, text, "settings-category-assist-note")
+        Some(SettingsPath::Root | SettingsPath::Unknown(_)) | None => Vec::new(),
+        Some(SettingsPath::Tab(t)) => vec![tab(t)],
+        Some(SettingsPath::Heading(heading)) => {
+            vec![tab(heading.tab()), text.text(heading.label_key())]
         }
-        Some(SettingsPath::PlayAssistJudge) => {
-            assist_breadcrumb(&root, text, "settings-category-assist-judge")
+        Some(SettingsPath::Profile) => {
+            vec![tab(SettingsTab::System), text.text("settings-category-profile")]
         }
-        Some(SettingsPath::Display) => breadcrumb(&root, &text.text("settings-category-display")),
-        Some(SettingsPath::Video) => breadcrumb(&root, &text.text("settings-video-title")),
-        Some(SettingsPath::Input) => breadcrumb(&root, &text.text("settings-category-input")),
-        Some(SettingsPath::Select) => breadcrumb(&root, &text.text("settings-category-select")),
-        Some(SettingsPath::Replay) => breadcrumb(&root, &text.text("settings-category-replay")),
-        Some(SettingsPath::Ui) => breadcrumb(&root, &text.text("settings-category-ui")),
-        Some(SettingsPath::Profile) => breadcrumb(&root, &text.text("settings-category-profile")),
-        Some(SettingsPath::Skin) => breadcrumb(&root, &text.text("settings-category-skin")),
-        Some(SettingsPath::SkinSlot(target)) => format!(
-            "{} > {} > {}",
-            root,
-            text.text("settings-category-skin"),
-            target.scene_label(text)
-        ),
-        Some(SettingsPath::Library) => breadcrumb(&root, &text.text("settings-nav-library")),
+        Some(SettingsPath::Skin) => vec![text.text("settings-category-skin")],
+        Some(SettingsPath::SkinSlot(target)) => {
+            vec![text.text("settings-category-skin"), target.scene_label(text).to_string()]
+        }
         Some(SettingsPath::LibrarySongs) => {
-            library_breadcrumb(&root, text, "settings-song-folders")
+            vec![tab(SettingsTab::SongsData), text.text("settings-song-folders")]
         }
         Some(SettingsPath::LibraryTables) => {
-            library_breadcrumb(&root, text, "settings-tables-title")
+            vec![tab(SettingsTab::SongsData), text.text("settings-tables-title")]
         }
         Some(SettingsPath::LibraryDownloads) => {
-            library_breadcrumb(&root, text, "settings-downloads-title")
+            vec![tab(SettingsTab::SongsData), text.text("settings-downloads-title")]
         }
-        Some(SettingsPath::Ir) => breadcrumb(&root, &text.text("profile-ir-title")),
-        Some(SettingsPath::System) => breadcrumb(&root, &text.text("settings-category-system")),
-        Some(SettingsPath::KeysRoot) => breadcrumb(&root, &text.text("settings-category-keys")),
-        Some(SettingsPath::KeysCommonSelect) => format!(
-            "{} > {} > {}",
-            root,
-            text.text("settings-category-keys"),
-            text.text("profile-key-config-common-select")
-        ),
-        Some(SettingsPath::KeysPlay) => format!(
-            "{} > {} > {}",
-            root,
-            text.text("settings-category-keys"),
-            text.text("settings-nav-play")
-        ),
-        Some(SettingsPath::KeysResult) => format!(
-            "{} > {} > {}",
-            root,
-            text.text("settings-category-keys"),
-            text.text("settings-nav-result")
-        ),
+        Some(SettingsPath::Ir) => {
+            vec![tab(SettingsTab::SongsData), text.text("profile-ir-title")]
+        }
+        Some(SettingsPath::KeysRoot) => vec![text.text("settings-category-keys")],
+        Some(SettingsPath::KeysCommonSelect) => {
+            vec![text.text("settings-category-keys"), text.text("profile-key-config-common-select")]
+        }
+        Some(SettingsPath::KeysPlay) => {
+            vec![text.text("settings-category-keys"), text.text("settings-nav-play")]
+        }
+        Some(SettingsPath::KeysResult) => {
+            vec![text.text("settings-category-keys"), text.text("settings-nav-result")]
+        }
         Some(SettingsPath::KeysMode(key_mode)) => {
-            format!("{} > {} > {}", root, text.text("settings-category-keys"), key_mode.as_str())
+            vec![text.text("settings-category-keys"), key_mode.as_str().to_string()]
         }
-        Some(SettingsPath::Unknown(_)) => root,
     }
+}
+
+pub fn settings_breadcrumb_for_locale(path: &str, locale: AppLocale) -> String {
+    let mut names = vec![Localizer::new(locale).text("settings-category-root")];
+    names.extend(settings_path_names(path, locale));
+    names.join(" > ")
 }
 
 /// The settings folder's own name, as its bar shows it in the parent list.
 pub fn settings_folder_name_for_locale(path: &str, locale: AppLocale) -> String {
-    let key = match parse_settings_path(path) {
-        Some(SettingsPath::Root | SettingsPath::Unknown(_)) | None => "settings-category-root",
-        Some(SettingsPath::Volume) => "settings-category-volume",
-        Some(SettingsPath::Audio) => "settings-audio-title",
-        Some(SettingsPath::Judge) => "settings-category-judge",
-        Some(SettingsPath::Play) => "settings-category-play",
-        Some(SettingsPath::PlaySevenToNine) => "settings-category-seven-to-nine",
-        Some(SettingsPath::PlayAssist) => "settings-category-assist",
-        Some(SettingsPath::PlayAssistNote) => "settings-category-assist-note",
-        Some(SettingsPath::PlayAssistJudge) => "settings-category-assist-judge",
-        Some(SettingsPath::Display) => "settings-category-display",
-        Some(SettingsPath::Video) => "settings-video-title",
-        Some(SettingsPath::Input) => "settings-category-input",
-        Some(SettingsPath::Select) => "settings-category-select",
-        Some(SettingsPath::Replay) => "settings-category-replay",
-        Some(SettingsPath::Ui) => "settings-category-ui",
-        Some(SettingsPath::Profile) => "settings-category-profile",
-        Some(SettingsPath::Skin) => "settings-category-skin",
-        Some(SettingsPath::SkinSlot(target)) => {
-            return target.scene_label(Localizer::new(locale)).to_string();
-        }
-        Some(SettingsPath::Library) => "settings-nav-library",
-        Some(SettingsPath::LibrarySongs) => "settings-song-folders",
-        Some(SettingsPath::LibraryTables) => "settings-tables-title",
-        Some(SettingsPath::LibraryDownloads) => "settings-downloads-title",
-        Some(SettingsPath::Ir) => "profile-ir-title",
-        Some(SettingsPath::System) => "settings-category-system",
-        Some(SettingsPath::KeysRoot) => "settings-category-keys",
-        Some(SettingsPath::KeysCommonSelect) => "profile-key-config-common-select",
-        Some(SettingsPath::KeysPlay) => "settings-nav-play",
-        Some(SettingsPath::KeysResult) => "settings-nav-result",
-        Some(SettingsPath::KeysMode(key_mode)) => return key_mode.as_str().to_string(),
-    };
-    Localizer::new(locale).text(key)
-}
-
-fn breadcrumb(root: &str, section: &str) -> String {
-    format!("{root} > {section}")
-}
-
-fn library_breadcrumb(root: &str, text: Localizer, leaf_key: &str) -> String {
-    format!("{} > {} > {}", root, text.text("settings-nav-library"), text.text(leaf_key))
-}
-
-fn assist_breadcrumb(root: &str, text: Localizer, leaf_key: &str) -> String {
-    format!(
-        "{} > {} > {} > {}",
-        root,
-        text.text("settings-category-play"),
-        text.text("settings-category-assist"),
-        text.text(leaf_key)
-    )
+    settings_path_names(path, locale)
+        .pop()
+        .unwrap_or_else(|| Localizer::new(locale).text("settings-category-root"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -515,129 +413,25 @@ pub fn load_settings_items_for_config(
     let text = Localizer::new(locale);
     let settings_path = parse_settings_path(path);
     let mut items = match settings_path {
-        Some(SettingsPath::Root) => vec![
-            SelectItem::Folder {
-                path: CONFIG_VOLUME_PATH.to_string(),
-                name: text.text("settings-category-volume"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_AUDIO_PATH.to_string(),
-                name: text.text("settings-audio-title"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_JUDGE_PATH.to_string(),
-                name: text.text("settings-category-judge"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_PLAY_PATH.to_string(),
-                name: text.text("settings-category-play"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_DISPLAY_PATH.to_string(),
-                name: text.text("settings-category-display"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_VIDEO_PATH.to_string(),
-                name: text.text("settings-video-title"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_INPUT_PATH.to_string(),
-                name: text.text("settings-category-input"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_SELECT_PATH.to_string(),
-                name: text.text("settings-category-select"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_REPLAY_PATH.to_string(),
-                name: text.text("settings-category-replay"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_UI_PATH.to_string(),
-                name: text.text("settings-category-ui"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_PROFILE_PATH.to_string(),
-                name: text.text("settings-category-profile"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_SKIN_PATH.to_string(),
-                name: text.text("settings-category-skin"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_LIBRARY_PATH.to_string(),
-                name: text.text("settings-nav-library"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_IR_PATH.to_string(),
-                name: text.text("profile-ir-title"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_SYSTEM_PATH.to_string(),
-                name: text.text("settings-category-system"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::Folder {
-                path: CONFIG_KEYS_PATH.to_string(),
-                name: text.text("settings-category-keys"),
-                kind: SelectRowKind::SettingsFolder,
-                summary: None,
-            },
-            SelectItem::AdvancedSettings,
-        ],
-        Some(SettingsPath::Volume) => config_items(SettingsEntryId::VOLUME_ENTRIES),
-        Some(SettingsPath::Audio) => audio_items(app_config),
-        Some(SettingsPath::Judge) => config_items(SettingsEntryId::JUDGE_ENTRIES),
-        Some(SettingsPath::Play) => play_items(locale, profile_config),
-        Some(SettingsPath::PlaySevenToNine) => config_items(SettingsEntryId::SEVEN_TO_NINE_ENTRIES),
-        Some(SettingsPath::PlayAssist) => assist_items(locale),
-        Some(SettingsPath::PlayAssistNote) => config_items(SettingsEntryId::ASSIST_NOTE_ENTRIES),
-        Some(SettingsPath::PlayAssistJudge) => config_items(SettingsEntryId::ASSIST_JUDGE_ENTRIES),
-        Some(SettingsPath::Display) => display_items(profile_config),
-        Some(SettingsPath::Video) => app_config_items(AppSettingsEntryId::VIDEO_ENTRIES),
-        Some(SettingsPath::Input) => input_items(locale, app_config, extras),
-        Some(SettingsPath::Select) => {
-            let mut items = config_items(SettingsEntryId::SELECT_ENTRIES);
-            items.extend(app_config_items(AppSettingsEntryId::SELECT_ENTRIES));
+        Some(SettingsPath::Root) => {
+            let mut items: Vec<SelectItem> = SettingsTab::ALL
+                .into_iter()
+                .map(|tab| settings_folder(&tab_path(tab), text.text(tab.label_key())))
+                .collect();
+            items.push(settings_folder(CONFIG_KEYS_PATH, text.text("settings-category-keys")));
+            items.push(settings_folder(CONFIG_SKIN_PATH, text.text("settings-category-skin")));
+            items.push(SelectItem::AdvancedSettings);
             items
         }
-        Some(SettingsPath::Replay) => config_items(SettingsEntryId::REPLAY_ENTRIES),
-        Some(SettingsPath::Ui) => config_items(SettingsEntryId::UI_ENTRIES),
+        Some(SettingsPath::Tab(tab)) => tab_items(tab, locale, app_config, profile_config),
+        Some(SettingsPath::Heading(heading)) => {
+            heading_items(heading, locale, app_config, profile_config, extras)
+        }
         Some(SettingsPath::Profile) => profile_items(locale, profile_config, extras),
         Some(SettingsPath::Skin) => skin_folder_items(locale),
         Some(SettingsPath::SkinSlot(target)) => {
             skin_slot_items(locale, target, profile_config, extras)
         }
-        Some(SettingsPath::Library) => library_folder_items(locale),
         Some(SettingsPath::LibrarySongs) => {
             library::song_folder_items(locale, app_config, profile_config)
         }
@@ -649,9 +443,6 @@ pub fn load_settings_items_for_config(
         }
         Some(SettingsPath::Ir) => {
             library::ir_folder_items(locale, app_config, profile_config, extras)
-        }
-        Some(SettingsPath::System) => {
-            library::system_folder_items(locale, app_config, profile_config)
         }
         Some(SettingsPath::KeysRoot) => key_mode_folder_items(locale),
         Some(SettingsPath::KeysCommonSelect) => {
@@ -687,63 +478,97 @@ fn settings_folder(path: &str, name: String) -> SelectItem {
     }
 }
 
-fn audio_items(app_config: &AppConfig) -> Vec<SelectItem> {
-    let mut entries = vec![AppSettingsEntryId::AudioBackend];
-    if app_config.audio.backend == AudioBackend::Wasapi {
-        entries.push(AppSettingsEntryId::AudioOutputMode);
+/// A tab folder: its catalog headings in the BMZ menu's order, then the lists and
+/// actions that are not catalog entries (songs, tables, IR, profiles, ...).
+fn tab_items(
+    tab: SettingsTab,
+    locale: AppLocale,
+    app_config: &AppConfig,
+    profile_config: &ProfileConfig,
+) -> Vec<SelectItem> {
+    let text = Localizer::new(locale);
+    let mut items: Vec<SelectItem> = SettingsHeading::ALL
+        .iter()
+        .copied()
+        .filter(|heading| heading.tab() == tab)
+        .map(|heading| settings_folder(&heading_path(heading), text.text(heading.label_key())))
+        .collect();
+    match tab {
+        SettingsTab::SongsData => {
+            for (path, label) in [
+                (CONFIG_LIBRARY_SONGS_PATH, "settings-song-folders"),
+                (CONFIG_LIBRARY_TABLES_PATH, "settings-tables-title"),
+                (CONFIG_LIBRARY_DOWNLOADS_PATH, "settings-downloads-title"),
+                (CONFIG_IR_PATH, "profile-ir-title"),
+            ] {
+                items.push(settings_folder(path, text.text(label)));
+            }
+            items.extend(library::library_root_actions(locale));
+        }
+        SettingsTab::System => {
+            items
+                .push(settings_folder(CONFIG_PROFILE_PATH, text.text("settings-category-profile")));
+            items.extend(library::system_folder_items(locale, app_config, profile_config));
+        }
+        _ => {}
     }
-    entries.push(AppSettingsEntryId::AudioSampleRate);
-    entries.push(AppSettingsEntryId::AudioBufferMode);
-    if app_config.audio.buffer_size_mode == AudioBufferSizeMode::Fixed {
-        entries.push(AppSettingsEntryId::AudioBufferSize);
-    }
-    if app_config.audio.backend == AudioBackend::Asio {
-        entries.push(AppSettingsEntryId::AudioAsioDriver);
-        entries.push(AppSettingsEntryId::AudioOutputChannelPair);
-    } else {
-        entries.push(AppSettingsEntryId::AudioOutputDevice);
-    }
-    let mut items = app_config_items(&entries);
-    items.push(SelectItem::ApplyAudioSettings);
     items
 }
 
-fn play_items(locale: AppLocale, profile_config: &ProfileConfig) -> Vec<SelectItem> {
+/// The items of one catalog heading, in the catalog's order. Rows that depend on another
+/// setting (audio backend, hi-speed preset) follow the same conditions as the BMZ menu.
+fn heading_items(
+    heading: SettingsHeading,
+    locale: AppLocale,
+    app_config: &AppConfig,
+    profile_config: &ProfileConfig,
+    extras: &SettingsFolderExtras,
+) -> Vec<SelectItem> {
     let text = Localizer::new(locale);
+    let preset = profile_config.lane.hispeed_config();
     let mut items = Vec::new();
-    for entry_id in SettingsEntryId::PLAY_ENTRIES {
-        // 判定プラグインは「プラグイン」モードで選ぶ（Issue #143）。ここは内蔵ルールだけ。
-        if *entry_id == SettingsEntryId::RuleMode {
-            items.push(library::judge_choice_row(text, profile_config));
-            continue;
+    for entry in entries_under(heading).filter(|entry| entry.folder) {
+        match entry.id {
+            CatalogId::Profile(SettingsEntryId::RuleMode) => {
+                // 判定プラグインは「プラグイン」モードで選ぶ（Issue #143）。ここは内蔵ルールだけ。
+                items.push(library::judge_choice_row(text, profile_config));
+            }
+            CatalogId::Profile(entry_id) => {
+                if heading == SettingsHeading::HispeedLane
+                    && !entry_id.visible_for_hispeed_config(preset)
+                {
+                    continue;
+                }
+                items.push(SelectItem::Config(ConfigSelectRow { entry_id }));
+            }
+            CatalogId::App(entry_id) => {
+                if audio_entry_hidden(entry_id, app_config) {
+                    continue;
+                }
+                items.push(SelectItem::AppConfig(AppConfigSelectRow { entry_id }));
+            }
         }
-        items.push(SelectItem::Config(ConfigSelectRow { entry_id: *entry_id }));
-        if *entry_id == SettingsEntryId::KeyModeConversion {
-            items.push(settings_folder(
-                CONFIG_PLAY_SEVEN_TO_NINE_PATH,
-                text.text("settings-category-seven-to-nine"),
-            ));
-            items.push(settings_folder(
-                CONFIG_PLAY_ASSIST_PATH,
-                text.text("settings-category-assist"),
-            ));
-        }
+    }
+    match heading {
+        SettingsHeading::AudioOutput => items.push(SelectItem::ApplyAudioSettings),
+        SettingsHeading::InputDevices => items.extend(controller_rows(locale, app_config, extras)),
+        _ => {}
     }
     items
 }
 
-fn assist_items(locale: AppLocale) -> Vec<SelectItem> {
-    let text = Localizer::new(locale);
-    let mut items = config_items(SettingsEntryId::ASSIST_ENTRIES);
-    items.push(settings_folder(
-        CONFIG_PLAY_ASSIST_NOTE_PATH,
-        text.text("settings-category-assist-note"),
-    ));
-    items.push(settings_folder(
-        CONFIG_PLAY_ASSIST_JUDGE_PATH,
-        text.text("settings-category-assist-judge"),
-    ));
-    items
+/// The audio rows that apply only to some backends or buffer modes.
+fn audio_entry_hidden(entry_id: AppSettingsEntryId, app_config: &AppConfig) -> bool {
+    let audio = &app_config.audio;
+    match entry_id {
+        AppSettingsEntryId::AudioOutputMode => audio.backend != AudioBackend::Wasapi,
+        AppSettingsEntryId::AudioBufferSize => audio.buffer_size_mode != AudioBufferSizeMode::Fixed,
+        AppSettingsEntryId::AudioAsioDriver | AppSettingsEntryId::AudioOutputChannelPair => {
+            audio.backend != AudioBackend::Asio
+        }
+        AppSettingsEntryId::AudioOutputDevice => audio.backend == AudioBackend::Asio,
+        _ => false,
+    }
 }
 
 fn key_mode_folder_items(locale: AppLocale) -> Vec<SelectItem> {
@@ -796,14 +621,14 @@ fn key_binding_items(key_mode: KeyMode) -> Vec<SelectItem> {
     hispeed_rows.chain(binding_rows).collect()
 }
 
-fn input_items(
+/// Controller assignment rows of the input devices heading.
+fn controller_rows(
     locale: AppLocale,
     app_config: &AppConfig,
     extras: &SettingsFolderExtras,
 ) -> Vec<SelectItem> {
     let text = Localizer::new(locale);
-    let mut items = config_items(SettingsEntryId::INPUT_ENTRIES);
-    items.extend(app_config_items(AppSettingsEntryId::INPUT_ENTRIES));
+    let mut items = Vec::new();
     for (slot, label_key) in
         [(0usize, "settings-input-controller-1p"), (1usize, "settings-input-controller-2p")]
     {
@@ -885,20 +710,6 @@ fn profile_items(
     ]
 }
 
-fn library_folder_items(locale: AppLocale) -> Vec<SelectItem> {
-    let text = Localizer::new(locale);
-    let mut items: Vec<SelectItem> = [
-        (CONFIG_LIBRARY_SONGS_PATH, "settings-song-folders"),
-        (CONFIG_LIBRARY_TABLES_PATH, "settings-tables-title"),
-        (CONFIG_LIBRARY_DOWNLOADS_PATH, "settings-downloads-title"),
-    ]
-    .into_iter()
-    .map(|(path, label)| settings_folder(path, text.text(label)))
-    .collect();
-    items.extend(library::library_root_actions(locale));
-    items
-}
-
 fn skin_folder_items(locale: AppLocale) -> Vec<SelectItem> {
     let text = Localizer::new(locale);
     Lr2SkinTarget::ALL
@@ -961,64 +772,46 @@ fn skin_slot_items(
     items
 }
 
-fn config_items(entries: &'static [SettingsEntryId]) -> Vec<SelectItem> {
-    entries
-        .iter()
-        .copied()
-        .map(|entry_id| SelectItem::Config(ConfigSelectRow { entry_id }))
-        .collect()
-}
-
-fn display_items(profile: &ProfileConfig) -> Vec<SelectItem> {
-    let preset = profile.lane.hispeed_config();
-    SettingsEntryId::DISPLAY_ENTRIES
-        .iter()
-        .copied()
-        .filter(|entry_id| entry_id.visible_for_hispeed_config(preset))
-        .map(|entry_id| SelectItem::Config(ConfigSelectRow { entry_id }))
-        .collect()
-}
-
-fn app_config_items(entries: &[AppSettingsEntryId]) -> Vec<SelectItem> {
-    entries
-        .iter()
-        .copied()
-        .map(|entry_id| SelectItem::AppConfig(AppConfigSelectRow { entry_id }))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::key_config::{KeyBindingSlot, ScratchDirection};
     use crate::config::profile_config::{InputActionConfig, LaneConfig};
 
+    fn heading_path_of(heading: SettingsHeading) -> String {
+        heading_path(heading)
+    }
+
+    fn items_of(heading: SettingsHeading) -> Vec<SelectItem> {
+        load_settings_items(&heading_path_of(heading))
+    }
+
+    fn config_ids(items: &[SelectItem]) -> Vec<SettingsEntryId> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                SelectItem::Config(row) => Some(row.entry_id),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn parse_settings_paths() {
         assert_eq!(parse_settings_path(CONFIG_ROOT_PATH), Some(SettingsPath::Root));
-        assert_eq!(parse_settings_path(CONFIG_VOLUME_PATH), Some(SettingsPath::Volume));
-        assert_eq!(parse_settings_path(CONFIG_AUDIO_PATH), Some(SettingsPath::Audio));
-        assert_eq!(parse_settings_path(CONFIG_JUDGE_PATH), Some(SettingsPath::Judge));
-        assert_eq!(parse_settings_path(CONFIG_PLAY_PATH), Some(SettingsPath::Play));
-        assert_eq!(
-            parse_settings_path(CONFIG_PLAY_SEVEN_TO_NINE_PATH),
-            Some(SettingsPath::PlaySevenToNine)
-        );
-        assert_eq!(parse_settings_path(CONFIG_PLAY_ASSIST_PATH), Some(SettingsPath::PlayAssist));
-        assert_eq!(
-            parse_settings_path(CONFIG_PLAY_ASSIST_NOTE_PATH),
-            Some(SettingsPath::PlayAssistNote)
-        );
-        assert_eq!(
-            parse_settings_path(CONFIG_PLAY_ASSIST_JUDGE_PATH),
-            Some(SettingsPath::PlayAssistJudge)
-        );
-        assert_eq!(parse_settings_path(CONFIG_DISPLAY_PATH), Some(SettingsPath::Display));
-        assert_eq!(parse_settings_path(CONFIG_VIDEO_PATH), Some(SettingsPath::Video));
-        assert_eq!(parse_settings_path(CONFIG_INPUT_PATH), Some(SettingsPath::Input));
-        assert_eq!(parse_settings_path(CONFIG_SELECT_PATH), Some(SettingsPath::Select));
-        assert_eq!(parse_settings_path(CONFIG_REPLAY_PATH), Some(SettingsPath::Replay));
-        assert_eq!(parse_settings_path(CONFIG_UI_PATH), Some(SettingsPath::Ui));
+        for tab in SettingsTab::ALL {
+            assert_eq!(parse_settings_path(&tab_path(tab)), Some(SettingsPath::Tab(tab)));
+        }
+        for heading in SettingsHeading::ALL {
+            assert_eq!(
+                parse_settings_path(&heading_path(*heading)),
+                Some(SettingsPath::Heading(*heading))
+            );
+        }
+        assert!(matches!(
+            parse_settings_path("bmz-settings:heading:nope"),
+            Some(SettingsPath::Unknown(_))
+        ));
         assert_eq!(parse_settings_path(CONFIG_KEYS_PATH), Some(SettingsPath::KeysRoot));
         assert_eq!(
             parse_settings_path(CONFIG_KEYS_COMMON_SELECT_PATH),
@@ -1036,29 +829,175 @@ mod tests {
     }
 
     #[test]
-    fn settings_root_lists_categories() {
+    fn settings_root_lists_the_catalog_tabs_then_keys_and_skin() {
         let items = load_settings_items(CONFIG_ROOT_PATH);
-        assert_eq!(items.len(), 18);
+        // close + 5 tabs + key bindings + skin + advanced settings
+        assert_eq!(items.len(), 1 + SettingsTab::ALL.len() + 3);
         assert!(matches!(items.first(), Some(SelectItem::SettingsClose)));
         assert!(matches!(
             settings_root_item(),
             SelectItem::Folder { kind: SelectRowKind::SettingsRoot, .. }
         ));
         assert!(matches!(items.last(), Some(SelectItem::AdvancedSettings)));
-        assert!(matches!(
-            &items[1],
-            SelectItem::Folder { name, .. } if name == "音量"
-        ));
-
+        for (index, tab) in SettingsTab::ALL.into_iter().enumerate() {
+            assert!(matches!(
+                &items[1 + index],
+                SelectItem::Folder { path, .. } if *path == tab_path(tab)
+            ));
+        }
         let english = load_settings_items_for_locale(CONFIG_ROOT_PATH, AppLocale::En);
         assert!(matches!(
             &english[1],
-            SelectItem::Folder { name, .. } if name == "Volume"
+            SelectItem::Folder { name, .. } if name == "Gameplay"
+        ));
+        assert!(matches!(
+            &english[6],
+            SelectItem::Folder { path, .. } if path == CONFIG_KEYS_PATH
         ));
         assert_eq!(
             settings_breadcrumb_for_locale(CONFIG_KEYS_COMMON_SELECT_PATH, AppLocale::Ko),
             "설정 > 키 설정 > 공통 / 곡 선택"
         );
+        assert_eq!(
+            settings_breadcrumb_for_locale(&heading_path(SettingsHeading::Volume), AppLocale::En),
+            "Settings > Display & Audio > Volume"
+        );
+    }
+
+    #[test]
+    fn settings_tab_folders_list_their_headings_in_catalog_order() {
+        for tab in SettingsTab::ALL {
+            let items = load_settings_items(&tab_path(tab));
+            assert!(matches!(items.first(), Some(SelectItem::SettingsBack)));
+            let headings: Vec<_> = items
+                .iter()
+                .filter_map(|item| match item {
+                    SelectItem::Folder { path, .. } => match parse_settings_path(path) {
+                        Some(SettingsPath::Heading(heading)) => Some(heading),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            let expected: Vec<_> = SettingsHeading::ALL
+                .iter()
+                .copied()
+                .filter(|heading| heading.tab() == tab)
+                .collect();
+            assert_eq!(headings, expected, "{tab:?}");
+        }
+        let songs = load_settings_items(&tab_path(SettingsTab::SongsData));
+        for path in [
+            CONFIG_LIBRARY_SONGS_PATH,
+            CONFIG_LIBRARY_TABLES_PATH,
+            CONFIG_LIBRARY_DOWNLOADS_PATH,
+            CONFIG_IR_PATH,
+        ] {
+            assert!(songs.iter().any(|item| matches!(
+                item,
+                SelectItem::Folder { path: found, .. } if found == path
+            )));
+        }
+        assert!(songs.iter().any(|item| matches!(
+            item,
+            SelectItem::SettingsAction(row) if row.kind == SettingsActionKind::OpenDataMigration
+        )));
+        let system = load_settings_items(&tab_path(SettingsTab::System));
+        assert!(system.iter().any(|item| matches!(
+            item,
+            SelectItem::Folder { path, .. } if path == CONFIG_PROFILE_PATH
+        )));
+        assert!(system.iter().any(|item| matches!(
+            item,
+            SelectItem::SettingsChoice(row) if row.target == SettingsChoiceTarget::LogLevel
+        )));
+    }
+
+    #[test]
+    fn heading_folders_list_exactly_the_catalog_entries() {
+        // Rows that depend on another setting are checked by their own tests below.
+        let conditional = [SettingsHeading::AudioOutput, SettingsHeading::HispeedLane];
+        for heading in SettingsHeading::ALL {
+            if conditional.contains(heading) {
+                continue;
+            }
+            let items = items_of(*heading);
+            assert!(matches!(items.first(), Some(SelectItem::SettingsBack)), "{heading:?}");
+            let listed: Vec<CatalogId> = items
+                .iter()
+                .filter_map(|item| match item {
+                    SelectItem::Config(row) => Some(CatalogId::Profile(row.entry_id)),
+                    SelectItem::AppConfig(row) => Some(CatalogId::App(row.entry_id)),
+                    _ => None,
+                })
+                .collect();
+            let mut expected: Vec<CatalogId> = entries_under(*heading)
+                .filter(|entry| entry.folder)
+                .map(|entry| entry.id)
+                .collect();
+            if *heading == SettingsHeading::Judge {
+                // The rule is a choice row (judge plugins are chosen in plugin mode).
+                expected.retain(|id| *id != CatalogId::Profile(SettingsEntryId::RuleMode));
+            }
+            assert_eq!(listed, expected, "{heading:?}");
+        }
+    }
+
+    /// Every catalog entry that has a folder row is reached from the root by folder rows
+    /// alone (the controller can enter a folder and go back, nothing else), under any
+    /// audio backend and hi-speed preset.
+    #[test]
+    fn every_folder_catalog_entry_is_reachable_from_the_root() {
+        use crate::config::profile_config::HispeedConfigPreset;
+        use std::collections::HashSet;
+
+        let mut reached: HashSet<CatalogId> = HashSet::new();
+        let presets = [
+            HispeedConfigPreset::Normal,
+            HispeedConfigPreset::Classic,
+            HispeedConfigPreset::Floating,
+            HispeedConfigPreset::NormalFloating,
+        ];
+        for preset in presets {
+            for asio in [false, true] {
+                let mut app_config = AppConfig::default();
+                app_config.audio.backend =
+                    if asio { AudioBackend::Asio } else { AudioBackend::Wasapi };
+                app_config.audio.buffer_size_mode = AudioBufferSizeMode::Fixed;
+                let mut profile = ProfileConfig::new_default("default", "Default", 0);
+                profile.lane.set_hispeed_config(preset);
+                let mut pending = vec![CONFIG_ROOT_PATH.to_string()];
+                let mut visited = HashSet::new();
+                while let Some(path) = pending.pop() {
+                    if !visited.insert(path.clone()) {
+                        continue;
+                    }
+                    for item in load_settings_items_for_config(
+                        &path,
+                        AppLocale::Ja,
+                        &app_config,
+                        &profile,
+                        &SettingsFolderExtras::EMPTY,
+                    ) {
+                        match item {
+                            SelectItem::Folder { path, .. } => pending.push(path),
+                            SelectItem::Config(row) => {
+                                reached.insert(CatalogId::Profile(row.entry_id));
+                            }
+                            SelectItem::AppConfig(row) => {
+                                reached.insert(CatalogId::App(row.entry_id));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        // The rule is a choice row in the judge heading, not the raw entry.
+        reached.insert(CatalogId::Profile(SettingsEntryId::RuleMode));
+        for entry in crate::config::settings_catalog::CATALOG.iter().filter(|entry| entry.folder) {
+            assert!(reached.contains(&entry.id), "{:?} is not reachable in the folder", entry.id);
+        }
     }
 
     #[test]
@@ -1066,8 +1005,9 @@ mod tests {
         let mut app_config = AppConfig::default();
         app_config.audio.backend = AudioBackend::Wasapi;
         let profile = ProfileConfig::new_default("default", "Default", 0);
+        let path = heading_path(SettingsHeading::AudioOutput);
         let wasapi = load_settings_items_for_config(
-            CONFIG_AUDIO_PATH,
+            &path,
             AppLocale::Ja,
             &app_config,
             &profile,
@@ -1082,7 +1022,7 @@ mod tests {
 
         app_config.audio.backend = AudioBackend::Asio;
         let asio = load_settings_items_for_config(
-            CONFIG_AUDIO_PATH,
+            &path,
             AppLocale::Ja,
             &app_config,
             &profile,
@@ -1106,42 +1046,35 @@ mod tests {
     }
 
     #[test]
-    fn settings_video_lists_every_video_entry() {
-        let items = load_settings_items(CONFIG_VIDEO_PATH);
-        assert_eq!(items.len(), AppSettingsEntryId::VIDEO_ENTRIES.len() + 1);
-        for entry_id in AppSettingsEntryId::VIDEO_ENTRIES {
-            assert!(items.iter().any(|item| matches!(
-                item,
-                SelectItem::AppConfig(row) if row.entry_id == *entry_id
-            )));
+    fn settings_video_headings_list_every_video_entry() {
+        let mut listed = Vec::new();
+        for heading in [SettingsHeading::Window, SettingsHeading::Rendering] {
+            for item in items_of(heading) {
+                if let SelectItem::AppConfig(row) = item {
+                    listed.push(row.entry_id);
+                }
+            }
         }
+        assert_eq!(listed, AppSettingsEntryId::VIDEO_ENTRIES);
     }
 
     #[test]
     fn settings_select_lists_random_select_and_random_mix_options() {
-        let items = load_settings_items(CONFIG_SELECT_PATH);
-        assert_eq!(
-            items.len(),
-            SettingsEntryId::SELECT_ENTRIES.len() + AppSettingsEntryId::SELECT_ENTRIES.len() + 1
-        );
+        let items = items_of(SettingsHeading::SelectSongs);
         assert!(matches!(items.first(), Some(SelectItem::SettingsBack)));
-        assert!(items.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row) if row.entry_id == SettingsEntryId::SelectRandomSelect
-        )));
-        assert!(items.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row) if row.entry_id == SettingsEntryId::RandomMixTargetLevel
-        )));
-        assert!(items.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row) if row.entry_id == SettingsEntryId::RandomMixStages
-        )));
+        let ids = config_ids(&items);
+        assert!(ids.contains(&SettingsEntryId::SelectRandomSelect));
+        assert!(ids.contains(&SettingsEntryId::RandomMixTargetLevel));
+        assert!(ids.contains(&SettingsEntryId::RandomMixStages));
+        let rivals = config_ids(&items_of(SettingsHeading::Rivals));
+        assert_eq!(rivals, [SettingsEntryId::ChartReplicationMode]);
+        let behavior = items_of(SettingsHeading::SelectBehavior);
+        assert_eq!(behavior.len(), AppSettingsEntryId::SELECT_ENTRIES.len() + 1);
     }
 
     #[test]
     fn settings_volume_folder_includes_auto_keysound_entries() {
-        let items = load_settings_items(CONFIG_VOLUME_PATH);
+        let items = items_of(SettingsHeading::Volume);
         for id in [
             SettingsEntryId::AutoKeysound,
             SettingsEntryId::AutoKeysoundFallback,
@@ -1158,21 +1091,10 @@ mod tests {
 
     #[test]
     fn settings_volume_lists_entries() {
-        let items = load_settings_items(CONFIG_VOLUME_PATH);
+        let items = items_of(SettingsHeading::Volume);
         assert_eq!(items.len(), SettingsEntryId::VOLUME_ENTRIES.len() + 1);
         assert!(matches!(items.first(), Some(SelectItem::SettingsBack)));
-        assert!(
-            matches!(&items[1], SelectItem::Config(row) if row.entry_id == SettingsEntryId::NormalizeChartVolume)
-        );
-        assert!(
-            matches!(&items[2], SelectItem::Config(row) if row.entry_id == SettingsEntryId::NormalizeSystemBgmVolume)
-        );
-        assert!(
-            matches!(&items[3], SelectItem::Config(row) if row.entry_id == SettingsEntryId::MasterVolume)
-        );
-        assert!(matches!(
-            items.last(), Some(SelectItem::Config(row)) if row.entry_id == SettingsEntryId::AutoKeysoundMine
-        ));
+        assert_eq!(config_ids(&items), SettingsEntryId::VOLUME_ENTRIES);
     }
 
     #[test]
@@ -1364,73 +1286,51 @@ mod tests {
     }
 
     #[test]
-    fn settings_play_lists_gauge_entry() {
-        let items = load_settings_items(CONFIG_PLAY_PATH);
-        // RULE MODE は「判定」の行になる。
-        assert_eq!(items.len(), SettingsEntryId::PLAY_ENTRIES.len() + 3);
-        assert!(items.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row) if row.entry_id == SettingsEntryId::Gauge
-        )));
-        assert!(items.iter().any(|item| matches!(
+    fn settings_play_headings_list_gauge_rule_and_layout_entries() {
+        let judge = items_of(SettingsHeading::Judge);
+        // The rule is a choice row, never the raw RULE MODE entry.
+        assert!(judge.iter().any(|item| matches!(
             item,
             SelectItem::SettingsChoice(row) if row.target == SettingsChoiceTarget::Judge
         )));
-        assert!(!items.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row)
-                if row.entry_id == SettingsEntryId::RuleMode
-        )));
-        assert!(items.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row) if row.entry_id == SettingsEntryId::LnModePolicy
-        )));
-        assert!(!items.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row) if row.entry_id == SettingsEntryId::Assist
-        )));
-        assert!(items.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row) if row.entry_id == SettingsEntryId::SessionMode
-        )));
-        assert!(items.iter().any(|item| matches!(
-            item,
-            SelectItem::Folder { path, .. } if path == CONFIG_PLAY_SEVEN_TO_NINE_PATH
-        )));
-        assert!(items.iter().any(|item| matches!(
-            item,
-            SelectItem::Folder { path, .. } if path == CONFIG_PLAY_ASSIST_PATH
-        )));
+        assert!(!config_ids(&judge).contains(&SettingsEntryId::RuleMode));
+        assert!(config_ids(&items_of(SettingsHeading::Gauge)).contains(&SettingsEntryId::Gauge));
+        let layout = config_ids(&items_of(SettingsHeading::Layout));
+        for id in [
+            SettingsEntryId::LnModePolicy,
+            SettingsEntryId::SessionMode,
+            SettingsEntryId::SevenToNineRuleMode,
+        ] {
+            assert!(layout.contains(&id), "{id:?}");
+        }
+        for heading in SettingsHeading::ALL {
+            assert!(
+                !config_ids(&items_of(*heading)).contains(&SettingsEntryId::Assist),
+                "the legacy ASSIST row is on no surface"
+            );
+        }
     }
 
     #[test]
-    fn settings_play_subfolders_list_conversion_and_assist_fields() {
-        let seven_to_nine = load_settings_items(CONFIG_PLAY_SEVEN_TO_NINE_PATH);
-        assert_eq!(seven_to_nine.len(), SettingsEntryId::SEVEN_TO_NINE_ENTRIES.len() + 1);
-        assert!(seven_to_nine.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row) if row.entry_id == SettingsEntryId::SevenToNineRuleMode
-        )));
-
-        let assist = load_settings_items(CONFIG_PLAY_ASSIST_PATH);
-        assert_eq!(assist.len(), SettingsEntryId::ASSIST_ENTRIES.len() + 3);
-        assert!(assist.iter().any(|item| matches!(
-            item,
-            SelectItem::Folder { path, .. } if path == CONFIG_PLAY_ASSIST_NOTE_PATH
-        )));
-        assert!(assist.iter().any(|item| matches!(
-            item,
-            SelectItem::Folder { path, .. } if path == CONFIG_PLAY_ASSIST_JUDGE_PATH
-        )));
-
-        let note = load_settings_items(CONFIG_PLAY_ASSIST_NOTE_PATH);
-        assert_eq!(note.len(), SettingsEntryId::ASSIST_NOTE_ENTRIES.len() + 1);
-        let judge = load_settings_items(CONFIG_PLAY_ASSIST_JUDGE_PATH);
-        assert_eq!(judge.len(), SettingsEntryId::ASSIST_JUDGE_ENTRIES.len() + 1);
+    fn settings_assist_heading_lists_every_assist_field() {
+        let assist = config_ids(&items_of(SettingsHeading::Assist));
+        let mut expected = SettingsEntryId::ASSIST_ENTRIES.to_vec();
+        expected.extend(SettingsEntryId::ASSIST_NOTE_ENTRIES);
+        expected.extend(SettingsEntryId::ASSIST_JUDGE_ENTRIES);
+        // FREQ / FREQ AUDIO are playback speed; the catalog files them under "during play".
+        let in_play = config_ids(&items_of(SettingsHeading::InPlay));
+        for id in expected {
+            let heading_list = if matches!(id, SettingsEntryId::Freq | SettingsEntryId::FreqAudio) {
+                &in_play
+            } else {
+                &assist
+            };
+            assert!(heading_list.contains(&id), "{id:?}");
+        }
     }
 
     #[test]
-    fn settings_display_starts_with_hispeed_config_and_hides_unused_hispeed_entries() {
+    fn settings_hispeed_heading_starts_with_hispeed_config_and_hides_unused_entries() {
         let app_config = AppConfig::default();
         let mut profile = ProfileConfig::new_default("default", "Default", 0);
         let common = [
@@ -1444,7 +1344,6 @@ mod tests {
             SettingsEntryId::ConstantFadeMs,
             SettingsEntryId::HispeedTransitionMs,
             SettingsEntryId::InvertE2KeyGreenNumber,
-            SettingsEntryId::ShowHiddenNotes,
         ];
         let cases = [
             (
@@ -1515,7 +1414,7 @@ mod tests {
         for (preset, mut expected) in cases {
             profile.lane.set_hispeed_config(preset);
             let items = load_settings_items_for_config(
-                CONFIG_DISPLAY_PATH,
+                &heading_path(SettingsHeading::HispeedLane),
                 AppLocale::Ja,
                 &app_config,
                 &profile,
@@ -1529,37 +1428,32 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             expected.extend(common);
+            expected.extend(SettingsEntryId::HISPEED_8K_ENTRIES);
             assert_eq!(actual, expected, "{preset:?}");
         }
     }
 
     #[test]
-    fn settings_input_lists_supported_entries() {
-        let items = load_settings_items(CONFIG_INPUT_PATH);
-        // back + profile entries + app entries + 1P / 2P controller + 3 operations
-        assert_eq!(
-            items.len(),
-            SettingsEntryId::INPUT_ENTRIES.len() + AppSettingsEntryId::INPUT_ENTRIES.len() + 6
-        );
-        assert!(matches!(items.first(), Some(SelectItem::SettingsBack)));
-        assert!(items.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row)
-                if row.entry_id == SettingsEntryId::AnalogScratchSensitivity1P
-        )));
-        assert!(items.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row) if row.entry_id == SettingsEntryId::KeyboardReleaseBounceMs
-        )));
-        assert!(items.iter().any(|item| matches!(
-            item,
-            SelectItem::Config(row) if row.entry_id == SettingsEntryId::ControllerReleaseBounceMs
-        )));
+    fn settings_input_headings_list_supported_entries() {
+        let mut profile_ids = Vec::new();
+        for heading in [
+            SettingsHeading::SelectInput,
+            SettingsHeading::AnalogScratch,
+            SettingsHeading::LaneCoverControl,
+            SettingsHeading::Chatter,
+        ] {
+            profile_ids.extend(config_ids(&items_of(heading)));
+        }
+        assert_eq!(profile_ids, SettingsEntryId::INPUT_ENTRIES);
+        let devices = items_of(SettingsHeading::InputDevices);
+        // back + app entries + 1P / 2P controller + 3 operations
+        assert_eq!(devices.len(), AppSettingsEntryId::INPUT_ENTRIES.len() + 6);
+        assert!(matches!(devices.first(), Some(SelectItem::SettingsBack)));
     }
 
     #[test]
     fn settings_replay_lists_slot_rules() {
-        let items = load_settings_items(CONFIG_REPLAY_PATH);
+        let items = items_of(SettingsHeading::Replay);
         assert_eq!(items.len(), SettingsEntryId::REPLAY_ENTRIES.len() + 1);
         assert!(matches!(items.first(), Some(SelectItem::SettingsBack)));
         assert!(items.iter().any(|item| matches!(
@@ -1570,7 +1464,7 @@ mod tests {
 
     #[test]
     fn settings_ui_lists_language_and_fps() {
-        let items = load_settings_items(CONFIG_UI_PATH);
+        let items = items_of(SettingsHeading::LanguageUi);
         assert_eq!(items.len(), SettingsEntryId::UI_ENTRIES.len() + 1);
         assert!(items.iter().any(|item| matches!(
             item,
@@ -1652,7 +1546,7 @@ mod tests {
             ..Default::default()
         };
         let items = load_settings_items_for_config(
-            CONFIG_INPUT_PATH,
+            &heading_path(SettingsHeading::InputDevices),
             AppLocale::Ja,
             &app_config,
             &profile,

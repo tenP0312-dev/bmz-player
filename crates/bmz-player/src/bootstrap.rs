@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use bmz_core::time::TimeUs;
 
 use crate::config::app_config::{AppConfig, PathEntry};
-use crate::config::load::{load_app_config, load_profile_config};
+use crate::config::load::{load_app_config, load_profile_config_with_skin_paths};
 use crate::config::profile_config::ProfileConfig;
 use crate::config::save::{save_app_config, save_profile_config};
 use crate::paths::{
@@ -53,7 +53,7 @@ pub(crate) mod profile_tests;
 impl PreparedProfile {
     pub(crate) fn load(app_paths: &AppPaths, id: &str) -> Result<Self> {
         let paths = resolve_profile_paths(app_paths, id)?;
-        let config = load_profile_config(&paths.profile_toml)
+        let config = load_profile_config_with_skin_paths(&paths.profile_toml, app_paths)
             .with_context(|| format!("failed to load profile {id}"))?;
         if config.id != id {
             bail!("profile id mismatch: expected {id}, found {}", config.id);
@@ -246,10 +246,10 @@ pub(crate) fn bootstrap_with_paths_mode(
     }
     profile_paths.ensure_dirs()?;
     let profile_config = if profile_id_override.is_some() {
-        load_profile_config(&profile_paths.profile_toml)
+        load_profile_config_with_skin_paths(&profile_paths.profile_toml, &app_paths)
             .with_context(|| format!("failed to load profile {profile_id}"))?
     } else {
-        load_or_create_profile_config(&profile_paths, &profile_id)?
+        load_or_create_profile_config(&profile_paths, &app_paths, &profile_id)?
     };
     tracing::info!(
         profile_id,
@@ -403,9 +403,13 @@ fn bundled_sample_song_root(app_paths: &AppPaths) -> Option<PathBuf> {
     root.is_dir().then_some(root)
 }
 
-fn load_or_create_profile_config(paths: &ProfilePaths, profile_id: &str) -> Result<ProfileConfig> {
+fn load_or_create_profile_config(
+    paths: &ProfilePaths,
+    app_paths: &AppPaths,
+    profile_id: &str,
+) -> Result<ProfileConfig> {
     if paths.profile_toml.exists() {
-        return load_profile_config(&paths.profile_toml);
+        return load_profile_config_with_skin_paths(&paths.profile_toml, app_paths);
     }
 
     let now = now_unix_seconds();
@@ -436,6 +440,31 @@ mod tests {
     fn test_app_paths() -> AppPaths {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         AppPaths::from_dirs(data.clone(), data.clone(), data.join("cache"), data.join("logs"))
+    }
+
+    #[test]
+    fn only_a_saved_config_without_launch_records_reads_as_an_older_version() {
+        let data = profile_tests::ProfileTestDir::new();
+        let path = &data.paths.config_toml;
+        let current = crate::update::current_version();
+
+        // A new config is a first launch, also once it was saved and loaded again.
+        assert_eq!(
+            load_or_create_app_config(&data.paths).unwrap().updates.last_run_version,
+            current
+        );
+        let saved = load_or_create_app_config(&data.paths).unwrap();
+        assert_eq!(saved.updates.last_run_version, current);
+
+        // Versions before the launch records may have saved no [updates] section at all.
+        let mut legacy = toml::Value::try_from(&saved).unwrap();
+        assert!(legacy.as_table_mut().unwrap().remove("updates").is_some());
+        std::fs::write(path, toml::to_string_pretty(&legacy).unwrap()).unwrap();
+        let updates = load_or_create_app_config(&data.paths).unwrap().updates;
+        assert!(updates.last_run_version.is_empty());
+        assert!(crate::update::updated_since(&updates.last_run_version, current));
+        assert!(updates.enabled);
+        assert_eq!(updates.check_on_startup, AppConfig::default().updates.check_on_startup);
     }
 
     #[test]

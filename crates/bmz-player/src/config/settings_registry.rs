@@ -5,15 +5,17 @@ use super::play::{
 use super::profile_config::{
     AssistLongNoteMode, AssistMineMode, AssistOptionConfig, AssistScrollMode, BgaExpandConfig,
     BgaModeConfig, BottomShiftableGaugeConfig, CLASSIC_HISPEED_STEP_MIN, CLASSIC_HISPEED_STEP_UNIT,
-    DifficultyTableLevelDisplay, DoubleOptionConfig, FLOATING_HISPEED_STEP_MIN,
-    FLOATING_HISPEED_STEP_UNIT, FastSlowDisplayScope, GaugeAutoShiftConfig, GaugeTypeConfig,
-    HISPEED_CHANGE_RATIO_MAX, HISPEED_CHANGE_RATIO_MIN, HISPEED_CHANGE_RATIO_UNIT,
-    HISPEED_STEP_MAX, HISPEED_TRANSITION_MS_MAX, HispeedChangeTypeConfig, HispeedConfigPreset,
-    HispeedDirectionConfig, HsFixConfig, JudgeAlgorithmConfig, KeyModeConversionConfig, LaneConfig,
-    ProfileConfig, RELEASE_BOUNCE_MS_MAX, RandomOptionConfig, ReplaySlotRule,
-    SRandomCorrectionConfig, SelectInputModeConfig, SevenToNinePattern, SevenToNineRuleMode,
-    SevenToNineType, SongPreviewMode, TargetOptionConfig, normalize_classic_hispeed_step,
-    normalize_floating_hispeed_step, normalize_hispeed_change_ratio,
+    ChartReplicationModeConfig, DifficultyTableLevelDisplay, DoubleOptionConfig,
+    FLOATING_HISPEED_STEP_MIN, FLOATING_HISPEED_STEP_UNIT, FastSlowDisplayScope,
+    GaugeAutoShiftConfig, GaugeTypeConfig, HISPEED_CHANGE_RATIO_MAX, HISPEED_CHANGE_RATIO_MIN,
+    HISPEED_CHANGE_RATIO_UNIT, HISPEED_STEP_MAX, HISPEED_TRANSITION_MS_MAX,
+    HispeedChangeTypeConfig, HispeedConfigPreset, HispeedDirectionConfig, HsFixConfig,
+    JudgeAlgorithmConfig, KeyModeConversionConfig, LaneConfig, PLAY_EXIT_HOLD_MAX_MS,
+    PLAY_EXIT_HOLD_MIN_MS, ProfileConfig, RELEASE_BOUNCE_MS_MAX, RandomOptionConfig,
+    ReplaySlotRule, SRandomCorrectionConfig, SelectInputModeConfig, SevenToNinePattern,
+    SevenToNineRuleMode, SevenToNineType, SongPreviewMode, TargetOptionConfig,
+    normalize_classic_hispeed_step, normalize_floating_hispeed_step,
+    normalize_hispeed_change_ratio,
 };
 use bmz_core::{freq::FreqAudioMode, lane::KeyMode};
 use bmz_gameplay::rule::RuleMode;
@@ -60,6 +62,7 @@ impl SettingsEntryId {
         Self::DoubleOption,
         Self::HsFix,
         Self::Target,
+        Self::ChartReplicationMode,
         Self::BgaMode,
         Self::BgaExpand,
         Self::SessionMode,
@@ -289,6 +292,7 @@ impl SettingsEntryId {
             Self::ShowLnTailCap => "LN TAIL CAP",
             Self::ShowHiddenNotes => "SHOW HIDDEN NOTES",
             Self::GuideSe => "GUIDE SE",
+            Self::ChartReplicationMode => "CHART REPLICATION",
             Self::Hispeed => "CLASSIC HS",
             Self::HispeedMode => "HS CONFIG",
             Self::NormalHispeedLevel => "NORMAL HS",
@@ -438,6 +442,7 @@ impl SettingsEntryId {
             Self::ShowLnTailCap => "settings-entry-description-show-ln-tail-cap",
             Self::ShowHiddenNotes => "settings-entry-description-show-hidden-notes",
             Self::GuideSe => "settings-entry-description-guide-se",
+            Self::ChartReplicationMode => "settings-entry-description-chart-replication-mode",
             Self::Hispeed => "settings-entry-description-hispeed",
             Self::HispeedMode => "settings-entry-description-hispeed-mode",
             Self::NormalHispeedLevel => "settings-entry-description-normal-hispeed-level",
@@ -963,6 +968,28 @@ mod tests {
         assert!(profile.lane.constant_enabled);
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::GuideSe, 1));
         assert!(profile.play.guide_se);
+        assert!(SettingsEntryId::PLAY_ENTRIES.contains(&SettingsEntryId::ChartReplicationMode));
+        assert_eq!(
+            format_settings_value(&profile, SettingsEntryId::ChartReplicationMode),
+            "RIVALCHART"
+        );
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::ChartReplicationMode, 1));
+        assert_eq!(
+            format_settings_value(&profile, SettingsEntryId::ChartReplicationMode),
+            "RIVALCHART MIRROR"
+        );
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::ChartReplicationMode, -1));
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::ChartReplicationMode, -1));
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::ChartReplicationMode), "NONE");
+        // NONE wraps backward to RIVALOPTION and forward again to NONE, like skin event 344.
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::ChartReplicationMode, -1));
+        assert_eq!(profile.rival.chart_replication_mode, ChartReplicationModeConfig::RivalOption);
+        assert_eq!(
+            format_settings_value(&profile, SettingsEntryId::ChartReplicationMode),
+            "RIVALOPTION"
+        );
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::ChartReplicationMode, 1));
+        assert_eq!(profile.rival.chart_replication_mode, ChartReplicationModeConfig::None);
         assert_eq!(format_settings_value(&profile, SettingsEntryId::NoteRetention), "OFF");
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::NoteRetention, 1));
         assert!(profile.play.note_retention);
@@ -1125,5 +1152,30 @@ mod tests {
         assert_eq!(profile.audio_mix.auto_keysound_mine, !before.auto_keysound_mine);
         assert_eq!(profile.audio_mix.auto_keysound, before.auto_keysound);
         assert_eq!(profile.audio_mix.auto_keysound_fallback, before.auto_keysound_fallback);
+    }
+
+    #[test]
+    fn play_exit_hold_ms_steps_by_1ms_from_zero_to_max() {
+        let mut profile = ProfileConfig::new_default("default", "Default", 0);
+        let step = settings_adjust_step(SettingsEntryId::PlayExitHoldMs);
+        assert_eq!(step, 1);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::PlayExitHoldMs), "1000 ms");
+
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::PlayExitHoldMs, -step));
+        assert_eq!(profile.play.play_exit_hold_ms, 999);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::PlayExitHoldMs), "999 ms");
+
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::PlayExitHoldMs, -1_000));
+        assert_eq!(profile.play.play_exit_hold_ms, PLAY_EXIT_HOLD_MIN_MS);
+        assert_eq!(profile.play.play_exit_hold_ms, 0);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::PlayExitHoldMs), "0 ms");
+        assert!(!adjust_settings_value(&mut profile, SettingsEntryId::PlayExitHoldMs, -step));
+
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::PlayExitHoldMs, step));
+        assert_eq!(profile.play.play_exit_hold_ms, 1);
+
+        profile.play.play_exit_hold_ms = PLAY_EXIT_HOLD_MAX_MS;
+        assert!(!adjust_settings_value(&mut profile, SettingsEntryId::PlayExitHoldMs, step));
+        assert_eq!(profile.play.play_exit_hold_ms, PLAY_EXIT_HOLD_MAX_MS);
     }
 }

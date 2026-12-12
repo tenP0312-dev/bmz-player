@@ -189,6 +189,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::SevenToNineRuleMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::LnModePolicy, SettingsHeading::Layout, true),
     profile(SettingsEntryId::Target, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::ChartReplicationMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::SessionMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::BgaMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::BgaExpand, SettingsHeading::Layout, true),

@@ -1060,6 +1060,19 @@ fn latency_stall_test_is_explicit_and_defaults_off() {
 }
 
 #[test]
+fn simulated_device_loss_is_explicit_and_bounded() {
+    assert_eq!(AppOptions::default().simulate_device_loss_secs, None);
+    for args in [&["--simulate-device-loss", "5"][..], &["--simulate-device-loss=5"][..]] {
+        assert_eq!(AppOptions::parse_args(args).unwrap().simulate_device_loss_secs, Some(5));
+    }
+    for value in ["0", "3601", "-1", "soon"] {
+        assert!(AppOptions::parse_args(["--simulate-device-loss", value]).is_err());
+    }
+    assert!(AppOptions::parse_args(["--simulate-device-loss"]).is_err());
+    assert!(dev_help_text().contains("--simulate-device-loss"));
+}
+
+#[test]
 fn event_loop_probe_is_explicit_and_does_not_enable_stalls() {
     assert!(!AppOptions::default().latency_event_loop_probe);
     let options = AppOptions::parse_args(["--latency-event-loop-probe"]).unwrap();
@@ -1108,5 +1121,21 @@ fn normal_launch_starts_at_title_unless_skipped_or_direct() {
     ] {
         let options = AppOptions::parse_args(args.clone()).unwrap();
         assert!(!options.starts_at_title(false), "{args:?} must not pass the title");
+    }
+}
+
+#[test]
+fn only_plain_gui_runs_show_startup_error_dialogs() {
+    let dialogs = |args: &[&str]| parse_cli_command(args.iter().copied()).unwrap().command;
+    assert!(dialogs(&[]).shows_startup_error_dialogs());
+    assert!(dialogs(&["--boot-play-sample"]).shows_startup_error_dialogs());
+    for args in [
+        &["--boot-play-sample", "--smoke-exit-after-frames", "3"][..],
+        &["--smoke-exit-on-result"],
+        &["--smoke-screenshot", "capture.png"],
+        &["profile", "list"],
+        &["songs", "list"],
+    ] {
+        assert!(!dialogs(args).shows_startup_error_dialogs(), "{args:?}");
     }
 }

@@ -1,8 +1,8 @@
 use super::*;
 use crate::config::play::{FREQ_SEMITONES_MAX, FREQ_SEMITONES_MIN, format_freq};
 use crate::config::profile_config::{
-    EXTRA_NOTE_MAX_DEPTH, KeyModeConversionConfig, SRandomCorrectionConfig, SevenToNinePattern,
-    SevenToNineRuleMode, SevenToNineType,
+    EXTRA_NOTE_MAX_DEPTH, KeyModeConversionConfig, PLAY_EXIT_HOLD_MAX_MS, PLAY_EXIT_HOLD_MIN_MS,
+    SRandomCorrectionConfig, SevenToNinePattern, SevenToNineRuleMode, SevenToNineType,
 };
 
 pub(in crate::ui::profile_panel) fn build_profile_play_section(
@@ -627,8 +627,12 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                 SettingsEntryId::HideMisslayerOnGood,
             );
             ui.add(
-                egui::Slider::new(&mut profile.play.play_exit_hold_ms, 100..=5000)
-                    .text(tr!(text, "profile-play-exit-hold-duration")),
+                egui::Slider::new(
+                    &mut profile.play.play_exit_hold_ms,
+                    PLAY_EXIT_HOLD_MIN_MS..=PLAY_EXIT_HOLD_MAX_MS,
+                )
+                .step_by(1.0)
+                .text(tr!(text, "profile-play-exit-hold-duration")),
             )
             .info_entry(
                 tr!(text, "profile-play-exit-hold-duration"),
@@ -643,5 +647,10 @@ pub(in crate::ui::profile_panel) fn build_profile_play_section(
                 "profile-playback-seek-controls-help",
             );
             ui.small(tr!(text, "profile-playback-seek-controls-help"));
+            ui.checkbox(
+                &mut profile.play.pre_start_e3_quick_retry,
+                tr!(text, "profile-pre-start-e3-quick-retry"),
+            );
+            ui.small(tr!(text, "profile-pre-start-e3-quick-retry-help"));
         });
 }

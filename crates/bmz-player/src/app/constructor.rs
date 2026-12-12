@@ -313,6 +313,11 @@ impl WinitApp {
         let mut app = Box::new(Self {
             startup_error: None,
             surface_error: None,
+            renderer_recovery: renderer_recovery::RendererRecovery::new(
+                options
+                    .simulate_device_loss_secs
+                    .map(|seconds| Duration::from_secs(seconds.into())),
+            ),
             boot,
             window: None,
             first_frame_startup_completed: false,
@@ -347,6 +352,7 @@ impl WinitApp {
                 player_stats,
                 last_fail_measure: None,
                 course_builder: None,
+                delete_score_dialog: None,
                 select_items,
                 plugin_view_db: RefCell::new(None),
                 plugin_gauge_cache: RefCell::new(None),
@@ -416,6 +422,7 @@ impl WinitApp {
                 #[cfg(feature = "arena")]
                 arena_play: None,
                 pending_play_preload: None,
+                result_saves_left_by_renderer_loss: Vec::new(),
                 pending_course_stage_launch: None,
                 pending_course_metrics: None,
                 preloaded_play_session: None,
@@ -455,6 +462,7 @@ impl WinitApp {
                 play_e1_held: false,
                 play_e2_held: false,
                 play_e3_held: false,
+                pre_start_rearrange_requested: false,
                 play_exit_hold_started_at: None,
                 practice_session: None,
                 pending_practice_audio: None,
@@ -629,6 +637,11 @@ impl WinitApp {
             app.start_system_sound_load();
         }
         app.sync_discord_presence_config();
+        if !app.viewer_mode {
+            app.record_launched_version();
+            #[cfg(target_os = "linux")]
+            app.show_linux_tar_update_notice();
+        }
         phase.complete();
         tracing::info!(
             before_catalog_ms,

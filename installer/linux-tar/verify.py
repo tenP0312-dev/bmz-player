@@ -10,7 +10,7 @@ import subprocess
 import select
 import sys
 
-from elf import inspect
+from elf import HOST_GLIBC, inspect
 
 
 def run(*args, **kwargs):
@@ -37,6 +37,27 @@ for required in ("build-manifest.json", "README.md", "resources/licenses/BMZ-GPL
     assert (package / required).is_file(), required
 assert {p.name for p in package.iterdir()} == {"bmz-player", "bin", "lib", "resources", "README.md", "build-manifest.json"}
 elf_result = inspect(package)
+
+# The update helper must run from its copy in updater/ while lib/ is being replaced: it may
+# need only glibc and the libraries the player copies next to it (HELPER_LIBRARIES in
+# crates/bmz-updater/src/linux_tar.rs).
+helper = package / "bin/bmz-updater"
+assert os.access(helper, os.X_OK), helper
+dynamic = run("readelf", "--dynamic", "--wide", str(helper), capture_output=True).stdout
+needed = set(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", dynamic))
+helper_libraries = {"libgcc_s.so.1"}
+assert all(HOST_GLIBC.fullmatch(name) or name in helper_libraries for name in needed), needed
+copy = Path.home() / "helper-copy"
+(copy / "updater/lib").mkdir(parents=True)
+shutil.copy2(helper, copy / "updater/bmz-updater")
+for name in helper_libraries & needed:
+    shutil.copy2(package / "lib" / name, copy / "updater/lib" / name)
+result = run("ldd", str(copy / "updater/bmz-updater"), capture_output=True).stdout
+for name in helper_libraries & needed:
+    assert f"{name} => {copy}/updater/lib/{name}" in result, result
+run(str(copy / "updater/bmz-updater"), "--help")
+# Nothing to recover in a directory without an update.
+run(str(copy / "updater/bmz-updater"), "--recover", str(copy))
 
 # Negative control: the runtime image must not supply a missing FFmpeg library.
 isolated = Path.home() / "without-libraries/bin"
@@ -156,7 +177,37 @@ assert (home / "xdg-data/bmz-player/config.toml").is_file()
 assert (home / "xdg-cache/bmz-player").is_dir()
 assert (home / "xdg-state/bmz-player/logs").is_dir()
 
-print("PASS: ELF closure, CLI, cwd/overrides, read-only resources, user storage, packaged play")
+# Portable mode is opt-in through data/ beside the launcher. The package mount is
+# read-only, so mirror it with symlinks and a real copy of the launcher.
+portable = home / "portable package"
+portable.mkdir()
+shutil.copy2(launcher, portable / "bmz-player")
+for name in ("bin", "lib", "resources", "build-manifest.json"):
+    (portable / name).symlink_to(package / name)
+# Without data/ the copied launcher still uses XDG. Use fresh XDG directories so
+# the earlier runs' song roots do not make "songs add" fail as already configured.
+no_portable = dict(os.environ, XDG_DATA_HOME=str(home / "no-portable-xdg-data"),
+                   XDG_CACHE_HOME=str(home / "no-portable-xdg-cache"),
+                   XDG_STATE_HOME=str(home / "no-portable-xdg-state"))
+run(str(portable / "bmz-player"), "songs", "add", "./relative songs", env=no_portable)
+assert (home / "no-portable-xdg-data/bmz-player/config.toml").is_file()
+assert not (portable / "data").exists()
+(portable / "data").mkdir()
+portable_xdg = dict(os.environ, XDG_DATA_HOME=str(home / "portable-xdg-data"),
+                    XDG_CACHE_HOME=str(home / "portable-xdg-cache"),
+                    XDG_STATE_HOME=str(home / "portable-xdg-state"))
+run(str(portable / "bmz-player"), "songs", "add", "./relative songs", env=portable_xdg)
+assert (portable / "data/config.toml").is_file()
+assert (portable / "data/cache").is_dir()
+assert (portable / "data/logs").is_dir()
+for unused in ("portable-xdg-data", "portable-xdg-cache", "portable-xdg-state"):
+    assert not (home / unused).exists(), unused
+# An explicit BMZ_DATA_DIR still wins over data/ beside the launcher.
+run(str(portable / "bmz-player"), "songs", "add", "./relative songs",
+    env=dict(portable_xdg, BMZ_DATA_DIR="./explicit data"))
+assert (cwd / "explicit data/config.toml").is_file()
+
+print("PASS: ELF closure, CLI, cwd/overrides, portable data, read-only resources, user storage, packaged play")
 if len(sys.argv) == 2:
     manifest = json.loads((package / "build-manifest.json").read_text())
     Path(sys.argv[1]).write_text(json.dumps(dict(

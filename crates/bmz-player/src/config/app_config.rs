@@ -30,7 +30,7 @@ pub struct AppConfig {
     pub tables: DifficultyTablesConfig,
     #[serde(default)]
     pub downloads: ChartDownloadsConfig,
-    #[serde(default)]
+    #[serde(default = "UpdatesConfig::before_launch_records")]
     pub updates: UpdatesConfig,
     #[serde(default)]
     pub discord: DiscordConfig,
@@ -41,7 +41,7 @@ pub struct AppConfig {
     pub skip_title: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SongPathsConfig {
     pub roots: Vec<PathEntry>,
 }
@@ -78,7 +78,7 @@ pub fn normalize_song_root_paths(roots: &mut Vec<PathEntry>) -> bool {
     changed
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanConfig {
     pub follow_symlinks: bool,
     // `skip_hidden` was removed: like beatoraja, scans no longer consult hidden
@@ -103,7 +103,7 @@ pub struct ScanConfig {
     pub refresh_provisional_in_background: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "AudioConfigWire")]
 pub struct AudioConfig {
     pub backend: AudioBackend,
@@ -204,7 +204,7 @@ pub enum AudioSampleRateMode {
     Fixed,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VideoConfig {
     pub mode: WindowMode,
     /// フルスクリーン時に使用するモニター。空文字列はプライマリモニターを意味する。
@@ -225,7 +225,7 @@ pub struct VideoConfig {
     pub renderer: RendererBackend,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MusicSelectConfig {
     /// Opt-in two-panel UI. Missing values in existing configs remain disabled.
     #[serde(default)]
@@ -236,7 +236,7 @@ pub struct MusicSelectConfig {
     pub scroll_duration_high_ms: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenshotConfig {
     #[serde(default = "default_screenshot_dir")]
     pub dir: String,
@@ -588,7 +588,7 @@ pub enum InputBackendKind {
     Midi,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoggingConfig {
     #[serde(default)]
     pub level: LogLevel,
@@ -634,7 +634,7 @@ pub(super) const DEFAULT_DIFFICULTY_TABLE_SOURCES: &[(usize, &str)] = &[
     (1, "https://classmaterma.github.io/8UE/table.html"),
 ];
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DifficultyTablesConfig {
     #[serde(default)]
     pub sources: Vec<DifficultyTableSource>,
@@ -788,7 +788,7 @@ pub(crate) fn resolve_save_dir(
     if value.trim().is_empty() { data_dir.join(default) } else { data_dir.join(value) }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdatesConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -798,6 +798,10 @@ pub struct UpdatesConfig {
     pub check_on_startup: bool,
     #[serde(default)]
     pub skipped_version: String,
+    /// The version of the last window launch, to tell the player once after an update.
+    /// Configs from versions without this key read it as empty, which counts as an older version.
+    #[serde(default)]
+    pub last_run_version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -823,7 +827,17 @@ impl Default for UpdatesConfig {
             channel: UpdateChannelConfig::Stable,
             check_on_startup: default_update_check_on_startup(),
             skipped_version: String::new(),
+            // A new config belongs to a first launch, not to an update.
+            last_run_version: env!("CARGO_PKG_VERSION").to_owned(),
         }
+    }
+}
+
+impl UpdatesConfig {
+    /// The settings of a saved config that has no `[updates]` section. It was written by a version
+    /// from before the launch records, like a section without `last_run_version`.
+    fn before_launch_records() -> Self {
+        Self { last_run_version: String::new(), ..Self::default() }
     }
 }
 
@@ -936,6 +950,108 @@ impl Default for AppConfig {
             oraja_helper_enabled: false,
             skip_title: false,
         }
+    }
+}
+
+impl AppConfig {
+    /// シリアライズ対象の永続設定だけを直接比較する。
+    /// `#[serde(skip)]` / `#[serde(skip_serializing)]` フィールドは対象外。
+    pub(crate) fn persisted_eq(&self, other: &Self) -> bool {
+        let Self {
+            cli_window_baseline: _,
+            version,
+            active_profile,
+            songs,
+            scan,
+            audio,
+            video,
+            screenshot,
+            obs,
+            hand_camera,
+            select,
+            input,
+            logging,
+            tables,
+            downloads,
+            updates,
+            discord,
+            oraja_helper_enabled,
+            skip_title,
+        } = self;
+        *version == other.version
+            && *active_profile == other.active_profile
+            && *songs == other.songs
+            && *scan == other.scan
+            && *audio == other.audio
+            && *video == other.video
+            && *screenshot == other.screenshot
+            && *obs == other.obs
+            && *hand_camera == other.hand_camera
+            && *select == other.select
+            && input.persisted_eq(&other.input)
+            && *logging == other.logging
+            && *tables == other.tables
+            && downloads.persisted_eq(&other.downloads)
+            && *updates == other.updates
+            && *discord == other.discord
+            && *oraja_helper_enabled == other.oraja_helper_enabled
+            && *skip_title == other.skip_title
+    }
+}
+
+impl GlobalInputConfig {
+    fn persisted_eq(&self, other: &Self) -> bool {
+        let Self {
+            linux_evdev_devices,
+            backend,
+            gamepad_backend,
+            keyboard_enabled,
+            gamepad_enabled,
+            gamepad_slot_device_ids,
+            gamepad_slot_gilrs_ids,
+            gamepad_slot_runtime_device_ids: _,
+        } = self;
+        let stable_slots_eq = gamepad_slot_device_ids
+            .iter()
+            .zip(other.gamepad_slot_device_ids.iter())
+            .all(|(a, b)| a.as_deref().unwrap_or("") == b.as_deref().unwrap_or(""));
+        *linux_evdev_devices == other.linux_evdev_devices
+            && *backend == other.backend
+            && *gamepad_backend == other.gamepad_backend
+            && *keyboard_enabled == other.keyboard_enabled
+            && *gamepad_enabled == other.gamepad_enabled
+            && stable_slots_eq
+            && *gamepad_slot_gilrs_ids == other.gamepad_slot_gilrs_ids
+    }
+}
+
+impl ChartDownloadsConfig {
+    fn persisted_eq(&self, other: &Self) -> bool {
+        let Self {
+            http_source,
+            http_parallelism,
+            http_keep_archive,
+            merge_existing,
+            merge_prefer_roots,
+            ipfs_enabled,
+            ipfs_api_url,
+            http_enabled,
+            http_api_url,
+            ipfs_save_dir,
+            http_save_dir,
+            legacy_save_dir: _,
+        } = self;
+        *http_source == other.http_source
+            && *http_parallelism == other.http_parallelism
+            && *http_keep_archive == other.http_keep_archive
+            && *merge_existing == other.merge_existing
+            && *merge_prefer_roots == other.merge_prefer_roots
+            && *ipfs_enabled == other.ipfs_enabled
+            && *ipfs_api_url == other.ipfs_api_url
+            && *http_enabled == other.http_enabled
+            && *http_api_url == other.http_api_url
+            && *ipfs_save_dir == other.ipfs_save_dir
+            && *http_save_dir == other.http_save_dir
     }
 }
 

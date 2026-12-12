@@ -171,7 +171,7 @@ pub fn overlay_command(
         texture: crate::plan::HAND_CAMERA_TEXTURE,
         tint: crate::plan::Color::rgba(1.0, 1.0, 1.0, alpha),
         blend: crate::skin::BlendMode::Normal,
-        linear_filter: true,
+        sampling: crate::plan::ImageSampling::Linear,
     })
 }
 

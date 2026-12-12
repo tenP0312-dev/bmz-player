@@ -74,9 +74,14 @@ def create(runtime, source):
         "submodules": [dict(commit=line.split()[0], path=line.split()[1])
                        for line in (source / "BUILD-SUBMODULES").read_text().splitlines()],
         "target": "x86_64-unknown-linux-gnu", "default_features": False,
+        # The in-app updater refuses a package that needs a newer protocol
+        # (crates/bmz-updater/src/linux_tar.rs). Raise it when the layout or
+        # the way an update must be applied changes incompatibly.
+        "min_updater_protocol": 1,
+        "update_public_key": os.environ.get("BMZ_UPDATE_PUBLIC_KEY") or None,
         "features": ["pulseaudio", "pipewire", "linux-evdev"],
-        "build_command": "cargo build --locked --release -p bmz-player --no-default-features --features pulseaudio,pipewire,linux-evdev",
-        "rebuild_command": "cargo build --offline --locked --release -p bmz-player --no-default-features --features pulseaudio,pipewire,linux-evdev",
+        "build_command": "cargo build --locked --release -p bmz-player -p bmz-updater --no-default-features --features bmz-player/pulseaudio,bmz-player/pipewire,bmz-player/linux-evdev",
+        "rebuild_command": "cargo build --offline --locked --release -p bmz-player -p bmz-updater --no-default-features --features bmz-player/pulseaudio,bmz-player/pipewire,bmz-player/linux-evdev",
         "pipewire_client": (source / "pipewire/configure.txt").read_text(),
         "cargo_lock_sha256": sha256(source / "Cargo.lock"),
         "toolchain": {tool: command(*args) for tool, args in {

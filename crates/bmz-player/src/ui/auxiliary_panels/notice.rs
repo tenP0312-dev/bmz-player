@@ -78,21 +78,40 @@ pub(super) fn manual_url(locale: AppLocale) -> String {
     }
 }
 
-pub(super) fn directory_open_targets(app_paths: &AppPaths) -> [DirectoryOpenTarget<'_>; 4] {
+/// 「保存先」に並べるフォルダー。ラベルは翻訳キー。
+///
+/// `BMZ_*` の相対指定は解決済みの `AppPaths` にも相対のまま残る。表示・コピー・
+/// ファイルマネージャーへ渡すパスは、作業ディレクトリを基準に絶対パスへ直す。
+/// パス解決の仕様は変えず、存在しないパスもそのまま絶対化する。
+pub(super) fn directory_open_targets(
+    app_paths: &AppPaths,
+    profile_root: &Path,
+) -> [DirectoryOpenTarget; 6] {
+    let target = |label, path: &Path| DirectoryOpenTarget {
+        label,
+        path: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+    };
     [
-        DirectoryOpenTarget { label: "resource_dir", path: &app_paths.resource_dir },
-        DirectoryOpenTarget { label: "data_dir", path: &app_paths.data_dir },
-        DirectoryOpenTarget { label: "cache_dir", path: &app_paths.cache_dir },
-        DirectoryOpenTarget { label: "logs_dir", path: &app_paths.logs_dir },
+        target("storage-data", &app_paths.data_dir),
+        target("storage-profile", profile_root),
+        target("storage-replays", &profile_root.join("replay")),
+        target("storage-logs", &app_paths.logs_dir),
+        target("storage-cache", &app_paths.cache_dir),
+        target("storage-resources", &app_paths.resource_dir),
     ]
 }
 
 pub(super) fn open_directory_target(
-    target: DirectoryOpenTarget<'_>,
+    target: &DirectoryOpenTarget,
     text: Localizer,
 ) -> DirectoryOpenStatus {
-    let error = open_directory(target.path, text).err();
-    DirectoryOpenStatus { label: target.label, path: target.path.to_path_buf(), error }
+    let error = open_directory(&target.path, text).err();
+    DirectoryOpenStatus {
+        label: target.label,
+        path: target.path.clone(),
+        action: DirectoryAction::Opened,
+        error,
+    }
 }
 
 pub(super) fn open_directory(path: &Path, text: Localizer) -> Result<(), String> {

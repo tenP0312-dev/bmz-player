@@ -11,9 +11,16 @@ pub(super) fn push_document_playfield(
     skin_text: &SkinTextState<'_>,
     layout: PlayfieldLayout<'_>,
 ) {
-    let clip = skin.document_playfield_clip(skin_state, skin_text);
+    let destination_clip = skin.document_playfield_clip(skin_state, skin_text);
+    let lane_clip = skin.document().filter(|document| document.lr2).and_then(|document| {
+        let note = document.note.as_ref().filter(|note| !note.lr2_horizontal)?;
+        let top = note.lr2_lane_top.filter(|&top| top > 0)?;
+        let y = (top as f32 / document.h.max(1) as f32).min(1.0);
+        Some(Rect { x: 0.0, y, width: 1.0, height: 1.0 - y })
+    });
+    let clips = [destination_clip, lane_clip];
     let first_command = commands.len();
-    if let Some(rect) = clip {
+    for rect in clips.into_iter().flatten() {
         append_document_item(commands, skin, skin_state, SkinRenderItem::PushClip { rect });
     }
     let notes = skin.prepare_note_layout(snapshot.key_mode, skin_state);
@@ -53,23 +60,47 @@ pub(super) fn push_document_playfield(
         snapshot.lift,
         &snapshot.skin_offsets,
     );
-    push_judge_area(
-        commands,
-        snapshot,
-        layout.board,
-        snapshot.lift,
-        layout.lane_width,
-        layout.active_lanes,
-    );
+    push_document_judge_area(commands, snapshot, skin, skin_state, &notes, layout.active_lanes);
     push_document_long_notes(commands, snapshot, skin, skin_state, &notes);
     for &lane in layout.active_lanes {
         push_document_lane(commands, snapshot, skin, skin_state, lane, &notes);
     }
-    if clip.is_some() {
-        if commands.len() == first_command + 1 {
-            commands.pop();
-        } else {
+    let clip_count = clips.into_iter().flatten().count();
+    if commands.len() == first_command + clip_count {
+        commands.truncate(first_command);
+    } else {
+        for _ in 0..clip_count {
             append_document_item(commands, skin, skin_state, SkinRenderItem::PopClip);
+        }
+    }
+}
+
+/// 外部スキンの JUDGE AREA。内蔵レイアウトの盤面ではなく、ノーツと同じ
+/// `PreparedNoteLayout` のレーン座標・判定位置・LIFT で描く。
+/// レーンの描画情報が無いレーンは描かない。
+fn push_document_judge_area(
+    commands: &mut Vec<DrawCommand>,
+    snapshot: &RenderSnapshot,
+    skin: &SkinContext,
+    skin_state: &crate::skin::SkinDrawState,
+    notes: &PreparedNoteLayout<'_>,
+    active_lanes: &[Lane],
+) {
+    if !snapshot.judge_area {
+        return;
+    }
+    for &lane in active_lanes {
+        let mut inner = 0.0;
+        for (edge, color) in judge_area_edges(snapshot, lane).into_iter().zip(JUDGE_AREA_COLORS) {
+            if let Some(rect) = notes.judge_area_rect(lane, inner, edge) {
+                append_document_item(
+                    commands,
+                    skin,
+                    skin_state,
+                    SkinRenderItem::Rect { rect, color, blend: BlendMode::Normal },
+                );
+            }
+            inner = edge;
         }
     }
 }
@@ -181,7 +212,7 @@ fn push_document_lane(
                         blend: if potion { BlendMode::InvertRgb } else { BlendMode::Normal },
                         scale: SkinImageScale::Stretch,
                         border: None,
-                        linear_filter: false,
+                        sampling: crate::plan::ImageSampling::Nearest,
                     }),
                 );
                 note.alpha

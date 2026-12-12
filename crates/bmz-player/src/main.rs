@@ -16,6 +16,10 @@ async fn main() -> ExitCode {
     if let Some(exit) = bmz_player::video_export::queued_worker_entry(&args) {
         return exit;
     }
+    #[cfg(target_os = "linux")]
+    if let Some(exit) = bmz_player::update::linux_tar::progress_window_entry(&args) {
+        return exit;
+    }
     #[cfg(windows)]
     if let Some(exit) = bmz_player::video_export::direct_worker_entry(&args) {
         return exit;
@@ -60,7 +64,7 @@ async fn main() -> ExitCode {
         };
     }
     let profile_id = invocation.profile_id;
-    let update_guard = match bmz_player::update::startup_guard() {
+    let update_guard = match bmz_player::update::startup_guard(true) {
         Ok(guard) => guard,
         Err(error) => {
             bmz_player::stdio::stderr_line(format_args!("Error: {error:#}"));
@@ -183,18 +187,21 @@ async fn main() -> ExitCode {
             }
         }
     }
-    let app_paths = match restart
-        .map(|context| {
-            Ok(bmz_player::paths::AppPaths::from_dirs(
+    // CLIのサブコマンドとsmoke実行では、保存先の準備に失敗しても操作を待つダイアログを出さず、
+    // 標準エラー出力と終了コードだけで知らせる。
+    let show_error_dialogs = command.shows_startup_error_dialogs();
+    let (app_paths, _appdata_use_guard) = match bmz_player::paths::prepare_startup_app_paths(
+        restart.map(|context| {
+            bmz_player::paths::AppPaths::from_dirs(
                 context.resource_dir,
                 context.data_dir,
                 context.cache_dir,
                 context.logs_dir,
-            ))
-        })
-        .unwrap_or_else(bmz_player::paths::resolve_app_paths)
-    {
-        Ok(paths) => paths,
+            )
+        }),
+        show_error_dialogs,
+    ) {
+        Ok(prepared) => prepared,
         Err(error) => {
             bmz_player::stdio::stderr_line(format_args!("Error: {error:#}"));
             return ExitCode::FAILURE;
@@ -239,6 +246,7 @@ async fn main() -> ExitCode {
             bmz_player::video_export::run(options, &app_paths, profile_id.as_deref())
         }
         Command::Run(options) => {
+            bmz_player::update::prune_update_cache(&app_paths.cache_dir);
             bmz_player::app::run_with_options_log_buffer_paths_and_profile(
                 options,
                 logging.log_buffer.clone(),

@@ -64,7 +64,7 @@ use crate::config::app_settings_registry::{AppSettingsChoices, AppSettingsEntryI
 use crate::config::key_config::{
     KeyBindingSlot, KeyBindingTarget, KeyConfigDeviceKind, apply_play_binding, clear_play_binding,
 };
-use crate::config::load::load_profile_config;
+use crate::config::load::load_profile_config_with_skin_paths;
 use crate::config::play::{
     TARGET_GREEN_NUMBER_MAX, TARGET_GREEN_NUMBER_MIN, clamp_hispeed,
     input_bounce_config_from_profile,
@@ -266,6 +266,7 @@ mod presentation;
 mod profile_switch;
 mod provisional_refresh;
 mod quick_menu;
+mod renderer_recovery;
 #[path = "app/result_flow/ending.rs"]
 mod result_flow_ending;
 #[path = "app/result_flow/favorites.rs"]
@@ -355,6 +356,7 @@ mod skin_pipeline;
 mod skin_runtime_types;
 mod skin_video;
 mod skin_workers;
+mod swapchain_topmost;
 mod table_fetch_runtime;
 mod update_prompt;
 mod update_runtime;
@@ -737,6 +739,10 @@ impl IrSyncWorker {
     fn stop(&self) {
         self.stop.send_replace(true);
     }
+
+    fn stop_requested(&self) -> bool {
+        *self.stop.borrow()
+    }
 }
 
 impl Drop for IrSyncWorker {
@@ -814,10 +820,12 @@ fn spawn_ir_sync_worker(
                 next_run_at = tokio::time::Instant::now() + interval;
                 continue;
             }
+            let mut resume_after = None;
             match crate::storage::network_db::NetworkDatabase::open(&network_db_path) {
                 Ok(mut network_db) => {
                     let mut submitted = 0_u32;
                     let mut failed = 0_u32;
+                    // 1手はまとめて送れる score job のバッチ（最大50件）か、それ以外の1件。
                     for index in 0..crate::ir::sync::IR_SYNC_BATCH_LIMIT {
                         if *stop_rx.borrow() || !*select_rx.borrow() || *pause_rx.borrow() {
                             break;
@@ -826,37 +834,46 @@ fn spawn_ir_sync_worker(
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|d| d.as_secs() as i64)
                             .unwrap_or(now);
-                        match crate::ir::sync::sync_pending_ir_jobs(
+                        let started = std::time::Instant::now();
+                        let delay = match crate::ir::sync::sync_next_ir_jobs(
                             &mut network_db,
                             &score_db_path,
                             &profile_root,
                             &logs_dir,
                             &ir_config,
                             job_now,
-                            1,
-                            false,
-                            crate::ir::sync::IrSyncThrottle::none(),
+                            crate::ir::sync::IR_BATCH_MAX_SCORES,
                         )
                         .await
                         {
-                            Ok(report) => {
-                                submitted = submitted.saturating_add(report.submitted);
-                                failed = failed.saturating_add(report.failed);
-                                if report.submitted == 0 && report.failed == 0 {
+                            Ok(step) => {
+                                submitted = submitted.saturating_add(step.report.submitted);
+                                failed = failed.saturating_add(step.report.failed);
+                                if step.jobs == 0 {
                                     break;
                                 }
+                                // バッチの429・認証失敗・サーバー障害では、この回の送信をやめる。
+                                if step.batch && step.should_stop() {
+                                    resume_after = step.retry_after();
+                                    break;
+                                }
+                                step.spacing(
+                                    std::time::Duration::from_millis(
+                                        crate::ir::sync::IR_SYNC_JOB_SPACING_MS,
+                                    ),
+                                    crate::ir::sync::IR_BACKGROUND_BATCH_SCORE_SPACING_MS,
+                                    started.elapsed(),
+                                )
                             }
                             Err(error) => {
                                 tracing::warn!(%error, "IR score sync failed");
                                 break;
                             }
-                        }
+                        };
                         if index + 1 < crate::ir::sync::IR_SYNC_BATCH_LIMIT {
                             tokio::select! {
                                 _ = stop_rx.changed() => return,
-                                _ = tokio::time::sleep(std::time::Duration::from_millis(
-                                    crate::ir::sync::IR_SYNC_JOB_SPACING_MS,
-                                )) => {}
+                                _ = tokio::time::sleep(delay) => {}
                                 changed = select_rx.changed() => {
                                     if changed.is_err() {
                                         return;
@@ -874,7 +891,8 @@ fn spawn_ir_sync_worker(
                 }
                 Err(error) => tracing::warn!(%error, "failed to open network db for IR sync"),
             }
-            next_run_at = tokio::time::Instant::now() + interval;
+            next_run_at =
+                tokio::time::Instant::now() + interval.max(resume_after.unwrap_or_default());
         }
     });
     Some(IrSyncWorker { stop, task })
@@ -883,6 +901,8 @@ fn spawn_ir_sync_worker(
 struct WinitApp {
     startup_error: Option<String>,
     surface_error: Option<String>,
+    /// Recreation budget and retry state after a lost device or surface.
+    renderer_recovery: renderer_recovery::RendererRecovery,
     boot: BootstrappedApp,
     window: Option<Arc<Window>>,
     first_frame_startup_completed: bool,

@@ -91,7 +91,7 @@ impl WinitApp {
         } else {
             self.boot.app_config.video.frame_limit_in_background
         };
-        let suspended = self.renderer.surface_drawing_suspended();
+        let suspended = self.presentation_suspended();
         // Keep CPU/egui updates alive without raising a lower user limit,
         // including when a zero-size surface has suspended presentation.
         let frame_limit = if suspended {
@@ -147,7 +147,7 @@ impl WinitApp {
                 match pacing_state.wait_plan(
                     now,
                     deadline,
-                    cfg!(windows) && !self.renderer.surface_drawing_suspended(),
+                    cfg!(windows) && !self.presentation_suspended(),
                 ) {
                     frame_runtime::FrameWait::SleepUntil(wake) => {
                         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
@@ -178,14 +178,10 @@ impl WinitApp {
         let fps = state.effective_frame_limit;
         let deadline = earlier_frame_deadline(
             self.frame.next_deadline(now, fps),
-            self.renderer.surface_retry_deadline(),
+            self.presentation_retry_deadline(),
         );
         if let Some(deadline) = deadline.filter(|deadline| *deadline > now) {
-            match state.wait_plan(
-                now,
-                deadline,
-                cfg!(windows) && !self.renderer.surface_drawing_suspended(),
-            ) {
+            match state.wait_plan(now, deadline, cfg!(windows) && !self.presentation_suspended()) {
                 frame_runtime::FrameWait::SleepUntil(wake) => {
                     event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
                 }
@@ -290,13 +286,7 @@ impl WinitApp {
             practice_default_position,
         );
         let result_ir_panel = self.result.result_ir.as_mut();
-        let update_dialog = self
-            .jobs
-            .updates
-            .prompt
-            .as_ref()
-            .filter(|_| update_allowed)
-            .map(UpdatePrompt::as_dialog);
+        let update_dialog = self.jobs.updates.dialog().filter(|_| update_allowed);
         let obs_connection_status = self
             .integrations
             .obs_controller
@@ -353,6 +343,7 @@ impl WinitApp {
                 table_fetch_status: table_fetch_status.as_deref(),
                 log_buffer: &self.ui.log_buffer,
                 update_dialog,
+                delete_score_dialog: self.select.delete_score_dialog.as_mut(),
                 obs_connection_status: &obs_connection_status,
                 arena: &mut self.integrations.arena,
                 connected_gamepads: &connected_gamepads,
@@ -397,7 +388,7 @@ impl WinitApp {
                     scene,
                     practice_overlay,
                     select_course_builder,
-                    self.jobs.updates.prompt.is_some(),
+                    self.jobs.updates.has_dialog() || self.select.delete_score_dialog.is_some(),
                 )
             });
         if !use_idle_frame {
@@ -967,6 +958,12 @@ impl WinitApp {
         if let Some(action) = output.update_dialog_action {
             self.handle_update_dialog_action(action);
         }
+        if output.request_open_delete_score_dialog {
+            self.open_delete_score_dialog_for_selected();
+        }
+        if let Some(action) = output.delete_score_dialog_action {
+            self.handle_delete_score_dialog_action(action);
+        }
         if output.apply_audio_output {
             self.reopen_audio_output();
         }
@@ -976,7 +973,7 @@ impl WinitApp {
         for command in output.download_commands {
             self.apply_download_command(command);
         }
-        if output.merged_songs_changed {
+        if output.merged_songs_changed || output.table_sources_changed {
             self.reload_select_items();
         }
         for request in output.song_scan_requests {

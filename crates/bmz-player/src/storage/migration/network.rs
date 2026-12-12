@@ -303,4 +303,14 @@ pub const NETWORK_MIGRATIONS: &[Migration] = &[
                    IN ('beatoraja', 'lr2', 'lr2oraja', 'lr2_oraja', 'lr2oraja_dx', 'lr2_oraja_dx');",
         ],
     },
+    Migration {
+        version: 12,
+        statements: &[
+            "CREATE TABLE ir_deleted_local_scores (
+                local_score_id INTEGER PRIMARY KEY,
+                state TEXT NOT NULL DEFAULT 'confirmed',
+                deleted_at INTEGER NOT NULL
+            );",
+        ],
+    },
 ];

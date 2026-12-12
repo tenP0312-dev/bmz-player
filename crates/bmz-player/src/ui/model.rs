@@ -90,7 +90,7 @@ impl SceneSkinDefs {
     /// BMZ のスキン設定 UI でも play skin だけ同じ項目を常時出す。
     pub fn from_play_document(document: Option<&SkinDocument>) -> Self {
         let mut defs = Self::from_document(document);
-        defs.append_play_common_offsets();
+        defs.append_play_common_offsets(document.is_some_and(|document| document.lr2));
         defs
     }
 
@@ -128,11 +128,22 @@ impl SceneSkinDefs {
         self.property.is_empty() && self.filepath.is_empty() && self.offset.is_empty()
     }
 
-    pub(super) fn append_play_common_offsets(&mut self) {
+    pub(super) fn append_play_common_offsets(&mut self, lr2: bool) {
         // beatoraja はスキン定義との ID 重複を除外せず、共通 offset を定義列の
         // 末尾へ追加する。runtime の ID map では後勝ちになる一方、設定値は名前で
         // 独立して保持される。
-        for offset in beatoraja_play_common_offsets() {
+        for mut offset in beatoraja_play_common_offsets() {
+            if lr2 && offset.id == 10 {
+                // The LR2 header can also expose rotation and alpha on this row.
+                self.offset.retain(|declared| {
+                    if declared.id != offset.id || declared.name != offset.name {
+                        return true;
+                    }
+                    offset.r |= declared.r;
+                    offset.a |= declared.a;
+                    false
+                });
+            }
             self.offset.push(offset);
         }
 
@@ -343,6 +354,7 @@ pub struct EguiRunContext<'a, 'practice> {
     pub song_scan_status: Option<&'a str>,
     pub table_fetch_status: Option<&'a str>,
     pub update_dialog: Option<UpdateDialog<'a>>,
+    pub delete_score_dialog: Option<&'a mut DeleteScoreDialogState>,
     pub obs_connection_status: &'a crate::obs::ObsConnectionStatus,
     /// BMS-IR Arena の箱。IR 設定の「Arena を開く／閉じる」だけが使う。
     pub arena: &'a mut crate::arena::ArenaSlot,
@@ -378,6 +390,7 @@ pub struct EguiOutput {
     /// 曲フォルダのスキャン要求。
     pub song_scan_requests: Vec<SongScanRequest>,
     pub merged_songs_changed: bool,
+    pub table_sources_changed: bool,
     /// 難易度表の取得要求。空なら取得しない。
     pub table_fetch_urls: Vec<String>,
     pub score_import_request: Option<ScoreImportRequest>,
@@ -390,6 +403,8 @@ pub struct EguiOutput {
     pub apply_audio_output: bool,
     pub check_for_update: bool,
     pub update_dialog_action: Option<UpdateDialogAction>,
+    pub request_open_delete_score_dialog: bool,
+    pub delete_score_dialog_action: Option<DeleteScoreDialogAction>,
     pub practice_start: bool,
     pub practice_leave: bool,
     pub course_editor_action: Option<CourseEditorAction>,
@@ -525,8 +540,22 @@ pub enum UpdateDialog<'a> {
     Downloading(&'a UpdateCandidate, &'a crate::update::DownloadProgress),
     Ready(&'a UpdateCandidate),
     Preparing(&'a UpdateCandidate),
-    Error { message: &'a str, candidate: Option<&'a UpdateCandidate> },
+    Error {
+        message: &'a str,
+        candidate: Option<&'a UpdateCandidate>,
+    },
     UpToDate,
+    /// This launch runs `version`, newer than the last launch. `warning` says what the update
+    /// left behind.
+    Updated {
+        version: &'a str,
+        warning: Option<&'a str>,
+    },
+    /// The update to `version` was not applied; the previous version runs.
+    UpdateFailed {
+        version: &'a str,
+        message: &'a str,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -556,6 +585,10 @@ pub struct EguiLayer {
     pub(super) font_search_paths: Vec<PathBuf>,
     /// BMZ メニュー（設定・ツールを統合したウィンドウ）の表示状態。F1 でトグルする。
     pub(super) visible: bool,
+    /// 直前フレームに表示していた BMZ メニューのページ。切替時に一覧キャッシュを無効化する。
+    pub(super) last_menu_page: Option<SettingsPage>,
+    /// 設定タブの変更検知に使う直近スナップショット。
+    pub(super) settings_diff: SettingsDiffTracker,
     pub(super) result_panel: ResultPanelState,
     pub(super) merge_folders: Box<super::song_merge::MergeUi>,
     pub(super) download_list: super::download_task_list::DownloadListUi,
@@ -574,6 +607,7 @@ pub struct EguiLayer {
     /// ライセンス表示パネルに出す結合済み notice text。
     pub(super) license_notice_text: Option<String>,
     pub(super) update_dialog_active: bool,
+    pub(super) delete_score_dialog_active: bool,
     /// 本体設定パネル: 曲フォルダ追加用の入力欄。
     pub(super) settings_new_root_path: String,
     /// 本体設定パネル: 曲フォルダ追加の直近エラー。
@@ -609,6 +643,9 @@ pub struct EguiLayer {
     pub(super) profile_manager: ProfileManagerUiState,
     /// BMZ メニュー: OS のファイルマネージャでディレクトリを開いた直近結果。
     pub(super) directory_open_status: Option<DirectoryOpenStatus>,
+    pub(super) storage_description: Option<StorageDescription>,
+    /// renderer を作り直したため、次のフレームで managed texture を全体送信する。
+    pub(super) textures_lost: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -683,14 +720,23 @@ pub enum EguiKeyConfigInput {
 
 #[derive(Debug, Clone)]
 pub(super) struct DirectoryOpenStatus {
+    /// 翻訳キー。
     pub(super) label: &'static str,
     pub(super) path: PathBuf,
+    pub(super) action: DirectoryAction,
     pub(super) error: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct DirectoryOpenTarget<'a> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DirectoryAction {
+    Opened,
+    Copied,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct DirectoryOpenTarget {
+    /// 翻訳キー。
     pub(super) label: &'static str,
-    pub(super) path: &'a Path,
+    pub(super) path: PathBuf,
 }
 use super::*;

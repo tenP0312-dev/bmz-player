@@ -407,7 +407,7 @@ gauge ExClass = 70.00002
 gauge ExHardClass = 49.000023
 judged=[(1, PGreat), (2, Good), (3, Good), (4, Bad), (5, Bad), (6, PGreat), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor), (60, Good)]
 ## Dx K9 rank=none
-windows: JudgeWindows { note: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: Some(JudgeWindow { pgreat_us: 233333, great_us: 233333, good_us: 233333, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_scratch_end_fast: Some(JudgeWindow { pgreat_us: 233333, great_us: 233333, good_us: 233333, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_note_release_margin_us: 116667, long_scratch_release_margin_us: 0 }
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: Some(JudgeWindow { pgreat_us: 281667, great_us: 281667, good_us: 281667, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_scratch_end_fast: Some(JudgeWindow { pgreat_us: 281667, great_us: 281667, good_us: 281667, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_note_release_margin_us: 165000, long_scratch_release_margin_us: 0 }
 total_notes=11 scored=13
 t=1000000 input=Some(("A", true)) state=Playing gauge=57.65625 combo=1 ex=2
   judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
@@ -441,9 +441,9 @@ t=10000000 input=Some(("C", true)) state=Playing gauge=120.0 combo=1 ex=11
   judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
 t=10150000 input=None state=Playing gauge=120.0 combo=1 ex=11
 t=10300000 input=Some(("C", false)) state=Playing gauge=120.0 combo=1 ex=11
-t=10450000 input=None state=Playing gauge=114.024 combo=0 ex=11
-  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10416667 score=true advance=true
+t=10450000 input=None state=Playing gauge=120.0 combo=1 ex=11
 t=10550000 input=Some(("C", true)) state=Playing gauge=114.024 combo=0 ex=11
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10465000 score=true advance=true
 t=10800000 input=None state=Playing gauge=114.024 combo=0 ex=11
 t=11000000 input=Some(("C", false)) state=Playing gauge=120.0 combo=0 ex=11
 t=11400000 input=Some(("D", true)) state=Playing gauge=120.0 combo=0 ex=11
@@ -474,7 +474,7 @@ gauge ExClass = 57.9
 gauge ExHardClass = 35.900005
 judged=[(1, PGreat), (2, Great), (3, Good), (4, Poor), (5, Poor), (6, PGreat), (10, PGreat), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor)]
 ## Dx K9 rank=rank0
-windows: JudgeWindows { note: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: Some(JudgeWindow { pgreat_us: 233333, great_us: 233333, good_us: 233333, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_scratch_end_fast: Some(JudgeWindow { pgreat_us: 233333, great_us: 233333, good_us: 233333, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_note_release_margin_us: 116667, long_scratch_release_margin_us: 0 }
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: Some(JudgeWindow { pgreat_us: 281667, great_us: 281667, good_us: 281667, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_scratch_end_fast: Some(JudgeWindow { pgreat_us: 281667, great_us: 281667, good_us: 281667, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_note_release_margin_us: 165000, long_scratch_release_margin_us: 0 }
 total_notes=11 scored=13
 t=1000000 input=Some(("A", true)) state=Playing gauge=57.65625 combo=1 ex=2
   judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
@@ -508,9 +508,9 @@ t=10000000 input=Some(("C", true)) state=Playing gauge=120.0 combo=1 ex=11
   judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
 t=10150000 input=None state=Playing gauge=120.0 combo=1 ex=11
 t=10300000 input=Some(("C", false)) state=Playing gauge=120.0 combo=1 ex=11
-t=10450000 input=None state=Playing gauge=114.024 combo=0 ex=11
-  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10416667 score=true advance=true
+t=10450000 input=None state=Playing gauge=120.0 combo=1 ex=11
 t=10550000 input=Some(("C", true)) state=Playing gauge=114.024 combo=0 ex=11
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10465000 score=true advance=true
 t=10800000 input=None state=Playing gauge=114.024 combo=0 ex=11
 t=11000000 input=Some(("C", false)) state=Playing gauge=120.0 combo=0 ex=11
 t=11400000 input=Some(("D", true)) state=Playing gauge=120.0 combo=0 ex=11
@@ -541,7 +541,7 @@ gauge ExClass = 57.9
 gauge ExHardClass = 35.900005
 judged=[(1, PGreat), (2, Great), (3, Good), (4, Poor), (5, Poor), (6, PGreat), (10, PGreat), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor)]
 ## Dx K9 rank=rank4
-windows: JudgeWindows { note: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: Some(JudgeWindow { pgreat_us: 233333, great_us: 233333, good_us: 233333, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_scratch_end_fast: Some(JudgeWindow { pgreat_us: 233333, great_us: 233333, good_us: 233333, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_note_release_margin_us: 116667, long_scratch_release_margin_us: 0 }
+windows: JudgeWindows { note: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 25000, great_us: 50000, good_us: 116667, bad_fast_us: 183333, bad_slow_us: 183333, empty_poor_fast_us: 529167, empty_poor_slow_us: 183333, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 116667, great_us: 116667, good_us: 116667, bad_fast_us: 366667, bad_slow_us: 183333, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: Some(JudgeWindow { pgreat_us: 281667, great_us: 281667, good_us: 281667, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_scratch_end_fast: Some(JudgeWindow { pgreat_us: 281667, great_us: 281667, good_us: 281667, bad_fast_us: 366667, bad_slow_us: 366667, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }), long_note_release_margin_us: 165000, long_scratch_release_margin_us: 0 }
 total_notes=11 scored=13
 t=1000000 input=Some(("A", true)) state=Playing gauge=57.65625 combo=1 ex=2
   judge note=Some(1) lane=Key1 PGreat Slow delta=0 time=1000000 score=true advance=true
@@ -575,9 +575,9 @@ t=10000000 input=Some(("C", true)) state=Playing gauge=120.0 combo=1 ex=11
   judge note=Some(20) lane=Key3 PGreat Slow delta=0 time=10000000 score=true advance=true
 t=10150000 input=None state=Playing gauge=120.0 combo=1 ex=11
 t=10300000 input=Some(("C", false)) state=Playing gauge=120.0 combo=1 ex=11
-t=10450000 input=None state=Playing gauge=114.024 combo=0 ex=11
-  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10416667 score=true advance=true
+t=10450000 input=None state=Playing gauge=120.0 combo=1 ex=11
 t=10550000 input=Some(("C", true)) state=Playing gauge=114.024 combo=0 ex=11
+  judge note=Some(21) lane=Key3 Poor Fast delta=-700000 time=10465000 score=true advance=true
 t=10800000 input=None state=Playing gauge=114.024 combo=0 ex=11
 t=11000000 input=Some(("C", false)) state=Playing gauge=120.0 combo=0 ex=11
 t=11400000 input=Some(("D", true)) state=Playing gauge=120.0 combo=0 ex=11

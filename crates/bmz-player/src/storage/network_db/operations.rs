@@ -14,6 +14,92 @@ fn job_submission_key(job: &NewIrScoreJob) -> String {
         .unwrap_or_else(|| format!("local:{}", job.local_score_id))
 }
 
+fn unix_timestamp_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs() as i64)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeletedLocalScoreState {
+    Pending,
+    Confirmed,
+}
+
+fn deleted_local_score_state_conn(
+    conn: &Connection,
+    kind: IrJobKind,
+    local_score_id: i64,
+) -> Result<Option<DeletedLocalScoreState>> {
+    if kind == IrJobKind::Course {
+        return Ok(None);
+    }
+    let state: Option<String> = conn
+        .query_row(
+            "SELECT state FROM ir_deleted_local_scores WHERE local_score_id = ?1",
+            [local_score_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(state.map(|s| {
+        if s == "pending" {
+            DeletedLocalScoreState::Pending
+        } else {
+            DeletedLocalScoreState::Confirmed
+        }
+    }))
+}
+
+fn is_deleted_local_score_conn(
+    conn: &Connection,
+    kind: IrJobKind,
+    local_score_id: i64,
+) -> Result<bool> {
+    Ok(deleted_local_score_state_conn(conn, kind, local_score_id)?.is_some())
+}
+
+fn purge_deleted_local_score_jobs_tx(tx: &rusqlite::Transaction<'_>) -> Result<u32> {
+    let deleted = tx.execute(
+        "DELETE FROM ir_score_jobs
+         WHERE kind IN ('score', 'replay', 'attestation')
+           AND status IN ('pending', 'failed', 'sending')
+           AND local_score_id IN (
+               SELECT local_score_id FROM ir_deleted_local_scores WHERE state = 'confirmed'
+           )",
+        [],
+    )?;
+    Ok(deleted as u32)
+}
+
+const RIAN_STALE_IN_FLIGHT_ERROR: &str = "rianIR submission outcome is unknown; automatic retry stopped: submission did not finish before lease expiry";
+
+fn settle_stale_rian_unknown_sending_jobs_tx(
+    tx: &rusqlite::Transaction<'_>,
+    now: i64,
+) -> Result<u32> {
+    let settled = tx.execute(
+        "UPDATE ir_score_jobs
+         SET status = 'failed',
+             attempt_count = attempt_count + 1,
+             last_error = CASE
+                 WHEN last_error = ?4 THEN ?5
+                 ELSE last_error
+             END
+         WHERE status = 'sending'
+           AND updated_at <= ?1 - ?2
+           AND next_attempt_at = ?3
+           AND instr(last_error, ?4) > 0",
+        params![
+            now,
+            IR_JOB_SENDING_STALE_AFTER_SECONDS,
+            IR_JOB_NO_AUTO_RETRY_AT,
+            RIAN_UNKNOWN_OUTCOME_MARKER,
+            RIAN_STALE_IN_FLIGHT_ERROR,
+        ],
+    )?;
+    Ok(settled as u32)
+}
+
 fn upsert_ir_score_success_ledger(
     tx: &rusqlite::Transaction<'_>,
     record: &NewIrScoreSubmission,
@@ -256,6 +342,10 @@ impl NetworkDatabase {
         preview: bool,
     ) -> Result<IrBackfillResendOutcome> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if is_deleted_local_score_conn(&tx, IrJobKind::Score, local_score_id)? {
+            tx.commit()?;
+            return Ok(IrBackfillResendOutcome::PayloadUnavailable);
+        }
         let active: Option<(String, i64)> = tx.query_row(
             "SELECT status, updated_at FROM ir_score_jobs
              WHERE provider = ?1 AND account_id = ?2 AND kind = 'score' AND local_score_id = ?3
@@ -433,6 +523,8 @@ impl NetworkDatabase {
     ) -> Result<Vec<IrScoreJobRecord>> {
         const SENDING_STALE_AFTER_SECONDS: i64 = 300;
         let retry_filter = retry.sql_condition();
+        let exclude_unknown =
+            exclude_rian_unknown_outcome_sql(retry == IrJobRetryFilter::ExplicitResend);
         let sql = format!(
             "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
                 payload_json, status, attempt_count, next_attempt_at, last_error,
@@ -441,6 +533,11 @@ impl NetworkDatabase {
              WHERE provider = ?4
                AND account_id = ?5
                AND kind = ?6
+               AND NOT (
+                   kind IN ('score', 'replay', 'attestation')
+                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+               )
+               {exclude_unknown}
                AND (({retry_filter})
                     OR (status = 'sending' AND updated_at <= ?1 - ?3))
              ORDER BY next_attempt_at ASC, id ASC
@@ -467,17 +564,25 @@ impl NetworkDatabase {
         } else {
             "status IN ('pending', 'failed') AND next_attempt_at <= ?1"
         };
+        let exclude_unknown = exclude_rian_unknown_outcome_sql(false);
         let sql = format!(
             "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
                 payload_json, status, attempt_count, next_attempt_at, last_error,
                 created_at, updated_at, kind
              FROM ir_score_jobs
-             WHERE ({retry_filter})
-                OR (status = 'sending' AND updated_at <= ?1 - ?3)
+             WHERE NOT (
+                   kind IN ('score', 'replay', 'attestation')
+                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+               )
+               {exclude_unknown}
+               AND (({retry_filter})
+                    OR (status = 'sending' AND updated_at <= ?1 - ?3))
              ORDER BY next_attempt_at ASC, id ASC
              LIMIT ?2"
         );
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        purge_deleted_local_score_jobs_tx(&tx)?;
+        settle_stale_rian_unknown_sending_jobs_tx(&tx, now)?;
         let jobs = {
             let mut stmt = tx.prepare(&sql)?;
             stmt.query_map(params![now, limit, SENDING_STALE_AFTER_SECONDS], ir_score_job_from_row)?
@@ -506,6 +611,8 @@ impl NetworkDatabase {
     ) -> Result<Vec<IrScoreJobRecord>> {
         const SENDING_STALE_AFTER_SECONDS: i64 = 300;
         let retry_filter = retry.sql_condition();
+        let exclude_unknown =
+            exclude_rian_unknown_outcome_sql(retry == IrJobRetryFilter::ExplicitResend);
         let sql = format!(
             "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
                 payload_json, status, attempt_count, next_attempt_at, last_error,
@@ -514,12 +621,19 @@ impl NetworkDatabase {
              WHERE provider = ?4
                AND account_id = ?5
                AND kind = ?6
+               AND NOT (
+                   kind IN ('score', 'replay', 'attestation')
+                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+               )
+               {exclude_unknown}
                AND (({retry_filter})
                     OR (status = 'sending' AND updated_at <= ?1 - ?3))
              ORDER BY next_attempt_at ASC, id ASC
              LIMIT ?2"
         );
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        purge_deleted_local_score_jobs_tx(&tx)?;
+        settle_stale_rian_unknown_sending_jobs_tx(&tx, now)?;
         let jobs = {
             let mut stmt = tx.prepare(&sql)?;
             stmt.query_map(
@@ -547,6 +661,129 @@ impl NetworkDatabase {
         Ok(jobs)
     }
 
+    /// バッチ送信する score job を、1つの provider/account から最大 `limit` 件 claim する。
+    ///
+    /// 対象の選び方と順序は `claim_pending_ir_score_jobs` と同じ（期限切れの `sending` を含む）。
+    /// 返す job の `status` / `updated_at` は claim 前の値で、送れなかったときは
+    /// `release_claimed_ir_score_jobs` で戻す。
+    pub fn claim_ir_score_batch(
+        &mut self,
+        claim: &IrScoreBatchClaim<'_>,
+        now: i64,
+    ) -> Result<Vec<IrScoreJobRecord>> {
+        if claim.providers.is_empty() || claim.limit == 0 {
+            return Ok(Vec::new());
+        }
+        let retry_filter = claim.retry.sql_condition();
+        let exclude_unknown =
+            exclude_rian_unknown_outcome_sql(claim.retry == IrJobRetryFilter::ExplicitResend);
+        let providers = serde_json::to_string(claim.providers)?;
+        let job_ids = claim.job_ids.map(serde_json::to_string).transpose()?;
+        let (account_provider, account_id) = claim.account.unzip();
+        let conditions = format!(
+            "kind = 'score'
+               AND provider IN (SELECT value FROM json_each(?3))
+               AND (?4 IS NULL OR (provider = ?4 AND account_id = ?5))
+               AND (?6 IS NULL OR created_at <= ?6)
+               AND (?7 IS NULL OR id IN (SELECT value FROM json_each(?7)))
+               AND NOT (local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores))
+               {exclude_unknown}
+               AND (({retry_filter})
+                    OR (status = 'sending' AND updated_at <= ?1 - ?2))"
+        );
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        purge_deleted_local_score_jobs_tx(&tx)?;
+        settle_stale_rian_unknown_sending_jobs_tx(&tx, now)?;
+        let jobs = {
+            let first: Option<(String, String)> = tx
+                .query_row(
+                    &format!(
+                        "SELECT provider, account_id FROM ir_score_jobs
+                         WHERE {conditions}
+                         ORDER BY next_attempt_at ASC, id ASC
+                         LIMIT 1"
+                    ),
+                    params![
+                        now,
+                        IR_JOB_SENDING_STALE_AFTER_SECONDS,
+                        providers,
+                        account_provider,
+                        account_id,
+                        claim.created_at_or_before,
+                        job_ids,
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            match first {
+                None => Vec::new(),
+                Some((provider, account)) => {
+                    let mut stmt = tx.prepare(&format!(
+                        "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
+                            payload_json, status, attempt_count, next_attempt_at, last_error,
+                            created_at, updated_at, kind
+                         FROM ir_score_jobs
+                         WHERE {conditions}
+                         ORDER BY next_attempt_at ASC, id ASC
+                         LIMIT ?8"
+                    ))?;
+                    stmt.query_map(
+                        params![
+                            now,
+                            IR_JOB_SENDING_STALE_AFTER_SECONDS,
+                            providers,
+                            provider,
+                            account,
+                            claim.created_at_or_before,
+                            job_ids,
+                            claim.limit,
+                        ],
+                        ir_score_job_from_row,
+                    )?
+                    .collect::<std::result::Result<Vec<_>, _>>()?
+                }
+            }
+        };
+        for job in &jobs {
+            tx.execute(
+                "UPDATE ir_score_jobs
+                 SET status = 'sending', updated_at = ?2
+                 WHERE id = ?1",
+                params![job.id, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(jobs)
+    }
+
+    /// 送らずに終えた claim を、claim 前の status / updated_at に戻す。
+    ///
+    /// 再試行時刻と試行回数は変えない。claim 後に別の主体が状態を変えた job は触らない。
+    pub fn release_claimed_ir_score_jobs(
+        &mut self,
+        jobs: &[IrScoreJobRecord],
+        claimed_at: i64,
+    ) -> Result<()> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for job in jobs {
+            tx.execute(
+                "UPDATE ir_score_jobs
+                 SET status = ?2, updated_at = ?3
+                 WHERE id = ?1 AND status = 'sending' AND updated_at = ?4
+                   AND NOT (
+                       kind IN ('score', 'replay', 'attestation')
+                       AND local_score_id IN (
+                           SELECT local_score_id FROM ir_deleted_local_scores
+                           WHERE state = 'confirmed'
+                       )
+                   )",
+                params![job.id, job.status, job.updated_at, claimed_at],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Result で表示中の attempt に対応する指定provider/accountのjobだけをclaimする。
     ///
     /// 通常のバッチ順に依存すると、古いpending jobが上限を埋めた場合や別taskと
@@ -560,11 +797,32 @@ impl NetworkDatabase {
         now: i64,
         ignore_retry_backoff: bool,
     ) -> Result<Vec<IrScoreJobRecord>> {
-        let retry_filter = if ignore_retry_backoff {
+        self.claim_pending_ir_score_job_for_local_score_with_retry(
+            provider,
+            account_id,
+            kind,
+            local_score_id,
+            now,
+            IrJobRetryFilter::from_ignore_backoff(ignore_retry_backoff),
+        )
+    }
+
+    pub(crate) fn claim_pending_ir_score_job_for_local_score_with_retry(
+        &mut self,
+        provider: &str,
+        account_id: &str,
+        kind: IrJobKind,
+        local_score_id: i64,
+        now: i64,
+        retry: IrJobRetryFilter,
+    ) -> Result<Vec<IrScoreJobRecord>> {
+        let retry_filter = if retry != IrJobRetryFilter::RespectBackoff {
             "status IN ('pending', 'failed', 'ineligible')"
         } else {
             "status IN ('pending', 'failed') AND next_attempt_at <= ?1"
         };
+        let exclude_unknown =
+            exclude_rian_unknown_outcome_sql(retry == IrJobRetryFilter::ExplicitResend);
         let sql = format!(
             "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
                 payload_json, status, attempt_count, next_attempt_at, last_error,
@@ -574,6 +832,11 @@ impl NetworkDatabase {
                AND account_id = ?4
                AND kind = ?5
                AND local_score_id = ?6
+               AND NOT (
+                   kind IN ('score', 'replay', 'attestation')
+                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+               )
+               {exclude_unknown}
                AND id = (SELECT MAX(id) FROM ir_score_jobs
                          WHERE provider = ?3 AND account_id = ?4
                            AND kind = ?5 AND local_score_id = ?6)
@@ -582,6 +845,8 @@ impl NetworkDatabase {
              LIMIT 1"
         );
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        purge_deleted_local_score_jobs_tx(&tx)?;
+        settle_stale_rian_unknown_sending_jobs_tx(&tx, now)?;
         let jobs = {
             let mut stmt = tx.prepare(&sql)?;
             stmt.query_map(
@@ -664,10 +929,13 @@ impl NetworkDatabase {
         retry: IrJobRetryFilter,
     ) -> Result<IrScoreJobBacklog> {
         let retry_filter = retry.sql_condition();
+        let exclude_unknown =
+            exclude_rian_unknown_outcome_sql(retry == IrJobRetryFilter::ExplicitResend);
         let sql = format!(
             "SELECT
-                COALESCE(SUM(CASE WHEN ({retry_filter})
-                                    OR (status = 'sending' AND updated_at <= ?1 - ?2)
+                COALESCE(SUM(CASE WHEN (({retry_filter})
+                                    OR (status = 'sending' AND updated_at <= ?1 - ?2))
+                                    {exclude_unknown}
                              THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN status = 'sending' AND updated_at > ?1 - ?2
                              THEN 1 ELSE 0 END), 0),
@@ -676,6 +944,10 @@ impl NetworkDatabase {
              WHERE provider = ?3
                AND account_id = ?4
                AND kind = ?5
+               AND NOT (
+                   kind IN ('score', 'replay', 'attestation')
+                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+               )
                AND status NOT IN ('succeeded', 'no_change', 'not_cleared', 'ineligible')"
         );
         let (claimable, leased, total): (i64, i64, i64) = self.conn.query_row(
@@ -799,6 +1071,7 @@ impl NetworkDatabase {
                    AND account_id = ?2
                    AND kind = 'score'
                    AND remote_score_id != ''
+                   AND local_score_id NOT IN (SELECT local_score_id FROM ir_deleted_local_scores)
                  ORDER BY local_score_id ASC",
             )?;
             statement
@@ -858,13 +1131,19 @@ impl NetworkDatabase {
         } else {
             "status IN ('pending', 'failed') AND next_attempt_at <= ?1"
         };
+        let exclude_unknown = exclude_rian_unknown_outcome_sql(false);
         let sql = format!(
             "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
                 payload_json, status, attempt_count, next_attempt_at, last_error,
                 created_at, updated_at, kind
              FROM ir_score_jobs
-             WHERE ({retry_filter})
-                OR (status = 'sending' AND updated_at <= ?1 - ?3)
+             WHERE NOT (
+                   kind IN ('score', 'replay', 'attestation')
+                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+               )
+               {exclude_unknown}
+               AND (({retry_filter})
+                    OR (status = 'sending' AND updated_at <= ?1 - ?3))
              ORDER BY next_attempt_at ASC, id ASC
              LIMIT ?2"
         );
@@ -900,7 +1179,11 @@ impl NetworkDatabase {
                  payload_json = CASE WHEN ?2 = 'succeeded' THEN '' ELSE payload_json END,
                  last_error = ?4,
                  updated_at = ?3
-             WHERE id = ?1",
+             WHERE id = ?1
+               AND NOT (
+                   kind IN ('score', 'replay', 'attestation')
+                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+               )",
             params![job_id, status.as_str(), now, last_error],
         )?;
         Ok(())
@@ -913,31 +1196,122 @@ impl NetworkDatabase {
         last_error: &str,
         retry_after_seconds: Option<u64>,
     ) -> Result<()> {
-        let retry_at = retry_after_seconds
-            .map(|seconds| now.saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX)));
-        self.conn.execute(
-            "UPDATE ir_score_jobs
-             SET status = 'failed',
-                 attempt_count = attempt_count + 1,
-                 next_attempt_at = COALESCE(
-                     ?4,
-                     ?2 + CASE
-                         WHEN attempt_count <= 0 THEN 60
-                         WHEN attempt_count = 1 THEN 300
-                         WHEN attempt_count = 2 THEN 1800
-                         WHEN attempt_count = 3 THEN 7200
-                         ELSE 86400
-                     END
-                 ),
-                 last_error = ?3,
-                 updated_at = ?2
-             WHERE id = ?1",
-            params![job_id, now, last_error, retry_at],
+        self.mark_ir_score_job_failed_impl(
+            job_id,
+            now,
+            last_error,
+            retry_after_seconds,
+            false,
+            None,
         )?;
         Ok(())
     }
 
-    /// サーバーが恒久的に拒否したjob（アカウント停止・BAN、譜面の非公開・ブロック）を記録する。
+    pub(crate) fn mark_ir_score_job_failed_if_leased(
+        &mut self,
+        job_id: i64,
+        lease: IrSendingLease,
+        now: i64,
+        last_error: &str,
+        retry_after_seconds: Option<u64>,
+    ) -> Result<bool> {
+        self.mark_ir_score_job_failed_impl(
+            job_id,
+            now,
+            last_error,
+            retry_after_seconds,
+            false,
+            Some(lease),
+        )
+    }
+
+    /// For rianIR, Retry-After is a minimum, not a substitute for the queue's backoff.
+    pub(crate) fn mark_ir_score_job_failed_with_minimum_delay(
+        &mut self,
+        job_id: i64,
+        now: i64,
+        last_error: &str,
+        retry_after_seconds: Option<u64>,
+    ) -> Result<()> {
+        self.mark_ir_score_job_failed_impl(
+            job_id,
+            now,
+            last_error,
+            retry_after_seconds,
+            true,
+            None,
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn mark_ir_score_job_failed_with_minimum_delay_if_leased(
+        &mut self,
+        job_id: i64,
+        lease: IrSendingLease,
+        now: i64,
+        last_error: &str,
+        retry_after_seconds: Option<u64>,
+    ) -> Result<bool> {
+        self.mark_ir_score_job_failed_impl(
+            job_id,
+            now,
+            last_error,
+            retry_after_seconds,
+            true,
+            Some(lease),
+        )
+    }
+
+    fn mark_ir_score_job_failed_impl(
+        &mut self,
+        job_id: i64,
+        now: i64,
+        last_error: &str,
+        retry_after_seconds: Option<u64>,
+        minimum_delay: bool,
+        expected_lease: Option<IrSendingLease>,
+    ) -> Result<bool> {
+        let retry_at = retry_after_seconds
+            .map(|seconds| now.saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX)));
+        let lease_updated_at = expected_lease.map(|lease| lease.updated_at);
+        let lease_attempt_count = expected_lease.map(|lease| i64::from(lease.attempt_count));
+        let updated = self.conn.execute(
+            "UPDATE ir_score_jobs
+             SET status = 'failed',
+                 attempt_count = attempt_count + 1,
+                 next_attempt_at = COALESCE(
+                     CASE WHEN NOT ?5 THEN ?4 END,
+                     MAX(COALESCE(?4, ?2), ?2 + CASE
+                             WHEN attempt_count <= 0 THEN 60
+                             WHEN attempt_count = 1 THEN 300
+                             WHEN attempt_count = 2 THEN 1800
+                             WHEN attempt_count = 3 THEN 7200
+                             ELSE 86400
+                         END)
+                 ),
+                 last_error = ?3,
+                 updated_at = ?2
+             WHERE id = ?1
+               AND (?6 IS NULL OR (status = 'sending' AND updated_at = ?6 AND attempt_count = ?7))
+               AND NOT (
+                   kind IN ('score', 'replay', 'attestation')
+                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+               )",
+            params![
+                job_id,
+                now,
+                last_error,
+                retry_at,
+                minimum_delay,
+                lease_updated_at,
+                lease_attempt_count,
+            ],
+        )?;
+        Ok(updated > 0)
+    }
+
+    /// サーバーが恒久的に拒否したjob（アカウント停止・BAN、譜面の非公開・ブロック、
+    /// バッチ送信の `rejected`）を記録する。
     ///
     /// ローカルスコアとjobは残すが、`next_attempt_at` を自動再試行が届かない時刻にして
     /// 常駐同期やリザルト画面からの再送を止める。制限解除後は手動の再送で送り直せる。
@@ -947,14 +1321,124 @@ impl NetworkDatabase {
         now: i64,
         last_error: &str,
     ) -> Result<()> {
-        self.conn.execute(
+        self.mark_ir_score_job_rejected_impl(job_id, now, last_error, None)?;
+        Ok(())
+    }
+
+    pub(crate) fn mark_ir_score_job_rejected_if_leased(
+        &mut self,
+        job_id: i64,
+        lease: IrSendingLease,
+        now: i64,
+        last_error: &str,
+    ) -> Result<bool> {
+        self.mark_ir_score_job_rejected_impl(job_id, now, last_error, Some(lease))
+    }
+
+    fn mark_ir_score_job_rejected_impl(
+        &mut self,
+        job_id: i64,
+        now: i64,
+        last_error: &str,
+        expected_lease: Option<IrSendingLease>,
+    ) -> Result<bool> {
+        let lease_updated_at = expected_lease.map(|lease| lease.updated_at);
+        let lease_attempt_count = expected_lease.map(|lease| i64::from(lease.attempt_count));
+        let updated = self.conn.execute(
             "UPDATE ir_score_jobs
              SET status = 'failed',
                  attempt_count = attempt_count + 1,
                  next_attempt_at = ?3,
                  last_error = ?4,
                  updated_at = ?2
-             WHERE id = ?1",
+             WHERE id = ?1
+               AND (?5 IS NULL OR (status = 'sending' AND updated_at = ?5 AND attempt_count = ?6))
+               AND NOT (
+                   kind IN ('score', 'replay', 'attestation')
+                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+               )",
+            params![
+                job_id,
+                now,
+                IR_JOB_NO_AUTO_RETRY_AT,
+                last_error,
+                lease_updated_at,
+                lease_attempt_count,
+            ],
+        )?;
+        Ok(updated > 0)
+    }
+
+    /// rianIR の送信リクエストを送出する直前に、claim 所有権を検証しつつ結果不明の
+    /// 自動再試行禁止マーカーを永続化する。
+    ///
+    /// 送信中にクラッシュや中断が起きても、lease 期限切れ後に自動回収・重複送信されるのを防ぐ。
+    /// lease 期限切れ後に別 worker が再 claim していた場合は更新を行わず `Ok(false)` を返す。
+    /// 送信前の接続確立失敗や HTTP 429/503・成功応答を受信した場合は通常の状態更新で上書きされる。
+    pub(crate) fn mark_ir_score_job_rian_in_flight(
+        &mut self,
+        job_id: i64,
+        lease: IrSendingLease,
+        in_flight_now: i64,
+    ) -> Result<bool> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let updated = tx.execute(
+            "UPDATE ir_score_jobs
+             SET next_attempt_at = ?3,
+                 last_error = ?4,
+                 updated_at = ?2
+             WHERE id = ?1
+               AND status = 'sending'
+               AND updated_at = ?5
+               AND attempt_count = ?6
+               AND NOT (
+                   kind IN ('score', 'replay', 'attestation')
+                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+               )",
+            params![
+                job_id,
+                in_flight_now,
+                IR_JOB_NO_AUTO_RETRY_AT,
+                RIAN_UNKNOWN_OUTCOME_MARKER,
+                lease.updated_at,
+                i64::from(lease.attempt_count),
+            ],
+        )?;
+        tx.commit()?;
+        Ok(updated == 1)
+    }
+
+    /// lease 期限切れになった rianIR 結果不明の `sending` 行を `failed`（自動再試行禁止のまま）へ
+    /// 収束させ、送信キュー画面から確認・個別再送できるようにする。
+    pub(crate) fn settle_stale_rian_unknown_sending_jobs(&mut self, now: i64) -> Result<u32> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let settled = settle_stale_rian_unknown_sending_jobs_tx(&tx, now)?;
+        tx.commit()?;
+        Ok(settled)
+    }
+
+    /// 本人によるリモート削除などで恒久的に再送対象外となったjobを `ineligible` として記録する。
+    ///
+    /// モデレーション解除後の再送対象となる `failed` とは区別し、自動同期・一括手動再送・
+    /// 未送信件数から外す（ローカルスコアは変更しない）。
+    pub fn mark_ir_score_job_ineligible(
+        &mut self,
+        job_id: i64,
+        now: i64,
+        last_error: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE ir_score_jobs
+             SET status = 'ineligible',
+                 attempt_count = attempt_count + 1,
+                 next_attempt_at = ?3,
+                 last_error = ?4,
+                 updated_at = ?2
+             WHERE id = ?1
+               AND NOT (
+                   kind IN ('score', 'replay', 'attestation')
+                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+               )",
             params![job_id, now, IR_JOB_NO_AUTO_RETRY_AT, last_error],
         )?;
         Ok(())
@@ -993,6 +1477,28 @@ impl NetworkDatabase {
         response_json: &str,
     ) -> Result<()> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let job_exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM ir_score_jobs WHERE id = ?1)",
+            [record.job_id],
+            |row| row.get(0),
+        )?;
+        let deleted_state =
+            deleted_local_score_state_conn(&tx, record.kind, record.local_score_id)?;
+        if !job_exists || deleted_state.is_some() {
+            // An in-flight `sending` job collided with local score deletion.
+            // - If deletion is already `confirmed`, delete the unfinished job and never enqueue
+            //   follow-up replay jobs.
+            // - If deletion is still `pending` (before `score.db` commits), keep the job intact
+            //   until Phase 3 or crash reconciliation decides whether to confirm or roll back.
+            if job_exists && deleted_state == Some(DeletedLocalScoreState::Confirmed) {
+                tx.execute(
+                    "DELETE FROM ir_score_jobs WHERE id = ?1 AND status != 'succeeded'",
+                    [record.job_id],
+                )?;
+            }
+            tx.commit()?;
+            return Ok(());
+        }
         tx.execute(
             "INSERT INTO ir_score_submissions (
                 job_id, provider, account_id, kind, local_score_id, remote_score_id,
@@ -1330,9 +1836,208 @@ impl NetworkDatabase {
         tx.commit()?;
         Ok(report)
     }
+
+    /// Count unsent (`pending`, `failed`, or in-flight `sending`) single-chart IR jobs targeting
+    /// the given local `score_history` IDs across all providers and accounts.
+    pub fn count_unsent_ir_jobs_for_local_scores(&self, local_score_ids: &[i64]) -> Result<u32> {
+        const QUERY_CHUNK_SIZE: usize = 500;
+        let mut total = 0u32;
+        for ids in local_score_ids.chunks(QUERY_CHUNK_SIZE) {
+            let placeholders = sql_placeholders(ids.len());
+            let sql = format!(
+                "SELECT COUNT(*)
+                 FROM ir_score_jobs
+                 WHERE kind IN ('score', 'replay', 'attestation')
+                   AND status IN ('pending', 'failed', 'sending')
+                   AND local_score_id IN ({placeholders})"
+            );
+            let count: i64 =
+                self.conn.query_row(&sql, params_from_iter(ids.iter()), |row| row.get(0))?;
+            total = total.saturating_add(count.max(0) as u32);
+        }
+        Ok(total)
+    }
+
+    /// Phase 1 of two-phase local score deletion: pause IR claiming/retrying for the target
+    /// local `score_history` IDs by inserting `state = 'pending'` markers *without* physically
+    /// deleting any `ir_score_jobs` rows.
+    ///
+    /// If `score.db` fails or the process crashes before `score.db` commits, the original jobs
+    /// (including `status`, `attempt_count`, `next_attempt_at`, and `payload_json`) remain intact
+    /// and are restored by removing the `'pending'` markers.
+    pub fn prepare_delete_local_scores(&mut self, local_score_ids: &[i64]) -> Result<()> {
+        if local_score_ids.is_empty() {
+            return Ok(());
+        }
+        let deleted_at = unix_timestamp_now();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut insert_pending = tx.prepare_cached(
+                "INSERT OR IGNORE INTO ir_deleted_local_scores (local_score_id, state, deleted_at)
+                 VALUES (?1, 'pending', ?2)",
+            )?;
+            for &id in local_score_ids {
+                insert_pending.execute(params![id, deleted_at])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Roll back `'pending'` local-score deletion pause markers without touching any already
+    /// `'confirmed'` deletions or existing `ir_score_jobs` rows.
+    pub fn abort_pending_delete_local_scores(&mut self, local_score_ids: &[i64]) -> Result<()> {
+        const DELETE_CHUNK_SIZE: usize = 500;
+        if local_score_ids.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for ids in local_score_ids.chunks(DELETE_CHUNK_SIZE) {
+            let placeholders = sql_placeholders(ids.len());
+            let sql = format!(
+                "DELETE FROM ir_deleted_local_scores
+                 WHERE state = 'pending'
+                   AND local_score_id IN ({placeholders})"
+            );
+            tx.execute(&sql, params_from_iter(ids.iter()))?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// List local `score_history` IDs whose deletion pause marker is still in `'pending'` state
+    /// (e.g. after a crash between Phase 1 in `network.db` and Phase 2 in `score.db`).
+    pub fn pending_delete_local_score_ids(&self) -> Result<Vec<i64>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT local_score_id
+             FROM ir_deleted_local_scores
+             WHERE state = 'pending'
+             ORDER BY local_score_id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// Confirm local score deletion durably (`state = 'confirmed'`) and physically cancel any
+    /// unfinished (`pending`, `failed`, or in-flight `sending`) single-chart IR jobs targeting
+    /// them.
+    ///
+    /// Already-submitted scores (`succeeded` jobs and `ir_score_success_ledger`) are preserved so
+    /// local deletion does not alter remote IR records. Recording `'confirmed'` rows in
+    /// `ir_deleted_local_scores` prevents in-flight completion, lease expiry, or follow-up
+    /// replay/attestation enqueues from resurrecting retries for deleted plays.
+    pub fn cancel_unsent_ir_jobs_for_local_scores(
+        &mut self,
+        local_score_ids: &[i64],
+    ) -> Result<u32> {
+        const DELETE_CHUNK_SIZE: usize = 500;
+        if local_score_ids.is_empty() {
+            return Ok(0);
+        }
+        let deleted_at = unix_timestamp_now();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut upsert_confirmed = tx.prepare_cached(
+                "INSERT INTO ir_deleted_local_scores (local_score_id, state, deleted_at)
+                 VALUES (?1, 'confirmed', ?2)
+                 ON CONFLICT(local_score_id) DO UPDATE SET
+                     state = 'confirmed',
+                     deleted_at = excluded.deleted_at",
+            )?;
+            for &id in local_score_ids {
+                upsert_confirmed.execute(params![id, deleted_at])?;
+            }
+        }
+        let mut cancelled = 0u32;
+        for ids in local_score_ids.chunks(DELETE_CHUNK_SIZE) {
+            let placeholders = sql_placeholders(ids.len());
+            let sql = format!(
+                "DELETE FROM ir_score_jobs
+                 WHERE kind IN ('score', 'replay', 'attestation')
+                   AND status IN ('pending', 'failed', 'sending')
+                   AND local_score_id IN ({placeholders})"
+            );
+            cancelled =
+                cancelled.saturating_add(tx.execute(&sql, params_from_iter(ids.iter()))? as u32);
+        }
+        tx.commit()?;
+        Ok(cancelled)
+    }
+
+    pub fn is_local_score_deleted(&self, local_score_id: i64) -> Result<bool> {
+        Ok(deleted_local_score_state_conn(&self.conn, IrJobKind::Score, local_score_id)?
+            == Some(DeletedLocalScoreState::Confirmed))
+    }
+
+    pub fn is_local_score_delete_pending(&self, local_score_id: i64) -> Result<bool> {
+        Ok(deleted_local_score_state_conn(&self.conn, IrJobKind::Score, local_score_id)?
+            == Some(DeletedLocalScoreState::Pending))
+    }
+
+    /// Check whether a previously claimed single-chart IR job has been paused (`state = 'pending'`)
+    /// or confirmed/removed by local score deletion before starting an outbound HTTP submission.
+    pub fn check_claimed_ir_score_job_delete_state(
+        &self,
+        job_id: i64,
+        kind: IrJobKind,
+        local_score_id: i64,
+    ) -> Result<ClaimedJobDeleteState> {
+        if !matches!(kind, IrJobKind::Score | IrJobKind::Replay | IrJobKind::Attestation) {
+            return Ok(ClaimedJobDeleteState::Active);
+        }
+        if let Some(state) = deleted_local_score_state_conn(&self.conn, kind, local_score_id)? {
+            return Ok(match state {
+                DeletedLocalScoreState::Pending => ClaimedJobDeleteState::PausedPendingDelete,
+                DeletedLocalScoreState::Confirmed => ClaimedJobDeleteState::Deleted,
+            });
+        }
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM ir_score_jobs WHERE id = ?1)",
+            [job_id],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Ok(ClaimedJobDeleteState::Deleted);
+        }
+        Ok(ClaimedJobDeleteState::Active)
+    }
+
+    /// Release a claimed (`sending`) job back to `pending`/`failed` when local score deletion is
+    /// paused in Phase 1 (`state = 'pending'`), preserving `attempt_count`, `next_attempt_at`,
+    /// `last_error`, and `payload_json`.
+    pub fn release_paused_sending_ir_score_job(&mut self, job_id: i64, now: i64) -> Result<bool> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let updated = tx.execute(
+            "UPDATE ir_score_jobs
+             SET status = CASE WHEN attempt_count > 0 THEN 'failed' ELSE 'pending' END,
+                 updated_at = ?2
+             WHERE id = ?1
+               AND status = 'sending'
+               AND kind IN ('score', 'replay', 'attestation')
+               AND NOT EXISTS (
+                   SELECT 1 FROM ir_deleted_local_scores d
+                   WHERE d.local_score_id = ir_score_jobs.local_score_id
+                     AND d.state = 'confirmed'
+               )",
+            params![job_id, now],
+        )?;
+        tx.commit()?;
+        Ok(updated > 0)
+    }
 }
 use super::rows::{ir_score_job_from_row, ir_score_job_summary_from_row, sql_placeholders};
 use super::*;
+
+fn exclude_rian_unknown_outcome_sql(allow_explicit_resend: bool) -> String {
+    if allow_explicit_resend {
+        String::new()
+    } else {
+        debug_assert!(!RIAN_UNKNOWN_OUTCOME_MARKER.contains('\''));
+        format!(
+            "AND NOT (next_attempt_at = {IR_JOB_NO_AUTO_RETRY_AT} AND instr(last_error, '{RIAN_UNKNOWN_OUTCOME_MARKER}') > 0)"
+        )
+    }
+}
 
 fn ir_score_job_filter_sql(
     filter: &IrScoreJobListFilter<'_>,

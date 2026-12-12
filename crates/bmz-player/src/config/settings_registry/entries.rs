@@ -415,7 +415,12 @@ define_settings! {
     PlayExitHoldMs(u32) {
         value: [field play.play_exit_hold_ms],
         adjust: |profile, delta| {
-            adjust_u32(&mut profile.play.play_exit_hold_ms, delta, 100, 5000)
+            adjust_u32(
+                &mut profile.play.play_exit_hold_ms,
+                delta,
+                PLAY_EXIT_HOLD_MIN_MS,
+                PLAY_EXIT_HOLD_MAX_MS,
+            )
         },
         format: |profile| format!("{} ms", profile.play.play_exit_hold_ms),
     }
@@ -706,6 +711,15 @@ define_settings! {
             true
         },
         format: |profile| format_bool_on_off(profile.play.guide_se),
+    }
+    ChartReplicationMode(ChartReplicationModeConfig) {
+        value: [field rival.chart_replication_mode],
+        adjust: |profile, delta| {
+            let mode = &mut profile.rival.chart_replication_mode;
+            *mode = mode.cycle(delta > 0);
+            true
+        },
+        format: |profile| profile.rival.chart_replication_mode.as_str().to_owned(),
     }
     Hispeed(f32) {
         value: [field lane.hispeed],

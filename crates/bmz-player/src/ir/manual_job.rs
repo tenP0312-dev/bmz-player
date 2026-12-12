@@ -205,6 +205,8 @@ pub struct IrUploadEstimate {
     pub candidates: u32,
     /// 既にキューにある未完了score job（これも送られる）。
     pub already_queued: u32,
+    /// BMZ IR のバッチ API でまとめて送る見込みか。
+    pub batched: bool,
 }
 
 impl IrUploadEstimate {
@@ -214,10 +216,10 @@ impl IrUploadEstimate {
 
     /// 送信間隔だけから見積もった最短時間。通信時間は含まない。
     pub fn minimum_duration(&self) -> Duration {
-        Duration::from_millis(
-            u64::from(self.total_jobs())
-                .saturating_mul(crate::ir::sync::IR_CLI_SYNC_JOB_SPACING_MS),
-        )
+        Duration::from_secs(crate::ir::manual::estimated_sync_seconds(
+            self.total_jobs(),
+            self.batched,
+        ))
     }
 }
 
@@ -642,6 +644,10 @@ fn apply_progress(handle: &IrManualHandle, generation: u64, event: IrManualProgr
             progress.job_index = index;
             progress.job_limit = limit;
         }
+        IrManualProgress::BatchSyncing { last, limit, .. } => {
+            progress.job_index = last;
+            progress.job_limit = limit;
+        }
         IrManualProgress::SyncSummary { remaining, .. } => progress.remaining = remaining,
         IrManualProgress::JobFinished { submitted, failed } => {
             progress.submitted = progress.submitted.saturating_add(submitted);
@@ -859,17 +865,29 @@ fn estimate_upload(env: &IrManualEnv) -> Result<IrUploadEstimate> {
         &report.account_id,
         IrJobKind::Score,
     )?;
+    let batched =
+        crate::ir::provider_key::provider_config_for_key(&env.ir_config, &report.provider_key)
+            .is_some_and(crate::ir::sync::supports_batch_submission);
     Ok(IrUploadEstimate {
         provider_key: report.provider_key,
         account_id: report.account_id,
         candidates: report.candidates,
         already_queued,
+        batched,
     })
+}
+
+#[cfg(test)]
+pub(crate) fn load_queue_for_test(env: &IrManualEnv, query: &IrQueueQuery) -> Result<IrQueueView> {
+    load_queue(env, query)
 }
 
 fn load_queue(env: &IrManualEnv, query: &IrQueueQuery) -> Result<IrQueueView> {
     crate::storage::migration::migrate_network_db(&env.network_db)?;
-    let network_db = NetworkDatabase::open(&env.network_db)?;
+    let mut network_db = NetworkDatabase::open(&env.network_db)?;
+    if let Err(error) = network_db.settle_stale_rian_unknown_sending_jobs(now_unix_seconds()) {
+        tracing::warn!(%error, "failed to settle expired rianIR unknown-outcome sending jobs");
+    }
     let kinds: &[IrJobKind] = &[];
     let filter = IrScoreJobListFilter {
         provider: Some(&query.provider_key),

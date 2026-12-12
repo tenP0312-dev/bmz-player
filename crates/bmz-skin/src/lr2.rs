@@ -258,6 +258,7 @@ struct NoteState {
     size: Vec<i32>,
     dst: Vec<JsonValue>,
     dst2: Option<i32>,
+    lane_top: Option<u32>,
     expansion_rate: Option<[i32; 2]>,
     line_sources: Vec<Option<String>>,
     line_destinations: Vec<Option<JsonValue>>,
@@ -373,10 +374,9 @@ pub(super) fn load_lr2_csv_skin_value_with_path_context(
     // the decoded images, but the constructed document is attempt-specific.
     dependencies.opaque |=
         !builder.include_choices.is_empty() || !builder.custom_file_choices.is_empty();
-    let warnings = builder.warnings.clone();
     let internal_enabled_options = builder.internal_enabled_options();
     tracing::debug!(path = %path.display(), "lr2 skin document finalization begin");
-    let value = builder.finish();
+    let (value, warnings) = builder.finish();
     tracing::debug!(path = %path.display(), "lr2 skin document finalization complete");
     Ok(LoadedLuaSkinValue {
         value,
@@ -396,6 +396,7 @@ pub struct Lr2SkinInfo {
     pub skin_type: i32,
     pub name: String,
     pub author: String,
+    pub has_legacy_all_offset: bool,
 }
 
 /// Reads only the header commands, for skin lists. The type and name are the ones a full
@@ -408,7 +409,15 @@ pub fn load_lr2_csv_skin_info_with_context(
     context: &crate::SkinPathContext,
 ) -> Result<Lr2SkinInfo> {
     let LoadedHeader { header, .. } = load_header_with_context(context, &BTreeMap::new())?;
-    Ok(Lr2SkinInfo { skin_type: header.skin_type, name: header.name, author: header.author })
+    // Older BMZ added All offset at ID 1 only when the skin did not already use it.
+    let has_legacy_all_offset = matches!(header.skin_type, 0 | 1 | 2 | 3 | 4 | 12 | 13)
+        && !header.offsets.iter().any(|offset| offset.id == 1);
+    Ok(Lr2SkinInfo {
+        skin_type: header.skin_type,
+        name: header.name,
+        author: header.author,
+        has_legacy_all_offset,
+    })
 }
 
 pub fn load_lr2_csv_skin_dependency_option_values(
@@ -625,7 +634,7 @@ fn apply_default_play_header_items(header: &mut Header) {
             &["Off", "EARLY/LATE", "+-ms"],
         );
     }
-    add_builtin_offset(header, "All offset(%)", 1, [true, true, true, true, false, false]);
+    add_builtin_offset(header, "All offset(%)", 10, [true, true, true, true, false, false]);
     add_builtin_offset(header, "Notes offset", 31, [false, false, false, true, false, false]);
     add_builtin_offset(header, "Judge offset", 32, [true, true, true, true, false, true]);
     add_builtin_offset(header, "Judge Detail offset", 33, [true, true, true, true, false, true]);

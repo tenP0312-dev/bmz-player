@@ -216,6 +216,14 @@ impl WinitApp {
         if !self.select_maintenance_allowed() {
             return;
         }
+        let action = match self.jobs.updates.route_dialog_action(action) {
+            update_runtime::RoutedUpdateAction::Prompt(action) => action,
+            update_runtime::RoutedUpdateAction::OpenReleasePage(url) => {
+                self.open_release_page(url);
+                return;
+            }
+            update_runtime::RoutedUpdateAction::Handled => return,
+        };
         match action {
             UpdateDialogAction::Cancel => {
                 if let Some(progress) = &self.jobs.updates.progress {
@@ -265,9 +273,11 @@ impl WinitApp {
                     return;
                 };
                 match candidate.asset.as_ref().map(|asset| asset.kind) {
-                    Some(UpdateAssetKind::WindowsInstaller | UpdateAssetKind::WindowsPortable) => {
-                        self.spawn_update_download(candidate)
-                    }
+                    Some(
+                        UpdateAssetKind::WindowsInstaller
+                        | UpdateAssetKind::WindowsPortable
+                        | UpdateAssetKind::LinuxTar,
+                    ) => self.spawn_update_download(candidate),
                     Some(UpdateAssetKind::MacosAppZip) if crate::update::sparkle::available() => {
                         crate::update::sparkle::download();
                     }
@@ -342,13 +352,17 @@ impl WinitApp {
                     .and_then(UpdatePrompt::candidate)
                     .map(|candidate| candidate.html_url.as_str())
                     .unwrap_or(crate::update::RELEASES_PAGE_URL);
-                self.open_url_from_window(url.to_owned(), |_, result| {
-                    if let Err(error) = result {
-                        tracing::warn!(%error, "failed to open release page");
-                    }
-                });
+                self.open_release_page(url.to_owned());
             }
         }
+    }
+
+    fn open_release_page(&mut self, url: String) {
+        self.open_url_from_window(url, |_, result| {
+            if let Err(error) = result {
+                tracing::warn!(%error, "failed to open release page");
+            }
+        });
     }
 
     pub(in crate::app) fn apply_downloaded_update(
@@ -364,11 +378,47 @@ impl WinitApp {
                     root,
                     work,
                     restart: self.update_restart_context(),
+                    texts: update_apply_texts(Localizer::new(self.boot.profile_config.ui.locale())),
                 };
                 let (tx, rx) = mpsc::channel();
                 self.jobs.updates.prompt = Some(UpdatePrompt::Preparing(downloaded.candidate));
                 thread::Builder::new().name("update-handoff".into()).spawn(move || {
                     let _ = tx.send(bmz_updater::process::start(&request));
+                })?;
+                self.jobs.updates.pending_handoff = Some(rx);
+                Ok(())
+            }
+            #[cfg(target_os = "linux")]
+            Some(UpdateAssetKind::LinuxTar) => {
+                let (root, _) =
+                    crate::update::linux_tar::installed().context("missing package metadata")?;
+                let locale = self.boot.profile_config.ui.locale();
+                let request = bmz_updater::process::Request {
+                    root,
+                    work: downloaded.work.clone().context("missing staged update")?,
+                    restart: self.update_restart_context(),
+                    texts: update_apply_texts(Localizer::new(locale)),
+                };
+                let font_dir = self.boot.app_paths.bundled_noto_cjk_font_root();
+                let (tx, rx) = mpsc::channel();
+                self.jobs.updates.prompt =
+                    Some(UpdatePrompt::Preparing(downloaded.candidate.clone()));
+                thread::Builder::new().name("update-handoff".into()).spawn(move || {
+                    // The prepared update stays leased until the helper holds the update lock,
+                    // and is removed when the helper could not take it over.
+                    let mut result = crate::update::linux_tar::start(&request);
+                    if let Ok(handoff) = &mut result {
+                        downloaded.hand_over_prepared_package();
+                        // Up before this process closes, so the progress stays on screen.
+                        crate::update::linux_tar::show_progress(
+                            handoff,
+                            &request.texts,
+                            locale.code(),
+                            &font_dir,
+                        );
+                    }
+                    drop(downloaded);
+                    let _ = tx.send(result);
                 })?;
                 self.jobs.updates.pending_handoff = Some(rx);
                 Ok(())
@@ -396,5 +446,27 @@ impl WinitApp {
                 Ok(())
             }
         }
+    }
+}
+
+/// The helper has no message catalog, so it gets its texts in the player's language.
+fn update_apply_texts(text: Localizer) -> bmz_updater::progress::ApplyTexts {
+    bmz_updater::progress::ApplyTexts {
+        title: text.text("update-helper-title"),
+        notice: text.text("update-helper-notice"),
+        keep_closed: text.text("update-helper-keep-closed"),
+        waiting: text.text("update-helper-waiting"),
+        verifying: text.text("update-helper-verifying"),
+        replacing: text.text("update-helper-replacing"),
+        checking: text.text("update-helper-checking"),
+        cleaning: text.text("update-helper-cleaning"),
+        starting: text.text("update-helper-starting"),
+        failed: text.text("update-helper-failed"),
+        unchanged: text.text("update-helper-unchanged"),
+        recovery: text.text("update-helper-recovery"),
+        restart_failed: text.text("update-helper-restart-failed"),
+        interrupted: text.text("update-helper-interrupted"),
+        details: text.text("update-helper-details"),
+        close: text.text("common-close"),
     }
 }

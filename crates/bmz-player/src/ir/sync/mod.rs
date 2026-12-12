@@ -240,12 +240,22 @@ pub async fn sync_pending_ir_jobs_filtered(
     .await
 }
 
+mod batch;
 mod evidence;
 mod outcome;
 mod payload;
 mod process;
 mod replay;
+#[cfg(test)]
+mod rian_retry_tests;
 
+pub(crate) use batch::merge_sync_report;
+pub use batch::{
+    IR_BACKGROUND_BATCH_SCORE_SPACING_MS, IR_BATCH_FRESH_JOB_SECONDS, IR_BATCH_MAX_BODY_BYTES,
+    IR_BATCH_MAX_SCORES, IR_BATCH_SCORE_SPACING_MS, IrBatchScope, IrBatchStep,
+    supports_batch_submission, sync_ir_score_batch, sync_next_ir_jobs,
+    sync_pending_ir_jobs_batched,
+};
 use evidence::*;
 use outcome::*;
 use payload::*;
@@ -613,5 +623,565 @@ mod tests {
         normalize_legacy_course_payload(&mut payload);
 
         assert_eq!(payload["rule"]["rule_mode"], "Dx");
+    }
+
+    pub(super) fn sample_score_submission_json(sha_hex: &str, idempotency_key: &str) -> String {
+        serde_json::json!({
+            "client": { "name": "BMZ", "version": "test", "platform": "test" },
+            "chart": {
+                "sha256": sha_hex,
+                "ln_profile": {
+                    "has_undefined_ln": false,
+                    "has_defined_ln": false,
+                    "has_defined_cn": true,
+                    "has_defined_hcn": false
+                },
+                "mode": "7K",
+                "notes": { "total": 100, "ln": 0, "cn": 0, "hcn": 0, "mine": 0 },
+                "features": {
+                    "random": false,
+                    "stop": false,
+                    "ln": false,
+                    "cn": false,
+                    "hcn": false,
+                    "mine": false
+                }
+            },
+            "rule": {
+                "play_mode": "single",
+                "key_mode": "7K",
+                "gauge": "Normal",
+                "ln_policy": "AutoLn",
+                "effective_ln_mode": "ln",
+                "judge_algorithm": "bmz_v1",
+                "rule_mode": "Beatoraja",
+                "scoring": "bms_ex_score_v1"
+            },
+            "result": {
+                "clear": "Normal",
+                "played_at": 1000,
+                "judges": {
+                    "fast": { "pgreat": 50, "great": 0, "good": 0, "bad": 0, "poor": 0, "empty_poor": 0 },
+                    "slow": { "pgreat": 50, "great": 0, "good": 0, "bad": 0, "poor": 0, "empty_poor": 0 }
+                },
+                "ex_score": 200,
+                "max_combo": 100,
+                "notes": 100,
+                "min_bp": 0,
+                "min_cb": 0
+            },
+            "play_options": {},
+            "idempotency_key": idempotency_key
+        })
+        .to_string()
+    }
+
+    async fn run_two_job_mid_batch_delete_case(confirm_delete: bool) {
+        use std::sync::{Arc, Mutex as StdMutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let profile_root = dir.path().join("profile");
+        let logs_dir = dir.path().join("logs");
+        std::fs::create_dir_all(&profile_root).unwrap();
+        std::fs::create_dir_all(&logs_dir).unwrap();
+        let score_db_path = profile_root.join("score.db");
+        let network_db_path = profile_root.join("network.db");
+        let _score_db = {
+            let mut conn = rusqlite::Connection::open(&score_db_path).unwrap();
+            crate::storage::common::configure_connection(&conn).unwrap();
+            crate::storage::migration::run_migrations(
+                &mut conn,
+                crate::storage::migration::SCORE_MIGRATIONS,
+            )
+            .unwrap();
+            ScoreDatabase::from_connection(conn)
+        };
+        let mut net = {
+            let mut conn = rusqlite::Connection::open(&network_db_path).unwrap();
+            crate::storage::common::configure_connection(&conn).unwrap();
+            crate::storage::migration::run_migrations(
+                &mut conn,
+                crate::storage::migration::NETWORK_MIGRATIONS,
+            )
+            .unwrap();
+            NetworkDatabase::from_connection(conn)
+        };
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+
+        let mut provider = IrProviderConfig::bmz_ir();
+        provider.provider_key = "bmz-test".into();
+        provider.base_url = base_url.clone();
+        provider.enabled = true;
+        let ir_config = IrConfig {
+            primary_provider: String::new(),
+            providers: vec![provider],
+            ..IrConfig::default()
+        };
+        save_credentials(
+            &profile_root,
+            &IrStoredCredentials {
+                provider: "bmz-test".into(),
+                origin: credential_origin(&base_url).unwrap(),
+                account_id: "acc1".into(),
+                display_name: "Tester".into(),
+                access_token: "token-1".into(),
+                refresh_token: String::new(),
+                expires_at: None,
+            },
+        )
+        .unwrap();
+
+        let sha1 = [0x11u8; 32];
+        let sha2 = [0x22u8; 32];
+        let sha1_hex = "11".repeat(32);
+        let sha2_hex = "22".repeat(32);
+        let job1_id = net
+            .enqueue_ir_score_job(&NewIrScoreJob {
+                provider: "bmz-test".into(),
+                account_id: "acc1".into(),
+                kind: IrJobKind::Score,
+                local_score_id: 101,
+                chart_sha256: sha1,
+                ln_policy: LnScorePolicy::AutoLn,
+                payload_json: sample_score_submission_json(&sha1_hex, "idem-job-1"),
+                now: 100,
+            })
+            .unwrap();
+        let job2_id = net
+            .enqueue_ir_score_job(&NewIrScoreJob {
+                provider: "bmz-test".into(),
+                account_id: "acc1".into(),
+                kind: IrJobKind::Score,
+                local_score_id: 102,
+                chart_sha256: sha2,
+                ln_policy: LnScorePolicy::AutoLn,
+                payload_json: sample_score_submission_json(&sha2_hex, "idem-job-2"),
+                now: 101,
+            })
+            .unwrap();
+        // Give job2 a prior failure attempt (ordered strictly after job1's next_attempt_at = 100)
+        // so we can verify pause preserves attempt_count when job1 runs first.
+        net.conn()
+            .execute(
+                "UPDATE ir_score_jobs
+                 SET status = 'failed', attempt_count = 2, next_attempt_at = 101, last_error = '503'
+                 WHERE id = ?1",
+                [job2_id],
+            )
+            .unwrap();
+
+        let score_submission_bodies: Arc<StdMutex<Vec<String>>> =
+            Arc::new(StdMutex::new(Vec::new()));
+        let all_bodies: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+        let server_score_bodies = Arc::clone(&score_submission_bodies);
+        let server_all_bodies = Arc::clone(&all_bodies);
+        let server_net_path = network_db_path.clone();
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let server = tokio::spawn(async move {
+            let mut score_request_index = 0usize;
+            loop {
+                let accept = tokio::select! {
+                    _ = &mut stop_rx => break,
+                    res = listener.accept() => res,
+                };
+                let (mut stream, _) = accept.unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let mut content_length = 0usize;
+                let mut header_end = None;
+                loop {
+                    let n = stream.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let headers = String::from_utf8_lossy(&raw[..pos]);
+                        for line in headers.lines() {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_length = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && raw.len() >= end + content_length
+                    {
+                        break;
+                    }
+                }
+                let request_line = header_end
+                    .map(|end| {
+                        String::from_utf8_lossy(&raw[..end])
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned()
+                    })
+                    .unwrap_or_default();
+                let body = header_end
+                    .map(|end| String::from_utf8_lossy(&raw[end..]).into_owned())
+                    .unwrap_or_default();
+                server_all_bodies.lock().unwrap().push(body.clone());
+
+                let is_score_submit = request_line.starts_with("POST /api/v1/scores");
+                if is_score_submit {
+                    server_score_bodies.lock().unwrap().push(body);
+                    score_request_index += 1;
+
+                    // While the first job is in flight, delete or pause the already-claimed second
+                    // job from another connection (simulating /deletescore on the UI thread or
+                    // another process).
+                    if score_request_index == 1 {
+                        let mut concurrent_net = NetworkDatabase::open(&server_net_path).unwrap();
+                        if confirm_delete {
+                            concurrent_net.cancel_unsent_ir_jobs_for_local_scores(&[102]).unwrap();
+                        } else {
+                            concurrent_net.prepare_delete_local_scores(&[102]).unwrap();
+                        }
+                    }
+
+                    let response_body = format!(
+                        r#"{{"accepted":true,"score_id":"remote-{score_request_index}","best_updated":true}}"#
+                    );
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        response_body.len(),
+                        response_body
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                } else {
+                    // Reject auxiliary endpoints (e.g. device key registration) so score submission
+                    // proceeds immediately without extra retries.
+                    let response_body = r#"{"error":"not found"}"#;
+                    let response = format!(
+                        "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        response_body.len(),
+                        response_body
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                }
+            }
+        });
+
+        let report = sync_pending_ir_jobs(
+            &mut net,
+            &score_db_path,
+            &profile_root,
+            &logs_dir,
+            &ir_config,
+            500,
+            10,
+            true,
+            IrSyncThrottle::none(),
+        )
+        .await
+        .unwrap();
+
+        let _ = stop_tx.send(());
+        server.await.unwrap();
+
+        let score_bodies = score_submission_bodies.lock().unwrap();
+        assert_eq!(score_bodies.len(), 1, "only the first score job must be submitted over HTTP");
+        assert!(score_bodies[0].contains("idem-job-1"));
+        assert!(
+            all_bodies.lock().unwrap().iter().all(|body| !body.contains("idem-job-2")),
+            "deleted/paused second job payload must never appear in any outbound HTTP request"
+        );
+        assert_eq!(report.submitted, 1);
+        assert_eq!(report.failed, 0);
+
+        // Verify job1 succeeded while job2 was either deleted or released back without sending.
+        let job1_status: String = net
+            .conn()
+            .query_row("SELECT status FROM ir_score_jobs WHERE id = ?1", [job1_id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(job1_status, "succeeded");
+
+        if confirm_delete {
+            let job2_count: i64 = net
+                .conn()
+                .query_row("SELECT COUNT(*) FROM ir_score_jobs WHERE id = ?1", [job2_id], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(job2_count, 0);
+            assert!(net.is_local_score_deleted(102).unwrap());
+        } else {
+            let (status, attempts): (String, i64) = net
+                .conn()
+                .query_row(
+                    "SELECT status, attempt_count FROM ir_score_jobs WHERE id = ?1",
+                    [job2_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(status, "failed");
+            assert_eq!(attempts, 2);
+            assert!(net.is_local_score_delete_pending(102).unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn claimed_subsequent_job_deleted_mid_batch_is_never_submitted() {
+        run_two_job_mid_batch_delete_case(true).await;
+    }
+
+    #[tokio::test]
+    async fn claimed_subsequent_job_paused_mid_batch_is_released_and_never_submitted() {
+        run_two_job_mid_batch_delete_case(false).await;
+    }
+
+    async fn run_delete_during_device_key_registration_case(kind: IrJobKind, confirm_delete: bool) {
+        use std::sync::{Arc, Mutex as StdMutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let profile_root = dir.path().join("profile");
+        let logs_dir = dir.path().join("logs");
+        std::fs::create_dir_all(&profile_root).unwrap();
+        std::fs::create_dir_all(&logs_dir).unwrap();
+        let score_db_path = profile_root.join("score.db");
+        let network_db_path = profile_root.join("network.db");
+        let _score_db = {
+            let mut conn = rusqlite::Connection::open(&score_db_path).unwrap();
+            crate::storage::common::configure_connection(&conn).unwrap();
+            crate::storage::migration::run_migrations(
+                &mut conn,
+                crate::storage::migration::SCORE_MIGRATIONS,
+            )
+            .unwrap();
+            ScoreDatabase::from_connection(conn)
+        };
+        let mut net = {
+            let mut conn = rusqlite::Connection::open(&network_db_path).unwrap();
+            crate::storage::common::configure_connection(&conn).unwrap();
+            crate::storage::migration::run_migrations(
+                &mut conn,
+                crate::storage::migration::NETWORK_MIGRATIONS,
+            )
+            .unwrap();
+            NetworkDatabase::from_connection(conn)
+        };
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+
+        let mut provider = IrProviderConfig::bmz_ir();
+        provider.provider_key = "bmz-test".into();
+        provider.base_url = base_url.clone();
+        provider.enabled = true;
+        let ir_config = IrConfig {
+            primary_provider: String::new(),
+            providers: vec![provider],
+            ..IrConfig::default()
+        };
+        save_credentials(
+            &profile_root,
+            &IrStoredCredentials {
+                provider: "bmz-test".into(),
+                origin: credential_origin(&base_url).unwrap(),
+                account_id: "acc1".into(),
+                display_name: "Tester".into(),
+                access_token: "token-1".into(),
+                refresh_token: String::new(),
+                expires_at: None,
+            },
+        )
+        .unwrap();
+
+        let sha = [0x33u8; 32];
+        let sha_hex = "33".repeat(32);
+        let local_score_id = 303;
+        let payload_json = match kind {
+            IrJobKind::Score => sample_score_submission_json(&sha_hex, "idem-devkey-score"),
+            IrJobKind::Attestation => {
+                serde_json::json!({ "remote_score_id": "remote-303" }).to_string()
+            }
+            _ => unreachable!(),
+        };
+        let job_id = net
+            .enqueue_ir_score_job(&NewIrScoreJob {
+                provider: "bmz-test".into(),
+                account_id: "acc1".into(),
+                kind,
+                local_score_id,
+                chart_sha256: sha,
+                ln_policy: LnScorePolicy::AutoLn,
+                payload_json,
+                now: 100,
+            })
+            .unwrap();
+        net.conn()
+            .execute(
+                "UPDATE ir_score_jobs
+                 SET status = 'failed', attempt_count = 3, next_attempt_at = 100, last_error = '503'
+                 WHERE id = ?1",
+                [job_id],
+            )
+            .unwrap();
+
+        let request_lines: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+        let server_lines = Arc::clone(&request_lines);
+        let server_net_path = network_db_path.clone();
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let accept = tokio::select! {
+                    _ = &mut stop_rx => break,
+                    res = listener.accept() => res,
+                };
+                let (mut stream, _) = accept.unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let mut content_length = 0usize;
+                let mut header_end = None;
+                loop {
+                    let n = stream.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let headers = String::from_utf8_lossy(&raw[..pos]);
+                        for line in headers.lines() {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_length = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && raw.len() >= end + content_length
+                    {
+                        break;
+                    }
+                }
+                let request_line = header_end
+                    .map(|end| {
+                        String::from_utf8_lossy(&raw[..end])
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned()
+                    })
+                    .unwrap_or_default();
+                server_lines.lock().unwrap().push(request_line.clone());
+
+                if request_line.starts_with("POST /api/v1/device-keys") {
+                    // While awaiting device key registration, delete or pause the target score
+                    // from another DB connection before returning 200 OK for the key registration.
+                    let mut concurrent_net = NetworkDatabase::open(&server_net_path).unwrap();
+                    if confirm_delete {
+                        concurrent_net
+                            .cancel_unsent_ir_jobs_for_local_scores(&[local_score_id])
+                            .unwrap();
+                    } else {
+                        concurrent_net.prepare_delete_local_scores(&[local_score_id]).unwrap();
+                    }
+                    let body = r#"{"id":"dev-key-1"}"#;
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                } else {
+                    let body = r#"{"accepted":true,"score_id":"unexpected","best_updated":true}"#;
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                }
+            }
+        });
+
+        let report = sync_pending_ir_jobs(
+            &mut net,
+            &score_db_path,
+            &profile_root,
+            &logs_dir,
+            &ir_config,
+            500,
+            10,
+            true,
+            IrSyncThrottle::none(),
+        )
+        .await
+        .unwrap();
+
+        let _ = stop_tx.send(());
+        server.await.unwrap();
+
+        let lines = request_lines.lock().unwrap();
+        assert_eq!(
+            lines.iter().filter(|l| l.starts_with("POST /api/v1/device-keys")).count(),
+            1,
+            "expected exactly one device key registration request, got: {lines:?}"
+        );
+        assert!(
+            lines.iter().all(|l| !l.starts_with("POST /api/v1/scores")),
+            "score/attestation submission must not be sent after deletion during device key registration; got: {lines:?}"
+        );
+        assert_eq!(report.submitted, 0);
+        assert_eq!(report.failed, 0);
+
+        if confirm_delete {
+            let count: i64 = net
+                .conn()
+                .query_row("SELECT COUNT(*) FROM ir_score_jobs WHERE id = ?1", [job_id], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 0);
+            assert!(net.is_local_score_deleted(local_score_id).unwrap());
+        } else {
+            let (status, attempts): (String, i64) = net
+                .conn()
+                .query_row(
+                    "SELECT status, attempt_count FROM ir_score_jobs WHERE id = ?1",
+                    [job_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(status, "failed");
+            assert_eq!(attempts, 3);
+            assert!(net.is_local_score_delete_pending(local_score_id).unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn score_deleted_during_device_key_registration_is_never_submitted() {
+        run_delete_during_device_key_registration_case(IrJobKind::Score, true).await;
+    }
+
+    #[tokio::test]
+    async fn score_paused_during_device_key_registration_is_released_and_never_submitted() {
+        run_delete_during_device_key_registration_case(IrJobKind::Score, false).await;
+    }
+
+    #[tokio::test]
+    async fn attestation_deleted_during_device_key_registration_is_never_submitted() {
+        run_delete_during_device_key_registration_case(IrJobKind::Attestation, true).await;
+    }
+
+    #[tokio::test]
+    async fn attestation_paused_during_device_key_registration_is_released_and_never_submitted() {
+        run_delete_during_device_key_registration_case(IrJobKind::Attestation, false).await;
     }
 }

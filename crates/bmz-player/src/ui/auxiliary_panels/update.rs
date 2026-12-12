@@ -3,6 +3,7 @@ use super::*;
 pub(super) fn build_update_dialog(
     ctx: &egui::Context,
     dialog: UpdateDialog<'_>,
+    data_dir: &Path,
     text: Localizer,
 ) -> Option<UpdateDialogAction> {
     let mut action = None;
@@ -30,6 +31,10 @@ pub(super) fn build_update_dialog(
                 if let Some(asset) = candidate.asset.as_ref() {
                     ui.label(tr!(text, "update-asset", "asset" => asset.name.as_str()));
                     ui.label(update_asset_kind_label(asset.kind, text));
+                } else if let Some(guidance) =
+                    update_guidance(crate::distribution::current(), data_dir, text)
+                {
+                    ui.label(guidance);
                 } else {
                     ui.label(tr!(text, "update-no-compatible-asset"));
                 }
@@ -40,10 +45,10 @@ pub(super) fn build_update_dialog(
                 ui.separator();
                 ui.horizontal(|ui| {
                     let can_update = candidate.asset.is_some();
-                    if ui
-                        .add_enabled(can_update, egui::Button::new(tr!(text, "update-button")))
-                        .clicked()
-                    {
+                    let update =
+                        ui.add_enabled(can_update, egui::Button::new(tr!(text, "update-button")));
+                    expose_button(ui, "update", &update);
+                    if update.clicked() {
                         action = Some(UpdateDialogAction::Update);
                     }
                     if ui.button(tr!(text, "update-not-now")).clicked() {
@@ -71,13 +76,8 @@ pub(super) fn build_update_dialog(
                         tr!(text, "update-fetching-asset")
                     });
                 });
-                let received = progress.received.load(std::sync::atomic::Ordering::Relaxed);
-                let total = progress.total.load(std::sync::atomic::Ordering::Relaxed);
-                if total > 0 {
-                    ui.add(
-                        egui::ProgressBar::new((received as f64 / total as f64).min(1.0) as f32)
-                            .show_percentage(),
-                    );
+                if let Some(fraction) = download_dialog_fraction(progress) {
+                    ui.add(egui::ProgressBar::new(fraction).show_percentage());
                 }
                 if ui.button(tr!(text, "common-cancel")).clicked() {
                     action = Some(UpdateDialogAction::Cancel);
@@ -89,7 +89,10 @@ pub(super) fn build_update_dialog(
             UpdateDialog::Ready(candidate) => {
                 ui.heading(tr!(text, "update-available", "version" => candidate.version.as_str()));
                 ui.label(tr!(text, "update-ready"));
-                if ui.button(tr!(text, "update-install-restart")).clicked() {
+                restart_note(ui, candidate, text);
+                let install = ui.button(tr!(text, "update-install-restart"));
+                expose_button(ui, "install", &install);
+                if install.clicked() {
                     action = Some(UpdateDialogAction::Install);
                 }
                 if ui.button(tr!(text, "common-cancel")).clicked() {
@@ -100,6 +103,7 @@ pub(super) fn build_update_dialog(
                 ui.label(tr!(text, "update-available", "version" => candidate.version.as_str()));
                 ui.spinner();
                 ui.label(tr!(text, "update-preparing"));
+                restart_note(ui, candidate, text);
             }
             UpdateDialog::Error { message, candidate } => {
                 ui.heading(tr!(text, "update-check-failed"));
@@ -119,6 +123,38 @@ pub(super) fn build_update_dialog(
                     }
                 });
             }
+            UpdateDialog::Updated { version, warning } => {
+                ui.heading(tr!(text, "update-completed", "version" => version));
+                if let Some(warning) = warning {
+                    ui.colored_label(egui::Color32::YELLOW, warning);
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button(tr!(text, "update-open-release-page")).clicked() {
+                        action = Some(UpdateDialogAction::OpenReleasePage);
+                    }
+                    let close = ui.button(tr!(text, "common-close"));
+                    expose_button(ui, "updated-close", &close);
+                    if close.clicked() {
+                        action = Some(UpdateDialogAction::NotNow);
+                    }
+                });
+            }
+            UpdateDialog::UpdateFailed { version, message } => {
+                ui.heading(tr!(text, "update-not-applied", "version" => version));
+                ui.colored_label(egui::Color32::LIGHT_RED, message);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button(tr!(text, "update-open-release-page")).clicked() {
+                        action = Some(UpdateDialogAction::OpenReleasePage);
+                    }
+                    let close = ui.button(tr!(text, "common-close"));
+                    expose_button(ui, "failed-close", &close);
+                    if close.clicked() {
+                        action = Some(UpdateDialogAction::NotNow);
+                    }
+                });
+            }
             UpdateDialog::UpToDate => {
                 ui.heading(tr!(text, "update-up-to-date"));
                 ui.label(tr!(
@@ -132,6 +168,55 @@ pub(super) fn build_update_dialog(
             }
         });
     action
+}
+
+/// Debug builds started with `BMZ_TEST_UI_BUTTONS=DIR` write where a button of this dialog is
+/// shown, as `x y` window pixels in `DIR/NAME`, for the end-to-end update test
+/// (`scripts/e2e-linux-tar-update.py`) to click it. Release builds do nothing.
+fn expose_button(ui: &egui::Ui, name: &str, response: &egui::Response) {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("BMZ_TEST_UI_BUTTONS") {
+        let center = response.rect.center() * ui.ctx().pixels_per_point();
+        let position = format!("{} {}\n", center.x.round(), center.y.round());
+        let path = Path::new(&dir).join(name);
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(position.as_str()) {
+            let temporary = path.with_extension("tmp");
+            let _ = std::fs::write(&temporary, &position)
+                .and_then(|()| std::fs::rename(&temporary, &path));
+        }
+    }
+    let _ = (ui, name, response);
+}
+
+/// Explain what happens after BMZ Player closes. Windows portable and Linux tar updates show a
+/// separate progress window, while Sparkle replaces the macOS app without showing one.
+fn restart_note(ui: &mut egui::Ui, candidate: &UpdateCandidate, text: Localizer) {
+    match candidate.asset.as_ref().map(|asset| asset.kind) {
+        Some(UpdateAssetKind::WindowsPortable) => {
+            ui.label(tr!(text, "update-portable-restart-note"));
+        }
+        Some(UpdateAssetKind::LinuxTar) => {
+            ui.label(tr!(text, "update-linux-tar-restart-note"));
+        }
+        Some(UpdateAssetKind::MacosAppZip) if crate::update::sparkle::available() => {
+            ui.label(tr!(text, "update-macos-restart-note"));
+        }
+        _ => {}
+    }
+}
+
+/// The bar of the downloading dialog: the extraction once its source reports it (Sparkle),
+/// otherwise the download, when its size is known.
+pub(super) fn download_dialog_fraction(progress: &crate::update::DownloadProgress) -> Option<f32> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if progress.extracting.load(Relaxed)
+        && let Some(extracted) = progress.extracted_permille()
+    {
+        return Some(extracted as f32 / 1000.0);
+    }
+    let received = progress.received.load(Relaxed);
+    let total = progress.total.load(Relaxed);
+    (total > 0).then(|| (received as f64 / total as f64).min(1.0) as f32)
 }
 
 pub(super) fn release_body_excerpt(body: &str) -> Option<String> {
@@ -160,6 +245,7 @@ pub(super) fn update_asset_kind_label(kind: UpdateAssetKind, text: Localizer) ->
             tr!(text, "update-kind-macos-automatic")
         }
         UpdateAssetKind::MacosAppZip => tr!(text, "update-kind-macos-manual"),
+        UpdateAssetKind::LinuxTar => tr!(text, "update-kind-linux-tar"),
         UpdateAssetKind::Other => tr!(text, "update-kind-manual"),
     }
 }

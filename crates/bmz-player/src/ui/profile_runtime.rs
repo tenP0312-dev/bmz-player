@@ -24,6 +24,8 @@ impl EguiLayer {
         self.skin_ui_path_cache = SkinUiPathCache::default();
         self.profile_manager.selected_id = profile.id.clone();
         self.profile_manager.copy_source_id = profile.id.clone();
+        self.profile_manager.summaries.invalidate();
+        self.settings_diff.clear();
         self.show_fps = profile.ui.show_fps;
         self.score_import_status.clear();
         self.score_import_error.clear();
@@ -41,6 +43,7 @@ impl EguiLayer {
         locale: crate::i18n::AppLocale,
     ) {
         self.profile_manager.busy = false;
+        self.profile_manager.summaries.invalidate();
         let text = Localizer::new(locale);
         match result {
             Ok(()) => {
@@ -74,5 +77,52 @@ impl EguiLayer {
                 self.profile_manager.error = error;
             }
         }
+    }
+
+    /// Drawing stopped, so the switch to the action's profile was cancelled. A
+    /// profile it created or copied exists anyway and is reported as done.
+    pub(crate) fn profile_switch_cancelled(
+        &mut self,
+        action: &ProfileManagerAction,
+        locale: crate::i18n::AppLocale,
+    ) {
+        let (target, done) = match action {
+            ProfileManagerAction::Switch(id) => (id, None),
+            ProfileManagerAction::Create { id, display_name, .. } => (
+                id,
+                Some(ProfileManagerAction::Create {
+                    id: id.clone(),
+                    display_name: display_name.clone(),
+                    activate: false,
+                }),
+            ),
+            ProfileManagerAction::Copy { source_id, id, display_name, .. } => (
+                id,
+                Some(ProfileManagerAction::Copy {
+                    source_id: source_id.clone(),
+                    id: id.clone(),
+                    display_name: display_name.clone(),
+                    activate: false,
+                }),
+            ),
+        };
+        match &done {
+            Some(done) => self.profile_change_finished(done, Ok(()), locale),
+            None => {
+                self.profile_manager.busy = false;
+                self.profile_manager.message.clear();
+                self.profile_manager.summaries.invalidate();
+            }
+        }
+        let text = Localizer::new(locale);
+        self.profile_manager.error =
+            tr!(text, "profile-manager-switch-cancelled", "id" => target.clone());
+    }
+
+    /// The profile manager's busy flag, message and error.
+    #[cfg(all(test, target_os = "windows"))]
+    pub(crate) fn profile_manager_feedback(&self) -> (bool, &str, &str) {
+        let state = &self.profile_manager;
+        (state.busy, &state.message, &state.error)
     }
 }

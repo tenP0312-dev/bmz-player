@@ -33,6 +33,12 @@ fn registered_id() -> egui::Id {
     egui::Id::new("settings_info_registered")
 }
 
+/// テスト用。説明キーを、登録したときの見出しと一緒に記録する。
+#[cfg(test)]
+fn registered_headings_id() -> egui::Id {
+    egui::Id::new("settings_info_registered_headings")
+}
+
 fn wide_id() -> egui::Id {
     egui::Id::new("settings_info_wide")
 }
@@ -57,9 +63,18 @@ pub(super) trait SettingInfoExt {
 impl SettingInfoExt for egui::Response {
     fn info(self, label: impl AsRef<str>, description_key: &'static str) -> Self {
         #[cfg(test)]
-        self.ctx.data_mut(|data| {
-            data.get_temp_mut_or_default::<Vec<&'static str>>(registered_id()).push(description_key)
-        });
+        {
+            let heading = super::settings_navigation::current_heading(&self.ctx);
+            self.ctx.data_mut(|data| {
+                data.get_temp_mut_or_default::<Vec<&'static str>>(registered_id())
+                    .push(description_key);
+                data.get_temp_mut_or_default::<Vec<(
+                    Option<crate::config::settings_catalog::SettingsHeading>,
+                    &'static str,
+                )>>(registered_headings_id())
+                .push((heading, description_key));
+            });
+        }
         if self.hovered() || self.contains_pointer() || self.has_focus() {
             let page = SettingsNavigation::load(&self.ctx).page;
             let info = SettingInfo { page, label: label.as_ref().to_owned(), description_key };
@@ -336,12 +351,12 @@ mod tests {
     /// HS 方式などで出し分ける行も拾うため、HS の設定ごとに描く。
     fn registered_in_tab(
         tab: crate::config::settings_catalog::SettingsTab,
-    ) -> std::collections::HashSet<&'static str> {
+    ) -> Vec<(Option<crate::config::settings_catalog::SettingsHeading>, &'static str)> {
         use crate::config::profile_config::{HispeedConfigPreset, KeyModeConversionConfig};
 
         let text = Localizer::new(AppLocale::En);
         let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
-        let mut registered: std::collections::HashSet<&'static str> = Default::default();
+        let mut registered = Vec::new();
         for preset in HispeedConfigPreset::ORDER {
             let ctx = egui::Context::default();
             SettingsNavigation::select(&ctx, SettingsPage::tab_page(tab));
@@ -411,16 +426,21 @@ mod tests {
                 assert_eq!(red_rects, 0, "diagnostic red rectangles in {tab:?}");
             }
             registered.extend(
-                ctx.data(|data| data.get_temp::<Vec<&'static str>>(registered_id()))
-                    .unwrap_or_default(),
+                ctx.data(|data| {
+                    data.get_temp::<Vec<(
+                        Option<crate::config::settings_catalog::SettingsHeading>,
+                        &'static str,
+                    )>>(registered_headings_id())
+                })
+                .unwrap_or_default(),
             );
         }
         registered
     }
 
-    /// BMZ メニューに出る全項目が説明を登録し、カタログで決めたタブにだけ出る。
+    /// BMZ メニューに出る全項目が説明を登録し、カタログで決めたタブ・見出しにだけ出る。
     #[test]
-    fn every_menu_entry_registers_its_description_in_its_own_tab_only() {
+    fn every_menu_entry_registers_its_description_under_its_own_heading_only() {
         use crate::config::settings_catalog::{CATALOG, CatalogId, SettingsTab};
 
         let by_tab: Vec<_> =
@@ -439,23 +459,42 @@ mod tests {
                 CatalogId::Profile(_) => {
                     let key = entry.id.description_key();
                     for (tab, registered) in &by_tab {
-                        match (registered.contains(key), *tab == entry.tab()) {
-                            (false, true) => missing.push((entry.id, *tab)),
-                            (true, false) => misplaced.push((entry.id, *tab)),
-                            _ => {}
+                        let headings: std::collections::HashSet<_> = registered
+                            .iter()
+                            .filter(|(_, registered_key)| *registered_key == key)
+                            .map(|(heading, _)| *heading)
+                            .collect();
+                        let own = *tab == entry.tab();
+                        if own && !headings.contains(&Some(entry.heading)) {
+                            missing.push((entry.id, entry.heading));
+                        }
+                        let others = headings.iter().any(|heading| {
+                            if own { *heading != Some(entry.heading) } else { true }
+                        });
+                        if others {
+                            misplaced.push((entry.id, *tab, headings));
                         }
                     }
                 }
                 CatalogId::App(id) => {
+                    // 見出しも、その見出しのセクションがソースにあることで確かめる。
+                    let section = format!(
+                        "SettingsSection::for_heading(SettingsHeading::{:?}",
+                        entry.heading
+                    );
                     if !app_source
                         .contains(&format!("AppSettingsEntryId::{id:?}.description_key()"))
+                        || !app_source.contains(&section)
                     {
-                        missing.push((entry.id, entry.tab()));
+                        missing.push((entry.id, entry.heading));
                     }
                 }
             }
         }
-        assert!(missing.is_empty(), "entries without a description row in their tab: {missing:?}");
-        assert!(misplaced.is_empty(), "entries shown in a tab other than their own: {misplaced:?}");
+        assert!(
+            missing.is_empty(),
+            "entries without a description row in their heading: {missing:?}"
+        );
+        assert!(misplaced.is_empty(), "entries shown outside their own heading: {misplaced:?}");
     }
 }

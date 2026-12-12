@@ -146,10 +146,8 @@ pub(super) fn build_integration_settings_sections(
             });
         });
 
-    SettingsSection::new(SettingsPage::InputDevices, tr!(text, "settings-input-title"))
+    SettingsSection::for_heading(SettingsHeading::InputDevices, text)
         .info(tr!(text, "settings-input-title"), "settings-info-input-devices")
-        .scope(tr!(text, "settings-scope-app"))
-        .id_salt("settings_input")
         .show(ui, |ui| {
             let available = crate::input::availability::BackendAvailability::current();
             egui::ComboBox::new("input_backend", tr!(text, "settings-input-keyboard-backend"))

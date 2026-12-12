@@ -7,10 +7,8 @@ pub(in crate::ui::profile_panel) fn build_profile_rival_section(
     section: &mut ProfileSectionContext<'_>,
 ) {
     let text = section.text;
-    SettingsSection::new(SettingsPage::Select, tr!(text, "profile-rivals-title"))
+    SettingsSection::for_heading(SettingsHeading::Rivals, text)
         .info(tr!(text, "profile-rivals-title"), "profile-rivals-help")
-        .scope(tr!(text, "settings-scope-profile"))
-        .id_salt("profile_local_rivals")
         .show(ui, |ui| {
             if !section.unrestricted {
                 ui.disable();

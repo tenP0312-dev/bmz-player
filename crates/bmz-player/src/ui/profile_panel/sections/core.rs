@@ -34,96 +34,86 @@ pub(in crate::ui::profile_panel) fn build_profile_volume_section(
 ) {
     let profile = &mut *section.profile;
     let text = section.text;
-    SettingsSection::new(SettingsPage::Audio, tr!(text, "profile-volume-title"))
-        .scope(tr!(text, "settings-scope-profile"))
-        .id_salt("profile_volume")
-        .show(ui, |ui| {
-            ui.checkbox(
-                &mut profile.audio_mix.normalize_chart_volume,
-                tr!(text, "profile-volume-normalize"),
-            )
-            .info_entry(
-                tr!(text, "profile-volume-normalize"),
-                SettingsEntryId::NormalizeChartVolume,
-            );
-            ui.checkbox(
-                &mut profile.audio_mix.normalize_system_bgm_volume,
-                tr!(text, "profile-volume-normalize-system-bgm"),
-            )
-            .info_entry(
-                tr!(text, "profile-volume-normalize-system-bgm"),
-                SettingsEntryId::NormalizeSystemBgmVolume,
-            );
-            volume_slider(
-                ui,
-                &mut profile.audio_mix.master_volume,
-                &tr!(text, "profile-volume-master"),
-            )
-            .info_entry(tr!(text, "profile-volume-master"), SettingsEntryId::MasterVolume);
-            volume_slider(
-                ui,
-                &mut profile.audio_mix.key_volume,
-                &tr!(text, "profile-volume-keysound"),
-            )
+    SettingsSection::for_heading(SettingsHeading::Volume, text).show(ui, |ui| {
+        ui.checkbox(
+            &mut profile.audio_mix.normalize_chart_volume,
+            tr!(text, "profile-volume-normalize"),
+        )
+        .info_entry(tr!(text, "profile-volume-normalize"), SettingsEntryId::NormalizeChartVolume);
+        ui.checkbox(
+            &mut profile.audio_mix.normalize_system_bgm_volume,
+            tr!(text, "profile-volume-normalize-system-bgm"),
+        )
+        .info_entry(
+            tr!(text, "profile-volume-normalize-system-bgm"),
+            SettingsEntryId::NormalizeSystemBgmVolume,
+        );
+        volume_slider(
+            ui,
+            &mut profile.audio_mix.master_volume,
+            &tr!(text, "profile-volume-master"),
+        )
+        .info_entry(tr!(text, "profile-volume-master"), SettingsEntryId::MasterVolume);
+        volume_slider(ui, &mut profile.audio_mix.key_volume, &tr!(text, "profile-volume-keysound"))
             .info_entry(tr!(text, "profile-volume-keysound"), SettingsEntryId::KeyVolume);
-            ui.checkbox(
-                &mut profile.audio_mix.auto_keysound,
-                tr!(text, "profile-volume-keysound-auto"),
-            )
-            .info_entry(tr!(text, "profile-volume-keysound-auto"), SettingsEntryId::AutoKeysound);
-            ui.add_enabled(
-                profile.audio_mix.auto_keysound,
-                egui::Checkbox::new(
-                    &mut profile.audio_mix.auto_keysound_fallback,
-                    tr!(text, "profile-volume-keysound-auto-fallback"),
-                ),
-            )
-            .info_entry(
+        ui.checkbox(
+            &mut profile.audio_mix.auto_keysound,
+            tr!(text, "profile-volume-keysound-auto"),
+        )
+        .info_entry(tr!(text, "profile-volume-keysound-auto"), SettingsEntryId::AutoKeysound);
+        ui.add_enabled(
+            profile.audio_mix.auto_keysound,
+            egui::Checkbox::new(
+                &mut profile.audio_mix.auto_keysound_fallback,
                 tr!(text, "profile-volume-keysound-auto-fallback"),
-                SettingsEntryId::AutoKeysoundFallback,
-            );
-            ui.add_enabled(
-                profile.audio_mix.auto_keysound,
-                egui::Checkbox::new(
-                    &mut profile.audio_mix.auto_keysound_mine,
-                    tr!(text, "profile-volume-keysound-auto-mine"),
-                ),
-            )
-            .info_entry(
+            ),
+        )
+        .info_entry(
+            tr!(text, "profile-volume-keysound-auto-fallback"),
+            SettingsEntryId::AutoKeysoundFallback,
+        );
+        ui.add_enabled(
+            profile.audio_mix.auto_keysound,
+            egui::Checkbox::new(
+                &mut profile.audio_mix.auto_keysound_mine,
                 tr!(text, "profile-volume-keysound-auto-mine"),
-                SettingsEntryId::AutoKeysoundMine,
-            );
-            volume_slider(ui, &mut profile.audio_mix.bgm_volume, "BGM")
-                .info_entry("BGM", SettingsEntryId::BgmVolume);
-            volume_slider(
-                ui,
-                &mut profile.audio_mix.preview_volume,
-                &tr!(text, "profile-volume-preview"),
-            )
-            .info_entry(tr!(text, "profile-volume-preview"), SettingsEntryId::PreviewVolume);
-            volume_slider(
-                ui,
-                &mut profile.audio_mix.system_bgm_volume,
-                &tr!(text, "profile-volume-system-bgm"),
-            )
-            .info_entry(tr!(text, "profile-volume-system-bgm"), SettingsEntryId::SystemBgmVolume);
-            volume_slider(
-                ui,
-                &mut profile.audio_mix.system_se_volume,
-                &tr!(text, "profile-volume-system-se"),
-            )
-            .info_entry(tr!(text, "profile-volume-system-se"), SettingsEntryId::SystemSeVolume);
-            let preview_mode = &mut profile.audio_mix.song_preview_mode;
-            egui::ComboBox::new("song_preview_mode", tr!(text, "profile-preview-mode"))
-                .selected_text(text.text(preview_mode.label_key()))
-                .show_ui(ui, |ui| {
-                    for mode in SongPreviewMode::ORDER {
-                        ui.selectable_value(preview_mode, mode, text.text(mode.label_key()));
-                    }
-                })
-                .response
-                .info_entry(tr!(text, "profile-preview-mode"), SettingsEntryId::SongPreviewMode);
-        });
+            ),
+        )
+        .info_entry(
+            tr!(text, "profile-volume-keysound-auto-mine"),
+            SettingsEntryId::AutoKeysoundMine,
+        );
+        volume_slider(ui, &mut profile.audio_mix.bgm_volume, "BGM")
+            .info_entry("BGM", SettingsEntryId::BgmVolume);
+        volume_slider(
+            ui,
+            &mut profile.audio_mix.preview_volume,
+            &tr!(text, "profile-volume-preview"),
+        )
+        .info_entry(tr!(text, "profile-volume-preview"), SettingsEntryId::PreviewVolume);
+        volume_slider(
+            ui,
+            &mut profile.audio_mix.system_bgm_volume,
+            &tr!(text, "profile-volume-system-bgm"),
+        )
+        .info_entry(tr!(text, "profile-volume-system-bgm"), SettingsEntryId::SystemBgmVolume);
+        volume_slider(
+            ui,
+            &mut profile.audio_mix.system_se_volume,
+            &tr!(text, "profile-volume-system-se"),
+        )
+        .info_entry(tr!(text, "profile-volume-system-se"), SettingsEntryId::SystemSeVolume);
+        let preview_mode = &mut profile.audio_mix.song_preview_mode;
+        egui::ComboBox::new("song_preview_mode", tr!(text, "profile-preview-mode"))
+            .selected_text(text.text(preview_mode.label_key()))
+            .show_ui(ui, |ui| {
+                for mode in SongPreviewMode::ORDER {
+                    ui.selectable_value(preview_mode, mode, text.text(mode.label_key()));
+                }
+            })
+            .response
+            .info_entry(tr!(text, "profile-preview-mode"), SettingsEntryId::SongPreviewMode);
+    });
 }
 
 pub(in crate::ui::profile_panel) fn build_profile_judge_section(
@@ -131,174 +121,187 @@ pub(in crate::ui::profile_panel) fn build_profile_judge_section(
     section: &mut ProfileSectionContext<'_>,
 ) {
     let profile = &mut *section.profile;
+    let unrestricted = section.unrestricted;
     let text = section.text;
-    SettingsSection::new(SettingsPage::Play, tr!(text, "profile-judge-title"))
-        .scope(tr!(text, "settings-scope-profile"))
-        .id_salt("profile_judge")
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let label = tr!(text, "profile-judge-input-offset");
-                offset_ms_slider(ui, &mut profile.judge.input_offset_us, &label)
-                    .info_entry(&label, SettingsEntryId::InputOffsetMs);
-                setting_help(ui, text, &label, "settings-entry-description-input-offset");
-            });
-            ui.horizontal_wrapped(|ui| {
-                let label = tr!(text, "profile-judge-visual-offset");
-                offset_ms_slider(ui, &mut profile.judge.visual_offset_us, &label)
-                    .info_entry(&label, SettingsEntryId::VisualOffsetMs);
-                setting_help(ui, text, &label, "settings-entry-description-visual-offset");
-            });
-            ui.checkbox(
-                &mut profile.judge.visual_offset_auto_adjust,
-                tr!(text, "profile-judge-auto-adjust"),
-            )
-            .info_entry(
-                tr!(text, "profile-judge-auto-adjust"),
-                SettingsEntryId::VisualOffsetAutoAdjust,
-            );
-            egui::ComboBox::new("profile_judge_algorithm", tr!(text, "profile-judge-algorithm"))
-                .selected_text(judge_algorithm_label(profile.judge.judge_algorithm))
+    SettingsSection::for_heading(SettingsHeading::Judge, text).show(ui, |ui| {
+        // 主ルールと採点ルールは、プレイ中は変えられない。
+        ui.add_enabled_ui(unrestricted, |ui| build_play_rule_rows(ui, profile, text));
+        ui.horizontal_wrapped(|ui| {
+            let label = tr!(text, "profile-judge-input-offset");
+            offset_ms_slider(ui, &mut profile.judge.input_offset_us, &label)
+                .info_entry(&label, SettingsEntryId::InputOffsetMs);
+            setting_help(ui, text, &label, "settings-entry-description-input-offset");
+        });
+        ui.horizontal_wrapped(|ui| {
+            let label = tr!(text, "profile-judge-visual-offset");
+            offset_ms_slider(ui, &mut profile.judge.visual_offset_us, &label)
+                .info_entry(&label, SettingsEntryId::VisualOffsetMs);
+            setting_help(ui, text, &label, "settings-entry-description-visual-offset");
+        });
+        ui.checkbox(
+            &mut profile.judge.visual_offset_auto_adjust,
+            tr!(text, "profile-judge-auto-adjust"),
+        )
+        .info_entry(
+            tr!(text, "profile-judge-auto-adjust"),
+            SettingsEntryId::VisualOffsetAutoAdjust,
+        );
+        egui::ComboBox::new("profile_judge_algorithm", tr!(text, "profile-judge-algorithm"))
+            .selected_text(judge_algorithm_label(profile.judge.judge_algorithm))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(
+                    &mut profile.judge.judge_algorithm,
+                    JudgeAlgorithmConfig::Combo,
+                    judge_algorithm_label(JudgeAlgorithmConfig::Combo),
+                );
+                ui.selectable_value(
+                    &mut profile.judge.judge_algorithm,
+                    JudgeAlgorithmConfig::Duration,
+                    judge_algorithm_label(JudgeAlgorithmConfig::Duration),
+                );
+                ui.selectable_value(
+                    &mut profile.judge.judge_algorithm,
+                    JudgeAlgorithmConfig::Lowest,
+                    judge_algorithm_label(JudgeAlgorithmConfig::Lowest),
+                );
+            })
+            .response
+            .info_entry(tr!(text, "profile-judge-algorithm"), SettingsEntryId::JudgeAlgorithm);
+        ui.horizontal_wrapped(|ui| {
+            let label = tr!(text, "profile-fast-slow-mode");
+            egui::ComboBox::new("profile_fast_slow_scope", &label)
+                .selected_text(fast_slow_scope_label(text, profile.judge.fast_slow_display_scope))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
-                        &mut profile.judge.judge_algorithm,
-                        JudgeAlgorithmConfig::Combo,
-                        judge_algorithm_label(JudgeAlgorithmConfig::Combo),
+                        &mut profile.judge.fast_slow_display_scope,
+                        FastSlowDisplayScope::Auto,
+                        fast_slow_scope_label(text, FastSlowDisplayScope::Auto),
                     );
                     ui.selectable_value(
-                        &mut profile.judge.judge_algorithm,
-                        JudgeAlgorithmConfig::Duration,
-                        judge_algorithm_label(JudgeAlgorithmConfig::Duration),
-                    );
-                    ui.selectable_value(
-                        &mut profile.judge.judge_algorithm,
-                        JudgeAlgorithmConfig::Lowest,
-                        judge_algorithm_label(JudgeAlgorithmConfig::Lowest),
+                        &mut profile.judge.fast_slow_display_scope,
+                        FastSlowDisplayScope::ThresholdMs,
+                        fast_slow_scope_label(text, FastSlowDisplayScope::ThresholdMs),
                     );
                 })
                 .response
-                .info_entry(tr!(text, "profile-judge-algorithm"), SettingsEntryId::JudgeAlgorithm);
-            ui.horizontal_wrapped(|ui| {
-                let label = tr!(text, "profile-fast-slow-mode");
-                egui::ComboBox::new("profile_fast_slow_scope", &label)
-                    .selected_text(fast_slow_scope_label(
-                        text,
-                        profile.judge.fast_slow_display_scope,
-                    ))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut profile.judge.fast_slow_display_scope,
-                            FastSlowDisplayScope::Auto,
-                            fast_slow_scope_label(text, FastSlowDisplayScope::Auto),
-                        );
-                        ui.selectable_value(
-                            &mut profile.judge.fast_slow_display_scope,
-                            FastSlowDisplayScope::ThresholdMs,
-                            fast_slow_scope_label(text, FastSlowDisplayScope::ThresholdMs),
-                        );
-                    })
-                    .response
-                    .info_entry(&label, SettingsEntryId::FastSlowDisplayScope);
-                setting_help(ui, text, &label, "profile-fast-slow-mode-help");
-            });
-            if profile.judge.fast_slow_display_scope == FastSlowDisplayScope::ThresholdMs {
-                ui.add(
-                    egui::Slider::new(&mut profile.judge.fast_slow_display_threshold_ms, 0..=50)
-                        .text(tr!(text, "profile-fast-slow-threshold")),
-                )
-                .info_entry(
-                    tr!(text, "profile-fast-slow-threshold"),
-                    SettingsEntryId::FastSlowDisplayThresholdMs,
-                );
-                ui.label(tr!(text, "profile-fast-slow-threshold-help"));
-            }
+                .info_entry(&label, SettingsEntryId::FastSlowDisplayScope);
+            setting_help(ui, text, &label, "profile-fast-slow-mode-help");
         });
+        if profile.judge.fast_slow_display_scope == FastSlowDisplayScope::ThresholdMs {
+            ui.add(
+                egui::Slider::new(&mut profile.judge.fast_slow_display_threshold_ms, 0..=50)
+                    .text(tr!(text, "profile-fast-slow-threshold")),
+            )
+            .info_entry(
+                tr!(text, "profile-fast-slow-threshold"),
+                SettingsEntryId::FastSlowDisplayThresholdMs,
+            );
+            ui.label(tr!(text, "profile-fast-slow-threshold-help"));
+        }
+    });
 }
 
-pub(in crate::ui::profile_panel) fn build_profile_input_section(
+pub(in crate::ui::profile_panel) fn build_profile_select_input_section(
     ui: &mut egui::Ui,
     section: &mut ProfileSectionContext<'_>,
 ) {
     let profile = &mut *section.profile;
     let text = section.text;
-    SettingsSection::new(SettingsPage::InputDevices, tr!(text, "profile-input-title"))
-        .scope(tr!(text, "settings-scope-profile"))
-        .id_salt("profile_input")
-        .show(ui, |ui| {
-            egui::ComboBox::new(
-                "profile_select_input_device",
-                tr!(text, "profile-input-select-device"),
+    SettingsSection::for_heading(SettingsHeading::SelectInput, text).show(ui, |ui| {
+        egui::ComboBox::new(
+            "profile_select_input_device",
+            tr!(text, "profile-input-select-device"),
+        )
+        .selected_text(profile.input.select_input_mode.display_label())
+        .show_ui(ui, |ui| {
+            ui.selectable_value(
+                &mut profile.input.select_input_mode,
+                SelectInputModeConfig::Key7Key14,
+                SelectInputModeConfig::Key7Key14.display_label(),
+            );
+            ui.selectable_value(
+                &mut profile.input.select_input_mode,
+                SelectInputModeConfig::Key9,
+                SelectInputModeConfig::Key9.display_label(),
+            );
+        })
+        .response
+        .info_entry(tr!(text, "profile-input-select-device"), SettingsEntryId::SelectInputMode);
+        ui.small(tr!(text, "settings-entry-description-select-input-mode"));
+    });
+}
+
+pub(in crate::ui::profile_panel) fn build_profile_analog_scratch_section(
+    ui: &mut egui::Ui,
+    section: &mut ProfileSectionContext<'_>,
+) {
+    let profile = &mut *section.profile;
+    let text = section.text;
+    SettingsSection::for_heading(SettingsHeading::AnalogScratch, text).show(ui, |ui| {
+        for (label, config) in [
+            (tr!(text, "settings-input-controller-1p"), &mut profile.input.gamepad1),
+            (tr!(text, "settings-input-controller-2p"), &mut profile.input.gamepad2),
+        ] {
+            ui.label(label);
+            ui.checkbox(&mut config.analog_scratch, tr!(text, "profile-input-analog-scratch"))
+                .info_entry(
+                    tr!(text, "profile-input-analog-scratch"),
+                    SettingsEntryId::AnalogScratch1P,
+                );
+            ui.add_enabled(
+                config.analog_scratch,
+                egui::Slider::new(&mut config.analog_scratch_sensitivity, 0.1..=5.0)
+                    .text(tr!(text, "profile-input-analog-sensitivity")),
             )
-            .selected_text(profile.input.select_input_mode.display_label())
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut profile.input.select_input_mode,
-                    SelectInputModeConfig::Key7Key14,
-                    SelectInputModeConfig::Key7Key14.display_label(),
-                );
-                ui.selectable_value(
-                    &mut profile.input.select_input_mode,
-                    SelectInputModeConfig::Key9,
-                    SelectInputModeConfig::Key9.display_label(),
-                );
-            })
-            .response
-            .info_entry(tr!(text, "profile-input-select-device"), SettingsEntryId::SelectInputMode);
-            ui.small(tr!(text, "settings-entry-description-select-input-mode"));
+            .info_entry(
+                tr!(text, "profile-input-analog-sensitivity"),
+                SettingsEntryId::AnalogScratchSensitivity1P,
+            );
+            ui.add_enabled(
+                config.analog_scratch,
+                egui::Slider::new(&mut config.analog_scratch_threshold, 1..=1000)
+                    .text(tr!(text, "profile-input-analog-stop-threshold")),
+            )
+            .info_entry(
+                tr!(text, "profile-input-analog-stop-threshold"),
+                SettingsEntryId::AnalogScratchThreshold1P,
+            );
             ui.separator();
-            for (label, config) in [
-                (tr!(text, "settings-input-controller-1p"), &mut profile.input.gamepad1),
-                (tr!(text, "settings-input-controller-2p"), &mut profile.input.gamepad2),
-            ] {
-                ui.label(label);
-                ui.checkbox(&mut config.analog_scratch, tr!(text, "profile-input-analog-scratch"))
-                    .info_entry(
-                        tr!(text, "profile-input-analog-scratch"),
-                        SettingsEntryId::AnalogScratch1P,
-                    );
-                ui.add_enabled(
-                    config.analog_scratch,
-                    egui::Slider::new(&mut config.analog_scratch_sensitivity, 0.1..=5.0)
-                        .text(tr!(text, "profile-input-analog-sensitivity")),
-                )
-                .info_entry(
-                    tr!(text, "profile-input-analog-sensitivity"),
-                    SettingsEntryId::AnalogScratchSensitivity1P,
-                );
-                ui.add_enabled(
-                    config.analog_scratch,
-                    egui::Slider::new(&mut config.analog_scratch_threshold, 1..=1000)
-                        .text(tr!(text, "profile-input-analog-stop-threshold")),
-                )
-                .info_entry(
-                    tr!(text, "profile-input-analog-stop-threshold"),
-                    SettingsEntryId::AnalogScratchThreshold1P,
-                );
-                ui.separator();
-            }
-            ui.add(
-                egui::Slider::new(
-                    &mut profile.input.keyboard_release_bounce_ms,
-                    0..=RELEASE_BOUNCE_MS_MAX,
-                )
-                .text(tr!(text, "profile-input-keyboard-release-bounce-ms")),
+        }
+    });
+}
+
+pub(in crate::ui::profile_panel) fn build_profile_chatter_section(
+    ui: &mut egui::Ui,
+    section: &mut ProfileSectionContext<'_>,
+) {
+    let profile = &mut *section.profile;
+    let text = section.text;
+    SettingsSection::for_heading(SettingsHeading::Chatter, text).show(ui, |ui| {
+        ui.add(
+            egui::Slider::new(
+                &mut profile.input.keyboard_release_bounce_ms,
+                0..=RELEASE_BOUNCE_MS_MAX,
             )
-            .info_entry(
-                tr!(text, "profile-input-keyboard-release-bounce-ms"),
-                SettingsEntryId::KeyboardReleaseBounceMs,
-            );
-            ui.add(
-                egui::Slider::new(
-                    &mut profile.input.controller_release_bounce_ms,
-                    0..=RELEASE_BOUNCE_MS_MAX,
-                )
-                .text(tr!(text, "profile-input-controller-release-bounce-ms")),
+            .text(tr!(text, "profile-input-keyboard-release-bounce-ms")),
+        )
+        .info_entry(
+            tr!(text, "profile-input-keyboard-release-bounce-ms"),
+            SettingsEntryId::KeyboardReleaseBounceMs,
+        );
+        ui.add(
+            egui::Slider::new(
+                &mut profile.input.controller_release_bounce_ms,
+                0..=RELEASE_BOUNCE_MS_MAX,
             )
-            .info_entry(
-                tr!(text, "profile-input-controller-release-bounce-ms"),
-                SettingsEntryId::ControllerReleaseBounceMs,
-            );
-            ui.label(tr!(text, "profile-input-release-bounce-help"));
-        });
+            .text(tr!(text, "profile-input-controller-release-bounce-ms")),
+        )
+        .info_entry(
+            tr!(text, "profile-input-controller-release-bounce-ms"),
+            SettingsEntryId::ControllerReleaseBounceMs,
+        );
+        ui.label(tr!(text, "profile-input-release-bounce-help"));
+    });
 }
 
 pub(in crate::ui::profile_panel) fn build_profile_replay_section(
@@ -308,40 +311,37 @@ pub(in crate::ui::profile_panel) fn build_profile_replay_section(
     let profile = &mut *section.profile;
     let unrestricted = section.unrestricted;
     let text = section.text;
-    SettingsSection::new(SettingsPage::Play, tr!(text, "profile-replay-title"))
-        .scope(tr!(text, "settings-scope-profile"))
-        .id_salt("profile_replay")
-        .show(ui, |ui| {
-            if !unrestricted {
-                ui.disable();
-            }
-            ui.checkbox(&mut profile.replay.auto_save, tr!(text, "profile-replay-auto-save"))
-                .info_entry(tr!(text, "profile-replay-auto-save"), SettingsEntryId::ReplayAutoSave);
-            for (index, rule) in profile.replay.slot_rules.iter_mut().enumerate() {
-                egui::ComboBox::new(
-                    ("profile_replay_slot", index),
-                    tr!(text, "profile-replay-slot", "number" => index + 1),
-                )
-                .selected_text(replay_slot_rule_label(*rule))
-                .show_ui(ui, |ui| {
-                    for value in [
-                        ReplaySlotRule::Disabled,
-                        ReplaySlotRule::Always,
-                        ReplaySlotRule::ScoreUpdate,
-                        ReplaySlotRule::BpUpdate,
-                        ReplaySlotRule::MaxComboUpdate,
-                        ReplaySlotRule::ClearUpdate,
-                    ] {
-                        ui.selectable_value(rule, value, replay_slot_rule_label(value));
-                    }
-                })
-                .response
-                .info_entry(
-                    tr!(text, "profile-replay-slot", "number" => index + 1),
-                    SettingsEntryId::ReplaySlot1Rule,
-                );
-            }
-        });
+    SettingsSection::for_heading(SettingsHeading::Replay, text).show(ui, |ui| {
+        if !unrestricted {
+            ui.disable();
+        }
+        ui.checkbox(&mut profile.replay.auto_save, tr!(text, "profile-replay-auto-save"))
+            .info_entry(tr!(text, "profile-replay-auto-save"), SettingsEntryId::ReplayAutoSave);
+        for (index, rule) in profile.replay.slot_rules.iter_mut().enumerate() {
+            egui::ComboBox::new(
+                ("profile_replay_slot", index),
+                tr!(text, "profile-replay-slot", "number" => index + 1),
+            )
+            .selected_text(replay_slot_rule_label(*rule))
+            .show_ui(ui, |ui| {
+                for value in [
+                    ReplaySlotRule::Disabled,
+                    ReplaySlotRule::Always,
+                    ReplaySlotRule::ScoreUpdate,
+                    ReplaySlotRule::BpUpdate,
+                    ReplaySlotRule::MaxComboUpdate,
+                    ReplaySlotRule::ClearUpdate,
+                ] {
+                    ui.selectable_value(rule, value, replay_slot_rule_label(value));
+                }
+            })
+            .response
+            .info_entry(
+                tr!(text, "profile-replay-slot", "number" => index + 1),
+                SettingsEntryId::ReplaySlot1Rule,
+            );
+        }
+    });
 }
 
 pub(in crate::ui::profile_panel) fn build_profile_system_sound_section(

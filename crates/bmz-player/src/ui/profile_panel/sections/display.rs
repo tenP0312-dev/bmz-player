@@ -6,7 +6,7 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
 ) {
     let profile = &mut *section.profile;
     let text = section.text;
-    SettingsSection::new(SettingsPage::Play, tr!(text, "profile-display-title"))
+    SettingsSection::for_heading(SettingsHeading::HispeedLane, text)
         .scope(tr!(text, "settings-scope-profile"))
         .id_salt("profile_display")
         .show(ui, |ui| {
@@ -246,12 +246,6 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                 ui.checkbox(&mut profile.input.invert_e2_key_green_number, &label)
                     .info_entry(&label, SettingsEntryId::InvertE2KeyGreenNumber);
                 setting_help(ui, text, &label, "profile-display-invert-e2-key-green-number-help");
-            });
-            ui.horizontal_wrapped(|ui| {
-                let label = tr!(text, "profile-display-show-hidden-notes");
-                ui.checkbox(&mut profile.play.show_hidden_notes, &label)
-                    .info_entry(&label, SettingsEntryId::ShowHiddenNotes);
-                setting_help(ui, text, &label, "settings-entry-description-show-hidden-notes");
             });
         });
 }

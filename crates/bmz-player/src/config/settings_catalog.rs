@@ -67,6 +67,7 @@ pub enum SettingsHeading {
     LaneCoverControl,
     Chatter,
     SelectSongs,
+    Rivals,
     SelectBehavior,
 }
 
@@ -90,8 +91,35 @@ impl SettingsHeading {
         Self::LaneCoverControl,
         Self::Chatter,
         Self::SelectSongs,
+        Self::Rivals,
         Self::SelectBehavior,
     ];
+
+    /// 見出し名の Fluent キー。BMZ メニューの見出しに使う。
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Judge => "settings-heading-judge",
+            Self::Gauge => "settings-heading-gauge",
+            Self::Layout => "settings-heading-layout",
+            Self::HispeedLane => "settings-heading-hispeed-lane",
+            Self::Assist => "settings-heading-assist",
+            Self::InPlay => "settings-heading-in-play",
+            Self::Replay => "settings-heading-replay",
+            Self::Volume => "settings-heading-volume",
+            Self::AudioOutput => "settings-heading-audio-output",
+            Self::Window => "settings-heading-window",
+            Self::Rendering => "settings-heading-rendering",
+            Self::LanguageUi => "settings-heading-language-ui",
+            Self::InputDevices => "settings-heading-input-devices",
+            Self::SelectInput => "settings-heading-select-input",
+            Self::AnalogScratch => "settings-heading-analog-scratch",
+            Self::LaneCoverControl => "settings-heading-lane-cover-control",
+            Self::Chatter => "settings-heading-chatter",
+            Self::SelectSongs => "settings-heading-select-songs",
+            Self::Rivals => "settings-heading-rivals",
+            Self::SelectBehavior => "settings-heading-select-behavior",
+        }
+    }
 
     pub const fn tab(self) -> SettingsTab {
         match self {
@@ -112,7 +140,7 @@ impl SettingsHeading {
             | Self::AnalogScratch
             | Self::LaneCoverControl
             | Self::Chatter => SettingsTab::Input,
-            Self::SelectSongs | Self::SelectBehavior => SettingsTab::SongsData,
+            Self::SelectSongs | Self::Rivals | Self::SelectBehavior => SettingsTab::SongsData,
         }
     }
 
@@ -206,7 +234,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::SevenToNineRuleMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::LnModePolicy, SettingsHeading::Layout, true),
     profile(SettingsEntryId::Target, SettingsHeading::Layout, true),
-    profile(SettingsEntryId::ChartReplicationMode, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::ChartReplicationMode, SettingsHeading::Rivals, true),
     profile(SettingsEntryId::SessionMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::BgaMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::BgaExpand, SettingsHeading::Layout, true),

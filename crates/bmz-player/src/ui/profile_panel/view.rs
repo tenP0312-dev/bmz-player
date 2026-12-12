@@ -64,7 +64,9 @@ fn build_profile_settings_part(
     };
 
     if late {
-        build_profile_input_section(ui, &mut section);
+        build_profile_select_input_section(ui, &mut section);
+        build_profile_analog_scratch_section(ui, &mut section);
+        build_profile_chatter_section(ui, &mut section);
         build_profile_ir_section(ui, &mut section);
         build_profile_ui_section(ui, &mut section);
     } else {
@@ -85,8 +87,11 @@ fn build_profile_settings_part(
         profile_action = manager_action;
         build_profile_volume_section(ui, &mut section);
         build_profile_judge_section(ui, &mut section);
-        build_profile_play_section(ui, &mut section);
+        build_profile_gauge_section(ui, &mut section);
+        build_profile_layout_section(ui, &mut section);
         build_profile_display_section(ui, &mut section);
+        build_profile_assist_section(ui, &mut section);
+        build_profile_in_play_section(ui, &mut section);
         build_profile_select_section(ui, &mut section);
         build_profile_rival_section(ui, app_paths, &mut section);
         build_profile_key_config_section(ui, &mut section);

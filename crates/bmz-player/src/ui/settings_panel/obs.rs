@@ -10,7 +10,7 @@ pub(in crate::ui) fn build_obs_settings_section(
 ) -> bool {
     state.poll(text, &config.obs);
     let mut enabled_changed = false;
-    SettingsSection::new(SettingsPage::Integration, "OBS WebSocket")
+    SettingsSection::new(SettingsPage::General, "OBS WebSocket")
         .info("OBS WebSocket", "settings-obs-enabled-help")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_obs")

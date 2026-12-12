@@ -14,7 +14,7 @@ IOHIDは`bmz-player`の`macos-iohid` featureでのみコンパイルし、defaul
 利用する場合は`cargo run -p bmz-player --features macos-iohid`で起動します。
 通常ビルドの選択肢にはIOHIDを表示しません。GCKeyboard/GameControllerはこのfeatureに依存しません。
 
-設定 → 入力デバイス → キーボードバックエンドで`winit` / `macOS IOHID`を選びます。
+設定 → 入力 → 入力デバイス → キーボードバックエンドで`winit` / `macOS IOHID`を選びます。
 保存先はapp configの`[input] backend = "Winit"` / `"MacOsHid"`です。
 ゲームパッドを無効にしてもIOHIDを利用できます。UIの文字入力とIMEはwinitに残ります。
 ネイティブ経路の動作中はwinitから同じゲーム入力を配送しません。
@@ -50,7 +50,7 @@ APIの利用可否だけを確認し、未接続や入力監視の未許可を�
 
 ### GameControllerゲームパッド
 
-設定 → 入力デバイス → ゲームパッドバックエンドで`GameController`を選びます。
+設定 → 入力 → 入力デバイス → ゲームパッドバックエンドで`GameController`を選びます。
 macOS 11以降で使用し、それ以前とmacOS以外ではgilrsへ戻ります。Auto/Gilrsの既定動作は維持します。
 任意のHID/BMSコントローラーの認識を保証しません。認識されない機器はgilrsを選びます。
 ゲームパッド未接続でもGameControllerで接続を待ち、台数0だけで自動切り替えは行いません。
@@ -136,7 +136,7 @@ callback到着順でキューへ入れます。複数機器の時刻を並べ替
 
 ## 音声設定
 
-設定 → 音声のバッファモードでAutoまたはFixedを選びます。Fixedは16〜4096 frames、
+設定 → 表示・音 → 音声出力のバッファモードでAutoまたはFixedを選びます。Fixedは16〜4096 frames、
 プリセットは16/32/48/64/96/128/256です。サンプルレートも既存項目で指定します。
 CPALで対応しないレートはデバイス既定へ戻り、実際の値を記録します。
 動作中のデバイス・レート・CPAL設定・対応範囲を設定画面で確認できます。

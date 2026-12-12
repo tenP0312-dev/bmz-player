@@ -61,6 +61,16 @@ pub enum SettingsScope {
     App,
 }
 
+impl SettingsScope {
+    /// 保存先の印の Fluent キー。BMZ メニューの見出しと設定フォルダが同じキーを使う。
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Profile => "settings-scope-profile",
+            Self::App => "settings-scope-app",
+        }
+    }
+}
+
 /// タブの下の見出し。保存先は見出しごとに1つです。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsHeading {

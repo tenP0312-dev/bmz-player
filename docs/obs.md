@@ -1,7 +1,7 @@
 # OBS WebSocket連携
 
 BMZ Playerの画面に合わせて、OBSのシーン、ソースの表示、自動録画を操作できます。
-設定はF1 → 連携・録画 → OBS WebSocketで行います。
+設定はF1 → システム →「OBS WebSocket」の見出しで行います。
 
 ## OBS側の準備
 

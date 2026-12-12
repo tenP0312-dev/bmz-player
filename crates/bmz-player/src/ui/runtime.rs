@@ -157,7 +157,7 @@ impl EguiLayer {
         self.open_bmz_menu();
         SettingsNavigation::select_section(
             &self.ctx,
-            SettingsPage::Import,
+            SettingsPage::Select,
             "settings_score_import",
         );
         tracing::info!("egui data migration opened from select");
@@ -850,6 +850,7 @@ impl EguiLayer {
                             });
                             SettingsSection::new(SettingsPage::General, tr!(text, "menu-storage"))
                                 .info(tr!(text, "menu-storage"), "settings-info-directories")
+                                .scope(tr!(text, "settings-scope-app"))
                                 .id_salt("settings_general_directories")
                                 .show(ui, |ui| {
                                     build_storage_section(
@@ -913,10 +914,7 @@ impl EguiLayer {
                     build_ir_confirm_modal(ctx, &profile_config.ir, &mut self.ir_manual, text);
                 }
                 let navigation = SettingsNavigation::load(ctx);
-                if !menu_expanded
-                    || navigation.page.entry() != SettingsPage::Select
-                    || !settings_editable
-                {
+                if !menu_expanded || navigation.page != SettingsPage::Select || !settings_editable {
                     self.ir_manual.queue_hidden();
                 }
                 if !menu_expanded || !navigation.accepts_key_capture() {

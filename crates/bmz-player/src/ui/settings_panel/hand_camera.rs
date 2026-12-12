@@ -59,7 +59,7 @@ pub(super) fn build_hand_camera_section(
 ) {
     picker.poll();
     let camera = &mut config.hand_camera;
-    SettingsSection::new(SettingsPage::Video, tr!(text, "settings-hand-camera-title"))
+    SettingsSection::new(SettingsPage::Audio, tr!(text, "settings-hand-camera-title"))
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_hand_camera")
         .show(ui, |ui| {

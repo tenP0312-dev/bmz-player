@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::settings_catalog::{SettingsHeading, SettingsScope, SettingsTab};
+use crate::config::settings_catalog::{SettingsHeading, SettingsTab};
 
 const MENU_WINDOW_ID: &str = "settings_workspace";
 
@@ -18,28 +18,21 @@ pub(super) fn open_menu_window(ctx: &egui::Context, visible: &mut bool) {
     }
 }
 
-/// 設定セクションの所属ページ。
+/// 左の列の選択項目（BMZ メニューのページ）。
 ///
-/// 左の列の選択単位は [`SettingsPage::entry`] です。設定のページは5つのタブ
-/// （[`SettingsTab`]）にまとまり、同じタブのセクションが1本のリストに並びます。
-/// タブを選ぶと、そのタブの代表ページ（[`SettingsPage::tab_page`]）が選択されます。
+/// 設定の5つのタブ（[`SettingsTab`]）は、それぞれ1つの代表ページ（[`SettingsPage::tab_page`]）で
+/// 表され、そのタブのセクションが1本のリストに並びます。ほかはキー設定・スキン・ライセンス・ツールで、
+/// それぞれ独立したページです。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum SettingsPage {
     General,
-    Profile,
     Audio,
-    Video,
     InputDevices,
     KeyConfig,
     #[default]
     Play,
     Select,
     Skin,
-    Library,
-    Integration,
-    Import,
-    Tables,
-    Ir,
     Licenses,
     Downloads,
     SongMerge,
@@ -54,12 +47,10 @@ impl SettingsPage {
     pub(super) fn tab(self) -> Option<SettingsTab> {
         Some(match self {
             Self::Play => SettingsTab::Play,
-            Self::Audio | Self::Video => SettingsTab::DisplayAudio,
+            Self::Audio => SettingsTab::DisplayAudio,
             Self::InputDevices => SettingsTab::Input,
-            Self::Select | Self::Library | Self::Tables | Self::Import | Self::Ir => {
-                SettingsTab::SongsData
-            }
-            Self::General | Self::Profile | Self::Integration => SettingsTab::System,
+            Self::Select => SettingsTab::SongsData,
+            Self::General => SettingsTab::System,
             Self::KeyConfig
             | Self::Skin
             | Self::Licenses
@@ -83,17 +74,12 @@ impl SettingsPage {
         }
     }
 
-    /// 左の列で選択される単位（タブの代表ページ、またはタブに属さないページ自身）。
-    pub(super) fn entry(self) -> Self {
-        self.tab().map_or(self, Self::tab_page)
-    }
-
     /// プレイ中（Decide / Play）でも、アプリ設定を編集できるか。
     ///
     /// タブ単位で決める。表示・音とシステムは、従来の音声・映像・一般・連携と同じく編集できる。
     /// システムのプロファイル管理は、セクション自身がプレイ中は無効になる。
     pub(super) fn editable_during_play(self) -> bool {
-        matches!(self.entry(), Self::Audio | Self::General | Self::RandomTrainer | Self::Debug)
+        matches!(self, Self::Audio | Self::General | Self::RandomTrainer | Self::Debug)
     }
 
     /// 設定ではなく、サイドバーの「ツール」欄に並べるページ。
@@ -381,7 +367,7 @@ impl SettingsNavigation {
 
     pub(super) fn select(ctx: &egui::Context, page: SettingsPage) {
         let mut state = Self::load(ctx);
-        state.page = page.entry();
+        state.page = page;
         state.store(ctx);
     }
 
@@ -400,7 +386,7 @@ impl SettingsNavigation {
         ctx.data_mut(|data| {
             data.insert_temp::<ScrollTarget>(
                 scroll_target_key(),
-                Some((page.entry(), egui::Id::new(section_id))),
+                Some((page, egui::Id::new(section_id))),
             );
         });
     }
@@ -453,10 +439,7 @@ impl SettingsSection {
 
     /// カタログの見出しのセクション。名前・保存先の印・所属タブ・ID を見出しから決める。
     pub(super) fn for_heading(heading: SettingsHeading, text: Localizer) -> Self {
-        let scope = match heading.scope() {
-            SettingsScope::Profile => "settings-scope-profile",
-            SettingsScope::App => "settings-scope-app",
-        };
+        let scope = heading.scope().label_key();
         let mut section =
             Self::new(SettingsPage::tab_page(heading.tab()), text.text(heading.label_key()))
                 .scope(text.text(scope))
@@ -484,7 +467,7 @@ impl SettingsSection {
     pub(super) fn show(&self, ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
         let state = SettingsNavigation::load(ui.ctx());
         // 同じタブのセクションは、1本のリストに並べて出す。
-        if state.page.entry() != self.page.entry() {
+        if state.page != self.page {
             return;
         }
         let section = ui.push_id(self.id, |ui| {
@@ -611,7 +594,7 @@ pub(super) fn build_menu_window(
                             let stale = data
                                 .get_temp::<ScrollTarget>(key)
                                 .flatten()
-                                .is_some_and(|(page, _)| page != navigation.page.entry());
+                                .is_some_and(|(page, _)| page != navigation.page);
                             if stale {
                                 data.insert_temp::<ScrollTarget>(key, None);
                             }
@@ -928,22 +911,16 @@ mod tests {
         });
         assert!(visible);
 
-        // 同じタブの別ページのセクションは、代表ページを選んでいれば1本のリストに並ぶ。
-        for (page, same_tab) in [
-            (SettingsPage::Audio, [SettingsPage::Audio, SettingsPage::Video]),
-            (SettingsPage::General, [SettingsPage::Profile, SettingsPage::Integration]),
-            (SettingsPage::Select, [SettingsPage::Import, SettingsPage::Ir]),
-        ] {
+        // 同じタブのセクションは、そのタブを選んでいれば1本のリストに並ぶ。
+        for page in [SettingsPage::Audio, SettingsPage::General, SettingsPage::Select] {
             SettingsNavigation::select(&ctx, page);
-            let mut ran = Vec::new();
+            let mut ran = 0;
             let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-                for section_page in same_tab {
-                    SettingsSection::new(section_page, "section")
-                        .id_salt(section_page)
-                        .show(ui, |_| ran.push(section_page));
+                for index in 0..2 {
+                    SettingsSection::new(page, "section").id_salt(index).show(ui, |_| ran += 1);
                 }
             });
-            assert_eq!(ran, same_tab, "{page:?}");
+            assert_eq!(ran, 2, "{page:?}");
         }
     }
 
@@ -1077,33 +1054,19 @@ mod tests {
         for tab in SettingsTab::ALL {
             let page = SettingsPage::tab_page(tab);
             assert_eq!(page.tab(), Some(tab));
-            assert_eq!(page.entry(), page);
         }
-        // タブに属さないページ（キー設定・スキン・ライセンス・ツール）は、それぞれ独立した項目。
-        for page in SettingsPage::ENTRIES {
-            if page.tab().is_none() {
-                assert_eq!(page.entry(), page);
-            }
-        }
-        // 旧ページはどれかのタブか、独立した項目に行き着く。
+        // どのページも、左の列の項目として並ぶ（タブに属さないページは独立した項目）。
         for page in [
             SettingsPage::General,
-            SettingsPage::Profile,
             SettingsPage::Audio,
-            SettingsPage::Video,
             SettingsPage::InputDevices,
             SettingsPage::KeyConfig,
             SettingsPage::Play,
             SettingsPage::Select,
             SettingsPage::Skin,
-            SettingsPage::Library,
-            SettingsPage::Integration,
-            SettingsPage::Import,
-            SettingsPage::Tables,
-            SettingsPage::Ir,
             SettingsPage::Licenses,
         ] {
-            assert!(SettingsPage::ENTRIES.contains(&page.entry()), "{page:?}");
+            assert!(SettingsPage::ENTRIES.contains(&page), "{page:?}");
             assert!(!page.owns_scroll(), "{page:?} scrolls inside the shared list");
         }
     }
@@ -1113,10 +1076,7 @@ mod tests {
         // 従来の音声・映像・一般・連携は、プレイ中も編集できる。タブでは表示・音とシステム。
         for page in [
             SettingsPage::Audio,
-            SettingsPage::Video,
             SettingsPage::General,
-            SettingsPage::Integration,
-            SettingsPage::Profile,
             SettingsPage::RandomTrainer,
             SettingsPage::Debug,
         ] {
@@ -1128,10 +1088,6 @@ mod tests {
             SettingsPage::InputDevices,
             SettingsPage::KeyConfig,
             SettingsPage::Select,
-            SettingsPage::Library,
-            SettingsPage::Tables,
-            SettingsPage::Import,
-            SettingsPage::Ir,
             SettingsPage::Skin,
             SettingsPage::Licenses,
             SettingsPage::Downloads,
@@ -1214,8 +1170,6 @@ mod tests {
         for title in &titles {
             assert!(on_tab.contains(title), "{title:?} missing from {on_tab:?}");
         }
-        // データ移行のどのページ名でも、同じタブが開く。
-        assert_eq!(shown(SettingsPage::Import), on_tab);
         for page in [SettingsPage::Play, SettingsPage::Audio, SettingsPage::General] {
             let other = shown(page);
             assert!(titles.iter().all(|title| !other.contains(title)), "{page:?}");
@@ -1225,14 +1179,14 @@ mod tests {
     #[test]
     fn data_migration_opens_the_songs_and_data_tab_at_its_heading() {
         let ctx = egui::Context::default();
-        SettingsNavigation::select_section(&ctx, SettingsPage::Import, "settings_score_import");
+        SettingsNavigation::select_section(&ctx, SettingsPage::Select, "settings_score_import");
         assert_eq!(SettingsNavigation::load(&ctx).page, SettingsPage::Select);
         assert!(
             ctx.data(|data| data.get_temp::<ScrollTarget>(scroll_target_key())).flatten().is_some()
         );
         // 見出しが描かれると、スクロール指定は一度で消える。
         let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-            SettingsSection::new(SettingsPage::Import, "Import")
+            SettingsSection::new(SettingsPage::Select, "Import")
                 .id_salt("settings_score_import")
                 .show(ui, |_| {});
         });

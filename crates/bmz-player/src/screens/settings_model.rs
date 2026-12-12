@@ -10,7 +10,9 @@ use crate::config::key_config::{
     key_mode_settings_path,
 };
 use crate::config::profile_config::ProfileConfig;
-use crate::config::settings_catalog::{CatalogId, SettingsHeading, SettingsTab, entries_under};
+use crate::config::settings_catalog::{
+    CatalogId, SettingsHeading, SettingsScope, SettingsTab, entries_under,
+};
 use crate::config::settings_registry::{SettingsEntryId, format_settings_value};
 use crate::i18n::{AppLocale, Localizer};
 use crate::screens::select_model::SelectItem;
@@ -157,9 +159,31 @@ pub fn settings_breadcrumb_for_locale(path: &str, locale: AppLocale) -> String {
 
 /// The settings folder's own name, as its bar shows it in the parent list.
 pub fn settings_folder_name_for_locale(path: &str, locale: AppLocale) -> String {
-    settings_path_names(path, locale)
+    let name = settings_path_names(path, locale)
         .pop()
-        .unwrap_or_else(|| Localizer::new(locale).text("settings-category-root"))
+        .unwrap_or_else(|| Localizer::new(locale).text("settings-category-root"));
+    // 一覧の棒の名前と同じく、保存先の印を付ける（パンくずには付けない）。
+    match folder_scope(path) {
+        Some(scope) => with_scope(Localizer::new(locale), name, scope),
+        None => name,
+    }
+}
+
+/// The saved-to mark of a heading-like folder. Tabs, key config and skin folders have none.
+fn folder_scope(path: &str) -> Option<SettingsScope> {
+    match parse_settings_path(path)? {
+        SettingsPath::Heading(heading) => Some(heading.scope()),
+        SettingsPath::LibrarySongs
+        | SettingsPath::LibraryTables
+        | SettingsPath::LibraryDownloads
+        | SettingsPath::Profile => Some(SettingsScope::App),
+        SettingsPath::Ir => Some(SettingsScope::Profile),
+        _ => None,
+    }
+}
+
+fn with_scope(text: Localizer, name: String, scope: SettingsScope) -> String {
+    format!("{name} ({})", text.text(scope.label_key()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -478,6 +502,11 @@ fn settings_folder(path: &str, name: String) -> SelectItem {
     }
 }
 
+/// A folder name followed by where its settings are saved, like the BMZ menu's heading mark.
+fn scoped_name(text: Localizer, label_key: &str, scope: SettingsScope) -> String {
+    with_scope(text, text.text(label_key), scope)
+}
+
 /// A tab folder: its catalog headings in the BMZ menu's order, then the lists and
 /// actions that are not catalog entries (songs, tables, IR, profiles, ...).
 fn tab_items(
@@ -491,23 +520,30 @@ fn tab_items(
         .iter()
         .copied()
         .filter(|heading| heading.tab() == tab)
-        .map(|heading| settings_folder(&heading_path(heading), text.text(heading.label_key())))
+        .map(|heading| {
+            settings_folder(
+                &heading_path(heading),
+                scoped_name(text, heading.label_key(), heading.scope()),
+            )
+        })
         .collect();
     match tab {
         SettingsTab::SongsData => {
-            for (path, label) in [
-                (CONFIG_LIBRARY_SONGS_PATH, "settings-song-folders"),
-                (CONFIG_LIBRARY_TABLES_PATH, "settings-tables-title"),
-                (CONFIG_LIBRARY_DOWNLOADS_PATH, "settings-downloads-title"),
-                (CONFIG_IR_PATH, "profile-ir-title"),
+            for (path, label, scope) in [
+                (CONFIG_LIBRARY_SONGS_PATH, "settings-song-folders", SettingsScope::App),
+                (CONFIG_LIBRARY_TABLES_PATH, "settings-tables-title", SettingsScope::App),
+                (CONFIG_LIBRARY_DOWNLOADS_PATH, "settings-downloads-title", SettingsScope::App),
+                (CONFIG_IR_PATH, "profile-ir-title", SettingsScope::Profile),
             ] {
-                items.push(settings_folder(path, text.text(label)));
+                items.push(settings_folder(path, scoped_name(text, label, scope)));
             }
             items.extend(library::library_root_actions(locale));
         }
         SettingsTab::System => {
-            items
-                .push(settings_folder(CONFIG_PROFILE_PATH, text.text("settings-category-profile")));
+            items.push(settings_folder(
+                CONFIG_PROFILE_PATH,
+                scoped_name(text, "settings-category-profile", SettingsScope::App),
+            ));
             items.extend(library::system_folder_items(locale, app_config, profile_config));
         }
         _ => {}
@@ -861,6 +897,36 @@ mod tests {
         assert_eq!(
             settings_breadcrumb_for_locale(&heading_path(SettingsHeading::Volume), AppLocale::En),
             "Settings > Display & Audio > Volume"
+        );
+    }
+
+    #[test]
+    fn heading_folders_show_where_their_settings_are_saved() {
+        let text = Localizer::new(AppLocale::En);
+        let (app, profile) =
+            (AppConfig::default(), ProfileConfig::new_default("default", "Default", 0));
+        for tab in SettingsTab::ALL {
+            let items = load_settings_items_for_config(
+                &tab_path(tab),
+                AppLocale::En,
+                &app,
+                &profile,
+                &SettingsFolderExtras::EMPTY,
+            );
+            for item in items {
+                let SelectItem::Folder { path, name, .. } = item else { continue };
+                let scope = folder_scope(&path)
+                    .unwrap_or_else(|| panic!("folder {path:?} in {tab:?} has no mark"));
+                let mark = format!("({})", text.text(scope.label_key()));
+                assert!(name.ends_with(&mark), "{name:?} in {tab:?}");
+                // 開いたフォルダの題名も、一覧の棒と同じ名前。
+                assert_eq!(settings_folder_name_for_locale(&path, AppLocale::En), name);
+            }
+        }
+        // パンくずには付けない。
+        assert_eq!(
+            settings_breadcrumb_for_locale(&heading_path(SettingsHeading::Judge), AppLocale::En),
+            "Settings > Gameplay > Timing"
         );
     }
 

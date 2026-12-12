@@ -7,7 +7,7 @@ pub(in crate::ui) fn build_profile_manager_section(
     text: Localizer,
 ) -> Option<ProfileManagerAction> {
     let mut action = None;
-    SettingsSection::new(SettingsPage::Profile, tr!(text, "profile-manager-title"))
+    SettingsSection::new(SettingsPage::General, tr!(text, "profile-manager-title"))
         .info(tr!(text, "profile-manager-title"), "settings-info-profile-manager")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("profile_manager")
@@ -139,7 +139,7 @@ mod tests {
             [(true, false, true), (false, false, true), (true, true, true), (true, false, false)]
         {
             let ctx = egui::Context::default();
-            SettingsNavigation::select(&ctx, SettingsPage::Profile);
+            SettingsNavigation::select(&ctx, SettingsPage::General);
             let text = Localizer::new(AppLocale::En);
             let mut state = ProfileManagerUiState {
                 selected_id: "other".into(),
@@ -211,7 +211,7 @@ mod tests {
         let boot = data.boot();
         profile_cmd::create_profile(&data.paths, "other", Some("Other"), false).unwrap();
         let ctx = egui::Context::default();
-        SettingsNavigation::select(&ctx, SettingsPage::Profile);
+        SettingsNavigation::select(&ctx, SettingsPage::General);
         let text = Localizer::new(AppLocale::En);
         let mut state = ProfileManagerUiState { available: true, ..Default::default() };
 

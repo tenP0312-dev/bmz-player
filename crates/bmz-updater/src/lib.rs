@@ -1,8 +1,12 @@
-//! Windows package validation, replacement and cleanup. No audio/GPU dependencies.
+//! Windows and Linux tar.gz package validation, replacement and cleanup. No audio/GPU dependencies.
 pub mod archive;
+pub mod cleanup;
 pub mod installer;
+#[cfg(target_os = "linux")]
+pub mod linux_tar;
 pub mod manifest;
 pub mod process;
+pub mod progress;
 pub mod release;
 pub mod transaction;
 #[cfg(windows)]

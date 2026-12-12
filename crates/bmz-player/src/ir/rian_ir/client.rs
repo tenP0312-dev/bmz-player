@@ -1,3 +1,4 @@
+use super::submission::{decode_submission_response, send_submission};
 use super::*;
 
 impl RianIrClient {
@@ -66,21 +67,32 @@ impl RianIrClient {
         api_token: &str,
         include_ranking: bool,
     ) -> Result<RianSubmitOutcome> {
+        self.submit_score_with_before_send(payload, player_id, api_token, include_ranking, || {
+            Ok(true)
+        })
+        .await?
+        .context("rianIR score submission was unexpectedly skipped")
+    }
+
+    pub(crate) async fn submit_score_with_before_send(
+        &self,
+        payload: &IrScoreSubmission,
+        player_id: &str,
+        api_token: &str,
+        include_ranking: bool,
+        before_send: impl FnOnce() -> Result<bool>,
+    ) -> Result<Option<RianSubmitOutcome>> {
         ensure_score_payload_supported(payload)?;
         let request = score_request(payload, player_id, api_token)?;
         let redacted_request_json = redacted_request_json(&request)?;
         let url = self.score_submit_url(include_ranking)?;
-        let response = self
-            .http
-            .post(url)
-            .json(&request)
-            .send()
-            .await
-            .context("failed to send rianIR score request")?;
-        let response_value: Value = decode_response(response, "rianIR score submission").await?;
-        ensure_success_status(&response_value, "rianIR score submission")?;
-        let decoded: RianScoreSubmitResponse = serde_json::from_value(response_value)
-            .context("rianIR score submission returned an invalid response")?;
+        let label = "rianIR score submission";
+        let Some(response) =
+            send_submission(self.http.post(url).json(&request), label, before_send).await?
+        else {
+            return Ok(None);
+        };
+        let decoded: RianScoreSubmitResponse = decode_submission_response(response, label).await?;
         let mut rankings = BTreeMap::new();
         if let Some(ranking) = decoded.ranking {
             if ranking.succeeded {
@@ -113,7 +125,7 @@ impl RianIrClient {
                 );
             }
         }
-        Ok(RianSubmitOutcome {
+        Ok(Some(RianSubmitOutcome {
             redacted_request_json,
             response_json: serde_json::to_string(&IrSubmitResponse {
                 accepted: true,
@@ -122,7 +134,7 @@ impl RianIrClient {
                 previous_best: None,
                 rankings,
             })?,
-        })
+        }))
     }
 
     pub async fn submit_course_score(
@@ -131,25 +143,33 @@ impl RianIrClient {
         player_id: &str,
         api_token: &str,
     ) -> Result<RianSubmitOutcome> {
+        self.submit_course_score_with_before_send(payload, player_id, api_token, || Ok(true))
+            .await?
+            .context("rianIR course score submission was unexpectedly skipped")
+    }
+
+    pub(crate) async fn submit_course_score_with_before_send(
+        &self,
+        payload: &Value,
+        player_id: &str,
+        api_token: &str,
+        before_send: impl FnOnce() -> Result<bool>,
+    ) -> Result<Option<RianSubmitOutcome>> {
         let request = course_request(payload, player_id, api_token)?;
         let redacted_request_json = redacted_request_json(&request)?;
-        let response = self
-            .http
-            .post(self.endpoint("score/course_score.php")?)
-            .json(&request)
-            .send()
-            .await
-            .context("failed to send rianIR course score request")?;
-        let response_value: Value =
-            decode_response(response, "rianIR course score submission").await?;
-        ensure_success_status(&response_value, "rianIR course score submission")?;
-        Ok(RianSubmitOutcome {
+        let label = "rianIR course score submission";
+        let request = self.http.post(self.endpoint("score/course_score.php")?).json(&request);
+        let Some(response) = send_submission(request, label, before_send).await? else {
+            return Ok(None);
+        };
+        decode_submission_response::<Value>(response, label).await?;
+        Ok(Some(RianSubmitOutcome {
             redacted_request_json,
             response_json: serde_json::to_string(&json!({
                 "status": "success",
                 "course_score_id": Value::Null,
             }))?,
-        })
+        }))
     }
 
     pub async fn fetch_ranking(
@@ -336,15 +356,4 @@ pub(super) fn error_detail(body: &str) -> Option<String> {
         })
         .or_else(|| value.get("message").and_then(Value::as_str))
         .map(str::to_string)
-}
-
-pub(super) fn ensure_success_status(value: &Value, context: &str) -> Result<()> {
-    if value.get("status").and_then(Value::as_str) == Some("success") {
-        Ok(())
-    } else {
-        bail!(
-            "{context} was not accepted: {}",
-            error_detail(&value.to_string()).unwrap_or_else(|| value.to_string())
-        )
-    }
 }

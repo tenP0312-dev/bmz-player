@@ -1,4 +1,7 @@
 pub(super) struct WgpuRenderer {
+    /// Unique per renderer in this process. `wgpu::Device` equality compares
+    /// per-instance IDs, which a renderer recreated with a new instance reuses.
+    pub(super) generation: u64,
     pub(super) device: wgpu::Device,
     pub(super) device_loss: std::sync::Arc<DeviceLoss>,
     pub(super) queue: wgpu::Queue,
@@ -12,6 +15,7 @@ pub(super) struct WgpuRenderer {
     pub(super) rect_buffer: Option<wgpu::Buffer>,
     pub(super) rect_buffer_capacity: usize,
     pub(super) image_pipeline: wgpu::RenderPipeline,
+    pub(super) image_beatoraja_bilinear_pipeline: wgpu::RenderPipeline,
     pub(super) image_add_pipeline: wgpu::RenderPipeline,
     pub(super) image_multiply_pipeline: wgpu::RenderPipeline,
     pub(super) image_invert_destination_pipeline: wgpu::RenderPipeline,
@@ -97,6 +101,9 @@ pub(super) struct PendingTexture {
 /// 生成してメインスレッドへ送るために公開する。`wgpu::Texture` /
 /// `wgpu::TextureView` はどちらも `Send` なのでスレッド間で受け渡しできる。
 pub struct PreparedTexture {
+    /// `WgpuRenderer::generation` of the device that owns `texture`. A
+    /// recreated renderer rejects textures of earlier generations.
+    pub(super) generation: u64,
     pub(super) texture: wgpu::Texture,
     pub(super) view: wgpu::TextureView,
     pub(super) width: u32,

@@ -6,16 +6,20 @@
 
 use anyhow::Result;
 
+use std::time::Duration;
+
 use crate::ir::sync::{
-    IR_CLI_SYNC_JOB_SPACING_MS, IrSyncJobFilter, IrSyncThrottle, sync_pending_ir_jobs_filtered,
+    IR_BATCH_MAX_SCORES, IR_BATCH_SCORE_SPACING_MS, IR_CLI_SYNC_JOB_SPACING_MS, IrBatchScope,
+    IrSyncFailureClass, IrSyncJobFilter, IrSyncReport, IrSyncThrottle, supports_batch_submission,
+    sync_ir_score_batch, sync_pending_ir_jobs_filtered,
 };
 use crate::storage::network_db::{
     IrJobKind, IrJobRetryFilter, IrScoreJobListFilter, IrScoreJobStatus, NetworkDatabase,
 };
 
 use super::{
-    IrManualCancel, IrManualProgress, IrManualProgressSink, IrSyncContext, is_cancelled,
-    now_unix_seconds, sleep_or_cancel,
+    IrManualCancel, IrManualProgress, IrManualProgressSink, IrSyncContext, estimated_sync_seconds,
+    is_cancelled, now_unix_seconds, sleep_or_cancel,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -51,7 +55,7 @@ pub async fn resend_job(
     .await
 }
 
-async fn resend_job_with_retry(
+async fn sync_single_resend(
     ctx: &IrSyncContext<'_>,
     network_db: &mut NetworkDatabase,
     provider_key: &str,
@@ -59,8 +63,8 @@ async fn resend_job_with_retry(
     kind: IrJobKind,
     local_score_id: i64,
     retry: IrJobRetryFilter,
-) -> Result<IrManualResendReport> {
-    let report = sync_pending_ir_jobs_filtered(
+) -> Result<IrSyncReport> {
+    sync_pending_ir_jobs_filtered(
         network_db,
         ctx.score_db,
         ctx.profile_root,
@@ -72,22 +76,41 @@ async fn resend_job_with_retry(
         retry,
         IrSyncThrottle::none(),
     )
-    .await?;
+    .await
+}
+
+fn resend_report_from_sync(report: IrSyncReport) -> IrManualResendReport {
     let claimed = report.processed > 0;
-    Ok(IrManualResendReport {
+    IrManualResendReport {
         targeted: 1,
         submitted: report.submitted,
         failed: report.failed,
         skipped_busy: u32::from(!claimed),
         messages: report.messages,
         cancelled: false,
-    })
+    }
+}
+
+async fn resend_job_with_retry(
+    ctx: &IrSyncContext<'_>,
+    network_db: &mut NetworkDatabase,
+    provider_key: &str,
+    account_id: &str,
+    kind: IrJobKind,
+    local_score_id: i64,
+    retry: IrJobRetryFilter,
+) -> Result<IrManualResendReport> {
+    let report =
+        sync_single_resend(ctx, network_db, provider_key, account_id, kind, local_score_id, retry)
+            .await?;
+    Ok(resend_report_from_sync(report))
 }
 
 /// 指定provider/accountの `failed` job全件を再送する。
 ///
 /// 開始時点のfailed一覧を対象に固定する（再送中に新しく失敗したjobは含めない）。
-/// 送信間隔は `IR_CLI_SYNC_JOB_SPACING_MS`。
+/// BMZ IR の score job は最大 50 件ずつまとめて送り（送ったスコア1件あたり
+/// `IR_BATCH_SCORE_SPACING_MS`）、それ以外は `IR_CLI_SYNC_JOB_SPACING_MS` 間隔で1件ずつ送る。
 pub async fn resend_failed_jobs(
     ctx: &IrSyncContext<'_>,
     network_db: &mut NetworkDatabase,
@@ -96,6 +119,10 @@ pub async fn resend_failed_jobs(
     progress: IrManualProgressSink<'_>,
     cancel: &IrManualCancel,
 ) -> Result<IrManualResendReport> {
+    crate::storage::score_db::reconcile_deleted_local_scores_with_network_db(
+        network_db,
+        ctx.score_db,
+    )?;
     let failed_count =
         network_db.ir_score_job_status_counts(Some(provider_key), Some(account_id))?.failed;
     let targets = network_db.list_ir_score_jobs(&IrScoreJobListFilter {
@@ -107,29 +134,116 @@ pub async fn resend_failed_jobs(
         offset: 0,
     })?;
     let limit = u32::try_from(targets.len()).unwrap_or(u32::MAX);
-    let estimated_seconds = u64::from(limit.saturating_sub(1))
-        .saturating_mul(IR_CLI_SYNC_JOB_SPACING_MS)
-        .div_ceil(1_000);
+    // BMZ IR の score job はまとめて送り、それ以外（replay・コース・他の IR）は1件ずつ送る。
+    let batch_capable =
+        crate::ir::provider_key::provider_config_for_key(ctx.ir_config, provider_key)
+            .is_some_and(supports_batch_submission);
+    let (batch_targets, mut single_targets): (Vec<_>, Vec<_>) =
+        targets.iter().partition(|job| batch_capable && job.kind == IrJobKind::Score);
+    let batch_count = u32::try_from(batch_targets.len()).unwrap_or(u32::MAX);
+    let estimated_seconds = estimated_sync_seconds(batch_count, true)
+        .saturating_add(estimated_sync_seconds(limit.saturating_sub(batch_count), false));
     progress(IrManualProgress::SyncStarted { limit, estimated_seconds });
 
     let mut total = IrManualResendReport { targeted: limit, ..IrManualResendReport::default() };
-    for (index, job) in targets.iter().enumerate() {
+    let mut processed = 0_u32;
+    let mut next_delay = Duration::from_millis(IR_CLI_SYNC_JOB_SPACING_MS);
+    let chunks = batch_targets.chunks(IR_BATCH_MAX_SCORES as usize).collect::<Vec<_>>();
+    for (chunk_index, chunk) in chunks.iter().enumerate() {
+        if is_cancelled(cancel) {
+            total.cancelled = true;
+            return Ok(total);
+        }
+        if processed > 0 && sleep_or_cancel(next_delay, cancel).await {
+            total.cancelled = true;
+            return Ok(total);
+        }
+        let started = std::time::Instant::now();
+        let job_ids = chunk.iter().map(|job| job.id).collect::<Vec<_>>();
+        let count = u32::try_from(chunk.len()).unwrap_or(u32::MAX);
+        let step = match sync_ir_score_batch(
+            network_db,
+            ctx.score_db,
+            ctx.profile_root,
+            ctx.logs_dir,
+            ctx.ir_config,
+            now_unix_seconds(),
+            IrBatchScope {
+                account: Some((provider_key, account_id)),
+                retry: IrJobRetryFilter::IgnoreBackoff,
+                limit: count,
+                created_at_or_before: None,
+                job_ids: Some(&job_ids),
+            },
+        )
+        .await
+        {
+            Ok(step) => step,
+            Err(error) => {
+                // DB の更新・成功台帳の記録など、送信状態を確定できなかった。通常の一括送信と
+                // 同じく、次のバッチへ進まずに止める。送信中のままの job は
+                // `sync_ir_score_batch` が claim 前に戻し、戻せなくても lease の後に同じ
+                // idempotency key で送り直す（サーバーに保存済みなら existing になる）。
+                progress(IrManualProgress::JobError);
+                return Err(error);
+            }
+        };
+        if step.unsupported {
+            // バッチ API の無いサーバー。残りは従来どおり1件ずつ送る。
+            single_targets
+                .splice(0..0, chunks[chunk_index..].iter().flat_map(|chunk| chunk.iter().copied()));
+            break;
+        }
+        progress(IrManualProgress::BatchSyncing {
+            first: processed + 1,
+            last: processed.saturating_add(count),
+            limit,
+        });
+        progress(IrManualProgress::JobFinished {
+            submitted: step.report.submitted,
+            failed: step.report.failed,
+        });
+        processed = processed.saturating_add(count);
+        total.submitted = total.submitted.saturating_add(step.report.submitted);
+        total.failed = total.failed.saturating_add(step.report.failed);
+        total.skipped_busy = total.skipped_busy.saturating_add(count.saturating_sub(step.jobs));
+        total.messages.extend(step.report.messages.iter().cloned());
+        next_delay = step.spacing(
+            Duration::from_millis(IR_CLI_SYNC_JOB_SPACING_MS),
+            IR_BATCH_SCORE_SPACING_MS,
+            started.elapsed(),
+        );
+        if step.should_stop() {
+            // 認証・アカウント制限・429・サーバー障害。残りも同じ理由で失敗するため送らない。
+            return Ok(total);
+        }
+    }
+
+    let stop_on_rate_limit =
+        crate::ir::provider_key::provider_config_for_key(ctx.ir_config, provider_key)
+            .is_some_and(crate::ir::rian_ir::is_rian_ir_config);
+    for job in single_targets {
         if is_cancelled(cancel) {
             total.cancelled = true;
             break;
         }
-        if index > 0
-            && sleep_or_cancel(std::time::Duration::from_millis(IR_CLI_SYNC_JOB_SPACING_MS), cancel)
-                .await
-        {
+        if crate::ir::rian_ir::requires_explicit_resend_summary(job) {
+            // Never claim unknown-outcome rianIR jobs into `sending` during bulk resend.
+            processed = processed.saturating_add(1);
+            progress(IrManualProgress::JobSyncing { index: processed, limit });
+            progress(IrManualProgress::JobFinished { submitted: 0, failed: 1 });
+            total.failed = total.failed.saturating_add(1);
+            total.messages.push(format!("job {}: {}", job.id, job.last_error));
+            continue;
+        }
+        if processed > 0 && sleep_or_cancel(next_delay, cancel).await {
             total.cancelled = true;
             break;
         }
-        progress(IrManualProgress::JobSyncing {
-            index: u32::try_from(index + 1).unwrap_or(u32::MAX),
-            limit,
-        });
-        match resend_job_with_retry(
+        next_delay = Duration::from_millis(IR_CLI_SYNC_JOB_SPACING_MS);
+        processed = processed.saturating_add(1);
+        progress(IrManualProgress::JobSyncing { index: processed, limit });
+        match sync_single_resend(
             ctx,
             network_db,
             &job.provider,
@@ -140,7 +254,12 @@ pub async fn resend_failed_jobs(
         )
         .await
         {
-            Ok(report) => {
+            Ok(sync_report) => {
+                let rate_limited = stop_on_rate_limit
+                    && sync_report.failures.iter().any(|failure| {
+                        matches!(failure.class, IrSyncFailureClass::RateLimited { .. })
+                    });
+                let report = resend_report_from_sync(sync_report);
                 progress(IrManualProgress::JobFinished {
                     submitted: report.submitted,
                     failed: report.failed,
@@ -149,6 +268,9 @@ pub async fn resend_failed_jobs(
                 total.failed = total.failed.saturating_add(report.failed);
                 total.skipped_busy = total.skipped_busy.saturating_add(report.skipped_busy);
                 total.messages.extend(report.messages);
+                if rate_limited {
+                    break;
+                }
             }
             Err(error) => {
                 // 個別jobの準備段階の失敗（リプレイ解決など）は、残りの再送を止めない。

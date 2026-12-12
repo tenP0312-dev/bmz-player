@@ -25,6 +25,7 @@ use crate::input::backend::{
 };
 use crate::input::binding::{BindingEntry, LaneBinding};
 use crate::judge::model::JudgeAlgorithm;
+use crate::judge::window::DxPopJudgeRevision;
 use crate::judge::window::{
     JudgeWindowRates, judge_percent_at_time_for_keymode,
     judge_rank_spec_to_percent_optional_for_keymode_and_rule_mode,
@@ -130,10 +131,12 @@ fn matrix_dump() -> String {
             let base = judge_windows_for_keymode_and_rule_mode(key_mode, rule);
             let _ = writeln!(out, "windows {key_mode:?}: {base:?}");
             for legacy in [false, true] {
+                let revision =
+                    if legacy { DxPopJudgeRevision::Legacy } else { DxPopJudgeRevision::Current };
                 let _ = writeln!(
                     out,
                     "replay_windows {key_mode:?} legacy={legacy}: {:?}",
-                    replay_judge_windows_for_keymode_and_rule_mode(key_mode, rule, legacy)
+                    replay_judge_windows_for_keymode_and_rule_mode(key_mode, rule, revision)
                 );
             }
             for percent in [25, 33, 50, 70, 75, 100, 125] {

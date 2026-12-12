@@ -43,6 +43,7 @@ use crate::config::profile_config::{
     SkinOffsetConfig, TargetOptionConfig, normalize_classic_hispeed_step, normalized_ir_base_url,
 };
 use crate::config::settings_registry::SettingsEntryId;
+use crate::distribution::{Distribution, DistributionKind, PackageDataLocation, UpdateMethod};
 use crate::i18n::{AppLocale, FluentArgs, Localizer};
 use crate::ln_policy::LnPolicySetting;
 use crate::logging::{LogBuffer, LogEntry, LogLevel as TracingLogLevel};
@@ -127,6 +128,7 @@ pub(crate) use skin_panel::{
 
 mod arena_panel;
 pub(crate) mod chart_tools;
+mod delete_score_dialog;
 mod download_task_list;
 mod downloads;
 mod fonts;
@@ -141,6 +143,11 @@ mod widgets;
 
 use arena_panel::*;
 use auxiliary_arena::*;
+use delete_score_dialog::*;
+pub use delete_score_dialog::{
+    DeleteScoreBucketSummary, DeleteScoreDialogAction, DeleteScoreDialogState,
+    DeleteScoreScopeChoice,
+};
 use ir_manual_ui::*;
 use ir_state::*;
 use menu::*;
@@ -155,6 +162,16 @@ pub use model::{
 };
 use runtime::AudioDevicePickerState;
 pub use runtime::MenuEscape;
+
+/// Registers the CJK fonts for `coverage` as egui fallbacks, as the BMZ menu does.
+#[cfg(target_os = "linux")]
+pub(crate) fn install_egui_cjk_fonts(
+    ctx: &egui::Context,
+    coverage: bmz_render::FontCoverage,
+    font_search_paths: &[std::path::PathBuf],
+) {
+    runtime::install_cjk_fonts(ctx, coverage, font_search_paths);
+}
 #[cfg(test)]
 use runtime::{
     blocks_game_input_for_modal_state, egui_consumed_game_input, egui_frame_needs_full_state,

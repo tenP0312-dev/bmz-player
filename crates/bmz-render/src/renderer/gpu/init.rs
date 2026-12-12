@@ -192,6 +192,15 @@ impl WgpuRenderer {
         let shader = image_quad_shader(&device, IMAGE_SHADER);
         let image = |blend| create_image_pipeline(&device, config.format, &layout, &shader, blend);
         let image_pipeline = image(BlendMode::Normal);
+        let image_beatoraja_bilinear_pipeline = create_image_quad_pipeline(
+            &device,
+            config.format,
+            &layout,
+            &shader,
+            "fs_beatoraja_bilinear",
+            "bmz-render beatoraja bilinear image pipeline",
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+        );
         let image_add_pipeline = image(BlendMode::Add);
         let image_subtract_pipeline = image(BlendMode::Subtract);
         let image_multiply_pipeline = image(BlendMode::Multiply);
@@ -218,7 +227,8 @@ impl WgpuRenderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let image_textures = create_default_image_textures(&device, &queue);
+        let generation = next_gpu_generation();
+        let image_textures = create_default_image_textures(&device, &queue, generation);
         let text_bind_group_layout = create_text_bind_group_layout(&device);
         let text_sampler = create_text_sampler(&device);
         let text_pipeline = create_text_pipeline(&device, config.format, &text_bind_group_layout);
@@ -230,6 +240,7 @@ impl WgpuRenderer {
 
         let max_texture_dimension_2d = device.limits().max_texture_dimension_2d;
         Ok(Self {
+            generation,
             device,
             device_loss,
             queue,
@@ -243,6 +254,7 @@ impl WgpuRenderer {
             rect_buffer: None,
             rect_buffer_capacity: 0,
             image_pipeline,
+            image_beatoraja_bilinear_pipeline,
             image_add_pipeline,
             image_multiply_pipeline,
             image_invert_destination_pipeline,

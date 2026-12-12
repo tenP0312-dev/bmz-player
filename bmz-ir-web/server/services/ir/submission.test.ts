@@ -35,12 +35,25 @@ mock.module('../../utils/auth', () => ({ requireIrUser: async () => ({ id: 'play
 mock.module('../../utils/rate_limit', () => ({
   SCORE_SUBMIT_RATE_LIMIT: {},
   checkUserRateLimit: async () => {},
+  consumeScoreSubmitRateLimit: async () => {},
 }))
 Object.assign(globalThis, { defineEventHandler })
 const { default: scoreHandler } = await import('../../api/v1/scores.post')
 const { default: courseHandler } = await import('../../api/v1/course-scores.post')
-const { deleteLocalBackfillScores, submitScore } = await import('./submission')
-const { parseRankingQuery, validateScoreSubmission } = await import('./common')
+const {
+  deleteLocalBackfillScores,
+  deleteSelfChartScores,
+  deleteSelfScoreById,
+  getSelfChartScoreDeleteSummary,
+  submitScore,
+} = await import('./submission')
+const { isDeletedScoreTriggerError } = await import('../../utils/db_errors')
+const {
+  IrDeletedScoreSubmissionError,
+  IrScoreNotFoundError,
+  parseRankingQuery,
+  validateScoreSubmission,
+} = await import('./common')
 const { getRanking, getRankingWithPreviousRank } = await import('./ranking')
 const { IrIdempotencyCollisionError } = await import('./idempotency')
 const { submitCourseScore, computeCourseHash, validateCourseScoreSubmission } =
@@ -60,6 +73,8 @@ const secondUser = { id: 'second' }
 
 afterAll(() => client.close())
 beforeEach(async () => {
+  await db.delete(schema.deletedScoreTombstones)
+  await db.delete(schema.replayBlobDeletions)
   await db.delete(schema.bestCourseScores)
   await db.delete(schema.courseScores)
   await db.delete(schema.irCourses)
@@ -1245,5 +1260,358 @@ describe('BATTLE AS auto scratch scoring', () => {
     })
     const replay = await submitScore(user, importPayload, [], 10)
     expect(replay).toMatchObject({ accepted: true, score_id: imported.score_id })
+  })
+})
+
+describe('self score deletion and tombstones', () => {
+  test('deleteSelfScoreById rebuilds independent bests, queues replay blob deletion, and blocks retries', async () => {
+    const first = submission()
+    first.idempotency_key = 'self-del-1'
+    first.result.ex_score = 180
+    first.result.clear = 'Hard'
+    first.result.max_combo = 90
+    first.result.judges.fast.pgreat = 90
+    first.result.judges.fast.great = 0
+    first.result.judges.fast.bad = 2
+    first.result.judges.fast.poor = 1
+    first.rule.gauge = 'hard'
+
+    const second = submission()
+    second.idempotency_key = 'self-del-2'
+    second.result.ex_score = 200
+    second.result.clear = 'Normal'
+    second.result.max_combo = 100
+    second.result.judges.fast.pgreat = 100
+    second.result.judges.fast.great = 0
+    second.result.judges.fast.bad = 0
+    second.result.judges.fast.poor = 0
+    second.rule.gauge = 'normal'
+
+    const r1 = await submitScore(user, validateScoreSubmission(first), [], 10)
+    const r2 = await submitScore(user, validateScoreSubmission(second), [], 10)
+    const otherUserRes = await submitScore(secondUser, validateScoreSubmission(first), [], 10)
+
+    // Attach a replay object to r2 to verify BEFORE DELETE trigger queues blob deletion.
+    await db.insert(schema.replayObjects).values({
+      id: 'rep-obj-1',
+      scoreId: r2.score_id!,
+      playerId: user.id,
+      status: 'uploaded',
+      objectPath: 'player/r2/upload/file.rep',
+      hash: 'a'.repeat(64),
+      format: 'bmz_replay_v1',
+      sizeBytes: 123,
+    })
+
+    // Cannot delete another user's score.
+    await expect(deleteSelfScoreById(user, otherUserRes.score_id!)).rejects.toBeInstanceOf(
+      IrScoreNotFoundError,
+    )
+
+    // Delete the EX-best play (r2); best_scores must fall back to r1.
+    const del1 = await deleteSelfScoreById(user, r2.score_id!)
+    expect(del1).toEqual({
+      deleted_count: 1,
+      deleted_score_ids: [r2.score_id!],
+      chart_sha256: first.chart.sha256,
+    })
+    const queuedBlobs = await db.select().from(schema.replayBlobDeletions)
+    expect(queuedBlobs.map((row) => row.objectPath)).toEqual(['player/r2/upload/file.rep'])
+
+    const [rebuiltBest] = await db
+      .select()
+      .from(schema.bestScores)
+      .where(eq(schema.bestScores.playerId, user.id))
+    expect(rebuiltBest).toMatchObject({
+      scoreId: r1.score_id,
+      bestExScoreId: r1.score_id,
+      bestClearScoreId: r1.score_id,
+      exScore: 180,
+      clearType: 'Hard',
+    })
+
+    // Retrying the deleted submission's idempotency key must be permanently rejected.
+    await expect(submitScore(user, validateScoreSubmission(second), [], 10)).rejects.toBeInstanceOf(
+      IrDeletedScoreSubmissionError,
+    )
+
+    // Deleting the last remaining play removes the player's best_scores row completely.
+    await deleteSelfScoreById(user, r1.score_id!)
+    const remainingSelfBests = await db
+      .select()
+      .from(schema.bestScores)
+      .where(eq(schema.bestScores.playerId, user.id))
+    expect(remainingSelfBests).toEqual([])
+
+    // Other user's best_scores remains intact.
+    const secondUserBests = await db
+      .select()
+      .from(schema.bestScores)
+      .where(eq(schema.bestScores.playerId, secondUser.id))
+    expect(secondUserBests).toHaveLength(1)
+
+    // A brand-new play with a fresh idempotency key succeeds normally.
+    const fresh = submission()
+    fresh.idempotency_key = 'self-del-fresh'
+    const freshRes = await submitScore(user, validateScoreSubmission(fresh), [], 10)
+    expect(freshRes.accepted).toBe(true)
+  })
+
+  test('deleteSelfChartScores supports explicit bucket and all_buckets scopes with tombstones', async () => {
+    const lnPlay = submission()
+    lnPlay.idempotency_key = 'bucket-ln'
+    lnPlay.rule.ln_policy = 'AutoLn'
+    lnPlay.rule.rule_mode = 'Beatoraja'
+
+    const cnPlay = submission()
+    cnPlay.idempotency_key = 'bucket-cn'
+    cnPlay.rule.ln_policy = 'AutoCn'
+    cnPlay.rule.rule_mode = 'Beatoraja'
+
+    await submitScore(user, validateScoreSubmission(lnPlay), [], 10)
+    await submitScore(user, validateScoreSubmission(cnPlay), [], 10)
+
+    const bucketDel = await deleteSelfChartScores(user, lnPlay.chart.sha256, {
+      scope: 'bucket',
+      ln_policy: 'AutoLn',
+      double_option: 'off',
+      rule_mode: 'Beatoraja',
+      scoring: 'bms_ex_score_v1',
+    })
+    expect(bucketDel.deleted_count).toBe(1)
+
+    // AutoCn bucket survives; AutoLn retry is blocked.
+    const remaining = await db
+      .select()
+      .from(schema.bestScores)
+      .where(eq(schema.bestScores.playerId, user.id))
+    expect(remaining).toHaveLength(1)
+    expect(remaining[0]!.lnPolicy).toBe('AutoCn')
+    await expect(submitScore(user, validateScoreSubmission(lnPlay), [], 10)).rejects.toBeInstanceOf(
+      IrDeletedScoreSubmissionError,
+    )
+
+    // Deleting all_buckets removes remaining buckets and blocks their retries too.
+    const allDel = await deleteSelfChartScores(user, lnPlay.chart.sha256, {
+      scope: 'all_buckets',
+    })
+    expect(allDel.deleted_count).toBe(1)
+    expect(
+      await db.select().from(schema.bestScores).where(eq(schema.bestScores.playerId, user.id)),
+    ).toEqual([])
+    await expect(submitScore(user, validateScoreSubmission(cnPlay), [], 10)).rejects.toBeInstanceOf(
+      IrDeletedScoreSubmissionError,
+    )
+  })
+
+  test('isDeletedScoreTriggerError walks nested cause chains', () => {
+    const inner = new Error('SQLITE_CONSTRAINT_TRIGGER: SCORE_DELETED')
+    const wrapped = new Error('Failed query: insert into scores', { cause: inner })
+    const doubleWrapped = new Error('D1 batch error', { cause: wrapped })
+    expect(isDeletedScoreTriggerError(doubleWrapped)).toBe(true)
+    expect(
+      isDeletedScoreTriggerError({
+        message: 'Outer error',
+        cause: { message: 'SQLITE_CONSTRAINT_TRIGGER: SCORE_DELETED' },
+      }),
+    ).toBe(true)
+    expect(
+      isDeletedScoreTriggerError(
+        new Error('Other failure', { cause: new Error('UNIQUE constraint failed') }),
+      ),
+    ).toBe(false)
+  })
+
+  test('concurrent deletion between pre-check and INSERT triggers IrDeletedScoreSubmissionError', async () => {
+    const payload = submission()
+    payload.idempotency_key = 'race-deleted-key'
+    const originalBatch = db.batch.bind(db)
+    let injected = false
+    const batchSpy = spyOn(db, 'batch').mockImplementation((async (
+      queries: Parameters<typeof db.batch>[0],
+    ) => {
+      if (!injected) {
+        injected = true
+        await db.insert(schema.deletedScoreTombstones).values({
+          playerId: user.id,
+          idempotencyKey: payload.idempotency_key,
+          chartSha256: payload.chart.sha256,
+          deletedAt: new Date(),
+        })
+      }
+      return await originalBatch(queries)
+    }) as typeof db.batch)
+
+    try {
+      await expect(
+        submitScore(user, validateScoreSubmission(payload), [], 10),
+      ).rejects.toBeInstanceOf(IrDeletedScoreSubmissionError)
+    } finally {
+      batchSpy.mockRestore()
+    }
+    expect(await db.select().from(schema.scores)).toEqual([])
+  })
+
+  test('getSelfChartScoreDeleteSummary aggregates counts per explicit bucket', async () => {
+    const offPlay1 = submission()
+    offPlay1.idempotency_key = 'sum-off-1'
+    offPlay1.rule.ln_policy = 'AutoLn'
+    offPlay1.rule.rule_mode = 'Beatoraja'
+
+    const offPlay2 = submission()
+    offPlay2.idempotency_key = 'sum-off-2'
+    offPlay2.rule.ln_policy = 'AutoLn'
+    offPlay2.rule.rule_mode = 'Beatoraja'
+
+    const battlePlay = submission()
+    battlePlay.idempotency_key = 'sum-battle-1'
+    battlePlay.rule.ln_policy = 'AutoLn'
+    battlePlay.rule.rule_mode = 'Beatoraja'
+    battlePlay.play_options.double_option = 'battle'
+
+    const cnPlay = submission()
+    cnPlay.idempotency_key = 'sum-cn-1'
+    cnPlay.rule.ln_policy = 'AutoCn'
+    cnPlay.rule.rule_mode = 'Beatoraja'
+
+    await submitScore(user, validateScoreSubmission(offPlay1), [], 10)
+    await submitScore(user, validateScoreSubmission(offPlay2), [], 10)
+    await submitScore(user, validateScoreSubmission(battlePlay), [], 10)
+    await submitScore(user, validateScoreSubmission(cnPlay), [], 10)
+    await submitScore(secondUser, validateScoreSubmission(offPlay1), [], 10)
+
+    const summary = await getSelfChartScoreDeleteSummary(user, offPlay1.chart.sha256)
+    expect(summary.total_count).toBe(4)
+    expect(summary.buckets).toEqual(
+      expect.arrayContaining([
+        {
+          ln_policy: 'AutoLn',
+          double_option: 'off',
+          rule_mode: 'Beatoraja',
+          scoring: 'bms_ex_score_v1',
+          count: 2,
+        },
+        {
+          ln_policy: 'AutoLn',
+          double_option: 'battle',
+          rule_mode: 'Beatoraja',
+          scoring: 'bms_ex_score_v1',
+          count: 1,
+        },
+        {
+          ln_policy: 'AutoCn',
+          double_option: 'off',
+          rule_mode: 'Beatoraja',
+          scoring: 'bms_ex_score_v1',
+          count: 1,
+        },
+      ]),
+    )
+  })
+
+  test('getSelfChartScoreDeleteSummary matches deleteSelfChartScores when accepted=true and accepted=false coexist', async () => {
+    const acceptedPlay = submission()
+    acceptedPlay.idempotency_key = 'mix-acc-1'
+    acceptedPlay.rule.ln_policy = 'AutoLn'
+    acceptedPlay.rule.rule_mode = 'Beatoraja'
+    acceptedPlay.play_options.double_option = 'battle_auto_scratch'
+    acceptedPlay.play_options.applied_double_option = 'battle_auto_scratch'
+    acceptedPlay.play_options.auto_scratch_scoring = 'unscored'
+
+    const rejectedSameBucket = submission()
+    rejectedSameBucket.idempotency_key = 'mix-rej-same'
+    rejectedSameBucket.rule.ln_policy = 'AutoLn'
+    rejectedSameBucket.rule.rule_mode = 'Beatoraja'
+    rejectedSameBucket.play_options.double_option = 'battle_auto_scratch'
+    rejectedSameBucket.play_options.applied_double_option = 'battle_auto_scratch'
+
+    const rejectedOtherBucket = submission()
+    rejectedOtherBucket.idempotency_key = 'mix-rej-other'
+    rejectedOtherBucket.rule.ln_policy = 'AutoCn'
+    rejectedOtherBucket.rule.rule_mode = 'Beatoraja'
+    rejectedOtherBucket.play_options.double_option = 'battle_auto_scratch'
+    rejectedOtherBucket.play_options.applied_double_option = 'battle_auto_scratch'
+
+    const r1 = await submitScore(user, validateScoreSubmission(acceptedPlay), [], 10)
+    const r2 = await submitScore(user, validateScoreSubmission(rejectedSameBucket), [], 10)
+    const r3 = await submitScore(user, validateScoreSubmission(rejectedOtherBucket), [], 10)
+    expect(r1.accepted).toBe(true)
+    expect(r2.accepted).toBe(false)
+    expect(r3.accepted).toBe(false)
+
+    const summary = await getSelfChartScoreDeleteSummary(user, acceptedPlay.chart.sha256)
+    expect(summary.total_count).toBe(3)
+    const autoLnBucket = summary.buckets.find(
+      (b) => b.ln_policy === 'AutoLn' && b.double_option === 'battle_auto_scratch',
+    )
+    const autoCnBucket = summary.buckets.find(
+      (b) => b.ln_policy === 'AutoCn' && b.double_option === 'battle_auto_scratch',
+    )
+    expect(autoLnBucket?.count).toBe(2)
+    expect(autoCnBucket?.count).toBe(1)
+
+    const bucketDeleted = await deleteSelfChartScores(user, acceptedPlay.chart.sha256, {
+      scope: 'bucket',
+      ln_policy: 'AutoLn',
+      double_option: 'battle_auto_scratch',
+      rule_mode: 'Beatoraja',
+      scoring: 'bms_ex_score_v1',
+    })
+    expect(bucketDeleted.deleted_count).toBe(autoLnBucket!.count)
+
+    const remainingSummary = await getSelfChartScoreDeleteSummary(user, acceptedPlay.chart.sha256)
+    expect(remainingSummary.total_count).toBe(1)
+    const allDeleted = await deleteSelfChartScores(user, acceptedPlay.chart.sha256, {
+      scope: 'all_buckets',
+    })
+    expect(allDeleted.deleted_count).toBe(remainingSummary.total_count)
+  })
+
+  test('getSelfChartScoreDeleteSummary matches deleteSelfChartScores when only accepted=false scores exist', async () => {
+    const rejectedLn = submission()
+    rejectedLn.idempotency_key = 'rej-only-ln'
+    rejectedLn.rule.ln_policy = 'AutoLn'
+    rejectedLn.rule.rule_mode = 'Beatoraja'
+    rejectedLn.play_options.double_option = 'battle_auto_scratch'
+    rejectedLn.play_options.applied_double_option = 'battle_auto_scratch'
+
+    const rejectedCn = submission()
+    rejectedCn.idempotency_key = 'rej-only-cn'
+    rejectedCn.rule.ln_policy = 'AutoCn'
+    rejectedCn.rule.rule_mode = 'Beatoraja'
+    rejectedCn.play_options.double_option = 'battle_auto_scratch'
+    rejectedCn.play_options.applied_double_option = 'battle_auto_scratch'
+
+    const r1 = await submitScore(user, validateScoreSubmission(rejectedLn), [], 10)
+    const r2 = await submitScore(user, validateScoreSubmission(rejectedCn), [], 10)
+    expect(r1.accepted).toBe(false)
+    expect(r2.accepted).toBe(false)
+
+    const summary = await getSelfChartScoreDeleteSummary(user, rejectedLn.chart.sha256)
+    expect(summary.total_count).toBe(2)
+    const lnBucket = summary.buckets.find(
+      (b) => b.ln_policy === 'AutoLn' && b.double_option === 'battle_auto_scratch',
+    )
+    expect(lnBucket?.count).toBe(1)
+
+    const bucketDel = await deleteSelfChartScores(user, rejectedLn.chart.sha256, {
+      scope: 'bucket',
+      ln_policy: 'AutoLn',
+      double_option: 'battle_auto_scratch',
+      rule_mode: 'Beatoraja',
+      scoring: 'bms_ex_score_v1',
+    })
+    expect(bucketDel.deleted_count).toBe(lnBucket!.count)
+
+    const afterBucketSummary = await getSelfChartScoreDeleteSummary(user, rejectedLn.chart.sha256)
+    expect(afterBucketSummary.total_count).toBe(1)
+
+    const allDel = await deleteSelfChartScores(user, rejectedLn.chart.sha256, {
+      scope: 'all_buckets',
+    })
+    expect(allDel.deleted_count).toBe(afterBucketSummary.total_count)
+    expect((await getSelfChartScoreDeleteSummary(user, rejectedLn.chart.sha256)).total_count).toBe(
+      0,
+    )
   })
 })

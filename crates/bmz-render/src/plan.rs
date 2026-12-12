@@ -63,6 +63,19 @@ pub struct DrawPlan {
     pub commands: Vec<DrawCommand>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageSampling {
+    Nearest,
+    Linear,
+    BeatorajaBilinear,
+}
+
+impl From<bool> for ImageSampling {
+    fn from(linear: bool) -> Self {
+        if linear { Self::Linear } else { Self::Nearest }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrawCommand {
     /// Intersect the current clip with a normalized, top-origin canvas rectangle.
@@ -98,7 +111,7 @@ pub enum DrawCommand {
         texture: TextureId,
         tint: Color,
         blend: BlendMode,
-        linear_filter: bool,
+        sampling: ImageSampling,
     },
     RotatedImage {
         rect: Rect,
@@ -107,7 +120,7 @@ pub enum DrawCommand {
         texture: TextureId,
         tint: Color,
         blend: BlendMode,
-        linear_filter: bool,
+        sampling: ImageSampling,
         angle_rad: f32,
         center: Point,
         post_scale: Point,
@@ -499,7 +512,7 @@ fn push_fullscreen_image(commands: &mut Vec<DrawCommand>, texture: TextureId) {
         texture,
         tint: Color::rgb(1.0, 1.0, 1.0),
         blend: BlendMode::Normal,
-        linear_filter: true,
+        sampling: ImageSampling::Linear,
     });
 }
 
@@ -556,7 +569,7 @@ fn push_bga_fullscreen(
         texture: TextureId(frame.texture_id),
         tint: Color::rgba(frame.tint_r, frame.tint_g, frame.tint_b, frame.tint_a),
         blend,
-        linear_filter: true,
+        sampling: ImageSampling::Linear,
     });
 }
 
@@ -605,7 +618,7 @@ fn push_select_banner_image(commands: &mut Vec<DrawCommand>) {
         texture: SELECT_BANNER_TEXTURE,
         tint: Color::rgb(1.0, 1.0, 1.0),
         blend: BlendMode::Normal,
-        linear_filter: true,
+        sampling: ImageSampling::Linear,
     });
 }
 

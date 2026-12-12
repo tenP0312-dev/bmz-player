@@ -149,7 +149,7 @@ fn apply_settings_list_action_ignores_invalid_moves() {
 }
 
 #[test]
-fn directory_open_targets_expose_only_app_path_roots() {
+fn directory_open_targets_expose_app_paths_and_current_profile() {
     let root = unique_test_dir("bmz-ui-directory-targets");
     let app_paths = AppPaths::from_dirs(
         root.join("resources"),
@@ -157,21 +157,130 @@ fn directory_open_targets_expose_only_app_path_roots() {
         root.join("cache"),
         root.join("logs"),
     );
+    let profile_root = app_paths.profiles_dir.join("default");
 
-    let targets = directory_open_targets(&app_paths);
+    let targets = directory_open_targets(&app_paths, &profile_root);
     let labels = targets.iter().map(|target| target.label).collect::<Vec<_>>();
-    let paths = targets.iter().map(|target| target.path).collect::<Vec<_>>();
+    let paths = targets.iter().map(|target| target.path.clone()).collect::<Vec<_>>();
 
-    assert_eq!(labels, vec!["resource_dir", "data_dir", "cache_dir", "logs_dir"]);
+    assert_eq!(
+        labels,
+        vec![
+            "storage-data",
+            "storage-profile",
+            "storage-replays",
+            "storage-logs",
+            "storage-cache",
+            "storage-resources",
+        ]
+    );
+    let profile_paths = crate::paths::resolve_profile_paths(&app_paths, "default").unwrap();
     assert_eq!(
         paths,
         vec![
-            app_paths.resource_dir.as_path(),
-            app_paths.data_dir.as_path(),
-            app_paths.cache_dir.as_path(),
-            app_paths.logs_dir.as_path(),
+            app_paths.data_dir.clone(),
+            profile_paths.root_dir.clone(),
+            profile_paths.replay_dir.clone(),
+            app_paths.logs_dir.clone(),
+            app_paths.cache_dir.clone(),
+            app_paths.resource_dir.clone(),
         ]
     );
+    for target in &targets {
+        assert_ne!(
+            Localizer::new(AppLocale::En).text(target.label),
+            target.label,
+            "missing catalog text"
+        );
+    }
+}
+
+#[test]
+fn directory_open_targets_show_relative_overrides_as_absolute_paths() {
+    // BMZ_DATA_DIR=./custom-data などの相対指定は AppPaths に相対のまま残る。
+    let app_paths = AppPaths::from_dirs(
+        PathBuf::from("./custom resources"),
+        PathBuf::from("./custom-data"),
+        PathBuf::from("custom-cache"),
+        PathBuf::from("custom-logs"),
+    );
+    let profile_root = app_paths.profiles_dir.join("default");
+    let cwd = std::env::current_dir().unwrap();
+
+    let targets = directory_open_targets(&app_paths, &profile_root);
+
+    for target in &targets {
+        assert!(target.path.is_absolute(), "{}: {}", target.label, target.path.display());
+        assert!(target.path.starts_with(&cwd), "{}: {}", target.label, target.path.display());
+        assert!(!target.path.exists(), "test paths must not exist: {}", target.path.display());
+    }
+    assert_eq!(targets[0].path, cwd.join("custom-data"));
+    assert_eq!(targets[1].path, cwd.join("custom-data/profiles/default"));
+    assert_eq!(targets[2].path, cwd.join("custom-data/profiles/default/replay"));
+    assert_eq!(targets[3].path, cwd.join("custom-logs"));
+    assert_eq!(targets[4].path, cwd.join("custom-cache"));
+    assert_eq!(targets[5].path, cwd.join("custom resources"));
+}
+
+#[test]
+fn linux_package_update_guidance_follows_the_data_location() {
+    let temp = unique_test_dir("bmz-ui-linux-tar-guidance");
+    let root = temp.join("bmz-player-v1.0.0-linux-x64");
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    let text = Localizer::new(AppLocale::En);
+    let tar = crate::distribution::Distribution {
+        kind: DistributionKind::LinuxTar,
+        update: UpdateMethod::ManualArchive,
+        package_root: Some(root.clone()),
+    };
+    let xdg = temp.join("xdg/bmz-player");
+    assert_eq!(distribution_label(&tar, &xdg, text), "Linux tar.gz");
+    assert!(update_guidance(&tar, &xdg, text).unwrap().contains("carries over"));
+    assert_eq!(distribution_label(&tar, &root.join("data"), text), "Linux tar.gz (portable)");
+    assert!(
+        update_guidance(&tar, &root.join("data"), text).unwrap().contains("move the data folder")
+    );
+
+    // BMZ_DATA_DIR=./custom-data を展開先から指定した場合も、展開先の中として案内する。
+    let inside = update_guidance_from(&tar, Path::new("./custom-data"), &root, text).unwrap();
+    assert!(inside.contains("inside the package folder"), "{inside}");
+    assert!(inside.contains(&root.join("custom-data").display().to_string()), "{inside}");
+    assert_eq!(distribution_label(&tar, &root.join("custom-data"), text), "Linux tar.gz");
+    // BMZ_DATA_DIR=. / ./resources では配布ファイルと混ざるので、フォルダごとの移動を案内しない。
+    for overlapping in [".", "./resources"] {
+        let guidance = update_guidance_from(&tar, Path::new(overlapping), &root, text).unwrap();
+        assert!(guidance.contains("Do not move this folder as a whole"), "{guidance}");
+        assert!(guidance.contains("move only the user data"), "{guidance}");
+        assert!(!guidance.contains("move the storage folder"), "{guidance}");
+    }
+    let outside = update_guidance_from(&tar, Path::new("custom-data"), &xdg, text).unwrap();
+    assert!(outside.contains("same absolute path"), "{outside}");
+    assert!(outside.contains("no user data or downloaded charts remain"), "{outside}");
+
+    // アプリ内で更新できる tar.gz では、保存先の下に手動の手順ではなく置き換わる範囲を出す。
+    // 更新ファイルがないときの更新ダイアログは、引き続き手動の手順を案内する。
+    assert_eq!(storage_update_note(&tar, &xdg, text), update_guidance(&tar, &xdg, text));
+    let in_app = crate::distribution::Distribution { update: UpdateMethod::InApp, ..tar.clone() };
+    let note = storage_update_note(&in_app, &xdg, text).unwrap();
+    assert!(note.contains("Check for updates"), "{note}");
+    assert!(note.contains("replaces only the package files"), "{note}");
+    assert!(update_guidance(&in_app, &xdg, text).unwrap().contains("carries over"));
+
+    let flatpak = crate::distribution::Distribution {
+        kind: DistributionKind::LinuxFlatpak,
+        update: UpdateMethod::Flatpak,
+        package_root: None,
+    };
+    let flatpak_guidance = update_guidance(&flatpak, &xdg, text).unwrap();
+    assert!(flatpak_guidance.contains("flatpak install --reinstall"), "{flatpak_guidance}");
+    assert!(update_method_label(UpdateMethod::Flatpak, text).starts_with("Reinstall"));
+
+    let other = crate::distribution::Distribution {
+        kind: DistributionKind::Other,
+        update: UpdateMethod::Manual,
+        package_root: None,
+    };
+    assert_eq!(update_guidance(&other, &xdg, text), None);
 }
 
 #[test]
@@ -398,4 +507,26 @@ fn filepath_default_matches_def_with_or_without_extension_case_insensitive() {
 
     let filepath = SkinFilepathDef { def: "missing".to_string(), ..filepath };
     assert_eq!(filepath_default(&filepath, &candidates).as_deref(), Some("aaa.png"));
+}
+
+#[test]
+fn the_download_bar_follows_the_extraction_once_it_is_reported() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let progress = crate::update::DownloadProgress::default();
+    assert_eq!(download_dialog_fraction(&progress), None);
+    progress.received.store(50, Relaxed);
+    progress.total.store(200, Relaxed);
+    assert_eq!(download_dialog_fraction(&progress), Some(0.25));
+    // Extraction without its own progress (the Windows and Linux updates) keeps the download.
+    progress.received.store(200, Relaxed);
+    progress.extracting.store(true, Relaxed);
+    assert_eq!(download_dialog_fraction(&progress), Some(1.0));
+    progress.set_extracted_permille(Some(0));
+    assert_eq!(download_dialog_fraction(&progress), Some(0.0));
+    progress.set_extracted_permille(Some(50));
+    assert_eq!(download_dialog_fraction(&progress), Some(0.05));
+    progress.set_extracted_permille(Some(1500));
+    assert_eq!(download_dialog_fraction(&progress), Some(1.0));
+    progress.set_extracted_permille(None);
+    assert_eq!(download_dialog_fraction(&progress), Some(1.0));
 }

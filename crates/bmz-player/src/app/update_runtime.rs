@@ -10,7 +10,30 @@ pub(super) struct AppUpdateRuntime {
     pub(super) downloaded: Option<DownloadedUpdate>,
     pub(super) pending_handoff: Option<Receiver<Result<bmz_updater::process::Handoff>>>,
     pub(super) prompt: Option<UpdatePrompt>,
+    /// What the last update means for this launch, until the notice is closed. Update checks
+    /// and Sparkle replace `prompt`, so the notice is kept apart and shown in front of it.
+    pub(super) launch_notice: Option<Box<LaunchNotice>>,
     pub(super) dismissed_session_version: Option<String>,
+}
+
+/// The notice that a launch after an update shows once.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum LaunchNotice {
+    /// This launch runs a newer version than the last one. `warning` says what the update
+    /// could not clean up.
+    Updated { version: String, warning: Option<String> },
+    /// The Linux package update to `version` was not applied; this launch runs the previous
+    /// version, and `message` says why.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    UpdateFailed { version: String, message: String },
+}
+
+impl LaunchNotice {
+    fn version(&self) -> &str {
+        match self {
+            Self::Updated { version, .. } | Self::UpdateFailed { version, .. } => version,
+        }
+    }
 }
 
 pub(super) struct PendingUpdateCheck {
@@ -18,7 +41,53 @@ pub(super) struct PendingUpdateCheck {
     pub(super) report_up_to_date: bool,
 }
 
+/// Where an update dialog action goes. See [`AppUpdateRuntime::route_dialog_action`].
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RoutedUpdateAction {
+    /// The action is for the update prompt.
+    Prompt(UpdateDialogAction),
+    OpenReleasePage(String),
+    /// The notice took the action.
+    Handled,
+}
+
 impl AppUpdateRuntime {
+    /// The dialog to show: the post-update notice first, then the update prompt behind it.
+    pub(super) fn dialog(&self) -> Option<UpdateDialog<'_>> {
+        match self.launch_notice.as_deref() {
+            Some(LaunchNotice::Updated { version, warning }) => {
+                Some(UpdateDialog::Updated { version, warning: warning.as_deref() })
+            }
+            Some(LaunchNotice::UpdateFailed { version, message }) => {
+                Some(UpdateDialog::UpdateFailed { version, message })
+            }
+            None => self.prompt.as_ref().map(UpdatePrompt::as_dialog),
+        }
+    }
+
+    pub(super) fn has_dialog(&self) -> bool {
+        self.launch_notice.is_some() || self.prompt.is_some()
+    }
+
+    /// While the post-update notice is open, its dialog is the one shown, so the action is its own
+    /// and leaves the prompt behind it unchanged. Closing the notice uncovers that prompt.
+    pub(super) fn route_dialog_action(&mut self, action: UpdateDialogAction) -> RoutedUpdateAction {
+        let Some(notice) = &self.launch_notice else {
+            return RoutedUpdateAction::Prompt(action);
+        };
+        match action {
+            UpdateDialogAction::OpenReleasePage => RoutedUpdateAction::OpenReleasePage(
+                crate::update::release_page_url(notice.version()),
+            ),
+            UpdateDialogAction::NotNow => {
+                self.launch_notice = None;
+                RoutedUpdateAction::Handled
+            }
+            // The notice has no other buttons.
+            _ => RoutedUpdateAction::Handled,
+        }
+    }
+
     pub(super) fn queue_check(&mut self, label: &'static str, report_up_to_date: bool) {
         match &mut self.queued_check {
             Some((queued_label, queued_report)) => {
@@ -68,6 +137,40 @@ impl WinitApp {
         }
     }
 
+    /// Remembers this version as launched, and tells the player once that BMZ Player was updated.
+    /// The update itself ran while no BMZ window was open, so this is the first place to say so.
+    pub(super) fn record_launched_version(&mut self) {
+        let current = crate::update::current_version();
+        let updates = &mut self.boot.app_config.updates;
+        if updates.last_run_version == current {
+            return;
+        }
+        if crate::update::updated_since(&updates.last_run_version, current) {
+            tracing::info!(previous = %updates.last_run_version, current, "first launch after update");
+            self.jobs.updates.launch_notice = Some(Box::new(LaunchNotice::Updated {
+                version: current.to_owned(),
+                warning: None,
+            }));
+        }
+        updates.last_run_version = current.to_owned();
+        self.queue_app_config_save("launched version");
+    }
+
+    /// Shows what the helper of the Linux package left after an update: that it failed and the
+    /// previous version runs, or that the new version runs but old files were left behind.
+    #[cfg(target_os = "linux")]
+    pub(super) fn show_linux_tar_update_notice(&mut self) {
+        let Some(notice) = crate::update::linux_tar::take_notice() else {
+            return;
+        };
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        if let Some(notice) =
+            linux_tar_launch_notice(notice, crate::update::current_version(), text)
+        {
+            self.jobs.updates.launch_notice = Some(Box::new(notice));
+        }
+    }
+
     pub(super) fn poll_update_handoff(&mut self) {
         let Some(rx) = &self.jobs.updates.pending_handoff else {
             return;
@@ -105,7 +208,7 @@ impl WinitApp {
                         self.jobs.updates.prompt = Some(UpdatePrompt::Available(candidate));
                     }
                 }
-                Event::Progress { received, total, extracting } => {
+                Event::Progress { received, total, extracting, extracted } => {
                     let candidate =
                         self.jobs.updates.prompt.as_ref().and_then(|p| p.candidate().cloned());
                     if let Some(candidate) = candidate {
@@ -115,6 +218,9 @@ impl WinitApp {
                         progress.received.store(received, Ordering::Relaxed);
                         progress.total.store(total, Ordering::Relaxed);
                         progress.extracting.store(extracting, Ordering::Relaxed);
+                        progress.set_extracted_permille(
+                            extracted.map(|fraction| (fraction * 1000.0).round() as u32),
+                        );
                         self.jobs.updates.prompt =
                             Some(UpdatePrompt::Downloading(candidate, Arc::clone(progress)));
                     }
@@ -158,9 +264,127 @@ impl WinitApp {
     }
 }
 
+/// The notice for what the Linux package helper left, when it is about this version.
+#[cfg(target_os = "linux")]
+fn linux_tar_launch_notice(
+    notice: bmz_updater::linux_tar::Notice,
+    current: &str,
+    text: Localizer,
+) -> Option<LaunchNotice> {
+    use bmz_updater::linux_tar::NoticeKind;
+    tracing::warn!(
+        kind = ?notice.kind,
+        from = %notice.from,
+        to = %notice.to,
+        message = %notice.message,
+        "Linux package update notice"
+    );
+    let details = |key: &str| format!("{}\n{}", text.text(key), notice.message);
+    match notice.kind {
+        NoticeKind::Failed if notice.from == current => Some(LaunchNotice::UpdateFailed {
+            message: details("update-linux-tar-failed"),
+            version: notice.to.clone(),
+        }),
+        NoticeKind::Cleanup if notice.to == current => Some(LaunchNotice::Updated {
+            warning: Some(details("update-linux-tar-cleanup")),
+            version: notice.to.clone(),
+        }),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn candidate(version: &str) -> UpdateCandidate {
+        UpdateCandidate {
+            version: version.to_owned(),
+            tag: format!("v{version}"),
+            title: String::new(),
+            html_url: format!("https://example.invalid/releases/v{version}"),
+            body: String::new(),
+            published_at: None,
+            prerelease: false,
+            asset: None,
+        }
+    }
+
+    #[test]
+    fn an_update_found_before_the_notice_is_closed_waits_behind_it() {
+        let mut state = AppUpdateRuntime {
+            launch_notice: Some(Box::new(LaunchNotice::Updated {
+                version: "0.5.5".to_owned(),
+                warning: None,
+            })),
+            ..Default::default()
+        };
+        // The startup check, or Sparkle, finds a newer release while the notice is open.
+        state.prompt = Some(UpdatePrompt::Available(candidate("0.6.0")));
+        assert!(matches!(
+            state.dialog(),
+            Some(UpdateDialog::Updated { version: "0.5.5", warning: None })
+        ));
+
+        assert_eq!(
+            state.route_dialog_action(UpdateDialogAction::OpenReleasePage),
+            RoutedUpdateAction::OpenReleasePage(crate::update::release_page_url("0.5.5"))
+        );
+        assert_eq!(
+            state.route_dialog_action(UpdateDialogAction::NotNow),
+            RoutedUpdateAction::Handled
+        );
+        // Closing the notice neither dismissed nor replaced the release found meanwhile.
+        assert!(state.launch_notice.is_none());
+        assert!(state.dismissed_session_version.is_none());
+        assert!(matches!(
+            state.dialog(),
+            Some(UpdateDialog::Available(found)) if found.version == "0.6.0"
+        ));
+        assert_eq!(
+            state.route_dialog_action(UpdateDialogAction::NotNow),
+            RoutedUpdateAction::Prompt(UpdateDialogAction::NotNow)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_package_notices_are_shown_for_this_version_only() {
+        use bmz_updater::linux_tar::{Notice, NoticeKind};
+        let text = Localizer::new(crate::i18n::AppLocale::En);
+        let notice = |kind, from: &str, to: &str| Notice {
+            kind,
+            from: from.to_owned(),
+            to: to.to_owned(),
+            message: "disk full".to_owned(),
+        };
+        let Some(LaunchNotice::UpdateFailed { version, message }) =
+            linux_tar_launch_notice(notice(NoticeKind::Failed, "1.0.0", "1.1.0"), "1.0.0", text)
+        else {
+            panic!("no failure notice");
+        };
+        assert_eq!(version, "1.1.0");
+        assert!(message.starts_with(&text.text("update-linux-tar-failed")), "{message}");
+        assert!(message.ends_with("\ndisk full"), "{message}");
+
+        let Some(LaunchNotice::Updated { version, warning: Some(warning) }) =
+            linux_tar_launch_notice(notice(NoticeKind::Cleanup, "1.0.0", "1.1.0"), "1.1.0", text)
+        else {
+            panic!("no cleanup notice");
+        };
+        assert_eq!(version, "1.1.0");
+        assert!(warning.starts_with(&text.text("update-linux-tar-cleanup")), "{warning}");
+
+        // A notice about another version is not about this launch.
+        assert!(
+            linux_tar_launch_notice(notice(NoticeKind::Failed, "1.0.0", "1.1.0"), "1.1.0", text)
+                .is_none()
+        );
+        assert!(
+            linux_tar_launch_notice(notice(NoticeKind::Cleanup, "1.0.0", "1.1.0"), "1.0.0", text)
+                .is_none()
+        );
+    }
 
     #[test]
     fn queued_manual_check_survives_automatic_requests() {

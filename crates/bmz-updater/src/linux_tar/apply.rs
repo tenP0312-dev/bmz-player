@@ -1,0 +1,767 @@
+use super::{BuildManifest, MANIFEST, exists, package_dir_name};
+use crate::{
+    manifest::reject_link,
+    progress::{ApplyProgress, ApplyStage},
+    transaction::{atomic_json, durable_rename},
+};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeSet,
+    fs::{self, File},
+    io::Read,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+const STAGE: &str = "stage";
+const BACKUP: &str = "backup";
+const PREPARED: &str = "prepared.json";
+const RESULT: &str = "result.json";
+/// A copy of the journal of an update whose cleanup failed, kept with its backups.
+const KEPT_JOURNAL: &str = "journal.json";
+pub(super) const LEASE: &str = "lease.lock";
+const ACTIVE: &str = "active.json";
+/// Work directories without a lease are left alone this long, in case another process is
+/// still creating one.
+const UNLEASED_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Written when the update is downloaded and checked, read when it is applied.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Prepared {
+    pub schema: u32,
+    pub from: String,
+    pub to: String,
+    /// SHA-256 of the staged `build-manifest.json` as extracted from the signed archive.
+    pub manifest_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Swap {
+    name: String,
+    existed: bool,
+    install: bool,
+    /// A file or symlink replaced with one rename. The old one is linked into the backup
+    /// first, so the name never goes missing.
+    replace: bool,
+}
+
+/// `<root>/updater/active.json` while an update changes the package directory.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Journal {
+    schema: u32,
+    /// `job-*` below `<root>/updater`.
+    directory: String,
+    /// The package directory name below `stage/`.
+    top: String,
+    from: String,
+    to: String,
+    /// Entries that the old package did not ship, moved into the new tree first.
+    carry: Vec<String>,
+    /// Top-level entries, in the order they are replaced.
+    swaps: Vec<Swap>,
+    complete: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct UpdateResult {
+    from: String,
+    to: String,
+    /// Old package files that differed from the old build manifest, below `backup/`.
+    kept: Vec<String>,
+    /// What the cleanup after the update could not do. The update itself is complete.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cleanup_errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Applied {
+    pub from: String,
+    pub to: String,
+    /// Old package files that the user had changed. They stay in `backup` of `job`.
+    pub kept: Vec<String>,
+    /// The work directory, when it was kept for those files or after a failed cleanup.
+    pub job: Option<PathBuf>,
+    /// Why the cleanup after the committed update was incomplete.
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recovered {
+    /// The interrupted update was undone; the previous version is back in place.
+    RolledBack,
+    /// The update had been committed; only its cleanup was interrupted. A cleanup that fails
+    /// again leaves a warning and never stops BMZ from starting.
+    Completed { warning: Option<String> },
+}
+
+/// A new `updater/job-*` directory, held by a lease until it is applied or dropped.
+#[derive(Debug)]
+pub struct WorkDir {
+    pub path: PathBuf,
+    pub lease: File,
+}
+
+fn active_path(root: &Path) -> PathBuf {
+    root.join(crate::WORK_DIR).join(ACTIVE)
+}
+
+pub fn pending_update(root: &Path) -> Result<bool> {
+    let path = active_path(root);
+    reject_link(&path)?;
+    Ok(path.try_exists()?)
+}
+
+/// Whether the pending update had been committed: `None` without a journal.
+pub(super) fn pending_complete(root: &Path) -> Result<Option<bool>> {
+    if !pending_update(root)? {
+        return Ok(None);
+    }
+    Ok(Some(read_json::<Journal>(&active_path(root))?.complete))
+}
+
+pub fn new_work_dir(root: &Path) -> Result<WorkDir> {
+    let base = root.join(crate::WORK_DIR);
+    reject_link(&base)?;
+    fs::create_dir_all(&base)?;
+    let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_nanos();
+    let path = base.join(format!("job-{stamp}-{}", std::process::id()));
+    fs::create_dir(&path)?;
+    let lease = File::options().read(true).write(true).create_new(true).open(path.join(LEASE))?;
+    lease.try_lock().context("lock the update work directory")?;
+    Ok(WorkDir { path, lease })
+}
+
+/// Extracts and checks the downloaded archive in `work`, and checks that it can replace the
+/// installed package: the same target, a newer version, no clash with files the user added,
+/// write access, and free space. Nothing in the package directory changes.
+pub fn prepare(
+    root: &Path,
+    archive: &Path,
+    work: &Path,
+    version: &str,
+    mut checkpoint: impl FnMut() -> Result<()>,
+) -> Result<()> {
+    let old = BuildManifest::read(root)?;
+    ensure!(
+        crate::manifest::version(version)? > crate::manifest::version(&old.version)?,
+        "update must be newer than {}",
+        old.version
+    );
+    let needed = old.total_size() + old.total_size() / 4 + 256 * 1024 * 1024;
+    ensure!(super::available_space(work)? >= needed, "insufficient disk space for the update");
+    let extracted = super::extract(archive, &work.join(STAGE), version, &mut checkpoint)?;
+    ensure!(extracted.manifest.target == old.target, "update target mismatch");
+    plan(root, &old, &extracted.manifest)?;
+    atomic_json(
+        &work.join(PREPARED),
+        &Prepared {
+            schema: 2,
+            from: old.version,
+            to: version.to_owned(),
+            manifest_sha256: extracted.manifest_sha256,
+        },
+    )
+}
+
+/// The prepared update in `work`, checked again against the installed package: the staged
+/// manifest is the one extracted from the signed archive, and the plan still holds. With
+/// `full`, every staged entry is hashed again and compared with that manifest, and `full`
+/// gets the bytes hashed so far and the total.
+pub(super) fn check_prepared(
+    root: &Path,
+    work: &Path,
+    full: Option<&mut dyn FnMut(u64, u64)>,
+) -> Result<(Prepared, BuildManifest, BuildManifest)> {
+    ensure!(
+        work.parent() == Some(root.join(crate::WORK_DIR).as_path())
+            && work
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("job-") && name != "job-"),
+        "work directory must be inside the package directory"
+    );
+    reject_link(&root.join(crate::WORK_DIR))?;
+    reject_link(work)?;
+    reject_link(&work.join(STAGE))?;
+    let prepared = read_json::<Prepared>(&work.join(PREPARED))?;
+    ensure!(prepared.schema == 2, "unsupported prepared update");
+    let old = BuildManifest::read(root)?;
+    ensure!(old.version == prepared.from, "the installed version changed since the download");
+    let stage = work.join(STAGE).join(package_dir_name(&prepared.to));
+    reject_link(&stage)?;
+    ensure!(
+        crate::manifest::hash_file(&stage.join(MANIFEST))? == prepared.manifest_sha256,
+        "the prepared update's build manifest changed since the download"
+    );
+    let new = BuildManifest::read(&stage)?;
+    ensure!(new.version == prepared.to, "prepared update version mismatch");
+    ensure!(new.target == old.target, "update target mismatch");
+    ensure!(
+        new.min_updater_protocol <= super::PROTOCOL,
+        "this update needs a newer updater (protocol {}); update from the release page",
+        new.min_updater_protocol
+    );
+    if let Some(report) = full {
+        let total = new.total_size();
+        let mut done = 0;
+        report(done, total);
+        super::verify_tree(&stage, &new, "the prepared update", &mut |bytes| {
+            done += bytes;
+            report(done, total);
+        })?;
+    }
+    plan(root, &old, &new)?;
+    Ok((prepared, old, new))
+}
+
+#[derive(Debug)]
+struct Plan {
+    carry: Vec<String>,
+    swaps: Vec<Swap>,
+}
+
+fn plan(root: &Path, old: &BuildManifest, new: &BuildManifest) -> Result<Plan> {
+    let old_top = old.top_level();
+    let new_top = new.top_level();
+    let old_dirs = old.directories();
+    let new_dirs = new.directories();
+    for name in new_top.difference(&old_top) {
+        ensure!(
+            !exists(&root.join(name)),
+            "the new version adds {name}, which already exists in the package directory"
+        );
+    }
+    let mut carry = Vec::new();
+    for name in &old_top {
+        let path = root.join(name);
+        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+        if old_dirs.contains(name.as_str()) {
+            ensure!(
+                meta.is_dir() && !meta.file_type().is_symlink(),
+                "{name} in the package directory is not a directory; update manually"
+            );
+            ensure!(super::writable(&path), "no write permission for {}", path.display());
+            unknown_entries(root, name, old, &old_dirs, &mut carry)?;
+        }
+    }
+    for path in &carry {
+        let clash = new.files.runtime.contains_key(path)
+            || new_dirs.contains(path.as_str())
+            || super::ancestors(path).any(|ancestor| new.files.runtime.contains_key(ancestor));
+        ensure!(
+            !clash,
+            "{path} in the package directory was not part of the installed version and \
+             clashes with the new version; move it out of the package directory"
+        );
+        let live = root.join(path);
+        let parent = live.parent().context("missing parent")?;
+        ensure!(super::writable(parent), "no write permission for {}", parent.display());
+        if fs::symlink_metadata(&live).is_ok_and(|meta| meta.is_dir()) {
+            ensure!(super::writable(&live), "no write permission for {}", live.display());
+        }
+    }
+    ensure!(super::writable(root), "no write permission for {}", root.display());
+    let names: BTreeSet<&String> = old_top.iter().chain(&new_top).collect();
+    let mut swaps: Vec<Swap> = names
+        .into_iter()
+        .map(|name| {
+            let live = fs::symlink_metadata(root.join(name)).ok();
+            let new_file = new_top.contains(name) && !new_dirs.contains(name.as_str());
+            Swap {
+                name: name.clone(),
+                existed: live.is_some(),
+                // A directory dropped by the new version still receives the user's entries.
+                install: new_top.contains(name)
+                    || carry.iter().any(|path| path.starts_with(&format!("{name}/"))),
+                replace: new_file && live.is_some_and(|meta| !meta.is_dir()),
+            }
+        })
+        .collect();
+    swaps.sort_by_key(|swap| {
+        let name = swap.name.as_str();
+        swap_order(name, new_dirs.contains(name) || old_dirs.contains(name))
+    });
+    Ok(Plan { carry, swaps })
+}
+
+/// Data first, then libraries before the executable that loads them, then the launcher,
+/// and the manifest that names the installed version last.
+fn swap_order(name: &str, directory: bool) -> (u8, String) {
+    let rank = match name {
+        "lib" => 1,
+        "bin" => 2,
+        super::LAUNCHER => 4,
+        MANIFEST => 5,
+        _ if directory => 0,
+        _ => 3,
+    };
+    (rank, name.to_owned())
+}
+
+/// Collects the topmost entries below `relative` that the installed manifest does not name.
+fn unknown_entries(
+    root: &Path,
+    relative: &str,
+    old: &BuildManifest,
+    old_dirs: &BTreeSet<&str>,
+    carry: &mut Vec<String>,
+) -> Result<()> {
+    let mut children = fs::read_dir(root.join(relative))?
+        .map(|child| Ok(child?.file_name()))
+        .collect::<Result<Vec<_>>>()?;
+    children.sort();
+    for name in children {
+        let name = name.into_string().map_err(|name| {
+            anyhow::anyhow!(
+                "unsupported file name in the package directory: {}",
+                root.join(relative).join(name).display()
+            )
+        })?;
+        let child = format!("{relative}/{name}");
+        if old.files.runtime.contains_key(&child) {
+            continue;
+        }
+        let is_dir = fs::symlink_metadata(root.join(&child))
+            .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink());
+        if old_dirs.contains(child.as_str()) && is_dir {
+            unknown_entries(root, &child, old, old_dirs, carry)?;
+        } else {
+            carry.push(child);
+        }
+    }
+    Ok(())
+}
+
+/// Replaces the installed package with the one prepared in `work`. The caller holds the update
+/// and instance locks exclusively, so no BMZ process of the package runs. The staged tree is
+/// hashed again first, and the entries the user added are collected only then.
+///
+/// `check` runs the new version before the update is committed; any failure until then
+/// restores the previous version. `checkpoint` runs before each step that changes the package
+/// directory. A failure of the cleanup after the commit is reported in [`Applied::warning`].
+pub fn apply(
+    root: &Path,
+    work: &Path,
+    check: impl FnOnce(&Path, &str) -> Result<()>,
+    checkpoint: impl FnMut(usize) -> Result<()>,
+) -> Result<Applied> {
+    apply_reporting(root, work, check, checkpoint, &mut |_| {})
+}
+
+/// [`apply`], telling `report` how far it got: verifying, replacing, checking and cleaning.
+pub fn apply_reporting(
+    root: &Path,
+    work: &Path,
+    check: impl FnOnce(&Path, &str) -> Result<()>,
+    mut checkpoint: impl FnMut(usize) -> Result<()>,
+    report: &mut dyn FnMut(ApplyProgress),
+) -> Result<Applied> {
+    ensure!(!pending_update(root)?, "an interrupted update must be recovered first");
+    let (prepared, old, new) = check_prepared(
+        root,
+        work,
+        Some(&mut |done, total| {
+            report(ApplyProgress { stage: ApplyStage::Verifying, done, total });
+        }),
+    )?;
+    let plan = plan(root, &old, &new)?;
+    let directory = work
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("invalid work directory")?
+        .to_owned();
+    fs::create_dir(work.join(BACKUP))?;
+    let mut journal = Journal {
+        schema: 1,
+        directory,
+        top: package_dir_name(&prepared.to),
+        from: prepared.from,
+        to: prepared.to,
+        carry: plan.carry,
+        swaps: plan.swaps,
+        complete: false,
+    };
+    atomic_json(&active_path(root), &journal)?;
+    // Numbers the steps for `checkpoint`.
+    let mut step = 0;
+    let mut counted = |_: usize| {
+        step += 1;
+        checkpoint(step - 1)
+    };
+    let result = run(root, work, &journal, check, &mut counted, report).and_then(|()| {
+        journal.complete = true;
+        atomic_json(&active_path(root), &journal)
+    });
+    if let Err(error) = result {
+        recover(root).context(
+            "the update failed and the previous version could not be fully restored; \
+             start BMZ Player again to retry",
+        )?;
+        return Err(error.context("the update failed; the previous version was restored"));
+    }
+    Ok(finalize(root, work, &journal, &mut counted, report))
+}
+
+fn run(
+    root: &Path,
+    work: &Path,
+    journal: &Journal,
+    check: impl FnOnce(&Path, &str) -> Result<()>,
+    checkpoint: &mut dyn FnMut(usize) -> Result<()>,
+    report: &mut dyn FnMut(ApplyProgress),
+) -> Result<()> {
+    let stage = work.join(STAGE).join(&journal.top);
+    let backup = work.join(BACKUP);
+    let total = (journal.carry.len() + journal.swaps.len()) as u64;
+    let mut replacing =
+        (0..).map(|done| ApplyProgress { stage: ApplyStage::Replacing, done, total });
+    for path in &journal.carry {
+        report(replacing.next().unwrap());
+        checkpoint(0)?;
+        let target = stage.join(path);
+        fs::create_dir_all(target.parent().context("missing parent")?)?;
+        durable_rename(&root.join(path), &target)?;
+    }
+    for swap in &journal.swaps {
+        let live = root.join(&swap.name);
+        let saved = backup.join(&swap.name);
+        let staged = stage.join(&swap.name);
+        report(replacing.next().unwrap());
+        checkpoint(0)?;
+        if swap.replace {
+            preserve(&live, &saved)?;
+            checkpoint(0)?;
+            durable_rename(&staged, &live)?;
+            continue;
+        }
+        if swap.existed {
+            durable_rename(&live, &saved)?;
+        }
+        checkpoint(0)?;
+        if swap.install {
+            durable_rename(&staged, &live)?;
+        }
+    }
+    report(replacing.next().unwrap());
+    checkpoint(0)?;
+    report(ApplyProgress::at(ApplyStage::Checking, false));
+    check(root, &journal.to)?;
+    checkpoint(0)
+}
+
+/// Keeps the old top-level file in the backup while it stays in place: a hard link, or a
+/// copy where the file system has none.
+fn preserve(live: &Path, saved: &Path) -> Result<()> {
+    if exists(saved) {
+        // A link from an attempt that was interrupted and undone.
+        fs::remove_file(saved)?;
+    }
+    if fs::hard_link(live, saved).is_err() {
+        let temporary = saved.with_extension("bmz-copy");
+        let _ = fs::remove_file(&temporary);
+        let meta = fs::symlink_metadata(live)?;
+        if meta.file_type().is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(live)?, &temporary)?;
+        } else {
+            fs::copy(live, &temporary)?;
+            File::open(&temporary)?.sync_all()?;
+        }
+        fs::rename(&temporary, saved)?;
+    }
+    File::open(saved.parent().context("missing parent")?)?.sync_all()?;
+    Ok(())
+}
+
+/// Removes the backups of files that still match the old build manifest, and the staging
+/// tree. Everything else stays in the backup. Runs after the commit: failures become a
+/// warning and leave the journal next to the backups. Idempotent.
+fn finalize(
+    root: &Path,
+    work: &Path,
+    journal: &Journal,
+    checkpoint: &mut dyn FnMut(usize) -> Result<()>,
+    report: &mut dyn FnMut(ApplyProgress),
+) -> Applied {
+    fn note(problems: &mut Vec<String>, what: &str, result: Result<()>) {
+        if let Err(error) = result {
+            problems.push(format!("{what}: {error:#}"));
+        }
+    }
+    let mut problems = Vec::new();
+    let backup = work.join(BACKUP);
+    let stage = work.join(STAGE);
+    // A failed step after the commit is not undone; the steps only count for tests.
+    let _ = checkpoint(0);
+    if exists(&stage) {
+        let removed = fs::remove_dir_all(&stage).map_err(Into::into);
+        note(&mut problems, "remove the staged files", removed);
+    }
+    let _ = checkpoint(0);
+    match BuildManifest::read(&backup) {
+        Ok(old) => {
+            let total = old.files.runtime.len() as u64;
+            for (done, (path, entry)) in (0..).zip(&old.files.runtime) {
+                report(ApplyProgress { stage: ApplyStage::Cleaning, done, total });
+                let saved = backup.join(path);
+                if !exists(&saved) {
+                    continue;
+                }
+                match super::same_entry(&saved, entry) {
+                    Ok(true) => {
+                        let removed = fs::remove_file(&saved).map_err(Into::into);
+                        note(&mut problems, &format!("remove the backup of {path}"), removed);
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        note(&mut problems, &format!("check the backup of {path}"), Err(error));
+                    }
+                }
+            }
+        }
+        // Without the old manifest nothing can be shown to be unchanged; all of it stays.
+        Err(error) if exists(&backup) => {
+            note(&mut problems, "read the old build manifest", Err(error));
+        }
+        Err(_) => {}
+    }
+    let mut kept = Vec::new();
+    if exists(&backup) {
+        match super::scan_tree(&backup, &|path| path == MANIFEST, false, &mut |_| {}) {
+            Ok(tree) => kept = tree.entries.into_keys().collect(),
+            Err(error) => note(&mut problems, "list the backup", Err(error)),
+        }
+        if kept.is_empty() && problems.is_empty() {
+            let removed = remove_if_exists(&backup.join(MANIFEST));
+            note(&mut problems, "remove the old build manifest", removed);
+        }
+        let removed = remove_empty_dirs(&backup).map(|_| ());
+        note(&mut problems, "remove empty backup directories", removed);
+    }
+    let _ = checkpoint(0);
+    let keep_job = exists(&backup) || !problems.is_empty();
+    // Whether the job says by itself that it is not an unused download, for the pruning.
+    let mut recorded = false;
+    if keep_job {
+        let result = UpdateResult {
+            from: journal.from.clone(),
+            to: journal.to.clone(),
+            kept: kept.clone(),
+            cleanup_errors: problems.clone(),
+        };
+        let written = atomic_json(&work.join(RESULT), &result);
+        recorded |= written.is_ok();
+        note(&mut problems, "write result.json", written);
+        if !problems.is_empty() {
+            let written = atomic_json(&work.join(KEPT_JOURNAL), journal);
+            recorded |= written.is_ok();
+            note(&mut problems, "keep the journal", written);
+        }
+    }
+    let _ = checkpoint(0);
+    if exists(&backup) && !recorded {
+        // Until something in the job records it, the journal in updater/ keeps every job from
+        // being pruned, and the next start finishes this cleanup again.
+        problems.push("the update journal stays until the result can be recorded".into());
+    } else {
+        let removed = remove_if_exists(&active_path(root));
+        note(&mut problems, "remove the update journal", removed);
+    }
+    if keep_job {
+        let _ = remove_if_exists(&work.join(PREPARED));
+        let _ = remove_if_exists(&work.join(LEASE));
+    } else if let Err(error) = fs::remove_dir_all(work) {
+        problems.push(format!("remove the work directory: {error}"));
+    }
+    Applied {
+        from: journal.from.clone(),
+        to: journal.to.clone(),
+        kept,
+        job: exists(work).then(|| work.to_path_buf()),
+        warning: (!problems.is_empty()).then(|| problems.join("; ")),
+    }
+}
+
+fn read_journal(root: &Path) -> Result<Journal> {
+    let journal = read_json::<Journal>(&active_path(root))?;
+    ensure!(journal.schema == 1, "unsupported update journal");
+    ensure!(
+        journal.directory.starts_with("job-")
+            && !journal.directory.contains('/')
+            && journal.directory != "job-",
+        "invalid update journal directory"
+    );
+    ensure!(
+        !journal.top.contains('/') && journal.top == package_dir_name(&journal.to),
+        "invalid update journal package"
+    );
+    for path in &journal.carry {
+        super::package_path(path)?;
+    }
+    for swap in &journal.swaps {
+        ensure!(
+            swap.name == MANIFEST
+                || (super::package_path(&swap.name).is_ok() && !swap.name.contains('/')),
+            "invalid update journal entry"
+        );
+    }
+    Ok(journal)
+}
+
+/// Finishes an interrupted update: undoes it, or completes its cleanup if it had been
+/// committed. The caller holds the update and instance locks exclusively.
+pub fn recover(root: &Path) -> Result<Option<Recovered>> {
+    if !pending_update(root)? {
+        return Ok(None);
+    }
+    let journal = read_journal(root)?;
+    let work = root.join(crate::WORK_DIR).join(&journal.directory);
+    reject_link(&work)?;
+    if journal.complete {
+        let applied = finalize(root, &work, &journal, &mut |_| Ok(()), &mut |_| {});
+        return Ok(Some(Recovered::Completed { warning: applied.warning }));
+    }
+    let stage = work.join(STAGE).join(&journal.top);
+    let backup = work.join(BACKUP);
+    for swap in journal.swaps.iter().rev() {
+        let live = root.join(&swap.name);
+        let staged = stage.join(&swap.name);
+        let saved = backup.join(&swap.name);
+        if swap.replace {
+            if exists(&staged) {
+                // Not replaced yet: the backup is a second name of the file in place.
+                if exists(&saved) {
+                    if exists(&live) {
+                        fs::remove_file(&saved)?;
+                    } else {
+                        durable_rename(&saved, &live)?;
+                    }
+                }
+            } else if exists(&saved) {
+                // One rename puts the old file back over the new one.
+                durable_rename(&saved, &live)?;
+            }
+            continue;
+        }
+        // The staged entry is gone only once it was installed; the old one is in the backup
+        // by then, unless the old package did not have it.
+        if swap.install && !exists(&staged) && exists(&live) && (!swap.existed || exists(&saved)) {
+            fs::create_dir_all(&stage)?;
+            durable_rename(&live, &staged)?;
+        }
+        if swap.existed && exists(&saved) {
+            ensure!(!exists(&live), "cannot restore {}: it exists", live.display());
+            durable_rename(&saved, &live)?;
+        }
+    }
+    for path in journal.carry.iter().rev() {
+        let live = root.join(path);
+        let staged = stage.join(path);
+        if exists(&staged) && !exists(&live) {
+            fs::create_dir_all(live.parent().context("missing parent")?)?;
+            durable_rename(&staged, &live)?;
+        }
+    }
+    fs::remove_file(active_path(root))?;
+    // Nothing refers to the work directory any more; a later start prunes what remains.
+    let _ = fs::remove_dir_all(&work);
+    // The player shows it at the next start. A helper that reports its own error replaces it.
+    let _ = super::locks::write_notice(
+        root,
+        &super::Notice {
+            kind: super::NoticeKind::Failed,
+            from: journal.from,
+            to: journal.to,
+            message: "The update was interrupted and has been undone.".into(),
+        },
+    );
+    Ok(Some(Recovered::RolledBack))
+}
+
+/// Removes work directories of updates that were downloaded but never applied, unless a
+/// process still holds their lease. Directories of finished updates keep the user's changed
+/// files and stay; a staging tree that their cleanup left behind is removed again.
+pub fn prune_stale_jobs(root: &Path) -> Result<()> {
+    let base = root.join(crate::WORK_DIR);
+    if !base.try_exists()? || pending_update(root)? {
+        return Ok(());
+    }
+    reject_link(&base)?;
+    for item in fs::read_dir(&base)? {
+        let item = item?;
+        let name = item.file_name();
+        if !name.to_str().is_some_and(|name| name.starts_with("job-"))
+            || !item.file_type()?.is_dir()
+        {
+            continue;
+        }
+        let job = item.path();
+        if applied_job(&job) {
+            if exists(&job.join(STAGE)) {
+                let _ = fs::remove_dir_all(job.join(STAGE));
+            }
+            continue;
+        }
+        let stale = match File::open(job.join(LEASE)) {
+            Ok(lease) => lease.try_lock().is_ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => item
+                .metadata()?
+                .modified()
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > UNLEASED_GRACE),
+            Err(error) => return Err(error.into()),
+        };
+        if stale {
+            fs::remove_dir_all(&job)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether a work directory belongs to an applied update and is never pruned: it has its
+/// record, or anything in its backup even when no record could be written. A download that
+/// was never applied, or an update that was undone, leaves the backup empty.
+fn applied_job(job: &Path) -> bool {
+    let backup = job.join(BACKUP);
+    exists(&job.join(RESULT))
+        || exists(&job.join(KEPT_JOURNAL))
+        || (exists(&backup)
+            && fs::read_dir(&backup).map_or(true, |mut items| items.next().is_some()))
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
+    reject_link(path)?;
+    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    ensure!(file.metadata()?.len() <= 64 * 1024 * 1024, "{} too large", path.display());
+    let mut bytes = Vec::new();
+    file.take(64 * 1024 * 1024).read_to_end(&mut bytes)?;
+    serde_json::from_slice(&bytes).with_context(|| format!("invalid {}", path.display()))
+}
+
+fn remove_if_exists(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Removes empty directories below and including `path`.
+fn remove_empty_dirs(path: &Path) -> Result<bool> {
+    let Ok(meta) = fs::symlink_metadata(path) else { return Ok(true) };
+    if !meta.is_dir() {
+        return Ok(false);
+    }
+    let mut empty = true;
+    for child in fs::read_dir(path)? {
+        empty &= remove_empty_dirs(&child?.path())?;
+    }
+    if empty {
+        fs::remove_dir(path)?;
+    }
+    Ok(empty)
+}

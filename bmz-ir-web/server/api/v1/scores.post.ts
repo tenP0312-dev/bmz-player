@@ -2,6 +2,7 @@ import { createError, getQuery, readBody } from 'h3'
 import { IrIdempotencyCollisionError } from '../../services/ir/idempotency'
 import { IrClientVersionError, clientVersionErrorResponse } from '../../services/ir/client_version'
 import {
+  IrDeletedScoreSubmissionError,
   IrEvidenceValidationError,
   parseRankingScope,
   submitScore,
@@ -9,13 +10,14 @@ import {
 } from '../../services/ir'
 import { requireIrUser } from '../../utils/auth'
 import { IrModerationError, moderationHttpError } from '../../services/moderation/enforcement'
-import { SCORE_SUBMIT_RATE_LIMIT, checkUserRateLimit } from '../../utils/rate_limit'
+import { consumeScoreSubmitRateLimit } from '../../utils/rate_limit'
 import type { IrRankingScope } from '../../../shared/types/ir'
 
 export default defineEventHandler(async (event) => {
   const user = await requireIrUser(event)
   // オフライン分の一括 sync (数十件程度) は許容しつつ書き込み spam を抑える。
-  await checkUserRateLimit(event, 'score_submit', user.id, SCORE_SUBMIT_RATE_LIMIT)
+  // バッチ API とスコア件数の予算を共有する。
+  await consumeScoreSubmitRateLimit(event, user.id, 1)
 
   let payload
   try {
@@ -41,6 +43,13 @@ export default defineEventHandler(async (event) => {
     }
     if (error instanceof IrModerationError) {
       throw moderationHttpError(error.code)
+    }
+    if (error instanceof IrDeletedScoreSubmissionError) {
+      throw createError({
+        statusCode: 410,
+        statusMessage: error.message,
+        data: { code: 'SCORE_DELETED' },
+      })
     }
     if (error instanceof IrIdempotencyCollisionError) {
       throw createError({ statusCode: 409, statusMessage: error.message })

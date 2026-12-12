@@ -41,12 +41,19 @@ FFmpeg 9.1 and PipeWire 1.4.9 sources, rebuilds their private shared libraries,
 and runs:
 
 ```sh
-cargo build --offline --locked --release -p bmz-player --no-default-features --features pulseaudio,pipewire,linux-evdev
+cargo build --offline --locked --release -p bmz-player -p bmz-updater --no-default-features --features bmz-player/pulseaudio,bmz-player/pipewire,bmz-player/linux-evdev
 ```
 
+Official builds embed the release-signing public key that the in-app updater uses
+to check `release.json`. It is recorded as `update_public_key` in the manifest
+(null when the build had none). Export it as `BMZ_UPDATE_PUBLIC_KEY` before the
+rebuild to keep in-app updates; without it, the rebuilt player only offers the
+manual update.
+
 Source hashes and original configure commands are in ffmpeg/ and pipewire/.
-Only the installation prefixes change. The executable is
-`$BMZ_REBUILD_DIR/target/release/bmz-player`; retain the rebuilt FFmpeg/PipeWire
+Only the installation prefixes change. The executables are
+`$BMZ_REBUILD_DIR/target/release/bmz-player` and the update helper
+`$BMZ_REBUILD_DIR/target/release/bmz-updater`; retain the rebuilt FFmpeg/PipeWire
 library paths when running it. No host PipeWire server is built or started.
 Byte-for-byte binary reproducibility is not claimed.
 

@@ -135,7 +135,10 @@ pub(super) async fn submit_replay_job(
     replay_path: Option<&str>,
     local_score_id: i64,
     credentials: IrStoredCredentials,
-) -> Result<()> {
+    pre_send_check: &mut PreSendDeleteCheck<'_>,
+) -> Result<Option<crate::storage::network_db::ClaimedJobDeleteState>> {
+    use crate::storage::network_db::ClaimedJobDeleteState;
+
     if crate::ir::bokutachi::is_config(provider) {
         return Err(crate::ir::bokutachi::unsupported());
     }
@@ -155,11 +158,15 @@ pub(super) async fn submit_replay_job(
         std::fs::read(profile_root.join(&replay_path)).context("failed to read replay file")?;
     let client = BmzOfficialIrClient::new(&provider.base_url, credentials.access_token)?;
     let target = client.replay_upload_url(&payload.remote_score_id).await?;
+    let delete_state = pre_send_check.check()?;
+    if delete_state != ClaimedJobDeleteState::Active {
+        return Ok(Some(delete_state));
+    }
     client.upload_replay(&target.upload_url, bytes).await?;
     let verify = client.verify_replay(&payload.remote_score_id).await?;
     ensure_replay_verified(&verify.status)?;
     tracing::info!(remote_score_id = payload.remote_score_id, status = %verify.status, "IR replay uploaded");
-    Ok(())
+    Ok(None)
 }
 
 pub(super) fn ensure_replay_verified(status: &str) -> Result<()> {
@@ -188,7 +195,10 @@ pub(super) async fn submit_job_payload(
     payload_json: &str,
     credentials: IrStoredCredentials,
     include_ranking: bool,
-) -> Result<(String, String)> {
+    pre_send_check: &mut PreSendDeleteCheck<'_>,
+) -> Result<std::result::Result<(String, String), PreSendSkip>> {
+    use crate::storage::network_db::ClaimedJobDeleteState;
+
     if crate::ir::bokutachi::is_config(provider) {
         anyhow::bail!("Bokutachi jobs require the durable import worker");
     }
@@ -198,6 +208,10 @@ pub(super) async fn submit_job_payload(
     ensure_score_payload_allowed(provider, &payload)?;
     if crate::ir::bms_ir::is_bms_ir_config(provider) {
         let client = crate::ir::bms_ir::BmsIrClient::new(&provider.base_url)?;
+        let delete_state = pre_send_check.check()?;
+        if delete_state != ClaimedJobDeleteState::Active {
+            return Ok(Err(PreSendSkip::Deleted(delete_state)));
+        }
         let outcome = client
             .submit_score(
                 &payload,
@@ -206,26 +220,38 @@ pub(super) async fn submit_job_payload(
                 include_ranking,
             )
             .await?;
-        return Ok((outcome.redacted_request_json, outcome.response_json));
+        return Ok(Ok((outcome.redacted_request_json, outcome.response_json)));
     }
     if crate::ir::rian_ir::is_rian_ir_config(provider) {
         let client = crate::ir::rian_ir::RianIrClient::new(&provider.base_url)?;
-        let outcome = client
-            .submit_score(
+        let delete_state = pre_send_check.check()?;
+        if delete_state != ClaimedJobDeleteState::Active {
+            return Ok(Err(PreSendSkip::Deleted(delete_state)));
+        }
+        let Some(outcome) = client
+            .submit_score_with_before_send(
                 &payload,
                 &credentials.account_id,
                 &credentials.access_token,
                 include_ranking,
+                || pre_send_check.mark_rian_in_flight(),
             )
-            .await?;
-        return Ok((outcome.redacted_request_json, outcome.response_json));
+            .await?
+        else {
+            return Ok(Err(PreSendSkip::LostLease));
+        };
+        return Ok(Ok((outcome.redacted_request_json, outcome.response_json)));
     }
     let client = BmzOfficialIrClient::new(&provider.base_url, credentials.access_token)?;
     attach_evidence(profile_root, provider, &client, &mut payload).await;
     let request_json = serde_json::to_string(&payload)?;
     let options = score_submit_options(include_ranking);
+    let delete_state = pre_send_check.check()?;
+    if delete_state != ClaimedJobDeleteState::Active {
+        return Ok(Err(PreSendSkip::Deleted(delete_state)));
+    }
     let response = client.submit_score(&payload, &options).await?;
-    Ok((request_json, serde_json::to_string(&response)?))
+    Ok(Ok((request_json, serde_json::to_string(&response)?)))
 }
 
 pub(super) fn score_submit_options(include_ranking: bool) -> IrSubmitOptions {

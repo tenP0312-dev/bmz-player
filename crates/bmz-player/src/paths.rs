@@ -4,8 +4,15 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use bmz_updater::manifest::PackageKind;
 
+#[path = "paths/migration.rs"]
+mod migration;
 #[path = "paths/skin_access.rs"]
 mod skin_access;
+
+pub use migration::{
+    APPDATA_MIGRATION_LOCK_FILE, AppDataUseGuard, hold_appdata_shared_lock_if_using_legacy,
+    hold_data_dir_shared_lock, migrate_installer_appdata_if_needed, prepare_startup_app_paths,
+};
 
 pub const RESOURCE_PATH_PREFIX: &str = "resource:";
 pub const DATA_PATH_PREFIX: &str = "data:";
@@ -145,9 +152,11 @@ fn resolve_app_paths_from(
                 if package_kind == Some(PackageKind::Portable) || adjacent.try_exists()? {
                     ResolvedDataDir { path: adjacent, keep_auxiliary_dirs_with_data: true }
                 } else {
-                    ResolvedDataDir {
-                        path: platform_data_dir().context("user data directory unavailable")?,
-                        keep_auxiliary_dirs_with_data: false,
+                    let appdata = platform_data_dir().context("user data directory unavailable")?;
+                    if is_writable_install_root(root) && !has_existing_user_data(&appdata) {
+                        ResolvedDataDir { path: adjacent, keep_auxiliary_dirs_with_data: true }
+                    } else {
+                        ResolvedDataDir { path: appdata, keep_auxiliary_dirs_with_data: false }
                     }
                 }
             } else {
@@ -384,6 +393,38 @@ fn default_logs_dir(data_dir: &Path, keep_auxiliary_dirs_with_data: bool) -> Pat
         return data_dir.join("logs");
     }
     platform_logs_dir().unwrap_or_else(|| data_dir.join("logs"))
+}
+
+/// Check whether the current (standard user) process can actually create and delete files
+/// inside `root`. Does not rely on path names like "Program Files" or elevated Setup checks.
+fn is_writable_install_root(root: &Path) -> bool {
+    if bmz_updater::manifest::reject_link(root).is_err() {
+        return false;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(root) else {
+        return false;
+    };
+    if !meta.is_dir() {
+        return false;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let probe = root.join(format!(".bmz-write-probe-{}-{stamp}", std::process::id()));
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(file) => {
+            drop(file);
+            std::fs::remove_file(&probe).is_ok()
+        }
+        Err(_) => false,
+    }
+}
+
+fn has_existing_user_data(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    ["config.toml", "library.db", "profiles", "skins"].iter().any(|name| dir.join(name).exists())
 }
 
 /// Cargo がこのワークスペースへ直接出力した開発用実行ファイルだけに、
@@ -748,10 +789,11 @@ mod tests {
     }
 
     #[test]
-    fn installer_ignores_working_directory_but_preserves_existing_adjacent_data() {
+    fn installer_ignores_working_directory_and_uses_adjacent_data_when_root_is_writable() {
         let (_temp, root) = temporary_path_root("installer");
         std::fs::create_dir_all(root.join("data")).unwrap();
         let exe = root.join("installed/bmz-player.exe");
+        // Non-existent (non-writable) install root falls back to platform AppData.
         let paths = resolve_app_paths_from(
             &root,
             Some(&exe),
@@ -764,6 +806,8 @@ mod tests {
         assert_eq!(paths.cache_dir, default_cache_dir(&paths.data_dir, false));
         assert_eq!(paths.logs_dir, default_logs_dir(&paths.data_dir, false));
         assert_eq!(paths.resource_dir, root.join("installed/resources"));
+
+        // Existing adjacent data is always used.
         std::fs::create_dir_all(root.join("installed/data")).unwrap();
         let paths = resolve_app_paths_from(
             &root,

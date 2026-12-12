@@ -1476,6 +1476,21 @@ impl PendingFinishedPlaySession {
     }
 }
 
+// Only the Windows-only renderer recovery tests (`app/tests/renderer_recovery.rs`) use this.
+#[cfg(all(test, target_os = "windows"))]
+impl PendingFinishedPlaySession {
+    /// A save worker that runs `job`, for tests of what keeps or waits for it.
+    pub(crate) fn spawn_for_test(
+        job: impl FnOnce() -> Result<FinishedPlaySession> + Send + 'static,
+    ) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let _ = sender.send(job());
+        });
+        Self { receiver, worker: Some(worker), started_at: Instant::now() }
+    }
+}
+
 /// 判定確定済みのセッションを不変スナップショット化し、結果保存を別スレッドで開始する。
 pub fn spawn_settled_session_result(
     request: FinishSessionResultOnceRequest<'_>,

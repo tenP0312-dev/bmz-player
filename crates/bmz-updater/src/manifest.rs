@@ -17,7 +17,7 @@ pub enum PackageKind {
     Installer,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackageManifest {
     pub schema: u32,
@@ -29,7 +29,7 @@ pub struct PackageManifest {
     pub files: Vec<PackageFile>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackageFile {
     pub path: String,
@@ -317,10 +317,16 @@ impl PackageManifest {
         }
         Ok(())
     }
-    pub fn verify_files(
+    pub fn verify_files(&self, root: &Path, checkpoint: impl FnMut() -> Result<()>) -> Result<()> {
+        self.verify_files_reporting(root, checkpoint, |_| {})
+    }
+
+    /// Like `verify_files`, and passes each verified file to `verified`.
+    pub fn verify_files_reporting(
         &self,
         root: &Path,
         mut checkpoint: impl FnMut() -> Result<()>,
+        mut verified: impl FnMut(&PackageFile),
     ) -> Result<()> {
         self.validate()?;
         for entry in &self.files {
@@ -329,6 +335,7 @@ impl PackageManifest {
             if !entry.matches(&path, &mut checkpoint)? {
                 bail!("package file verification failed: {}", entry.path);
             }
+            verified(entry);
         }
         Ok(())
     }

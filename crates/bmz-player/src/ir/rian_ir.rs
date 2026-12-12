@@ -228,6 +228,12 @@ pub struct RianRivalScoresResponse {
 mod client;
 mod ranking;
 mod request;
+mod submission;
+
+pub(crate) use submission::requires_explicit_resend_summary;
+pub(super) use submission::{
+    RianSubmissionFailure, preserve_unknown_outcome_error, requires_explicit_resend,
+};
 
 pub use request::{
     body_for_rule_mode, body_for_rule_name, course_submission_supported,

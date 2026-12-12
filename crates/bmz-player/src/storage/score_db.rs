@@ -27,6 +27,7 @@ use crate::select_options::{DoubleOption, DoubleOptionScoreBucket};
 
 mod codec;
 mod database_course;
+mod database_delete;
 mod database_history;
 mod database_import;
 mod database_query;
@@ -39,6 +40,13 @@ mod rows;
 mod write;
 
 pub use codec::{decode_beatoraja_ghost, encode_beatoraja_ghost};
+#[cfg(test)]
+pub(crate) use database_delete::LOCAL_SCORE_DELETE_LOCK_FILE;
+pub use database_delete::{
+    ChartScoreDeletePreview, ChartScoreDeleteResult, ChartScoreDeleteScope,
+    LocalChartScoreDeletionOutcome, execute_local_chart_score_deletion,
+    reconcile_deleted_local_scores_with_network_db,
+};
 use reconcile::*;
 pub(super) use rows::player_stats_from_row;
 use rows::*;
@@ -49,6 +57,10 @@ pub struct ScoreDatabase {
 }
 
 impl ScoreDatabase {
+    pub(crate) fn file_path(&self) -> Option<std::path::PathBuf> {
+        self.conn.path().filter(|path| !path.is_empty()).map(std::path::PathBuf::from)
+    }
+
     pub fn store_kaleid_evidence(
         &self,
         history_id: i64,

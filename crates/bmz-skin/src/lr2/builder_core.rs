@@ -229,6 +229,19 @@ impl<'a> CsvBuilder<'a> {
             "SRC_POTION" | "SRC_AUTO_POTION" => self.add_note_source(line, NoteSlot::Potion),
             "DST_NOTE" => self.add_note_destination(line),
             "HORIZONTAL" => self.note.horizontal = true,
+            "LANETOP" => {
+                let value = field(line, 1).trim();
+                if !self.conditional_ops.is_empty() || !self.conditional_not_ops.is_empty() {
+                    self.warn("#LANETOP is ignored inside a runtime #IF".to_string());
+                } else {
+                    self.note.lane_top = value.parse::<u32>().ok();
+                    if self.note.lane_top.is_none() {
+                        self.warn(format!(
+                            "#LANETOP requires a nonnegative Y coordinate: {value:?}"
+                        ));
+                    }
+                }
+            }
             "DST_NOTE2" => self.note.dst2 = Some(parse_i32(line.fields.get(1))),
             "DST_NOTE_EXPANSION_RATE" => {
                 self.note.expansion_rate =

@@ -30,6 +30,8 @@ pub(super) struct SelectRuntimeState {
     pub(super) last_fail_measure: Option<u32>,
     /// 選曲リストをブラウズしながら課題曲を積む LR2-style course creation state。
     pub(super) course_builder: Option<SelectCourseBuilderState>,
+    /// 選択中譜面のローカルスコア削除確認モーダル状態。
+    pub(super) delete_score_dialog: Option<crate::ui::DeleteScoreDialogState>,
     pub(super) select_items: Vec<SelectItem>,
     pub(super) list_loader: Box<super::select_list_loader::SelectListLoader>,
     pub(super) virtual_folders: Result<crate::screens::select_model::VirtualFolderCatalog, String>,
@@ -139,6 +141,10 @@ pub(super) struct PlayRuntimeState {
     #[cfg(feature = "arena")]
     pub(super) arena_play: Option<super::arena_flow::ArenaPlayLaunch>,
     pub(super) pending_play_preload: Option<PendingPlayPreload>,
+    /// Result saves that had started when a renderer failure left their play.
+    /// They finish on their own; exit waits for them like `pending_finished`.
+    pub(super) result_saves_left_by_renderer_loss:
+        Vec<crate::screens::play_finish::PendingFinishedPlaySession>,
     pub(super) pending_practice_audio: Option<Box<super::play_flow_practice::PendingPracticeAudio>>,
     /// May outlive the draining source handle while the output reaper owns the PCM.
     pub(super) previous_play_pcm: Option<bmz_audio::sample::StretchPcmRelease>,
@@ -210,6 +216,8 @@ pub(super) struct PlayRuntimeState {
     pub(super) play_e2_held: bool,
     /// プレイ中の E3 押下状態。E2+E3 即終了に使う。
     pub(super) play_e3_held: bool,
+    /// READY前のE3で別配置の引き直しを、ロード中に1回分だけ記録した要求。
+    pub(super) pre_start_rearrange_requested: bool,
     /// E1+E2 が押され続けている開始時刻。beatoraja 既定 1000ms で途中終了。
     pub(super) play_exit_hold_started_at: Option<Instant>,
     /// CLI または選曲スキンの PRACTICE 操作から入ったプラクティスセッション。

@@ -103,11 +103,17 @@ pub struct SelectScoreSource {
 }
 
 pub fn select_score_source(
+    app_paths: &AppPaths,
     profile_paths: &crate::paths::ProfilePaths,
     play: &PlayDefaultsConfig,
 ) -> SelectScoreSource {
     if let Some(id) = &play.active_judge_plugin {
-        match crate::storage::judge_plugin_records::plugin_score_db_for_view(profile_paths, id) {
+        let kind = effective_gauge_kind(app_paths, id, play);
+        match crate::storage::judge_plugin_records::plugin_score_db_for_view(
+            profile_paths,
+            id,
+            kind,
+        ) {
             Ok(score_db) => {
                 return SelectScoreSource {
                     score_db,
@@ -124,6 +130,61 @@ pub fn select_score_source(
         score_db: profile_paths.score_db.clone(),
         rule_mode: play.rule_mode,
         plugin: None,
+    }
+}
+
+/// プラグインが宣言したゲージの種類（`id` の一覧と既定の `id`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeclaredGaugeKinds {
+    ids: Vec<u16>,
+    default_id: u16,
+}
+
+type KindCacheKey = (PathBuf, u64, Option<std::time::SystemTime>);
+static GAUGE_KIND_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<KindCacheKey, Option<DeclaredGaugeKinds>>>,
+> = std::sync::OnceLock::new();
+
+/// `data/judges/<id>.wasm` の宣言。ファイルの大きさと更新時刻ごとに 1 回だけ読み込む
+/// （選曲の成績の読み先を決めるたびに、プラグインを読み込み直さないため）。
+/// ファイルが無い・読み込めないときは `None`。
+fn declared_gauge_kinds(app_paths: &AppPaths, id: &str) -> Option<DeclaredGaugeKinds> {
+    let file = list_plugin_files(&judges_dir(app_paths)).into_iter().find(|f| f.id == id)?;
+    let metadata = std::fs::metadata(&file.path).ok()?;
+    let key = (file.path.clone(), metadata.len(), metadata.modified().ok());
+    let cache = GAUGE_KIND_CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().ok()?.get(&key) {
+        return hit.clone();
+    }
+    let declared = load_plugin_rule(&file).ok().map(|rule| {
+        let kinds = &rule.profile().gauge_kinds;
+        DeclaredGaugeKinds {
+            ids: kinds.iter().map(|k| k.id).collect(),
+            default_id: kinds
+                .get(rule.profile().default_gauge_kind)
+                .or_else(|| kinds.first())
+                .map_or(0, |k| k.id),
+        }
+    });
+    cache.lock().ok()?.insert(key, declared.clone());
+    declared
+}
+
+/// 選曲が今使うゲージの種類の `id`（記録の保存と同じ決め方）。保存してある種類がプラグインの
+/// 一覧にあればそれ、無ければ既定の種類。種類を宣言しないプラグインは `None`。
+/// プラグインを読み込めないときは、保存してある種類をそのまま使う。
+pub fn effective_gauge_kind(
+    app_paths: &AppPaths,
+    id: &str,
+    play: &PlayDefaultsConfig,
+) -> Option<u16> {
+    let saved = play.plugin_gauge_kinds.get(id).copied();
+    match declared_gauge_kinds(app_paths, id) {
+        Some(declared) if declared.ids.is_empty() => None,
+        Some(declared) => {
+            Some(saved.filter(|k| declared.ids.contains(k)).unwrap_or(declared.default_id))
+        }
+        None => saved,
     }
 }
 
@@ -201,6 +262,11 @@ pub(crate) mod test_support {
 
     /// ゲージの種類を 2 つ宣言するプラグイン（id 11 = 既定、id 12 = 0 で失敗する型）。
     pub(crate) fn gauge_kinds_rule(id: &str) -> Arc<PluginRule> {
+        plugin_rule_from_wat(id, &gauge_kinds_wat())
+    }
+
+    /// `gauge_kinds_rule` の WAT（ファイルに書き出して、`data/judges` に置くテスト用）。
+    pub(crate) fn gauge_kinds_wat() -> String {
         let word = |i: usize, v: i32| format!("(call $w (i32.const {i}) (i32.const {v}))");
         let mut words = vec![word(64, 2), word(65, 0)];
         let kinds = [
@@ -219,12 +285,11 @@ pub(crate) mod test_support {
         let names = [(0, "Soft"), (1, "Strict")]
             .map(|(i, n)| format!("(data (i32.const {}) \"{n}\")", 2048 + 256 + (8 + i * 22) * 4));
         let wat = FIXED_WINDOW_WAT.replace(marker, &format!("{marker}\n{}", words.join("\n")));
-        let wat = wat.replacen(
+        wat.replacen(
             "(memory (export \"memory\") 1)",
             &format!("(memory (export \"memory\") 1)\n{}", names.join("\n")),
             1,
-        );
-        plugin_rule_from_wat(id, &wat)
+        )
     }
 
     pub(crate) fn fixed_window_rule() -> Arc<PluginRule> {
@@ -311,16 +376,22 @@ mod tests {
         let mut profile = ProfileConfig::new_default("p", "P", 0);
         profile.play.rule_mode = RuleMode::Lr2Oraja;
 
-        let builtin = select_score_source(&paths, &profile.play);
+        let app = crate::paths::AppPaths::from_dirs(
+            dir.join("res"),
+            dir.join("data"),
+            dir.join("data/cache"),
+            dir.join("data/logs"),
+        );
+        let builtin = select_score_source(&app, &paths, &profile.play);
         assert_eq!(builtin.score_db, dir.join("score.db"));
         assert_eq!((builtin.rule_mode, &builtin.plugin), (RuleMode::Lr2Oraja, &None));
         assert!(!dir.join("judges").exists(), "a built-in rule creates nothing");
 
         // 最後に選んだだけでは、成績の読み先は変わらない。
         profile.play.judge_plugin = Some("osu".into());
-        assert_eq!(select_score_source(&paths, &profile.play), builtin);
+        assert_eq!(select_score_source(&app, &paths, &profile.play), builtin);
         profile.play.enter_plugin_mode("osu".into());
-        let plugin = select_score_source(&paths, &profile.play);
+        let plugin = select_score_source(&app, &paths, &profile.play);
         assert_eq!(plugin.score_db, dir.join("judges/osu/score.db"));
         assert_eq!(plugin.rule_mode, RuleMode::Beatoraja, "same bucket as the saved records");
         assert_eq!(plugin.plugin.as_deref(), Some("osu"));
@@ -328,6 +399,60 @@ mod tests {
         let db = crate::storage::score_db::ScoreDatabase::open_read_only(&plugin.score_db).unwrap();
         assert!(db.recent_history(10, 0).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn select_reads_the_records_of_the_gauge_kind_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = crate::paths::AppPaths::from_dirs(
+            dir.path().join("res"),
+            dir.path().join("data"),
+            dir.path().join("data/cache"),
+            dir.path().join("data/logs"),
+        );
+        let profile_root = dir.path().join("profile");
+        let paths = crate::paths::ProfilePaths {
+            root_dir: profile_root.clone(),
+            profile_toml: profile_root.join("profile.toml"),
+            collection_db: profile_root.join("collection.db"),
+            score_db: profile_root.join("score.db"),
+            network_db: profile_root.join("network.db"),
+            replay_dir: profile_root.join("replay"),
+        };
+        std::fs::create_dir_all(judges_dir(&app)).unwrap();
+        std::fs::write(
+            judges_dir(&app).join("osu.wasm"),
+            wat::parse_str(test_support::gauge_kinds_wat()).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            judges_dir(&app).join("plain.wasm"),
+            wat::parse_str(test_support::FIXED_WINDOW_WAT).unwrap(),
+        )
+        .unwrap();
+        let mut play = ProfileConfig::new_default("p", "P", 0).play;
+
+        // 保存が無い・一覧に無い id は既定の種類、保存した種類はそれ。宣言しないプラグインは種類なし。
+        assert_eq!(effective_gauge_kind(&app, "osu", &play), Some(11));
+        play.plugin_gauge_kinds.insert("osu".into(), 12);
+        assert_eq!(effective_gauge_kind(&app, "osu", &play), Some(12));
+        play.plugin_gauge_kinds.insert("osu".into(), 99);
+        assert_eq!(effective_gauge_kind(&app, "osu", &play), Some(11));
+        assert_eq!(effective_gauge_kind(&app, "plain", &play), None);
+        // 読み込めない（ファイルが無い）ときは、保存した種類のまま。
+        play.plugin_gauge_kinds.insert("gone".into(), 7);
+        assert_eq!(effective_gauge_kind(&app, "gone", &play), Some(7));
+
+        play.plugin_gauge_kinds.insert("osu".into(), 12);
+        play.enter_plugin_mode("osu".into());
+        let strict = select_score_source(&app, &paths, &play);
+        assert_eq!(strict.score_db, profile_root.join("judges/osu/score.kind-12.db"));
+        play.plugin_gauge_kinds.insert("osu".into(), 11);
+        let soft = select_score_source(&app, &paths, &play);
+        assert_eq!(soft.score_db, profile_root.join("judges/osu/score.kind-11.db"));
+        play.enter_plugin_mode("plain".into());
+        let plain = select_score_source(&app, &paths, &play);
+        assert_eq!(plain.score_db, profile_root.join("judges/plain/score.db"));
     }
 
     #[test]

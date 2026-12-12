@@ -74,6 +74,7 @@ impl WinitApp {
         f: impl FnOnce(&crate::storage::score_db::ScoreDatabase, RuleMode) -> R,
     ) -> Option<R> {
         let source = crate::judge_plugins::select_score_source(
+            &self.boot.app_paths,
             &self.boot.profile_paths,
             &self.boot.profile_config.play,
         );

@@ -246,6 +246,8 @@ pub(in crate::app) struct SelectScoreContext {
     pub(in crate::app) ln_mode_policy: LnPolicySetting,
     /// 判定プラグインを選んでいるとき、その id（成績の読み先が変わる）。
     pub(in crate::app) judge_plugin: Option<String>,
+    /// そのプラグインで保存してある、ゲージの種類の id（成績の読み先がゲージの種類ごとに分かれる。Issue #158）。
+    pub(in crate::app) plugin_gauge_kind: Option<u16>,
 }
 
 impl SelectScoreContext {
@@ -258,6 +260,10 @@ impl SelectScoreContext {
             rule_mode: play.rule_mode,
             ln_mode_policy: play.ln_mode_policy,
             judge_plugin: play.active_judge_plugin.clone(),
+            plugin_gauge_kind: play
+                .active_judge_plugin
+                .as_ref()
+                .and_then(|id| play.plugin_gauge_kinds.get(id).copied()),
         }
     }
 }

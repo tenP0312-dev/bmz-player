@@ -265,6 +265,7 @@ impl WinitApp {
         .collect::<Vec<_>>();
         let select_folder_summary_ln_policy = boot.profile_config.play.ln_mode_policy;
         let select_folder_summary_rule_mode = crate::judge_plugins::select_score_source(
+            &boot.app_paths,
             &boot.profile_paths,
             &boot.profile_config.play,
         )
@@ -281,6 +282,7 @@ impl WinitApp {
             phase.result(SelectFolderSummaryRuntime::new(
                 boot.app_paths.library_db.clone(),
                 crate::judge_plugins::select_score_source(
+                    &boot.app_paths,
                     &boot.profile_paths,
                     &boot.profile_config.play,
                 )

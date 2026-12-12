@@ -26,6 +26,10 @@ pub enum SettingsToggle {
     ScreenshotClipboard,
     LogFile,
     SkipTitle,
+    UpdatesEnabled,
+    UpdatesOnStartup,
+    DiscordEnabled,
+    DiscordSongDetails,
     IrPrefetchGlobal,
     IrPrefetchRival,
 }
@@ -49,6 +53,10 @@ impl SettingsToggle {
             Self::ScreenshotClipboard => "settings-screenshot-copy-clipboard",
             Self::LogFile => "settings-logging-file",
             Self::SkipTitle => "settings-skip-title",
+            Self::UpdatesEnabled => "settings-updates-notifications",
+            Self::UpdatesOnStartup => "settings-updates-on-startup",
+            Self::DiscordEnabled => "settings-discord-rich-presence",
+            Self::DiscordSongDetails => "settings-discord-song-details",
             Self::IrPrefetchGlobal => "profile-ir-prefetch-global",
             Self::IrPrefetchRival => "profile-ir-prefetch-rival",
         }
@@ -59,6 +67,10 @@ impl SettingsToggle {
             Self::HttpKeepArchive => "settings-downloads-keep-archive-help",
             Self::LogFile => "settings-logging-help",
             Self::SkipTitle => "settings-skip-title-help",
+            Self::UpdatesEnabled => "settings-info-updates-notifications",
+            Self::UpdatesOnStartup => "settings-info-updates-on-startup",
+            Self::DiscordEnabled => "settings-discord-rich-presence-help",
+            Self::DiscordSongDetails => "settings-info-discord-song-details",
             _ => "settings-folder-toggle-help",
         }
     }
@@ -74,6 +86,10 @@ impl SettingsToggle {
             Self::ScreenshotClipboard => app.screenshot.copy_to_clipboard,
             Self::LogFile => app.logging.file_logging,
             Self::SkipTitle => app.skip_title,
+            Self::UpdatesEnabled => app.updates.enabled,
+            Self::UpdatesOnStartup => app.updates.check_on_startup,
+            Self::DiscordEnabled => app.discord.enabled,
+            Self::DiscordSongDetails => app.discord.show_song_details,
             Self::IrPrefetchGlobal => profile.ir.prefetch_global_ranking_on_score_submit,
             Self::IrPrefetchRival => profile.ir.prefetch_rival_ranking_on_score_submit,
         }
@@ -90,6 +106,10 @@ impl SettingsToggle {
             Self::ScreenshotClipboard => app.screenshot.copy_to_clipboard = value,
             Self::LogFile => app.logging.file_logging = value,
             Self::SkipTitle => app.skip_title = value,
+            Self::UpdatesEnabled => app.updates.enabled = value,
+            Self::UpdatesOnStartup => app.updates.check_on_startup = value,
+            Self::DiscordEnabled => app.discord.enabled = value,
+            Self::DiscordSongDetails => app.discord.show_song_details = value,
             Self::IrPrefetchGlobal => profile.ir.prefetch_global_ranking_on_score_submit = value,
             Self::IrPrefetchRival => profile.ir.prefetch_rival_ranking_on_score_submit = value,
         }
@@ -461,6 +481,10 @@ pub fn system_folder_items(
         toggle_row(text, SettingsToggle::LogFile, app, profile),
         toggle_row(text, SettingsToggle::ScreenshotClipboard, app, profile),
         toggle_row(text, SettingsToggle::SkipTitle, app, profile),
+        toggle_row(text, SettingsToggle::UpdatesEnabled, app, profile),
+        toggle_row(text, SettingsToggle::UpdatesOnStartup, app, profile),
+        toggle_row(text, SettingsToggle::DiscordEnabled, app, profile),
+        toggle_row(text, SettingsToggle::DiscordSongDetails, app, profile),
     ]
 }
 
@@ -586,6 +610,26 @@ mod tests {
             Some(SelectItem::SettingsAction(row))
                 if row.kind == SettingsActionKind::FetchEnabledTables
         ));
+    }
+
+    #[test]
+    fn update_and_discord_toggles_write_the_menu_fields() {
+        let (mut app, mut profile) = configs();
+        let target = |toggle| SettingsChoiceTarget::Toggle(toggle);
+        for toggle in [
+            SettingsToggle::UpdatesEnabled,
+            SettingsToggle::UpdatesOnStartup,
+            SettingsToggle::DiscordEnabled,
+            SettingsToggle::DiscordSongDetails,
+        ] {
+            let flipped = if toggle.value(&app, &profile) { "off" } else { "on" };
+            assert_eq!(
+                apply_choice_to_config(&mut app, &mut profile, target(toggle), flipped),
+                Some(ChangedConfig::App),
+                "{toggle:?}"
+            );
+            assert_eq!(toggle.value(&app, &profile), flipped == "on", "{toggle:?}");
+        }
     }
 
     #[test]

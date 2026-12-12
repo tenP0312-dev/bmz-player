@@ -651,6 +651,7 @@ settings-updates-channel = 채널
 settings-updates-no-skipped-release = 건너뛰는 릴리스가 없습니다.
 settings-updates-skipping = BMZ Player { $version } 건너뛰는 중
 settings-updates-check = 업데이트 확인
+settings-discord-rich-presence = Rich Presence
 settings-discord-song-details = 곡명과 아티스트 표시
 settings-discord-rich-presence-help = Discord 프로필에 선곡 중이나 플레이 중 같은 활동 상태를 표시합니다. ‘곡명과 아티스트 표시’를 켜면 플레이 중인 곡 정보도 표시합니다.
 settings-input-title = 입력 장치

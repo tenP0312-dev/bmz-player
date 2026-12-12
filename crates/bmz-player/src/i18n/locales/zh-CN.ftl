@@ -651,6 +651,7 @@ settings-updates-channel = 渠道
 settings-updates-no-skipped-release = 当前没有跳过的版本。
 settings-updates-skipping = 正在跳过 BMZ Player { $version }
 settings-updates-check = 检查更新
+settings-discord-rich-presence = Rich Presence
 settings-discord-song-details = 显示曲名和艺术家
 settings-discord-rich-presence-help = 在 Discord 个人资料中显示正在选曲或游玩等状态。启用“显示曲名和艺术家”后，游玩时也会显示歌曲信息。
 settings-input-title = 输入设备

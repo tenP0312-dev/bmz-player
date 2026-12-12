@@ -268,6 +268,59 @@ pub(in crate::ui::profile_panel) fn build_profile_analog_scratch_section(
             );
             ui.separator();
         }
+        ui.add(
+            egui::Slider::new(&mut profile.input.analog_ticks_per_scroll, 1..=100)
+                .suffix(" ticks")
+                .text(SettingsEntryId::AnalogTicksPerScroll.label()),
+        )
+        .info_entry(
+            SettingsEntryId::AnalogTicksPerScroll.label(),
+            SettingsEntryId::AnalogTicksPerScroll,
+        );
+    });
+}
+
+pub(in crate::ui::profile_panel) fn build_profile_lane_cover_control_section(
+    ui: &mut egui::Ui,
+    section: &mut ProfileSectionContext<'_>,
+) {
+    use crate::config::profile_config::{
+        LANE_COVER_HOLD_DELAY_MS_MAX, LANE_COVER_HOLD_STEP_MAX, LANE_COVER_HOLD_STEP_MIN,
+        LANE_COVER_STEP_MAX, LANE_COVER_STEP_MIN, LANE_COVER_WHEEL_STEP_MAX,
+        LANE_COVER_WHEEL_STEP_MIN,
+    };
+    let input = &mut section.profile.input;
+    let text = section.text;
+    SettingsSection::for_heading(SettingsHeading::LaneCoverControl, text).show(ui, |ui| {
+        for (value, range, suffix, id) in [
+            (
+                &mut input.lane_cover_step,
+                LANE_COVER_STEP_MIN..=LANE_COVER_STEP_MAX,
+                "",
+                SettingsEntryId::LaneCoverStep,
+            ),
+            (
+                &mut input.lane_cover_hold_delay_ms,
+                0..=LANE_COVER_HOLD_DELAY_MS_MAX,
+                " ms",
+                SettingsEntryId::LaneCoverHoldDelayMs,
+            ),
+            (
+                &mut input.lane_cover_hold_step,
+                LANE_COVER_HOLD_STEP_MIN..=LANE_COVER_HOLD_STEP_MAX,
+                "",
+                SettingsEntryId::LaneCoverHoldStep,
+            ),
+            (
+                &mut input.lane_cover_wheel_step,
+                LANE_COVER_WHEEL_STEP_MIN..=LANE_COVER_WHEEL_STEP_MAX,
+                "",
+                SettingsEntryId::LaneCoverWheelStep,
+            ),
+        ] {
+            ui.add(egui::Slider::new(value, range).suffix(suffix).text(id.label()))
+                .info_entry(id.label(), id);
+        }
     });
 }
 

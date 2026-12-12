@@ -66,6 +66,7 @@ fn build_profile_settings_part(
     if late {
         build_profile_select_input_section(ui, &mut section);
         build_profile_analog_scratch_section(ui, &mut section);
+        build_profile_lane_cover_control_section(ui, &mut section);
         build_profile_chatter_section(ui, &mut section);
         build_profile_ir_section(ui, &mut section);
         build_profile_ui_section(ui, &mut section);

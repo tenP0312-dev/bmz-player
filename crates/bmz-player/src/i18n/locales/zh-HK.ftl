@@ -652,6 +652,7 @@ settings-updates-channel = 頻道
 settings-updates-no-skipped-release = 目前沒有略過的版本。
 settings-updates-skipping = 正在略過 BMZ Player { $version }
 settings-updates-check = 檢查更新
+settings-discord-rich-presence = Rich Presence
 settings-discord-song-details = 顯示曲名及演出者
 settings-discord-rich-presence-help = 在 Discord 個人檔案顯示選曲中、遊玩中等活動狀態。開啟「顯示曲名及演出者」後，遊玩時亦會顯示歌曲資料。
 settings-input-title = 輸入裝置

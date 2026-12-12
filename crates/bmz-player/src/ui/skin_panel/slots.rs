@@ -12,6 +12,8 @@ pub(in crate::ui) struct SkinPanelActions {
 pub(in crate::ui) enum SkinSlot {
     Select,
     Decide,
+    Title,
+    ModeSelect,
     Play4,
     Play5,
     Play6,
@@ -33,6 +35,8 @@ impl SkinSlot {
         match self {
             Self::Select => "選曲",
             Self::Decide => "決定",
+            Self::Title => "タイトル",
+            Self::ModeSelect => "モード選択",
             Self::Play4 => "プレイ (4K)",
             Self::Play5 => "プレイ (5K)",
             Self::Play6 => "プレイ (6K)",
@@ -52,6 +56,8 @@ impl SkinSlot {
         match self {
             Self::Select => "選曲スキン",
             Self::Decide => "決定スキン",
+            Self::Title => "タイトルスキン",
+            Self::ModeSelect => "モード選択スキン",
             Self::Play4 => "プレイスキン (4K)",
             Self::Play5 => "プレイスキン (5K)",
             Self::Play6 => "プレイスキン (6K)",
@@ -72,6 +78,8 @@ pub(in crate::ui) fn skin_scene_label(slot: SkinSlot, text: Localizer) -> String
     match slot {
         SkinSlot::Select => tr!(text, "skin-scene-select"),
         SkinSlot::Decide => tr!(text, "skin-scene-decide"),
+        SkinSlot::Title => tr!(text, "skin-scene-title"),
+        SkinSlot::ModeSelect => tr!(text, "skin-scene-mode-select"),
         SkinSlot::Play4 => tr!(text, "skin-scene-play", "keys" => "4K"),
         SkinSlot::Play5 => tr!(text, "skin-scene-play", "keys" => "5K"),
         SkinSlot::Play6 => tr!(text, "skin-scene-play", "keys" => "6K"),
@@ -99,6 +107,8 @@ pub(in crate::ui) fn request_skin_reload(
     match slot {
         SkinSlot::Select => request.select = true,
         SkinSlot::Decide => request.decide = true,
+        SkinSlot::Title => request.title = true,
+        SkinSlot::ModeSelect => request.mode_select = true,
         SkinSlot::Play4 => request.play4 = true,
         SkinSlot::Play5 => request.play5 = true,
         SkinSlot::Play6 => request.play6 = true,
@@ -148,6 +158,24 @@ pub(in crate::ui) fn skin_reload_request_from_diff(
         || decide_offsets_changed
     {
         request.decide = true;
+    }
+    for (changed, field) in [
+        (
+            before.title != after.title
+                || before.title_options != after.title_options
+                || before.title_files != after.title_files
+                || before.title_offsets != after.title_offsets,
+            &mut request.title,
+        ),
+        (
+            before.mode_select != after.mode_select
+                || before.mode_select_options != after.mode_select_options
+                || before.mode_select_files != after.mode_select_files
+                || before.mode_select_offsets != after.mode_select_offsets,
+            &mut request.mode_select,
+        ),
+    ] {
+        *field |= changed;
     }
     if before.play4 != after.play4
         || before.play4_options != after.play4_options

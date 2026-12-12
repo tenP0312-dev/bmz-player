@@ -120,6 +120,8 @@ pub(in crate::ui) fn skin_slot_path(skin: &SkinConfig, slot: SkinSlot) -> &str {
     match slot {
         SkinSlot::Select => &skin.select,
         SkinSlot::Decide => &skin.decide,
+        SkinSlot::Title => &skin.title,
+        SkinSlot::ModeSelect => &skin.mode_select,
         SkinSlot::Play4 => &skin.play4,
         SkinSlot::Play5 => &skin.play5,
         SkinSlot::Play6 => &skin.play6,
@@ -139,6 +141,8 @@ pub(in crate::ui) fn skin_slot_path_mut(skin: &mut SkinConfig, slot: SkinSlot) -
     match slot {
         SkinSlot::Select => &mut skin.select,
         SkinSlot::Decide => &mut skin.decide,
+        SkinSlot::Title => &mut skin.title,
+        SkinSlot::ModeSelect => &mut skin.mode_select,
         SkinSlot::Play4 => &mut skin.play4,
         SkinSlot::Play5 => &mut skin.play5,
         SkinSlot::Play6 => &mut skin.play6,
@@ -161,6 +165,8 @@ pub(in crate::ui) fn skin_slot_options_mut(
     match slot {
         SkinSlot::Select => &mut skin.select_options,
         SkinSlot::Decide => &mut skin.decide_options,
+        SkinSlot::Title => &mut skin.title_options,
+        SkinSlot::ModeSelect => &mut skin.mode_select_options,
         SkinSlot::Play4 => &mut skin.play4_options,
         SkinSlot::Play5 => &mut skin.play5_options,
         SkinSlot::Play6 => &mut skin.play6_options,
@@ -183,6 +189,8 @@ pub(in crate::ui) fn skin_slot_files_mut(
     match slot {
         SkinSlot::Select => &mut skin.select_files,
         SkinSlot::Decide => &mut skin.decide_files,
+        SkinSlot::Title => &mut skin.title_files,
+        SkinSlot::ModeSelect => &mut skin.mode_select_files,
         SkinSlot::Play4 => &mut skin.play4_files,
         SkinSlot::Play5 => &mut skin.play5_files,
         SkinSlot::Play6 => &mut skin.play6_files,
@@ -205,6 +213,8 @@ pub(in crate::ui) fn skin_slot_offsets_mut(
     match slot {
         SkinSlot::Select => &mut skin.select_offsets,
         SkinSlot::Decide => &mut skin.decide_offsets,
+        SkinSlot::Title => &mut skin.title_offsets,
+        SkinSlot::ModeSelect => &mut skin.mode_select_offsets,
         SkinSlot::Play4 => &mut skin.play4_offsets,
         SkinSlot::Play5 => &mut skin.play5_offsets,
         SkinSlot::Play6 => &mut skin.play6_offsets,
@@ -224,6 +234,8 @@ pub(in crate::ui) fn skin_slot_history_key(slot: SkinSlot, path: &str) -> String
     let slot_name = match slot {
         SkinSlot::Select => "select",
         SkinSlot::Decide => "decide",
+        SkinSlot::Title => "title",
+        SkinSlot::ModeSelect => "mode_select",
         SkinSlot::Play4 => "play4",
         SkinSlot::Play5 => "play5",
         SkinSlot::Play6 => "play6",
@@ -341,7 +353,12 @@ fn restore_skin_slot_history(skin: &mut SkinConfig, slot: SkinSlot, app_paths: &
     if let Some(entry) = &mut entry {
         if !matches!(
             slot,
-            SkinSlot::Select | SkinSlot::Decide | SkinSlot::Result | SkinSlot::CourseResult
+            SkinSlot::Select
+                | SkinSlot::Decide
+                | SkinSlot::Result
+                | SkinSlot::CourseResult
+                | SkinSlot::Title
+                | SkinSlot::ModeSelect
         ) {
             crate::config::profile_config::migrate_lr2_play_all_offset(
                 app_paths,

@@ -31,6 +31,7 @@ Example: `20261105_203045_123_Song_[ANOTHER]_Hard.png`.
 
 When you start BMZ Player, the title screen comes first, then mode select.
 On the title screen, press any key or button (or click) to go on to mode select.
+A skin can change how the title and mode select look. Choose one in the BMZ Menu under Skin, in the Title and mode select group. When the field is empty or the skin cannot be loaded, BMZ Player uses its standard screens. The controls do not depend on the skin.
 
 Mode select lists Normal play, Course / Dan, Arena, Plugin, Settings and Quit.
 Arena connects to BMS-IR Arena and goes to song select. If you are not logged in to BMS-IR, it shows why and stays on mode select. Going back to mode select disconnects it. In a build without Arena, it shows "Not in this build" and cannot be chosen.

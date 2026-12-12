@@ -257,6 +257,8 @@ impl Renderer {
                 &mut self.play_skin_context,
                 &mut self.select_skin_context,
                 &mut self.decide_skin_context,
+                &mut self.title_skin_context,
+                &mut self.mode_select_skin_context,
                 &mut self.result_skin_context,
             ] {
                 context.update_texture_source_size(crate::skin::SkinTextureId(id.0), size);
@@ -381,6 +383,8 @@ impl Renderer {
             &self.play_skin_context,
             &self.select_skin_context,
             &self.decide_skin_context,
+            &self.title_skin_context,
+            &self.mode_select_skin_context,
             &self.result_skin_context,
         ]
         .into_iter()
@@ -592,6 +596,70 @@ impl Renderer {
         self.decide_dynamic_timer_runtime.reset();
         self.decide_skin_context = skin_context;
         self.deferred.forget_sequences();
+    }
+
+    pub fn set_title_skin_context(&mut self, skin_context: SkinContext) {
+        self.title_dynamic_timer_runtime.reset();
+        self.title_skin_context = skin_context;
+        self.deferred.forget_sequences();
+    }
+
+    pub fn set_mode_select_skin_context(&mut self, skin_context: SkinContext) {
+        self.mode_select_dynamic_timer_runtime.reset();
+        self.mode_select_skin_context = skin_context;
+        self.deferred.forget_sequences();
+    }
+
+    /// True when the installed title skin can draw the title screen.
+    pub fn has_title_skin(&self) -> bool {
+        Self::is_front_skin(&self.title_skin_context, bmz_skin_document::SKIN_TYPE_BMZ_TITLE)
+    }
+
+    /// True when the installed mode select skin can draw the mode select screen.
+    pub fn has_mode_select_skin(&self) -> bool {
+        Self::is_front_skin(
+            &self.mode_select_skin_context,
+            bmz_skin_document::SKIN_TYPE_BMZ_MODE_SELECT,
+        )
+    }
+
+    fn is_front_skin(context: &SkinContext, skin_type: i32) -> bool {
+        context.document().is_some_and(|document| document.skin_type == skin_type)
+    }
+
+    fn front_skin_context(&self, snapshot: &crate::scene::FrontSnapshot) -> &SkinContext {
+        if snapshot.screen.mode_select {
+            &self.mode_select_skin_context
+        } else {
+            &self.title_skin_context
+        }
+    }
+
+    fn front_skin_canvas_render_policy(
+        &self,
+        snapshot: &crate::scene::FrontSnapshot,
+    ) -> CanvasRenderPolicy {
+        self.front_skin_context(snapshot)
+            .document()
+            .filter(|document| document.skin_type == crate::plan::front_skin_type(snapshot))
+            .map(CanvasRenderPolicy::skin_document)
+            .unwrap_or_default()
+    }
+
+    /// The click target under a point of the title / mode select skin. The hit rect
+    /// is in normalized surface coordinates, like `x` / `y`.
+    pub fn front_skin_click_hit(
+        &self,
+        snapshot: &crate::scene::FrontSnapshot,
+        x: f32,
+        y: f32,
+    ) -> Option<SkinClickHit> {
+        let context = self.front_skin_context(snapshot);
+        context.document().filter(|d| d.skin_type == crate::plan::front_skin_type(snapshot))?;
+        let state = crate::plan::front_skin_draw_state(snapshot);
+        self.skin_click_hit(self.front_skin_canvas_render_policy(snapshot), x, y, |x, y| {
+            context.result_click_hit(&state, x, y)
+        })
     }
 
     pub fn set_result_skin_context(&mut self, skin_context: SkinContext) {
@@ -985,6 +1053,9 @@ impl Renderer {
         }
         let entering_scene = self.last_scene.as_ref().is_none_or(|previous| {
             std::mem::discriminant(previous) != std::mem::discriminant(&scene)
+                // The title and the mode select are one scene kind with two skins.
+                || matches!((previous, &scene), (AppSceneSnapshot::Front(a), AppSceneSnapshot::Front(b))
+                    if a.screen.mode_select != b.screen.mode_select)
         });
         if entering_scene {
             match &scene {
@@ -1000,7 +1071,16 @@ impl Renderer {
                 AppSceneSnapshot::Result(_) => self
                     .result_dynamic_timer_runtime
                     .reset_for_document(self.result_skin_context.document()),
-                AppSceneSnapshot::Front(_) => {}
+                AppSceneSnapshot::Front(snapshot) => {
+                    // 入り直すたびに、そのスキンの動的タイマーを初期化する。
+                    if snapshot.screen.mode_select {
+                        self.mode_select_dynamic_timer_runtime
+                            .reset_for_document(self.mode_select_skin_context.document());
+                    } else {
+                        self.title_dynamic_timer_runtime
+                            .reset_for_document(self.title_skin_context.document());
+                    }
+                }
             }
         }
         let plan_start = Instant::now();
@@ -1025,10 +1105,17 @@ impl Renderer {
                 &self.result_skin_context,
                 &mut self.result_dynamic_timer_runtime,
             ),
+            AppSceneSnapshot::Front(snapshot) if snapshot.screen.mode_select => {
+                DrawPlan::from_scene_with_skin(
+                    &scene,
+                    &self.mode_select_skin_context,
+                    &mut self.mode_select_dynamic_timer_runtime,
+                )
+            }
             AppSceneSnapshot::Front(_) => DrawPlan::from_scene_with_skin(
                 &scene,
-                &self.select_skin_context,
-                &mut self.select_dynamic_timer_runtime,
+                &self.title_skin_context,
+                &mut self.title_dynamic_timer_runtime,
             ),
         };
         let plan_us = plan_start.elapsed().as_micros();
@@ -1297,7 +1384,7 @@ impl Renderer {
             AppSceneSnapshot::Decide(_) => self.decide_skin_canvas_render_policy(),
             AppSceneSnapshot::Play(_) => self.play_skin_canvas_render_policy(),
             AppSceneSnapshot::Result(_) => self.result_skin_canvas_render_policy(),
-            AppSceneSnapshot::Front(_) => CanvasRenderPolicy::default(),
+            AppSceneSnapshot::Front(snapshot) => self.front_skin_canvas_render_policy(snapshot),
         }
     }
 

@@ -27,12 +27,50 @@ pub enum AppSceneSnapshot {
 }
 
 /// タイトル・モード選択の描画用 snapshot。
+///
+/// スキンがあれば `screen` の値をスキンへ渡して描き、無ければ背景だけを描いて
+/// egui の画面（アプリ側）を重ねる。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FrontSnapshot {
     pub screen_size: [u32; 2],
     pub overlay: OverlaySnapshot,
+    pub screen: FrontScreenState,
+}
+
+/// タイトル・モード選択スキンへ渡す値。文言は翻訳済み。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FrontScreenState {
+    /// true ならスキンで描く（タイトル・モード選択でスキンが使えるとき）。
+    /// false なら背景だけを描き、アプリ側の画面（プラグイン選択やフォールバック）を重ねる。
+    pub skinned: bool,
     /// true ならモード選択、false ならタイトル。
     pub mode_select: bool,
+    pub version: String,
+    pub heading: String,
+    /// タイトルの「ボタンを押してください」。
+    pub press_any: String,
+    /// 操作の案内。
+    pub hint: String,
+    /// 直前の操作で入れなかった理由（アリーナにログインしていない等）。
+    pub notice: Option<String>,
+    pub items: Vec<FrontItemSnapshot>,
+    pub cursor: usize,
+    /// 画面に入ってからの経過 ms。
+    pub enter_ms: i32,
+    /// カーソルが動いてからの経過 ms。動いていなければ `None`。
+    pub cursor_moved_ms: Option<i32>,
+    /// 項目を決定してからの経過 ms。決定していなければ `None`。
+    pub decided_ms: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FrontItemSnapshot {
+    pub label: String,
+    pub description: String,
+    /// false なら選べない。
+    pub available: bool,
+    /// 選べない理由。選べるときは `None`。
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

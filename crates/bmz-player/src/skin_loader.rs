@@ -148,6 +148,10 @@ pub enum SkinKind {
     Select,
     Decide,
     Result,
+    /// BMZ独自のタイトル画面スキン（skin type 30）。
+    Title,
+    /// BMZ独自のモード選択画面スキン（skin type 31）。
+    ModeSelect,
 }
 
 impl SkinKind {
@@ -157,6 +161,10 @@ impl SkinKind {
             SkinKind::Select => 20_000,
             SkinKind::Decide => 25_000,
             SkinKind::Result => 30_000,
+            // Result (30_000..) と chart BGA (50_000..) の間。タイトルとモード選択は
+            // それぞれ2000個までのsource textureを持てる。
+            SkinKind::Title => 45_000,
+            SkinKind::ModeSelect => 47_000,
         }
     }
 
@@ -170,6 +178,8 @@ impl SkinKind {
             SkinKind::Select => "select",
             SkinKind::Decide => "decide",
             SkinKind::Result => "result",
+            SkinKind::Title => "title",
+            SkinKind::ModeSelect => "mode_select",
         }
     }
 }
@@ -180,6 +190,8 @@ pub fn default_skin_document_path_from_paths(app_paths: &AppPaths, kind: SkinKin
         SkinKind::Select => "select.json",
         SkinKind::Decide => "decide.json",
         SkinKind::Result => "result.json",
+        SkinKind::Title => "title.json",
+        SkinKind::ModeSelect => "mode_select.json",
     };
     default_skin_root_from_paths(app_paths).join(file_name)
 }

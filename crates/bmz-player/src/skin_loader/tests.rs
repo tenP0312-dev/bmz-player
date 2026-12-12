@@ -115,6 +115,8 @@ mod ecfn_extensions;
 mod effective_target;
 #[path = "tests/exit_hold.rs"]
 mod exit_hold;
+#[path = "tests/front_skin.rs"]
+mod front_skin;
 #[path = "tests/lr2.rs"]
 mod lr2;
 #[path = "tests/lua.rs"]

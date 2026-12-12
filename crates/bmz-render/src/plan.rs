@@ -290,17 +290,16 @@ impl DrawPlan {
             AppSceneSnapshot::Result(snapshot) => {
                 (plan_result(snapshot, skin, dynamic_timers), &snapshot.overlay)
             }
-            AppSceneSnapshot::Front(snapshot) => (
-                DrawPlan { clear: Color::rgb(0.04, 0.05, 0.09), commands: Vec::new() },
-                &snapshot.overlay,
-            ),
+            AppSceneSnapshot::Front(snapshot) => {
+                (plan_front(snapshot, skin, dynamic_timers), &snapshot.overlay)
+            }
         };
         let document = skin.document().filter(|document| match scene {
             AppSceneSnapshot::Select(_) => document.skin_type == 5,
             AppSceneSnapshot::Decide(_) => document.skin_type == 6,
             AppSceneSnapshot::Play(_) => false,
             AppSceneSnapshot::Result(_) => matches!(document.skin_type, 7 | 15),
-            AppSceneSnapshot::Front(_) => false,
+            AppSceneSnapshot::Front(snapshot) => document.skin_type == front_skin_type(snapshot),
         });
         let mut message_top = 0.015;
         if let AppSceneSnapshot::Select(snapshot) = scene
@@ -623,6 +622,7 @@ fn push_select_banner_image(commands: &mut Vec<DrawCommand>) {
 }
 
 mod decide;
+mod front;
 mod play;
 #[path = "plan/play_helpers/format.rs"]
 mod play_helper_format;
@@ -636,6 +636,8 @@ mod result;
 mod select;
 
 use decide::*;
+use front::*;
+pub(crate) use front::{front_skin_draw_state, front_skin_type};
 use play::*;
 use play_helper_format::*;
 use play_helper_geometry::*;

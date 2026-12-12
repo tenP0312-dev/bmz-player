@@ -46,6 +46,7 @@ pub fn chart_length_numbers(length_ms: Option<i64>) -> [i32; 2] {
 
 mod condition;
 mod document_render;
+mod front_state;
 mod lr2_scene;
 #[path = "skin/pm_chara.rs"]
 mod pm_chara;
@@ -78,6 +79,7 @@ pub use condition::test_skin_ops;
 use condition::*;
 pub use document_render::SkinDocumentRenderExt;
 use document_render::SkinDocumentRenderInternal;
+use front_state::*;
 use pm_chara::*;
 pub(crate) use runtime::PreparedNoteLayout;
 use runtime::*;

@@ -125,6 +125,8 @@ pub(super) fn skin_runtime_scene_for_kind(kind: SkinKind) -> SkinRuntimeScene {
         SkinKind::Decide => SkinRuntimeScene::Decide,
         SkinKind::Play => SkinRuntimeScene::Play,
         SkinKind::Result => SkinRuntimeScene::Result,
+        // タイトル・モード選択のスキンはLuaのact / effectを使わない。選曲側の扱いに合わせる。
+        SkinKind::Title | SkinKind::ModeSelect => SkinRuntimeScene::Select,
     }
 }
 

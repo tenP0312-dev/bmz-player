@@ -228,6 +228,11 @@ pub(in crate::skin) fn test_skin_op(
         }
         SKIN_OPTION_BMZ_EXIT_HOLD_ACTIVE => state.exit_hold.elapsed_ms.is_some(),
         SKIN_OPTION_BMZ_SYSTEM_MESSAGE_VISIBLE => state.system_message_visible,
+        SKIN_OPTION_BMZ_FRONT_TITLE..=SKIN_OPTION_BMZ_FRONT_NOTICE_VISIBLE
+        | SKIN_OPTION_BMZ_FRONT_ITEM_AVAILABLE_BASE..=SKIN_OPTION_BMZ_FRONT_ITEM_AVAILABLE_LAST
+        | SKIN_OPTION_BMZ_FRONT_ITEM_SELECTED_BASE..=SKIN_OPTION_BMZ_FRONT_ITEM_SELECTED_LAST => {
+            front_option(op, state.front.as_deref())
+        }
         SKIN_OPTION_BMZ_CHART_TEXT_VISIBLE => state.chart_text_visible,
         SKIN_OPTION_BMZ_DIFFICULTY_TABLES_VISIBLE => !state.difficulty_tables.joined().is_empty(),
         SKIN_OPTION_BMZ_CHART_MISS_TEXT_ACTIVE => state.chart_miss_text_ms.is_some(),

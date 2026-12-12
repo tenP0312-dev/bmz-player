@@ -9,7 +9,14 @@ impl WinitApp {
             return;
         }
         self.skin.skin_pipeline.screen_size = size;
-        for kind in [SkinKind::Select, SkinKind::Decide, SkinKind::Play, SkinKind::Result] {
+        for kind in [
+            SkinKind::Select,
+            SkinKind::Decide,
+            SkinKind::Play,
+            SkinKind::Result,
+            SkinKind::Title,
+            SkinKind::ModeSelect,
+        ] {
             // Pending results expose their actual dependencies when they arrive.
             // Keep profile-change requests separate from the installed old profile.
             if self.skin.skin_pipeline.is_pending(kind)

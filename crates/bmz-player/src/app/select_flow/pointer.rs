@@ -85,6 +85,11 @@ impl WinitApp {
         let Some((x, y)) = self.cursor_position_normalized() else {
             return;
         };
+        if matches!(self.view_state(), AppViewState::Title | AppViewState::ModeSelect) {
+            self.select.slider_drag = SkinSliderDrag::Idle;
+            self.handle_front_skin_click(button, x, y);
+            return;
+        }
         if matches!(self.view_state(), AppViewState::Result) {
             self.select.slider_drag = SkinSliderDrag::Idle;
             if self.result.result_exit.is_some() {

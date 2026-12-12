@@ -667,7 +667,8 @@ impl WinitApp {
                     audio_assets,
                 )
             });
-        } else if kind != SkinKind::Result {
+        } else if !matches!(kind, SkinKind::Result | SkinKind::Title | SkinKind::ModeSelect) {
+            // タイトル・モード選択のスキンは、Luaの音（audio_*）を持たない。
             self.audio
                 .skin_lua_audio
                 .reset(super::skin_lua_effects::skin_runtime_scene_for_kind(kind));

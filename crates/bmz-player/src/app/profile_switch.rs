@@ -578,7 +578,13 @@ impl WinitApp {
         self.jobs.table_fetch.rian_refresh_manual = false;
         self.reconcile_rian_table_identity();
         // Selectは準備済みの世代をそのまま適用する。他sceneの旧profileの結果は破棄する。
-        for kind in [SkinKind::Decide, SkinKind::Play, SkinKind::Result] {
+        for kind in [
+            SkinKind::Decide,
+            SkinKind::Play,
+            SkinKind::Result,
+            SkinKind::Title,
+            SkinKind::ModeSelect,
+        ] {
             self.skin.skin_pipeline.bump_generation(kind);
             self.skin.skin_pipeline.set_pending(kind, false);
         }
@@ -594,6 +600,9 @@ impl WinitApp {
             .map(SkinContext::from_manifest)
             .unwrap_or_default();
         self.renderer.set_decide_skin_context(context.clone());
+        // タイトル・モード選択は新しいprofileのスキンを読み直す。それまではBMZの画面。
+        self.renderer.set_title_skin_context(SkinContext::default());
+        self.renderer.set_mode_select_skin_context(SkinContext::default());
         self.renderer.set_play_skin_context(context.clone(), false);
         self.renderer.set_result_skin_context(context);
         self.renderer
@@ -603,6 +612,8 @@ impl WinitApp {
         debug_assert!(applied, "validated profile select skin must install");
         self.reload_skins(SkinReloadRequest {
             decide: true,
+            title: true,
+            mode_select: true,
             result: true,
             course_result: true,
             ..Default::default()

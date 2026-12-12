@@ -387,6 +387,9 @@ fn timer_audio_effects_reach_the_app_adapter_in_every_scene() {
                 SkinKind::Decide => bmz_render::renderer::SkinRuntimeScene::Decide,
                 SkinKind::Play => bmz_render::renderer::SkinRuntimeScene::Play,
                 SkinKind::Result => bmz_render::renderer::SkinRuntimeScene::Result,
+                SkinKind::Title | SkinKind::ModeSelect => {
+                    unreachable!("front skins have no Lua act / effects")
+                }
             };
             for _ in 0..2 {
                 renderer.prepare_scene(scene.clone());

@@ -188,6 +188,9 @@ pub(in crate::skin) fn skin_state_event_index(event_id: i32, state: &SkinDrawSta
         SKIN_REF_BMZ_SELECT_MODE_INDEX if state.select_screen => {
             state.select_mode_extended_index as i32
         }
+        SKIN_REF_BMZ_FRONT_CURSOR..=SKIN_REF_BMZ_FRONT_STAGE => {
+            front_number(event_id, state.front.as_deref())
+        }
         // Select-only key filter: other screens report "no index" instead of ALL.
         SKIN_REF_BMZ_SELECT_MODE_INDEX => -1,
         SKIN_REF_BMZ_SELECT_SESSION_MODE => {

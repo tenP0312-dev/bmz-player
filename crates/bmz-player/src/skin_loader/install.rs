@@ -871,6 +871,8 @@ pub fn set_decoded_skin_context(
         }
         SkinKind::Select => renderer.set_select_skin_context(context),
         SkinKind::Decide => renderer.set_decide_skin_context(context),
+        SkinKind::Title => renderer.set_title_skin_context(context),
+        SkinKind::ModeSelect => renderer.set_mode_select_skin_context(context),
         SkinKind::Result if preserve_dynamic_timers => {
             renderer.refresh_result_skin_context(context);
         }

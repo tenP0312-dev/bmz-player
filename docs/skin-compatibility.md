@@ -17,6 +17,14 @@ text・option `20400..=20411`から参照できます。BMZ独自拡張です。
 [仕様](skin.md#bmz-difficulty-table-refs)、[シーンとキャッシュのテスト](../crates/bmz-player/src/app/difficulty_table_memberships/tests.rs)、
 [Luaテスト](../crates/bmz-skin/src/tests/cases_06.rs)を参照してください。
 
+起動後の「タイトル」「モード選択」画面を、BMZ独自のskin type `30`（タイトル）と`31`（モード選択）の
+JSON / Luaスキンで描けます（BMZ拡張。beatoraja / LR2には無い画面です）。モード一覧（名前・説明・選べるか・理由）、
+カーソル位置、今の画面、断った理由、バージョン、タイマー3つ、クリックで項目を選ぶ部品（image `act` 21100..21111）を渡します。
+スキンが無い・読めないときはBMZの画面のままで、同梱スキンは持ちません（決定は[Issue #126](https://github.com/tenP0312-dev/bmz-player/issues/126)）。
+[仕様](skin.md#タイトルモード選択スキンbmz拡張)、[値と描画のテスト](../crates/bmz-render/src/skin/tests/front.rs)、
+[画面遷移のテスト](../crates/bmz-player/src/app/front_menu.rs)を参照してください。
+実機での見え方・クリックの確認は未実施です（運営者の実機確認）。
+
 プレイスキンの`camera`部品で、手元カメラの映像をdestinationへ置けます（Arena oraja互換、BMZ / Arena orajaの拡張）。
 JSON / Luaの`id`・`cropX` / `cropY` / `cropWidth` / `cropHeight`と`destination.stretch`に対応し、
 スキンが選べるのは切り抜きと配置だけです（デバイスやネットワークは指定できません）。部品があるスキンでは

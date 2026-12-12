@@ -120,6 +120,11 @@ pub(super) struct FrontMenuRuntime {
     analog: AnalogStepper,
     /// `data/judges/` にある判定プラグインの id（id 順）。モード選択へ入るたびに読み直す。
     plugin_ids: Vec<String>,
+    /// スキンのタイマー用。画面に入った時刻、カーソルが動いた時刻、決定した時刻。
+    /// 見た目だけに使い、操作の判断には使わない。
+    entered_at: Option<Instant>,
+    cursor_moved_at: Option<Instant>,
+    decided_at: Option<Instant>,
 }
 
 impl FrontMenuRuntime {
@@ -131,7 +136,34 @@ impl FrontMenuRuntime {
             notice: None,
             analog: AnalogStepper::default(),
             plugin_ids: Vec::new(),
+            entered_at: start_at_title.then(Instant::now),
+            cursor_moved_at: None,
+            decided_at: None,
         }
+    }
+
+    /// 画面（タイトル / モード選択 / プラグイン選択）が変わった。スキンのタイマーを数え直す。
+    fn restart_timers(&mut self) {
+        self.entered_at = Some(Instant::now());
+        self.cursor_moved_at = None;
+        self.decided_at = None;
+    }
+
+    /// 項目を決定した。スキンの「決定した時刻」タイマーを動かす。
+    pub(super) fn mark_decided(&mut self) {
+        self.decided_at = Some(Instant::now());
+    }
+
+    /// スキンのタイマー値（ms）。画面に入ってから・カーソルが動いてから・決定してから。
+    pub(super) fn timer_values(&self, now: Instant) -> (i32, Option<i32>, Option<i32>) {
+        let since = |at: Instant| {
+            i32::try_from(now.saturating_duration_since(at).as_millis()).unwrap_or(i32::MAX)
+        };
+        (
+            self.entered_at.map_or(0, since),
+            self.cursor_moved_at.map(since),
+            self.decided_at.map(since),
+        )
     }
 
     pub(super) fn plugin_ids(&self) -> &[String] {
@@ -162,6 +194,7 @@ impl FrontMenuRuntime {
         self.cursor = last.and_then(|id| self.plugin_ids.iter().position(|v| v == id)).unwrap_or(0);
         self.notice = None;
         self.analog.reset();
+        self.restart_timers();
     }
 
     pub(super) fn stage(&self) -> Option<FrontStage> {
@@ -190,6 +223,7 @@ impl FrontMenuRuntime {
         self.cursor = 0;
         self.notice = None;
         self.analog.reset();
+        self.restart_timers();
     }
 
     /// モード選択を抜けて選曲へ進む。
@@ -225,6 +259,10 @@ impl FrontMenuRuntime {
                 }
             }
         }
+        if self.cursor != before {
+            self.cursor_moved_at = Some(Instant::now());
+            self.decided_at = None;
+        }
         self.cursor != before
     }
 
@@ -237,6 +275,7 @@ impl FrontMenuRuntime {
                 self.cursor = 0;
                 self.notice = None;
                 self.analog.reset();
+                self.restart_timers();
                 FrontCommand::StageChanged
             }
             Some(FrontStage::ModeSelect) => match input {
@@ -254,6 +293,7 @@ impl FrontMenuRuntime {
                     self.stage = Some(FrontStage::Title);
                     self.notice = None;
                     self.analog.reset();
+                    self.restart_timers();
                     FrontCommand::StageChanged
                 }
                 FrontInput::Back => FrontCommand::None,
@@ -303,6 +343,29 @@ impl FrontMenuRuntime {
         }
     }
 
+    /// スキンの部品のクリック（image `act` のBMZ event）を、同じ入力をしたときの動きにする。
+    /// `None` は部品の外のクリックで、タイトルでは「どれを押しても進む」ので決定になる。
+    pub(super) fn skin_event(&mut self, event: Option<i32>) -> FrontCommand {
+        use bmz_render::skin::{
+            SKIN_EVENT_BMZ_FRONT_BACK, SKIN_EVENT_BMZ_FRONT_CONFIRM,
+            SKIN_EVENT_BMZ_FRONT_ITEM_BASE, SKIN_EVENT_BMZ_FRONT_ITEM_LAST,
+        };
+        let title = self.stage == Some(FrontStage::Title);
+        match event {
+            Some(id @ SKIN_EVENT_BMZ_FRONT_ITEM_BASE..=SKIN_EVENT_BMZ_FRONT_ITEM_LAST) => {
+                if title {
+                    self.handle(FrontInput::Confirm)
+                } else {
+                    self.click((id - SKIN_EVENT_BMZ_FRONT_ITEM_BASE) as usize)
+                }
+            }
+            Some(SKIN_EVENT_BMZ_FRONT_CONFIRM) => self.handle(FrontInput::Confirm),
+            Some(SKIN_EVENT_BMZ_FRONT_BACK) => self.handle(FrontInput::Back),
+            _ if title => self.handle(FrontInput::Confirm),
+            _ => FrontCommand::None,
+        }
+    }
+
     /// マウスが項目の上にある。選べる項目ならカーソルを合わせる。
     pub(super) fn hover(&mut self, index: usize) {
         let selectable = match self.stage {
@@ -313,6 +376,10 @@ impl FrontMenuRuntime {
             _ => false,
         };
         if selectable {
+            if self.cursor != index {
+                self.cursor_moved_at = Some(Instant::now());
+                self.decided_at = None;
+            }
             self.cursor = index;
         }
     }
@@ -348,8 +415,72 @@ impl WinitApp {
         self.front.is_active()
     }
 
-    /// egui へ渡すタイトル・モード選択の表示内容。
+    /// 今の画面に使うスキンの種類。プラグイン選択はスキン化しない（常にBMZの画面）。
+    fn front_skin_kind(&self) -> Option<SkinKind> {
+        match self.front.stage()? {
+            FrontStage::Title => Some(SkinKind::Title),
+            FrontStage::ModeSelect => Some(SkinKind::ModeSelect),
+            FrontStage::PluginSelect => None,
+        }
+    }
+
+    /// 今の画面をスキンで描くか。スキンが無い・読めない・合わないときは false で、
+    /// BMZが描く画面（egui）にフォールバックする。
+    pub(super) fn front_skin_installed(&self) -> bool {
+        match self.front_skin_kind() {
+            Some(SkinKind::Title) => self.renderer.has_title_skin(),
+            Some(SkinKind::ModeSelect) => self.renderer.has_mode_select_skin(),
+            _ => false,
+        }
+    }
+
+    /// スキンを読み込み中か。読み込み中はBMZの画面を出さず、背景だけを描く（画面のちらつき防止）。
+    /// 読み込みが失敗・終了すれば解除され、フォールバックの画面が出る。
+    fn front_skin_loading(&self) -> bool {
+        self.front_skin_kind().is_some_and(|kind| self.skin.skin_pipeline.is_pending(kind))
+    }
+
+    /// スキンへ渡すタイトル・モード選択の値。
+    pub(super) fn front_screen_state(&self) -> bmz_render::scene::FrontScreenState {
+        let Some(panel) = self.front_panel_data() else {
+            return Default::default();
+        };
+        let (enter_ms, cursor_moved_ms, decided_ms) = self.front.timer_values(Instant::now());
+        bmz_render::scene::FrontScreenState {
+            skinned: self.front_skin_installed(),
+            mode_select: panel.mode_select,
+            version: panel.version,
+            heading: panel.heading,
+            press_any: panel.press_any,
+            hint: panel.hint,
+            notice: panel.notice,
+            items: panel
+                .items
+                .into_iter()
+                .take(bmz_render::skin::SKIN_FRONT_ITEM_COUNT)
+                .map(|item| bmz_render::scene::FrontItemSnapshot {
+                    label: item.label,
+                    description: item.description,
+                    available: item.available,
+                    status: item.status,
+                })
+                .collect(),
+            cursor: panel.cursor,
+            enter_ms,
+            cursor_moved_ms,
+            decided_ms,
+        }
+    }
+
+    /// egui へ渡すタイトル・モード選択の表示内容。スキンで描くときは `None`。
     pub(super) fn front_menu_panel(&self) -> Option<crate::front_menu_ui::FrontMenuPanel> {
+        if self.front_skin_installed() || self.front_skin_loading() {
+            return None;
+        }
+        self.front_panel_data()
+    }
+
+    fn front_panel_data(&self) -> Option<crate::front_menu_ui::FrontMenuPanel> {
         let stage = self.front.stage()?;
         let text = Localizer::new(self.boot.profile_config.ui.locale());
         let mut args = FluentArgs::new();
@@ -412,6 +543,28 @@ impl WinitApp {
         }
     }
 
+    /// スキンの部品をクリックした。スキンが無い間は呼ばれない（egui側が受ける）。
+    /// 操作はキーボード・コントローラーと同じ決まりで、スキンは見た目だけを決める。
+    pub(super) fn handle_front_skin_click(&mut self, button: MouseButton, x: f32, y: f32) {
+        if button != MouseButton::Left || !self.front_skin_installed() {
+            return;
+        }
+        // 終了確認などクイックメニューが開いている間は、そちらを優先する。
+        if self.ui.quick_menu.is_open() {
+            return;
+        }
+        let AppSceneSnapshot::Front(snapshot) = self.scene_snapshot() else {
+            return;
+        };
+        let event = match self.renderer.front_skin_click_hit(&snapshot, x, y).map(|hit| hit.target)
+        {
+            Some(SkinClickTarget::Event { event_id, .. }) => Some(event_id),
+            _ => None,
+        };
+        let command = self.front.skin_event(event);
+        self.run_front_command(command);
+    }
+
     /// 選曲画面などからモード選択へ戻る。
     pub(super) fn return_to_mode_select(&mut self) {
         if self.front.is_active() {
@@ -472,8 +625,12 @@ impl WinitApp {
             FrontCommand::StageChanged => {
                 self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
             }
-            FrontCommand::Run(mode) => self.run_front_mode(mode),
+            FrontCommand::Run(mode) => {
+                self.front.mark_decided();
+                self.run_front_mode(mode);
+            }
             FrontCommand::RunPlugin(index) => {
+                self.front.mark_decided();
                 if let Some(id) = self.front.plugin_ids().get(index).cloned() {
                     self.enter_plugin_play_select(id);
                 }
@@ -949,5 +1106,72 @@ mod tests {
         // もう一度戻ると、タイトルから始めたときはタイトルへ。
         assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
         assert_eq!(front.stage(), Some(FrontStage::Title));
+    }
+
+    #[test]
+    fn skin_clicks_do_what_the_same_input_does() {
+        use bmz_render::skin::{
+            SKIN_EVENT_BMZ_FRONT_BACK, SKIN_EVENT_BMZ_FRONT_CONFIRM, SKIN_EVENT_BMZ_FRONT_ITEM_BASE,
+        };
+        let course = FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Course).unwrap();
+        let mut front = mode_select();
+        assert_eq!(
+            front.skin_event(Some(SKIN_EVENT_BMZ_FRONT_ITEM_BASE + course as i32)),
+            FrontCommand::Run(FrontMode::Course)
+        );
+        assert_eq!(front.cursor(), course);
+        assert_eq!(
+            front.skin_event(Some(SKIN_EVENT_BMZ_FRONT_CONFIRM)),
+            FrontCommand::Run(FrontMode::Course)
+        );
+        assert_eq!(front.skin_event(Some(SKIN_EVENT_BMZ_FRONT_ITEM_BASE + 7)), FrontCommand::None);
+        assert_eq!(front.skin_event(None), FrontCommand::None);
+        assert_eq!(front.skin_event(Some(1)), FrontCommand::None);
+        assert_eq!(front.skin_event(Some(SKIN_EVENT_BMZ_FRONT_BACK)), FrontCommand::StageChanged);
+        assert_eq!(front.stage(), Some(FrontStage::Title));
+        // タイトルでは、部品の外でも、どのイベントでも進む。
+        assert_eq!(front.skin_event(None), FrontCommand::StageChanged);
+        assert_eq!(front.stage(), Some(FrontStage::ModeSelect));
+        front.handle(FrontInput::Back);
+        assert_eq!(
+            front.skin_event(Some(SKIN_EVENT_BMZ_FRONT_ITEM_BASE)),
+            FrontCommand::StageChanged
+        );
+    }
+
+    #[test]
+    fn skin_click_on_an_unavailable_item_does_nothing() {
+        use bmz_render::skin::SKIN_EVENT_BMZ_FRONT_ITEM_BASE;
+        let mut front = mode_select();
+        let plugin = FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Plugin).unwrap();
+        assert!(!front.is_available(FrontMode::Plugin), "no plugins installed");
+        assert_eq!(
+            front.skin_event(Some(SKIN_EVENT_BMZ_FRONT_ITEM_BASE + plugin as i32)),
+            FrontCommand::None
+        );
+        assert_eq!(front.cursor(), 0);
+    }
+
+    #[test]
+    fn skin_timers_start_on_entry_cursor_move_and_decision() {
+        let mut front = FrontMenuRuntime::starting_at_title(true);
+        let later = Instant::now() + Duration::from_millis(500);
+        let (enter, moved, decided) = front.timer_values(later);
+        assert!((500..1500).contains(&enter));
+        assert_eq!((moved, decided), (None, None));
+        front.handle(FrontInput::Confirm);
+        let (enter, moved, decided) = front.timer_values(Instant::now());
+        assert!(enter < 100);
+        assert_eq!((moved, decided), (None, None));
+        front.handle(FrontInput::Down);
+        front.mark_decided();
+        let (_, moved, decided) = front.timer_values(Instant::now());
+        assert!(moved.is_some() && decided.is_some());
+        front.handle(FrontInput::Down);
+        assert_eq!(front.timer_values(Instant::now()).2, None);
+        front.mark_decided();
+        front.show_mode_select();
+        let (_, moved, decided) = front.timer_values(Instant::now());
+        assert_eq!((moved, decided), (None, None));
     }
 }

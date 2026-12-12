@@ -165,7 +165,7 @@ fn prepare_profile_action(
     profile.config.play.session_mode = Some(SessionMode::Normal);
     profile.config.play.auto_play = false;
     let score_source =
-        crate::judge_plugins::select_score_source(&profile.paths, &profile.config.play);
+        crate::judge_plugins::select_score_source(paths, &profile.paths, &profile.config.play);
     let folder_summaries = SelectFolderSummaryRuntime::new(
         paths.library_db.clone(),
         score_source.score_db,

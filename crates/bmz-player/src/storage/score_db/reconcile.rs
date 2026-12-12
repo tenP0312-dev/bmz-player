@@ -367,15 +367,21 @@ fn rebuild_chart_score_aggregates(conn: &Connection, affected: &str) -> Result<(
 }
 
 pub(super) fn rebuild_score_aggregates(conn: &Connection) -> Result<()> {
-    // score_history は playtime_seconds を保持していないため、既存値を保全する。
-    let preserved_playtime_seconds: u64 = conn
-        .query_row("SELECT playtime_seconds FROM player_stats WHERE id = 1", [], |row| row.get(0))
-        .optional()?
-        .unwrap_or(0);
+    // score_history は playtime_seconds を保持していないため、既存値は rebuild_player_stats が保全する。
     rebuild_chart_score_aggregates(
         conn,
         &format!("EXISTS (SELECT 1 FROM cleanup_removed AS h WHERE {SCORE_KEY})"),
     )?;
+    rebuild_player_stats(conn)?;
+    Ok(())
+}
+
+/// 残っている履歴から `player_stats` の 1 行を作り直す（`playtime_seconds` は保全する）。
+fn rebuild_player_stats(conn: &Connection) -> Result<()> {
+    let preserved_playtime_seconds: u64 = conn
+        .query_row("SELECT playtime_seconds FROM player_stats WHERE id = 1", [], |row| row.get(0))
+        .optional()?
+        .unwrap_or(0);
     conn.execute("DELETE FROM player_stats", [])?;
     conn.execute(
         "INSERT INTO player_stats (
@@ -623,4 +629,26 @@ pub(super) fn restore_cleanup_aggregates(conn: &Connection) -> Result<()> {
          DROP TABLE cleanup_removed; DROP TABLE cleanup_history;",
     )?;
     Ok(())
+}
+
+/// 履歴（`score_history`）だけから、最高記録（`score_best`）と `player_stats` を作り直す。
+/// 判定プラグインの記録を、ゲージの種類ごとの DB に分けるときに使う（Issue #158）。
+/// 履歴の行は `normal_best_eligible = 1` のものだけが最高記録に入る（通常と同じ）。
+pub(crate) fn rebuild_bests_from_history(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "INSERT OR IGNORE INTO score_best (
+            chart_sha256, ln_policy, double_option, rule_mode, clear_type, gauge_type,
+            ex_score, bp, cb, max_combo, fast_pgreat, slow_pgreat, fast_great, slow_great,
+            fast_good, slow_good, fast_bad, slow_bad, fast_poor, slow_poor,
+            fast_empty_poor, slow_empty_poor, played_at, replay_path
+         )
+         SELECT chart_sha256, ln_policy, double_option, rule_mode, 'NoPlay', 'Normal',
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ''
+         FROM (SELECT DISTINCT chart_sha256, ln_policy, double_option,
+                CASE rule_mode WHEN 'Lr2Oraja' THEN 'Lr2Oraja' WHEN 'Dx' THEN 'Dx'
+                    ELSE 'Beatoraja' END AS rule_mode
+               FROM score_history WHERE normal_best_eligible = 1);",
+    )?;
+    rebuild_chart_score_aggregates(conn, "1")?;
+    rebuild_player_stats(conn)
 }

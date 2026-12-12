@@ -1330,7 +1330,8 @@ fn judge_plugin_play_is_saved_only_in_its_own_records_and_not_sent_to_ir() {
 
     // プラグインの記録先に、履歴・最高記録・リプレイ・印がある。
     let plugin_dir = root.join("judges/fixed-window");
-    let plugin_db = ScoreDatabase::open(&plugin_dir.join("score.db")).unwrap();
+    // 種類 12 で遊んだので、記録は種類ごとの DB（`score.kind-12.db`）に入る（Issue #158）。
+    let plugin_db = ScoreDatabase::open(&plugin_dir.join("score.kind-12.db")).unwrap();
     assert_eq!(plugin_db.recent_history(10, 0).unwrap().len(), 1);
     let plugin_key = key.with_rule_mode(bmz_gameplay::rule::RuleMode::Beatoraja);
     let best = plugin_db.best_scores_for_charts(&[plugin_key]).unwrap();

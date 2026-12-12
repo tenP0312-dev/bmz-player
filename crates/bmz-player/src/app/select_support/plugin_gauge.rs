@@ -47,7 +47,10 @@ impl WinitApp {
         };
         let saved = self.boot.profile_config.play.plugin_gauge_kinds.get(&kinds.plugin).copied();
         let (id, name) = kinds.kinds[kinds.cycled_index(saved, direction)].clone();
+        let before = SelectScoreContext::from_profile(&self.boot.profile_config);
         self.boot.profile_config.play.plugin_gauge_kinds.insert(kinds.plugin.clone(), id);
+        // 自己ベスト・ランプは種類ごとの記録先なので、選曲の成績を読み直す（Issue #158）。
+        self.sync_changed_select_score_context(before);
         tracing::info!(plugin = %kinds.plugin, gauge_kind = id, name = %name, "plugin gauge kind changed");
         self.play_system_sound(crate::system_sound::SoundType::OptionChange);
         true

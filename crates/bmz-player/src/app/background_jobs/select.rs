@@ -104,6 +104,7 @@ impl WinitApp {
         let settings_extras = self.settings_folder_extras(&action);
         // 成績は、選んでいる判定の記録先から読む（プラグインなら `judges/<id>/score.db`）。
         let score_source = crate::judge_plugins::select_score_source(
+            &self.boot.app_paths,
             &self.boot.profile_paths,
             &self.boot.profile_config.play,
         );
@@ -366,6 +367,7 @@ impl WinitApp {
         );
         let ln_policy = self.boot.profile_config.play.ln_mode_policy;
         let rule_mode = crate::judge_plugins::select_score_source(
+            &self.boot.app_paths,
             &self.boot.profile_paths,
             &self.boot.profile_config.play,
         )

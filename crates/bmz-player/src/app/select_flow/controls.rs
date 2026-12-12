@@ -600,17 +600,20 @@ impl WinitApp {
         self.set_select_play_options(options);
     }
 
-    pub(super) fn sync_changed_select_score_context(&mut self, before: SelectScoreContext) {
+    pub(in crate::app) fn sync_changed_select_score_context(&mut self, before: SelectScoreContext) {
         let after = SelectScoreContext::from_profile(&self.boot.profile_config);
         if before == after {
             return;
         }
 
         let score_source = crate::judge_plugins::select_score_source(
+            &self.boot.app_paths,
             &self.boot.profile_paths,
             &self.boot.profile_config.play,
         );
-        if before.judge_plugin != after.judge_plugin {
+        if before.judge_plugin != after.judge_plugin
+            || before.plugin_gauge_kind != after.plugin_gauge_kind
+        {
             // 成績の読み先の DB が変わるので、フォルダの集計の作業スレッドを作り直す。
             match SelectFolderSummaryRuntime::new(
                 self.boot.app_paths.library_db.clone(),
@@ -624,7 +627,9 @@ impl WinitApp {
                 Err(error) => tracing::warn!(%error, "failed to rebuild folder summaries"),
             }
             *self.select.plugin_view_db.borrow_mut() = None;
-            if let Some(id) = &after.judge_plugin {
+            if let Some(id) =
+                after.judge_plugin.as_ref().filter(|_| before.judge_plugin != after.judge_plugin)
+            {
                 let mut args = FluentArgs::new();
                 args.set("name", id.clone());
                 let text = Localizer::new(self.boot.profile_config.ui.locale());

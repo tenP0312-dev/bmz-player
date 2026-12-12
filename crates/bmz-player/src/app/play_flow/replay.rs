@@ -67,6 +67,7 @@ impl WinitApp {
         };
         let key_mode = KeyMode::from_str_opt(&chart.mode).unwrap_or_default();
         let source = crate::judge_plugins::select_score_source(
+            &self.boot.app_paths,
             &self.boot.profile_paths,
             &self.boot.profile_config.play,
         );
@@ -241,6 +242,7 @@ impl WinitApp {
             return true;
         }
         let source = crate::judge_plugins::select_score_source(
+            &self.boot.app_paths,
             &self.boot.profile_paths,
             &self.boot.profile_config.play,
         );

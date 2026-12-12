@@ -565,8 +565,10 @@ score.db migration 31は、履歴を持たないclear-only日時を保存する
 ```text
 profiles/<profile_id>/
   score.db                      内蔵ルール（IR 向き）。プラグインのプレイは書かない
-  judges/<plugin_id>/score.db   スキーマは score.db と同じ（同じ migration）
-  judges/<plugin_id>/replay/    そのリプレイ
+  judges/<plugin_id>/score.db   スキーマは score.db と同じ（同じ migration）。種類を宣言しないプラグインの記録と `meta`
+  judges/<plugin_id>/score.kind-<id>.db
+                                種類を宣言するプラグインの、ゲージの種類ごとの記録（同じスキーマ）
+  judges/<plugin_id>/replay/    そのリプレイ（種類によらず共通）
 ```
 
 - `meta` 表：`plugin_id`・`plugin_version`・`rule_revision`・`wasm_sha256`・`abi_version`。
@@ -577,7 +579,7 @@ profiles/<profile_id>/
 - 記録の区分の列（`rule_mode`）は、プロファイルの内蔵ルールの設定によらず一定（Beatoraja）です。
 - ゲージの種類（[ABI](judge-plugin-abi.md#ゲージの種類の一覧issue-145)）：プラグインが種類を宣言しているとき、そのプレイで使った種類の `id` を、
   履歴（`score_history.gauge_option`）に `plugin-kind:<id>`、リプレイの `[judge_plugin].gauge_kind` に残します。宣言が無いプラグインは今までどおり（空 / 無し）です。
-  `gauge_type` と `gauge_value` は、種類が決める「スキンに見せる型」と実際の値です。最高記録（`score_best`）は種類ごとには分けず、同じ記録先の中でまとまります（履歴には種類が残ります）。
+  `gauge_type` と `gauge_value` は、種類が決める「スキンに見せる型」と実際の値です。自己ベスト・クリアランプ・リプレイのスロットは、種類ごとの記録先（`score.kind-<id>.db`）に分かれます（次の節）。
   リプレイの再生は、記録した種類で採点します。その種類が今のプラグインに無いときは、理由を付けて止めます。
 - リプレイには `[judge_plugin]`（`plugin_id`・`rule_revision`・`wasm_sha256`、ゲージの種類を宣言するプラグインでは `gauge_kind`）を書きます。
   再生は、選曲のスロット再生だけで対応しています。同じプラグインの `data/judges/<id>.wasm` があり、
@@ -588,12 +590,48 @@ profiles/<profile_id>/
   内蔵ルール（プロファイルの `rule_mode`）は、再生のときの設定が使われます。
 - プラグインのプレイでは、選曲画面の成績の更新・結果の IR 取得・IR ジョブの作成をしません
   （`StoredPlayResult.score_history_id` は 0、`score_data_changed` は偽）。結果画面は、バッジと「IR に送りません」の表示を出します（[rule.md](rule.md#判定プラグインの選び方)）。
-  選曲画面は、プラグインモードの間（モード選択の「プラグイン」に入っている間）、`judges/<plugin_id>/score.db`（区分は beatoraja で一定）の点数・ランプ・
-  リプレイのスロットだけを表示し、内蔵ルールの `score.db` は読みません。まだ記録が無いプラグインは、空の `score.db` を作って読みます。
+  選曲画面は、プラグインモードの間（モード選択の「プラグイン」に入っている間）、`judges/<plugin_id>/` の今選んでいる種類の記録先
+  （種類を宣言しないプラグインは `score.db`。区分は beatoraja で一定）の点数・ランプ・リプレイのスロットだけを表示し、内蔵ルールの `score.db` は読みません。まだ記録が無いプラグインは、空の `score.db` を作って読みます。
   プラグインのプレイが終わると、一覧をその DB から読み直します。
 - IR：`JudgeId::ir_eligible()` が偽の判定は、ジョブを作る所（`enqueue_ir_jobs`）、送る直前（`ensure_score_payload_allowed`）、
   コース送信（`course_rule_allows_ir`）、一括登録（履歴の `rule_mode` を見て投入しない）のどれでも止まります。
 - 戻すときは `judges/` を消すだけです。既存の `score.db` には触りません。
+
+### ゲージの種類ごとの自己ベスト（Issue #158）
+
+種類（`plugin-kind:<id>`）を宣言するプラグインでは、同じ曲を段位用のゲージと別の種類で遊んでも、ベストが1つにまとまらないよう、
+自己ベストとクリアランプを種類ごとの記録先に分けます。種類が鍵です（鍵＝ファイル名）。内蔵ルールの `score.db` と
+そのスキーマ、通常プレイの記録は変えません。`score_best` の鍵の列も増やしません。
+
+- 保存：選んだ種類の `judges/<plugin_id>/score.kind-<id>.db` に、履歴・最高記録・リプレイのスロットを書きます。
+  `judges/<plugin_id>/score.db` は、`meta`（`rule_revision` などの印）と、種類を宣言しないプラグインの記録を持ちます。
+- 選曲：今選んでいる種類（保存が無い・一覧に無いときはプラグインの既定の種類）の記録先を読みます。
+  種類を切り替えると、ランプ・スコア・リプレイのスロットはその種類のものになります。まだ遊んでいない種類は空です。
+- `rule_revision` が変わったとき、`score.db` と全部の `score.kind-<id>.db` を、同じ印で `score.rev<N>.db` /
+  `score.rev<N>.kind-<id>.db` に移します（消しません）。
+
+#### 既存の記録の移行
+
+種類を分ける前の `judges/<plugin_id>/score.db` は、プラグインの記録を開くとき（遊ぶ前と、選曲が読むとき）に1回だけ、次のように分けます。
+
+1. 履歴（`score_history.gauge_option`）に `plugin-kind:<id>` の行が1つでもあれば、先に `score.db` を
+   `judges/<plugin_id>/score.before-kind-split.db`（あれば `.1`、`.2` …。上書きしません）へ丸ごとバックアップします（`VACUUM INTO`）。
+2. 履歴にある種類ごとに、`score.kind-<id>.db` を作ります。その種類の履歴の行（id はそのまま）と、その履歴を参照する
+   リプレイのスロットを写し、自己ベスト・クリアランプ・回数を履歴から作り直します。ゴーストは元の最高記録のものを引き継ぎます。
+   一時ファイルに作ってから置くので、途中で止まっても半端な DB は残りません（次の起動でやり直します）。
+   `score.kind-<id>.db` がすでにあれば、その種類は触りません。
+3. `score.db` の `meta.gauge_kind_split = 1` を書きます。これがあれば、以降の起動では何もしません（2回目は何もしない）。
+
+元の `score.db` は変えません。今あるベストは「種類なし」として残りますが、種類を宣言するプラグインでは、選曲は種類ごとの記録先を読むので表示には使われません。
+種類が空の履歴（種類を宣言する前のプレイ、種類が宣言に無かった行）は、どの種類にも入らず `score.db` に残ります。
+
+戻し方（移行をやり直す・前の状態に戻す）：
+
+- 前の状態に戻す：アプリを止めて、`judges/<plugin_id>/` の `score.kind-*.db`（と `-wal` / `-shm`）を消し、
+  `score.before-kind-split.db` を `score.db` の名前に戻します。古い版のアプリは、種類ごとの記録先を読まず `score.db` に書きます。
+- 移行だけやり直す：`score.kind-*.db` を消し、`score.db` の印を消します
+  （`DELETE FROM meta WHERE key = 'gauge_kind_split';`）。次に開くときにバックアップを新しく採り、履歴から作り直します。
+- 種類ごとの記録先に書いた新しいプレイは、`score.db` には入りません。戻す前に必要なら、`score.kind-*.db` を別の場所へ控えてください。
 
 ## IR送信条件
 

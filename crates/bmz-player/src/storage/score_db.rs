@@ -35,7 +35,7 @@ mod database_replay;
 mod database_stats;
 mod device_best;
 mod reconcile;
-pub(crate) use reconcile::migrate_battle_as_bests;
+pub(crate) use reconcile::{migrate_battle_as_bests, rebuild_bests_from_history};
 mod rows;
 mod write;
 

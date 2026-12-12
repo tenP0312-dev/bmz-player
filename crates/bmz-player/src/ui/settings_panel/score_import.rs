@@ -99,10 +99,9 @@ pub(in crate::ui) fn build_replay_import_section(
     cancel: &mut bool,
     text: Localizer,
 ) {
-    SettingsSection::new(SettingsPage::Import, "beatoraja Replay Import (.brd)")
-        .info("beatoraja Replay Import (.brd)", "settings-info-replay-import")
+    SettingsSection::new(SettingsPage::Import, tr!(text, "settings-nav-replay-import"))
+        .info(tr!(text, "settings-nav-replay-import"), "settings-info-replay-import")
         .scope(tr!(text, "settings-scope-profile"))
-        .subpage(1)
         .id_salt("settings_replay_import")
         .show(ui, |ui| {
             ui.label("playerフォルダ、replayフォルダ、または単一の.brdファイルを指定します。");

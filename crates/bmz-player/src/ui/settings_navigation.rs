@@ -1,6 +1,6 @@
 use super::*;
+use crate::config::settings_catalog::SettingsTab;
 
-const PAGE_COUNT: usize = 21;
 const MENU_WINDOW_ID: &str = "settings_workspace";
 
 fn menu_collapse_id() -> egui::Id {
@@ -18,15 +18,20 @@ pub(super) fn open_menu_window(ctx: &egui::Context, visible: &mut bool) {
     }
 }
 
+/// 設定セクションの所属ページ。
+///
+/// 左の列の選択単位は [`SettingsPage::entry`] です。設定のページは5つのタブ
+/// （[`SettingsTab`]）にまとまり、同じタブのセクションが1本のリストに並びます。
+/// タブを選ぶと、そのタブの代表ページ（[`SettingsPage::tab_page`]）が選択されます。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum SettingsPage {
-    #[default]
     General,
     Profile,
     Audio,
     Video,
     InputDevices,
     KeyConfig,
+    #[default]
     Play,
     Select,
     Skin,
@@ -45,16 +50,50 @@ pub(super) enum SettingsPage {
 }
 
 impl SettingsPage {
+    /// このページが属する設定のタブ。タブに属さないページ（キー設定・スキン・ライセンス・ツール）は `None`。
+    pub(super) fn tab(self) -> Option<SettingsTab> {
+        Some(match self {
+            Self::Play => SettingsTab::Play,
+            Self::Audio | Self::Video => SettingsTab::DisplayAudio,
+            Self::InputDevices => SettingsTab::Input,
+            Self::Select | Self::Library | Self::Tables | Self::Import | Self::Ir => {
+                SettingsTab::SongsData
+            }
+            Self::General | Self::Profile | Self::Integration => SettingsTab::System,
+            Self::KeyConfig
+            | Self::Skin
+            | Self::Licenses
+            | Self::Downloads
+            | Self::SongMerge
+            | Self::CourseEditor
+            | Self::RandomTrainer
+            | Self::VideoExport
+            | Self::Debug => return None,
+        })
+    }
+
+    /// タブを選んだときに選択される代表ページ。
+    pub(super) const fn tab_page(tab: SettingsTab) -> Self {
+        match tab {
+            SettingsTab::Play => Self::Play,
+            SettingsTab::DisplayAudio => Self::Audio,
+            SettingsTab::Input => Self::InputDevices,
+            SettingsTab::SongsData => Self::Select,
+            SettingsTab::System => Self::General,
+        }
+    }
+
+    /// 左の列で選択される単位（タブの代表ページ、またはタブに属さないページ自身）。
+    pub(super) fn entry(self) -> Self {
+        self.tab().map_or(self, Self::tab_page)
+    }
+
+    /// プレイ中（Decide / Play）でも、アプリ設定を編集できるか。
+    ///
+    /// タブ単位で決める。表示・音とシステムは、従来の音声・映像・一般・連携と同じく編集できる。
+    /// システムのプロファイル管理は、セクション自身がプレイ中は無効になる。
     pub(super) fn editable_during_play(self) -> bool {
-        matches!(
-            self,
-            Self::General
-                | Self::Audio
-                | Self::Video
-                | Self::Integration
-                | Self::RandomTrainer
-                | Self::Debug
-        )
+        matches!(self.entry(), Self::Audio | Self::General | Self::RandomTrainer | Self::Debug)
     }
 
     /// 設定ではなく、サイドバーの「ツール」欄に並べるページ。
@@ -81,21 +120,15 @@ impl SettingsPage {
         !matches!(self, Self::CourseEditor | Self::VideoExport)
     }
 
-    pub(super) const ALL: [Self; PAGE_COUNT] = [
-        Self::General,
-        Self::Profile,
-        Self::Audio,
-        Self::Video,
-        Self::InputDevices,
-        Self::KeyConfig,
+    /// 左の列の選択項目（上から順）。ライセンスは列の下に固定して別に出す。
+    pub(super) const ENTRIES: [Self; 14] = [
         Self::Play,
+        Self::Audio,
+        Self::InputDevices,
         Self::Select,
+        Self::General,
+        Self::KeyConfig,
         Self::Skin,
-        Self::Library,
-        Self::Tables,
-        Self::Ir,
-        Self::Integration,
-        Self::Import,
         Self::Licenses,
         Self::Downloads,
         Self::SongMerge,
@@ -106,21 +139,12 @@ impl SettingsPage {
     ];
 
     fn label(self, text: Localizer) -> String {
+        if let Some(tab) = self.tab() {
+            return text.text(tab.label_key());
+        }
         text.text(match self {
-            Self::General => "settings-nav-general",
-            Self::Profile => "settings-nav-profile",
-            Self::Audio => "settings-nav-audio",
-            Self::Video => "settings-nav-video",
-            Self::InputDevices => "settings-input-title",
             Self::KeyConfig => "profile-key-config-title",
-            Self::Play => "settings-nav-play",
-            Self::Select => "settings-nav-select",
             Self::Skin => "settings-nav-skin",
-            Self::Library => "settings-nav-library",
-            Self::Integration => "settings-nav-integration",
-            Self::Import => "settings-nav-import",
-            Self::Tables => "settings-tables-title",
-            Self::Ir => "profile-ir-title",
             Self::Licenses => "menu-licenses",
             Self::Downloads => "downloads-title",
             Self::SongMerge => "merge-title",
@@ -128,25 +152,14 @@ impl SettingsPage {
             Self::RandomTrainer => "menu-random-trainer",
             Self::VideoExport => "chart-tools-export",
             Self::Debug => "menu-debug",
+            _ => unreachable!("tab pages are labelled by their tab"),
         })
-    }
-
-    fn subpages(self) -> &'static [&'static str] {
-        match self {
-            Self::Import => &[
-                "settings-score-import-title",
-                "settings-nav-replay-import",
-                "settings-song-import-title",
-            ],
-            _ => &[],
-        }
     }
 }
 
 #[derive(Clone, Default)]
 pub(super) struct SettingsNavigation {
     pub(super) page: SettingsPage,
-    subpages: [usize; PAGE_COUNT],
 }
 
 #[derive(Clone, Default)]
@@ -368,24 +381,42 @@ impl SettingsNavigation {
 
     pub(super) fn select(ctx: &egui::Context, page: SettingsPage) {
         let mut state = Self::load(ctx);
-        state.page = page;
+        state.page = page.entry();
         state.store(ctx);
-    }
-
-    fn subpage(&self) -> usize {
-        self.subpages[self.page as usize]
     }
 
     pub(super) fn accepts_key_capture(&self) -> bool {
         self.page == SettingsPage::KeyConfig
     }
+
+    /// ページを選び、そのページの `section_id`（`SettingsSection::id_salt` の値）の見出しまで、
+    /// 次に描くフレームで一度だけスクロールする。
+    pub(super) fn select_section(
+        ctx: &egui::Context,
+        page: SettingsPage,
+        section_id: &'static str,
+    ) {
+        Self::select(ctx, page);
+        ctx.data_mut(|data| {
+            data.insert_temp::<ScrollTarget>(
+                scroll_target_key(),
+                Some((page.entry(), egui::Id::new(section_id))),
+            );
+        });
+    }
+}
+
+/// 次に描くフレームでスクロールする見出し（ページ、セクションの ID）。
+type ScrollTarget = Option<(SettingsPage, egui::Id)>;
+
+fn scroll_target_key() -> egui::Id {
+    egui::Id::new("settings_scroll_target")
 }
 
 /// 設定セクションを選択中のページにだけ描画する。非表示のセクションは実行しない。
 /// ID は翻訳された見出しに依存せず、既存の widget namespace を維持する。
 pub(super) struct SettingsSection {
     page: SettingsPage,
-    subpage: usize,
     title: String,
     scope: String,
     id: egui::Id,
@@ -397,7 +428,6 @@ impl SettingsSection {
     pub(super) fn new(page: SettingsPage, title: impl Into<String>) -> Self {
         Self {
             page,
-            subpage: 0,
             title: title.into(),
             scope: String::new(),
             id: egui::Id::new(page),
@@ -421,17 +451,19 @@ impl SettingsSection {
         self
     }
 
-    pub(super) fn subpage(mut self, subpage: usize) -> Self {
-        self.subpage = subpage;
-        self
-    }
-
     pub(super) fn show(&self, ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
         let state = SettingsNavigation::load(ui.ctx());
-        if state.page != self.page || state.subpage() != self.subpage {
+        // 同じタブのセクションは、1本のリストに並べて出す。
+        if state.page.entry() != self.page.entry() {
             return;
         }
         let section = ui.push_id(self.id, |ui| {
+            let target = ui.ctx().data(|data| data.get_temp::<ScrollTarget>(scroll_target_key()));
+            if target.flatten().is_some_and(|(_, id)| id == self.id) {
+                ui.scroll_to_cursor(Some(egui::Align::TOP));
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp::<ScrollTarget>(scroll_target_key(), None));
+            }
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 ui.strong(&self.title);
@@ -489,7 +521,7 @@ pub(super) fn build_menu_window(
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
                                     ui.set_width(160.0);
-                                    for page in SettingsPage::ALL {
+                                    for page in SettingsPage::ENTRIES {
                                         if page == SettingsPage::Licenses || page.is_tool() {
                                             continue;
                                         }
@@ -498,7 +530,7 @@ pub(super) fn build_menu_window(
                                     }
                                     ui.separator();
                                     ui.weak(tr!(text, "menu-tools"));
-                                    for page in SettingsPage::ALL {
+                                    for page in SettingsPage::ENTRIES {
                                         if page.is_tool() {
                                             let label = page.label(text);
                                             ui.selectable_value(&mut navigation.page, page, label);
@@ -525,7 +557,7 @@ pub(super) fn build_menu_window(
                                 egui::ComboBox::from_id_salt("settings_category")
                                     .selected_text(navigation.page.label(text))
                                     .show_ui(ui, |ui| {
-                                        for page in SettingsPage::ALL {
+                                        for page in SettingsPage::ENTRIES {
                                             ui.selectable_value(
                                                 &mut navigation.page,
                                                 page,
@@ -538,23 +570,22 @@ pub(super) fn build_menu_window(
                         } else {
                             ui.heading(navigation.page.label(text));
                         }
-                        let subpages = navigation.page.subpages();
-                        if !subpages.is_empty() {
-                            let subpage = &mut navigation.subpages[navigation.page as usize];
-                            egui::ComboBox::from_id_salt(("settings_subpage", navigation.page))
-                                .selected_text(text.text(subpages[*subpage]))
-                                .show_ui(ui, |ui| {
-                                    for (index, key) in subpages.iter().enumerate() {
-                                        ui.selectable_value(subpage, index, text.text(key));
-                                    }
-                                });
-                        }
                         navigation.store(ctx);
+                        // 別のタブへ移ったら、使われなかったスクロール指定は捨てる。
+                        ctx.data_mut(|data| {
+                            let key = scroll_target_key();
+                            let stale = data
+                                .get_temp::<ScrollTarget>(key)
+                                .flatten()
+                                .is_some_and(|(page, _)| page != navigation.page.entry());
+                            if stale {
+                                data.insert_temp::<ScrollTarget>(key, None);
+                            }
+                        });
                         // スクロール領域自身はページ間で同じ矩形・同じ ID を
                         // 保持する。ページごとの差分は内側の名前空間へ閉じ込め、
                         // スクロール領域そのものの ID 変更診断を発生させない。
-                        let content_id =
-                            ("settings_content_body", navigation.page, navigation.subpage());
+                        let content_id = ("settings_content_body", navigation.page);
                         let contents = |ui: &mut egui::Ui| {
                             if course_stage_result && navigation.page != SettingsPage::Debug {
                                 ui.label(tr!(text, "settings-disabled-during-course-stage-result"));
@@ -844,9 +875,9 @@ mod tests {
     }
 
     #[test]
-    fn hidden_sections_do_not_run_and_subpage_selection_survives_navigation() {
+    fn sections_of_other_tabs_do_not_run_and_the_tab_shows_all_its_sections() {
         let ctx = egui::Context::default();
-        let navigation = SettingsNavigation { page: SettingsPage::KeyConfig, ..Default::default() };
+        let navigation = SettingsNavigation { page: SettingsPage::KeyConfig };
         navigation.store(&ctx);
         assert!(navigation.accepts_key_capture());
         SettingsNavigation::select(&ctx, SettingsPage::Audio);
@@ -858,10 +889,28 @@ mod tests {
             SettingsSection::new(SettingsPage::Audio, "hidden")
                 .show(ui, |_| panic!("hidden section ran"));
             SettingsSection::new(SettingsPage::InputDevices, "devices")
-                .show(ui, |_| panic!("wrong subpage ran"));
+                .show(ui, |_| panic!("other tab ran"));
             SettingsSection::new(SettingsPage::KeyConfig, "bindings").show(ui, |_| visible = true);
         });
         assert!(visible);
+
+        // 同じタブの別ページのセクションは、代表ページを選んでいれば1本のリストに並ぶ。
+        for (page, same_tab) in [
+            (SettingsPage::Audio, [SettingsPage::Audio, SettingsPage::Video]),
+            (SettingsPage::General, [SettingsPage::Profile, SettingsPage::Integration]),
+            (SettingsPage::Select, [SettingsPage::Import, SettingsPage::Ir]),
+        ] {
+            SettingsNavigation::select(&ctx, page);
+            let mut ran = Vec::new();
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for section_page in same_tab {
+                    SettingsSection::new(section_page, "section")
+                        .id_salt(section_page)
+                        .show(ui, |_| ran.push(section_page));
+                }
+            });
+            assert_eq!(ran, same_tab, "{page:?}");
+        }
     }
 
     #[test]
@@ -894,7 +943,7 @@ mod tests {
         };
 
         assert!(render(SettingsPage::Play, false));
-        for page in SettingsPage::ALL {
+        for page in SettingsPage::ENTRIES {
             assert_eq!(render(page, true), page == SettingsPage::Debug, "{page:?}");
         }
         assert!(render(SettingsPage::Play, false));
@@ -952,8 +1001,8 @@ mod tests {
         let text = Localizer::new(AppLocale::En);
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
         let keys = [
-            "settings-nav-general",
-            "settings-nav-import",
+            "settings-tab-play",
+            "settings-tab-system",
             "menu-tools",
             "downloads-title",
             "menu-debug",
@@ -985,12 +1034,177 @@ mod tests {
     }
 
     #[test]
-    fn ir_and_integration_pages_stack_sections_without_subpages() {
-        // 送信キューは IR 設定の下、Discord / OBS / スクリーンショットは縦に並べる。
-        for page in [SettingsPage::Ir, SettingsPage::Integration] {
-            assert!(page.subpages().is_empty(), "{page:?} should not have a subpage picker");
-            assert!(!page.owns_scroll(), "{page:?} should scroll as one page");
+    fn every_settings_page_belongs_to_one_tab_and_the_sidebar_lists_the_tabs_in_order() {
+        use crate::config::settings_catalog::SettingsTab;
+        // 左の列の設定タブは、カタログのタブと同じ順で、代表ページを1つずつ持つ。
+        let sidebar_tabs: Vec<_> =
+            SettingsPage::ENTRIES.iter().filter_map(|page| page.tab()).collect();
+        assert_eq!(sidebar_tabs, SettingsTab::ALL);
+        for tab in SettingsTab::ALL {
+            let page = SettingsPage::tab_page(tab);
+            assert_eq!(page.tab(), Some(tab));
+            assert_eq!(page.entry(), page);
         }
+        // タブに属さないページ（キー設定・スキン・ライセンス・ツール）は、それぞれ独立した項目。
+        for page in SettingsPage::ENTRIES {
+            if page.tab().is_none() {
+                assert_eq!(page.entry(), page);
+            }
+        }
+        // 旧ページはどれかのタブか、独立した項目に行き着く。
+        for page in [
+            SettingsPage::General,
+            SettingsPage::Profile,
+            SettingsPage::Audio,
+            SettingsPage::Video,
+            SettingsPage::InputDevices,
+            SettingsPage::KeyConfig,
+            SettingsPage::Play,
+            SettingsPage::Select,
+            SettingsPage::Skin,
+            SettingsPage::Library,
+            SettingsPage::Integration,
+            SettingsPage::Import,
+            SettingsPage::Tables,
+            SettingsPage::Ir,
+            SettingsPage::Licenses,
+        ] {
+            assert!(SettingsPage::ENTRIES.contains(&page.entry()), "{page:?}");
+            assert!(!page.owns_scroll(), "{page:?} scrolls inside the shared list");
+        }
+    }
+
+    #[test]
+    fn editing_during_play_is_decided_per_tab() {
+        // 従来の音声・映像・一般・連携は、プレイ中も編集できる。タブでは表示・音とシステム。
+        for page in [
+            SettingsPage::Audio,
+            SettingsPage::Video,
+            SettingsPage::General,
+            SettingsPage::Integration,
+            SettingsPage::Profile,
+            SettingsPage::RandomTrainer,
+            SettingsPage::Debug,
+        ] {
+            assert!(page.editable_during_play(), "{page:?}");
+        }
+        // それ以外（プレイ・入力・曲・データ・キー設定・スキン・ツール）は、プレイ中は編集できない。
+        for page in [
+            SettingsPage::Play,
+            SettingsPage::InputDevices,
+            SettingsPage::KeyConfig,
+            SettingsPage::Select,
+            SettingsPage::Library,
+            SettingsPage::Tables,
+            SettingsPage::Import,
+            SettingsPage::Ir,
+            SettingsPage::Skin,
+            SettingsPage::Licenses,
+            SettingsPage::Downloads,
+            SettingsPage::SongMerge,
+            SettingsPage::CourseEditor,
+            SettingsPage::VideoExport,
+        ] {
+            assert!(!page.editable_during_play(), "{page:?}");
+        }
+    }
+
+    /// 曲・データのタブに、データ移行の3機能（スコア・リプレイ・beatoraja の曲 DB）が
+    /// プルダウンなしの見出しとして並ぶ。ほかのタブには出ない。
+    #[test]
+    fn data_migration_features_are_separate_headings_of_the_songs_data_tab() {
+        let text = Localizer::new(AppLocale::En);
+        let titles = [
+            text.text("settings-score-import-title"),
+            text.text("settings-nav-replay-import"),
+            text.text("settings-song-import-title"),
+        ];
+        let shown = |page| {
+            let ctx = egui::Context::default();
+            SettingsNavigation::select(&ctx, page);
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let mut path = String::new();
+                    let mut kind = ScoreImportKind::default();
+                    let mut device = InputDeviceKind::Keyboard;
+                    let mut overwrite = false;
+                    let mut score_request = None;
+                    let mut replay_request = None;
+                    let mut song_request = None;
+                    let mut cancel = false;
+                    let mut song_import = SongImportUi::default();
+                    build_score_import_section(
+                        ui,
+                        &mut path,
+                        &mut kind,
+                        &mut device,
+                        "",
+                        "",
+                        &mut score_request,
+                        text,
+                    );
+                    build_replay_import_section(
+                        ui,
+                        &mut path,
+                        &mut device,
+                        &mut overwrite,
+                        "",
+                        "",
+                        None,
+                        &mut replay_request,
+                        &mut cancel,
+                        text,
+                    );
+                    build_song_import_section(
+                        ui,
+                        &mut song_import,
+                        &mut song_request,
+                        &mut cancel,
+                        text,
+                    );
+                });
+                texts = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(label) => Some(label.galley.job.text.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            }
+            texts
+        };
+        // どの移行機能も、サブページの切り替え（プルダウン）なしで同時に見える。
+        let on_tab = shown(SettingsPage::Select);
+        for title in &titles {
+            assert!(on_tab.contains(title), "{title:?} missing from {on_tab:?}");
+        }
+        // データ移行のどのページ名でも、同じタブが開く。
+        assert_eq!(shown(SettingsPage::Import), on_tab);
+        for page in [SettingsPage::Play, SettingsPage::Audio, SettingsPage::General] {
+            let other = shown(page);
+            assert!(titles.iter().all(|title| !other.contains(title)), "{page:?}");
+        }
+    }
+
+    #[test]
+    fn data_migration_opens_the_songs_and_data_tab_at_its_heading() {
+        let ctx = egui::Context::default();
+        SettingsNavigation::select_section(&ctx, SettingsPage::Import, "settings_score_import");
+        assert_eq!(SettingsNavigation::load(&ctx).page, SettingsPage::Select);
+        assert!(
+            ctx.data(|data| data.get_temp::<ScrollTarget>(scroll_target_key())).flatten().is_some()
+        );
+        // 見出しが描かれると、スクロール指定は一度で消える。
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            SettingsSection::new(SettingsPage::Import, "Import")
+                .id_salt("settings_score_import")
+                .show(ui, |_| {});
+        });
+        assert!(
+            ctx.data(|data| data.get_temp::<ScrollTarget>(scroll_target_key())).flatten().is_none()
+        );
     }
 
     #[test]
@@ -1166,11 +1380,14 @@ mod tests {
             })
         };
         for page in [
-            SettingsPage::Library,
-            SettingsPage::Tables,
-            SettingsPage::Ir,
-            SettingsPage::Library,
+            SettingsPage::Play,
+            SettingsPage::Audio,
+            SettingsPage::InputDevices,
+            SettingsPage::Select,
+            SettingsPage::General,
+            SettingsPage::Select,
             SettingsPage::KeyConfig,
+            SettingsPage::Skin,
             SettingsPage::Downloads,
             SettingsPage::SongMerge,
             SettingsPage::CourseEditor,

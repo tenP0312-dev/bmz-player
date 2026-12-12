@@ -7,7 +7,7 @@ pub(in crate::ui::profile_panel) fn build_profile_ui_section(
     let profile = &mut *section.profile;
     let show_fps = &mut *section.show_fps;
     let mut text = section.text;
-    SettingsSection::new(SettingsPage::General, tr!(text, "profile-ui-title"))
+    SettingsSection::new(SettingsPage::Video, tr!(text, "profile-ui-title"))
         .scope(tr!(text, "settings-scope-profile"))
         .id_salt("profile_ui")
         .show(ui, |ui| {

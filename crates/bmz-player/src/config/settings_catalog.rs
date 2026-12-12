@@ -20,6 +20,23 @@ pub enum SettingsTab {
     System,
 }
 
+impl SettingsTab {
+    /// BMZ メニューの左の列に並べる順。
+    pub const ALL: [Self; 5] =
+        [Self::Play, Self::DisplayAudio, Self::Input, Self::SongsData, Self::System];
+
+    /// タブ名の Fluent キー（BMZ メニューの左の列と見出し）。
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Play => "settings-tab-play",
+            Self::DisplayAudio => "settings-tab-display-audio",
+            Self::Input => "settings-tab-input",
+            Self::SongsData => "settings-tab-songs-data",
+            Self::System => "settings-tab-system",
+        }
+    }
+}
+
 /// 項目の保存先。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsScope {
@@ -189,7 +206,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::SevenToNineRuleMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::LnModePolicy, SettingsHeading::Layout, true),
     profile(SettingsEntryId::Target, SettingsHeading::Layout, true),
-    profile(SettingsEntryId::ChartReplicationMode, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::ChartReplicationMode, SettingsHeading::SelectSongs, true),
     profile(SettingsEntryId::SessionMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::BgaMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::BgaExpand, SettingsHeading::Layout, true),

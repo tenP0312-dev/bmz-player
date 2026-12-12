@@ -858,7 +858,7 @@ BMZ IR の管理画面で「クライアントバージョン」を開き、投�
 ### CLI
 
 `bmz-player ir login|logout|status|ranking|sync|upload-local|download-scores|attest-submitted|cleanup-imported|cleanup-duplicate|rivals|device-key|replay`です。
-「BMZ メニュー → IR」からもログインできます。
+「BMZ メニュー → 曲・データ → IR」からもログインできます。
 
 ### 送信queue
 
@@ -990,7 +990,7 @@ payloadと署名は次のとおりです。
 
 ### BMZ メニューからの操作
 
-「BMZ メニュー → IR」の「スコアの一括操作」と「IR送信キュー」は、CLIと共通の`ir::manual`（`upload_local_batch` / `upload_local_all` / `sync_jobs` / `download_scores` / `resend_job` / `resend_failed_jobs`）で処理します。CLIは進捗の通知を出力へ変換するだけです。
+「BMZ メニュー → 曲・データ → IR」の「スコアの一括操作」と「IR送信キュー」は、CLIと共通の`ir::manual`（`upload_local_batch` / `upload_local_all` / `sync_jobs` / `download_scores` / `resend_job` / `resend_failed_jobs`）で処理します。CLIは進捗の通知を出力へ変換するだけです。
 
 - 対象はprimary providerだけです。ローカルスコアの一括送信はBMZ IR、スコアの取得はBMZ IRとBMS-IRに対応します。未ログインやアカウントが決まっていない間は、ボタンを無効にします。
 - 「ローカルスコアを一括送信」は`ir upload-local --all`と同じ完走モードで、`include_replay`と`include_course_stages`はCLIの既定値（どちらもfalse）です。

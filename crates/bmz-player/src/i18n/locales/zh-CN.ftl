@@ -1172,6 +1172,11 @@ course-editor-discard-body = 「{ $title }」的更改尚未保存。放弃后�
 course-editor-discard-confirm = 放弃更改
 
 ## Settings navigation
+settings-tab-play = 游玩
+settings-tab-display-audio = 显示 · 音频
+settings-tab-input = 输入
+settings-tab-songs-data = 曲目 · 数据
+settings-tab-system = 系统
 settings-nav-general = 常规
 settings-nav-profile = 配置档案
 settings-nav-audio = 音频

@@ -84,4 +84,4 @@ SLOW 较多时向负方向调整，FAST 较多时向正方向调整。
 选择“阈值 (ms)”时，在“FAST/SLOW 显示阈值 (ms)”中指定 PGREAT 偏差多少时显示。设为 0 时，只要按键稍早或稍晚就会显示。
 偏差小于阈值的 PGREAT 也不会显示皮肤中的毫秒偏差。
 
-在选曲画面的 **设置 → 判定** 中，也可以用“FAST/SLOW MODE”和“FAST/SLOW LIMIT”更改相同的设置。
+在选曲画面的 **设置 → 游玩 → 判定** 中，也可以用“FAST/SLOW MODE”和“FAST/SLOW LIMIT”更改相同的设置。

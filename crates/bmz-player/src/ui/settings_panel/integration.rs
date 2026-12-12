@@ -76,14 +76,26 @@ pub(super) fn build_integration_settings_sections(
             });
         });
 
-    SettingsSection::new(SettingsPage::Integration, "Discord")
+    SettingsSection::new(SettingsPage::General, "Discord")
         .info("Discord", "settings-info-discord")
         .scope(tr!(text, "settings-scope-app"))
+        .id_salt("settings_discord")
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut config.discord.enabled, "Rich Presence")
-                    .info("Rich Presence", "settings-discord-rich-presence-help");
-                setting_help(ui, text, "Rich Presence", "settings-discord-rich-presence-help");
+                ui.checkbox(
+                    &mut config.discord.enabled,
+                    tr!(text, "settings-discord-rich-presence"),
+                )
+                .info(
+                    tr!(text, "settings-discord-rich-presence"),
+                    "settings-discord-rich-presence-help",
+                );
+                setting_help(
+                    ui,
+                    text,
+                    &text.text("settings-discord-rich-presence"),
+                    "settings-discord-rich-presence-help",
+                );
             });
             ui.checkbox(
                 &mut config.discord.show_song_details,
@@ -93,8 +105,9 @@ pub(super) fn build_integration_settings_sections(
         });
 
     #[cfg(windows)]
-    SettingsSection::new(SettingsPage::Integration, "oraja_helper")
+    SettingsSection::new(SettingsPage::General, "oraja_helper")
         .scope(tr!(text, "settings-scope-app"))
+        .id_salt("settings_oraja_helper")
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let label = tr!(text, "settings-oraja-helper-enabled");
@@ -112,7 +125,7 @@ pub(super) fn build_integration_settings_sections(
         text,
     );
 
-    SettingsSection::new(SettingsPage::Integration, tr!(text, "settings-screenshot-title"))
+    SettingsSection::new(SettingsPage::General, tr!(text, "settings-screenshot-title"))
         .info(tr!(text, "settings-screenshot-title"), "settings-info-screenshot")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_screenshot")

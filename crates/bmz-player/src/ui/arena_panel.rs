@@ -16,8 +16,9 @@ pub(super) fn build_arena_section(
     use crate::arena::OpenError;
     use bmz_arena::{ConnectionStatus, DisconnectReason, RefusalKind};
 
-    SettingsSection::new(SettingsPage::Ir, tr!(text, "arena-title"))
+    SettingsSection::new(SettingsPage::Select, tr!(text, "arena-title"))
         .info(tr!(text, "arena-title"), "arena-help")
+        .scope(tr!(text, "settings-scope-profile"))
         .id_salt("profile_arena")
         .show(
         ui,

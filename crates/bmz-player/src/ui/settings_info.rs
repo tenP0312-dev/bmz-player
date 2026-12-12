@@ -339,7 +339,6 @@ mod tests {
         }
         assert!(SettingsPage::Play.has_info_pane());
         assert!(SettingsPage::Audio.has_info_pane());
-        assert!(SettingsPage::Video.has_info_pane());
         assert!(SettingsPage::Select.has_info_pane());
         assert!(SettingsPage::General.has_info_pane());
         assert!(!SettingsPage::KeyConfig.has_info_pane());

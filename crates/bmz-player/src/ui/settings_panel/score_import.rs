@@ -10,7 +10,7 @@ pub(in crate::ui) fn build_score_import_section(
     request: &mut Option<ScoreImportRequest>,
     text: Localizer,
 ) {
-    SettingsSection::new(SettingsPage::Import, tr!(text, "settings-score-import-title"))
+    SettingsSection::new(SettingsPage::Select, tr!(text, "settings-score-import-title"))
         .info(tr!(text, "settings-score-import-title"), "settings-info-score-import")
         .scope(tr!(text, "settings-scope-profile"))
         .id_salt("settings_score_import")
@@ -99,7 +99,7 @@ pub(in crate::ui) fn build_replay_import_section(
     cancel: &mut bool,
     text: Localizer,
 ) {
-    SettingsSection::new(SettingsPage::Import, tr!(text, "settings-nav-replay-import"))
+    SettingsSection::new(SettingsPage::Select, tr!(text, "settings-nav-replay-import"))
         .info(tr!(text, "settings-nav-replay-import"), "settings-info-replay-import")
         .scope(tr!(text, "settings-scope-profile"))
         .id_salt("settings_replay_import")

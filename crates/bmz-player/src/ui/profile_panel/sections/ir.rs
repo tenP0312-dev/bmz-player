@@ -11,7 +11,7 @@ pub(in crate::ui::profile_panel) fn build_profile_ir_section(
     let ir_device_key = &mut *section.ir_device_key;
     let ir_manual = &mut *section.ir_manual;
     let profile_root = section.profile_root;
-    SettingsSection::new(SettingsPage::Ir, tr!(text, "profile-ir-title"))
+    SettingsSection::new(SettingsPage::Select, tr!(text, "profile-ir-title"))
         .info(tr!(text, "profile-ir-title"), "settings-info-ir")
         .scope(tr!(text, "settings-scope-profile"))
         .id_salt("profile_ir")

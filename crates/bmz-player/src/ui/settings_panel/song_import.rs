@@ -345,7 +345,7 @@ pub(in crate::ui) fn build_song_import_section(
     cancel: &mut bool,
     text: Localizer,
 ) {
-    SettingsSection::new(SettingsPage::Import, tr!(text, "settings-song-import-title"))
+    SettingsSection::new(SettingsPage::Select, tr!(text, "settings-song-import-title"))
         .info(tr!(text, "settings-song-import-title"), "settings-song-import-help")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_song_import")

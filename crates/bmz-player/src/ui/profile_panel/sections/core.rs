@@ -9,7 +9,7 @@ pub(in crate::ui::profile_panel) fn build_profile_basic_section(
     let profile = &mut *section.profile;
     let unrestricted = section.unrestricted;
     let text = section.text;
-    SettingsSection::new(SettingsPage::Profile, tr!(text, "profile-basic-title"))
+    SettingsSection::new(SettingsPage::General, tr!(text, "profile-basic-title"))
         .info(tr!(text, "profile-basic-title"), "settings-info-profile-basic")
         .scope(tr!(text, "settings-scope-profile"))
         .id_salt("profile_basic")

@@ -1181,6 +1181,11 @@ course-editor-discard-body = Changes to { $title } have not been saved. Discarde
 course-editor-discard-confirm = Discard
 
 ## Settings navigation
+settings-tab-play = Gameplay
+settings-tab-display-audio = Display & Audio
+settings-tab-input = Input
+settings-tab-songs-data = Songs & Data
+settings-tab-system = System
 settings-nav-general = General
 settings-nav-profile = Profile
 settings-nav-audio = Audio

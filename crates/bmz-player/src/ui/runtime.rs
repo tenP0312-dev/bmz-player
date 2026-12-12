@@ -152,10 +152,14 @@ impl EguiLayer {
         tracing::info!("egui advanced settings opened from select");
     }
 
-    /// 選曲画面の設定フォルダから、BMZ メニューのデータ移行ページを開く。
+    /// 選曲画面の設定フォルダから、BMZ メニューの「曲・データ」タブのデータ移行（スコアのインポート）を開く。
     pub fn open_data_migration(&mut self) {
         self.open_bmz_menu();
-        SettingsNavigation::select(&self.ctx, SettingsPage::Import);
+        SettingsNavigation::select_section(
+            &self.ctx,
+            SettingsPage::Import,
+            "settings_score_import",
+        );
         tracing::info!("egui data migration opened from select");
     }
 
@@ -730,16 +734,6 @@ impl EguiLayer {
                             save_app_config |= profile_settings_actions.save_app_config;
                             key_config_action = profile_settings_actions.key_config_action;
                             profile_action = profile_settings_actions.profile_action;
-                            // Decide / Play 中は IR 設定と同様に、一括操作・再送信を開かない。
-                            if settings_editable {
-                                build_arena_section(ui, arena, profile_config, profile_root, text);
-                                build_ir_queue_section(
-                                    ui,
-                                    &profile_config.ir,
-                                    &mut self.ir_manual,
-                                    text,
-                                );
-                            }
                             let settings_actions = build_settings_panel(
                                 ui,
                                 window,
@@ -791,6 +785,37 @@ impl EguiLayer {
                             cancel_replay_import = settings_actions.cancel_replay_import;
                             song_import_request = settings_actions.song_import_request;
                             cancel_song_import = settings_actions.cancel_song_import;
+                            // アプリ設定のセクションの後に並べるプロファイル設定
+                            // （入力デバイスの後の入力、データ移行の後の IR、映像の後の言語と UI）。
+                            let late_actions = build_profile_settings_panel_late(
+                                ui,
+                                ProfileSettingsPanelContext {
+                                    app_paths,
+                                    profile: profile_config,
+                                    app_config,
+                                    show_fps,
+                                    ir_login,
+                                    ir_device_key: &mut self.ir_device_key,
+                                    ir_manual: &mut self.ir_manual,
+                                    profile_manager: &mut self.profile_manager,
+                                    key_config: &mut self.key_config,
+                                    profile_root,
+                                    unrestricted: settings_editable,
+                                    text,
+                                },
+                            );
+                            save_profile_config |= late_actions.save;
+                            save_app_config |= late_actions.save_app_config;
+                            // Decide / Play 中は IR 設定と同様に、一括操作・再送信を開かない。
+                            if settings_editable {
+                                build_arena_section(ui, arena, profile_config, profile_root, text);
+                                build_ir_queue_section(
+                                    ui,
+                                    &profile_config.ir,
+                                    &mut self.ir_manual,
+                                    text,
+                                );
+                            }
                             SettingsSection::new(
                                 SettingsPage::Select,
                                 tr!(text, "delete-score-section-title"),
@@ -888,7 +913,10 @@ impl EguiLayer {
                     build_ir_confirm_modal(ctx, &profile_config.ir, &mut self.ir_manual, text);
                 }
                 let navigation = SettingsNavigation::load(ctx);
-                if !menu_expanded || navigation.page != SettingsPage::Ir || !settings_editable {
+                if !menu_expanded
+                    || navigation.page.entry() != SettingsPage::Select
+                    || !settings_editable
+                {
                     self.ir_manual.queue_hidden();
                 }
                 if !menu_expanded || !navigation.accepts_key_capture() {

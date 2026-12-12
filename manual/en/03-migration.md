@@ -6,7 +6,7 @@ BMZ Player does not change the original software's files, so you can keep using 
 ## 1. Register your song folders
 
 First, register the BMS folders you used with LR2 or beatoraja in BMZ Player.
-Add the same folders in Settings → **Library** → **Song Folders (BMS)**.
+Add the same folders in Settings → **Songs & Data** → **Song Folders (BMS)**.
 You do not need to copy the song files.
 
 **Wait until the songs have finished loading before you import scores.**
@@ -21,7 +21,7 @@ If you used beatoraja, you can import its song database (`songdata.db`) after re
 You can use your songs on the select screen right away, without rescanning the song folders.
 Even if you skip this step, scanning the song folders registers the same songs.
 
-1. Open Settings → **Data import** and switch the selector at the top to "Import beatoraja song database".
+1. Open Settings → **Songs & Data** → **Import beatoraja song database**.
 2. Press "Choose songdata.db…" and select beatoraja's `songdata.db`. You can also choose the folder.
 3. If you moved your songs, or you are importing between Mac and Windows, press "Add replacement" and enter a path replacement.
    The first part of the beatoraja path is replaced with the BMZ Player path (for example, `/Volumes/BMS` → `E:\BMS`).
@@ -40,7 +40,7 @@ Notes:
 
 ## 2. Import scores
 
-Open Settings → **Data import** → **Import Scores**.
+Open Settings → **Songs & Data** → **Import Scores**.
 
 1. Press **Choose file…** and select the score file from the original software.
 
@@ -62,7 +62,7 @@ LR2 and beatoraja player totals also include play time, judgement counts, and ma
 
 Select beatoraja’s `score.db` in its original location to include the player’s history and favorites. Versions up to 0.8.8 store favorites in `songdata.db` in the installation folder. Version 0.8.9 uses `songreview.db` in the player folder. If you moved a backup, you can select the history or favorites database separately. Imported songs and charts appear in Favorites on the song selection screen.
 
-To put imported scores on IR as well, log in as described in [Join the internet ranking (IR)](02-setup.md), then use "Upload all local scores" in Settings → **IR**.
+To put imported scores on IR as well, log in as described in [Join the internet ranking (IR)](02-setup.md), then use "Upload all local scores" in Settings → **Songs & Data** → **IR**.
 
 ### If imported scores do not appear
 
@@ -81,8 +81,8 @@ See [Play options](05-play-options.md) for details about rules.
 ## 3. Import replays (beatoraja)
 
 You can also import beatoraja replays.
-In Settings → **Data import**, switch the page at the top to **Replay import**,
-then select beatoraja's `player/<player name>` folder, its `replay` folder, or a single `.brd` file.
+In Settings → **Songs & Data** → **Replay import**,
+select beatoraja's `player/<player name>` folder, its `replay` folder, or a single `.brd` file.
 
 ## 4. Move your skins
 

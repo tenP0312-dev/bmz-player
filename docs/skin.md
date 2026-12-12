@@ -3037,7 +3037,7 @@ Lua と JSON の構文と例は [宣言形式の詳細パネル](select-detail-m
 トグルであり、表示時間制御のCONSTANTはevent 400のままです。
 項目・適用条件・操作設計は[DETAIL OPTIONS仕様](select-detail-options.md)を参照します。
 
-「BMZ メニュー → 選曲 → 実験的な詳細オプション」（`[select].experimental_detail_options`、既定false）がONかつ、JSON documentのルート
+「BMZ メニュー → 曲・データ → 実験的な詳細オプション」（`[select].experimental_detail_options`、既定false）がONかつ、JSON documentのルート
 （Luaでは返却するskin table）で`"bmzDetailOptions": 1`と`"bmzDetailOptionsNumbers": true`を
 明示した選曲スキン（type 5）で、新詳細の表示と2パネル入力を有効にします。
 Numbers宣言は数値行の現在値を表示でき、本体の数値編集操作に対応することを表します。

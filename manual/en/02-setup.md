@@ -39,7 +39,7 @@ A sample song is included for testing. Try selecting and playing it.
 - For 7 keys, the keys are **Z S X D C F V** and the turntable is **Left Shift / Left Ctrl**.
 - To quit, hold **Esc** at the top level of the song select screen. Inside a folder, each press of Esc closes the folder.
 
-Press **F1** to open the **BMZ Menu**. Pick a category from the list on the left to show its settings on the right.
+Press **F1** to open the **BMZ Menu**. Pick an item from the list on the left to show its settings on the right. The list has five tabs (Gameplay, Display & Audio, Input, Songs & Data, and System), plus Key Config, Skins, and Tools. Each tab is a single list divided by headings. The "Application-wide" or "Per profile" label next to a heading shows where those settings are saved.
 Settings are saved automatically when you change them, so there is no save button to press.
 
 ## 3. Register your song folders
@@ -48,11 +48,11 @@ Choose a folder for your BMS files and register it in BMZ Player.
 
 1. Create a folder for BMS anywhere on your computer (for example, `D:\BMS`).
 2. Put the songs you downloaded into it, one folder per song. You can group them into subfolders.
-3. Open Settings → **Library** → **Song Folders (BMS)**, press **Choose folder…**, and add the folder you created.
+3. Open Settings → **Songs & Data** → **Song Folders (BMS)**, press **Choose folder…**, and add the folder you created.
 
 The added folder is loaded automatically, and its songs appear on the song select screen.
 When you add more songs later, select the folder on the song select screen and press **F5**,
-or press **Rescan library** in Settings → Library.
+or press **Rescan library** in Settings → Songs & Data.
 
 ### Where to find songs
 
@@ -69,7 +69,7 @@ A difficulty table is a community-made list of BMS charts sorted by difficulty.
 Popular difficulty tables are registered in BMZ Player from the start.
 Open the **Difficulty Tables** folder on the song select screen to see songs grouped by level.
 
-To use another table, enter its URL in Settings → **Difficulty Tables** and add it.
+To use another table, enter its URL in Settings → **Songs & Data** → **Difficulty Tables** and add it.
 
 Difficulty tables also show charts you do not have yet.
 Select one of them and confirm to open its download page in your browser.
@@ -97,11 +97,11 @@ To change bindings, open Settings → **Key Config**.
 3. Press the button next to the action, then press the key or button you want to use.
 
 Press Esc to cancel, or Delete / Backspace to remove a binding.
-If your controller does not respond, check that it is connected in Settings → **Input Devices**.
+If your controller does not respond, check that it is connected in Settings → **Input**.
 
 ## 6. Check the sound
 
-If there is no sound, or the sound cuts out, check the output in Settings → **Audio**.
+If there is no sound, or the sound cuts out, check the output in Settings → **Display & Audio**.
 
 1. In **Output device**, choose your speakers or headphones.
 2. Press **Apply**. Audio settings take effect only after you press Apply.
@@ -139,7 +139,7 @@ BMZ Player can load beatoraja skins (JSON and Lua) and LR2 skins (CSV).
 With an IR account, your scores are registered in an online ranking where you can compare them with other players. This is optional.
 
 1. Create an account with **Register** on [BMZ IR](https://bmz-player.hyrorre.workers.dev/en).
-2. In BMZ Player, open Settings → **IR**, enter your email and password in the BMZ IR section, and press **Log in**.
+2. In BMZ Player, open Settings → **Songs & Data** → **IR**, enter your email and password in the BMZ IR section, and press **Log in**.
 
 After you log in, your scores are submitted automatically.
 BMZ Player also supports rianIR and BMS-IR, and you can log in to them on the same page.
@@ -162,7 +162,7 @@ To check an ineligible Bokutachi chart again, select its score in the send queue
 
 ### Uploading and downloading past scores
 
-Settings → **IR** → "Bulk score operations" offers two actions.
+Settings → **Songs & Data** → **IR** → "Bulk score operations" offers two actions.
 
 - "Upload all local scores": sends the scores stored on this PC to your Primary IR. Use it to put scores imported from LR2 or beatoraja on IR.
 - "Download scores from IR": imports your own scores stored on IR into this PC. Use it to bring scores played on another PC up to date.

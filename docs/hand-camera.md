@@ -15,7 +15,7 @@ Issue: [#135](https://github.com/tenP0312-dev/bmz-player/issues/135)。
 | [bmz-skin-document](../crates/bmz-skin-document/src/schema/play.rs) | スキンの`camera`部品のschemaと切り抜き範囲の検証 |
 | [bmz-player `hand_camera`](../crates/bmz-player/src/hand_camera.rs) | カメラを開く条件の判断、最新フレームの表示への受け渡し、BGA枠用の切り出し |
 | [設定](../crates/bmz-player/src/config/hand_camera.rs) | 本体共通の設定と範囲の丸め |
-| [設定UI](../crates/bmz-player/src/ui/settings_panel/hand_camera.rs) | 「映像」ページの節 |
+| [設定UI](../crates/bmz-player/src/ui/settings_panel/hand_camera.rs) | 「表示・音」タブの「手元カメラ」節 |
 
 gameplayスレッドと音声には関わりません（[gameplay-runtime.md](gameplay-runtime.md)）。
 取得は専用スレッド `bmz-camera` だけが行い、window / 描画スレッドはデバイスを開かず、待たず、

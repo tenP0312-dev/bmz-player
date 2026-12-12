@@ -1173,6 +1173,11 @@ course-editor-discard-body = 「{ $title }」的變更尚未儲存。捨棄後�
 course-editor-discard-confirm = 捨棄變更
 
 ## Settings navigation
+settings-tab-play = 遊玩
+settings-tab-display-audio = 顯示 · 音訊
+settings-tab-input = 輸入
+settings-tab-songs-data = 曲目 · 資料
+settings-tab-system = 系統
 settings-nav-general = 一般
 settings-nav-profile = 個人檔案
 settings-nav-audio = 音訊

@@ -16,7 +16,7 @@ By default, KEY1 to KEY7 are **Z S X D C F V**, and E1 to E4 are **Q W E R**.
 Click the triangle on the left of the BMZ Menu title bar to collapse or expand the menu.
 
 Assign a shortcut in Key Config → Common / Song Selection → RANDOM TRAINER to open the tool directly. No key is assigned by default.
-In Settings → **Song selection**, set **ESC hold time to return to mode select (ms)** to 0 to return to mode select with a single press.
+In Settings → **Songs & Data**, set **ESC hold time to return to mode select (ms)** to 0 to return to mode select with a single press.
 Register another profile under Rivals on the same page to compare against past scores. Press 7 to cycle rivals and F5 to reload.
 
 Screenshot filenames start with the capture date and time. Decide and Play add the song title and
@@ -48,7 +48,7 @@ Arena connects to BMS-IR Arena and goes to song select. If you are not logged in
 - **Quit**: asks for confirmation. Choose "Quit" to close BMZ Player.
 
 To go back to mode select from song select, tap E4 and choose "Back to mode select" in the quick menu, or hold Esc at the top level.
-To start at song select without the title and mode select, turn on **Skip the title and mode select** in Settings → **General**.
+To start at song select without the title and mode select, turn on **Skip the title and mode select** in Settings → **System**.
 
 ## Song select
 

@@ -1,8 +1,26 @@
 use super::*;
 
+/// プロファイル設定のセクションのうち、アプリ設定のセクションより前に並べるもの。
 pub(in crate::ui) fn build_profile_settings_panel(
     ui: &mut egui::Ui,
     context: ProfileSettingsPanelContext<'_>,
+) -> ProfileSettingsPanelActions {
+    build_profile_settings_part(ui, context, false)
+}
+
+/// プロファイル設定のセクションのうち、アプリ設定のセクションの後に並べるもの
+/// （入力・IR・言語と UI）。タブの中で、保存先ごとのセクションを機能順に並べるために分ける。
+pub(in crate::ui) fn build_profile_settings_panel_late(
+    ui: &mut egui::Ui,
+    context: ProfileSettingsPanelContext<'_>,
+) -> ProfileSettingsPanelActions {
+    build_profile_settings_part(ui, context, true)
+}
+
+fn build_profile_settings_part(
+    ui: &mut egui::Ui,
+    context: ProfileSettingsPanelContext<'_>,
+    late: bool,
 ) -> ProfileSettingsPanelActions {
     let ProfileSettingsPanelContext {
         app_paths,
@@ -27,6 +45,7 @@ pub(in crate::ui) fn build_profile_settings_panel(
     let save_clicked = false;
     let readonly_profile = (!unrestricted).then(|| profile.clone());
     let readonly_app_config = (!unrestricted).then(|| app_config.clone());
+    let mut profile_action = None;
     let mut section = ProfileSectionContext {
         profile,
         app_config,
@@ -44,31 +63,36 @@ pub(in crate::ui) fn build_profile_settings_panel(
         key_config_action: None,
     };
 
-    if !section.unrestricted && !SettingsNavigation::load(ui.ctx()).page.editable_during_play() {
-        ui.label(tr!(section.text, "profile-settings-restricted"));
-        ui.separator();
+    if late {
+        build_profile_input_section(ui, &mut section);
+        build_profile_ir_section(ui, &mut section);
+        build_profile_ui_section(ui, &mut section);
+    } else {
+        if !section.unrestricted && !SettingsNavigation::load(ui.ctx()).page.editable_during_play()
+        {
+            ui.label(tr!(section.text, "profile-settings-restricted"));
+            ui.separator();
+        }
+        build_profile_basic_section(ui, &mut section);
+        let manager_action = build_profile_manager_section(
+            ui,
+            app_paths,
+            section.profile,
+            section.profile_manager,
+            section.unrestricted,
+            section.text,
+        );
+        profile_action = manager_action;
+        build_profile_volume_section(ui, &mut section);
+        build_profile_judge_section(ui, &mut section);
+        build_profile_play_section(ui, &mut section);
+        build_profile_display_section(ui, &mut section);
+        build_profile_select_section(ui, &mut section);
+        build_profile_rival_section(ui, app_paths, &mut section);
+        build_profile_key_config_section(ui, &mut section);
+        build_profile_replay_section(ui, &mut section);
+        build_profile_system_sound_section(ui, &mut section);
     }
-    build_profile_basic_section(ui, &mut section);
-    let profile_action = build_profile_manager_section(
-        ui,
-        app_paths,
-        section.profile,
-        section.profile_manager,
-        section.unrestricted,
-        section.text,
-    );
-    build_profile_volume_section(ui, &mut section);
-    build_profile_judge_section(ui, &mut section);
-    build_profile_play_section(ui, &mut section);
-    build_profile_display_section(ui, &mut section);
-    build_profile_select_section(ui, &mut section);
-    build_profile_rival_section(ui, app_paths, &mut section);
-    build_profile_input_section(ui, &mut section);
-    build_profile_key_config_section(ui, &mut section);
-    build_profile_replay_section(ui, &mut section);
-    build_profile_system_sound_section(ui, &mut section);
-    build_profile_ir_section(ui, &mut section);
-    build_profile_ui_section(ui, &mut section);
 
     if let Some(readonly) = readonly_profile {
         restore_restricted_profile_settings(section.profile, readonly);
@@ -93,7 +117,7 @@ mod tests {
     #[test]
     fn general_fps_checkbox_remains_editable_and_persisted_during_play() {
         let ctx = egui::Context::default();
-        SettingsNavigation::select(&ctx, SettingsPage::General);
+        SettingsNavigation::select(&ctx, SettingsPage::Audio);
         let text = Localizer::new(AppLocale::En);
         let mut profile = ProfileConfig::new_default("test", "Test", 1);
         profile.ui.show_fps = false;
@@ -107,7 +131,7 @@ mod tests {
         let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
         let mut frame = |events| {
             ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
-                build_profile_settings_panel(
+                build_profile_settings_panel_late(
                     ui,
                     ProfileSettingsPanelContext {
                         app_paths: &data.paths,

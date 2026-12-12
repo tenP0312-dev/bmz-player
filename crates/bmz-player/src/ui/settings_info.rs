@@ -112,23 +112,9 @@ impl SettingsPage {
     /// 項目ごとの説明を説明欄に出すページ。
     ///
     /// 説明欄は、そのページの全項目を `info` で登録してから有効にする（右側に出す間は ⓘ を消すため）。
-    /// 段階3の PR ごとに、対応したページをここへ足す。
+    /// 設定のタブ（プレイ / 表示・音 / 入力 / 曲・データ / システム）はすべて対応している。
     pub(super) fn has_info_pane(self) -> bool {
-        matches!(
-            self,
-            Self::Play
-                | Self::Audio
-                | Self::Video
-                | Self::Select
-                | Self::Library
-                | Self::Tables
-                | Self::Import
-                | Self::General
-                | Self::Profile
-                | Self::InputDevices
-                | Self::Integration
-                | Self::Ir
-        )
+        self.tab().is_some()
     }
 }
 
@@ -331,7 +317,7 @@ mod tests {
 
     #[test]
     fn only_setting_pages_have_a_description_pane() {
-        for page in SettingsPage::ALL {
+        for page in SettingsPage::ENTRIES {
             if page.is_tool() {
                 assert!(!page.has_info_pane(), "{page:?}");
             }
@@ -346,28 +332,19 @@ mod tests {
         assert!(!SettingsPage::Licenses.has_info_pane());
     }
 
-    /// 説明欄を持つタブの、BMZ メニューに出る全項目が説明を登録している。
-    #[test]
-    fn every_menu_entry_of_the_covered_tabs_registers_its_description() {
+    /// タブを選んでプロファイルの設定を描き、そのタブで登録された説明キーを返す。
+    /// HS 方式などで出し分ける行も拾うため、HS の設定ごとに描く。
+    fn registered_in_tab(
+        tab: crate::config::settings_catalog::SettingsTab,
+    ) -> std::collections::HashSet<&'static str> {
         use crate::config::profile_config::{HispeedConfigPreset, KeyModeConversionConfig};
-        use crate::config::settings_catalog::{CATALOG, CatalogId, SettingsTab};
 
         let text = Localizer::new(AppLocale::En);
         let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
         let mut registered: std::collections::HashSet<&'static str> = Default::default();
-        for (preset, page) in HispeedConfigPreset::ORDER.into_iter().flat_map(|preset| {
-            [
-                SettingsPage::Play,
-                SettingsPage::Audio,
-                SettingsPage::General,
-                SettingsPage::Select,
-                SettingsPage::InputDevices,
-            ]
-            .into_iter()
-            .map(move |page| (preset, page))
-        }) {
+        for preset in HispeedConfigPreset::ORDER {
             let ctx = egui::Context::default();
-            SettingsNavigation::select(&ctx, page);
+            SettingsNavigation::select(&ctx, SettingsPage::tab_page(tab));
             let mut profile = ProfileConfig::new_default("test", "Test", 1);
             profile.lane.set_hispeed_config(preset);
             profile.lane.hispeed_change_type = HispeedChangeTypeConfig::Ratio;
@@ -383,30 +360,71 @@ mod tests {
             let mut ir_manual = IrManualUi::new(Default::default());
             let mut profile_manager = ProfileManagerUiState::default();
             let mut key_config = EguiKeyConfigUiState::default();
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-                build_profile_settings_panel(
-                    ui,
-                    ProfileSettingsPanelContext {
-                        app_paths: &data.paths,
-                        profile: &mut profile,
-                        app_config: &mut app_config,
-                        show_fps: &mut show_fps,
-                        ir_login: &mut ir_login,
-                        ir_device_key: &mut ir_device_key,
-                        ir_manual: &mut ir_manual,
-                        profile_manager: &mut profile_manager,
-                        key_config: &mut key_config,
-                        profile_root: std::path::Path::new("."),
-                        unrestricted: true,
-                        text,
-                    },
-                );
-            });
+            // 同じタブの複数セクションで、ウィジェット ID の重複・変化の診断（赤い枠）が出ない。
+            for _ in 0..2 {
+                let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    build_profile_settings_panel(
+                        ui,
+                        ProfileSettingsPanelContext {
+                            app_paths: &data.paths,
+                            profile: &mut profile,
+                            app_config: &mut app_config,
+                            show_fps: &mut show_fps,
+                            ir_login: &mut ir_login,
+                            ir_device_key: &mut ir_device_key,
+                            ir_manual: &mut ir_manual,
+                            profile_manager: &mut profile_manager,
+                            key_config: &mut key_config,
+                            profile_root: std::path::Path::new("."),
+                            unrestricted: true,
+                            text,
+                        },
+                    );
+                    build_profile_settings_panel_late(
+                        ui,
+                        ProfileSettingsPanelContext {
+                            app_paths: &data.paths,
+                            profile: &mut profile,
+                            app_config: &mut app_config,
+                            show_fps: &mut show_fps,
+                            ir_login: &mut ir_login,
+                            ir_device_key: &mut ir_device_key,
+                            ir_manual: &mut ir_manual,
+                            profile_manager: &mut profile_manager,
+                            key_config: &mut key_config,
+                            profile_root: std::path::Path::new("."),
+                            unrestricted: true,
+                            text,
+                        },
+                    );
+                });
+                let red_rects = output
+                    .shapes
+                    .iter()
+                    .filter(|shape| {
+                        matches!(&shape.shape, egui::Shape::Rect(rect)
+                            if rect.fill == egui::Color32::TRANSPARENT
+                                && rect.stroke.color == egui::Color32::RED
+                                && rect.stroke.width == 2.0)
+                    })
+                    .count();
+                assert_eq!(red_rects, 0, "diagnostic red rectangles in {tab:?}");
+            }
             registered.extend(
                 ctx.data(|data| data.get_temp::<Vec<&'static str>>(registered_id()))
                     .unwrap_or_default(),
             );
         }
+        registered
+    }
+
+    /// BMZ メニューに出る全項目が説明を登録し、カタログで決めたタブにだけ出る。
+    #[test]
+    fn every_menu_entry_registers_its_description_in_its_own_tab_only() {
+        use crate::config::settings_catalog::{CATALOG, CatalogId, SettingsTab};
+
+        let by_tab: Vec<_> =
+            SettingsTab::ALL.into_iter().map(|tab| (tab, registered_in_tab(tab))).collect();
         // アプリ設定の行は `&Window` が要る画面で描くため、登録の呼び出しがソースにあるかで確かめる。
         let app_source = [
             include_str!("settings_panel/audio_video.rs"),
@@ -414,18 +432,30 @@ mod tests {
             include_str!("settings_panel/integration.rs"),
         ]
         .concat();
-        let covered = |tab| !matches!(tab, SettingsTab::System);
-        let missing: Vec<_> = CATALOG
-            .iter()
-            .filter(|entry| entry.menu && covered(entry.tab()))
-            .filter(|entry| match entry.id {
-                CatalogId::Profile(_) => !registered.contains(entry.id.description_key()),
-                CatalogId::App(id) => {
-                    !app_source.contains(&format!("AppSettingsEntryId::{id:?}.description_key()"))
+        let mut missing = Vec::new();
+        let mut misplaced = Vec::new();
+        for entry in CATALOG.iter().filter(|entry| entry.menu) {
+            match entry.id {
+                CatalogId::Profile(_) => {
+                    let key = entry.id.description_key();
+                    for (tab, registered) in &by_tab {
+                        match (registered.contains(key), *tab == entry.tab()) {
+                            (false, true) => missing.push((entry.id, *tab)),
+                            (true, false) => misplaced.push((entry.id, *tab)),
+                            _ => {}
+                        }
+                    }
                 }
-            })
-            .map(|entry| entry.id)
-            .collect();
-        assert!(missing.is_empty(), "entries without a description row: {missing:?}");
+                CatalogId::App(id) => {
+                    if !app_source
+                        .contains(&format!("AppSettingsEntryId::{id:?}.description_key()"))
+                    {
+                        missing.push((entry.id, entry.tab()));
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "entries without a description row in their tab: {missing:?}");
+        assert!(misplaced.is_empty(), "entries shown in a tab other than their own: {misplaced:?}");
     }
 }

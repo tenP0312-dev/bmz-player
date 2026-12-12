@@ -19,7 +19,7 @@ You can change FREQ in any of these places:
 
 - **Settings → Play → Assist / Modifiers → Note Generation → FREQ** in the song list. On a keyboard, press **Enter** to edit the value, press **↑ / ↓** to adjust it, then press **Enter** to confirm.
 - **ASSIST / MODIFIERS** in Settings → **Gameplay**.
-- The detail panel of the experimental detail options. Turn on **Experimental detail options** in Settings → **Song selection** to use it with supported skins. On the song select screen, press **E1** to open the option panel, then press **E2** to switch to the detail panel. FREQ is the last item.
+- The detail panel of the experimental detail options. Turn on **Experimental detail options** in Settings → **Songs & Data** to use it with supported skins. On the song select screen, press **E1** to open the option panel, then press **E2** to switch to the detail panel. FREQ is the last item.
 - The pitch slider of an LR2 skin. If the skin has one, move the slider on the song select screen.
 
 To choose how BGM and key sounds play at the changed speed, use **FREQ AUDIO** right below FREQ in the song list settings or in Settings → **Gameplay**.
@@ -36,7 +36,7 @@ Below 0, the game does not save the score, clear lamp, or replay, or submit the 
 
 You can show a webcam pointed at your hands on the play screen. Use it to show your hands on stream or in a recording without OBS.
 
-1. Go to Settings → **Video**, press "Refresh camera list" in "Hand camera", and choose your camera.
+1. Go to Settings → **Display & Audio**, press "Refresh camera list" in "Hand camera", and choose your camera.
 2. Turn on "Use the hand camera".
 3. In "Display", choose whether to overlay it on the play screen or show it in the BGA frame.
 

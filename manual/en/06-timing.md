@@ -11,7 +11,7 @@ It is easier to get good results in this order:
 
 ## 1. Reduce audio delay
 
-Adjust these in Settings → **Audio**. Press **Apply** after changing them.
+Adjust these in Settings → **Display & Audio**. Press **Apply** after changing them.
 
 ### Buffer size
 
@@ -34,7 +34,7 @@ With ASIO, the buffer setting in the device driver may take priority.
 
 ## 2. Reduce display delay
 
-Adjust these in Settings → **Video**.
+Adjust these in Settings → **Display & Audio**.
 
 | Setting | Description |
 | --- | --- |

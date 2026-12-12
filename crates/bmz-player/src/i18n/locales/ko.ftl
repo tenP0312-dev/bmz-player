@@ -1172,6 +1172,11 @@ course-editor-discard-body = { $title }의 변경 사항이 저장되지 않았�
 course-editor-discard-confirm = 버리기
 
 ## Settings navigation
+settings-tab-play = 플레이
+settings-tab-display-audio = 화면 · 소리
+settings-tab-input = 입력
+settings-tab-songs-data = 곡 · 데이터
+settings-tab-system = 시스템
 settings-nav-general = 일반
 settings-nav-profile = 프로필
 settings-nav-audio = 오디오

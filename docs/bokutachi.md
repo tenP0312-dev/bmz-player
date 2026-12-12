@@ -7,7 +7,7 @@ BMZ Playerは独立したクライアントとして送信し、LR2やbeatoraja�
 ## 接続する
 
 1. Bokutachiで、`submit_score`権限を持つAPIキーを発行します。
-2. 「BMZ メニュー → IR → Bokutachi」の「APIキー」へ入力し、「キーを検証して保存」を押します。
+2. 「BMZ メニュー → 曲・データ → IR → Bokutachi」の「APIキー」へ入力し、「キーを検証して保存」を押します。
 3. アカウントが表示されたら送信方針を選びます。ゲーム内でBokutachiのランキングを見るには、同じIR設定でPrimaryにBokutachiを選びます。
 
 「接続を再確認」でキーの有効性と権限を確認できます。「APIキーを削除」でローカルのキーを削除します。

@@ -348,7 +348,6 @@ pub(in crate::ui) fn build_song_import_section(
     SettingsSection::new(SettingsPage::Import, tr!(text, "settings-song-import-title"))
         .info(tr!(text, "settings-song-import-title"), "settings-song-import-help")
         .scope(tr!(text, "settings-scope-app"))
-        .subpage(2)
         .id_salt("settings_song_import")
         .show(ui, |ui| {
             ui.label(tr!(text, "settings-song-import-help"));

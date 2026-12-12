@@ -1172,6 +1172,11 @@ course-editor-discard-body = 「{ $title }」の変更は保存されていま�
 course-editor-discard-confirm = 変更を破棄
 
 ## Settings navigation
+settings-tab-play = プレイ
+settings-tab-display-audio = 表示・音
+settings-tab-input = 入力
+settings-tab-songs-data = 曲・データ
+settings-tab-system = システム
 settings-nav-general = 一般
 settings-nav-profile = プロファイル
 settings-nav-audio = 音声

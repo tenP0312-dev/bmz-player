@@ -12,7 +12,7 @@ Common problems and how to fix them. If nothing here helps, report the problem a
 
 ### The picture stutters or is not smooth
 
-In Settings → **Video**, set **Frame latency** to **Stable**, or set **Target FPS** to your monitor's refresh rate.
+In Settings → **Display & Audio**, set **Frame latency** to **Stable**, or set **Target FPS** to your monitor's refresh rate.
 Closing other apps may also help.
 
 ### A skin is not shown or looks broken
@@ -25,7 +25,7 @@ Place the skin as a whole folder, with the same structure it was distributed in.
 
 ### Songs do not appear
 
-- Check that the folder with your songs is registered in Settings → **Library**.
+- Check that the folder with your songs is registered in Settings → **Songs & Data**.
 - After adding songs, press **F5** on the song select screen, or press **Rescan library**.
 - Check that each song is in its own folder. The chart files (such as .bms) and the audio files must be in the same folder.
 - Check that a filter is not active on the song select screen, such as **0** (difficulty) or **1** (key mode).
@@ -39,7 +39,7 @@ A chart listed in a table cannot be played unless you have it. Select a chart yo
 
 ### There is no sound
 
-1. In Settings → **Audio**, check that your device is selected in **Output device**.
+1. In Settings → **Display & Audio**, check that your device is selected in **Output device**.
 2. Press **Refresh device list**, select the device again, and press **Apply**.
 3. In **Volume** on the same page, check that the master volume and other volumes are not 0.
 
@@ -47,7 +47,7 @@ If the sound stops after you unplug and reconnect a device, pressing **Apply** m
 
 ### The sound crackles or cuts out
 
-Increase **Buffer size** in Settings → **Audio**.
+Increase **Buffer size** in Settings → **Display & Audio**.
 
 ### The sound seems delayed
 
@@ -57,13 +57,13 @@ See [Timing and latency](06-timing.md).
 
 ### The keyboard or controller does not respond
 
-- In Settings → **Input Devices**, check that your controller is shown as connected.
+- In Settings → **Input**, check that your controller is shown as connected.
 - In Settings → **Key Config**, check the bindings for the key mode you are playing (such as 7K). Each key mode has its own bindings.
 - A warning icon next to a binding means the same key is also used by another action.
 
 ### The turntable is hard to trigger or moves too far
 
-Adjust **Analog scratch** and **Analog sensitivity** in Settings → **Input Devices**.
+Adjust **Analog scratch** and **Analog sensitivity** in Settings → **Input**.
 
 ## Scores and IR
 
@@ -79,13 +79,13 @@ Set **Rule** and **LN mode** in Settings → **Gameplay** back to the settings y
 
 ### Scores are not submitted to IR
 
-- Check in Settings → **IR** that you are shown as logged in.
+- Check in Settings → **Songs & Data** → **IR** that you are shown as logged in.
 - Scores played while offline are submitted automatically once you are back online.
-- To check scores that failed to send, see "IR send queue" in Settings → **IR**, and use "Resend" to send them again.
+- To check scores that failed to send, see "IR send queue" in Settings → **Songs & Data** → **IR**, and use "Resend" to send them again.
 
 ## Where logs and data are stored
 
-Press **F1** to open the BMZ Menu, go to **General**, and check where each folder is under **Storage**.
+Press **F1** to open the BMZ Menu, go to **System**, and check where each folder is under **Storage**.
 Use **Open** to open a folder and **Copy path** to copy its location.
 The package type and how it is updated are also shown there.
 

@@ -1,7 +1,7 @@
 # oraja_helper 連携
 
 Windows では `oraja_helper` が作成する `\\.\pipe\oraja_helper` に、
-UTF-8 の JSON Lines を送信します。既定では無効です。BMZ メニューの「連携・録画」で
+UTF-8 の JSON Lines を送信します。既定では無効です。BMZ メニューの「システム」で
 「oraja_helper 連携」を有効にしてください。設定は本体に保存され、変更は実行中に反映されます。
 設定項目は Windows でのみ表示します。macOS / Linux でも保存済みの設定値は保持します。
 無効化すると待機中のイベントは破棄されますが、送信中のイベントは完了する場合があります。

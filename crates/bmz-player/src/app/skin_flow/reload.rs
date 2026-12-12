@@ -19,11 +19,15 @@ impl WinitApp {
             self.renderer.set_select_skin_context(SkinContext::default());
             self.sync_detail_menu_order();
             self.renderer.set_decide_skin_context(SkinContext::default());
+            self.renderer.set_title_skin_context(SkinContext::default());
+            self.renderer.set_mode_select_skin_context(SkinContext::default());
             self.renderer.set_play_skin_context(SkinContext::default(), false);
             self.renderer.set_result_skin_context(SkinContext::default());
             request = SkinReloadRequest {
                 select: true,
                 decide: true,
+                title: true,
+                mode_select: true,
                 result: true,
                 course_result: true,
                 play4: true,
@@ -65,6 +69,14 @@ impl WinitApp {
             select_last_played_at,
             frontend_chart.as_ref(),
         );
+        // タイトル・モード選択のスキンを空にした（または読めない）ときは、前のスキンを外す。
+        for (enabled, kind) in
+            [(request.title, SkinKind::Title), (request.mode_select, SkinKind::ModeSelect)]
+        {
+            if enabled && !self.skin.skin_pipeline.is_pending(kind) {
+                self.clear_front_skin(kind);
+            }
+        }
         if request.select {
             self.skin.skin_pipeline.set_pending(SkinKind::Select, pending_select);
         }
@@ -177,6 +189,17 @@ impl WinitApp {
         }
     }
 
+    /// タイトル・モード選択のスキンを外す。BMZが描く画面に戻る。
+    fn clear_front_skin(&mut self, kind: SkinKind) {
+        match kind {
+            SkinKind::Title => self.renderer.set_title_skin_context(SkinContext::default()),
+            SkinKind::ModeSelect => {
+                self.renderer.set_mode_select_skin_context(SkinContext::default())
+            }
+            _ => {}
+        }
+    }
+
     /// Select / Decide の論理シーン進入ごとに、現在の設定でskinを再decodeする。
     ///
     /// 決定的なLua documentと画像は共有cacheで再利用される一方、ロード時乱数や
@@ -265,6 +288,8 @@ impl WinitApp {
         let request = match kind {
             SkinKind::Select => SkinReloadRequest { select: true, ..Default::default() },
             SkinKind::Decide => SkinReloadRequest { decide: true, ..Default::default() },
+            SkinKind::Title => SkinReloadRequest { title: true, ..Default::default() },
+            SkinKind::ModeSelect => SkinReloadRequest { mode_select: true, ..Default::default() },
             SkinKind::Play | SkinKind::Result => {
                 unreachable!("play/result skins have scene-specific runtime state")
             }
@@ -295,6 +320,8 @@ impl WinitApp {
         let pending = match kind {
             SkinKind::Select => pending_select,
             SkinKind::Decide => pending_decide,
+            // 読み込みの有無は reload_skin_textures が設定する。
+            SkinKind::Title | SkinKind::ModeSelect => self.skin.skin_pipeline.is_pending(kind),
             SkinKind::Play | SkinKind::Result => unreachable!(),
         };
         self.skin.skin_pipeline.set_pending(kind, pending);

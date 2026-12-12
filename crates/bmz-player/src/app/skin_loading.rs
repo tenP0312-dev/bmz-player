@@ -260,11 +260,18 @@ pub(super) fn reload_skin_textures(
         (request.select, SkinKind::Select),
         (request.decide, SkinKind::Decide),
         (request.result, SkinKind::Result),
+        (request.title, SkinKind::Title),
+        (request.mode_select, SkinKind::ModeSelect),
     ] {
         if !enabled {
             continue;
         }
         let generation = pipeline.bump_generation(kind);
+        if matches!(kind, SkinKind::Title | SkinKind::ModeSelect) {
+            // 読み込み中でなくなる（スキンなし・読めない）ときは false のままで、
+            // BMZが描く画面にフォールバックする。
+            pipeline.set_pending(kind, false);
+        }
         let Some(load) = frontend_skin_load(
             app_paths,
             kind,
@@ -282,11 +289,41 @@ pub(super) fn reload_skin_textures(
             SkinKind::Select => pending_select = true,
             SkinKind::Decide => pending_decide = true,
             SkinKind::Result => pending_result = true,
+            SkinKind::Title | SkinKind::ModeSelect => pipeline.set_pending(kind, true),
             SkinKind::Play => unreachable!("play skin handled via spawn_play_skin_decode_for"),
         }
     }
 
     (pending_select, pending_decide, pending_result)
+}
+
+/// 起動時にタイトル・モード選択のスキンを読み始める。読み始めたものは `true`。
+/// 設定が空で同梱スキンも無ければ読まず、BMZが描く画面を使う。
+pub(super) fn load_initial_front_skins(
+    app_paths: &crate::paths::AppPaths,
+    pipeline: &mut SkinPipelineRuntime,
+    profile: &ProfileConfig,
+    player_stats: &PlayerStatsSnapshot,
+    lua_runtime_mode: bmz_skin::LuaSkinRuntimeMode,
+) {
+    let frontend = FrontendLuaLoadInputs::from_profile(profile, player_stats);
+    for kind in [SkinKind::Title, SkinKind::ModeSelect] {
+        let generation = pipeline.bump_generation(kind);
+        let Some(load) = frontend_skin_load(
+            app_paths,
+            kind,
+            frontend,
+            &profile.skin,
+            lua_runtime_mode,
+            false,
+            None,
+            None,
+        ) else {
+            continue;
+        };
+        spawn_frontend_skin_decode(app_paths, pipeline, &profile.skin, generation, kind, load);
+        pipeline.set_pending(kind, true);
+    }
 }
 
 /// The path, options and load-time values a Select / Decide / startup Result decode
@@ -329,11 +366,28 @@ pub(super) fn frontend_skin_load(
             &skin.result_files,
             skin.result_offsets.as_slice(),
         ),
+        SkinKind::Title => (
+            skin.title.as_str(),
+            &skin.title_options,
+            &skin.title_files,
+            skin.title_offsets.as_slice(),
+        ),
+        SkinKind::ModeSelect => (
+            skin.mode_select.as_str(),
+            &skin.mode_select_options,
+            &skin.mode_select_files,
+            skin.mode_select_offsets.as_slice(),
+        ),
         SkinKind::Play => unreachable!("play skin handled via spawn_play_skin_decode_for"),
     };
     let trimmed = path_text.trim();
     let path = if trimmed.is_empty() {
-        default_skin_document_path_from_paths(app_paths, kind)
+        let default_path = default_skin_document_path_from_paths(app_paths, kind);
+        // タイトル・モード選択は同梱スキンを持たない。既定ではBMZが描く画面を使う。
+        if matches!(kind, SkinKind::Title | SkinKind::ModeSelect) && !default_path.is_file() {
+            return None;
+        }
+        default_path
     } else {
         match app_paths.resolve_path_ref(trimmed) {
             Ok(path) => path,

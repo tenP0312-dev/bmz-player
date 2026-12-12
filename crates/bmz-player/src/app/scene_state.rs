@@ -112,7 +112,7 @@ impl WinitApp {
         let mut scene = match self.view_state() {
             AppViewState::Title | AppViewState::ModeSelect => {
                 AppSceneSnapshot::Front(bmz_render::scene::FrontSnapshot {
-                    mode_select: self.view_state() == AppViewState::ModeSelect,
+                    screen: self.front_screen_state(),
                     ..Default::default()
                 })
             }

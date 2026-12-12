@@ -37,6 +37,8 @@ impl Lr2SkinTarget {
         match self.0 {
             SkinSlot::Select => "select",
             SkinSlot::Decide => "decide",
+            SkinSlot::Title => "title",
+            SkinSlot::ModeSelect => "mode_select",
             SkinSlot::Play4 => "play4",
             SkinSlot::Play5 => "play5",
             SkinSlot::Play6 => "play6",
@@ -122,14 +124,23 @@ impl Lr2SkinTarget {
             SkinSlot::Battle7 => 182,
             SkinSlot::Battle5 => 183,
             SkinSlot::CourseResult => 185,
-            SkinSlot::Play4 | SkinSlot::Play6 | SkinSlot::Play8 => 0,
+            SkinSlot::Play4
+            | SkinSlot::Play6
+            | SkinSlot::Play8
+            | SkinSlot::Title
+            | SkinSlot::ModeSelect => 0,
         }
     }
 
     pub(crate) fn is_play(self) -> bool {
         !matches!(
             self.0,
-            SkinSlot::Select | SkinSlot::Decide | SkinSlot::Result | SkinSlot::CourseResult
+            SkinSlot::Select
+                | SkinSlot::Decide
+                | SkinSlot::Result
+                | SkinSlot::CourseResult
+                | SkinSlot::Title
+                | SkinSlot::ModeSelect
         )
     }
 
@@ -181,6 +192,8 @@ fn slot_candidates(catalog: &SkinCatalog, slot: SkinSlot) -> &[SkinCandidate] {
     match slot {
         SkinSlot::Select => &catalog.select,
         SkinSlot::Decide => &catalog.decide,
+        SkinSlot::Title => &catalog.title,
+        SkinSlot::ModeSelect => &catalog.mode_select,
         SkinSlot::Play4 => &catalog.play4,
         SkinSlot::Play5 => &catalog.play5,
         SkinSlot::Play6 => &catalog.play6,
@@ -200,6 +213,8 @@ fn slot_options(skin: &SkinConfig, slot: SkinSlot) -> &BTreeMap<String, String> 
     match slot {
         SkinSlot::Select => &skin.select_options,
         SkinSlot::Decide => &skin.decide_options,
+        SkinSlot::Title => &skin.title_options,
+        SkinSlot::ModeSelect => &skin.mode_select_options,
         SkinSlot::Play4 => &skin.play4_options,
         SkinSlot::Play5 => &skin.play5_options,
         SkinSlot::Play6 => &skin.play6_options,
@@ -219,6 +234,8 @@ fn slot_files(skin: &SkinConfig, slot: SkinSlot) -> &BTreeMap<String, String> {
     match slot {
         SkinSlot::Select => &skin.select_files,
         SkinSlot::Decide => &skin.decide_files,
+        SkinSlot::Title => &skin.title_files,
+        SkinSlot::ModeSelect => &skin.mode_select_files,
         SkinSlot::Play4 => &skin.play4_files,
         SkinSlot::Play5 => &skin.play5_files,
         SkinSlot::Play6 => &skin.play6_files,

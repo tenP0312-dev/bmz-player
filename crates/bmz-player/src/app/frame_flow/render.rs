@@ -216,6 +216,8 @@ impl WinitApp {
             SkinKind::Decide => AppSceneKind::Decide,
             SkinKind::Play => AppSceneKind::Play,
             SkinKind::Result => AppSceneKind::Result,
+            SkinKind::Title => AppSceneKind::Title,
+            SkinKind::ModeSelect => AppSceneKind::ModeSelect,
         };
         if expected_scene != scene_kind {
             self.skin.pending_skin_render_probe = Some(probe);

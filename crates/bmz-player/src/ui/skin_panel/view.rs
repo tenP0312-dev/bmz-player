@@ -47,6 +47,8 @@ impl EguiLayer {
         Some(match SkinEditorState::load(&self.ctx).slot {
             SkinSlot::Select => &skin.select,
             SkinSlot::Decide => &skin.decide,
+            SkinSlot::Title => &skin.title,
+            SkinSlot::ModeSelect => &skin.mode_select,
             SkinSlot::Play4 => &skin.play4,
             SkinSlot::Play5 => &skin.play5,
             SkinSlot::Play6 => &skin.play6,
@@ -121,6 +123,7 @@ pub(in crate::ui) fn build_skin_panel(
             "skin-target-common",
             &[SkinSlot::Select, SkinSlot::Decide, SkinSlot::Result, SkinSlot::CourseResult],
         ),
+        ("skin-target-front", &[SkinSlot::Title, SkinSlot::ModeSelect]),
         (
             "skin-target-play",
             &[
@@ -151,6 +154,8 @@ pub(in crate::ui) fn build_skin_panel(
         let candidates = match editor.slot {
             SkinSlot::Select => &skin_catalog.select,
             SkinSlot::Decide => &skin_catalog.decide,
+            SkinSlot::Title => &skin_catalog.title,
+            SkinSlot::ModeSelect => &skin_catalog.mode_select,
             SkinSlot::Play4 => &skin_catalog.play4,
             SkinSlot::Play5 => &skin_catalog.play5,
             SkinSlot::Play6 => &skin_catalog.play6,
@@ -239,6 +244,38 @@ pub(in crate::ui) fn build_skin_panel(
                     &mut skin.decide_options,
                     &mut skin.decide_files,
                     &mut skin.decide_offsets,
+                    text,
+                );
+            }
+            SkinSlot::Title => {
+                build_scene_skin_defs_with_reload(
+                    &mut reload,
+                    ui,
+                    SkinSlot::Title,
+                    &skin_meta.title,
+                    &skin.title,
+                    app_paths,
+                    path_cache,
+                    &skin.external_access,
+                    &mut skin.title_options,
+                    &mut skin.title_files,
+                    &mut skin.title_offsets,
+                    text,
+                );
+            }
+            SkinSlot::ModeSelect => {
+                build_scene_skin_defs_with_reload(
+                    &mut reload,
+                    ui,
+                    SkinSlot::ModeSelect,
+                    &skin_meta.mode_select,
+                    &skin.mode_select,
+                    app_paths,
+                    path_cache,
+                    &skin.external_access,
+                    &mut skin.mode_select_options,
+                    &mut skin.mode_select_files,
+                    &mut skin.mode_select_offsets,
                     text,
                 );
             }

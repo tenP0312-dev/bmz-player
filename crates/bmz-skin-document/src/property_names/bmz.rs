@@ -5,14 +5,26 @@ use bmz_core::lane::LANE_COUNT;
 use super::PropertyFamily;
 use crate::{
     SKIN_OPTION_BMZ_CHART_MISS_TEXT_ACTIVE, SKIN_OPTION_BMZ_CHART_TEXT_VISIBLE,
-    SKIN_OPTION_BMZ_DIFFICULTY_TABLES_VISIBLE, SKIN_OPTION_BMZ_SYSTEM_MESSAGE_VISIBLE,
-    SKIN_REF_BMZ_LANE_BP_BASE, SKIN_REF_BMZ_LANE_NOTES_BASE, SKIN_REF_BMZ_LANE_RANK_BASE,
-    SKIN_REF_BMZ_SELECT_MODE_INDEX, SKIN_TEXT_BMZ_CHART_MISS_TEXT, SKIN_TEXT_BMZ_CHART_TEXT,
-    SKIN_TEXT_BMZ_DIFFICULTY_TABLE_1, SKIN_TEXT_BMZ_DIFFICULTY_TABLES_TEXT,
-    SKIN_TEXT_BMZ_LANE_EX_RATE_BASE, SKIN_TEXT_BMZ_SYSTEM_MESSAGE,
+    SKIN_OPTION_BMZ_DIFFICULTY_TABLES_VISIBLE, SKIN_OPTION_BMZ_FRONT_ITEM_AVAILABLE_BASE,
+    SKIN_OPTION_BMZ_FRONT_ITEM_SELECTED_BASE, SKIN_OPTION_BMZ_FRONT_MODE_SELECT,
+    SKIN_OPTION_BMZ_FRONT_NOTICE_VISIBLE, SKIN_OPTION_BMZ_FRONT_TITLE,
+    SKIN_OPTION_BMZ_SYSTEM_MESSAGE_VISIBLE, SKIN_REF_BMZ_FRONT_CURSOR,
+    SKIN_REF_BMZ_FRONT_ITEM_COUNT, SKIN_REF_BMZ_FRONT_STAGE, SKIN_REF_BMZ_LANE_BP_BASE,
+    SKIN_REF_BMZ_LANE_NOTES_BASE, SKIN_REF_BMZ_LANE_RANK_BASE, SKIN_REF_BMZ_SELECT_MODE_INDEX,
+    SKIN_TEXT_BMZ_CHART_MISS_TEXT, SKIN_TEXT_BMZ_CHART_TEXT, SKIN_TEXT_BMZ_DIFFICULTY_TABLE_1,
+    SKIN_TEXT_BMZ_DIFFICULTY_TABLES_TEXT, SKIN_TEXT_BMZ_FRONT_HEADING, SKIN_TEXT_BMZ_FRONT_HINT,
+    SKIN_TEXT_BMZ_FRONT_ITEM_DESCRIPTION_BASE, SKIN_TEXT_BMZ_FRONT_ITEM_LABEL_BASE,
+    SKIN_TEXT_BMZ_FRONT_ITEM_STATUS_BASE, SKIN_TEXT_BMZ_FRONT_NOTICE,
+    SKIN_TEXT_BMZ_FRONT_PRESS_ANY, SKIN_TEXT_BMZ_FRONT_VERSION, SKIN_TEXT_BMZ_LANE_EX_RATE_BASE,
+    SKIN_TEXT_BMZ_SYSTEM_MESSAGE,
 };
 
-const INTEGER_NAMES: &[(&str, i32)] = &[("bmz_select_mode_index", SKIN_REF_BMZ_SELECT_MODE_INDEX)];
+const INTEGER_NAMES: &[(&str, i32)] = &[
+    ("bmz_select_mode_index", SKIN_REF_BMZ_SELECT_MODE_INDEX),
+    ("bmz_front_cursor", SKIN_REF_BMZ_FRONT_CURSOR),
+    ("bmz_front_item_count", SKIN_REF_BMZ_FRONT_ITEM_COUNT),
+    ("bmz_front_stage", SKIN_REF_BMZ_FRONT_STAGE),
+];
 
 const LANE_SUFFIXES: [&str; LANE_COUNT] = [
     "scratch", "key1", "key2", "key3", "key4", "key5", "key6", "key7", "key8", "key9", "key10",
@@ -23,6 +35,11 @@ const STRING_NAMES: &[(&str, i32)] = &[
     ("bmz_chart_miss_text", SKIN_TEXT_BMZ_CHART_MISS_TEXT),
     ("bmz_chart_text", SKIN_TEXT_BMZ_CHART_TEXT),
     ("bmz_system_message", SKIN_TEXT_BMZ_SYSTEM_MESSAGE),
+    ("bmz_front_version", SKIN_TEXT_BMZ_FRONT_VERSION),
+    ("bmz_front_notice", SKIN_TEXT_BMZ_FRONT_NOTICE),
+    ("bmz_front_press_any", SKIN_TEXT_BMZ_FRONT_PRESS_ANY),
+    ("bmz_front_hint", SKIN_TEXT_BMZ_FRONT_HINT),
+    ("bmz_front_heading", SKIN_TEXT_BMZ_FRONT_HEADING),
     ("bmz_difficulty_tables_text", SKIN_TEXT_BMZ_DIFFICULTY_TABLES_TEXT),
     ("bmz_difficulty_table_1", SKIN_TEXT_BMZ_DIFFICULTY_TABLE_1),
     ("bmz_difficulty_table_2", SKIN_TEXT_BMZ_DIFFICULTY_TABLE_1 + 1),
@@ -41,7 +58,29 @@ const BOOLEAN_NAMES: &[(&str, i32)] = &[
     ("bmz_chart_text_visible", SKIN_OPTION_BMZ_CHART_TEXT_VISIBLE),
     ("bmz_system_message_visible", SKIN_OPTION_BMZ_SYSTEM_MESSAGE_VISIBLE),
     ("bmz_difficulty_tables_visible", SKIN_OPTION_BMZ_DIFFICULTY_TABLES_VISIBLE),
+    ("bmz_front_title", SKIN_OPTION_BMZ_FRONT_TITLE),
+    ("bmz_front_mode_select", SKIN_OPTION_BMZ_FRONT_MODE_SELECT),
+    ("bmz_front_notice_visible", SKIN_OPTION_BMZ_FRONT_NOTICE_VISIBLE),
 ];
+
+/// `bmz_front_item_<n>_<property>` (`n` = 1..=8). Returns the id of that item's property.
+fn resolve_front_item(family: PropertyFamily, name: &str) -> Option<i32> {
+    let rest = name.strip_prefix("bmz_front_item_")?;
+    let (number, property) = rest.split_once('_')?;
+    let index = number.parse::<usize>().ok()?.checked_sub(1)?;
+    if index >= crate::SKIN_FRONT_ITEM_COUNT {
+        return None;
+    }
+    let base = match (family, property) {
+        (PropertyFamily::String, "label") => SKIN_TEXT_BMZ_FRONT_ITEM_LABEL_BASE,
+        (PropertyFamily::String, "description") => SKIN_TEXT_BMZ_FRONT_ITEM_DESCRIPTION_BASE,
+        (PropertyFamily::String, "status") => SKIN_TEXT_BMZ_FRONT_ITEM_STATUS_BASE,
+        (PropertyFamily::Boolean, "available") => SKIN_OPTION_BMZ_FRONT_ITEM_AVAILABLE_BASE,
+        (PropertyFamily::Boolean, "selected") => SKIN_OPTION_BMZ_FRONT_ITEM_SELECTED_BASE,
+        _ => return None,
+    };
+    Some(base + index as i32)
+}
 
 pub(super) fn resolve(family: PropertyFamily, name: &str) -> Option<i32> {
     if let Some(lane_property) = name.strip_prefix("bmz_lane_") {
@@ -59,6 +98,9 @@ pub(super) fn resolve(family: PropertyFamily, name: &str) -> Option<i32> {
             .iter()
             .position(|&suffix| suffix == lane)
             .map(|index| base + index as i32);
+    }
+    if let Some(id) = resolve_front_item(family, name) {
+        return Some(id);
     }
     let table = match family {
         PropertyFamily::Integer => INTEGER_NAMES,

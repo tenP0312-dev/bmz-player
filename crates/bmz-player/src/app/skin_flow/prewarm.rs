@@ -65,7 +65,7 @@ impl WinitApp {
         match kind {
             SkinKind::Result => Some(&mut self.skin.result_skin_prewarm),
             SkinKind::Select => Some(&mut self.skin.select_skin_prewarm),
-            SkinKind::Decide | SkinKind::Play => None,
+            SkinKind::Decide | SkinKind::Play | SkinKind::Title | SkinKind::ModeSelect => None,
         }
     }
 
@@ -78,7 +78,9 @@ impl WinitApp {
         let target = match upload.kind {
             SkinKind::Result => AppSceneKind::Result,
             SkinKind::Select => AppSceneKind::Select,
-            SkinKind::Decide | SkinKind::Play => return Some(upload),
+            SkinKind::Decide | SkinKind::Play | SkinKind::Title | SkinKind::ModeSelect => {
+                return Some(upload);
+            }
         };
         let kind = upload.kind;
         let entering = self.current_scene_kind() == target;

@@ -181,6 +181,17 @@ impl WinitApp {
         skin_pipeline.set_pending(SkinKind::Select, pending_select_skin);
         skin_pipeline.set_pending(SkinKind::Decide, pending_decide_skin);
         skin_pipeline.set_pending(SkinKind::Result, pending_result_skin);
+        if !viewer_mode {
+            // タイトル・モード選択のスキン。選曲からモード選択へ戻る場合にも使う。
+            // 設定が空なら何も読まない（BMZが描く画面を使う）。
+            load_initial_front_skins(
+                &boot.app_paths,
+                &mut skin_pipeline,
+                &boot.profile_config,
+                &player_stats,
+                options.lua_skin_runtime_mode,
+            );
+        }
         phase.complete();
         let skins_ms = skins_started_at.elapsed().as_millis();
         let now = Instant::now();

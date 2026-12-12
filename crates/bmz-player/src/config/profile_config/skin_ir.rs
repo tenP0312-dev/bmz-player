@@ -21,6 +21,14 @@ pub struct SkinConfig {
     /// `.json` / `.luaskin` / `.lua` / `.lr2skin` で終わるパスは beatoraja スキンとして扱う。
     #[serde(default)]
     pub decide: String,
+    /// タイトル画面スキン（BMZ独自のskin type 30）のパス。
+    /// 空文字列、または読めないときは、BMZが描くタイトル画面を使う。
+    /// 項目（option / file / offset）の個別設定は持たず、スキンの既定値で読む。
+    #[serde(default)]
+    pub title: String,
+    /// モード選択画面スキン（BMZ独自のskin type 31）のパス。フォールバックは [`title`] と同じ。
+    #[serde(default)]
+    pub mode_select: String,
     /// 5K プレイ画面スキンのパス。
     /// 空文字列なら内蔵デフォルトスキンを使用。
     /// `.json` / `.luaskin` / `.lua` / `.lr2skin` で終わるパスは beatoraja スキンとして扱う。
@@ -70,6 +78,12 @@ pub struct SkinConfig {
     /// 決定スキンのオフセット設定。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decide_offsets: Vec<SkinOffsetConfig>,
+    /// タイトルスキンのオフセット設定。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub title_offsets: Vec<SkinOffsetConfig>,
+    /// モード選択スキンのオフセット設定。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mode_select_offsets: Vec<SkinOffsetConfig>,
     /// 4K プレイスキンのオフセット設定。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub play4_offsets: Vec<SkinOffsetConfig>,
@@ -113,6 +127,12 @@ pub struct SkinConfig {
     /// 決定スキンのカスタマイズオプション選択。
     #[serde(default)]
     pub decide_options: BTreeMap<String, String>,
+    /// タイトルスキンのカスタマイズオプション選択。
+    #[serde(default)]
+    pub title_options: BTreeMap<String, String>,
+    /// モード選択スキンのカスタマイズオプション選択。
+    #[serde(default)]
+    pub mode_select_options: BTreeMap<String, String>,
     /// 5K プレイスキンのカスタマイズオプション選択。
     #[serde(default)]
     pub play5_options: BTreeMap<String, String>,
@@ -153,6 +173,12 @@ pub struct SkinConfig {
     /// 決定スキンのファイル選択。
     #[serde(default)]
     pub decide_files: BTreeMap<String, String>,
+    /// タイトルスキンのファイル選択。
+    #[serde(default)]
+    pub title_files: BTreeMap<String, String>,
+    /// モード選択スキンのファイル選択。
+    #[serde(default)]
+    pub mode_select_files: BTreeMap<String, String>,
     /// 5K プレイスキンのファイル選択。
     #[serde(default)]
     pub play5_files: BTreeMap<String, String>,
@@ -285,6 +311,8 @@ impl SkinConfig {
         for (path, offsets) in [
             (&self.select, &mut self.select_offsets),
             (&self.decide, &mut self.decide_offsets),
+            (&self.title, &mut self.title_offsets),
+            (&self.mode_select, &mut self.mode_select_offsets),
             (&self.play4, &mut self.play4_offsets),
             (&self.play5, &mut self.play5_offsets),
             (&self.play6, &mut self.play6_offsets),
@@ -315,6 +343,8 @@ impl SkinConfig {
         for options in [
             &mut self.select_options,
             &mut self.decide_options,
+            &mut self.title_options,
+            &mut self.mode_select_options,
             &mut self.play4_options,
             &mut self.play5_options,
             &mut self.play6_options,
@@ -345,6 +375,8 @@ impl SkinConfig {
         for offsets in [
             &mut self.select_offsets,
             &mut self.decide_offsets,
+            &mut self.title_offsets,
+            &mut self.mode_select_offsets,
             &mut self.play4_offsets,
             &mut self.play5_offsets,
             &mut self.play6_offsets,
@@ -369,6 +401,8 @@ impl SkinConfig {
             external_access,
             select,
             decide,
+            title,
+            mode_select,
             play5,
             play4,
             play6,
@@ -383,6 +417,8 @@ impl SkinConfig {
             course_result,
             select_offsets,
             decide_offsets,
+            title_offsets,
+            mode_select_offsets,
             play4_offsets,
             play5_offsets,
             play6_offsets,
@@ -398,6 +434,8 @@ impl SkinConfig {
             legacy_offsets: _,
             select_options,
             decide_options,
+            title_options,
+            mode_select_options,
             play5_options,
             play4_options,
             play6_options,
@@ -412,6 +450,8 @@ impl SkinConfig {
             course_result_options,
             select_files,
             decide_files,
+            title_files,
+            mode_select_files,
             play5_files,
             play4_files,
             play6_files,
@@ -429,6 +469,8 @@ impl SkinConfig {
         *external_access == other.external_access
             && *select == other.select
             && *decide == other.decide
+            && *title == other.title
+            && *mode_select == other.mode_select
             && *play5 == other.play5
             && *play4 == other.play4
             && *play6 == other.play6
@@ -443,6 +485,8 @@ impl SkinConfig {
             && *course_result == other.course_result
             && *select_offsets == other.select_offsets
             && *decide_offsets == other.decide_offsets
+            && *title_offsets == other.title_offsets
+            && *mode_select_offsets == other.mode_select_offsets
             && *play4_offsets == other.play4_offsets
             && *play5_offsets == other.play5_offsets
             && *play6_offsets == other.play6_offsets
@@ -457,6 +501,8 @@ impl SkinConfig {
             && *course_result_offsets == other.course_result_offsets
             && *select_options == other.select_options
             && *decide_options == other.decide_options
+            && *title_options == other.title_options
+            && *mode_select_options == other.mode_select_options
             && *play5_options == other.play5_options
             && *play4_options == other.play4_options
             && *play6_options == other.play6_options
@@ -471,6 +517,8 @@ impl SkinConfig {
             && *course_result_options == other.course_result_options
             && *select_files == other.select_files
             && *decide_files == other.decide_files
+            && *title_files == other.title_files
+            && *mode_select_files == other.mode_select_files
             && *play5_files == other.play5_files
             && *play4_files == other.play4_files
             && *play6_files == other.play6_files

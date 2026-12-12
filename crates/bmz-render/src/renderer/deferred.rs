@@ -261,6 +261,8 @@ impl Renderer {
             &self.play_skin_context,
             &self.select_skin_context,
             &self.decide_skin_context,
+            &self.title_skin_context,
+            &self.mode_select_skin_context,
             &self.result_skin_context,
         ] {
             for (textures, wraps) in context.qwilight_animation_texture_sequences() {

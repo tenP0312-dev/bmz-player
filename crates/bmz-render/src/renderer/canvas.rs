@@ -5,6 +5,8 @@ pub struct Renderer {
     pub(super) play_skin_context: SkinContext,
     pub(super) select_skin_context: SkinContext,
     pub(super) decide_skin_context: SkinContext,
+    pub(super) title_skin_context: SkinContext,
+    pub(super) mode_select_skin_context: SkinContext,
     pub(super) result_skin_context: SkinContext,
     pub(super) last_plan_canvas_policy: CanvasRenderPolicy,
     pub(super) pending_textures: Vec<PendingTexture>,
@@ -27,6 +29,8 @@ pub struct Renderer {
     pub(super) play_dynamic_timer_runtime: DynamicTimerRuntime,
     pub(super) select_dynamic_timer_runtime: DynamicTimerRuntime,
     pub(super) decide_dynamic_timer_runtime: DynamicTimerRuntime,
+    pub(super) title_dynamic_timer_runtime: DynamicTimerRuntime,
+    pub(super) mode_select_dynamic_timer_runtime: DynamicTimerRuntime,
     pub(super) result_dynamic_timer_runtime: DynamicTimerRuntime,
     pub(super) last_frame_timings: Option<RenderFrameTimings>,
     /// サーフェス生成時および `set_present_mode` で参照する希望 present mode。

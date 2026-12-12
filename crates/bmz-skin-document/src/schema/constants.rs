@@ -419,6 +419,54 @@ pub fn lua_act_event_id(callback_id: usize) -> Option<i32> {
     (id >= SKIN_EVENT_LUA_ACT_LAST).then_some(id)
 }
 
+/// BMZ skin type: title screen (before the mode select). beatoraja has no such type.
+pub const SKIN_TYPE_BMZ_TITLE: i32 = 30;
+/// BMZ skin type: mode select (normal play / course / arena / plugin / settings / exit).
+pub const SKIN_TYPE_BMZ_MODE_SELECT: i32 = 31;
+/// Items the mode select skin can address (`bmz_front_item_1..8_*`). The built-in list has six.
+pub const SKIN_FRONT_ITEM_COUNT: usize = 8;
+/// BMZ extension (title / mode select skins): cursor index (0-based), item count, and
+/// the screen (0 = title, 1 = mode select).
+pub const SKIN_REF_BMZ_FRONT_CURSOR: i32 = 21_000;
+pub const SKIN_REF_BMZ_FRONT_ITEM_COUNT: i32 = 21_001;
+pub const SKIN_REF_BMZ_FRONT_STAGE: i32 = 21_002;
+/// BMZ extension: the screen is the title / the mode select / a refusal reason is shown.
+pub const SKIN_OPTION_BMZ_FRONT_TITLE: i32 = 21_000;
+pub const SKIN_OPTION_BMZ_FRONT_MODE_SELECT: i32 = 21_001;
+pub const SKIN_OPTION_BMZ_FRONT_NOTICE_VISIBLE: i32 = 21_002;
+/// BMZ extension: item `n` (`+0..7`) can be chosen / is under the cursor.
+pub const SKIN_OPTION_BMZ_FRONT_ITEM_AVAILABLE_BASE: i32 = 21_010;
+pub const SKIN_OPTION_BMZ_FRONT_ITEM_AVAILABLE_LAST: i32 =
+    SKIN_OPTION_BMZ_FRONT_ITEM_AVAILABLE_BASE + SKIN_FRONT_ITEM_COUNT as i32 - 1;
+pub const SKIN_OPTION_BMZ_FRONT_ITEM_SELECTED_BASE: i32 = 21_020;
+pub const SKIN_OPTION_BMZ_FRONT_ITEM_SELECTED_LAST: i32 =
+    SKIN_OPTION_BMZ_FRONT_ITEM_SELECTED_BASE + SKIN_FRONT_ITEM_COUNT as i32 - 1;
+/// BMZ extension (title / mode select skins) texts.
+pub const SKIN_TEXT_BMZ_FRONT_VERSION: i32 = 21_000;
+/// Why the last choice was refused (not logged in to the arena, ...). Empty when none.
+pub const SKIN_TEXT_BMZ_FRONT_NOTICE: i32 = 21_001;
+pub const SKIN_TEXT_BMZ_FRONT_PRESS_ANY: i32 = 21_002;
+pub const SKIN_TEXT_BMZ_FRONT_HINT: i32 = 21_003;
+pub const SKIN_TEXT_BMZ_FRONT_HEADING: i32 = 21_004;
+pub const SKIN_TEXT_BMZ_FRONT_ITEM_LABEL_BASE: i32 = 21_010;
+pub const SKIN_TEXT_BMZ_FRONT_ITEM_DESCRIPTION_BASE: i32 = 21_020;
+/// Why item `n` cannot be chosen. Empty when it can.
+pub const SKIN_TEXT_BMZ_FRONT_ITEM_STATUS_BASE: i32 = 21_030;
+pub const SKIN_TEXT_BMZ_FRONT_ITEM_STATUS_LAST: i32 =
+    SKIN_TEXT_BMZ_FRONT_ITEM_STATUS_BASE + SKIN_FRONT_ITEM_COUNT as i32 - 1;
+/// BMZ extension timers: entered the screen, cursor moved, a choice was made.
+/// Off (`None`) until the event happens; ms since then afterwards.
+pub const SKIN_TIMER_BMZ_FRONT_ENTER: i32 = 21_000;
+pub const SKIN_TIMER_BMZ_FRONT_CURSOR_MOVED: i32 = 21_001;
+pub const SKIN_TIMER_BMZ_FRONT_DECIDED: i32 = 21_002;
+/// BMZ extension click events (image `act`): choose item `n` (`+0..7`), confirm the
+/// cursor / leave the title, and go back. The mouse does what the same input would do.
+pub const SKIN_EVENT_BMZ_FRONT_ITEM_BASE: i32 = 21_100;
+pub const SKIN_EVENT_BMZ_FRONT_ITEM_LAST: i32 =
+    SKIN_EVENT_BMZ_FRONT_ITEM_BASE + SKIN_FRONT_ITEM_COUNT as i32 - 1;
+pub const SKIN_EVENT_BMZ_FRONT_CONFIRM: i32 = 21_110;
+pub const SKIN_EVENT_BMZ_FRONT_BACK: i32 = 21_111;
+
 /// Runtime callback ID of a Lua `act` event, or None for any other event.
 pub fn lua_act_callback_id(event_id: i32) -> Option<usize> {
     (SKIN_EVENT_LUA_ACT_LAST..=SKIN_EVENT_LUA_ACT_BASE)

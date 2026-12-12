@@ -443,6 +443,8 @@ impl WinitApp {
         let paths = [
             slot(&skin.select, false, &skin.select_options),
             slot(&skin.decide, false, &skin.decide_options),
+            slot(&skin.title, false, &skin.title_options),
+            slot(&skin.mode_select, false, &skin.mode_select_options),
             slot(&skin.result, false, &skin.result_options),
             slot(&skin.play4, true, &skin.play4_options),
             slot(&skin.play5, true, &skin.play5_options),
@@ -459,6 +461,8 @@ impl WinitApp {
         let [
             select,
             decide,
+            title,
+            mode_select,
             result,
             play4,
             play5,
@@ -509,6 +513,8 @@ impl WinitApp {
             load_error,
             select,
             decide,
+            title,
+            mode_select,
             play4,
             play5,
             play6,

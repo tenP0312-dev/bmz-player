@@ -5,6 +5,8 @@
 pub struct SkinReloadRequest {
     pub select: bool,
     pub decide: bool,
+    pub title: bool,
+    pub mode_select: bool,
     pub result: bool,
     pub course_result: bool,
     pub play4: bool,
@@ -22,6 +24,8 @@ impl SkinReloadRequest {
     pub fn any_reload(self) -> bool {
         self.select
             || self.decide
+            || self.title
+            || self.mode_select
             || self.result
             || self.course_result
             || self.play4
@@ -41,6 +45,8 @@ impl SkinReloadRequest {
     pub fn union(&mut self, other: Self) {
         self.select |= other.select;
         self.decide |= other.decide;
+        self.title |= other.title;
+        self.mode_select |= other.mode_select;
         self.result |= other.result;
         self.course_result |= other.course_result;
         self.play4 |= other.play4;
@@ -255,6 +261,8 @@ pub struct SkinConfigMeta {
     pub load_error: Option<SkinLoadErrorMeta>,
     pub select: SceneSkinDefs,
     pub decide: SceneSkinDefs,
+    pub title: SceneSkinDefs,
+    pub mode_select: SceneSkinDefs,
     pub play4: SceneSkinDefs,
     pub play5: SceneSkinDefs,
     pub play6: SceneSkinDefs,
@@ -273,6 +281,8 @@ pub struct SkinConfigMeta {
 pub struct SkinCatalog {
     pub select: Vec<SkinCandidate>,
     pub decide: Vec<SkinCandidate>,
+    pub title: Vec<SkinCandidate>,
+    pub mode_select: Vec<SkinCandidate>,
     pub play4: Vec<SkinCandidate>,
     pub play5: Vec<SkinCandidate>,
     pub play6: Vec<SkinCandidate>,

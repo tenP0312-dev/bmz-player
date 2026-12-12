@@ -3,6 +3,8 @@ use super::*;
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkinDrawState {
     pub screen_size: [u32; 2],
+    /// Title / mode select skins: the values the screen shows. `None` on every other screen.
+    pub front: Option<Arc<crate::scene::FrontScreenState>>,
     pub lr2_result_flip: bool,
     pub lr2_select_mode_index: i32,
     /// LR2 select button 77 (TARGET) image index. -1 when LR2 has no equivalent.
@@ -548,6 +550,7 @@ impl Default for SkinDrawState {
     fn default() -> Self {
         Self {
             screen_size: [0, 0],
+            front: None,
             lr2_result_flip: false,
             lr2_select_mode_index: -1,
             lr2_select_target_index: -1,

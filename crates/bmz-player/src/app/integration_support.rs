@@ -6,7 +6,9 @@ pub(super) fn scene_kind(scene: &AppSceneSnapshot) -> AppSceneKind {
         AppSceneSnapshot::Decide(_) => AppSceneKind::Decide,
         AppSceneSnapshot::Play(_) => AppSceneKind::Play,
         AppSceneSnapshot::Result(_) => AppSceneKind::Result,
-        AppSceneSnapshot::Front(snapshot) if snapshot.mode_select => AppSceneKind::ModeSelect,
+        AppSceneSnapshot::Front(snapshot) if snapshot.screen.mode_select => {
+            AppSceneKind::ModeSelect
+        }
         AppSceneSnapshot::Front(_) => AppSceneKind::Title,
     }
 }

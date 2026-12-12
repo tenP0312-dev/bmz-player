@@ -253,6 +253,9 @@ pub(super) fn skin_main_state_text(
             .to_string(),
         SKIN_TEXT_BMZ_CHART_MISS_TEXT => state.chart_miss_text.to_string(),
         SKIN_TEXT_BMZ_SYSTEM_MESSAGE => state.system_message.to_string(),
+        SKIN_TEXT_BMZ_FRONT_VERSION..=SKIN_TEXT_BMZ_FRONT_ITEM_STATUS_LAST => {
+            front_text(ref_id, draw_state.and_then(|state| state.front.as_deref()))
+        }
         LR2_TEXT_BASE..=LR2_TEXT_LAST => lr2_text(ref_id - LR2_TEXT_BASE, draw_state, state),
         190..=196 => {
             draw_state.map(|state| random_mix_option_text(ref_id, state)).unwrap_or_default()
@@ -487,6 +490,9 @@ pub(super) fn lua_main_state_text_values(
     refs.extend(190..=196);
     refs.extend(200..=219);
     refs.extend(SKIN_TEXT_BMZ_DAILY_RECENT_BASE..=SKIN_TEXT_BMZ_DAILY_RECENT_LAST);
+    if draw_state.front.is_some() {
+        refs.extend(SKIN_TEXT_BMZ_FRONT_VERSION..=SKIN_TEXT_BMZ_FRONT_ITEM_STATUS_LAST);
+    }
     for (index, score) in draw_state.result_lane_scores.iter().enumerate() {
         if score.is_some() {
             refs.push(SKIN_REF_BMZ_LANE_RANK_BASE + index as i32);

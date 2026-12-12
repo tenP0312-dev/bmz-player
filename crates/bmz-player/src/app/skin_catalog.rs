@@ -334,6 +334,8 @@ pub(super) fn path_to_slash(path: &Path) -> String {
         .join("/")
 }
 
+pub(super) const BMZ_SKIN_TYPE_TITLE: i32 = bmz_render::skin::SKIN_TYPE_BMZ_TITLE;
+pub(super) const BMZ_SKIN_TYPE_MODE_SELECT: i32 = bmz_render::skin::SKIN_TYPE_BMZ_MODE_SELECT;
 pub(super) const BMZ_SKIN_TYPE_PLAY_2KEYS: i32 = 21;
 pub(super) const BMZ_SKIN_TYPE_PLAY_4KEYS: i32 = 22;
 pub(super) const BMZ_SKIN_TYPE_PLAY_6KEYS: i32 = 23;
@@ -354,6 +356,8 @@ pub(super) fn push_skin_candidate(
         13 => catalog.battle5.push(candidate),
         5 => catalog.select.push(candidate),
         6 => catalog.decide.push(candidate),
+        BMZ_SKIN_TYPE_TITLE => catalog.title.push(candidate),
+        BMZ_SKIN_TYPE_MODE_SELECT => catalog.mode_select.push(candidate),
         7 => catalog.result.push(candidate),
         15 => catalog.course_result.push(candidate),
         BMZ_SKIN_TYPE_PLAY_4KEYS => catalog.play4.push(candidate),
@@ -508,6 +512,8 @@ pub(super) fn sort_skin_catalog(catalog: &mut SkinCatalog) {
     for candidates in [
         &mut catalog.select,
         &mut catalog.decide,
+        &mut catalog.title,
+        &mut catalog.mode_select,
         &mut catalog.play4,
         &mut catalog.play5,
         &mut catalog.play6,

@@ -71,6 +71,8 @@ pub(super) struct SkinReloadGenerations {
     decide: u64,
     play: u64,
     result: u64,
+    title: u64,
+    mode_select: u64,
 }
 
 impl SkinReloadGenerations {
@@ -80,6 +82,8 @@ impl SkinReloadGenerations {
             SkinKind::Decide => self.decide,
             SkinKind::Play => self.play,
             SkinKind::Result => self.result,
+            SkinKind::Title => self.title,
+            SkinKind::ModeSelect => self.mode_select,
         }
     }
 
@@ -89,6 +93,8 @@ impl SkinReloadGenerations {
             SkinKind::Decide => &mut self.decide,
             SkinKind::Play => &mut self.play,
             SkinKind::Result => &mut self.result,
+            SkinKind::Title => &mut self.title,
+            SkinKind::ModeSelect => &mut self.mode_select,
         };
         *generation = generation.wrapping_add(1);
         *generation
@@ -101,6 +107,8 @@ struct PendingSkinKinds {
     decide: bool,
     play: bool,
     result: bool,
+    title: bool,
+    mode_select: bool,
 }
 
 #[derive(Default)]
@@ -215,7 +223,14 @@ impl SkinPipelineRuntime {
             return false;
         }
         self.external_access.clone_from(access);
-        for kind in [SkinKind::Select, SkinKind::Decide, SkinKind::Play, SkinKind::Result] {
+        for kind in [
+            SkinKind::Select,
+            SkinKind::Decide,
+            SkinKind::Play,
+            SkinKind::Result,
+            SkinKind::Title,
+            SkinKind::ModeSelect,
+        ] {
             self.bump_generation(kind);
             self.set_pending(kind, false);
         }
@@ -243,7 +258,14 @@ impl SkinPipelineRuntime {
     /// cleared in place: the upload worker holds the same instance, and chart
     /// thumbnail IDs stay reserved by their owners.
     pub(super) fn forget_gpu_textures(&mut self) {
-        for kind in [SkinKind::Select, SkinKind::Decide, SkinKind::Play, SkinKind::Result] {
+        for kind in [
+            SkinKind::Select,
+            SkinKind::Decide,
+            SkinKind::Play,
+            SkinKind::Result,
+            SkinKind::Title,
+            SkinKind::ModeSelect,
+        ] {
             self.bump_generation(kind);
             self.set_pending(kind, false);
         }
@@ -420,6 +442,8 @@ impl SkinPipelineRuntime {
             SkinKind::Decide => self.pending.decide,
             SkinKind::Play => self.pending.play,
             SkinKind::Result => self.pending.result,
+            SkinKind::Title => self.pending.title,
+            SkinKind::ModeSelect => self.pending.mode_select,
         }
     }
 
@@ -443,11 +467,18 @@ impl SkinPipelineRuntime {
             SkinKind::Decide => self.pending.decide = pending,
             SkinKind::Play => self.pending.play = pending,
             SkinKind::Result => self.pending.result = pending,
+            SkinKind::Title => self.pending.title = pending,
+            SkinKind::ModeSelect => self.pending.mode_select = pending,
         }
     }
 
     pub(super) fn has_pending(&self) -> bool {
-        self.pending.select || self.pending.decide || self.pending.play || self.pending.result
+        self.pending.select
+            || self.pending.decide
+            || self.pending.play
+            || self.pending.result
+            || self.pending.title
+            || self.pending.mode_select
     }
 
     pub(super) fn generation(&self, kind: SkinKind) -> u64 {

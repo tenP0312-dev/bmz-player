@@ -140,6 +140,8 @@ impl WinitApp {
                 self.reload_skins(SkinReloadRequest {
                     select: true,
                     decide: true,
+                    title: true,
+                    mode_select: true,
                     result: true,
                     course_result: true,
                     play4: true,

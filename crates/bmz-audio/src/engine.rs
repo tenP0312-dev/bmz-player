@@ -253,6 +253,17 @@ impl AudioEngine {
         self.mixer.set_volume_for_sound(id, volume);
     }
 
+    /// ノンストップミックスの曲ごとの音の範囲（`(先頭の SoundId, 個数)`）を置き換える。
+    /// 曲の並び順は先頭の `SoundId` の昇順で、`set_track_gain` の曲番号もこの順。
+    pub fn set_mix_tracks(&mut self, ranges: Vec<(u32, u32)>) {
+        self.mixer.set_track_ranges(ranges);
+    }
+
+    /// 曲の音量係数。鳴らし始めの音にも鳴っている音にも、出力バッファごとに効く。
+    pub fn set_track_gain(&mut self, track: usize, gain: f32) {
+        self.mixer.set_track_gain(track, gain);
+    }
+
     /// 次の出力バッファの先頭で sound_id を 1 ショット再生する。
     /// 必要なら `loop_playback = true` でループ再生も可能。
     pub fn play_now(&mut self, sound_id: bmz_core::ids::SoundId, volume: f32, loop_playback: bool) {
@@ -340,6 +351,10 @@ impl AudioEngine {
 impl AudioScheduler for AudioEngine {
     fn schedule(&mut self, sound: ScheduledSound) {
         self.queue.schedule(sound);
+    }
+
+    fn set_track_gain(&mut self, track: usize, gain: f32) {
+        AudioEngine::set_track_gain(self, track, gain);
     }
 }
 

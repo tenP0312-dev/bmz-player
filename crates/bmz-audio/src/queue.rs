@@ -88,6 +88,9 @@ impl ScheduledSound {
 
 pub trait AudioScheduler {
     fn schedule(&mut self, sound: ScheduledSound);
+
+    /// ノンストップミックスの曲ごとの音量係数。曲ごとの音量を持たない出力は何もしない。
+    fn set_track_gain(&mut self, _track: usize, _gain: f32) {}
 }
 
 #[derive(Debug, Default, Clone)]

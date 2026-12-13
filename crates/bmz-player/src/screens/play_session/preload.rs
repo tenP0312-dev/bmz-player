@@ -958,9 +958,9 @@ pub(crate) fn load_source_chart_for_chart_with_verified_bytes(
 }
 
 /// A chart import for play and, for archive charts, the in-memory entries its assets read.
-struct PlayChartImport {
-    import: ImportResult,
-    archive_resources: Option<Arc<bmz_song_resource::SongResourceSet>>,
+pub(super) struct PlayChartImport {
+    pub(super) import: ImportResult,
+    pub(super) archive_resources: Option<Arc<bmz_song_resource::SongResourceSet>>,
 }
 
 fn load_source_chart_import_for_play(
@@ -971,6 +971,25 @@ fn load_source_chart_import_for_play(
     verified_bytes: Option<&[u8]>,
 ) -> Result<PlayChartImport> {
     let random = bms_random_source_for_chart(options);
+    load_source_chart_import_with_random(
+        library_db,
+        chart_id,
+        random,
+        options,
+        prefetch_assets,
+        verified_bytes,
+    )
+}
+
+/// `load_source_chart_import_for_play` with the `#RANDOM` choice given by the caller.
+pub(super) fn load_source_chart_import_with_random(
+    library_db: &LibraryDatabase,
+    chart_id: i64,
+    random: BmsRandomSource,
+    options: &PlaySessionOptions,
+    prefetch_assets: bool,
+    verified_bytes: Option<&[u8]>,
+) -> Result<PlayChartImport> {
     let mut archive_resources = None;
     let (source, import) = if options.read_archive_assets {
         let (source, resolved, mut import) = library_db
@@ -1195,7 +1214,7 @@ fn resolve_lr2_arrangement(
     Some(resolved)
 }
 
-fn transform_chart_for_play(
+pub(super) fn transform_chart_for_play(
     import: ImportResult,
     options: &PlaySessionOptions,
     add_margin: bool,

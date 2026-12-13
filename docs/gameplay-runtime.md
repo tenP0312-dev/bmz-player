@@ -138,6 +138,14 @@ queueとengineの`try_lock`に失敗した場合も待機しません。
 CPAL callbackとnative backendが共有するmix・PCM変換・buffer・診断は
 `bmz-audio/src/backend/output.rs`に置きます。デバイス固有のstream操作と時刻変換は各backendが担当します。
 
+### ノンストップミックスの曲ごとの音量
+
+ノンストップミックスでは、曲ごとの音量係数をgameplayスレッドが更新ごとに求め、変わったものだけを
+audio command queueの `SetTrackGain` で送ります（同じ曲の更新はqueue内で1つにまとめます）。
+audio callbackは、`set_mix_tracks` で渡された曲ごとの音の範囲の配列と係数の配列を読み、出力バッファごとに
+各voiceへ係数を掛けます。鳴らし始めのvoiceにも鳴っているvoiceにも同じ係数が効き、callbackに
+待機・確保・音ごとのコマンドを足しません。詳細は[nonstop-mix.md](nonstop-mix.md#曲ごとの音量再生側)を参照してください。
+
 ### 音声予約と時計
 
 判定・描画・BGAの譜面時刻は `AudioClock` の `Instant` で進めます。デバイスの進行速度や

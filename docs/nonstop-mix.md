@@ -11,10 +11,14 @@ Issue [#162](https://github.com/tenP0312-dev/bmz-player/issues/162) の段階1�
 |---|---|---|
 | セットの形・検査・JSON読み書き | 実装済み | `crates/bmz-nonstop` の `plan` / `store` |
 | 合成（曲ごとの譜面を1本へ） | 実装済み | 同 `compile` |
-| 音量カーブとつなぎ4種の再生、通しプレイ、結果、専用の記録 | 未実装（PR 2） | `bmz-audio` / `bmz-gameplay` / `bmz-player` |
+| 曲ごとの音量（つなぎ4種のカーブ）を音声へ毎フレーム伝える仕組み | 実装済み（PR 2） | `bmz-nonstop::MixGains`、`bmz-gameplay::session::mix`、`bmz-audio` |
+| ライブラリから読む → 合成 → 音源の準備 → セッション（通しプレイ） | 実装済み（PR 2。画面なし） | `bmz-player` の `screens/play_session/nonstop.rs` |
+| 曲ごとの内訳、専用の記録 | 実装済み（PR 2。保存・読み出しまで） | `bmz-nonstop::breakdown` / `record` |
+| ウィンドウでの通しプレイの起動、セット全体のリザルト画面と内訳の表示 | 未実装（PR 3 の前に別PRで入れる予定） | `bmz-player` の `app/` |
 | モード選択の入口、一覧 → 準備 → 開始 | 未実装（PR 3） | `bmz-player` |
 
-合成までは自動テストで確認しています。音のつながり・フェードは、再生が入るPR 2以降に実機で確認します。
+合成・音量・通しプレイ・記録は自動テストで確認しています（ヘッドレスでオート再生を最後まで通す
+テストを含みます）。音のつながり・フェードの実機確認は、ウィンドウで遊べるようになってから行います。
 
 ## 保存場所
 
@@ -152,6 +156,63 @@ NORMALとして数え、警告を出します。
 keybound BGA。曲ごとの設定がセット全体へ漏れないようにしています。
 `#TOTAL` はセット側に任せ（`metadata.total` は空）、倍率 `total_scale` は再生側がゲージ計算で掛けます。
 
+## 曲ごとの音量（再生側）
+
+つなぎの音量は、曲ごとの係数として音声側へ渡します。
+
+- `CompiledMix::gains()` が、スレッドをまたいで共有できる音量表 `MixGains` を返します。
+  `gain(曲, セット時刻ms)` は、曲ごとの固定の音量にフェード・カット・入れ替えのカーブを掛けた値です。
+- `bmz-gameplay` の `GameSession::mix_gains`（`MixGainRuntime`）が、gameplayスレッドの更新ごとに
+  譜面時刻の係数を求め、変わった曲だけ `AudioScheduler::set_track_gain` で送ります
+  （差が0.002未満なら送りません）。
+- `bmz-audio` は、曲ごとの音の範囲（`AudioEngine::set_mix_tracks`）に入る音へ、出力バッファごとに
+  その係数を掛けます。鳴らし始める音にも鳴っている音にも同じように効くので、音ごとの音量や
+  音量変更のコマンドを曲の全ての音へ送りません。audio callbackは係数の配列を読むだけで、
+  待機・確保を増やしません。command queueでは同じ曲の更新を1つにまとめます。
+- 係数は譜面時刻（＝セット時刻）で決まるので、一時停止中は動かず、リトライでは送り直します。
+  リトライで音声エンジンを作り直したときは、`set_mix_tracks` も呼び直します。
+
+## 通しプレイ（アプリ側）
+
+`screens/play_session/nonstop.rs` が、通常のプレイと同じ経路へつなぎます。
+
+1. `load_nonstop_mix(library_db, plan, options, on_progress)`: 各曲を `sha256` でライブラリから探して読み
+   （`random` を指定した曲は `#RANDOM` を固定）、合成し、配置オプションなどをセット全体へかけ、
+   全曲の音源をまとめて読み込みます。曲が無い・読めない・合成できない・使えないオプションのときは、
+   `NonstopLoadError` で理由を返し、プレイを始めません。
+2. `build_nonstop_play_session(loaded, profile, options, input_backend)`: 通常と同じセッションを作り、
+   曲ごとの音量を付けます。
+3. `nonstop_record(plan, compiled, session, played_at, options)`: 終わったセッションから、セット全体の結果と
+   曲ごとの内訳を持つ記録を作ります。
+
+ミックスでは次を固定します。
+- 判定は主ルールのみで、判定プラグインは使いません。
+- 通常の `score.db`・IR には保存しません（`score_save_disabled` を常に立てます）。
+- 使えないオプション（理由を `nonstop_option_problems` が返します）: FREQ・再生速度、鍵盤数の変換
+  （7K→9Kなど）、練習・対戦、リプレイ。配置オプション（RANDOMなど）はセット全体にかかります。
+- 曲ごとの音量の解析（ラウドネス正規化）は使いません。
+- 開始の余白（最初のノーツの前に足す時間）は足しません。セット側が助走を持ちます。
+
+読み込みは、開始時に全曲の音源をまとめて読む方式です。曲数が多いとメモリを多く使い、開始まで時間が
+かかります。
+
+## 記録
+
+専用の記録は `<プロファイル>/nonstopmix/records/<識別>.jsonl` に、1行1プレイで追記します。
+識別は `MixPlan::identity_hash`（セットの内容）なので、曲・区間・つなぎ・判定・TOTAL倍率を変えると
+別の記録になります。名前の変更では分かれません。
+
+| 項目 | 内容 |
+|---|---|
+| `ex_score` / `max_ex_score` / `max_combo` | セット全体の結果 |
+| `clear` / `clear_rank` / `gauge` / `gauge_value` | クリアの種類・強さの順位・使ったゲージ・終了時のゲージ |
+| `total` / `tracks[]` | 判定の数と、曲ごとの内訳（その曲が鍵盤を持っていた間の判定。コンボは曲の頭で数え直す） |
+| `options` | 配置オプションなどの覚え書き |
+
+自己ベストはEXスコア、同じならクリアの強さ、それも同じなら新しいプレイです。壊れた行・新しすぎる版・
+別の識別の行は読み飛ばし、読み飛ばした数を返します。通常の `score.db` には入れず、IRへも送りません
+（[score-persistence.md](score-persistence.md)）。
+
 ## 検証
 
 ```bash
@@ -160,6 +221,13 @@ cargo clippy -p bmz-nonstop --all-targets --locked -- -D warnings
 cargo test -p bmz-nonstop --locked
 ```
 
+```bash
+cargo test -p bmz-nonstop -p bmz-audio -p bmz-gameplay --locked
+cargo test -p bmz-player --locked nonstop
+```
+
 テストは、時刻のずれ・背景音化・交代位置・ロングノーツがまたぐときのエラー・鍵盤モード違いの拒否・
-tickと時刻の一致・つなぎごとの音量・JSONの読み書きを確認します。
-遊べる画面と通しプレイはPR 3で入ります。それまでは、上のJSONを置いて遊ぶことはできません。
+tickと時刻の一致・つなぎごとの音量・JSONの読み書き・曲ごとの内訳・記録の読み書きに加えて、
+3曲のセットをライブラリから読み、オートで最後まで通して、結果・内訳・曲ごとの音量を確認します。
+ウィンドウで遊ぶ画面とセット全体のリザルト画面はまだありません。それまでは、上のJSONを置いて
+遊ぶことはできません。

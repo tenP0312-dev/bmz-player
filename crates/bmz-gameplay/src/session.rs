@@ -45,6 +45,7 @@ mod idle_ticks;
 mod input;
 mod judgement;
 pub mod latency;
+pub mod mix;
 mod opponent;
 mod replay_seek;
 mod state;

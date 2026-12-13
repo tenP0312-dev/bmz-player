@@ -11,6 +11,7 @@
 //!   音の資源（`SoundAssetRef`）は曲ごとの絶対パス・書庫内の仮想パスのまま持ち越す。
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bmz_chart::model::{
     BarLine, BgaAssetId, BgaAssetRef, BgaEvent, BgaEventKind, ChartMetadata, ChartSourceFormat,
@@ -23,8 +24,9 @@ use bmz_core::ids::{NoteId, SoundId};
 use bmz_core::lane::{LANE_COUNT, Lane};
 use bmz_core::time::{ChartTick, TimeUs};
 
+use crate::gains::MixGains;
 use crate::issue::{Issue, IssueKind};
-use crate::plan::{JudgeRule, Layout, MixPlan, MixTransition, TransitionType, hex};
+use crate::plan::{JudgeRule, Layout, MixPlan, MixTransition, hex};
 
 const US_PER_MS: i64 = 1000;
 const SCALE: i128 = IMPORT_TICK_SCALE as i128;
@@ -44,6 +46,7 @@ pub struct CompiledMix {
     pub identity: String,
     /// 始められるが、知っておくべき点。
     pub warnings: Vec<Issue>,
+    gains: Arc<MixGains>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,54 +81,19 @@ impl CompiledMix {
         self.layout.owner_at(set_ms)
     }
 
-    /// 曲 `track` の、セット時刻 `set_ms` での音量係数。
-    ///
-    /// 曲ごとの固定の音量に、前後のつなぎの減衰を掛けたもの。フェード・カットで
-    /// 出ていった後は 0。鳴らし始めの音量と、鳴っている音の音量の両方へ毎フレーム使う。
+    /// 曲 `track` の、セット時刻 `set_ms` での音量係数。[`MixGains::gain`] を参照。
     pub fn gain(&self, track: usize, set_ms: i64) -> f32 {
-        let Some(info) = self.tracks.get(track) else {
-            return 1.0;
-        };
-        let mut gain = f64::from(info.static_gain);
-        if track > 0 {
-            let join = &self.transitions[track - 1];
-            let fade = join.incoming_fade_ms();
-            if fade > 0 && set_ms < info.start_ms + fade {
-                gain *= join.incoming((set_ms - info.start_ms) as f64 / fade as f64);
-            }
-        }
-        if track + 1 < self.tracks.len() {
-            let join = &self.transitions[track];
-            let end = info.end_ms;
-            match join.kind {
-                TransitionType::Blend => {
-                    let next_start = self.tracks[track + 1].start_ms;
-                    let fade = (end - next_start).max(1);
-                    if set_ms >= end {
-                        gain = 0.0;
-                    } else if set_ms > next_start {
-                        gain *= join.outgoing((set_ms - next_start) as f64 / fade as f64);
-                    }
-                }
-                TransitionType::FadeOut => {
-                    let fade = join.outgoing_fade_ms().max(1);
-                    if set_ms >= end {
-                        gain = 0.0;
-                    } else if set_ms > end - fade {
-                        gain *= join.outgoing((set_ms - (end - fade)) as f64 / fade as f64);
-                    }
-                }
-                TransitionType::Cut | TransitionType::FadeIn => {
-                    let release = crate::plan::CUT_RELEASE_MS;
-                    if set_ms >= end + release {
-                        gain = 0.0;
-                    } else if set_ms > end {
-                        gain *= 1.0 - (set_ms - end) as f64 / release as f64;
-                    }
-                }
-            }
-        }
-        gain.max(0.0) as f32
+        self.gains.gain(track, set_ms)
+    }
+
+    /// 再生側へ渡す音量表（スレッドをまたいで共有できる）。
+    pub fn gains(&self) -> Arc<MixGains> {
+        Arc::clone(&self.gains)
+    }
+
+    /// 曲ごとの音の範囲 `(先頭の SoundId, 個数)`。曲の並び順で、先頭の昇順。
+    pub fn sound_ranges(&self) -> Vec<(u32, u32)> {
+        self.tracks.iter().map(|t| (t.sound_base, t.sound_count)).collect()
     }
 }
 
@@ -191,6 +159,7 @@ pub fn compile(plan: &MixPlan, charts: &[PlayableChart]) -> Result<CompiledMix, 
     }
 
     let (chart, tracks) = builder.finish(plan, &ctxs, &layout, &mut issues);
+    let gains = Arc::new(MixGains::new(&tracks, &transitions));
     Ok(CompiledMix {
         chart,
         layout,
@@ -200,6 +169,7 @@ pub fn compile(plan: &MixPlan, charts: &[PlayableChart]) -> Result<CompiledMix, 
         no_bga: plan.no_bga,
         identity: plan.identity_hash(),
         warnings: issues,
+        gains,
     })
 }
 
@@ -888,7 +858,7 @@ mod tests {
     use bmz_core::lane::KeyMode;
 
     use super::*;
-    use crate::plan::{Curve, MixTrack};
+    use crate::plan::{Curve, MixTrack, TransitionType};
 
     enum Ev {
         Bpm(f64),

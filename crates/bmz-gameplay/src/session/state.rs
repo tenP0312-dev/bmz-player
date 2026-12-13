@@ -250,6 +250,8 @@ pub struct GameSession {
     pub input_offset_auto_adjust_enabled: bool,
     pub input_offset_auto_adjust: Option<InputOffsetAutoAdjustState>,
     pub audio_mix: PlayAudioMix,
+    /// ノンストップミックスの曲ごとの音量。通常のプレイでは `None`。
+    pub mix_gains: Option<super::mix::MixGainRuntime>,
     pub hispeed: f32,
     /// プレイ開始時の表示上のHS値。比率方式のHS変更で、1回の変化量の基準にする。
     pub hispeed_change_base: f32,

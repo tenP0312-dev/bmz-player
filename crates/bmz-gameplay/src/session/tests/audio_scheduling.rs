@@ -201,3 +201,52 @@ fn live_input_anchor_pairs_one_observation_even_if_frame_time_is_stale() {
     let anchor = session.input_timestamp_anchor.unwrap();
     assert_eq!(anchor.audio_time.0, 123_000 + ((anchor.monotonic_ns - base_ns) / 1000) as i64);
 }
+
+#[test]
+fn nonstop_mix_gains_are_sent_by_the_frame_update_only_when_they_change() {
+    use bmz_nonstop::plan::MixTransition;
+    use bmz_nonstop::{CompiledTrack, MixGains};
+
+    #[derive(Default)]
+    struct GainAudio {
+        gains: Vec<(usize, f32)>,
+    }
+
+    impl AudioScheduler for GainAudio {
+        fn schedule(&mut self, _: ScheduledSound) {}
+
+        fn set_track_gain(&mut self, track: usize, gain: f32) {
+            self.gains.push((track, gain));
+        }
+    }
+
+    let track = |start_ms, end_ms, gain| CompiledTrack {
+        start_ms,
+        end_ms,
+        offset_ms: start_ms,
+        static_gain: gain,
+        sound_base: 0,
+        sound_count: 1,
+        playable_from_ms: 0,
+        playable_until_ms: 0,
+    };
+    let gains = MixGains::new(
+        &[track(0, 60_000, 0.5), track(60_000, 120_000, 0.25)],
+        &[MixTransition { kind: bmz_nonstop::plan::TransitionType::Cut, ..Default::default() }],
+    );
+    let mut session = session_with_autoplay(chart_with_keysound());
+    session.mix_gains = Some(crate::session::mix::MixGainRuntime::new(std::sync::Arc::new(gains)));
+    let mut audio = GainAudio::default();
+    advance_session_frame(&mut session, &mut audio);
+    let first = audio.gains.clone();
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(first[0], (0, 0.5));
+    advance_session_frame(&mut session, &mut audio);
+    assert_eq!(audio.gains, first, "an unchanged gain is not sent again");
+
+    // a normal session never touches the track gain
+    let mut plain = session_with_autoplay(chart_with_keysound());
+    let mut audio = GainAudio::default();
+    advance_session_frame(&mut plain, &mut audio);
+    assert!(audio.gains.is_empty());
+}

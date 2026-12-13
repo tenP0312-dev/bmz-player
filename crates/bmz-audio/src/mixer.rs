@@ -28,22 +28,44 @@ pub struct MixerState {
     /// 全 voice 合成後に掛けるマスターゲイン。リザルト退出時のフェードアウト等、
     /// 出力全体を一括で絞るために使う。既定は 1.0(素通し)。
     pub master_gain: f32,
+    /// ノンストップミックスの曲ごとの音の範囲（`(先頭の SoundId, 個数)`、先頭の昇順）。
+    /// 空なら曲ごとの音量は使わない。
+    track_ranges: Vec<(u32, u32)>,
+    /// `track_ranges` と同じ長さの曲ごとの音量係数。鳴り始めの音にも鳴っている音にも、
+    /// 出力バッファごとに掛かる。
+    track_gains: Vec<f32>,
 }
 
 impl Default for MixerState {
     fn default() -> Self {
-        Self {
-            output_sample_rate: 48_000,
-            playback_rate: 1.0,
-            voices: Vec::new(),
-            master_gain: 1.0,
-        }
+        Self::new(48_000)
     }
 }
 
 impl MixerState {
     pub fn new(output_sample_rate: u32) -> Self {
-        Self { output_sample_rate, playback_rate: 1.0, voices: Vec::new(), master_gain: 1.0 }
+        Self {
+            output_sample_rate,
+            playback_rate: 1.0,
+            voices: Vec::new(),
+            master_gain: 1.0,
+            track_ranges: Vec::new(),
+            track_gains: Vec::new(),
+        }
+    }
+
+    /// 曲ごとの音量の対象にする音の範囲を置き換える。音量係数は全て 1.0 に戻る。
+    pub fn set_track_ranges(&mut self, mut ranges: Vec<(u32, u32)>) {
+        ranges.sort_unstable();
+        self.track_gains = vec![1.0; ranges.len()];
+        self.track_ranges = ranges;
+    }
+
+    /// 曲 `track`（範囲の並び順）の音量係数。範囲外の曲は無視する。
+    pub fn set_track_gain(&mut self, track: usize, gain: f32) {
+        if let Some(slot) = self.track_gains.get_mut(track) {
+            *slot = if gain.is_finite() { gain.clamp(0.0, 4.0) } else { 0.0 };
+        }
     }
 
     pub fn push_scheduled(&mut self, sounds: impl IntoIterator<Item = ScheduledSound>) {
@@ -131,6 +153,8 @@ impl MixerState {
         // (旧 `Vec::with_capacity` + voices 差し替え)を排してリアルタイム安全にする。
         let output_sample_rate = self.output_sample_rate;
         let playback_rate = self.playback_rate;
+        let track_ranges = &self.track_ranges;
+        let track_gains = &self.track_gains;
 
         self.voices.retain_mut(|voice| {
             let Some(sample) =
@@ -142,6 +166,7 @@ impl MixerState {
                 return false;
             }
 
+            let track_gain = track_gain_for(track_ranges, track_gains, voice.sound.sound_id.0);
             let mut alive = true;
             let sample_frames = voice.sound.sample_end_frames.map_or(sample.frame_count(), |end| {
                 sample.frame_count().min(usize::try_from(end).unwrap_or(usize::MAX))
@@ -209,7 +234,7 @@ impl MixerState {
                 };
                 let fade_gain =
                     fade_in_gain(voice.sound.fade_in_frames, voice.played_output_frames);
-                let voice_gain = voice.sound.volume * fade_gain * fade_out_gain;
+                let voice_gain = voice.sound.volume * fade_gain * fade_out_gain * track_gain;
                 left *= voice_gain * pan_left(voice.sound.pan);
                 right *= voice_gain * pan_right(voice.sound.pan);
 
@@ -232,6 +257,18 @@ impl MixerState {
                 *sample *= self.master_gain;
             }
         }
+    }
+}
+
+/// 音 ID を持つ曲の音量係数。どの曲の範囲にも入らない音は 1.0。
+fn track_gain_for(ranges: &[(u32, u32)], gains: &[f32], sound: u32) -> f32 {
+    if ranges.is_empty() {
+        return 1.0;
+    }
+    let index = ranges.partition_point(|(base, _)| *base <= sound);
+    match index.checked_sub(1).map(|i| (i, ranges[i])) {
+        Some((i, (base, count))) if sound - base < count => gains.get(i).copied().unwrap_or(1.0),
+        _ => 1.0,
     }
 }
 
@@ -785,5 +822,83 @@ mod tests {
             catch_up: false,
             restart_policy,
         }
+    }
+
+    fn track_mixer() -> (MixerState, SampleBank) {
+        let mut bank = SampleBank::default();
+        for id in [1, 5] {
+            bank.insert(
+                SoundId(id),
+                DecodedSample { channels: 1, sample_rate: 1_000, frames: vec![1.0; 100] },
+            );
+        }
+        let mut mixer = MixerState::new(1_000);
+        // 曲0 = SoundId 0..=3、曲1 = SoundId 4..=7
+        mixer.set_track_ranges(vec![(4, 4), (0, 4)]);
+        (mixer, bank)
+    }
+
+    fn render(mixer: &mut MixerState, bank: &SampleBank, start: u64, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0; frames * 2];
+        mixer.mix_stereo(bank, start, &mut out);
+        out
+    }
+
+    #[test]
+    fn track_gain_scales_each_tracks_sounds_and_follows_a_playing_voice() {
+        let (mut mixer, bank) = track_mixer();
+        mixer.push_scheduled([
+            ScheduledSound::one_shot(0, SoundId(1), 1.0, 0.0),
+            ScheduledSound::one_shot(0, SoundId(5), 1.0, 0.0),
+        ]);
+        // ranges are sorted by first id, so track 0 is SoundId 0..=3 and track 1 is 4..=7
+        mixer.set_track_gain(0, 0.5);
+        mixer.set_track_gain(1, 0.25);
+        let first = render(&mut mixer, &bank, 0, 2);
+        assert_eq!(first, vec![0.75, 0.75, 0.75, 0.75]);
+
+        // a voice that is already sounding follows the next gain
+        mixer.set_track_gain(0, 0.0);
+        let second = render(&mut mixer, &bank, 2, 2);
+        assert_eq!(second, vec![0.25, 0.25, 0.25, 0.25]);
+    }
+
+    #[test]
+    fn track_gain_applies_from_the_first_frame_of_a_voice_that_starts_later() {
+        let (mut mixer, bank) = track_mixer();
+        mixer.set_track_gain(0, 0.5);
+        mixer.push_scheduled([ScheduledSound::one_shot(3, SoundId(1), 1.0, 0.0)]);
+        let out = render(&mut mixer, &bank, 0, 4);
+        assert_eq!(out, vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn sounds_outside_every_track_range_and_unset_ranges_are_untouched() {
+        let (mut mixer, mut bank) = track_mixer();
+        bank.insert(
+            SoundId(40),
+            DecodedSample { channels: 1, sample_rate: 1_000, frames: vec![1.0; 10] },
+        );
+        mixer.set_track_gain(0, 0.0);
+        mixer.set_track_gain(1, 0.0);
+        mixer.push_scheduled([ScheduledSound::one_shot(0, SoundId(40), 1.0, 0.0)]);
+        assert_eq!(render(&mut mixer, &bank, 0, 1), vec![1.0, 1.0]);
+
+        let mut plain = MixerState::new(1_000);
+        plain.set_track_gain(3, 0.0);
+        plain.push_scheduled([ScheduledSound::one_shot(0, SoundId(1), 1.0, 0.0)]);
+        assert_eq!(render(&mut plain, &bank, 0, 1), vec![1.0, 1.0]);
+    }
+
+    #[test]
+    fn track_gain_ignores_non_finite_values_and_clamps_the_range() {
+        let (mut mixer, bank) = track_mixer();
+        mixer.set_track_gain(0, f32::NAN);
+        mixer.push_scheduled([ScheduledSound::one_shot(0, SoundId(1), 1.0, 0.0)]);
+        assert_eq!(render(&mut mixer, &bank, 0, 1), vec![0.0, 0.0]);
+        mixer.set_track_gain(0, 100.0);
+        assert_eq!(mixer.track_gains[0], 4.0);
+        mixer.set_track_ranges(vec![(0, 2)]);
+        assert_eq!(mixer.track_gains, vec![1.0]);
     }
 }

@@ -4,6 +4,7 @@ members = [
     "crates/bmz-judge-plugin",
     "crates/bmz-arena",
     "crates/bmz-chart",
+    "crates/bmz-nonstop",
     "crates/bmz-audio",
     "crates/bmz-gameplay",
     "crates/bmz-render",

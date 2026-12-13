@@ -310,6 +310,16 @@ impl AppPaths {
 }
 
 impl ProfilePaths {
+    /// ノンストップミックスのセット（`<id>.json`）の置き場所。
+    pub fn nonstop_mix_sets_dir(&self) -> PathBuf {
+        self.root_dir.join("nonstopmix").join("sets")
+    }
+
+    /// ノンストップミックス専用の記録の置き場所。通常の `score.db` とは別にする。
+    pub fn nonstop_mix_records_dir(&self) -> PathBuf {
+        self.root_dir.join("nonstopmix").join("records")
+    }
+
     pub fn ensure_dirs(&self) -> Result<()> {
         std::fs::create_dir_all(&self.root_dir)?;
         std::fs::create_dir_all(&self.replay_dir)?;
@@ -933,6 +943,14 @@ mod tests {
         assert_eq!(paths.collection_db, PathBuf::from("data/profiles/default-1/collection.db"));
         assert_eq!(paths.score_db, PathBuf::from("data/profiles/default-1/score.db"));
         assert_eq!(paths.network_db, PathBuf::from("data/profiles/default-1/network.db"));
+        assert_eq!(
+            paths.nonstop_mix_sets_dir(),
+            PathBuf::from("data/profiles/default-1/nonstopmix/sets")
+        );
+        assert_eq!(
+            paths.nonstop_mix_records_dir(),
+            PathBuf::from("data/profiles/default-1/nonstopmix/records")
+        );
     }
 
     #[test]

@@ -714,6 +714,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmz-nonstop"
+version = "0.5.5"
+dependencies = [
+ "bmz-chart",
+ "bmz-core",
+ "md5",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "bmz-player"
 version = "0.5.5"
 dependencies = [

@@ -157,6 +157,7 @@ fn session_with_autoplay_chart(chart: Arc<PlayableChart>) -> GameSession {
         comparisons: Vec::new(),
         comparison_only: false,
         play_end: Arc::default(),
+        mix_gains: None,
         conditional: Default::default(),
         session_mode_index: 0,
         chart: Arc::clone(&chart),

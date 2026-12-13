@@ -53,6 +53,10 @@ pub enum AudioEngineCommand {
         id: SoundId,
         volume: f32,
     },
+    SetTrackGain {
+        track: u16,
+        gain: f32,
+    },
     PlayNow {
         sound_id: SoundId,
         volume: f32,
@@ -120,6 +124,7 @@ impl AudioEngineCommand {
                 engine.apply_playback_rate_change(change);
             }
             Self::SetSoundVolume { id, volume } => engine.set_sound_volume(id, volume),
+            Self::SetTrackGain { track, gain } => engine.set_track_gain(usize::from(track), gain),
             Self::PlayNow { sound_id, volume, loop_playback } => {
                 engine.play_now(sound_id, volume, loop_playback);
             }
@@ -622,6 +627,12 @@ impl AudioScheduler for AudioEngineHandle {
     fn schedule(&mut self, sound: ScheduledSound) {
         self.schedule_sound(sound);
     }
+
+    fn set_track_gain(&mut self, track: usize, gain: f32) {
+        if let Ok(track) = u16::try_from(track) {
+            self.push_command(AudioEngineCommand::SetTrackGain { track, gain });
+        }
+    }
 }
 
 impl CommandedAudioEngine {
@@ -819,6 +830,10 @@ fn command_supersedes(incoming: &AudioEngineCommand, pending: &AudioEngineComman
             AudioEngineCommand::SetSoundVolume { id: incoming_id, .. },
             AudioEngineCommand::SetSoundVolume { id: pending_id, .. },
         ) => incoming_id == pending_id,
+        (
+            AudioEngineCommand::SetTrackGain { track: incoming_track, .. },
+            AudioEngineCommand::SetTrackGain { track: pending_track, .. },
+        ) => incoming_track == pending_track,
         _ => false,
     }
 }
@@ -1321,6 +1336,34 @@ mod tests {
         processor.render_stereo(1, &mut output);
 
         assert_eq!(output, vec![0.25, 0.25]);
+        assert_eq!(handle.diagnostics().coalesced, 1);
+    }
+
+    #[test]
+    fn track_gain_commands_coalesce_per_track_and_reach_the_mixer() {
+        let handle = AudioEngineHandle::with_capacity(AudioEngine::default(), 8);
+        handle.engine.lock().unwrap().set_mix_tracks(vec![(0, 4), (4, 4)]);
+        let mut processor = handle.processor();
+        handle.insert_sample(
+            SoundId(1),
+            DecodedSample { channels: 1, sample_rate: 48_000, frames: vec![1.0; 8] },
+        );
+        handle.insert_sample(
+            SoundId(5),
+            DecodedSample { channels: 1, sample_rate: 48_000, frames: vec![1.0; 8] },
+        );
+        processor.apply_pending_commands_for_tests();
+        handle.play_now(SoundId(1), 1.0, true);
+        handle.play_now(SoundId(5), 1.0, true);
+
+        let mut scheduler = handle.clone();
+        AudioScheduler::set_track_gain(&mut scheduler, 0, 0.5);
+        AudioScheduler::set_track_gain(&mut scheduler, 0, 0.25);
+        AudioScheduler::set_track_gain(&mut scheduler, 1, 0.5);
+        let mut output = vec![0.0; 2];
+        processor.render_stereo(0, &mut output);
+
+        assert_eq!(output, vec![0.75, 0.75]);
         assert_eq!(handle.diagnostics().coalesced, 1);
     }
 

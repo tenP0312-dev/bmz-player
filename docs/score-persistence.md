@@ -771,3 +771,10 @@ beatoraja:
 - 単曲・コースIR / replay: `.local/beatoraja/src/bms/player/beatoraja/result/MusicResult.java`、
   `CourseResult.java`
 - DB更新: `.local/beatoraja/src/bms/player/beatoraja/PlayDataAccessor.java`、`ScoreData.java`
+
+## ノンストップミックスの記録
+
+ノンストップミックスの結果は、通常の `score.db`・コース・段位・IRのスコアには保存しません。
+プロファイル配下の `nonstopmix/records/<識別>.jsonl` に専用の記録を追記します
+（[nonstop-mix.md](nonstop-mix.md#記録)）。ミックスのセッションは `score_save_disabled` を常に立て、
+IRの送信経路にも入りません。

@@ -99,6 +99,11 @@ fn advance_session_frame_inner<const DEVICE_INPUT: bool>(
     }
 
     if matches!(session.state, PlayState::Ready | PlayState::Playing)
+        && let Some(mix) = session.mix_gains.as_mut()
+    {
+        mix.update(audio, times.audio_now);
+    }
+    if matches!(session.state, PlayState::Ready | PlayState::Playing)
         && (session.state == PlayState::Ready || session.chart.metadata.conditional.is_none())
     {
         schedule_chart_audio(session, times.audio_schedule_until, audio);

@@ -530,6 +530,7 @@ mod arrange_pipeline;
 #[path = "play_session/arrange/rng.rs"]
 mod arrange_rng;
 mod build;
+mod nonstop;
 mod preload;
 #[path = "play_session/seven_to_eight.rs"]
 mod seven_to_eight;
@@ -556,6 +557,10 @@ pub use build::{
 pub(crate) use build::{
     beatoraja_chart_last_time, build_game_session_reusing_chart_index, effective_primary_key_mode,
     judge_algorithm_from_config, main_bpm_for_chart,
+};
+pub use nonstop::{
+    LoadedNonstopMix, NonstopLoadError, build_nonstop_play_session, load_nonstop_mix,
+    nonstop_option_problems, nonstop_record,
 };
 pub use preload::{
     ScoredChartMetrics, build_audio_engine_for_chart, build_practice_prepared_from_preloaded,

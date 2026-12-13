@@ -2446,6 +2446,7 @@ fn session() -> GameSession {
         &chart.timing_events,
     );
     GameSession {
+        mix_gains: None,
         comparisons: Vec::new(),
         comparison_only: false,
         play_end: Arc::default(),

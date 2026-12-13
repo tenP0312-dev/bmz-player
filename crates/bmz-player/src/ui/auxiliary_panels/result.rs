@@ -23,6 +23,8 @@ pub(super) struct ResultPanelState {
 pub(super) enum ResultPanelDetails<'a> {
     Play(Option<&'a ResultLaneDetails>),
     Course(&'a CourseResultSummary),
+    /// ノンストップミックス。セット全体と曲ごとの内訳に、レーン別成績を添える。
+    Mix(&'a crate::screens::play_finish::NonstopFinished, Option<&'a ResultLaneDetails>),
 }
 
 impl ResultPanelState {
@@ -90,9 +92,17 @@ impl ResultPanelState {
                             ResultPanelDetails::Course(course) => {
                                 build_course_result_content(ui, course, text)
                             }
+                            ResultPanelDetails::Mix(mix, lanes) => {
+                                build_nonstop_result_content(ui, mix, text);
+                                ui.add_space(6.0);
+                                build_play_result_content(ui, lanes, text)
+                            }
                         },
                         ResultPanelTab::Ranking => {
-                            if judge_plugin.is_some() {
+                            if matches!(details, ResultPanelDetails::Mix(..)) {
+                                // ノンストップミックスは IR に送らない。
+                                ui.label(tr!(text, "result-ir-nonstop-not-sent"));
+                            } else if judge_plugin.is_some() {
                                 // 判定プラグインのプレイは IR に送らない（Issue #26）。
                                 ui.label(tr!(text, "result-ir-judge-plugin-not-sent"));
                             } else if let Some(ir) = ir {
@@ -108,6 +118,78 @@ impl ResultPanelState {
             ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
         }
     }
+}
+
+/// 曲ごとの内訳の表の1行に使う、EX スコアの割合の表示。
+fn mix_rate_label(ex: u32, max: u32) -> String {
+    if max == 0 { "—".into() } else { format!("{:.2}", f64::from(ex) * 100.0 / f64::from(max)) }
+}
+
+/// ノンストップミックスのセット全体の結果と、曲ごとの内訳。
+fn build_nonstop_result_content(
+    ui: &mut egui::Ui,
+    mix: &crate::screens::play_finish::NonstopFinished,
+    text: Localizer,
+) {
+    let record = &mix.record;
+    ui.strong(tr!(text, "result-nonstop-total"));
+    ui.label(egui::RichText::new(&record.set_name).strong());
+    ui.label(tr!(
+        text,
+        "result-nonstop-ex-line",
+        "ex" => i64::from(record.ex_score),
+        "max" => i64::from(record.max_ex_score),
+        "rate" => mix_rate_label(record.ex_score, record.max_ex_score)
+    ));
+    ui.label(tr!(
+        text,
+        "result-nonstop-clear-line",
+        "clear" => record.clear.as_str(),
+        "gauge" => record.gauge.as_str(),
+        "value" => format!("{:.1}", record.gauge_value),
+        "combo" => i64::from(record.max_combo)
+    ));
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr!(text, "result-nonstop-best"));
+        match &mix.previous_best {
+            Some(best) => ui.label(tr!(
+                text,
+                "result-nonstop-best-line",
+                "ex" => i64::from(best.ex_score),
+                "rate" => mix_rate_label(best.ex_score, best.max_ex_score),
+                "clear" => best.clear.as_str()
+            )),
+            None => ui.label(tr!(text, "result-nonstop-best-none")),
+        };
+    });
+    ui.small(if mix.saved {
+        tr!(text, "result-nonstop-saved")
+    } else {
+        tr!(text, "result-nonstop-not-saved")
+    });
+    ui.add_space(5.0);
+    ui.strong(tr!(text, "result-nonstop-tracks"));
+    egui::Grid::new("result_nonstop_tracks").spacing([6.0, 3.0]).striped(true).show(ui, |ui| {
+        ui.strong("#");
+        ui.strong(tr!(text, "result-nonstop-song"));
+        for label in ["PG", "GR", "GD", "BD", "PR", "EX%", &tr!(text, "result-nonstop-combo")] {
+            ui.strong(label);
+        }
+        ui.end_row();
+        for (index, tally) in record.tracks.iter().enumerate() {
+            ui.label((index + 1).to_string());
+            ui.label(mix.track_titles.get(index).map_or("", String::as_str));
+            for value in [tally.pgreat, tally.great, tally.good, tally.bad, tally.poor] {
+                ui.label(egui::RichText::new(value.to_string()).monospace());
+            }
+            ui.label(
+                egui::RichText::new(mix_rate_label(tally.ex_score(), tally.max_ex_score()))
+                    .monospace(),
+            );
+            ui.label(egui::RichText::new(tally.max_combo.to_string()).monospace());
+            ui.end_row();
+        }
+    });
 }
 
 /// 判定プラグインのバッジ。例：`[osu]`。

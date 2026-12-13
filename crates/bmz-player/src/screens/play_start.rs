@@ -460,6 +460,7 @@ pub fn play_session_options_from_start(
             app_config.input.gamepad_slot_runtime_device_ids,
             app_config.input.gamepad_slot_gilrs_ids,
         ),
+        nonstop: None,
     }
 }
 

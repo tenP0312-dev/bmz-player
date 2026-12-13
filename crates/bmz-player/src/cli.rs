@@ -25,6 +25,7 @@ pub const BOOT_REPLAY_ARG: &str = "--boot-replay";
 pub const BOOT_REPLAY_FILE_ARG: &str = "--boot-replay-file";
 pub const BOOT_COURSE_REPLAY_ARG: &str = "--boot-course-replay";
 pub const BOOT_COURSE_ARG: &str = "--boot-course";
+pub const BOOT_NONSTOP_ARG: &str = "--boot-nonstop";
 pub const PRACTICE_SHORT_ARG: &str = "-p";
 pub const PRACTICE_ARG: &str = "--practice";
 pub const PRACTICE_START_MS_ARG: &str = "--practice-start-ms";

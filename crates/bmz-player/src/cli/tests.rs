@@ -1139,3 +1139,27 @@ fn only_plain_gui_runs_show_startup_error_dialogs() {
         assert!(!dialogs(args).shows_startup_error_dialogs(), "{args:?}");
     }
 }
+
+#[test]
+fn app_options_parse_boot_nonstop_set() {
+    let options = AppOptions::parse_args(["--boot-nonstop", "night-run"]).unwrap();
+    assert_eq!(options.boot_nonstop_id.as_deref(), Some("night-run"));
+    assert!(!options.starts_at_title(false));
+
+    let options = AppOptions::parse_args(["--boot-nonstop=set_2", "-a"]).unwrap();
+    assert_eq!(options.boot_nonstop_id.as_deref(), Some("set_2"));
+    assert!(options.autoplay_on_start);
+}
+
+#[test]
+fn app_options_reject_invalid_boot_nonstop_set() {
+    assert!(AppOptions::parse_args(["--boot-nonstop"]).is_err());
+    assert!(AppOptions::parse_args(["--boot-nonstop", ""]).is_err());
+    assert!(AppOptions::parse_args(["--boot-nonstop", "../escape"]).is_err());
+    assert!(AppOptions::parse_args(["--boot-nonstop=a/b"]).is_err());
+}
+
+#[test]
+fn help_text_lists_boot_nonstop() {
+    assert!(app_help_text().contains("--boot-nonstop"));
+}

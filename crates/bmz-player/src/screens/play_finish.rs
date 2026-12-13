@@ -68,7 +68,57 @@ pub struct FinishedPlaySession {
     pub floating_hispeed_used: bool,
     /// score_best、履歴、またはclear-only集計のいずれかを永続化した。
     pub score_data_changed: bool,
+    /// ノンストップミックスのとき、セット全体の記録と曲ごとの内訳。通常のプレイでは `None`。
+    pub nonstop: Option<Arc<NonstopFinished>>,
     pub(crate) saved_best_score: Option<Arc<crate::storage::score_db::BestScoreSummary>>,
+}
+
+/// ノンストップミックスの結果。専用の記録（`nonstopmix/records`）に保存した内容。
+#[derive(Debug, Clone)]
+pub struct NonstopFinished {
+    pub record: bmz_nonstop::MixRecord,
+    /// このプレイより前の自己ベスト（同じセット・同じ内容）。
+    pub previous_best: Option<bmz_nonstop::MixRecord>,
+    /// 曲の名前（セットの並び順）。
+    pub track_titles: Vec<String>,
+    /// 記録を保存できたか。オートの通し再生や保存の失敗では `false`。
+    pub saved: bool,
+}
+
+/// 遊んだのがノンストップミックスなら、専用の記録を作って保存する。
+/// 通常の `score.db`・IR には何も書かない。オートの通し再生は保存しない。
+fn nonstop_finish(
+    snapshot: &FinishSessionSnapshot,
+    profile_paths: &ProfilePaths,
+    played_at: i64,
+    arrange: &str,
+) -> Option<Arc<NonstopFinished>> {
+    let play = crate::screens::play_session::nonstop_play_for_chart(&snapshot.chart.identity)?;
+    let record = crate::screens::play_session::nonstop_record(
+        &play.plan,
+        &play.compiled,
+        &snapshot.result,
+        &snapshot.chart,
+        &snapshot.result_judgements,
+        played_at,
+        arrange,
+    );
+    let dir = profile_paths.nonstop_mix_records_dir();
+    let previous_best = bmz_nonstop::record::read_records(&dir, &record.identity)
+        .map_err(|error| tracing::warn!(%error, "failed to read nonstop mix records"))
+        .ok()
+        .and_then(|loaded| bmz_nonstop::record::best(&loaded.records).cloned());
+    let saved = !snapshot.result.autoplay
+        && !snapshot.replay_playback
+        && match bmz_nonstop::record::append_record(&dir, &record) {
+            Ok(_) => true,
+            Err(error) => {
+                tracing::error!(%error, "failed to save the nonstop mix record");
+                false
+            }
+        };
+    let track_titles = play.plan.tracks.iter().map(bmz_nonstop::MixTrack::display_title).collect();
+    Some(Arc::new(NonstopFinished { record, previous_best, track_titles, saved }))
 }
 
 impl FinishedPlaySession {
@@ -1008,6 +1058,12 @@ fn finish_session_snapshot_result(
         assist: snapshot.assist,
         floating_hispeed_used: snapshot.floating_hispeed_used,
         score_data_changed,
+        nonstop: nonstop_finish(
+            snapshot,
+            profile_paths,
+            played_at,
+            applied_arrange.arrange.as_str(),
+        ),
         saved_best_score,
     })
 }

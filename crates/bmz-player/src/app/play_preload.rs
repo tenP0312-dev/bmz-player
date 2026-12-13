@@ -25,6 +25,11 @@ pub(super) enum PlayPreloadSource {
         chart: Box<PreparedPlayChart>,
         normalization_gain: f32,
     },
+    /// ノンストップミックス。各曲をライブラリから読んで合成し、全曲の音源をまとめて読む。
+    Nonstop {
+        library_db_path: PathBuf,
+        plan: Arc<bmz_nonstop::MixPlan>,
+    },
 }
 
 impl PendingPlayPreload {
@@ -58,11 +63,12 @@ impl PendingPlayPreload {
             .name(format!("play-preload-{chart_id}"))
             .spawn(move || {
                 let mut preparation_guard = None;
+                let mut session_options = session_options;
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let cancelled = || worker_cancelled.load(Ordering::Relaxed);
                     let mut preloaded = source.load(
                         chart_id,
-                        &session_options,
+                        &mut session_options,
                         &worker_chart,
                         &worker_skin_chart,
                         &worker_progress,
@@ -78,11 +84,14 @@ impl PendingPlayPreload {
                     // even if cancellation races with the end of preparation.
                     preparation_guard =
                         Some(audio_preparation.lock().unwrap_or_else(|error| error.into_inner()));
-                    crate::screens::play_session::prepare_preloaded_play_audio(
-                        &mut preloaded,
-                        &session_options,
-                        cancelled,
-                    )?;
+                    // ミックスは読み込みの中で音源の準備まで済ませている
+                    if session_options.nonstop.is_none() {
+                        crate::screens::play_session::prepare_preloaded_play_audio(
+                            &mut preloaded,
+                            &session_options,
+                            cancelled,
+                        )?;
+                    }
                     Ok(preloaded)
                 }))
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("play preload worker panicked")))
@@ -118,7 +127,7 @@ impl PlayPreloadSource {
     fn load(
         self,
         chart_id: i64,
-        options: &PlaySessionOptions,
+        options: &mut PlaySessionOptions,
         prepared: &OnceLock<PreparedPlayChart>,
         skin_chart_state: &PlaySkinChartState,
         progress: &AtomicU32,
@@ -135,7 +144,7 @@ impl PlayPreloadSource {
                     crate::screens::play_session::load_play_session_for_chart_with_verified_bytes_and_callbacks(
                         &library,
                         chart_id,
-                        options,
+                        &*options,
                         normalization_output_gain,
                         verified_chart_bytes.as_deref().map(Vec::as_slice),
                         |chart| {
@@ -157,10 +166,39 @@ impl PlayPreloadSource {
                 }
                 loaded
             }
+            Self::Nonstop { library_db_path, plan } => {
+                let library = LibraryDatabase::open(&library_db_path)?;
+                let loaded = crate::screens::play_session::load_nonstop_mix(
+                    &library,
+                    &plan,
+                    &*options,
+                    report_progress,
+                )?;
+                anyhow::ensure!(!cancelled(), "play preload cancelled");
+                // 曲ごとの音量・内訳・記録に使うので、セッションの設定にミックスを載せる
+                options.nonstop = Some(loaded.play.clone());
+                let preloaded = loaded.preloaded;
+                let _ = prepared.set(PreparedPlayChart {
+                    chart: Arc::clone(&preloaded.chart),
+                    skin_attempt: preloaded.skin_attempt,
+                    source_ln_profile: preloaded.source_ln_profile,
+                    chart_length_ms: preloaded.chart_length_ms,
+                    render_snapshot_cache: preloaded.render_snapshot_cache.clone(),
+                    applied_arrange: preloaded.applied_arrange.clone(),
+                    score_key: preloaded.score_key,
+                    assist_runtime: preloaded.assist_runtime,
+                    score_save_disabled: true,
+                    opponent_chart: None,
+                    archive_resources: preloaded.archive_resources.clone(),
+                });
+                skin_chart_state
+                    .finish(Ok(Arc::clone(&preloaded.render_snapshot_cache.skin_chart)));
+                Ok(preloaded)
+            }
             Self::Cached { chart, normalization_gain } => {
                 crate::screens::play_session::load_play_session_reloading_audio_with_progress(
                     *chart,
-                    options,
+                    &*options,
                     normalization_gain,
                     report_progress,
                 )

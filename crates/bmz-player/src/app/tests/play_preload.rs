@@ -474,3 +474,63 @@ fn play_entry_install_and_ready_preserve_arrange_and_skin_attempt() {
         active.running.gameplay.shutdown();
     }
 }
+
+#[test]
+fn nonstop_worker_loads_the_set_and_puts_the_mix_on_the_session_options() {
+    use crate::app::play_flow_nonstop::NONSTOP_CHART_ID;
+
+    let data = ProfileTestDir::new();
+    let (boot, path, _copy) = super::boot_chart::registered_charts(&data);
+    let chart_id = boot.library_db.chart_id_by_chart_file_path(&path).unwrap().unwrap();
+    let sha256 = boot.library_db.chart_sha256_by_chart_id(chart_id).unwrap().unwrap();
+    let key_mode = bmz_core::lane::KeyMode::from_str_opt(
+        &boot.library_db.list_charts_by_ids(&[chart_id]).unwrap()[0].mode,
+    )
+    .unwrap();
+
+    let mut plan = bmz_nonstop::MixPlan::new("preload-test", key_mode);
+    plan.name = "preload test".into();
+    plan.tracks.push(bmz_nonstop::MixTrack::new(
+        sha256.iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
+    ));
+    let options = PlaySessionOptions { sample_rate: 48_000, ..Default::default() };
+    let pending = PendingPlayPreload::spawn(
+        7,
+        NONSTOP_CHART_ID,
+        options,
+        PlayPreloadSource::Nonstop {
+            library_db_path: boot.app_paths.library_db.clone(),
+            plan: Arc::new(plan),
+        },
+        Arc::default(),
+        None,
+    );
+    let result = pending.rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!((result.generation, result.chart_id), (7, NONSTOP_CHART_ID));
+    let loaded = result.result.unwrap();
+    let mix = loaded.session_options.nonstop.as_ref().expect("the mix rides on the options");
+    assert_eq!(mix.plan.id, "preload-test");
+    assert_eq!(mix.compiled.track_count(), 1);
+    assert!(loaded.preloaded.score_save_disabled);
+    let prepared = pending.prepared_chart.get().expect("the skin gets the merged chart");
+    assert!(Arc::ptr_eq(&prepared.chart, &loaded.preloaded.chart));
+    assert!(prepared.score_save_disabled);
+
+    // A song the library does not have is reported with its position.
+    let mut missing = bmz_nonstop::MixPlan::new("missing", key_mode);
+    missing.tracks.push(bmz_nonstop::MixTrack::new("ab".repeat(32)));
+    let pending = PendingPlayPreload::spawn(
+        8,
+        NONSTOP_CHART_ID,
+        PlaySessionOptions::default(),
+        PlayPreloadSource::Nonstop {
+            library_db_path: boot.app_paths.library_db.clone(),
+            plan: Arc::new(missing),
+        },
+        Arc::default(),
+        None,
+    );
+    let failed = pending.rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let message = failed.result.err().expect("a missing song fails the load");
+    assert!(message.contains("song 1 is not in the library"), "{message}");
+}

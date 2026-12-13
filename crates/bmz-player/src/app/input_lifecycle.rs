@@ -682,6 +682,10 @@ impl WinitApp {
                 tracing::info!(course_id, "booting into fresh course");
                 self.start_course_with_arrange(course_id, Vec::new(), true);
             }
+            DeferredBoot::Nonstop { set_id, autoplay } => {
+                tracing::info!(%set_id, autoplay, "booting into nonstop mix");
+                self.start_saved_nonstop_mix(&set_id, autoplay);
+            }
         }
     }
 

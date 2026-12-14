@@ -103,6 +103,12 @@ pub enum IssueKind {
     #[error("a fixed #RANDOM branch contains a negative value")]
     InvalidRandomBranch,
 
+    // ---- 編集中の確認 ----
+    #[error("the song is not in the library")]
+    SongMissing,
+    #[error("the used range starts at {in_ms} ms, but the chart ends at {chart_end_ms} ms")]
+    RangeOutsideChart { in_ms: i64, chart_end_ms: i64 },
+
     // ---- 合成 ----
     #[error("the loaded chart does not match the set (expected {expected}, got {actual})")]
     ChartIdentityMismatch { expected: String, actual: String },

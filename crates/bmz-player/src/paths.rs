@@ -315,6 +315,11 @@ impl ProfilePaths {
         self.root_dir.join("nonstopmix").join("sets")
     }
 
+    /// 編集中のセットの下書き（`<id>.json`）の置き場所。保存したセットとは別にする。
+    pub fn nonstop_mix_drafts_dir(&self) -> PathBuf {
+        self.root_dir.join("nonstopmix").join("drafts")
+    }
+
     /// ノンストップミックス専用の記録の置き場所。通常の `score.db` とは別にする。
     pub fn nonstop_mix_records_dir(&self) -> PathBuf {
         self.root_dir.join("nonstopmix").join("records")
@@ -950,6 +955,10 @@ mod tests {
         assert_eq!(
             paths.nonstop_mix_records_dir(),
             PathBuf::from("data/profiles/default-1/nonstopmix/records")
+        );
+        assert_eq!(
+            paths.nonstop_mix_drafts_dir(),
+            PathBuf::from("data/profiles/default-1/nonstopmix/drafts")
         );
     }
 

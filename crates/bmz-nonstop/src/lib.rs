@@ -3,23 +3,41 @@
 //! - `plan`: セット（`MixPlan`）の形・検査・時間軸への配置
 //! - `store`: セットの JSON 読み書き
 //! - `compile`: 曲ごとの譜面を1本の譜面へ合成
+//! - `edit` / `review` / `overview` / `recipe` / `draft` / `alternates` / `manage`: 編集画面の土台
+//!   （編集操作と元に戻す、確認の一覧、区間を決める概観、レシピ共有、下書き、差分の候補）
 //!
 //! 音声の再生・画面・記録は持たない（`bmz-gameplay` / `bmz-audio` / `bmz-player` の責務）。
 //! 譜面の読み込みは呼び出し側が行い、ここへは読み込み済みの `PlayableChart` を渡す。
 
+pub mod alternates;
 pub mod breakdown;
 pub mod compile;
+pub mod draft;
+pub mod edit;
 pub mod gains;
 pub mod issue;
+pub mod manage;
+pub mod overview;
 pub mod plan;
+pub mod recipe;
 pub mod record;
+pub mod review;
 pub mod store;
 
+#[cfg(test)]
+pub(crate) mod testutil;
+
+pub use alternates::{ChartCandidate, alternates};
 pub use breakdown::{TrackTally, sum as sum_tallies, tally_by_track};
 pub use compile::{CompiledMix, CompiledTrack, compile};
+pub use draft::AutosaveClock;
+pub use edit::{EditError, MixEditor};
 pub use gains::MixGains;
 pub use issue::{Issue, IssueKind, Severity};
+pub use overview::ChartOverview;
 pub use plan::{
     Curve, FORMAT_VERSION, JudgeRule, Layout, MixPlan, MixTrack, MixTransition, TransitionType,
 };
+pub use recipe::{MissingSong, Recipe, RecipeError, parse_recipe};
 pub use record::{MixRecord, RecordError};
+pub use review::{Focus, Review, TrackSource, review};

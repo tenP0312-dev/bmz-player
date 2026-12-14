@@ -3286,3 +3286,13 @@ fn complete_song_policy_skips_manually_stopped_play() {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[test]
+fn a_nonstop_record_is_saved_only_for_a_real_manual_play_of_a_saved_set() {
+    let mut plan = bmz_nonstop::MixPlan::new("set", bmz_core::lane::KeyMode::K7);
+    assert!(super::should_save_record(&plan, false, false));
+    assert!(!super::should_save_record(&plan, true, false), "auto");
+    assert!(!super::should_save_record(&plan, false, true), "replay");
+    plan.origin = bmz_nonstop::trial::TRIAL_ORIGIN.to_string();
+    assert!(!super::should_save_record(&plan, false, false), "a trial cut out of a set");
+}

@@ -85,6 +85,11 @@ pub struct NonstopFinished {
     pub saved: bool,
 }
 
+/// 記録を保存するか。オートの通し再生・リプレイ・編集画面の試聴・試奏（切り出したセット）は保存しない。
+fn should_save_record(plan: &bmz_nonstop::MixPlan, autoplay: bool, replay: bool) -> bool {
+    !autoplay && !replay && !bmz_nonstop::trial::is_trial(plan)
+}
+
 /// 遊んだのがノンストップミックスなら、専用の記録を作って保存する。
 /// 通常の `score.db`・IR には何も書かない。オートの通し再生は保存しない。
 fn nonstop_finish(
@@ -108,8 +113,7 @@ fn nonstop_finish(
         .map_err(|error| tracing::warn!(%error, "failed to read nonstop mix records"))
         .ok()
         .and_then(|loaded| bmz_nonstop::record::best(&loaded.records).cloned());
-    let saved = !snapshot.result.autoplay
-        && !snapshot.replay_playback
+    let saved = should_save_record(&play.plan, snapshot.result.autoplay, snapshot.replay_playback)
         && match bmz_nonstop::record::append_record(&dir, &record) {
             Ok(_) => true,
             Err(error) => {

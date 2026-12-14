@@ -59,16 +59,53 @@ pub struct SetRow {
 #[derive(Debug, Clone)]
 pub enum Request {
     RefreshList,
-    Open { id: String },
-    Save { plan: MixPlan },
-    Delete { id: String },
-    Duplicate { id: String, name: String },
-    WriteDraft { plan: MixPlan },
-    DeleteDraft { id: String },
-    Search { query: String, generation: u64 },
-    FindAlternates { sha256: String },
-    Analyze { generation: u64, plan: MixPlan },
-    ResolveRecipe { recipe: Recipe },
+    Open {
+        id: String,
+    },
+    Save {
+        plan: MixPlan,
+    },
+    Delete {
+        id: String,
+    },
+    Duplicate {
+        id: String,
+        name: String,
+    },
+    WriteDraft {
+        plan: MixPlan,
+    },
+    DeleteDraft {
+        id: String,
+    },
+    Search {
+        query: String,
+        generation: u64,
+    },
+    FindAlternates {
+        sha256: String,
+    },
+    Analyze {
+        generation: u64,
+        plan: MixPlan,
+    },
+    ResolveRecipe {
+        recipe: Recipe,
+    },
+    /// 切り出したセットを、通しプレイと同じ経路で始める（記録は保存しない）。
+    StartTrial {
+        plan: MixPlan,
+        autoplay: bool,
+    },
+}
+
+/// 試聴・試奏の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrialKind {
+    /// つなぎの前後だけ。`autoplay` が真なら試聴（オート）、偽なら試奏（叩く）。
+    Join { join: usize, autoplay: bool },
+    /// 曲 `n` から最後まで叩く。
+    FromSong(usize),
 }
 
 /// 画面に出す短い結果。文言は画面側が作る。
@@ -746,6 +783,39 @@ impl NonstopEditorSession {
         }
     }
 
+    // ---- 試聴・試奏 ----
+
+    /// 試聴・試奏を始める要求を出す。いまの内容を確かめ終えていて、エラーが無いときだけ
+    /// （通しプレイと同じ条件）。始められたら `true`。
+    pub fn start_trial(&mut self, kind: TrialKind) -> bool {
+        if !self.can_start() {
+            return false;
+        }
+        let Some(plan) = self.plan() else {
+            return false;
+        };
+        let (trial, autoplay) = match kind {
+            TrialKind::Join { join, autoplay } => {
+                let (Some(prev), Some(next)) = (self.overview(join), self.overview(join + 1))
+                else {
+                    return false;
+                };
+                (bmz_nonstop::trial::join_trial(plan, join, prev, next), autoplay)
+            }
+            TrialKind::FromSong(track) => (bmz_nonstop::trial::from_song_trial(plan, track), false),
+        };
+        match trial {
+            Ok(plan) => {
+                self.outbox.push(Request::StartTrial { plan, autoplay });
+                true
+            }
+            Err(error) => {
+                self.status = Some(Status::Failed(error.to_string()));
+                false
+            }
+        }
+    }
+
     // ---- レシピ ----
 
     pub fn open_recipe_dialog(&mut self) {
@@ -1214,6 +1284,38 @@ mod tests {
         s.select_focus(Focus::Track(99));
         assert_eq!(s.selection(), Selection::Track(2), "out of range falls back to the last song");
         let _ = (IssueKind::EmptySet, TransitionType::Cut);
+    }
+
+    #[test]
+    fn a_trial_needs_a_fresh_error_free_review_and_both_overviews() {
+        let mut s = with_tracks(2);
+        assert!(!s.start_trial(TrialKind::FromSong(0)), "not checked yet");
+        s.tick(0.0);
+        s.tick(1.0);
+        let generation = analyses(&mut s)
+            .into_iter()
+            .find_map(|r| match r {
+                Request::Analyze { generation, .. } => Some(generation),
+                _ => None,
+            })
+            .expect("an analysis request");
+        let mut result = result_for(&s, generation, true);
+        result.review = Review { issues: Vec::new(), complete: true };
+        s.on_analysis(result);
+        assert!(s.can_start());
+        assert!(
+            !s.start_trial(TrialKind::Join { join: 0, autoplay: true }),
+            "the overviews are missing, so the join cannot be cut out"
+        );
+        assert!(s.start_trial(TrialKind::FromSong(1)));
+        let out = requests(&mut s);
+        let Some(Request::StartTrial { plan, autoplay }) = out.last() else { panic!("{out:?}") };
+        assert!(!autoplay);
+        assert_eq!(plan.tracks.len(), 1);
+        assert!(bmz_nonstop::trial::is_trial(plan));
+        // 編集すると、確認し直すまで始められない
+        s.edit(2.0, |e| e.set_gain_db(0, -2.0));
+        assert!(!s.start_trial(TrialKind::FromSong(0)));
     }
 
     #[test]

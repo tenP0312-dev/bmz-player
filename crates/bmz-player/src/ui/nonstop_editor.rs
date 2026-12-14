@@ -16,7 +16,7 @@ use super::{FluentArgs, Localizer, widgets};
 use crate::nonstop_editor::analysis::TrackAnalysis;
 use crate::nonstop_editor::host::now_ms;
 use crate::nonstop_editor::session::{
-    Confirm, NonstopEditorSession, Page, Selection, SetRow, Status,
+    Confirm, NonstopEditorSession, Page, Selection, SetRow, Status, TrialKind,
 };
 
 const LEFT_WIDTH: f32 = 300.0;
@@ -801,6 +801,23 @@ fn build_track(
     ui.add_space(6.0);
 
     widgets::card(ui, |ui| {
+        widgets::section_title(ui, &text.text("nonstop-editor-trial"), "");
+        ui.weak(text.text("nonstop-editor-trial-from-song-help"));
+        let ready = session.can_start();
+        let button =
+            ui.add_enabled(ready, egui::Button::new(text.text("nonstop-editor-trial-from-song")));
+        let button = if ready {
+            button
+        } else {
+            button.on_disabled_hover_text(text.text("nonstop-editor-trial-disabled"))
+        };
+        if button.clicked() {
+            session.start_trial(TrialKind::FromSong(index));
+        }
+    });
+    ui.add_space(6.0);
+
+    widgets::card(ui, |ui| {
         widgets::section_title(ui, &text.text("nonstop-editor-alternates"), "");
         let alternates: Vec<ChartCandidate> = session.alternates().to_vec();
         if alternates.is_empty() {
@@ -946,6 +963,37 @@ fn build_join(
     } else {
         ui.weak(text.text("nonstop-editor-join-handoff-fixed"));
     }
+    ui.add_space(6.0);
+    widgets::card(ui, |ui| {
+        widgets::section_title(ui, &text.text("nonstop-editor-trial"), "");
+        ui.weak(text.text("nonstop-editor-trial-help"));
+        let ready = session.can_start();
+        ui.horizontal(|ui| {
+            let audition = ui
+                .add_enabled(ready, egui::Button::new(text.text("nonstop-editor-trial-audition")));
+            let audition = if ready {
+                audition
+            } else {
+                audition.on_disabled_hover_text(text.text("nonstop-editor-trial-disabled"))
+            };
+            if audition.clicked() {
+                session.start_trial(TrialKind::Join { join, autoplay: true });
+            }
+            let play =
+                ui.add_enabled(ready, egui::Button::new(text.text("nonstop-editor-trial-play")));
+            let play = if ready {
+                play
+            } else {
+                play.on_disabled_hover_text(text.text("nonstop-editor-trial-disabled"))
+            };
+            if play.clicked() {
+                session.start_trial(TrialKind::Join { join, autoplay: false });
+            }
+        });
+        if !ready {
+            ui.weak(text.text("nonstop-editor-trial-disabled"));
+        }
+    });
 }
 
 fn build_handoff(

@@ -13,4 +13,4 @@ pub mod library;
 pub mod session;
 
 pub use host::NonstopEditorHost;
-pub use session::{NonstopEditorSession, Request};
+pub use session::{NonstopEditorSession, Request, TrialKind};

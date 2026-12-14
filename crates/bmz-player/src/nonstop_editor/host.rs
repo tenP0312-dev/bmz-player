@@ -20,6 +20,8 @@ pub struct NonstopEditorHost {
     pub session: NonstopEditorSession,
     worker: Option<AnalysisWorker>,
     library_db_path: PathBuf,
+    /// 始めてほしい試聴・試奏（アプリが取り出して始める）。
+    pending_trial: Option<(MixPlan, bool)>,
     /// ワーカーの結果ができたときに、画面を起こす。
     wake: Arc<dyn Fn() + Send + Sync>,
 }
@@ -30,6 +32,7 @@ impl NonstopEditorHost {
             session: NonstopEditorSession::new(),
             worker: None,
             library_db_path,
+            pending_trial: None,
             wake: Arc::new(wake),
         }
     }
@@ -46,6 +49,11 @@ impl NonstopEditorHost {
             self.run(request, paths, library_db);
         }
         worked
+    }
+
+    /// 始めてほしい試聴・試奏を取り出す。
+    pub fn take_trial(&mut self) -> Option<(MixPlan, bool)> {
+        self.pending_trial.take()
     }
 
     fn worker(&mut self) -> &AnalysisWorker {
@@ -120,6 +128,9 @@ impl NonstopEditorHost {
             }
             Request::Analyze { generation, plan } => {
                 self.worker().submit(AnalysisRequest { generation, plan });
+            }
+            Request::StartTrial { plan, autoplay } => {
+                self.pending_trial = Some((plan, autoplay));
             }
             Request::ResolveRecipe { recipe } => {
                 let shas: Vec<String> = recipe.tracks.iter().map(|t| t.sha256.clone()).collect();
@@ -429,5 +440,51 @@ mod tests {
         assert!(!host.session.analyzing());
         assert!(host.session.overview(0).is_some());
         assert!(host.session.can_start(), "{:?}", host.session.review());
+    }
+
+    #[test]
+    fn a_trial_cut_out_of_the_set_loads_and_plays_like_a_real_mix() {
+        use crate::nonstop_editor::session::TrialKind;
+        use crate::screens::play_session::{PlaySessionOptions, load_nonstop_mix};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = profile_paths(&dir.path().join("profile"));
+        let (mut db, db_path) = library(dir.path());
+        register(&mut db, dir.path(), "SongA", "13");
+        register(&mut db, dir.path(), "SongB", "14");
+        let mut host = NonstopEditorHost::new(db_path, || {});
+        host.session.new_set("m", 1);
+        for query in ["songa", "songb"] {
+            *host.session.search_query_mut() = query.into();
+            host.session.search();
+            host.pump(&paths, &db);
+            let found = host.session.search_results().to_vec();
+            assert!(host.session.add_track(0.0, &found[0]));
+        }
+        host.session.edit(0.0, |e| e.set_transition_kind(0, bmz_nonstop::TransitionType::Cut));
+        for i in 0..400 {
+            host.session.tick(1.0 + f64::from(i) * 0.05);
+            host.pump(&paths, &db);
+            if host.session.can_start() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(host.session.can_start(), "{:?}", host.session.review());
+        assert!(host.take_trial().is_none());
+
+        assert!(host.session.start_trial(TrialKind::Join { join: 0, autoplay: true }));
+        host.pump(&paths, &db);
+        let (trial, autoplay) = host.take_trial().expect("the trial was handed to the app");
+        assert!(autoplay);
+        assert!(bmz_nonstop::trial::is_trial(&trial));
+        assert!(host.take_trial().is_none(), "a trial is handed over once");
+
+        let options =
+            PlaySessionOptions { autoplay: true, sample_rate: 48_000, ..Default::default() };
+        let loaded = load_nonstop_mix(&db, &trial, &options, |_, _| {})
+            .expect("the cut-out set loads through the real path");
+        assert!(loaded.play.compiled.chart.total_notes > 0);
+        assert!(loaded.play.compiled.warnings.is_empty());
     }
 }

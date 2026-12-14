@@ -66,3 +66,5 @@ Open **Tools → Nonstop Mix** in the BMZ menu to build a set: songs in order, p
 Even without saving, your edits are kept automatically as a draft, and you can continue from it the next time you open the set.
 
 "Copy recipe" puts the songs, ranges, joins and settings on the clipboard as text. File locations and author names are not included. The receiver pastes it into "Import a recipe". Songs they do not own are listed, and they cannot play the set through until they get them and add them to a song folder.
+
+Audition and try-play: "Audition (auto)" on a join's page plays only the part around that join automatically. "Try-play (you play)" lets you play the same part. "Try-play from this song to the end" on a song's page lets you play from that song to the end. All of them use the same joins as the real play, and nothing is saved. They are available once the check is finished and no problems remain, and you return to the editor afterwards.

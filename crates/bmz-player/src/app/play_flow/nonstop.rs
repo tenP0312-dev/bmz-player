@@ -27,6 +27,7 @@ impl WinitApp {
         if options.chart_zero_time == TimeUs(0) {
             options.chart_zero_time = self.play_skin_playstart_offset();
         }
+        self.play.nonstop_trial = bmz_nonstop::trial::is_trial(&plan);
         self.play.nonstop_set = Some(Arc::clone(&plan));
         self.play.nonstop_autoplay = options.autoplay;
         self.jobs.song_scan.pause.set_paused(true);
@@ -40,6 +41,18 @@ impl WinitApp {
         self.spawn_play_preload(NONSTOP_CHART_ID, options.clone(), source);
         self.play.bga_preload.begin_unresolved(NONSTOP_CHART_ID);
         self.begin_preloaded_play_scene(NONSTOP_CHART_ID, options);
+    }
+
+    /// 編集画面の試聴・試奏を始める。BMZ メニューを閉じて、切り出したセットを通しプレイと同じ経路で遊ぶ。
+    pub(super) fn start_nonstop_trial(&mut self, plan: bmz_nonstop::MixPlan, autoplay: bool) {
+        if self.arena_blocks_normal_start() {
+            return;
+        }
+        if let Some(egui) = self.ui.egui.as_mut() {
+            egui.close_menu();
+        }
+        tracing::info!(autoplay, tracks = plan.tracks.len(), "starting a nonstop mix trial");
+        self.start_nonstop_mix(Arc::new(plan), autoplay);
     }
 
     /// 保存済みのセット（`nonstopmix/sets/<id>.json`）を読んで始める。

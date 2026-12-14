@@ -23,6 +23,7 @@ pub mod recipe;
 pub mod record;
 pub mod review;
 pub mod store;
+pub mod trial;
 
 #[cfg(test)]
 pub(crate) mod testutil;

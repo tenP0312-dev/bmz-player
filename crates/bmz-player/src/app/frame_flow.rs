@@ -234,6 +234,12 @@ impl WinitApp {
         // request, and completion handling moving while the hidden menu uses an idle frame.
         self.update_egui_select_ir(scene_kind);
         self.update_egui_course_editor_data(scene_kind);
+        self.ui.nonstop_editor.pump(&self.boot.profile_paths, &self.boot.library_db);
+        if let Some((plan, autoplay)) = self.ui.nonstop_editor.take_trial() {
+            // egui を取り出す前に始める（BMZ メニューを閉じるため）
+            self.start_nonstop_trial(plan, autoplay);
+            return;
+        }
         if self.run_idle_egui_frame_if_available(&window, scene_kind, scene) {
             return;
         }
@@ -303,7 +309,6 @@ impl WinitApp {
             app_input: self.boot.app_config.input.clone(),
             settings: ProfileSettingsSnapshot::capture(&self.boot.profile_config),
         };
-        self.ui.nonstop_editor.pump(&self.boot.profile_paths, &self.boot.library_db);
         let output = egui.run(
             &window,
             EguiRunContext {

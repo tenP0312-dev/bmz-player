@@ -152,6 +152,13 @@ impl EguiLayer {
         tracing::info!("egui advanced settings opened from select");
     }
 
+    /// 試聴・試奏のあと、BMZ メニューをノンストップミックスの編集画面で開く。
+    pub fn open_nonstop_editor(&mut self) {
+        self.open_bmz_menu();
+        SettingsNavigation::select(&self.ctx, SettingsPage::NonstopEditor);
+        tracing::info!("egui nonstop editor opened after a trial");
+    }
+
     /// 選曲画面の設定フォルダから、BMZ メニューの「曲・データ」タブのデータ移行（スコアのインポート）を開く。
     pub fn open_data_migration(&mut self) {
         self.open_bmz_menu();

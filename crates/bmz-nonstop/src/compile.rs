@@ -435,7 +435,14 @@ impl Builder {
             let end_owned = e_set >= ctx.from && e_set <= ctx.until;
             let inside = ctx.in_range(pair.start_time.0) && ctx.in_range(pair.end_time.0);
             let playable = start_owned && end_owned && inside;
-            let decision = if starts.is_dummy(pair) {
+            // 使う区間と重ならない対は、どちらの端も持ち主がいても無関係（最初の曲の頭より前、
+            // 最後の曲の終わりより後の対は、鍵盤を持つ区間に入らない）。
+            let (chart_start, chart_end) =
+                (pair.start_time.0.div_euclid(US_PER_MS), pair.end_time.0.div_euclid(US_PER_MS));
+            let outside_range = chart_end < ctx.in_ms || chart_start > ctx.out_ms;
+            let decision = if outside_range {
+                PairDecision::Skip
+            } else if starts.is_dummy(pair) {
                 if playable { PairDecision::Playable } else { PairDecision::Skip }
             } else if start_owned || end_owned {
                 if playable {
@@ -1050,6 +1057,30 @@ mod tests {
         let mix = compile(&plan, &[a.build(), b.build()]).unwrap();
         assert_eq!(lane_times(&mix, Lane::Key1), vec![1000, 2000, 2001]);
         assert!(mix.chart.bgm_events.is_empty());
+    }
+
+    #[test]
+    fn long_notes_wholly_outside_the_used_range_are_ignored_not_errors() {
+        // 最初の曲の頭より前、最後の曲の終わりより後のロングノーツは、区間と無関係
+        let a = Chart::new(1, 120.0).long(Lane::Key2, 1000, 2000).tap(Lane::Key1, 5000).long(
+            Lane::Key3,
+            9000,
+            10_000,
+        );
+        let mut plan = plan_for(&[&a]);
+        plan.tracks[0].in_ms = 3000;
+        plan.tracks[0].out_ms = Some(7000);
+        let mix = compile(&plan, &[a.build()]).expect("the outside long notes do not matter");
+        assert!(mix.chart.long_notes.is_empty());
+        assert_eq!(mix.chart.total_notes, 1);
+
+        // 区間を丸ごと覆うロングノーツは、両端をまたぐので今までどおりエラー
+        let b = Chart::new(1, 120.0).long(Lane::Key2, 1000, 9000).tap(Lane::Key1, 5000);
+        let mut plan = plan_for(&[&b]);
+        plan.tracks[0].in_ms = 3000;
+        plan.tracks[0].out_ms = Some(7000);
+        let kinds = errors(compile(&plan, &[b.build()]));
+        assert!(kinds.contains(&IssueKind::LongNoteCrossesRange), "{kinds:?}");
     }
 
     #[test]

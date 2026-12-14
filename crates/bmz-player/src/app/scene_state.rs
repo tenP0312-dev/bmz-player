@@ -5,7 +5,12 @@ impl WinitApp {
     pub(super) fn view_state(&self) -> AppViewState {
         match self.front.stage() {
             Some(FrontStage::Title) => return AppViewState::Title,
-            Some(FrontStage::ModeSelect | FrontStage::PluginSelect) => {
+            Some(
+                FrontStage::ModeSelect
+                | FrontStage::PluginSelect
+                | FrontStage::NonstopSelect
+                | FrontStage::NonstopDetail,
+            ) => {
                 return AppViewState::ModeSelect;
             }
             None => {}
@@ -35,7 +40,12 @@ impl WinitApp {
     pub(super) fn current_scene_kind(&self) -> AppSceneKind {
         match self.front.stage() {
             Some(FrontStage::Title) => return AppSceneKind::Title,
-            Some(FrontStage::ModeSelect | FrontStage::PluginSelect) => {
+            Some(
+                FrontStage::ModeSelect
+                | FrontStage::PluginSelect
+                | FrontStage::NonstopSelect
+                | FrontStage::NonstopDetail,
+            ) => {
                 return AppSceneKind::ModeSelect;
             }
             None => {}

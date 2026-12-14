@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bmz_core::lane::KeyMode;
+use bmz_nonstop::ShiftDirection;
 use bmz_nonstop::draft::{AutosaveClock, needs_recovery};
 use bmz_nonstop::review::Focus;
 use bmz_nonstop::{
@@ -17,6 +18,8 @@ use bmz_nonstop::{
 };
 
 use super::analysis::{AnalysisResult, TrackAnalysis};
+use super::auto::{self, AutoMessage, AutoResult, AutoState};
+use super::generate::{AutoScope, AutoSettings, JobKind, JobResult, Output};
 
 /// 操作が止まってから解析を頼むまでの待ち（秒）。
 pub const ANALYSIS_DEBOUNCE_S: f64 = 0.3;
@@ -38,6 +41,8 @@ pub enum Selection {
     Join(usize),
     /// 確認が必要な点の一覧。
     Review,
+    /// おまかせ生成のページ。
+    Auto,
 }
 
 /// 保存済みセット・下書きの一覧の1行。
@@ -92,6 +97,17 @@ pub enum Request {
     ResolveRecipe {
         recipe: Recipe,
     },
+    /// おまかせ生成のワーカーへの仕事（数える・生成・全曲を別の差分に）。
+    AutoJob {
+        generation: u64,
+        kind: JobKind,
+        base: MixPlan,
+        settings: AutoSettings,
+        seed: u64,
+        recent: Vec<String>,
+    },
+    /// 動いている生成を止める。
+    CancelAuto,
     /// 切り出したセットを、通しプレイと同じ経路で始める（記録は保存しない）。
     StartTrial {
         plan: MixPlan,
@@ -189,6 +205,7 @@ pub struct NonstopEditorSession {
     alternates_for: Option<String>,
     alternates: Vec<ChartCandidate>,
     analysis: Analysis,
+    auto: AutoState,
     autosave: AutosaveClock,
     outbox: Vec<Request>,
 }
@@ -221,6 +238,7 @@ impl NonstopEditorSession {
             alternates_for: None,
             alternates: Vec::new(),
             analysis: Analysis::default(),
+            auto: AutoState::default(),
             autosave: AutosaveClock::new(AUTOSAVE_QUIET_MS, AUTOSAVE_MAX_WAIT_MS),
             outbox: Vec::new(),
         }
@@ -447,6 +465,7 @@ impl NonstopEditorSession {
                 self.outbox.push(Request::Analyze { generation, plan });
             }
         }
+        self.tick_auto(now_s);
         let now_ms = (now_s.max(0.0) * 1000.0) as u64;
         if self.autosave.due(now_ms) {
             self.autosave.written();
@@ -464,7 +483,11 @@ impl NonstopEditorSession {
 
     /// 画面を一定間隔で更新し続ける必要があるか（解析・下書き・検索の待ち）。
     pub fn needs_repaint(&self) -> bool {
-        self.analyzing() || self.autosave.is_pending() || self.search.pending
+        self.analyzing()
+            || self.autosave.is_pending()
+            || self.search.pending
+            || self.auto.busy()
+            || self.auto.counting()
     }
 
     // ---- 開く・閉じる ----
@@ -784,6 +807,251 @@ impl NonstopEditorSession {
     }
 
     // ---- 試聴・試奏 ----
+
+    // ---- おまかせ生成 ----
+
+    pub fn auto(&self) -> &AutoState {
+        &self.auto
+    }
+
+    pub fn auto_settings_mut(&mut self) -> &mut AutoSettings {
+        &mut self.auto.settings
+    }
+
+    pub fn clear_auto_message(&mut self) {
+        self.auto.message = None;
+    }
+
+    /// 条件に合う曲数を、設定が落ち着いたら数え直す（おまかせ生成のページを見ているときだけ）。
+    fn tick_auto(&mut self, now_s: f64) {
+        if self.selection != Selection::Auto {
+            return;
+        }
+        let Some(plan) = self.plan().cloned() else {
+            return;
+        };
+        let key_mode =
+            if plan.tracks.is_empty() { self.auto.settings.key_mode } else { plan.key_mode };
+        let key = auto::count_key(&self.auto.settings, key_mode);
+        if self.auto.seen_hash.as_deref() != Some(&key) {
+            self.auto.seen_hash = Some(key.clone());
+            self.auto.seen_at = now_s;
+        }
+        let requested = self.auto.count_for.as_deref() == Some(&key)
+            || self.auto.count_inflight.as_ref().is_some_and(|(_, k)| *k == key);
+        if !requested && now_s - self.auto.seen_at >= auto::COUNT_DEBOUNCE_S {
+            self.auto.generation += 1;
+            let generation = self.auto.generation;
+            self.auto.count_inflight = Some((generation, key));
+            let settings = self.auto.settings.clone();
+            self.outbox.push(Request::AutoJob {
+                generation,
+                kind: JobKind::Count,
+                base: plan,
+                settings,
+                seed: 0,
+                recent: Vec::new(),
+            });
+        }
+    }
+
+    /// 案を作る。`seed` が同じなら同じ案になる（画面は毎回違う値を渡す）。
+    pub fn auto_generate(&mut self, seed: u64) -> bool {
+        let Some(plan) = self.plan().cloned() else {
+            return false;
+        };
+        if self.auto.busy() {
+            return false;
+        }
+        self.auto.message = None;
+        let scope = self.auto.settings.scope;
+        if scope != AutoScope::Everything && plan.tracks.is_empty() {
+            self.auto.message = Some(AutoMessage::NeedSongs);
+            return false;
+        }
+        if scope == AutoScope::Range
+            && (self.auto.settings.range_from >= plan.tracks.len()
+                || self.auto.settings.range_to >= plan.tracks.len())
+        {
+            self.auto.message = Some(AutoMessage::BadRange);
+            return false;
+        }
+        self.auto.generation += 1;
+        let generation = self.auto.generation;
+        self.auto.result = None;
+        self.auto.generating = Some((generation, auto::base_hash(&plan)));
+        self.outbox.push(Request::AutoJob {
+            generation,
+            kind: JobKind::Generate,
+            base: plan,
+            settings: self.auto.settings.clone(),
+            seed,
+            recent: self.auto.recent_shas(),
+        });
+        true
+    }
+
+    /// 生成を止める。結果は捨てる。
+    pub fn auto_cancel(&mut self) {
+        if self.auto.generating.take().is_some() || self.auto.shifting.take().is_some() {
+            self.outbox.push(Request::CancelAuto);
+        }
+    }
+
+    /// できた案を捨てる。
+    pub fn auto_discard(&mut self) {
+        self.auto.result = None;
+    }
+
+    /// できた案を適用する。セットが案を作ったときから変わっていれば適用しない。
+    /// 全部おまかせで今のセットに曲があったときは、別のセットとして開く（元のセットは残る）。
+    pub fn auto_apply(&mut self, now_s: f64, now_ms: i64) -> bool {
+        let Some(result) = self.auto.result.take() else {
+            return false;
+        };
+        let current = self.plan().map(auto::base_hash);
+        if current.as_deref() != Some(&result.base_hash) {
+            self.auto.message = Some(AutoMessage::Stale);
+            return false;
+        }
+        let generated = result.generated;
+        self.auto.remember(generated.plan.tracks.iter().map(|t| t.sha256.clone()).collect());
+        if generated.makes_new_set {
+            let id_name = String::new();
+            self.start_generated_set(generated.plan, id_name, now_ms);
+            self.auto.message = Some(AutoMessage::AppliedAsNewSet);
+            return true;
+        }
+        let applied = self.edit(now_s, |editor| editor.apply_generated(&generated.plan));
+        if applied {
+            self.auto.message = Some(AutoMessage::Applied);
+        }
+        applied
+    }
+
+    /// 全曲を一段易しい / 難しい差分に替えた、新しいセットを作る要求。
+    pub fn auto_shift(&mut self, direction: ShiftDirection) -> bool {
+        let Some(plan) = self.plan().cloned() else {
+            return false;
+        };
+        if self.auto.busy() || plan.tracks.is_empty() {
+            return false;
+        }
+        self.auto.message = None;
+        self.auto.generation += 1;
+        let generation = self.auto.generation;
+        self.auto.shifting = Some((generation, auto::base_hash(&plan), direction));
+        self.outbox.push(Request::AutoJob {
+            generation,
+            kind: JobKind::Shift(direction),
+            base: plan,
+            settings: self.auto.settings.clone(),
+            seed: 0,
+            recent: Vec::new(),
+        });
+        true
+    }
+
+    /// ワーカーの結果。古い世代・古いセットのものは使わない。
+    pub fn on_auto_result(&mut self, result: JobResult, now_ms: i64) {
+        match (result.kind, result.output) {
+            (JobKind::Count, Output::Counted(summary)) => {
+                let Some((generation, key)) = self.auto.count_inflight.clone() else {
+                    return;
+                };
+                if generation == result.generation {
+                    self.auto.count_inflight = None;
+                    self.auto.count = Some(summary);
+                    self.auto.count_for = Some(key);
+                }
+            }
+            (JobKind::Count, Output::Failed(_)) => {
+                if self.auto.count_inflight.as_ref().is_some_and(|(g, _)| *g == result.generation) {
+                    self.auto.count_inflight = None;
+                }
+            }
+            (JobKind::Generate, output) => {
+                let Some((generation, base_hash)) = self.auto.generating.clone() else {
+                    return;
+                };
+                if generation != result.generation {
+                    return;
+                }
+                self.auto.generating = None;
+                match output {
+                    Output::Generated(boxed) => match *boxed {
+                        Ok(generated) => {
+                            self.auto.result = Some(AutoResult { base_hash, generated });
+                        }
+                        Err(bmz_nonstop::GenerateError::Cancelled) => {}
+                        Err(error) => self.auto.message = Some(AutoMessage::Failed(error)),
+                    },
+                    Output::Failed(message) => {
+                        self.auto.message = Some(AutoMessage::LibraryFailed(message));
+                    }
+                    _ => {}
+                }
+            }
+            (JobKind::Shift(direction), output) => {
+                let Some((generation, base_hash, _)) = self.auto.shifting.clone() else {
+                    return;
+                };
+                if generation != result.generation {
+                    return;
+                }
+                self.auto.shifting = None;
+                match output {
+                    Output::Shifted(shifted) => {
+                        let current = self.plan().map(auto::base_hash);
+                        if current.as_deref() != Some(&base_hash) {
+                            self.auto.message = Some(AutoMessage::Stale);
+                            return;
+                        }
+                        let shifted = *shifted;
+                        let (changed, unchanged) = (shifted.changed, shifted.unchanged);
+                        if changed == 0 {
+                            self.auto.message =
+                                Some(AutoMessage::Shifted { direction, changed, unchanged });
+                            return;
+                        }
+                        let base = self.plan().map(|p| p.name.clone()).unwrap_or_default();
+                        let suffix = match direction {
+                            ShiftDirection::Easier => "(-1)",
+                            ShiftDirection::Harder => "(+1)",
+                        };
+                        let name = format!("{base} {suffix}").trim().to_string();
+                        self.start_generated_set(shifted.plan, name, now_ms);
+                        self.auto.message =
+                            Some(AutoMessage::Shifted { direction, changed, unchanged });
+                    }
+                    Output::Failed(message) => {
+                        self.auto.message = Some(AutoMessage::LibraryFailed(message));
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 案・差分違いのセットを、新しい（未保存の）セットとして開く。開いていたセットに未保存の変更が
+    /// あれば、先に下書きを書いて、一覧から続きを開けるようにする。
+    fn start_generated_set(&mut self, mut plan: MixPlan, name: String, now_ms: i64) {
+        if let Some(editor) = self.editor.as_ref()
+            && editor.is_dirty()
+        {
+            self.outbox.push(Request::WriteDraft { plan: editor.plan().clone() });
+        }
+        let id = bmz_nonstop::manage::unique_set_id(&self.existing_ids(), "auto", "mix");
+        plan.id = id.clone();
+        plan.name = if name.is_empty() { id.clone() } else { name };
+        plan.created_at = now_ms;
+        plan.updated_at = now_ms;
+        let empty = MixPlan::new(id, plan.key_mode);
+        self.begin(MixEditor::from_draft(plan, empty), false);
+        self.autosave.note_edit(0);
+        self.auto.result = None;
+    }
 
     /// 試聴・試奏を始める要求を出す。いまの内容を確かめ終えていて、エラーが無いときだけ
     /// （通しプレイと同じ条件）。始められたら `true`。
@@ -1323,5 +1591,310 @@ mod tests {
         let s = with_tracks(2);
         assert!(s.handoff_blocked(0).is_empty());
         assert!(s.chart_ends().iter().all(|end| *end == 0));
+    }
+
+    // ---- おまかせ生成 ----
+
+    fn auto_jobs(s: &mut NonstopEditorSession) -> Vec<Request> {
+        requests(s).into_iter().filter(|r| matches!(r, Request::AutoJob { .. })).collect()
+    }
+
+    fn generated_for(plan: &MixPlan, makes_new_set: bool) -> bmz_nonstop::Generated {
+        let mut generated = plan.clone();
+        generated.tracks.reverse();
+        generated.origin = "auto".into();
+        bmz_nonstop::Generated {
+            plan: generated,
+            makes_new_set,
+            notices: Vec::new(),
+            issues: Vec::new(),
+            difficulties: vec![5.0; plan.tracks.len()],
+        }
+    }
+
+    fn finish(s: &mut NonstopEditorSession, generation: u64, generated: bmz_nonstop::Generated) {
+        s.on_auto_result(
+            JobResult {
+                generation,
+                kind: JobKind::Generate,
+                output: Output::Generated(Box::new(Ok(generated))),
+            },
+            5_000,
+        );
+    }
+
+    fn generation_of(request: &Request) -> u64 {
+        match request {
+            Request::AutoJob { generation, .. } => *generation,
+            _ => panic!("not an auto job"),
+        }
+    }
+
+    #[test]
+    fn the_match_count_is_asked_only_on_the_auto_page_after_a_quiet_moment() {
+        let mut s = with_tracks(1);
+        s.tick(0.0);
+        assert!(auto_jobs(&mut s).is_empty(), "ページを見ていない間は数えない");
+        s.select(Selection::Auto);
+        s.tick(1.0);
+        assert!(auto_jobs(&mut s).is_empty(), "設定が落ち着くまで待つ");
+        s.tick(1.0 + auto::COUNT_DEBOUNCE_S + 0.01);
+        let jobs = auto_jobs(&mut s);
+        assert_eq!(jobs.len(), 1);
+        assert!(matches!(jobs[0], Request::AutoJob { kind: JobKind::Count, .. }));
+        // 同じ設定では頼み直さない
+        s.tick(3.0);
+        assert!(auto_jobs(&mut s).is_empty());
+        // ジャンルを変えると、また待ってから頼む
+        s.auto_settings_mut().genre_text = "trance".into();
+        s.tick(4.0);
+        assert!(auto_jobs(&mut s).is_empty());
+        s.tick(4.5);
+        let second = auto_jobs(&mut s);
+        assert_eq!(second.len(), 1);
+        // 古い世代の結果は使わない
+        let old = generation_of(&jobs[0]);
+        s.on_auto_result(
+            JobResult {
+                generation: old,
+                kind: JobKind::Count,
+                output: Output::Counted(super::super::generate::CountSummary {
+                    matching: 9,
+                    total: 9,
+                }),
+            },
+            0,
+        );
+        assert_eq!(s.auto().count(), None);
+        s.on_auto_result(
+            JobResult {
+                generation: generation_of(&second[0]),
+                kind: JobKind::Count,
+                output: Output::Counted(super::super::generate::CountSummary {
+                    matching: 3,
+                    total: 7,
+                }),
+            },
+            0,
+        );
+        assert_eq!(s.auto().count().map(|c| (c.matching, c.total)), Some((3, 7)));
+        assert!(!s.auto().counting());
+    }
+
+    #[test]
+    fn a_result_is_held_until_applied_and_the_set_is_untouched_meanwhile() {
+        let mut s = with_tracks(3);
+        s.auto_settings_mut().scope = AutoScope::OrderAndJoins;
+        let before = s.plan().unwrap().clone();
+        assert!(s.auto_generate(7));
+        assert!(s.auto().generating());
+        assert!(!s.auto_generate(8), "生成中は重ねて頼まない");
+        let jobs = auto_jobs(&mut s);
+        let generation = generation_of(&jobs[0]);
+        let Request::AutoJob { seed, base, .. } = &jobs[0] else { unreachable!() };
+        assert_eq!((*seed, base.tracks.len()), (7, 3));
+        finish(&mut s, generation, generated_for(&before, false));
+        assert!(!s.auto().generating());
+        assert!(s.auto().result().is_some());
+        assert_eq!(s.plan().unwrap().tracks, before.tracks, "適用するまで変わらない");
+
+        assert!(s.auto_apply(1.0, 9_000));
+        let after = s.plan().unwrap();
+        assert_eq!(after.tracks[0].sha256, before.tracks[2].sha256);
+        assert_eq!(after.id, before.id, "同じセットの中での適用");
+        assert!(s.auto().result().is_none());
+        assert_eq!(s.auto().message(), Some(&AutoMessage::Applied));
+        // 元に戻せる
+        s.undo(2.0);
+        assert_eq!(s.plan().unwrap().tracks, before.tracks);
+    }
+
+    #[test]
+    fn a_result_for_an_older_generation_is_ignored() {
+        let mut s = with_tracks(2);
+        s.auto_settings_mut().scope = AutoScope::JoinsOnly;
+        let plan = s.plan().unwrap().clone();
+        s.auto_generate(1);
+        let first = generation_of(&auto_jobs(&mut s)[0]);
+        s.auto_cancel();
+        assert!(matches!(requests(&mut s).last(), Some(Request::CancelAuto)));
+        s.auto_generate(2);
+        let second = generation_of(&auto_jobs(&mut s)[0]);
+        assert_ne!(first, second);
+        finish(&mut s, first, generated_for(&plan, false));
+        assert!(s.auto().result().is_none(), "古い世代");
+        assert!(s.auto().generating());
+        finish(&mut s, second, generated_for(&plan, false));
+        assert!(s.auto().result().is_some());
+    }
+
+    #[test]
+    fn a_result_is_not_applied_after_the_set_changed() {
+        let mut s = with_tracks(2);
+        s.auto_settings_mut().scope = AutoScope::JoinsOnly;
+        let plan = s.plan().unwrap().clone();
+        s.auto_generate(1);
+        let generation = generation_of(&auto_jobs(&mut s)[0]);
+        finish(&mut s, generation, generated_for(&plan, false));
+        assert!(s.add_track(1.0, &candidate(9, KeyMode::K7)));
+        assert!(!s.auto_apply(2.0, 0));
+        assert_eq!(s.auto().message(), Some(&AutoMessage::Stale));
+        assert_eq!(s.plan().unwrap().tracks.len(), 3);
+    }
+
+    #[test]
+    fn a_full_generation_on_a_set_with_songs_opens_a_new_unsaved_set() {
+        let mut s = with_tracks(2);
+        // 編集中の未保存の内容は、新しいセットを開く前に下書きへ書く
+        let old_id = s.plan().unwrap().id.clone();
+        let old = s.plan().unwrap().clone();
+        s.auto_settings_mut().scope = AutoScope::Everything;
+        s.auto_generate(1);
+        let generation = generation_of(&auto_jobs(&mut s)[0]);
+        finish(&mut s, generation, generated_for(&old, true));
+        assert!(s.auto_apply(1.0, 42_000));
+        let new = s.plan().unwrap();
+        assert_ne!(new.id, old_id);
+        assert_eq!(new.id, "auto");
+        assert_eq!(new.name, "auto");
+        assert_eq!(new.created_at, 42_000);
+        assert!(!s.saved_on_disk());
+        assert!(s.is_dirty(), "保存するまで未保存");
+        assert_eq!(s.auto().message(), Some(&AutoMessage::AppliedAsNewSet));
+        let drafts: Vec<_> = requests(&mut s)
+            .into_iter()
+            .filter_map(|r| match r {
+                Request::WriteDraft { plan } => Some(plan.id),
+                _ => None,
+            })
+            .collect();
+        assert!(drafts.contains(&old_id), "元のセットの下書き: {drafts:?}");
+    }
+
+    #[test]
+    fn a_full_generation_on_an_empty_set_applies_in_place() {
+        let mut s = NonstopEditorSession::new();
+        open_new(&mut s);
+        let id = s.plan().unwrap().id.clone();
+        s.auto_generate(1);
+        let generation = generation_of(&auto_jobs(&mut s)[0]);
+        let mut generated = generated_for(&with_tracks(2).plan().unwrap().clone(), false);
+        generated.plan.id = "other".into();
+        finish(&mut s, generation, generated);
+        assert!(s.auto_apply(1.0, 0));
+        assert_eq!(s.plan().unwrap().id, id);
+        assert_eq!(s.plan().unwrap().tracks.len(), 2);
+    }
+
+    #[test]
+    fn partial_scopes_need_songs_and_a_range_inside_the_set() {
+        let mut s = NonstopEditorSession::new();
+        open_new(&mut s);
+        s.auto_settings_mut().scope = AutoScope::JoinsOnly;
+        assert!(!s.auto_generate(1));
+        assert_eq!(s.auto().message(), Some(&AutoMessage::NeedSongs));
+        let mut s = with_tracks(2);
+        s.auto_settings_mut().scope = AutoScope::Range;
+        s.auto_settings_mut().range_to = 5;
+        assert!(!s.auto_generate(1));
+        assert_eq!(s.auto().message(), Some(&AutoMessage::BadRange));
+        s.auto_settings_mut().range_from = 1;
+        s.auto_settings_mut().range_to = 1;
+        assert!(s.auto_generate(1));
+    }
+
+    #[test]
+    fn applied_results_are_remembered_as_recent_up_to_three_sets() {
+        let mut s = with_tracks(2);
+        s.auto_settings_mut().scope = AutoScope::OrderAndJoins;
+        for round in 0..5_usize {
+            let plan = s.plan().unwrap().clone();
+            assert!(s.auto_generate(round as u64));
+            let job = auto_jobs(&mut s).remove(0);
+            let Request::AutoJob { recent, .. } = &job else { unreachable!() };
+            // 直近の案は 3 件まで（1 件 2 曲）
+            assert_eq!(recent.len(), 2 * round.min(3), "round {round}");
+            // 並びを入れ替えた案を適用する
+            finish(&mut s, generation_of(&job), generated_for(&plan, false));
+            assert!(s.auto_apply(round as f64, 0), "round {round}");
+        }
+    }
+
+    #[test]
+    fn shifting_every_song_opens_a_new_set_named_after_the_old_one() {
+        let mut s = with_tracks(2);
+        s.edit(0.0, |e| e.set_name("night")).then_some(()).unwrap();
+        let plan = s.plan().unwrap().clone();
+        assert!(s.auto_shift(ShiftDirection::Easier));
+        let job = auto_jobs(&mut s).remove(0);
+        let mut shifted = plan.clone();
+        shifted.tracks[0] = {
+            let mut t = shifted.tracks[0].clone();
+            t.sha256 = sha(9);
+            t
+        };
+        s.on_auto_result(
+            JobResult {
+                generation: generation_of(&job),
+                kind: JobKind::Shift(ShiftDirection::Easier),
+                output: Output::Shifted(Box::new(bmz_nonstop::Shifted {
+                    plan: shifted,
+                    changed: 1,
+                    unchanged: 1,
+                })),
+            },
+            7_000,
+        );
+        let new = s.plan().unwrap();
+        assert_eq!(new.name, "night (-1)");
+        assert_eq!(new.tracks[0].sha256, sha(9));
+        assert!(!s.saved_on_disk());
+        assert!(matches!(
+            s.auto().message(),
+            Some(AutoMessage::Shifted { changed: 1, unchanged: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn a_shift_that_changes_nothing_keeps_the_current_set() {
+        let mut s = with_tracks(2);
+        let plan = s.plan().unwrap().clone();
+        s.auto_shift(ShiftDirection::Harder);
+        let job = auto_jobs(&mut s).remove(0);
+        s.on_auto_result(
+            JobResult {
+                generation: generation_of(&job),
+                kind: JobKind::Shift(ShiftDirection::Harder),
+                output: Output::Shifted(Box::new(bmz_nonstop::Shifted {
+                    plan: plan.clone(),
+                    changed: 0,
+                    unchanged: 2,
+                })),
+            },
+            0,
+        );
+        assert_eq!(s.plan().unwrap().id, plan.id);
+        assert!(!s.auto().shifting());
+    }
+
+    #[test]
+    fn a_failed_generation_leaves_a_message_and_no_result() {
+        let mut s = with_tracks(1);
+        s.auto_generate(1);
+        let generation = generation_of(&auto_jobs(&mut s)[0]);
+        s.on_auto_result(
+            JobResult {
+                generation,
+                kind: JobKind::Generate,
+                output: Output::Generated(Box::new(Err(bmz_nonstop::GenerateError::NoSongs))),
+            },
+            0,
+        );
+        assert!(s.auto().result().is_none());
+        assert_eq!(
+            s.auto().message(),
+            Some(&AutoMessage::Failed(bmz_nonstop::GenerateError::NoSongs))
+        );
+        assert!(!s.auto().generating());
     }
 }

@@ -11,6 +11,7 @@ use bmz_nonstop::store;
 use bmz_nonstop::{MixPlan, manage};
 
 use super::analysis::{AnalysisRequest, AnalysisWorker};
+use super::generate::{GenerateWorker, Job};
 use super::library;
 use super::session::{NonstopEditorSession, Request, SetRow};
 use crate::paths::ProfilePaths;
@@ -19,6 +20,7 @@ use crate::storage::library_db::LibraryDatabase;
 pub struct NonstopEditorHost {
     pub session: NonstopEditorSession,
     worker: Option<AnalysisWorker>,
+    auto_worker: Option<GenerateWorker>,
     library_db_path: PathBuf,
     /// 始めてほしい試聴・試奏（アプリが取り出して始める）。
     pending_trial: Option<(MixPlan, bool)>,
@@ -31,6 +33,7 @@ impl NonstopEditorHost {
         Self {
             session: NonstopEditorSession::new(),
             worker: None,
+            auto_worker: None,
             library_db_path,
             pending_trial: None,
             wake: Arc::new(wake),
@@ -43,6 +46,12 @@ impl NonstopEditorHost {
         if let Some(result) = self.worker.as_ref().and_then(AnalysisWorker::poll) {
             self.session.on_analysis(result);
             worked = true;
+        }
+        if let Some(worker) = self.auto_worker.as_ref() {
+            for result in worker.poll() {
+                self.session.on_auto_result(result, now_ms());
+                worked = true;
+            }
         }
         for request in self.session.take_requests() {
             worked = true;
@@ -60,6 +69,13 @@ impl NonstopEditorHost {
         self.worker.get_or_insert_with(|| {
             let wake = Arc::clone(&self.wake);
             AnalysisWorker::spawn(self.library_db_path.clone(), move || wake())
+        })
+    }
+
+    fn auto_worker(&mut self) -> &GenerateWorker {
+        self.auto_worker.get_or_insert_with(|| {
+            let wake = Arc::clone(&self.wake);
+            GenerateWorker::spawn(self.library_db_path.clone(), move || wake())
         })
     }
 
@@ -128,6 +144,15 @@ impl NonstopEditorHost {
             }
             Request::Analyze { generation, plan } => {
                 self.worker().submit(AnalysisRequest { generation, plan });
+            }
+            Request::AutoJob { generation, kind, base, settings, seed, recent } => {
+                let job = Job { generation, kind, base, settings, seed, recent, sets_dir };
+                self.auto_worker().submit(job);
+            }
+            Request::CancelAuto => {
+                if let Some(worker) = &self.auto_worker {
+                    worker.cancel();
+                }
             }
             Request::StartTrial { plan, autoplay } => {
                 self.pending_trial = Some((plan, autoplay));
@@ -440,6 +465,52 @@ mod tests {
         assert!(!host.session.analyzing());
         assert!(host.session.overview(0).is_some());
         assert!(host.session.can_start(), "{:?}", host.session.review());
+    }
+
+    #[test]
+    fn the_auto_page_counts_generates_and_applies_through_the_worker() {
+        use crate::nonstop_editor::session::Selection;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = profile_paths(&dir.path().join("profile"));
+        let (mut db, db_path) = library(dir.path());
+        register(&mut db, dir.path(), "SongA", "13");
+        register(&mut db, dir.path(), "SongB", "14");
+        let mut host = NonstopEditorHost::new(db_path, || {});
+        host.session.new_set("m", 1);
+        host.session.select(Selection::Auto);
+        host.session.auto_settings_mut().minutes = 1;
+        host.session.auto_settings_mut().key_mode = bmz_core::lane::KeyMode::K5;
+        let mut t = 0.0;
+        let mut pump_until =
+            |host: &mut NonstopEditorHost, done: &dyn Fn(&NonstopEditorHost) -> bool| {
+                for _ in 0..400 {
+                    t += 0.1;
+                    host.session.tick(t);
+                    host.pump(&paths, &db);
+                    if done(host) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                panic!("the worker did not answer");
+            };
+        pump_until(&mut host, &|h| h.session.auto().count().is_some());
+        let summary = host.session.auto().count().unwrap();
+        // 2 譜面は同じフォルダにあるので、同じ曲として 1 曲に数える
+        assert_eq!((summary.matching, summary.total), (1, 1));
+
+        assert!(host.session.auto_generate(3));
+        pump_until(&mut host, &|h| {
+            h.session.auto().result().is_some() || h.session.auto().message().is_some()
+        });
+        assert!(host.session.auto().result().is_some(), "{:?}", host.session.auto().message());
+        assert!(host.session.plan().unwrap().tracks.is_empty(), "適用するまで変わらない");
+        assert!(host.session.auto_apply(t, 5));
+        assert_eq!(host.session.plan().unwrap().tracks.len(), 1, "同じ曲は 1 譜面だけ");
+        assert_eq!(host.session.plan().unwrap().origin, "auto");
+        host.session.undo(t);
+        assert!(host.session.plan().unwrap().tracks.is_empty(), "元に戻せる");
     }
 
     #[test]

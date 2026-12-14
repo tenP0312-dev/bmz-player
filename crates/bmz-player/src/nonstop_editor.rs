@@ -8,6 +8,8 @@
 //! egui の描画は `ui::nonstop_editor`、保存・要求の実行は `app::nonstop_editor` が受け持つ。
 
 pub mod analysis;
+pub mod auto;
+pub mod generate;
 pub mod host;
 pub mod library;
 pub mod session;

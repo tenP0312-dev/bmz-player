@@ -319,6 +319,42 @@ impl MixEditor {
         })
     }
 
+    /// 固定（おまかせ生成が、この曲をこの位置に保つ）。
+    pub fn set_lock_song(&mut self, index: usize, locked: bool) -> Result<bool, EditError> {
+        self.apply(None, |plan| {
+            plan.tracks.get_mut(index).ok_or(EditError::NoSuchTrack(index))?.lock_song = locked;
+            Ok(())
+        })
+    }
+
+    /// 固定（おまかせ生成が、この曲の使う区間を変えない）。
+    pub fn set_lock_range(&mut self, index: usize, locked: bool) -> Result<bool, EditError> {
+        self.apply(None, |plan| {
+            plan.tracks.get_mut(index).ok_or(EditError::NoSuchTrack(index))?.lock_range = locked;
+            Ok(())
+        })
+    }
+
+    /// 固定（おまかせ生成が、このつなぎを変えない）。
+    pub fn set_join_locked(&mut self, join: usize, locked: bool) -> Result<bool, EditError> {
+        self.apply(None, |plan| {
+            Self::join_mut(plan, join)?.locked = locked;
+            Ok(())
+        })
+    }
+
+    /// おまかせ生成の案を反映する。曲・つなぎ・鍵盤モード・作り方の印だけを替え、保存名・名前・説明・
+    /// 作者・判定・TOTAL などは今のセットのまま。1回の操作として元に戻せる。
+    pub fn apply_generated(&mut self, generated: &MixPlan) -> Result<bool, EditError> {
+        self.apply(None, |plan| {
+            plan.key_mode = generated.key_mode;
+            plan.tracks = generated.tracks.clone();
+            plan.transitions = generated.transitions.clone();
+            plan.origin = generated.origin.clone();
+            Ok(())
+        })
+    }
+
     // ---- つなぎ ----
 
     fn join_mut(plan: &mut MixPlan, join: usize) -> Result<&mut MixTransition, EditError> {
@@ -805,5 +841,47 @@ mod tests {
         let e = MixEditor::from_draft(draft, saved);
         assert!(e.is_dirty());
         assert!(!e.can_undo());
+    }
+
+    #[test]
+    fn locks_are_edits_that_can_be_undone() {
+        let mut e = editor(3);
+        assert!(e.set_lock_song(1, true).unwrap());
+        assert!(!e.set_lock_song(1, true).unwrap(), "同じ値は履歴に積まない");
+        assert!(e.set_lock_range(2, true).unwrap());
+        assert!(e.set_join_locked(0, true).unwrap());
+        let plan = e.plan();
+        assert!(
+            plan.tracks[1].lock_song && plan.tracks[2].lock_range && plan.transitions[0].locked
+        );
+        assert_eq!(e.set_lock_song(9, true), Err(EditError::NoSuchTrack(9)));
+        assert_eq!(e.set_join_locked(9, true), Err(EditError::NoSuchJoin(9)));
+        assert!(e.undo() && !e.plan().transitions[0].locked);
+    }
+
+    #[test]
+    fn a_generated_plan_replaces_the_content_in_one_undoable_step() {
+        let mut e = editor(3);
+        e.set_name("mine").unwrap();
+        e.mark_saved();
+        let mut generated = editor(2).plan().clone();
+        generated.id = "other".into();
+        generated.name = "generated".into();
+        generated.origin = "auto".into();
+        generated.transitions[0].gap_ms = 700;
+        assert!(e.apply_generated(&generated).unwrap());
+        let plan = e.plan();
+        assert_eq!(
+            (plan.id.as_str(), plan.name.as_str()),
+            ("set-1", "mine"),
+            "名前・保存名は今のセットのまま"
+        );
+        assert_eq!(plan.tracks.len(), 2);
+        assert_eq!(plan.transitions[0].gap_ms, 700);
+        assert_eq!(plan.origin, "auto");
+        assert!(e.is_dirty());
+        assert!(e.undo());
+        assert_eq!(e.plan().tracks.len(), 3);
+        assert!(!e.is_dirty());
     }
 }

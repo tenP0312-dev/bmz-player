@@ -300,6 +300,28 @@ pub fn resolve(table_axis: Option<f64>, analysis: &TrackAnalysis, play_level: i3
     }
 }
 
+/// ライブラリに保存された統計（ノーツ数と長さ）からの推定。譜面を読まずに多くの曲を一度に扱うとき用で、
+/// 最大密度は分からないので平均密度だけで推定する。表の位置があれば最優先、長さが足りない
+/// （10 秒未満）ときだけ `#PLAYLEVEL`。
+pub fn resolve_from_stats(
+    table_axis: Option<f64>,
+    total_notes: u32,
+    length_ms: i64,
+    play_level: i32,
+) -> Difficulty {
+    if let Some(axis) = table_axis {
+        return Difficulty { axis, source: DifficultySource::Table };
+    }
+    if total_notes == 0 || length_ms < MIN_ESTIMATE_LENGTH_MS {
+        return Difficulty {
+            axis: from_play_level(play_level),
+            source: DifficultySource::PlayLevel,
+        };
+    }
+    let average = f64::from(total_notes) * 1000.0 / length_ms as f64;
+    Difficulty { axis: estimate(average, 0.0), source: DifficultySource::Estimated }
+}
+
 /// `#PLAYLEVEL` を軸に置く。13 以上は ★ とみなす。
 pub fn from_play_level(level: i32) -> f64 {
     if level <= NORMAL_MAX {
@@ -461,6 +483,16 @@ mod tests {
         let empty = TrackAnalysis::of(&Chart::new(2, 120.0).build());
         assert_eq!(resolve(None, &empty, 20).axis, 20.0);
         assert_eq!(from_play_level(99), 37.0, "99 は ★25 で頭打ち");
+    }
+
+    #[test]
+    fn stats_based_resolution_follows_the_same_order() {
+        assert_eq!(resolve_from_stats(Some(15.0), 100, 60_000, 3).source, DifficultySource::Table);
+        let est = resolve_from_stats(None, 300, 60_000, 3);
+        assert_eq!(est.source, DifficultySource::Estimated);
+        assert!((est.axis - 6.0).abs() < 0.01, "5 ノーツ/秒は ☆6: {}", est.axis);
+        assert_eq!(resolve_from_stats(None, 300, 5_000, 7).axis, 7.0);
+        assert_eq!(resolve_from_stats(None, 0, 60_000, 4).source, DifficultySource::PlayLevel);
     }
 
     #[test]

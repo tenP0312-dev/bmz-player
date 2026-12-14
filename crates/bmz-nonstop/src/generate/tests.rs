@@ -61,6 +61,7 @@ impl Library {
             artist: artist.to_string(),
             genre: genre.to_string(),
             path: Some(format!("{folder}/{n}.bms")),
+            folder: String::new(),
             key_mode: KeyMode::K7,
             bpm,
             length_ms: analysis.last_note_ms - analysis.first_note_ms,

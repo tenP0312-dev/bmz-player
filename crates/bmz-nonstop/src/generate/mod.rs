@@ -36,6 +36,8 @@ pub struct PoolSong {
     pub artist: String,
     pub genre: String,
     pub path: Option<String>,
+    /// 譜面のあるフォルダ（同じ曲の判定に使う。分からなければ空で、`path` から求める）。
+    pub folder: String,
     pub key_mode: KeyMode,
     /// 主なテンポ。
     pub bpm: f64,
@@ -61,7 +63,12 @@ impl PoolSong {
     }
 
     pub fn identity(&self) -> SongIdentity {
-        SongIdentity::new(&self.title, &self.artist, self.path.as_deref())
+        if self.folder.is_empty() {
+            SongIdentity::new(&self.title, &self.artist, self.path.as_deref())
+        } else {
+            // フォルダの下のファイルとして扱い、フォルダだけを比べる
+            SongIdentity::new(&self.title, &self.artist, Some(&format!("{}/.", self.folder)))
+        }
     }
 
     /// 曲の使い方に合わせた、使う長さの目安。

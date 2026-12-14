@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use crate::difficulty::LevelRange;
 use crate::genre::{Match, genre_cost};
 use crate::plan::{MAX_TRACKS, MixTrack};
-use crate::song::{SongIdentity, SongSet};
+use crate::song::SongSet;
 
 use super::{
     GenerateError, GenreStrictness, Notice, PoolSong, Request, Scope, difficulty_of_track, reached,
@@ -287,6 +287,13 @@ fn sample(scored: &mut [(f64, usize)], variety: f64, rng: &mut Rng) -> Option<us
     top.last().map(|(_, index)| *index)
 }
 
+/// セットの曲の「同じ曲」の目印。ライブラリの候補にあれば、フォルダまで使う。
+fn identity_of_track(track: &MixTrack, pool: &[PoolSong]) -> crate::song::SongIdentity {
+    pool.iter()
+        .find(|p| p.sha256.eq_ignore_ascii_case(&track.sha256))
+        .map_or_else(|| crate::song::SongIdentity::from_track(track), PoolSong::identity)
+}
+
 fn anchor_of<'a>(track: &'a MixTrack, pool: &'a [PoolSong]) -> Anchor<'a> {
     let bpm = pool
         .iter()
@@ -334,7 +341,7 @@ fn everything(
     let mut used_len: i64 = 0;
     let usage = request.join.usage;
     for track in fixed.iter().flatten() {
-        taken.insert(&SongIdentity::from_track(track));
+        taken.insert(&identity_of_track(track, pool));
         used_len += pool
             .iter()
             .find(|p| p.sha256.eq_ignore_ascii_case(&track.sha256))
@@ -482,6 +489,7 @@ fn song_like(track: &MixTrack, pool: &[PoolSong], difficulty: f64) -> PoolSong {
             artist: track.artist.clone(),
             genre: track.genre.clone(),
             path: track.path.clone(),
+            folder: String::new(),
             key_mode: bmz_core::lane::KeyMode::default(),
             bpm: track.bpm,
             length_ms: 0,
@@ -519,7 +527,7 @@ fn replace_range(
     let mut taken = SongSet::new();
     for (i, t) in base.tracks.iter().enumerate() {
         if !slots.contains(&i) {
-            taken.insert(&SongIdentity::from_track(t));
+            taken.insert(&identity_of_track(t, pool));
         }
     }
     let excluded: HashSet<String> = slots.iter().map(|i| base.tracks[*i].sha256.clone()).collect();

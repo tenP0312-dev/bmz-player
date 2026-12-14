@@ -303,6 +303,7 @@ impl WinitApp {
             app_input: self.boot.app_config.input.clone(),
             settings: ProfileSettingsSnapshot::capture(&self.boot.profile_config),
         };
+        self.ui.nonstop_editor.pump(&self.boot.profile_paths, &self.boot.library_db);
         let output = egui.run(
             &window,
             EguiRunContext {
@@ -324,6 +325,7 @@ impl WinitApp {
                 chart_tool_profile: &export_profile,
                 video_export: &mut self.ui.video_export,
                 course_editor,
+                nonstop_editor: &mut self.ui.nonstop_editor.session,
                 select_course_builder: self.select.course_builder.as_mut().map(|builder| {
                     SelectCourseBuilderData {
                         definition: &mut builder.definition,

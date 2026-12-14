@@ -52,3 +52,17 @@ If the play skin has a hand camera part, the skin decides where the camera appea
 
 - **macOS**: the OS asks the first time. If you declined, turn on BMZ Player in System Settings → Privacy & Security → Camera, then reopen BMZ Player.
 - **Windows**: in Settings → Privacy & security → Camera, turn on camera access and camera access for desktop apps.
+
+## Creating a Nonstop Mix
+
+Open **Tools → Nonstop Mix** in the BMZ menu to build a set: songs in order, plus how they join. Saved sets can be played from Nonstop Mix on the mode select screen. Sets cannot be edited during play.
+
+1. Press "New set", search for songs at the lower left, and add them with "＋". The key mode of the first song becomes the set's key mode.
+2. Select a song and choose the range to use. Left-click the bar to set the start and right-click to set the end. "Snap to bar lines" moves your click to the nearest bar. The top of the bar shows how many sounds play, the bottom shows note density, and the lines along the bottom edge are long notes.
+3. Select a join between two songs and choose its type, volume curve and overlap length. With "Blend", click the graph of the overlap to choose where the notes you play switch to the next song. You cannot pick a spot in the middle of a long note (the red area).
+4. Check "Things to check". You cannot play the set through while problems remain. Click an item to jump to its song or join.
+5. Press "Save". Undo and redo are Ctrl+Z and Ctrl+Y, and save is Ctrl+S.
+
+Even without saving, your edits are kept automatically as a draft, and you can continue from it the next time you open the set.
+
+"Copy recipe" puts the songs, ranges, joins and settings on the clipboard as text. File locations and author names are not included. The receiver pastes it into "Import a recipe". Songs they do not own are listed, and they cannot play the set through until they get them and add them to a song folder.

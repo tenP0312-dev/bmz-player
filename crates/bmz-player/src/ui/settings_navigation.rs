@@ -37,6 +37,7 @@ pub(super) enum SettingsPage {
     Downloads,
     SongMerge,
     CourseEditor,
+    NonstopEditor,
     RandomTrainer,
     VideoExport,
     Debug,
@@ -57,6 +58,7 @@ impl SettingsPage {
             | Self::Downloads
             | Self::SongMerge
             | Self::CourseEditor
+            | Self::NonstopEditor
             | Self::RandomTrainer
             | Self::VideoExport
             | Self::Debug => return None,
@@ -89,6 +91,7 @@ impl SettingsPage {
             Self::Downloads
                 | Self::SongMerge
                 | Self::CourseEditor
+                | Self::NonstopEditor
                 | Self::RandomTrainer
                 | Self::VideoExport
                 | Self::Debug
@@ -97,17 +100,17 @@ impl SettingsPage {
 
     /// 本文が自前のスクロール領域を持ち、ウィンドウ側の ScrollArea で包まないページ。
     fn owns_scroll(self) -> bool {
-        matches!(self, Self::CourseEditor | Self::VideoExport | Self::Debug)
+        matches!(self, Self::CourseEditor | Self::NonstopEditor | Self::VideoExport | Self::Debug)
     }
 
     /// 入力をその場で保存するページ。コース作成は「保存」で保存し、
     /// 動画出力の入力は BMZ Player の終了まで保持するだけなので、自動保存の案内を出さない。
     fn saves_automatically(self) -> bool {
-        !matches!(self, Self::CourseEditor | Self::VideoExport)
+        !matches!(self, Self::CourseEditor | Self::NonstopEditor | Self::VideoExport)
     }
 
     /// 左の列の選択項目（上から順）。ライセンスは列の下に固定して別に出す。
-    pub(super) const ENTRIES: [Self; 14] = [
+    pub(super) const ENTRIES: [Self; 15] = [
         Self::Play,
         Self::Audio,
         Self::InputDevices,
@@ -119,6 +122,7 @@ impl SettingsPage {
         Self::Downloads,
         Self::SongMerge,
         Self::CourseEditor,
+        Self::NonstopEditor,
         Self::RandomTrainer,
         Self::VideoExport,
         Self::Debug,
@@ -135,6 +139,7 @@ impl SettingsPage {
             Self::Downloads => "downloads-title",
             Self::SongMerge => "merge-title",
             Self::CourseEditor => "menu-course-editor",
+            Self::NonstopEditor => "menu-nonstop-editor",
             Self::RandomTrainer => "menu-random-trainer",
             Self::VideoExport => "chart-tools-export",
             Self::Debug => "menu-debug",

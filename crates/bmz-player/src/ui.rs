@@ -100,6 +100,7 @@ mod auxiliary_window;
 #[path = "ui/course_editor.rs"]
 mod course_editor;
 mod course_form;
+mod nonstop_editor;
 mod profile_panel;
 mod select_course_builder;
 mod settings_info;
@@ -116,6 +117,7 @@ use auxiliary_result_ir::*;
 use auxiliary_update::*;
 use auxiliary_window::*;
 use course_editor::*;
+use nonstop_editor::build_nonstop_editor_page;
 use profile_panel::*;
 use select_course_builder::*;
 use settings_info::*;

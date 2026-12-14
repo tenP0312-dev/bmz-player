@@ -476,6 +476,7 @@ impl EguiLayer {
             chart_tool_profile,
             video_export,
             course_editor,
+            nonstop_editor,
             mut select_course_builder,
             mut practice,
             quick_menu,
@@ -697,6 +698,14 @@ impl EguiLayer {
                                 course_editor,
                                 profile_root,
                                 info.scene == "Select",
+                                text,
+                            );
+                        }
+                        SettingsPage::NonstopEditor => {
+                            build_nonstop_editor_page(
+                                ui,
+                                nonstop_editor,
+                                info.scene != "Play",
                                 text,
                             );
                         }

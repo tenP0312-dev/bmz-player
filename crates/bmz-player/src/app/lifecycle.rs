@@ -690,6 +690,9 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 }
                 self.request_redraw();
             }
+            AppUserEvent::NonstopEditorAnalysis => {
+                self.request_redraw();
+            }
             AppUserEvent::RivalSync => {
                 self.poll_select_maintenance();
                 self.request_redraw();

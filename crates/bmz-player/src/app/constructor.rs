@@ -320,6 +320,16 @@ impl WinitApp {
             }
         }));
 
+        let nonstop_editor = Box::new(crate::nonstop_editor::NonstopEditorHost::new(
+            boot.app_paths.library_db.clone(),
+            {
+                let proxy = event_proxy.clone();
+                move || {
+                    let _ = proxy.send_event(AppUserEvent::NonstopEditorAnalysis);
+                }
+            },
+        ));
+
         // Return the heap-owned app directly. Returning `Self` first also reserves
         // full-size temporaries in the async startup frame in debug builds, leaving
         // too little of Windows' main-thread stack for synchronous skin decoding.
@@ -607,6 +617,7 @@ impl WinitApp {
             ui: UiRuntimeState {
                 egui: None,
                 video_export,
+                nonstop_editor,
                 #[cfg(target_os = "linux")]
                 wayland_clipboard: None,
                 #[cfg(target_os = "linux")]

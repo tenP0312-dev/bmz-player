@@ -348,6 +348,8 @@ pub struct EguiRunContext<'a, 'practice> {
     pub(crate) chart_tool_profile: &'a dyn Fn(&ProfileConfig) -> ProfileConfig,
     pub(crate) video_export: &'a mut super::chart_tools::VideoExportPanel,
     pub course_editor: &'a CourseEditorData,
+    /// ノンストップミックスの編集画面の状態。要求の実行はアプリ側（`NonstopEditorHost::pump`）。
+    pub nonstop_editor: &'a mut crate::nonstop_editor::NonstopEditorSession,
     pub select_course_builder: Option<SelectCourseBuilderData<'a>>,
     pub practice: Option<&'a mut PracticePanelContext<'practice>>,
     /// E4 短押しで開くクイックメニュー。操作はアプリ側が行い、ここでは表示だけ。

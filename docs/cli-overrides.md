@@ -34,7 +34,8 @@ bmz-player "chart.bms" --gauge hard --print-effective-options
 | 画面設定 | 適用 | 適用 | 維持 |
 | プレイ設定 | 警告して無視 | 指定譜面へ適用 | 破棄してprofile値へ戻す |
 
-`--boot-play-sample`、`--boot-course`、`--boot-replay-file`、`--boot-course-replay`も再生対象の明示として扱います。
+`--boot-play-sample`、`--boot-course`、`--boot-nonstop`、`--boot-replay-file`、`--boot-course-replay`も再生対象の明示として扱います。
+`--boot-nonstop <SET_ID>`は保存済みのノンストップミックス（[nonstop-mix.md](nonstop-mix.md)）を通しで遊びます。`-a`でオート通し再生です。FREQ・鍵盤数の変換は使えません。
 リトライとResultでは維持し、コースでは全ステージで維持します。Decideキャンセルやプレイ開始失敗でSelectへ戻った場合も破棄します。
 Viewerの再生要求はプレイ設定を毎回置き換えます。停止・同じ要求の再開では維持します。
 画面設定はそのプロセスで維持し、後のViewer要求で明示した画面設定だけ変更します。

@@ -47,6 +47,9 @@ pub struct AppOptions {
     /// `--boot-course <COURSE_ID>` で指定されたコース id。
     /// 指定された場合、そのコースを fresh で起動する。
     pub boot_course_id: Option<i64>,
+    /// `--boot-nonstop <SET_ID>` で指定されたノンストップミックスのセット。
+    /// 保存済みのセット（`nonstopmix/sets/<ID>.json`）を通しで遊ぶ。`-a` でオート通し再生。
+    pub boot_nonstop_id: Option<String>,
     /// `--renderer <backend>` で指定されたレンダラーバックエンド。
     pub renderer: Option<RendererBackend>,
     /// `-p` / `--practice`: boot into practice mode (CLI only).
@@ -75,6 +78,7 @@ impl AppOptions {
             && self.boot_replay_slot.is_none()
             && self.boot_course_replay_id.is_none()
             && self.boot_course_id.is_none()
+            && self.boot_nonstop_id.is_none()
             && !self.boot_practice
             && self.smoke_exit_after_frames.is_none()
             && self.smoke_exit_after_play_frames.is_none()
@@ -146,6 +150,10 @@ impl AppOptions {
             }
             if let Some(value) = arg.strip_prefix("--boot-course=") {
                 options.boot_course_id = Some(parse_boot_course_id(value)?);
+                continue;
+            }
+            if let Some(value) = arg.strip_prefix("--boot-nonstop=") {
+                options.boot_nonstop_id = Some(parse_boot_nonstop_id(value)?);
                 continue;
             }
             if let Some(value) = arg.strip_prefix("--renderer=") {
@@ -269,6 +277,12 @@ impl AppOptions {
                         bail!("{BOOT_COURSE_ARG} requires a course id");
                     };
                     options.boot_course_id = Some(parse_boot_course_id(value.as_ref())?);
+                }
+                BOOT_NONSTOP_ARG => {
+                    let Some(value) = args.next() else {
+                        bail!("{BOOT_NONSTOP_ARG} requires a nonstop mix set id");
+                    };
+                    options.boot_nonstop_id = Some(parse_boot_nonstop_id(value.as_ref())?);
                 }
                 "--renderer" => {
                     let Some(value) = args.next() else {
@@ -443,8 +457,8 @@ fn warn_override(warnings: &mut Vec<String>, winner: &str, loser: Option<&str>) 
 }
 use super::help::{
     parse_beatoraja_replay_flag, parse_boot_course_id, parse_boot_course_replay_id,
-    parse_boot_replay_slot, parse_lua_skin_runtime_mode, parse_practice_ms, parse_renderer_backend,
-    parse_simulate_device_loss_secs, parse_smoke_exit_after_frames_value,
+    parse_boot_nonstop_id, parse_boot_replay_slot, parse_lua_skin_runtime_mode, parse_practice_ms,
+    parse_renderer_backend, parse_simulate_device_loss_secs, parse_smoke_exit_after_frames_value,
     parse_smoke_exit_after_play_frames_value, parse_smoke_exit_after_result_frames_value,
     parse_smoke_screenshot_path, parse_start_measure,
 };

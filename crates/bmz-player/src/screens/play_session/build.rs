@@ -693,7 +693,10 @@ fn build_rule_session(
     let result_wait_end_time = (profile.play.wait_all_notes_result && !session_mode.is_practice())
         .then(|| result_wait_end_time(&chart));
     let mut session = GameSession {
-        mix_gains: None,
+        mix_gains: options
+            .nonstop
+            .as_ref()
+            .map(|play| bmz_gameplay::session::mix::MixGainRuntime::new(play.compiled.gains())),
         comparisons: Vec::new(),
         comparison_only: false,
         play_end: Arc::default(),

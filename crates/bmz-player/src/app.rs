@@ -249,6 +249,8 @@ mod play_flow_launch_poll;
 mod play_flow_launch_preload;
 #[path = "app/play_flow/launch/start.rs"]
 mod play_flow_launch_start;
+#[path = "app/play_flow/nonstop.rs"]
+mod play_flow_nonstop;
 #[path = "app/play_flow/one_bass.rs"]
 mod play_flow_one_bass;
 #[path = "app/play_flow/practice.rs"]

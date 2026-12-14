@@ -392,6 +392,11 @@ pub(super) enum DeferredBoot {
     Course {
         course_id: i64,
     },
+    /// `--boot-nonstop <SET_ID>`: 保存済みのノンストップミックスを通しで遊ぶ。
+    Nonstop {
+        set_id: String,
+        autoplay: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

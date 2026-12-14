@@ -6,6 +6,9 @@ impl WinitApp {
         if self.arena_blocks_normal_start() {
             return;
         }
+        if self.retry_nonstop_mix() {
+            return;
+        }
         let Some(chart_id) = self.play.last_started_chart_id else {
             tracing::warn!("no previous chart is available to retry");
             return;
@@ -399,6 +402,10 @@ impl WinitApp {
             tracing::warn!("quick retry ignored without previous chart id");
             return false;
         };
+        if chart_id == super::play_flow_nonstop::NONSTOP_CHART_ID {
+            // ミックスは曲を読み直して頭から始める（クイックリトライの先読み再利用はしない）。
+            return self.retry_nonstop_mix();
+        }
         let mut options = self.active_play_retry_options(mode);
         if !self.prepare_session_mode_or_show_error(chart_id, &mut options) {
             return false;

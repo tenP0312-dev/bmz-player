@@ -559,6 +559,11 @@ impl WinitApp {
     /// コース行から開始した譜面など select_items に Chart 行が無い場合は DB を参照し、
     /// 未知 / 見つからない場合だけデフォルトの 7K を返す。
     pub(super) fn key_mode_for_chart(&self, chart_id: i64) -> KeyMode {
+        if chart_id == super::play_flow_nonstop::NONSTOP_CHART_ID
+            && let Some(plan) = &self.play.nonstop_set
+        {
+            return plan.key_mode;
+        }
         if let Some(key_mode) = self
             .select
             .select_items

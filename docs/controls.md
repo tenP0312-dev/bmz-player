@@ -189,7 +189,7 @@ Luaスキンが独自に定義したボタンは、選曲・決定・プレイ�
 
 次の起動では、タイトルとモード選択を通らず、これまでどおりの画面から始まります。
 
-- 譜面・コース・リプレイを指定したCLI起動（`[PATH]`、`--boot-course`、`--boot-replay-file`など）、Viewer（`-P` / `-S`）。
+- 譜面・コース・リプレイを指定したCLI起動（`[PATH]`、`--boot-course`、`--boot-nonstop`、`--boot-replay-file`など）、Viewer（`-P` / `-S`）。
 - `--boot-play-sample`、`--boot-result-sample`、`--smoke-*`などのデバッグ起動。
 - 設定の「タイトルとモード選択を飛ばす」（`skip_title`）をONにした起動。通常プレイの選曲画面から始まります。
 

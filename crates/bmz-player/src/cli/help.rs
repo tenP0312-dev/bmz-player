@@ -56,6 +56,7 @@ Play:
   -B, --battle                 Start 5K/7K with the battle skin (with -a or -P)
   --boot-course <ID>           Start course ID
   --boot-course-replay <ID>    Replay the latest attempt of course ID
+  --boot-nonstop <SET_ID>      Play a saved nonstop mix set (with -a: autoplay)
   --skip-decide                Enter Play without the Decide screen
   --skip-result                Exit after Play without the Result screen
   --profile <ID>               Use profile ID for this invocation (global option)
@@ -395,6 +396,19 @@ pub(super) fn parse_boot_course_id(value: &str) -> Result<i64> {
         bail!("{BOOT_COURSE_ARG} course id must be positive (got {id})");
     }
     Ok(id)
+}
+
+pub(super) fn parse_boot_nonstop_id(value: &str) -> Result<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        bail!("{BOOT_NONSTOP_ARG} requires a nonstop mix set id");
+    }
+    if !bmz_nonstop::plan::is_valid_id(value) {
+        bail!(
+            "{BOOT_NONSTOP_ARG} set id may only contain ASCII letters, digits, '_' and '-' (up to 64): {value}"
+        );
+    }
+    Ok(value.to_string())
 }
 
 pub(super) fn parse_boot_replay_slot(value: &str) -> Result<u8> {

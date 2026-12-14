@@ -335,6 +335,7 @@ where
                 || options.boot_replay_file.is_some()
                 || options.boot_play_sample
                 || options.boot_course_id.is_some()
+                || options.boot_nonstop_id.is_some()
                 || options.boot_course_replay_id.is_some();
             if !target && !play.is_empty() {
                 warnings.push("no chart target: ignoring play overrides".into());

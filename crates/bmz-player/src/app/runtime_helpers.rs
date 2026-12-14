@@ -111,6 +111,9 @@ pub(super) fn deferred_boot_action(
     if let Some(course_id) = options.boot_course_replay_id {
         return Some(DeferredBoot::CourseReplay { course_id });
     }
+    if let Some(set_id) = options.boot_nonstop_id.clone() {
+        return Some(DeferredBoot::Nonstop { set_id, autoplay: options.autoplay_on_start });
+    }
     options.boot_course_id.map(|course_id| DeferredBoot::Course { course_id })
 }
 

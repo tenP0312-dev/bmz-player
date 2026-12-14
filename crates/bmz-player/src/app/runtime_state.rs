@@ -132,6 +132,10 @@ pub(super) struct PlayRuntimeState {
     pub(super) active_play: Option<StartedInputPlaySession>,
     /// コースプレイ中のセッション。単曲プレイ時は None。
     pub(super) active_course: Option<ActiveCourseSession>,
+    /// 最後に始めたノンストップミックスのセット。再挑戦と鍵盤モードの決定に使う。
+    pub(super) nonstop_set: Option<Arc<bmz_nonstop::MixPlan>>,
+    /// 最後のノンストップミックスをオートで通したか。
+    pub(super) nonstop_autoplay: bool,
     pub(super) last_play_snapshot: Option<RenderSnapshot>,
     /// Boxed: it carries a full `RenderSnapshot` only during the decide screen,
     /// and `WinitApp` must stay below the stack-size bound.

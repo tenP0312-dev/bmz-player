@@ -8,7 +8,6 @@
 use std::sync::Arc;
 
 use bmz_chart::import::{BmsRandomSource, ImportResult};
-use bmz_gameplay::session::mix::MixGainRuntime;
 use bmz_nonstop::{CompiledMix, Issue, MixPlan};
 
 use super::preload::{
@@ -55,11 +54,42 @@ impl std::fmt::Display for NonstopLoadError {
 
 impl std::error::Error for NonstopLoadError {}
 
+/// 遊んでいるミックス。セッションの設定（`PlaySessionOptions::nonstop`）に載せて、
+/// 曲ごとの音量・結果の内訳・記録へ持ち回る。
+#[derive(Debug, Clone)]
+pub struct NonstopPlay {
+    pub plan: Arc<MixPlan>,
+    pub compiled: Arc<CompiledMix>,
+    /// 書庫の曲の資源。再生が終わるまで持つ（`PreloadedPlaySession::archive_resources` は1つしか持てない）。
+    pub archive_resources: Vec<Arc<bmz_song_resource::SongResourceSet>>,
+}
+
+/// 遊んでいる（読み込み済みの）ミックスの登録簿。結果を保存する側が、合成した譜面の識別
+/// （`MixPlan::identity_hash` と同じ値）から、セットと曲の内訳を引くのに使う。
+/// 新しいものから数件だけ持つ。
+static REGISTRY: std::sync::Mutex<Vec<Arc<NonstopPlay>>> = std::sync::Mutex::new(Vec::new());
+const REGISTRY_LIMIT: usize = 4;
+
+pub(crate) fn register_nonstop_play(play: &Arc<NonstopPlay>) {
+    let mut registry = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    registry.retain(|known| known.compiled.chart.identity != play.compiled.chart.identity);
+    registry.push(Arc::clone(play));
+    if registry.len() > REGISTRY_LIMIT {
+        registry.remove(0);
+    }
+}
+
+/// 合成した譜面の識別から、遊んだミックスを引く。ミックスでなければ `None`。
+pub(crate) fn nonstop_play_for_chart(
+    identity: &bmz_core::chart::ChartIdentity,
+) -> Option<Arc<NonstopPlay>> {
+    let registry = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    registry.iter().rev().find(|play| &play.compiled.chart.identity == identity).cloned()
+}
+
 pub struct LoadedNonstopMix {
     pub preloaded: PreloadedPlaySession,
-    pub compiled: Arc<CompiledMix>,
-    /// 書庫の曲の資源。再生が終わるまで持つ（`preloaded.archive_resources` は1つしか持てない）。
-    pub archive_resources: Vec<Arc<bmz_song_resource::SongResourceSet>>,
+    pub play: Arc<NonstopPlay>,
 }
 
 /// ミックスでは使えないオプションの名前。空なら遊べる。
@@ -183,25 +213,31 @@ pub fn load_nonstop_mix(
     };
     prepare_preloaded_play_audio(&mut preloaded, &options, || false)
         .map_err(|e| NonstopLoadError::Audio(format!("{e:#}")))?;
-    Ok(LoadedNonstopMix { preloaded, compiled, archive_resources })
+    let play = Arc::new(NonstopPlay { plan: Arc::new(plan.clone()), compiled, archive_resources });
+    register_nonstop_play(&play);
+    Ok(LoadedNonstopMix { preloaded, play })
 }
 
-/// 読み込んだミックスから、遊べるセッションを作る。曲ごとの音量のつなぎも付ける。
+/// 読み込んだミックスから、遊べるセッションを作る。曲ごとの音量のつなぎも付く
+/// （`build_game_session` が `options.nonstop` から付ける）。
 pub fn build_nonstop_play_session(
     loaded: LoadedNonstopMix,
     profile: &ProfileConfig,
     mut options: PlaySessionOptions,
     input_backend: Box<dyn InputBackend>,
-) -> (PreparedPlaySession, Arc<CompiledMix>, Vec<Arc<bmz_song_resource::SongResourceSet>>) {
+) -> PreparedPlaySession {
     options.judge_plugin = None;
     options.compare_rules = false;
     options.score_save_disabled = true;
-    let LoadedNonstopMix { preloaded, compiled, archive_resources } = loaded;
-    let mut prepared =
-        build_prepared_play_session_from_preloaded(preloaded, profile, options, input_backend);
-    prepared.session.mix_gains = Some(MixGainRuntime::new(compiled.gains()));
+    options.nonstop = Some(loaded.play);
+    let mut prepared = build_prepared_play_session_from_preloaded(
+        loaded.preloaded,
+        profile,
+        options,
+        input_backend,
+    );
     prepared.score_save_disabled = true;
-    (prepared, compiled, archive_resources)
+    prepared
 }
 
 /// 終わったプレイから、ノンストップミックス専用の記録を作る。
@@ -211,20 +247,13 @@ pub fn build_nonstop_play_session(
 pub fn nonstop_record(
     plan: &MixPlan,
     compiled: &CompiledMix,
-    session: &GameSession,
+    result: &bmz_gameplay::result::PlayResult,
+    chart: &PlayableChart,
+    judgements: &std::collections::HashMap<NoteId, bmz_gameplay::session::ResultJudgementDetail>,
     played_at: i64,
     options: &str,
 ) -> bmz_nonstop::MixRecord {
-    let result = bmz_gameplay::result::PlayResult::from_states_with_total_notes(
-        &session.chart,
-        &session.score,
-        &session.gauge,
-        session.scored_total_notes,
-        session.state,
-        false,
-    );
-    let note_times: std::collections::HashMap<NoteId, i64> = session
-        .chart
+    let note_times: std::collections::HashMap<NoteId, i64> = chart
         .lane_notes
         .iter()
         .flatten()
@@ -232,8 +261,7 @@ pub fn nonstop_record(
         .collect();
     let tracks = bmz_nonstop::tally_by_track(
         &compiled.layout,
-        session
-            .result_judgements
+        judgements
             .iter()
             .filter_map(|(id, detail)| note_times.get(id).map(|time| (*time, detail.judge))),
     );
@@ -369,10 +397,15 @@ mod tests {
             PlaySessionOptions { autoplay: true, sample_rate: 48_000, ..Default::default() };
         let loaded = load_nonstop_mix(&db, &plan, &options, |_, _| {}).unwrap();
         assert!(loaded.preloaded.score_save_disabled);
-        assert!(loaded.compiled.warnings.is_empty());
+        assert!(loaded.play.compiled.warnings.is_empty());
         let profile = ProfileConfig::new_default("default", "Default", 1);
-        let (mut prepared, compiled, _resources) =
+        let compiled = loaded.play.compiled.clone();
+        let mut prepared =
             build_nonstop_play_session(loaded, &profile, options, Box::new(NullInputBackend));
+        let prepared_arrange = prepared.applied_arrange.clone();
+        let prepared_ln_profile = prepared.source_ln_profile;
+        let prepared_score_key = prepared.score_key;
+        assert!(prepared.session.mix_gains.is_some());
         assert!(prepared.score_save_disabled);
         let total_notes = prepared.session.scored_total_notes;
         assert_eq!(total_notes, compiled.chart.total_notes);
@@ -411,19 +444,108 @@ mod tests {
         assert_eq!(tallies.iter().map(|t| t.notes).sum::<u32>(), total_notes);
         assert!(tallies.iter().all(|t| t.notes > 0 && t.poor == 0));
 
-        // 専用の記録: セット全体の結果と、曲ごとの内訳が一致する
-        let record = nonstop_record(&plan, &compiled, session, 1_700_000_000_000, "");
+        // 結果の確定（アプリが使う経路）: 専用の記録だけが書かれ、score.db には何も入らない
+        let profile_root = dir.path().join("profile");
+        let profile_paths = crate::paths::ProfilePaths {
+            root_dir: profile_root.clone(),
+            profile_toml: profile_root.join("profile.toml"),
+            collection_db: profile_root.join("collection.db"),
+            score_db: profile_root.join("score.db"),
+            network_db: profile_root.join("network.db"),
+            replay_dir: profile_root.join("replay"),
+        };
+        std::fs::create_dir_all(&profile_root).unwrap();
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::storage::common::configure_connection(&conn).unwrap();
+        crate::storage::migration::run_migrations(
+            &mut conn,
+            crate::storage::migration::SCORE_MIGRATIONS,
+        )
+        .unwrap();
+        let mut score_db = crate::storage::score_db::ScoreDatabase::from_connection(conn);
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::storage::common::configure_connection(&conn).unwrap();
+        crate::storage::migration::run_migrations(
+            &mut conn,
+            crate::storage::migration::NETWORK_MIGRATIONS,
+        )
+        .unwrap();
+        let mut network_db = crate::storage::network_db::NetworkDatabase::from_connection(conn);
+        let replay_config = crate::config::profile_config::ReplayConfig {
+            auto_save: true,
+            slot_rules: crate::config::profile_config::default_slot_rules(),
+        };
+        let finish = |played_at, score_db: &mut _, network_db: &mut _| {
+            crate::screens::play_finish::finish_session_result(
+                score_db,
+                network_db,
+                crate::screens::play_finish::FinishSessionResultRequest {
+                    profile_paths: &profile_paths,
+                    replay_config: &replay_config,
+                    ir_config: &Default::default(),
+                    session: &*session,
+                    played_at,
+                    applied_arrange: &prepared_arrange,
+                    source_ln_profile: prepared_ln_profile,
+                    chart_length_ms: None,
+                    play_duration_ms: None,
+                    target_ex_score: None,
+                    score_key: prepared_score_key,
+                    // ミックスは通常の保存を止めて遊ぶ
+                    practice_mode: true,
+                    finish_mode: crate::screens::play_finish::FinishResultMode::Normal,
+                },
+            )
+            .unwrap()
+        };
+        let finished = finish(1_700_000_000, &mut score_db, &mut network_db);
+        assert_eq!(score_db.recent_history(10, 0).unwrap().len(), 0, "nothing in score.db");
+        let nonstop = finished.nonstop.as_ref().expect("a nonstop result carries the breakdown");
+        let record = &nonstop.record;
         assert_eq!(record.identity, plan.identity_hash());
         assert_eq!(record.max_ex_score, total_notes * 2);
-        assert_eq!(record.ex_score, record.max_ex_score, "all PGREAT");
         assert_eq!(record.tracks.len(), 3);
         assert_eq!(record.tracks.iter().map(|t| t.notes).sum::<u32>(), total_notes);
         assert_eq!(record.total.notes, total_notes);
-        assert!(record.clear_rank > 1, "{}", record.clear);
-        let records = dir.path().join("records");
-        bmz_nonstop::record::append_record(&records, &record).unwrap();
-        let loaded = bmz_nonstop::record::read_records(&records, &record.identity).unwrap();
-        assert_eq!(loaded.records, vec![record]);
+        assert_eq!(nonstop.track_titles.len(), 3);
+        // オートの通し再生は記録を保存しない（結果の表示だけ）
+        assert!(!nonstop.saved);
+        assert!(
+            bmz_nonstop::record::read_records(
+                &profile_paths.nonstop_mix_records_dir(),
+                &record.identity
+            )
+            .unwrap()
+            .records
+            .is_empty()
+        );
+
+        // 手動のプレイとして作った記録は追記でき、読み戻せる。次の結果には自己ベストとして載る
+        let result_for_save = bmz_gameplay::result::PlayResult::from_states_with_total_notes(
+            &session.chart,
+            &session.score,
+            &session.gauge,
+            session.scored_total_notes,
+            session.state,
+            false,
+        );
+        let manual = nonstop_record(
+            &plan,
+            &compiled,
+            &result_for_save,
+            &session.chart,
+            &session.result_judgements,
+            1_700_000_000_000,
+            "",
+        );
+        assert_eq!(manual.ex_score, manual.max_ex_score, "all PGREAT");
+        assert!(manual.clear_rank > 1, "{}", manual.clear);
+        let records = profile_paths.nonstop_mix_records_dir();
+        bmz_nonstop::record::append_record(&records, &manual).unwrap();
+        let loaded = bmz_nonstop::record::read_records(&records, &manual.identity).unwrap();
+        assert_eq!(loaded.records, vec![manual.clone()]);
+        let again = finish(1_700_000_100, &mut score_db, &mut network_db);
+        assert_eq!(again.nonstop.unwrap().previous_best.as_ref(), Some(&manual));
 
         // 曲ごとの音量: 最初は1曲目だけ鳴り、最後は3曲目だけ鳴る
         let first: Vec<_> = audio.gains.iter().take(3).copied().collect();

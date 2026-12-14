@@ -896,7 +896,10 @@ impl EguiLayer {
                     self.settings_diff.clear();
                 }
                 let result_details = course_result.map(ResultPanelDetails::Course).or_else(|| {
-                    play_result.map(|play| ResultPanelDetails::Play(play.displayed_lanes()))
+                    play_result.map(|play| match &play.nonstop {
+                        Some(mix) => ResultPanelDetails::Mix(mix, play.displayed_lanes()),
+                        None => ResultPanelDetails::Play(play.displayed_lanes()),
+                    })
                 });
                 if let Some(details) = result_details.filter(|_| *visible_flag) {
                     self.result_panel.show(

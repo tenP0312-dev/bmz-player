@@ -235,6 +235,8 @@ pub struct PlaySessionOptions {
     pub gauge_property: Option<GaugeProperty>,
     /// 論理 `gamepad1`/`gamepad2` → 物理 gilrs id の対応。プレイ開始時に固定する。
     pub gamepad_slots: GamepadSlotMap,
+    /// ノンストップミックスを遊ぶとき。曲ごとの音量・結果の内訳・記録に使う。通常のプレイでは `None`。
+    pub nonstop: Option<Arc<NonstopPlay>>,
 }
 
 #[derive(Debug, Clone)]
@@ -502,6 +504,7 @@ impl Default for PlaySessionOptions {
             rule_mode: RuleMode::Beatoraja,
             gauge_property: None,
             gamepad_slots: GamepadSlotMap::default(),
+            nonstop: None,
         }
     }
 }
@@ -558,8 +561,9 @@ pub(crate) use build::{
     beatoraja_chart_last_time, build_game_session_reusing_chart_index, effective_primary_key_mode,
     judge_algorithm_from_config, main_bpm_for_chart,
 };
+pub(crate) use nonstop::nonstop_play_for_chart;
 pub use nonstop::{
-    LoadedNonstopMix, NonstopLoadError, build_nonstop_play_session, load_nonstop_mix,
+    LoadedNonstopMix, NonstopLoadError, NonstopPlay, build_nonstop_play_session, load_nonstop_mix,
     nonstop_option_problems, nonstop_record,
 };
 pub use preload::{

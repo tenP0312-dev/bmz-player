@@ -429,6 +429,8 @@ impl WinitApp {
             play: PlayRuntimeState {
                 active_play: None,
                 active_course: None,
+                nonstop_set: None,
+                nonstop_autoplay: false,
                 last_play_snapshot: None,
                 pending_decide: None,
                 pending_play_start: None,

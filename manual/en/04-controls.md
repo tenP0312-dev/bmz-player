@@ -33,7 +33,7 @@ When you start BMZ Player, the title screen comes first, then mode select.
 On the title screen, press any key or button (or click) to go on to mode select.
 A skin can change how the title and mode select look. Choose one in the BMZ Menu under Skin, in the Title and mode select group. When the field is empty or the skin cannot be loaded, BMZ Player uses its standard screens. The controls do not depend on the skin.
 
-Mode select lists Normal play, Course / Dan, Arena, Plugin, Settings and Quit.
+Mode select lists Normal play, Course / Dan, Arena, Plugin, Nonstop Mix, Settings and Quit.
 Arena connects to BMS-IR Arena and goes to song select. If you are not logged in to BMS-IR, it shows why and stays on mode select. Going back to mode select disconnects it. In a build without Arena, it shows "Not in this build" and cannot be chosen.
 
 | Key | Action |
@@ -45,6 +45,7 @@ Arena connects to BMS-IR Arena and goes to song select. If you are not logged in
 - **Normal play**: go to song select.
 - **Course / Dan**: go to a song select that lists only courses and dan. It shows the courses and dan from your difficulty tables, courses you made, and RANDOM MIX, and never leads to song folders. Go back, or choose "Back to mode select" in the quick menu, to return to mode select. To make a new course, use song select from Normal play.
 - **Plugin**: play with a judge plugin from the `data/judges` folder. Judge plugins can be used only in this mode. It cannot be chosen when there are no plugins. With two or more, you choose the plugin before song select. Song select lists only single songs and shows the plugin name at the top right. Records are saved separately for each plugin and are not sent to IR. Going back to mode select turns the plugin off.
+- **Nonstop Mix**: play a saved set (songs lined up with the way each pair is joined) straight through, with no loading between songs and no separate results. It cannot be chosen when there are no saved sets or while you are connected to Arena. Pick a set from the list to open its details, then choose "Play" or "Autoplay the whole set" (you can do all of this with the keyboard or with the controller alone). A set that cannot be played, for example one with songs you do not have, shows the reason and does not start. A set with many songs takes time and memory, because every song is loaded at the start. FREQ, key mode conversion, practice and battle cannot be used. When the run ends, the result shows the whole set and a per-song breakdown. Records are saved separately for each set and are not added to your normal scores or sent to IR. An autoplay run is not recorded.
 - **Settings**: open the BMZ Menu. When you close it, you are back at mode select.
 - **Quit**: asks for confirmation. Choose "Quit" to close BMZ Player.
 

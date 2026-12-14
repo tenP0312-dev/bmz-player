@@ -26,9 +26,25 @@ pub(super) enum FrontStage {
     ModeSelect,
     /// 「プラグイン」モードで、使う判定プラグインを選ぶ（2つ以上あるとき）。
     PluginSelect,
+    /// 「ノンストップミックス」で、保存済みのセットを選ぶ。
+    NonstopSelect,
+    /// 選んだセットの詳細。プレイ・オートで通し再生を決める。
+    NonstopDetail,
 }
 
-/// モード選択に並べる項目。ノンストップミックスは別 Issue で扱うため枠を作らない。
+impl FrontStage {
+    /// カーソルで項目を選ぶ一覧の画面か。
+    const fn is_list(self) -> bool {
+        !matches!(self, Self::Title)
+    }
+}
+
+/// 一覧に1度に出す行数。これを超えるときは、カーソルに合わせて窓をずらす。
+const LIST_WINDOW: usize = 7;
+/// セットの詳細の先頭にある操作の行（プレイ・オートで通し再生）。曲の行はその後ろ。
+const NONSTOP_DETAIL_ACTIONS: usize = 2;
+
+/// モード選択に並べる項目。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FrontMode {
     Normal,
@@ -36,13 +52,22 @@ pub(super) enum FrontMode {
     Arena,
     /// 判定プラグインで遊ぶ。判定プラグインはここだけで使う（Issue #143）。
     Plugin,
+    /// 保存済みのセットを、曲をつないで通しで遊ぶ。
+    Nonstop,
     Settings,
     Exit,
 }
 
 impl FrontMode {
-    pub(super) const ALL: [Self; 6] =
-        [Self::Normal, Self::Course, Self::Arena, Self::Plugin, Self::Settings, Self::Exit];
+    pub(super) const ALL: [Self; 7] = [
+        Self::Normal,
+        Self::Course,
+        Self::Arena,
+        Self::Plugin,
+        Self::Nonstop,
+        Self::Settings,
+        Self::Exit,
+    ];
 
     /// アリーナは feature `arena` があるビルドだけ選べる。
     /// プラグインは `data/judges/` に1つもないと選べない（`FrontMenuRuntime::is_available`）。
@@ -58,6 +83,7 @@ impl FrontMode {
         match self {
             Self::Arena => "front-mode-arena-not-in-build",
             Self::Plugin => "front-mode-plugin-none",
+            Self::Nonstop => "front-mode-nonstop-none",
             _ => "front-mode-unavailable",
         }
     }
@@ -68,6 +94,7 @@ impl FrontMode {
             Self::Course => "front-mode-course",
             Self::Arena => "front-mode-arena",
             Self::Plugin => "front-mode-plugin",
+            Self::Nonstop => "front-mode-nonstop",
             Self::Settings => "front-mode-settings",
             Self::Exit => "front-mode-exit",
         }
@@ -79,6 +106,7 @@ impl FrontMode {
             Self::Course => "front-mode-course-description",
             Self::Arena => "front-mode-arena-description",
             Self::Plugin => "front-mode-plugin-description",
+            Self::Nonstop => "front-mode-nonstop-description",
             Self::Settings => "front-mode-settings-description",
             Self::Exit => "front-mode-exit-description",
         }
@@ -106,6 +134,13 @@ pub(super) enum FrontCommand {
     Run(FrontMode),
     /// プラグインの選択画面で、`plugin_ids` の何番目かを決定した。
     RunPlugin(usize),
+    /// セットの一覧で、何番目のセットを開くか（詳細へ進む）。
+    OpenNonstopSet(usize),
+    /// セットの詳細で、プレイ（`auto: false`）かオートで通し再生（`auto: true`）を決定した。
+    RunNonstop {
+        set: usize,
+        auto: bool,
+    },
 }
 
 /// タイトル・モード選択の状態。
@@ -120,6 +155,14 @@ pub(super) struct FrontMenuRuntime {
     analog: AnalogStepper,
     /// `data/judges/` にある判定プラグインの id（id 順）。モード選択へ入るたびに読み直す。
     plugin_ids: Vec<String>,
+    /// 保存済みのノンストップミックスのセット（新しい順）。モード選択へ入るたびに読み直す。
+    nonstop_sets: Vec<crate::nonstop_menu::NonstopSetEntry>,
+    /// セットの詳細で開いているセット（`nonstop_sets` の何番目か）。
+    nonstop_open: usize,
+    /// アリーナに接続中か。接続中はノンストップミックスを遊べない。
+    arena_open: bool,
+    /// 一覧の窓の先頭の行。
+    scroll: usize,
     /// スキンのタイマー用。画面に入った時刻、カーソルが動いた時刻、決定した時刻。
     /// 見た目だけに使い、操作の判断には使わない。
     entered_at: Option<Instant>,
@@ -136,6 +179,10 @@ impl FrontMenuRuntime {
             notice: None,
             analog: AnalogStepper::default(),
             plugin_ids: Vec::new(),
+            nonstop_sets: Vec::new(),
+            nonstop_open: 0,
+            arena_open: false,
+            scroll: 0,
             entered_at: start_at_title.then(Instant::now),
             cursor_moved_at: None,
             decided_at: None,
@@ -175,17 +222,116 @@ impl FrontMenuRuntime {
         self.plugin_ids = ids;
     }
 
-    /// 項目を選べるか。プラグインは1つも見つからないと選べない。
+    pub(super) fn nonstop_sets(&self) -> &[crate::nonstop_menu::NonstopSetEntry] {
+        &self.nonstop_sets
+    }
+
+    /// 保存済みのセットと、アリーナの接続状態を覚える。
+    pub(super) fn set_nonstop_sets(
+        &mut self,
+        sets: Vec<crate::nonstop_menu::NonstopSetEntry>,
+        arena_open: bool,
+    ) {
+        self.nonstop_sets = sets;
+        self.arena_open = arena_open;
+    }
+
+    pub(super) fn open_nonstop_set(&self) -> Option<&crate::nonstop_menu::NonstopSetEntry> {
+        self.nonstop_sets.get(self.nonstop_open)
+    }
+
+    /// 項目を選べるか。プラグイン・ノンストップミックスは、対象が1つも見つからないと選べない。
+    /// ノンストップミックスは、アリーナに接続している間も選べない。
     pub(super) fn is_available(&self, mode: FrontMode) -> bool {
-        mode.available() && (mode != FrontMode::Plugin || !self.plugin_ids.is_empty())
+        mode.available()
+            && match mode {
+                FrontMode::Plugin => !self.plugin_ids.is_empty(),
+                FrontMode::Nonstop => !self.arena_open && !self.nonstop_sets.is_empty(),
+                _ => true,
+            }
+    }
+
+    /// 選べないモードの理由の翻訳キー。
+    pub(super) fn unavailable_key(&self, mode: FrontMode) -> &'static str {
+        if mode == FrontMode::Nonstop && self.arena_open {
+            "front-mode-nonstop-arena"
+        } else {
+            mode.unavailable_key()
+        }
+    }
+
+    /// セットの詳細で、プレイ・オートで通し再生の行が選べるか（遊べないセットは選べない）。
+    fn nonstop_actions_available(&self) -> bool {
+        !self.arena_open && self.open_nonstop_set().is_some_and(|set| set.playable())
     }
 
     /// カーソルを動かす一覧の項目数。
     fn item_count(&self) -> usize {
         match self.stage {
             Some(FrontStage::PluginSelect) => self.plugin_ids.len(),
+            Some(FrontStage::NonstopSelect) => self.nonstop_sets.len(),
+            Some(FrontStage::NonstopDetail) => {
+                NONSTOP_DETAIL_ACTIONS + self.open_nonstop_set().map_or(0, |set| set.songs.len())
+            }
             _ => FrontMode::ALL.len(),
         }
+    }
+
+    /// 一覧の `index` 行（0始まり）にカーソルを置けるか。
+    fn selectable(&self, index: usize) -> bool {
+        match self.stage {
+            Some(FrontStage::ModeSelect) => {
+                FrontMode::ALL.get(index).is_some_and(|mode| self.is_available(*mode))
+            }
+            Some(FrontStage::PluginSelect) => index < self.plugin_ids.len(),
+            Some(FrontStage::NonstopSelect) => index < self.nonstop_sets.len(),
+            // 詳細は、プレイ・オートの行だけ選べる。曲の行は見るだけ。
+            Some(FrontStage::NonstopDetail) => {
+                index < NONSTOP_DETAIL_ACTIONS && self.nonstop_actions_available()
+            }
+            _ => false,
+        }
+    }
+
+    /// カーソルが窓の中に入るよう、窓の先頭の行を直す。
+    fn sync_scroll(&mut self) {
+        let count = self.item_count();
+        if self.cursor < self.scroll {
+            self.scroll = self.cursor;
+        } else if self.cursor >= self.scroll + LIST_WINDOW {
+            self.scroll = self.cursor + 1 - LIST_WINDOW;
+        }
+        self.scroll = self.scroll.min(count.saturating_sub(LIST_WINDOW));
+    }
+
+    /// 窓に出す行の範囲。
+    pub(super) fn window(&self) -> std::ops::Range<usize> {
+        let count = self.item_count();
+        let start = self.scroll.min(count);
+        start..(start + LIST_WINDOW).min(count)
+    }
+
+    /// セットを選ぶ画面を出す。`last` が見つかればそこへカーソルを置く。
+    pub(super) fn show_nonstop_select(&mut self, last: Option<&str>) {
+        self.stage = Some(FrontStage::NonstopSelect);
+        self.cursor =
+            last.and_then(|id| self.nonstop_sets.iter().position(|set| set.id == id)).unwrap_or(0);
+        self.scroll = 0;
+        self.sync_scroll();
+        self.notice = None;
+        self.analog.reset();
+        self.restart_timers();
+    }
+
+    /// セットの詳細を出す。遊べるセットはプレイの行に、遊べないセットは先頭の行にカーソルを置く。
+    pub(super) fn show_nonstop_detail(&mut self, set: usize) {
+        self.nonstop_open = set;
+        self.stage = Some(FrontStage::NonstopDetail);
+        self.cursor = 0;
+        self.scroll = 0;
+        self.notice = None;
+        self.analog.reset();
+        self.restart_timers();
     }
 
     /// プラグインを選ぶ画面を出す。`last` が見つかればそこへカーソルを置く。
@@ -221,6 +367,7 @@ impl FrontMenuRuntime {
     pub(super) fn show_mode_select(&mut self) {
         self.stage = Some(FrontStage::ModeSelect);
         self.cursor = 0;
+        self.scroll = 0;
         self.notice = None;
         self.analog.reset();
         self.restart_timers();
@@ -235,9 +382,7 @@ impl FrontMenuRuntime {
 
     /// 選べる項目だけを巡るようにカーソルを動かす。動いたら true。
     pub(super) fn move_cursor(&mut self, steps: i32) -> bool {
-        if !matches!(self.stage, Some(FrontStage::ModeSelect | FrontStage::PluginSelect))
-            || steps == 0
-        {
+        if !self.stage.is_some_and(FrontStage::is_list) || steps == 0 {
             return false;
         }
         let before = self.cursor;
@@ -247,13 +392,12 @@ impl FrontMenuRuntime {
         if count == 0 {
             return false;
         }
-        let in_plugins = self.stage == Some(FrontStage::PluginSelect);
         for _ in 0..steps.unsigned_abs() {
             let mut next = self.cursor as i32;
             // 選べない項目は飛ばす。選べる項目が1つもなければ動かさない。
             for _ in 0..count {
                 next = (next + direction).rem_euclid(count);
-                if in_plugins || self.is_available(FrontMode::ALL[next as usize]) {
+                if self.selectable(next as usize) {
                     self.cursor = next as usize;
                     break;
                 }
@@ -263,6 +407,7 @@ impl FrontMenuRuntime {
             self.cursor_moved_at = Some(Instant::now());
             self.decided_at = None;
         }
+        self.sync_scroll();
         self.cursor != before
     }
 
@@ -315,6 +460,37 @@ impl FrontMenuRuntime {
                     FrontCommand::StageChanged
                 }
             },
+            Some(FrontStage::NonstopSelect) => match input {
+                FrontInput::Up => self.moved(-1),
+                FrontInput::Down => self.moved(1),
+                FrontInput::Confirm if self.cursor < self.nonstop_sets.len() => {
+                    FrontCommand::OpenNonstopSet(self.cursor)
+                }
+                FrontInput::Confirm => FrontCommand::None,
+                FrontInput::Back => {
+                    // モード選択へ戻る。カーソルは「ノンストップミックス」に置く。
+                    self.show_mode_select();
+                    self.cursor = FrontMode::ALL
+                        .iter()
+                        .position(|mode| *mode == FrontMode::Nonstop)
+                        .unwrap_or(0);
+                    FrontCommand::StageChanged
+                }
+            },
+            Some(FrontStage::NonstopDetail) => match input {
+                FrontInput::Up => self.moved(-1),
+                FrontInput::Down => self.moved(1),
+                FrontInput::Confirm if self.selectable(self.cursor) => {
+                    FrontCommand::RunNonstop { set: self.nonstop_open, auto: self.cursor == 1 }
+                }
+                FrontInput::Confirm => FrontCommand::None,
+                FrontInput::Back => {
+                    // セットの一覧へ戻る。カーソルは開いていたセットに置く。
+                    let last = self.open_nonstop_set().map(|set| set.id.clone());
+                    self.show_nonstop_select(last.as_deref());
+                    FrontCommand::StageChanged
+                }
+            },
         }
     }
 
@@ -339,6 +515,22 @@ impl FrontMenuRuntime {
                 }
                 self.cursor = index;
                 FrontCommand::RunPlugin(index)
+            }
+            Some(FrontStage::NonstopSelect) => {
+                let index = self.scroll + index;
+                if index >= self.nonstop_sets.len() {
+                    return FrontCommand::None;
+                }
+                self.cursor = index;
+                FrontCommand::OpenNonstopSet(index)
+            }
+            Some(FrontStage::NonstopDetail) => {
+                let index = self.scroll + index;
+                if !self.selectable(index) {
+                    return FrontCommand::None;
+                }
+                self.cursor = index;
+                FrontCommand::RunNonstop { set: self.nonstop_open, auto: index == 1 }
             }
         }
     }
@@ -368,19 +560,18 @@ impl FrontMenuRuntime {
 
     /// マウスが項目の上にある。選べる項目ならカーソルを合わせる。
     pub(super) fn hover(&mut self, index: usize) {
-        let selectable = match self.stage {
-            Some(FrontStage::ModeSelect) => {
-                FrontMode::ALL.get(index).is_some_and(|mode| self.is_available(*mode))
-            }
-            Some(FrontStage::PluginSelect) => index < self.plugin_ids.len(),
-            _ => false,
+        // 一覧の窓は、描画した行の番号で報告される。
+        let index = match self.stage {
+            Some(FrontStage::NonstopSelect | FrontStage::NonstopDetail) => self.scroll + index,
+            _ => index,
         };
-        if selectable {
+        if self.selectable(index) {
             if self.cursor != index {
                 self.cursor_moved_at = Some(Instant::now());
                 self.decided_at = None;
             }
             self.cursor = index;
+            self.sync_scroll();
         }
     }
 
@@ -420,7 +611,9 @@ impl WinitApp {
         match self.front.stage()? {
             FrontStage::Title => Some(SkinKind::Title),
             FrontStage::ModeSelect => Some(SkinKind::ModeSelect),
-            FrontStage::PluginSelect => None,
+            FrontStage::PluginSelect | FrontStage::NonstopSelect | FrontStage::NonstopDetail => {
+                None
+            }
         }
     }
 
@@ -485,41 +678,71 @@ impl WinitApp {
         let text = Localizer::new(self.boot.profile_config.ui.locale());
         let mut args = FluentArgs::new();
         args.set("version", env!("CARGO_PKG_VERSION"));
-        let in_plugins = stage == FrontStage::PluginSelect;
-        let items = if in_plugins {
-            self.front
-                .plugin_ids()
-                .iter()
-                .map(|id| crate::front_menu_ui::FrontMenuPanelItem {
-                    label: id.clone(),
-                    description: text.text("front-plugin-item-description"),
-                    available: true,
-                    status: None,
-                })
-                .collect()
-        } else {
-            FrontMode::ALL
-                .iter()
-                .map(|mode| {
-                    let available = self.front.is_available(*mode);
-                    crate::front_menu_ui::FrontMenuPanelItem {
-                        label: text.text(mode.label_key()),
-                        description: text.text(mode.description_key()),
-                        available,
-                        status: (!available).then(|| text.text(mode.unavailable_key())),
-                    }
-                })
-                .collect()
+        let mut heading = text.text("front-mode-title");
+        let mut notice = self.front.notice().map(|key| text.text(key));
+        let (items, cursor): (Vec<_>, usize) = match stage {
+            FrontStage::PluginSelect => {
+                heading = text.text("front-plugin-title");
+                let items = self
+                    .front
+                    .plugin_ids()
+                    .iter()
+                    .map(|id| crate::front_menu_ui::FrontMenuPanelItem {
+                        label: id.clone(),
+                        description: text.text("front-plugin-item-description"),
+                        available: true,
+                        status: None,
+                    })
+                    .collect();
+                (items, self.front.cursor())
+            }
+            FrontStage::NonstopSelect => {
+                heading = text.text("front-nonstop-title");
+                let window = self.front.window();
+                let items = self.front.nonstop_sets()[window.clone()]
+                    .iter()
+                    .map(|set| nonstop_set_item(&text, set))
+                    .collect();
+                (items, self.front.cursor().saturating_sub(window.start))
+            }
+            FrontStage::NonstopDetail => {
+                let window = self.front.window();
+                let set = self.front.open_nonstop_set();
+                heading = set.map_or_else(String::new, |set| set.name.clone());
+                if let Some(set) = set {
+                    notice = notice.or_else(|| nonstop_detail_notice(&text, set));
+                }
+                let items = (window.clone())
+                    .filter_map(|row| set.map(|set| nonstop_detail_item(&text, set, row)))
+                    .collect();
+                (items, self.front.cursor().saturating_sub(window.start))
+            }
+            _ => {
+                let items = FrontMode::ALL
+                    .iter()
+                    .map(|mode| {
+                        let available = self.front.is_available(*mode);
+                        crate::front_menu_ui::FrontMenuPanelItem {
+                            label: text.text(mode.label_key()),
+                            description: text.text(mode.description_key()),
+                            available,
+                            status: (!available)
+                                .then(|| text.text(self.front.unavailable_key(*mode))),
+                        }
+                    })
+                    .collect();
+                (items, self.front.cursor())
+            }
         };
         Some(crate::front_menu_ui::FrontMenuPanel {
             mode_select: stage != FrontStage::Title,
             version: text.format("front-title-version", &args),
             press_any: text.text("front-title-press-any"),
-            heading: text.text(if in_plugins { "front-plugin-title" } else { "front-mode-title" }),
+            heading,
             items,
-            cursor: self.front.cursor(),
+            cursor,
             hint: text.text("front-mode-hint"),
-            notice: self.front.notice().map(|key| text.text(key)),
+            notice,
         })
     }
 
@@ -565,6 +788,12 @@ impl WinitApp {
         self.run_front_command(command);
     }
 
+    /// ノンストップミックスのあと、セットの一覧へ戻る。
+    pub(super) fn return_to_nonstop_menu(&mut self) {
+        self.return_to_mode_select();
+        self.enter_nonstop_mode();
+    }
+
     /// 選曲画面などからモード選択へ戻る。
     pub(super) fn return_to_mode_select(&mut self) {
         if self.front.is_active() {
@@ -582,6 +811,7 @@ impl WinitApp {
         // 判定プラグインはプラグインモードの中だけ。モード選択へ戻ると外れる。
         self.set_active_judge_plugin(None);
         self.refresh_front_plugins();
+        self.refresh_front_nonstop();
         self.front.show_mode_select();
         self.play_system_sound(crate::system_sound::SoundType::FolderClose);
     }
@@ -623,6 +853,10 @@ impl WinitApp {
             FrontCommand::None => {}
             FrontCommand::Moved => self.play_system_sound(crate::system_sound::SoundType::Scratch),
             FrontCommand::StageChanged => {
+                // モード選択へ入る・戻るたびに、保存済みのセットとアリーナの接続を見直す。
+                if self.front.stage() == Some(FrontStage::ModeSelect) {
+                    self.refresh_front_nonstop();
+                }
                 self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
             }
             FrontCommand::Run(mode) => {
@@ -635,6 +869,15 @@ impl WinitApp {
                     self.enter_plugin_play_select(id);
                 }
             }
+            FrontCommand::OpenNonstopSet(index) => {
+                self.front.mark_decided();
+                self.front.show_nonstop_detail(index);
+                self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
+            }
+            FrontCommand::RunNonstop { set, auto } => {
+                self.front.mark_decided();
+                self.run_nonstop_set(set, auto);
+            }
         }
     }
 
@@ -643,6 +886,45 @@ impl WinitApp {
         let dir = crate::judge_plugins::judges_dir(&self.boot.app_paths);
         let ids = crate::judge_plugins::list_plugin_files(&dir).into_iter().map(|f| f.id).collect();
         self.front.set_plugin_ids(ids);
+    }
+
+    /// 保存済みのノンストップミックスのセットを読み直す。アリーナの接続状態も見る。
+    pub(super) fn refresh_front_nonstop(&mut self) {
+        let sets =
+            crate::nonstop_menu::scan_nonstop_sets(&self.boot.profile_paths, &self.boot.library_db);
+        self.front.set_nonstop_sets(sets, self.integrations.arena.is_open());
+    }
+
+    /// ノンストップミックス。保存済みのセットの一覧を出す。1つも無いときは理由を出して留まる。
+    fn enter_nonstop_mode(&mut self) {
+        self.refresh_front_nonstop();
+        if !self.front.is_available(FrontMode::Nonstop) {
+            let key = self.front.unavailable_key(FrontMode::Nonstop);
+            self.front.set_notice(key);
+            return;
+        }
+        let last = self.play.nonstop_set.as_ref().map(|plan| plan.id.clone());
+        self.front.show_nonstop_select(last.as_deref());
+        self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
+    }
+
+    /// 詳細で選んだセットを、プレイまたはオートで通し再生で始める。
+    /// 遊べないセットは始めない（詳細の行が選べないので、ここへは来ない）。
+    fn run_nonstop_set(&mut self, set: usize, auto: bool) {
+        if self.integrations.arena.is_open() {
+            // 詳細を開いたあとにアリーナへ接続した場合。
+            self.front.set_notice("front-mode-nonstop-arena");
+            return;
+        }
+        let Some(entry) = self.front.nonstop_sets().get(set) else {
+            return;
+        };
+        let (Some(plan), true) = (entry.plan.clone(), entry.playable()) else {
+            return;
+        };
+        tracing::info!(set_id = %entry.id, auto, "starting a nonstop mix from the mode select");
+        self.front.leave();
+        self.start_nonstop_mix(plan, auto);
     }
 
     /// 判定プラグインを使う・外す。成績の読み先（`judges/<id>/score.db`）と選曲の一覧が変わる。
@@ -710,6 +992,7 @@ impl WinitApp {
             FrontMode::Course => self.enter_course_select(),
             FrontMode::Arena => self.enter_arena_select(),
             FrontMode::Plugin => self.enter_plugin_mode(),
+            FrontMode::Nonstop => self.enter_nonstop_mode(),
         }
     }
 
@@ -774,7 +1057,7 @@ impl WinitApp {
         axis: &str,
         ticks: i32,
     ) -> bool {
-        if !matches!(self.front.stage(), Some(FrontStage::ModeSelect | FrontStage::PluginSelect)) {
+        if !self.front.stage().is_some_and(FrontStage::is_list) {
             return false;
         }
         if self.ui.quick_menu.is_open() {
@@ -855,7 +1138,7 @@ impl WinitApp {
         let system = classify_system_input(input.scene());
         // アナログ皿の合成ボタンは回転量（route_front_axis_ticks）で動かす。
         let analog = input.uses_analog_scroll();
-        if matches!(self.front.stage(), Some(FrontStage::ModeSelect | FrontStage::PluginSelect))
+        if self.front.stage().is_some_and(FrontStage::is_list)
             && analog
             && matches!(system, SystemInput::ScratchUp | SystemInput::ScratchDown)
         {
@@ -868,6 +1151,141 @@ impl WinitApp {
         }
         true
     }
+}
+
+/// ゲーム画面の表記（判定ルールの名前）。
+fn nonstop_judge_label(judge: bmz_nonstop::JudgeRule) -> &'static str {
+    use bmz_nonstop::JudgeRule::*;
+    match judge {
+        VeryEasy => "VERY EASY",
+        Easy => "EASY",
+        Normal => "NORMAL",
+        Hard => "HARD",
+        VeryHard => "VERY HARD",
+        Average => "AVERAGE",
+        Strictest => "STRICTEST",
+    }
+}
+
+/// 遊べない理由を、表示言語の文にする。
+fn nonstop_problem_text(text: &Localizer, problem: &crate::nonstop_menu::NonstopProblem) -> String {
+    use crate::nonstop_menu::NonstopProblem::*;
+    let mut args = FluentArgs::new();
+    match problem {
+        Unreadable(error) => {
+            args.set("error", error.as_str());
+            text.format("front-nonstop-problem-unreadable", &args)
+        }
+        Invalid(error) => {
+            args.set("error", error.as_str());
+            text.format("front-nonstop-problem-invalid", &args)
+        }
+        MissingSongs(count) => {
+            args.set("count", *count as i64);
+            text.format("front-nonstop-problem-missing", &args)
+        }
+        KeyModeMismatch(index) => {
+            args.set("song", *index as i64 + 1);
+            text.format("front-nonstop-problem-key-mode", &args)
+        }
+    }
+}
+
+/// 一覧の1行（セット）。
+fn nonstop_set_item(
+    text: &Localizer,
+    set: &crate::nonstop_menu::NonstopSetEntry,
+) -> crate::front_menu_ui::FrontMenuPanelItem {
+    let description = match set.problems.first() {
+        Some(problem) => nonstop_problem_text(text, problem),
+        None => nonstop_summary_text(text, set),
+    };
+    crate::front_menu_ui::FrontMenuPanelItem {
+        label: set.name.clone(),
+        description,
+        available: true,
+        status: (!set.playable()).then(|| text.text("front-nonstop-set-unplayable")),
+    }
+}
+
+/// 「5曲・約18分・判定 NORMAL」と、あれば自己ベスト。
+fn nonstop_summary_text(text: &Localizer, set: &crate::nonstop_menu::NonstopSetEntry) -> String {
+    let mut args = FluentArgs::new();
+    args.set("songs", set.songs.len() as i64);
+    args.set("minutes", set.duration_ms.map_or(0, |ms| ms.div_ceil(60_000)) as i64);
+    args.set("judge", set.judge.map_or("", nonstop_judge_label));
+    let mut line = text.format("front-nonstop-set-description", &args);
+    if let Some(best) = &set.best {
+        let mut args = FluentArgs::new();
+        args.set("ex", i64::from(best.ex_score));
+        args.set(
+            "rate",
+            if best.max_ex_score == 0 {
+                "—".to_string()
+            } else {
+                format!("{:.2}", f64::from(best.ex_score) * 100.0 / f64::from(best.max_ex_score))
+            },
+        );
+        line.push_str("  ");
+        line.push_str(&text.format("front-nonstop-set-best", &args));
+    }
+    line
+}
+
+/// セットの詳細の1行。0行目がプレイ、1行目がオートで通し再生、2行目からが曲。
+fn nonstop_detail_item(
+    text: &Localizer,
+    set: &crate::nonstop_menu::NonstopSetEntry,
+    row: usize,
+) -> crate::front_menu_ui::FrontMenuPanelItem {
+    let playable = set.playable();
+    let blocked = set.problems.first().map(|problem| nonstop_problem_text(text, problem));
+    match row {
+        0 => {
+            let mut args = FluentArgs::new();
+            args.set("name", set.name.as_str());
+            crate::front_menu_ui::FrontMenuPanelItem {
+                label: text.format("front-nonstop-play", &args),
+                description: nonstop_summary_text(text, set),
+                available: playable,
+                status: blocked,
+            }
+        }
+        1 => crate::front_menu_ui::FrontMenuPanelItem {
+            label: text.text("front-nonstop-auto"),
+            description: text.text("front-nonstop-auto-description"),
+            available: playable,
+            status: blocked,
+        },
+        _ => {
+            let song = set.songs.get(row - NONSTOP_DETAIL_ACTIONS);
+            crate::front_menu_ui::FrontMenuPanelItem {
+                label: song.map_or_else(String::new, |song| song.title.clone()),
+                description: song.map_or_else(String::new, |song| song.artist.clone()),
+                available: false,
+                status: song
+                    .is_some_and(|song| !song.present)
+                    .then(|| text.text("front-nonstop-song-missing")),
+            }
+        }
+    }
+}
+
+/// 詳細の下に出す一言。遊べない理由を全て並べる。遊べるときは、曲数が多い注意。
+fn nonstop_detail_notice(
+    text: &Localizer,
+    set: &crate::nonstop_menu::NonstopSetEntry,
+) -> Option<String> {
+    if !set.problems.is_empty() {
+        let lines: Vec<String> =
+            set.problems.iter().map(|problem| nonstop_problem_text(text, problem)).collect();
+        return Some(lines.join(" / "));
+    }
+    set.is_large().then(|| {
+        let mut args = FluentArgs::new();
+        args.set("count", set.songs.len() as i64);
+        text.format("front-nonstop-warning-many", &args)
+    })
 }
 
 #[cfg(test)]
@@ -1029,7 +1447,7 @@ mod tests {
     }
 
     #[test]
-    fn mode_order_puts_plugin_between_arena_and_settings() {
+    fn mode_order_puts_plugin_and_nonstop_between_arena_and_settings() {
         assert_eq!(
             FrontMode::ALL,
             [
@@ -1037,6 +1455,7 @@ mod tests {
                 FrontMode::Course,
                 FrontMode::Arena,
                 FrontMode::Plugin,
+                FrontMode::Nonstop,
                 FrontMode::Settings,
                 FrontMode::Exit
             ]
@@ -1173,5 +1592,150 @@ mod tests {
         front.show_mode_select();
         let (_, moved, decided) = front.timer_values(Instant::now());
         assert_eq!((moved, decided), (None, None));
+    }
+
+    fn nonstop_entry(
+        id: &str,
+        songs: usize,
+        problems: Vec<crate::nonstop_menu::NonstopProblem>,
+    ) -> crate::nonstop_menu::NonstopSetEntry {
+        crate::nonstop_menu::NonstopSetEntry {
+            id: id.to_string(),
+            name: format!("set {id}"),
+            plan: Some(std::sync::Arc::new(bmz_nonstop::MixPlan::new(
+                id,
+                bmz_core::lane::KeyMode::K7,
+            ))),
+            songs: vec![
+                crate::nonstop_menu::NonstopSongRow {
+                    title: "song".into(),
+                    artist: "artist".into(),
+                    present: true,
+                };
+                songs
+            ],
+            duration_ms: Some(120_000),
+            problems,
+            best: None,
+            judge: Some(bmz_nonstop::JudgeRule::Normal),
+        }
+    }
+
+    fn nonstop_index() -> usize {
+        FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Nonstop).unwrap()
+    }
+
+    fn mode_select_with_sets(
+        sets: Vec<crate::nonstop_menu::NonstopSetEntry>,
+        arena_open: bool,
+    ) -> FrontMenuRuntime {
+        let mut front = mode_select();
+        front.set_nonstop_sets(sets, arena_open);
+        front
+    }
+
+    #[test]
+    fn nonstop_cannot_be_chosen_without_sets_or_while_arena_is_open() {
+        let mut front = mode_select();
+        assert!(!front.is_available(FrontMode::Nonstop));
+        assert_eq!(front.unavailable_key(FrontMode::Nonstop), "front-mode-nonstop-none");
+        assert_eq!(front.click(nonstop_index()), FrontCommand::None);
+        for _ in 0..FrontMode::ALL.len() {
+            front.handle(FrontInput::Down);
+            assert_ne!(FrontMode::ALL[front.cursor()], FrontMode::Nonstop);
+        }
+
+        let front = mode_select_with_sets(vec![nonstop_entry("a", 2, vec![])], true);
+        assert!(!front.is_available(FrontMode::Nonstop));
+        assert_eq!(front.unavailable_key(FrontMode::Nonstop), "front-mode-nonstop-arena");
+
+        let mut front = mode_select_with_sets(vec![nonstop_entry("a", 2, vec![])], false);
+        assert!(front.is_available(FrontMode::Nonstop));
+        assert_eq!(front.click(nonstop_index()), FrontCommand::Run(FrontMode::Nonstop));
+    }
+
+    #[test]
+    fn a_playable_set_is_opened_then_played_or_autoplayed_with_the_controller_only() {
+        let mut front = mode_select_with_sets(
+            vec![nonstop_entry("a", 3, vec![]), nonstop_entry("b", 2, vec![])],
+            false,
+        );
+        front.show_nonstop_select(None);
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenNonstopSet(1));
+        front.show_nonstop_detail(1);
+        // 先頭の行（プレイ）にカーソルがある。皿で オートの行へ動かして決定する
+        assert_eq!(front.cursor(), 0);
+        assert_eq!(
+            front.handle(FrontInput::Confirm),
+            FrontCommand::RunNonstop { set: 1, auto: false }
+        );
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(front.cursor(), 1);
+        assert_eq!(
+            front.handle(FrontInput::Confirm),
+            FrontCommand::RunNonstop { set: 1, auto: true }
+        );
+        // 曲の行は見るだけ。2行しか選べないので、さらに下へ動かすと先頭へ戻る
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(front.cursor(), 0);
+        // 戻ると一覧の同じセットへ、さらに戻るとモード選択のノンストップへ
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
+        assert_eq!(front.stage(), Some(FrontStage::NonstopSelect));
+        assert_eq!(front.cursor(), 1);
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
+        assert_eq!(front.stage(), Some(FrontStage::ModeSelect));
+        assert_eq!(front.cursor(), nonstop_index());
+    }
+
+    #[test]
+    fn an_unplayable_set_can_be_read_but_not_started() {
+        use crate::nonstop_menu::NonstopProblem;
+        let mut front = mode_select_with_sets(
+            vec![nonstop_entry("x", 3, vec![NonstopProblem::MissingSongs(1)])],
+            false,
+        );
+        front.show_nonstop_select(None);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenNonstopSet(0));
+        front.show_nonstop_detail(0);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::None);
+        assert_eq!(front.click(0), FrontCommand::None);
+        assert_eq!(front.click(1), FrontCommand::None);
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::None);
+        // 理由を読んだら戻れる
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
+    }
+
+    #[test]
+    fn a_long_list_scrolls_its_window_with_the_cursor() {
+        let sets: Vec<_> = (0..20).map(|n| nonstop_entry(&format!("s{n:02}"), 1, vec![])).collect();
+        let mut front = mode_select_with_sets(sets, false);
+        front.show_nonstop_select(None);
+        assert_eq!(front.window(), 0..LIST_WINDOW);
+        for _ in 0..LIST_WINDOW + 2 {
+            front.handle(FrontInput::Down);
+        }
+        let window = front.window();
+        assert_eq!(window.len(), LIST_WINDOW);
+        assert!(window.contains(&front.cursor()));
+        // 窓の中の番号でクリックしても、一覧の番号のセットを開く
+        let first = window.start;
+        assert_eq!(front.click(2), FrontCommand::OpenNonstopSet(first + 2));
+        // 末尾へ回り込んでも窓は一覧の中に収まる
+        front.show_nonstop_select(Some("s19"));
+        let window = front.window();
+        assert_eq!(window.end, 20);
+        assert!(window.contains(&19));
+        assert_eq!(front.cursor(), 19);
+    }
+
+    #[test]
+    fn the_detail_lists_every_song_in_a_scrolling_window() {
+        let mut front = mode_select_with_sets(vec![nonstop_entry("a", 30, vec![])], false);
+        front.show_nonstop_detail(0);
+        assert_eq!(front.window(), 0..LIST_WINDOW);
+        assert_eq!(front.item_count(), NONSTOP_DETAIL_ACTIONS + 30);
+        // 曲の行を指しても何も起きない（見るだけ）
+        assert_eq!(front.click(NONSTOP_DETAIL_ACTIONS), FrontCommand::None);
     }
 }

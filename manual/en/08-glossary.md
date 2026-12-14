@@ -13,6 +13,7 @@ Terms used in BMS and in this manual.
 | Difficulty table | A community-made list of BMS charts sorted by difficulty |
 | Dan (class) course | A course of set songs played in a row to certify your skill |
 | Skin | The screen design. You can choose one for each screen, such as song select and play |
+| Nonstop Mix | A mode that plays a saved set of songs (their order and how they are joined) straight through, with no loading between songs and no separate results. Records are saved separately for each set |
 | IR | Internet ranking. Lets you compare scores online |
 | SP / DP | Single play with one side of keys, and double play with both sides |
 | 5K / 7K / 10K / 14K / 9K | The number of keys. 10K is 5 keys on both sides and 14K is 7 keys on both sides. 9K is PMS |

@@ -27,6 +27,10 @@ impl WinitApp {
         self.reconcile_select_holds_from_pressed_controls();
         self.reload_skin_for_scene_entry(SkinKind::Select);
         self.restart_select_scene_timers();
+        // ノンストップミックスのあとは、選曲ではなくセットの一覧へ戻る。
+        if self.play.last_started_chart_id == Some(super::play_flow_nonstop::NONSTOP_CHART_ID) {
+            self.return_to_nonstop_menu();
+        }
     }
 
     pub(super) fn decide_scene_duration(&self) -> Duration {

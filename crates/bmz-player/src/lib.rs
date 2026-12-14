@@ -54,6 +54,7 @@ pub mod judge_plugins;
 mod latency_environment;
 pub mod ln_policy;
 pub mod logging;
+pub mod nonstop_menu;
 pub mod obs;
 pub mod paths;
 mod play_presentation;

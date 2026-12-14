@@ -4,6 +4,7 @@
 //! 右に選んだ項目の詳細）。状態と操作の規則は `nonstop_editor::session` にあり、ここは
 //! それを描いて、操作をそこへ返すだけ。
 
+mod auto;
 mod graphs;
 mod text;
 
@@ -442,6 +443,9 @@ fn build_left(ui: &mut egui::Ui, session: &mut NonstopEditorSession, now: f64, t
     {
         session.select(Selection::Review);
     }
+    if ui.selectable_label(selection == Selection::Auto, text.text("nonstop-auto-open")).clicked() {
+        session.select(Selection::Auto);
+    }
     ui.separator();
     build_add_song(ui, session, now, text);
 }
@@ -519,6 +523,7 @@ fn build_details(ui: &mut egui::Ui, session: &mut NonstopEditorSession, now: f64
         Selection::Track(i) => build_track(ui, session, i, now, text),
         Selection::Join(j) => build_join(ui, session, j, now, text),
         Selection::Review => build_review(ui, session, text),
+        Selection::Auto => auto::build_auto(ui, session, now, text),
     }
 }
 
@@ -684,6 +689,16 @@ fn build_track(
                 .clicked()
             {
                 session.remove_track(now, index);
+            }
+        });
+        ui.horizontal(|ui| {
+            let mut lock_song = track.lock_song;
+            if ui.checkbox(&mut lock_song, text.text("nonstop-editor-lock-song")).changed() {
+                session.edit(now, |e| e.set_lock_song(index, lock_song));
+            }
+            let mut lock_range = track.lock_range;
+            if ui.checkbox(&mut lock_range, text.text("nonstop-editor-lock-range")).changed() {
+                session.edit(now, |e| e.set_lock_range(index, lock_range));
             }
         });
         for issue in &issues {
@@ -865,6 +880,10 @@ fn build_join(
 
     widgets::card(ui, |ui| {
         ui.label(egui::RichText::new(format!("{prev_title}  →  {next_title}")).strong());
+        let mut locked = transition.locked;
+        if ui.checkbox(&mut locked, text.text("nonstop-editor-lock-join")).changed() {
+            session.edit(now, |e| e.set_join_locked(join, locked));
+        }
         for issue in &issues {
             let color = if issue.is_error() {
                 ui.visuals().error_fg_color

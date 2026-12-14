@@ -140,6 +140,14 @@ impl ChartLoader {
         self.library_db.as_ref().ok_or_else(|| "library is not open".to_string())
     }
 
+    /// 譜面を読む（読んだものは持っておく）。読めなければ `None`。
+    pub fn chart(&mut self, sha256: &str, random: Option<&[i32]>) -> Option<Arc<PlayableChart>> {
+        if self.cache.len() > CACHE_LIMIT * 2 {
+            self.cache.clear();
+        }
+        self.load(sha256, random).ok()
+    }
+
     fn load(
         &mut self,
         sha256: &str,

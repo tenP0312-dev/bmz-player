@@ -68,3 +68,27 @@ Even without saving, your edits are kept automatically as a draft, and you can c
 "Copy recipe" puts the songs, ranges, joins and settings on the clipboard as text. File locations and author names are not included. The receiver pastes it into "Import a recipe". Songs they do not own are listed, and they cannot play the set through until they get them and add them to a song folder.
 
 Audition and try-play: "Audition (auto)" on a join's page plays only the part around that join automatically. "Try-play (you play)" lets you play the same part. "Try-play from this song to the end" on a song's page lets you play from that song to the end. All of them use the same joins as the real play, and nothing is saved. They are available once the check is finished and no problems remain, and you return to the editor afterwards.
+
+## Auto-generating a mix
+
+"Auto-generate" at the left of the set editor builds the songs, their order, the used parts and the joins from your conditions. It does not use AI; it decides from the charts' bar lines, tempo, note density and long notes, and from the genre text.
+
+1. Choose what to auto-generate: everything (songs, order, parts, joins), order and joins with the current songs, joins only, or replacing only the songs in a range.
+2. Set the conditions.
+   - Length (minutes)
+   - Genre: family buttons and free text (for example DnB). Different spellings are grouped together. "Include related genres" widens it to the same group of families.
+   - Level range: ☆1–☆12 and ★1–★25 share one scale. Difficulty tables you have loaded come first; charts that are on no table are estimated from their average and peak note density.
+   - Difficulty flow (even, rising, falling, peak, wave)
+   - How songs are used (whole song, about 2½ minutes each, or about 1¼ minutes each)
+   - Blend length and which joins may be used
+   - Start from a reference song (search for it and pick it)
+3. Look at the number of matching songs. When there are not enough, the conditions are widened in steps (related genres, then any genre, then a wider level range), and what was widened is shown above the result.
+4. Press "Generate". The work runs in the background and the screen keeps responding. "Stop" cancels it.
+5. Look at the result (songs, genres, difficulty and joins) and press "Apply this result". The set does not change until then. You can undo it with Ctrl+Z.
+
+The same conditions give a slightly different result each time. Songs from recent results and saved sets are a little less likely to be picked. A set holds only one chart of each song (charts in the same folder, or with the same title and artist, count as the same song).
+
+- For cuts and fades, the previous song stops at the bar line after its last note and the next song starts at the beginning of the bar with its first note. Songs with close tempos are blended; songs far apart get a fade or a cut.
+- Songs, ranges and joins can be locked in their detail pages. Auto-generate never changes locked items.
+- Generating "everything" for a set that already has songs opens a new set. The current set stays as it is, and the new one appears in the list once you save it.
+- "Move every song one chart easier / harder" makes a new set in which each song is swapped for the next lower (higher) chart in the same folder. Ranges, gain and locks carry over, and songs with no such chart stay as they are.

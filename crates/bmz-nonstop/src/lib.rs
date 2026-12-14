@@ -28,6 +28,7 @@ pub mod plan;
 pub mod recipe;
 pub mod record;
 pub mod review;
+pub mod shift;
 pub mod song;
 pub mod store;
 pub mod trial;
@@ -56,4 +57,5 @@ pub use plan::{
 pub use recipe::{MissingSong, Recipe, RecipeError, parse_recipe};
 pub use record::{MixRecord, RecordError};
 pub use review::{Focus, Review, TrackSource, review};
+pub use shift::{Direction as ShiftDirection, Shifted, shift_difficulty};
 pub use song::{SongIdentity, SongSet};

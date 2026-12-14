@@ -476,6 +476,7 @@ enum AppUserEvent {
     RivalSync,
     IrManual,
     VideoExportFinished,
+    NonstopEditorAnalysis,
     #[cfg(target_os = "windows")]
     ShellOpen(ShellOpenCompletion),
     ViewerCommand(crate::viewer_ipc::ViewerCommand),

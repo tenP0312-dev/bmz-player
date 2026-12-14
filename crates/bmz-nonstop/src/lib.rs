@@ -19,6 +19,7 @@ pub mod difficulty;
 pub mod draft;
 pub mod edit;
 pub mod gains;
+pub mod generate;
 pub mod genre;
 pub mod issue;
 pub mod manage;
@@ -42,6 +43,10 @@ pub use difficulty::{Difficulty, DifficultySource, LevelBound, LevelRange, Scale
 pub use draft::AutosaveClock;
 pub use edit::{EditError, MixEditor};
 pub use gains::MixGains;
+pub use generate::{
+    ChartProvider, Flow, GenerateError, Generated, GenreStrictness, JoinSettings, Notice, PoolSong,
+    Request as GenerateRequest, Scope as GenerateScope, Usage, generate,
+};
 pub use genre::{GenreCondition, GenreFamily, Match as GenreMatch};
 pub use issue::{Issue, IssueKind, Severity};
 pub use overview::ChartOverview;

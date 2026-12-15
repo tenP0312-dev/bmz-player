@@ -74,6 +74,8 @@ pub struct StorePlayResultRequest {
     /// false の場合は beatoraja の `updateScore=false` と同様に、
     /// クリアランプ・回数・profile 全体統計だけを更新する。
     pub update_score: bool,
+    /// false のときはリプレイを残さない（追加ルールの判定プラグインの成績）。
+    pub save_replay: bool,
     pub mode: StorePlayResultMode,
 }
 
@@ -157,7 +159,7 @@ pub fn store_play_result_with_judge_plugin(
     let mut replay_save_failed = false;
     let mut pending = None;
 
-    let keep_replay = request.update_score && !result.autoplay;
+    let keep_replay = request.save_replay && request.update_score && !result.autoplay;
     let (replay_path, replay_sha256, replay_size_bytes) = if keep_replay {
         let mut replay = ReplayFile::new_with_policy(
             result.chart_sha256,

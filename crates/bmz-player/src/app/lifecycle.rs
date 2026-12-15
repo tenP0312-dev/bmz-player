@@ -922,6 +922,7 @@ impl WinitApp {
     }
 
     fn release_audio_for_process_exit(&mut self) {
+        self.hand_camera_recording.discard();
         if self.audio.audio_runtime.as_ref().is_some_and(AudioRuntime::uses_pulseaudio_host) {
             // cpal 0.18 の PulseAudio backend は stream Drop 時に pulseaudio crate の
             // reactor 切断と stream delete が重なり、終了時に native 側で abort する

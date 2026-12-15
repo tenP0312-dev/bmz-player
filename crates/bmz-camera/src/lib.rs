@@ -10,6 +10,7 @@
 
 pub mod capture;
 pub mod device;
+pub mod recorder;
 mod source;
 
 pub use capture::{
@@ -17,4 +18,5 @@ pub use capture::{
     Opener, StopFlag,
 };
 pub use device::{CameraDevice, ResolveError, list_devices, resolve_device};
+pub use recorder::{HandcamRecorder, RecorderConfig, RecordingFile, RecordingIndex, cleanup_stale};
 pub use source::ffmpeg_opener;

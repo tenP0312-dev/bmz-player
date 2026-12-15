@@ -14,6 +14,7 @@ impl WinitApp {
             matches!(self.view_state(), AppViewState::Result),
         );
         self.hand_camera.sync(&config, camera_screen);
+        self.update_hand_camera_recording(&config, scene, play_view);
         let AppSceneSnapshot::Play(snapshot) = scene else {
             return;
         };
@@ -47,5 +48,63 @@ impl WinitApp {
             snapshot.hand_camera_part = None;
             self.hand_camera.report_upload_error(&error.to_string());
         }
+    }
+
+    /// プレイ中の手元の一時録画。録るのは単曲の手動プレイだけで、カメラ無効・録画オフでは何も作らない。
+    fn update_hand_camera_recording(
+        &mut self,
+        config: &crate::config::hand_camera::HandCameraConfig,
+        scene: &AppSceneSnapshot,
+        play_view: bool,
+    ) {
+        use crate::hand_camera_recording::{RecordingTick, RecordingView};
+        let view = if play_view {
+            RecordingView::Play
+        } else if matches!(self.view_state(), AppViewState::Result) {
+            RecordingView::Result
+        } else {
+            RecordingView::Other
+        };
+        let (wanted, ready, chart_time_us) = match scene {
+            AppSceneSnapshot::Play(snapshot) if play_view => (
+                config.wants_recording() && self.handcam_recording_target(snapshot),
+                snapshot.ready_elapsed_time.is_some() || snapshot.seamless_play_entry,
+                snapshot.time.0,
+            ),
+            _ => (false, false, 0),
+        };
+        self.hand_camera_recording.set_config(config.recorder_config());
+        let now = Instant::now();
+        let frame = if wanted { self.hand_camera.fresh_frame(now) } else { None };
+        let frame = frame.map(|frame| {
+            let age_us = now.saturating_duration_since(frame.captured_at).as_micros() as i64;
+            (frame, age_us)
+        });
+        self.hand_camera_recording.update(
+            RecordingTick { view, wanted, ready, chart_time_us },
+            frame.as_ref().map(|(frame, age)| (frame, *age)),
+        );
+    }
+
+    /// 一時録画の対象か。単曲の手動プレイ（通常・プラグイン）だけ。
+    /// コース・ノンストップミックス・Arena・練習・オート・リプレイ・Viewer は対象外。
+    fn handcam_recording_target(&self, snapshot: &bmz_render::snapshot::RenderSnapshot) -> bool {
+        if snapshot.autoplay
+            || snapshot.replay_playback
+            || snapshot.practice_mode
+            || snapshot.practice_preview
+            || self.viewer_mode
+            || self.play.active_course.is_some()
+            || self.play.nonstop_trial
+        {
+            return false;
+        }
+        #[cfg(feature = "arena")]
+        if self.play.arena_play.is_some() {
+            return false;
+        }
+        self.play.active_play.as_ref().is_some_and(|play| {
+            !play.running.seek_options.as_ref().is_some_and(|options| options.nonstop.is_some())
+        })
     }
 }

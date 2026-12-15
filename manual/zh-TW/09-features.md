@@ -42,6 +42,8 @@
 
 僅在遊玩畫面開啟攝影機。關閉設定或未選擇攝影機時，不會開啟攝影機。畫面不會傳送。遊玩中的畫面會為疊加到影片而暫時錄製到檔案（資料資料夾的 `tmp`），離開結果畫面後即刪除。不想錄製時，請在手部攝影機設定中關閉「Record the hand camera during play」。整個螢幕的錄影或直播中會包含該畫面。
 
+Choose "Save video" on the result screen (the EXPORT VIDEO key in Key Config, or the controller E4 menu) to make a video from that play's replay. If you were using the hand camera, the footage recorded during play is overlaid on the video at the same position and size as in your hand camera settings. If you do not choose it, the recorded footage is discarded. Only normal single-song plays qualify (not autoplay, replays, courses, nonstop mixes, Arena or practice). If the replay is not in a slot yet, it is saved to a free slot first (when all four slots are taken, save the play to a slot yourself first).
+
 攝影機無法使用時（未授予權限、已拔除、不支援的大小或影格率），只有畫面會消失，遊戲繼續。重新連接後會自動顯示。
 
 畫面大小與影格率請選擇所用攝影機支援的值。放大率、裁切位置、顯示位置與翻轉可在設定中變更，並立即生效。「顯示在 BGA 框中」在練習模式下不會顯示。

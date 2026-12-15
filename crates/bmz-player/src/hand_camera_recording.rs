@@ -11,6 +11,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bmz_camera::{CameraFrame, HandcamRecorder, RecorderConfig, RecordingFile};
+use serde::{Deserialize, Serialize};
+
+use crate::config::hand_camera::HandCameraConfig;
+
+/// 動画出力へ渡す手元の映像。録画ファイルと、重ねるときの見た目（表示設定と同じ）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandCameraExport {
+    pub path: PathBuf,
+    pub config: HandCameraConfig,
+}
+
+/// これより長く映像が途切れた所は、手元なしで続ける。
+pub const EXPORT_MAX_GAP_US: i64 = 1_000_000;
 
 /// 一時ファイルを置くフォルダ（データフォルダ内）。
 pub fn temp_dir(data_dir: &Path) -> PathBuf {

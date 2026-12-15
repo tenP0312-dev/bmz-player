@@ -42,6 +42,8 @@ FREQ는 다음 위치에서 바꿀 수 있습니다.
 
 카메라는 플레이 화면에서만 엽니다. 설정이 꺼져 있거나 카메라를 선택하지 않았다면 카메라를 열지 않습니다. 영상은 전송하지 않습니다. 플레이 중 영상은 동영상에 겹치기 위해 임시 파일(데이터 폴더의 `tmp`)에 녹화하며, 결과 화면을 나가면 삭제합니다. 녹화하지 않으려면 손 카메라 설정에서 "Record the hand camera during play"를 끄세요. 화면 전체를 녹화하거나 방송하면 영상도 함께 나옵니다.
 
+Choose "Save video" on the result screen (the EXPORT VIDEO key in Key Config, or the controller E4 menu) to make a video from that play's replay. If you were using the hand camera, the footage recorded during play is overlaid on the video at the same position and size as in your hand camera settings. If you do not choose it, the recorded footage is discarded. Only normal single-song plays qualify (not autoplay, replays, courses, nonstop mixes, Arena or practice). If the replay is not in a slot yet, it is saved to a free slot first (when all four slots are taken, save the play to a slot yourself first).
+
 카메라를 사용할 수 없을 때(권한이 없음, 연결이 끊김, 지원하지 않는 크기나 프레임 레이트)는 영상만 사라지고 게임은 계속됩니다. 다시 연결되면 자동으로 표시됩니다.
 
 영상 크기와 프레임 레이트는 사용하는 카메라가 지원하는 값을 선택하세요. 확대율, 잘라내기 위치, 표시 위치, 반전은 설정에서 바꾸면 바로 반영됩니다. "BGA 프레임에 표시"는 연습 모드에서는 표시되지 않습니다.

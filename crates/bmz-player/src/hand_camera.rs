@@ -32,7 +32,7 @@ struct UploadedFrame {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct BakeKey {
+pub struct BakeKey {
     view: [u32; 7],
 }
 
@@ -101,49 +101,10 @@ impl HandCameraRuntime {
         now: Instant,
     ) -> Option<CameraTexture> {
         let frame = self.fresh_frame(now)?;
-        let view = config.view();
-        if skin_part {
-            snapshot.hand_camera_part = Some(HandCameraPart {
-                texture_id: HAND_CAMERA_TEXTURE.0,
-                frame_size: [frame.width, frame.height],
-                view,
-            });
-            return self
-                .take_upload(&frame, None, || (frame.rgba.clone(), frame.width, frame.height));
-        }
-        match config.display {
-            HandCameraDisplayMode::Overlay => {
-                snapshot.hand_camera = Some(HandCameraOverlay {
-                    texture_id: HAND_CAMERA_TEXTURE.0,
-                    frame_size: [frame.width, frame.height],
-                    x_percent: config.normalized().overlay_x_percent as f32,
-                    y_percent: config.normalized().overlay_y_percent as f32,
-                    width_percent: config.normalized().overlay_width_percent as f32,
-                    opacity: config.normalized().overlay_opacity_percent as f32 / 100.0,
-                    view,
-                });
-                self.take_upload(&frame, None, || (frame.rgba.clone(), frame.width, frame.height))
-            }
-            HandCameraDisplayMode::BgaFrame => {
-                // 練習モードではBGA枠に練習設定が出るため映さない。
-                if practice_mode {
-                    return None;
-                }
-                let key = bake_key(&view);
-                let texture = self.take_upload(&frame, Some(key), || bake_window(&frame, &view));
-                // 映る間だけ BGA を置き換える。映るまでは通常の BGA のまま。
-                let (width, height) = baked_size(&frame, &view);
-                snapshot.bga_base = Some(DisplayBgaFrame::opaque(
-                    HAND_CAMERA_TEXTURE.0,
-                    width as f32,
-                    height as f32,
-                ));
-                snapshot.bga_layer = None;
-                snapshot.bga_layer2 = None;
-                snapshot.bga_poor = None;
-                texture
-            }
-        }
+        let view = FrameRef { width: frame.width, height: frame.height, rgba: &frame.rgba };
+        let placement = place_in_snapshot(snapshot, config, practice_mode, skin_part, view)?;
+        let key = placement.bake_key();
+        self.take_upload(&frame, key, || placement.texture(view))
     }
 
     fn take_upload(
@@ -159,6 +120,94 @@ impl HandCameraRuntime {
         self.uploaded = Some(current);
         let (rgba, width, height) = build();
         Some(CameraTexture { rgba, width, height })
+    }
+}
+
+/// 1枚の映像（RGBA8、行詰め）への参照。ライブ表示と動画出力で共有する。
+#[derive(Clone, Copy)]
+pub struct FrameRef<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: &'a [u8],
+}
+
+/// GPU へ上げる内容の決め方。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Placement {
+    /// 映像全体をそのまま上げる（重ね表示・スキンの部品）。
+    Full,
+    /// 表示設定で切り出した範囲を上げる（BGA 枠表示）。
+    Baked { key: BakeKey, view: HandCameraView },
+}
+
+impl<'a> From<&'a CameraFrame> for FrameRef<'a> {
+    fn from(frame: &'a CameraFrame) -> Self {
+        Self { width: frame.width, height: frame.height, rgba: &frame.rgba }
+    }
+}
+
+impl Placement {
+    pub fn bake_key(&self) -> Option<BakeKey> {
+        match self {
+            Self::Full => None,
+            Self::Baked { key, .. } => Some(*key),
+        }
+    }
+
+    /// 上げるテクスチャの RGBA と大きさ。
+    pub fn texture(&self, frame: FrameRef) -> (Vec<u8>, u32, u32) {
+        match self {
+            Self::Full => (frame.rgba.to_vec(), frame.width, frame.height),
+            Self::Baked { view, .. } => bake_window(frame, view),
+        }
+    }
+}
+
+/// スナップショットへ手元カメラの表示（重ね表示・BGA 枠・スキンの部品）を足す。
+/// ライブ表示と動画出力で同じ見た目にするための共通処理。映せないときは `None`。
+pub fn place_in_snapshot(
+    snapshot: &mut RenderSnapshot,
+    config: &HandCameraConfig,
+    practice_mode: bool,
+    skin_part: bool,
+    frame: FrameRef,
+) -> Option<Placement> {
+    let view = config.view();
+    if skin_part {
+        snapshot.hand_camera_part = Some(HandCameraPart {
+            texture_id: HAND_CAMERA_TEXTURE.0,
+            frame_size: [frame.width, frame.height],
+            view,
+        });
+        return Some(Placement::Full);
+    }
+    match config.display {
+        HandCameraDisplayMode::Overlay => {
+            snapshot.hand_camera = Some(HandCameraOverlay {
+                texture_id: HAND_CAMERA_TEXTURE.0,
+                frame_size: [frame.width, frame.height],
+                x_percent: config.normalized().overlay_x_percent as f32,
+                y_percent: config.normalized().overlay_y_percent as f32,
+                width_percent: config.normalized().overlay_width_percent as f32,
+                opacity: config.normalized().overlay_opacity_percent as f32 / 100.0,
+                view,
+            });
+            Some(Placement::Full)
+        }
+        HandCameraDisplayMode::BgaFrame => {
+            // 練習モードではBGA枠に練習設定が出るため映さない。
+            if practice_mode {
+                return None;
+            }
+            // 映る間だけ BGA を置き換える。映るまでは通常の BGA のまま。
+            let (width, height) = baked_size(frame, &view);
+            snapshot.bga_base =
+                Some(DisplayBgaFrame::opaque(HAND_CAMERA_TEXTURE.0, width as f32, height as f32));
+            snapshot.bga_layer = None;
+            snapshot.bga_layer2 = None;
+            snapshot.bga_poor = None;
+            Some(Placement::Baked { key: bake_key(&view), view })
+        }
     }
 }
 
@@ -215,13 +264,14 @@ fn bake_rect(frame_size: [u32; 2], view: &HandCameraView) -> [u32; 4] {
     [x, y, w, h]
 }
 
-fn baked_size(frame: &CameraFrame, view: &HandCameraView) -> (u32, u32) {
+fn baked_size(frame: FrameRef, view: &HandCameraView) -> (u32, u32) {
     let [_, _, w, h] = bake_rect([frame.width, frame.height], view);
     (w, h)
 }
 
 /// 見た目の向き（反転後）の範囲を切り出した RGBA。
-fn bake_window(frame: &CameraFrame, view: &HandCameraView) -> (Vec<u8>, u32, u32) {
+fn bake_window<'a>(frame: impl Into<FrameRef<'a>>, view: &HandCameraView) -> (Vec<u8>, u32, u32) {
+    let frame = frame.into();
     let [x, y, w, h] = bake_rect([frame.width, frame.height], view);
     let mut out = Vec::with_capacity(w as usize * h as usize * 4);
     // 反転は見た目の向きの範囲に対して行う。見た目の範囲は反転前の元映像では鏡像の位置にある。

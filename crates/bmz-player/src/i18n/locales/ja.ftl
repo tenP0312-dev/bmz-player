@@ -2173,3 +2173,9 @@ settings-hand-camera-record-quality = 録画の画質
 settings-info-hand-camera-record = プレイ中の手元の映像を一時ファイルに録ります。リザルトで「動画を保存」を選んだときだけ動画に重ね、選ばなければ結果画面を出るときに捨てます。カメラを使うときだけ働き、通信はしません。
 settings-info-hand-camera-record-width = 録る映像の幅の上限です。これより広い映像は縮めて録ります。小さいほどディスクとCPUの負担が減ります。
 settings-info-hand-camera-record-quality = 録る映像のJPEG品質です。低いほど一時ファイルが小さくなります。
+
+quick-menu-result-export-video = 動画を保存
+toast-result-export-video-queued = 動画出力のキューに追加しました
+toast-result-export-video-failed = 動画を出力キューに追加できませんでした
+toast-result-export-video-unsupported = 動画を保存できるのは、通常プレイのリザルトだけです（オート・リプレイ・コースは対象外）
+toast-result-export-video-slots-full = リプレイスロットが4つとも別のリプレイで埋まっています。先にこのプレイを保存するスロットを選んでから、もう一度操作してください

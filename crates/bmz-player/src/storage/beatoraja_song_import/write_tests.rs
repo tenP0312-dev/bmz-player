@@ -294,6 +294,39 @@ fn scan_skips_provisional_rows_whose_file_is_unchanged() {
 }
 
 #[test]
+fn archive_pruning_in_the_same_root_keeps_provisional_rows() {
+    use std::io::Write;
+    use zip::unstable::write::FileOptionsExt;
+    use zip::write::SimpleFileOptions;
+
+    let fixture = Fixture::new();
+    current_a_provisional_b(&fixture);
+    // 書庫（読めるもの・パスワード付きで譜面を含むもの）が同じ root にあっても、
+    // 書庫の片付けは書庫外の仮登録（-1）の行を消さず、読み直さない。
+    let packs = fixture.songs.parent().unwrap().join("packs");
+    std::fs::create_dir_all(&packs).unwrap();
+    let plain = SimpleFileOptions::default();
+    let protected = plain.with_deprecated_encryption(b"fixture").unwrap();
+    for (archive, options) in [("readable.zip", plain), ("locked.zip", protected)] {
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(packs.join(archive)).unwrap());
+        writer.start_file("inner.bms", options).unwrap();
+        writer
+            .write_all(&std::fs::read(sample_dir().join("sample-playable.bms")).unwrap())
+            .unwrap();
+        writer.finish().unwrap();
+    }
+    let mut roots = entries(&fixture.songs);
+    roots.extend(entries(&packs));
+    let scan =
+        scan_song_roots(&mut fixture.db(), &roots, &scan_config(), 1_800_000_200, false).unwrap();
+    let rows = fixture.rows();
+    let version = |name: &str| rows.iter().find(|row| row.0 == name).map(|row| row.1);
+    assert_eq!(version("a.bms"), Some(CHART_IMPORT_VERSION), "{:?}", scan.summary);
+    assert_eq!(version("b.bms"), Some(PROVISIONAL_IMPORT_VERSION), "{:?}", scan.summary);
+    assert!(version("inner.bms").is_some(), "{rows:?} {:?}", scan.summary);
+}
+
+#[test]
 fn scan_reparses_a_provisional_row_whose_file_changed() {
     let fixture = Fixture::new();
     let b = current_a_provisional_b(&fixture);

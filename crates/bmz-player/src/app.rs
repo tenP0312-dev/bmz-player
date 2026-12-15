@@ -269,6 +269,8 @@ mod quick_menu;
 mod renderer_recovery;
 #[path = "app/result_flow/ending.rs"]
 mod result_flow_ending;
+#[path = "app/result_flow/export_video.rs"]
+mod result_flow_export_video;
 #[path = "app/result_flow/favorites.rs"]
 mod result_flow_favorites;
 #[path = "app/result_flow/interaction.rs"]

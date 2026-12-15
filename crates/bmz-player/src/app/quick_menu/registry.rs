@@ -119,6 +119,9 @@ const RESULT_FAVORITE_CHART: QuickMenuEntry = entry(
 const RESULT_OPEN_IR: QuickMenuEntry =
     entry(QuickMenuAction::Result(ResultShortcut::OpenIr), "quick-menu-result-open-ir");
 
+const RESULT_EXPORT_VIDEO: QuickMenuEntry =
+    entry(QuickMenuAction::Result(ResultShortcut::ExportVideo), "quick-menu-result-export-video");
+
 const SELECT_ITEMS: &[QuickMenuEntry] = &[
     entry(
         QuickMenuAction::Select(SelectAction::Move(SelectMove::First)),
@@ -156,6 +159,7 @@ const RESULT_ITEMS: &[QuickMenuEntry] = &[
     RESULT_FAVORITE_SONG,
     RESULT_FAVORITE_CHART,
     RESULT_OPEN_IR,
+    RESULT_EXPORT_VIDEO,
     OPEN_BMZ_MENU,
 ];
 

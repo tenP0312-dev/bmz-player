@@ -82,6 +82,11 @@ impl WinitApp {
         if self.handle_result_favorite_control(input) {
             return true;
         }
+        if matches!(kind, ResultControlKind::Chart)
+            && self.handle_result_export_video_control(input)
+        {
+            return true;
+        }
         if self.handle_result_open_ir_control(input, matches!(kind, ResultControlKind::Course)) {
             return true;
         }
@@ -576,6 +581,7 @@ pub(super) enum ResultShortcut {
     SaveReplay(u8),
     Favorite(ResultFavoriteKind),
     OpenIr,
+    ExportVideo,
 }
 
 impl WinitApp {
@@ -599,6 +605,7 @@ impl WinitApp {
             }
             ResultShortcut::Favorite(kind) => self.toggle_result_favorite(kind),
             ResultShortcut::OpenIr => self.open_result_primary_ir(course_result),
+            ResultShortcut::ExportVideo => self.export_result_video(),
         }
     }
 }

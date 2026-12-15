@@ -59,6 +59,15 @@ struct ExportRequest {
     use_default_directory: bool,
     args: Vec<String>,
     profile: QueuedExportProfile,
+    /// リザルトの「動画を保存」で、プレイ中に録った手元の映像。待機中も出力中も、出力が終わる
+    /// （または取り消される）まで一時ファイルを持ち続け、捨てるときに消える。
+    hand_camera: Option<HandCameraJob>,
+}
+
+struct HandCameraJob {
+    spec: crate::hand_camera_recording::HandCameraExport,
+    /// 持っている間だけ一時ファイルが残る。
+    _file: bmz_camera::RecordingFile,
 }
 
 #[derive(Default)]
@@ -254,8 +263,58 @@ impl VideoExportPanel {
             use_default_directory: !Path::new(self.output.trim()).is_absolute(),
             args,
             profile,
+            hand_camera: None,
         };
         self.enqueue(request);
+        Ok(())
+    }
+
+    /// リザルトの「動画を保存」。保存済みのリプレイスロット（1〜4）から動画を作る。
+    /// `hand_camera` があれば、出力が終わるまでキューがその一時ファイルを持つ。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_result_video(
+        &mut self,
+        sha256: [u8; 32],
+        title: String,
+        table: String,
+        paths: &AppPaths,
+        profile: &ProfileConfig,
+        replay_slot: u8,
+        hand_camera: Option<(
+            bmz_camera::RecordingFile,
+            crate::config::hand_camera::HandCameraConfig,
+        )>,
+    ) -> Result<()> {
+        ensure!((1..=4).contains(&replay_slot), "replay slot must be 1..4");
+        for field in &page::FFMPEG_FIELDS {
+            if let Some(value) = self.values.get(field.flag) {
+                cli::parse_ffmpeg_args(field.flag, value)?;
+            }
+        }
+        let output = output_path(paths, &self.output);
+        let mut args = self.args(&profile.id, &output, false);
+        // リプレイの出力はBATTLEと併用できない。
+        args.retain(|arg| arg != cli::VIEWER_BATTLE_ARG);
+        args.retain(|arg| !arg.starts_with("--replay-slot"));
+        args.push(format!("--replay-slot={replay_slot}"));
+        let profile = self.export_profile(paths, profile)?;
+        let hand_camera = hand_camera.map(|(file, config)| HandCameraJob {
+            spec: crate::hand_camera_recording::HandCameraExport {
+                path: file.path().to_owned(),
+                config,
+            },
+            _file: file,
+        });
+        self.enqueue(ExportRequest {
+            chart: ActiveExport { sha256, title, inspect: false },
+            paths: paths.clone(),
+            table,
+            output,
+            use_default_directory: !Path::new(self.output.trim()).is_absolute(),
+            args,
+            profile,
+            hand_camera,
+        });
         Ok(())
     }
 
@@ -365,6 +424,8 @@ fn run_export(
     status: &Mutex<ExportStatus>,
     control: &Mutex<ExportControl>,
 ) -> Result<ExportStatus> {
+    // 手元の録画ファイルは、この関数を抜けるまで（出力が終わるまで）`request` が持つ。
+    let hand_camera = request.hand_camera.as_ref().map(|job| job.spec.clone());
     let ExportRequest { chart, paths, args, profile, use_default_directory, .. } = request;
     let inspect = chart.inspect;
     let output_path = &options.output;
@@ -385,6 +446,7 @@ fn run_export(
     let mut payload = serde_json::to_vec(&QueuedExport {
         profile,
         workspace: workspace.as_ref().map(|dir| dir.path().to_owned()),
+        hand_camera,
     })?;
     payload.push(b'\n');
     child
@@ -689,9 +751,12 @@ mod tests {
             let Command::Export(mut options) = invocation.command else {
                 panic!("expected export")
             };
-            let payload =
-                serde_json::to_vec(&QueuedExport { profile: request.profile, workspace: None })
-                    .unwrap();
+            let payload = serde_json::to_vec(&QueuedExport {
+                profile: request.profile,
+                workspace: None,
+                hand_camera: None,
+            })
+            .unwrap();
             let queued: QueuedExport = serde_json::from_slice(&payload).unwrap();
             let profile: ProfileConfig = toml::from_str(&queued.profile.profile_toml).unwrap();
             assert!(RianTableIdentity::from_ir_config(&profile.ir).is_none());
@@ -729,6 +794,7 @@ mod tests {
                     profile_toml: String::new(),
                     ir_table_source_prefix: None,
                 },
+                hand_camera: None,
             });
         }
         assert_eq!(
@@ -753,6 +819,75 @@ mod tests {
         assert!(!form.is_running());
         assert!(form.pending.is_empty());
         assert!(form.chart_progress().is_none());
+    }
+
+    #[test]
+    fn queued_result_video_keeps_the_hand_camera_file_until_it_is_dropped() {
+        let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+        let temp = tempfile::tempdir().unwrap();
+        let recorder =
+            bmz_camera::HandcamRecorder::start(temp.path(), bmz_camera::RecorderConfig::default())
+                .unwrap();
+        let file = recorder.finish().unwrap();
+        let path = file.path().to_owned();
+        let mut form = VideoExportPanel::new(|| {});
+        // 先の出力が動いている間は、待機に入る。
+        form.active = Some(ActiveExport { sha256: [1; 32], title: "First".into(), inspect: false });
+        *form.status.lock().unwrap() = ExportStatus::Running { percent: 1, detail: String::new() };
+        form.start_result_video(
+            [2; 32],
+            "Second".into(),
+            String::new(),
+            &data.paths,
+            &ProfileConfig::new_default("default", "Result video test", 0),
+            3,
+            Some((file, Default::default())),
+        )
+        .unwrap();
+        assert_eq!(form.pending.len(), 1);
+        let request = &form.pending[0];
+        assert!(request.args.iter().any(|arg| arg == "--replay-slot=3"));
+        assert_eq!(request.hand_camera.as_ref().unwrap().spec.path, path);
+        // 待機中も、出力が終わるまで一時ファイルは残る。
+        assert!(path.exists());
+        // 取り消し・アプリ終了でキューを捨てると、一時ファイルも消える。
+        form.shutdown();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn result_video_without_a_recording_queues_a_plain_replay_export() {
+        let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+        let mut form = VideoExportPanel::new(|| {});
+        form.active = Some(ActiveExport { sha256: [1; 32], title: "First".into(), inspect: false });
+        *form.status.lock().unwrap() = ExportStatus::Running { percent: 1, detail: String::new() };
+        form.battle = true;
+        form.start_result_video(
+            [2; 32],
+            "Second".into(),
+            String::new(),
+            &data.paths,
+            &ProfileConfig::new_default("default", "Result video test", 0),
+            1,
+            None,
+        )
+        .unwrap();
+        let request = &form.pending[0];
+        assert!(request.hand_camera.is_none());
+        // リプレイの出力はBATTLEと併用できないため、外す。
+        assert!(!request.args.iter().any(|arg| arg == cli::VIEWER_BATTLE_ARG));
+        assert!(
+            form.start_result_video(
+                [2; 32],
+                "Second".into(),
+                String::new(),
+                &data.paths,
+                &ProfileConfig::new_default("default", "Result video test", 0),
+                5,
+                None,
+            )
+            .is_err()
+        );
     }
 
     #[cfg(windows)]

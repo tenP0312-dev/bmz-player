@@ -331,6 +331,7 @@ impl Fixture {
             ffmpeg_audio_args: Vec::new(),
             ffmpeg_mux_args: Vec::new(),
             seed: Some(42),
+            hand_camera: None,
         };
         Self { root, paths, options }
     }

@@ -18,6 +18,7 @@ use std::{
 };
 
 mod encoder;
+mod hand_camera;
 pub(crate) use encoder::ExportPublication;
 #[cfg(windows)]
 pub(crate) mod job;
@@ -291,6 +292,7 @@ fn run_attempt(
         completion_us: i64::from(renderer.play_skin_clear_completion_ms()) * 1000,
         ..timing
     };
+    let mut hand_camera = hand_camera::open_track(options);
     let mut simulation = simulation::Simulation::new(
         prepared,
         timing,
@@ -326,6 +328,9 @@ fn run_attempt(
                 scene_us,
             )
         })?;
+        if let Some(track) = hand_camera.as_mut() {
+            track.apply(&mut snapshot, &mut renderer, chart_us);
+        }
         timing::ExportTiming::measure(&mut phases.render, || -> Result<()> {
             renderer.render_scene(AppSceneSnapshot::Play(snapshot)).map_err(renderer_error)?;
             simulation.acknowledge_frame();
@@ -349,6 +354,12 @@ fn run_attempt(
         }
     }
     if let Some(metadata) = metadata.as_mut() {
+        if let Some(options) = metadata["options"].as_object_mut() {
+            // 一時ファイルのパスと表示設定はメタデータへ残さない。
+            options.remove("hand_camera");
+        }
+        metadata["hand_camera_frames"] =
+            hand_camera.as_ref().map_or(0, |track| track.frames()).into();
         metadata["frames"] = frame.into();
         metadata["audio_samples"] = simulation.cursor.into();
         metadata["scene_exit_us"] = simulation.exit_us.into();

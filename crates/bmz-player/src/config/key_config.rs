@@ -442,6 +442,7 @@ fn binding_context_for_action(action: InputActionConfig) -> BindingContext {
             BindingContext::Common
         }
         InputActionConfig::SelectOpenIr
+        | InputActionConfig::SelectExportVideo
         | InputActionConfig::SelectFavoriteSong
         | InputActionConfig::SelectFavoriteChart => BindingContext::SelectAndResult,
         _ if E_ACTIONS.contains(&action) => BindingContext::Common,

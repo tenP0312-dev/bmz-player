@@ -10,6 +10,9 @@ pub(crate) struct QueuedExport {
     #[serde(flatten)]
     pub(crate) profile: QueuedExportProfile,
     pub(crate) workspace: Option<PathBuf>,
+    /// リザルトの「動画を保存」から渡す手元の録画（ファイルは要求した側が持つ）。
+    #[serde(default)]
+    pub(crate) hand_camera: Option<crate::hand_camera_recording::HandCameraExport>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,7 +50,8 @@ pub fn queued_worker_entry(args: &[String]) -> Option<ExitCode> {
             );
         }
         let _logging = initialize_worker_logging(&paths)?;
-        let crate::cli::Command::Export(options) = invocation.command else { unreachable!() };
+        let crate::cli::Command::Export(mut options) = invocation.command else { unreachable!() };
+        options.hand_camera = request.hand_camera;
         let workspace = request.workspace.context("video export needs a staging folder")?;
         run_with_snapshot(
             options,

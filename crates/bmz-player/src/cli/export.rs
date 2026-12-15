@@ -123,6 +123,9 @@ pub struct VideoExportOptions {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ffmpeg_mux_args: Vec<String>,
     pub seed: Option<u64>,
+    /// リザルトの「動画を保存」から渡す手元の録画。CLI の引数にはなく、キューの要求から設定する。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_camera: Option<crate::hand_camera_recording::HandCameraExport>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -252,6 +255,7 @@ pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
         ffmpeg_audio_args: Vec::new(),
         ffmpeg_mux_args: Vec::new(),
         seed: None,
+        hand_camera: None,
     };
     let mut args = args[1..].iter();
     while let Some(arg) = args.next() {

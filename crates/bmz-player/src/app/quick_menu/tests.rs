@@ -168,7 +168,7 @@ fn viewer_offers_resume_reload_home_and_the_bmz_menu() {
 }
 
 #[test]
-fn result_menu_lists_replay_saves_favorites_and_ir_before_the_bmz_menu() {
+fn result_menu_lists_replay_saves_favorites_ir_and_video_before_the_bmz_menu() {
     use crate::app::result_flow_favorites::ResultFavoriteKind;
     use crate::app::result_flow_interaction::ResultShortcut;
     let actions: Vec<_> = QuickMenu::open(SystemButtonScreen::Result, QuickMenuContext::default())
@@ -187,6 +187,7 @@ fn result_menu_lists_replay_saves_favorites_and_ir_before_the_bmz_menu() {
             QuickMenuAction::Result(ResultShortcut::Favorite(ResultFavoriteKind::Song)),
             QuickMenuAction::Result(ResultShortcut::Favorite(ResultFavoriteKind::Chart)),
             QuickMenuAction::Result(ResultShortcut::OpenIr),
+            QuickMenuAction::Result(ResultShortcut::ExportVideo),
             QuickMenuAction::OpenBmzMenu,
         ]
     );

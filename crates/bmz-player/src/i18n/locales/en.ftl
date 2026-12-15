@@ -2184,3 +2184,9 @@ settings-hand-camera-record-quality = Recording quality
 settings-info-hand-camera-record = Temporarily records the hand camera during play. It is overlaid on the video only when you choose to save a video on the result screen, and is deleted when you leave the result screen otherwise. Only works while the camera is in use; nothing is sent.
 settings-info-hand-camera-record-width = The widest the recorded video can be. Wider video is scaled down. Smaller values use less disk and CPU.
 settings-info-hand-camera-record-quality = The JPEG quality of the recording. Lower values make the temporary file smaller.
+
+quick-menu-result-export-video = Save video
+toast-result-export-video-queued = Added the video to the export queue
+toast-result-export-video-failed = Could not queue the video
+toast-result-export-video-unsupported = Videos can be saved only from a normal play result (not autoplay, replay or course)
+toast-result-export-video-slots-full = All 4 replay slots hold other replays. Save this play to a slot first (the number keys), then try again

@@ -457,13 +457,25 @@ impl WinitApp {
                     && at.elapsed() < LEFT_OVERLAY_TOAST_DURATION
             })
         {
+            let failure = play
+                .comparison()
+                .and_then(|c| c.plugin.as_ref())
+                .and_then(|plugin| plugin.failure.clone());
             let (rule, status) = match play.comparison() {
-                Some(c) if c.interrupted => (c.display_name(), "result-rule-interrupted"),
-                Some(c) => (c.display_name(), "result-rule-comparison"),
-                None => (play.rule_mode.display_name(), "profile-play-rule"),
+                Some(_) if failure.is_some() => (
+                    play.comparison().map(|c| c.display_label()).unwrap_or_default(),
+                    "result-rule-plugin-failed",
+                ),
+                Some(c) if c.interrupted => (c.display_label(), "result-rule-interrupted"),
+                Some(c) if c.plugin.is_some() => (c.display_label(), "result-rule-plugin-recorded"),
+                Some(c) => (c.display_label(), "result-rule-comparison"),
+                None => (play.rule_mode.display_name().to_owned(), "profile-play-rule"),
             };
             let text = Localizer::new(self.boot.profile_config.ui.locale());
             let mut label = format!("{} · {}", rule, text.text(status));
+            if let Some(reason) = failure {
+                label.push_str(&format!(" ({reason})"));
+            }
             if !system_message.is_empty() {
                 label.push_str(" | ");
                 label.push_str(&system_message);

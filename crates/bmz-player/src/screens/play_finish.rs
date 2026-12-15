@@ -38,6 +38,8 @@ pub struct ComparisonResult {
     pub rule: bmz_gameplay::rule::RuleMode,
     /// 判定プラグインの追加ルールのとき、そのプラグイン。`rule` は主ルール（表示の区分に使うだけ）。
     pub plugin: Option<ComparisonPlugin>,
+    /// 記録用の結果（判定プラグインの追加ルールを `judges/<id>/` に保存するのに使う）。
+    pub result: PlayResult,
     pub summary: ResultSummary,
     pub lanes: ResultLaneDetails,
     pub interrupted: bool,
@@ -47,14 +49,24 @@ pub struct ComparisonResult {
 #[derive(Debug, Clone)]
 pub struct ComparisonPlugin {
     pub id: String,
+    /// 選んだゲージの種類の名前（プラグインが種類を宣言しているときだけ）。
+    pub gauge_kind_name: Option<String>,
+    /// 記録の印。プラグインを読み込めなかったときは無い。
+    pub meta: Option<crate::storage::judge_plugin_records::PluginRecordMeta>,
     /// 読み込み・実行に失敗した理由。あれば、成績は途中で固定されていて、記録に残さない。
     pub failure: Option<String>,
 }
 
 impl ComparisonResult {
-    /// 画面に出すルール名（プラグインはその id）。
-    pub fn display_name(&self) -> &str {
-        self.plugin.as_ref().map_or_else(|| self.rule.display_name(), |plugin| plugin.id.as_str())
+    /// 画面に出すルール名（プラグインはその id と、ゲージの種類があればその名前）。
+    pub fn display_label(&self) -> String {
+        match &self.plugin {
+            None => self.rule.display_name().to_owned(),
+            Some(plugin) => match &plugin.gauge_kind_name {
+                Some(kind) => format!("{} ({kind})", plugin.id),
+                None => plugin.id.clone(),
+            },
+        }
     }
 }
 
@@ -523,8 +535,17 @@ impl FinishSessionSnapshot {
                     summary.judge_plugin = comparison.plugin_id.clone();
                     ComparisonResult {
                         rule: other.rule_mode,
+                        result: result.clone(),
                         plugin: comparison.plugin_id.clone().map(|id| ComparisonPlugin {
                             id,
+                            gauge_kind_name: other.judge.plugin().and_then(|rule| {
+                                rule.selected_gauge_kind().map(|k| k.name.clone())
+                            }),
+                            meta: other.judge.plugin().map(|rule| {
+                                crate::storage::judge_plugin_records::PluginRecordMeta::from_rule(
+                                    rule.as_ref(),
+                                )
+                            }),
                             failure: comparison.plugin_failure.clone(),
                         }),
                         summary,
@@ -680,6 +701,143 @@ impl FinishSessionSnapshot {
     }
 }
 
+/// 保存の要求。主ルールと、判定プラグインの追加ルールで同じ組み立てを使う（違うのは
+/// ゲージの種類・区分・リプレイを残すかどうかだけ）。
+#[allow(clippy::too_many_arguments)]
+fn store_request(
+    snapshot: &FinishSessionSnapshot,
+    applied_arrange: &AppliedArrange,
+    score_key: ScoreKey,
+    played_at: i64,
+    finish_mode: FinishResultMode,
+    gauge_option: String,
+    rule_mode: bmz_gameplay::rule::RuleMode,
+    save_replay: bool,
+) -> StorePlayResultRequest {
+    let arrange = applied_arrange.arrange;
+    let arrange_seed = applied_arrange.seed;
+    let random_seed = applied_arrange.packed_beatoraja_seed(snapshot.primary_key_mode);
+    let arrange_pattern = applied_arrange.pattern.clone();
+    StorePlayResultRequest {
+        played_at,
+        playtime_seconds: snapshot.playtime_seconds,
+        ln_policy: score_key.ln_policy,
+        double_option: score_key.double_option,
+        applied_double_option: applied_arrange.double_option,
+        random_seed,
+        gauge_option,
+        rule_mode: rule_mode.as_str().to_string(),
+        assist_mask: crate::assist::recorded_mask(snapshot.assist),
+        replay_events: snapshot.replay_events.clone(),
+        judge_algorithm: snapshot.judge_algorithm,
+        judge_window_rates: snapshot.judge_window_rates,
+        branch_decisions: snapshot.branch_decisions.clone(),
+        kaleid: Some(snapshot.kaleid.clone()),
+        arrange,
+        arrange_2p: applied_arrange.arrange_2p,
+        arrange_seed,
+        arrange_seed_2p: applied_arrange.seed_2p,
+        lr2_seed: applied_arrange.lr2_seed,
+        bms_random_choices: applied_arrange.bms_random_choices.clone(),
+        bms_switch_choices: applied_arrange.bms_switch_choices.clone(),
+        seed_scheme: if applied_arrange.legacy_seed {
+            crate::storage::replay::SEED_SCHEME_LEGACY_SHARED_V3.to_string()
+        } else {
+            crate::storage::replay::SEED_SCHEME_BEATORAJA_24BIT_V1.to_string()
+        },
+        s_random_scheme: applied_arrange.s_random_scheme,
+        s_random_scheme_2p: applied_arrange.s_random_scheme_2p,
+        h_random_threshold_ms: applied_arrange.h_random_threshold_ms,
+        freq_semitones: applied_arrange.freq_semitones,
+        freq_audio_mode: applied_arrange.freq_audio_mode,
+        arrange_pattern,
+        update_score: snapshot.assist.score_update_enabled(),
+        save_replay,
+        mode: finish_mode.store_mode(),
+    }
+}
+
+struct PluginComparisonRecord<'a> {
+    snapshot: &'a FinishSessionSnapshot,
+    applied_arrange: &'a AppliedArrange,
+    profile_paths: &'a ProfilePaths,
+    replay_config: &'a ReplayConfig,
+    score_key: ScoreKey,
+    played_at: i64,
+    finish_mode: FinishResultMode,
+    /// false のときは、記録を読むだけで書かない（途中終了・失敗・記録しない条件）。
+    store: bool,
+}
+
+/// 判定プラグインの追加ルールの成績を、そのプラグインの記録先（`judges/<id>/`、種類ごと）に保存し、
+/// リザルトの比較表示（MYBEST・差分）へ反映する。主ルールの `score.db` とIRには何も書かない。
+/// リプレイは残さない。
+fn record_plugin_comparison(
+    comparison: &mut ComparisonResult,
+    request: PluginComparisonRecord<'_>,
+) -> Result<()> {
+    use crate::storage::judge_plugin_records as records;
+    let Some(meta) = comparison.plugin.as_ref().and_then(|plugin| plugin.meta.clone()) else {
+        return Ok(());
+    };
+    let key = request.score_key.with_rule_mode(bmz_gameplay::rule::RuleMode::Beatoraja);
+    let db;
+    let previous;
+    if request.store {
+        let mut store =
+            records::open_plugin_record_store(request.profile_paths, &meta, request.played_at)?;
+        previous = store.db.best_scores_for_charts(&[key]).ok().and_then(|mut b| b.pop());
+        crate::storage::play_result::store_play_result_with_judge_plugin(
+            &mut store.db,
+            &store.paths,
+            request.replay_config,
+            &comparison.result,
+            store_request(
+                request.snapshot,
+                request.applied_arrange,
+                key,
+                request.played_at,
+                request.finish_mode,
+                meta.gauge_option(),
+                bmz_gameplay::rule::RuleMode::Beatoraja,
+                false,
+            ),
+            Some(crate::storage::replay::ReplayJudgePlugin {
+                plugin_id: meta.plugin_id.clone(),
+                rule_revision: meta.rule_revision,
+                wasm_sha256: meta.wasm_sha256.clone(),
+                gauge_kind: meta.gauge_kind,
+            }),
+        )?;
+        db = store.db;
+    } else {
+        let path = records::plugin_score_db_for_view(
+            request.profile_paths,
+            &meta.plugin_id,
+            meta.gauge_kind,
+        )?;
+        db = ScoreDatabase::open(&path)?;
+        previous = db.best_scores_for_charts(&[key]).ok().and_then(|mut b| b.pop());
+    }
+    let other = &mut comparison.summary;
+    if let Some(best) = &previous {
+        other.previous_best_ex_score = Some(best.ex_score);
+        other.previous_best_clear_type = clear_type_from_name(&best.clear_type);
+        other.previous_best_max_combo = Some(best.max_combo);
+        other.previous_best_bp = Some(best.bp);
+        other.skin_attempt.best_score_options = best.play_options;
+    }
+    if let Ok(mut bests) = db.best_scores_for_charts(&[key])
+        && let Some(best) = bests.pop()
+    {
+        other.best_ex_score = Some(best.ex_score);
+        other.best_clear_type = clear_type_from_name(&best.clear_type);
+        other.best_max_combo = Some(best.max_combo);
+        other.best_bp = Some(best.bp);
+    }
+    Ok(())
+}
+
 struct FinishSessionSnapshotResultRequest<'a> {
     profile_paths: &'a ProfilePaths,
     replay_config: &'a ReplayConfig,
@@ -797,6 +955,8 @@ fn finish_session_snapshot_result(
         base_persistence_disabled || (snapshot.judge_plugin.is_some() && !plugin_play_stored);
     // 以降の読み書きは、プラグインのプレイでは記録先を差し替える。記録の区分は、プロファイルの
     // 内蔵ルールの設定に左右されない一定の値にする（`rule_revision` が区分）。
+    // 判定プラグインの追加ルールは、プラグインモードの差し替え前の（元の）保存先から記録先を決める。
+    let (original_profile_paths, original_score_key) = (profile_paths, score_key);
     let (score_db, profile_paths, score_key): (&mut ScoreDatabase, &ProfilePaths, ScoreKey) =
         match &mut plugin_store {
             Some(store) => (
@@ -831,85 +991,52 @@ fn finish_session_snapshot_result(
         && !practice_mode
         && !conversion_persistence_disabled
         && !plugin_play_stored;
-    let stored =
-        if full_autoplay || replay_playback || practice_mode || conversion_persistence_disabled {
-            StoredPlayResult {
-                score_history_id: 0,
+    let stored = if full_autoplay
+        || replay_playback
+        || practice_mode
+        || conversion_persistence_disabled
+    {
+        StoredPlayResult {
+            score_history_id: 0,
+            played_at,
+            replay_path: String::new(),
+            replay_sha256: None,
+            replay_size_bytes: 0,
+            replay_save_failed: false,
+            pending_replay: None,
+            slot_paths: [None, None, None, None],
+            device_type: InputDeviceKind::Keyboard,
+        }
+    } else {
+        crate::storage::play_result::store_play_result_with_judge_plugin(
+            score_db,
+            profile_paths,
+            replay_config,
+            &result,
+            store_request(
+                snapshot,
+                applied_arrange,
+                score_key,
                 played_at,
-                replay_path: String::new(),
-                replay_sha256: None,
-                replay_size_bytes: 0,
-                replay_save_failed: false,
-                pending_replay: None,
-                slot_paths: [None, None, None, None],
-                device_type: InputDeviceKind::Keyboard,
-            }
-        } else {
-            let arrange = applied_arrange.arrange;
-            let arrange_seed = applied_arrange.seed;
-            let random_seed = applied_arrange.packed_beatoraja_seed(snapshot.primary_key_mode);
-            let arrange_pattern = applied_arrange.pattern.clone();
-            crate::storage::play_result::store_play_result_with_judge_plugin(
-                score_db,
-                profile_paths,
-                replay_config,
-                &result,
-                StorePlayResultRequest {
-                    played_at,
-                    playtime_seconds: snapshot.playtime_seconds,
-                    ln_policy: score_key.ln_policy,
-                    double_option: score_key.double_option,
-                    applied_double_option: applied_arrange.double_option,
-                    random_seed,
-                    // プラグインのプレイは、選んだゲージの種類（宣言があるときだけ）を残す。
-                    gauge_option: snapshot
-                        .judge_plugin
-                        .as_ref()
-                        .map(|meta| meta.gauge_option())
-                        .unwrap_or_default(),
-                    // プラグインの記録先では、区分の列は一定の値（`score_key` と同じ）。
-                    rule_mode: if plugin_play_stored {
-                        bmz_gameplay::rule::RuleMode::Beatoraja.as_str().to_string()
-                    } else {
-                        snapshot.rule_mode.as_str().to_string()
-                    },
-                    assist_mask: crate::assist::recorded_mask(snapshot.assist),
-                    replay_events: snapshot.replay_events.clone(),
-                    judge_algorithm: snapshot.judge_algorithm,
-                    judge_window_rates: snapshot.judge_window_rates,
-                    branch_decisions: snapshot.branch_decisions.clone(),
-                    kaleid: Some(snapshot.kaleid.clone()),
-                    arrange,
-                    arrange_2p: applied_arrange.arrange_2p,
-                    arrange_seed,
-                    arrange_seed_2p: applied_arrange.seed_2p,
-                    lr2_seed: applied_arrange.lr2_seed,
-                    bms_random_choices: applied_arrange.bms_random_choices.clone(),
-                    bms_switch_choices: applied_arrange.bms_switch_choices.clone(),
-                    seed_scheme: if applied_arrange.legacy_seed {
-                        crate::storage::replay::SEED_SCHEME_LEGACY_SHARED_V3.to_string()
-                    } else {
-                        crate::storage::replay::SEED_SCHEME_BEATORAJA_24BIT_V1.to_string()
-                    },
-                    s_random_scheme: applied_arrange.s_random_scheme,
-                    s_random_scheme_2p: applied_arrange.s_random_scheme_2p,
-                    h_random_threshold_ms: applied_arrange.h_random_threshold_ms,
-                    freq_semitones: applied_arrange.freq_semitones,
-                    freq_audio_mode: applied_arrange.freq_audio_mode,
-                    arrange_pattern,
-                    update_score: snapshot.assist.score_update_enabled(),
-                    mode: finish_mode.store_mode(),
+                finish_mode,
+                // プラグインのプレイは、選んだゲージの種類（宣言があるときだけ）を残す。
+                snapshot.judge_plugin.as_ref().map(|meta| meta.gauge_option()).unwrap_or_default(),
+                // プラグインの記録先では、区分の列は一定の値（`score_key` と同じ）。
+                if plugin_play_stored {
+                    bmz_gameplay::rule::RuleMode::Beatoraja
+                } else {
+                    snapshot.rule_mode
                 },
-                snapshot.judge_plugin.as_ref().map(|meta| {
-                    crate::storage::replay::ReplayJudgePlugin {
-                        plugin_id: meta.plugin_id.clone(),
-                        rule_revision: meta.rule_revision,
-                        wasm_sha256: meta.wasm_sha256.clone(),
-                        gauge_kind: meta.gauge_kind,
-                    }
-                }),
-            )?
-        };
+                true,
+            ),
+            snapshot.judge_plugin.as_ref().map(|meta| crate::storage::replay::ReplayJudgePlugin {
+                plugin_id: meta.plugin_id.clone(),
+                rule_revision: meta.rule_revision,
+                wasm_sha256: meta.wasm_sha256.clone(),
+                gauge_kind: meta.gauge_kind,
+            }),
+        )?
+    };
     // プラグインの記録は別の DB にある。履歴の番号やリプレイの場所は、内蔵ルールの `score.db`
     // では意味が無く、IR・選曲画面の成績に取り違えられないよう、返す値からは外す。
     let mut stored = stored;
@@ -1028,8 +1155,37 @@ fn finish_session_snapshot_result(
         other.target_bp = summary.target_bp;
         other.target_max_combo = summary.target_max_combo;
         other.target_clear_type = summary.target_clear_type;
-        other.replay_slots = summary.replay_slots;
-        other.saved_replay_slots = summary.saved_replay_slots;
+        if comparison.plugin.is_some() {
+            // 判定プラグインの追加ルールは、リプレイを残さない（主ルールのリプレイを見せない）。
+            other.replay_slots = [false; 4];
+            other.saved_replay_slots = [false; 4];
+        } else {
+            other.replay_slots = summary.replay_slots;
+            other.saved_replay_slots = summary.saved_replay_slots;
+        }
+        if comparison.plugin.is_some() {
+            // 追加ルールのプラグインは、そのプラグインの記録（`judges/<id>/`）に保存し、自己ベストもそこから読む。
+            let storable = stores_play
+                && snapshot.assist.score_update_enabled()
+                && !comparison.interrupted
+                && comparison.plugin.as_ref().is_some_and(|plugin| plugin.failure.is_none());
+            if let Err(error) = record_plugin_comparison(
+                comparison,
+                PluginComparisonRecord {
+                    snapshot,
+                    applied_arrange,
+                    profile_paths: original_profile_paths,
+                    replay_config,
+                    score_key: original_score_key,
+                    played_at,
+                    finish_mode,
+                    store: storable,
+                },
+            ) {
+                tracing::warn!(%error, "failed to record the additional rule judge plugin result");
+            }
+            continue;
+        }
         if let Some(best) = key.and_then(|key| comparison_bests.get(&key)) {
             other.best_clear_type = clear_type_from_name(&best.clear_type);
             other.previous_best_clear_type = other.best_clear_type;

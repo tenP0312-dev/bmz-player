@@ -89,6 +89,7 @@ fn store_play_result_writes_replay_and_score() {
             freq_audio_mode: Default::default(),
             arrange_pattern: None,
             update_score: true,
+            save_replay: true,
             mode: StorePlayResultMode::Normal,
         },
     )
@@ -182,6 +183,7 @@ fn store_play_result_skips_autoplay_replay_by_default() {
             freq_audio_mode: Default::default(),
             arrange_pattern: None,
             update_score: true,
+            save_replay: true,
             mode: StorePlayResultMode::Normal,
         },
     )
@@ -247,6 +249,7 @@ fn manual_replay_request(played_at: i64) -> StorePlayResultRequest {
         freq_audio_mode: Default::default(),
         arrange_pattern: None,
         update_score: true,
+        save_replay: true,
         mode: StorePlayResultMode::Normal,
     }
 }
@@ -646,6 +649,7 @@ fn store_play_result_saves_failed_replay_for_non_autoplay() {
             freq_audio_mode: Default::default(),
             arrange_pattern: None,
             update_score: true,
+            save_replay: true,
             mode: StorePlayResultMode::Normal,
         },
     )
@@ -714,6 +718,7 @@ fn store_play_result_course_stage_updates_single_best_with_rounded_clear() {
             freq_audio_mode: Default::default(),
             arrange_pattern: None,
             update_score: true,
+            save_replay: true,
             mode: StorePlayResultMode::CourseStage,
         },
     )
@@ -826,6 +831,7 @@ fn store_play_result_keeps_score_and_previous_slot_when_replay_saving_fails() {
         freq_audio_mode: Default::default(),
         arrange_pattern: None,
         update_score: true,
+        save_replay: true,
         mode: StorePlayResultMode::Normal,
     };
 
@@ -939,6 +945,7 @@ fn store_play_result_skips_slots_for_autoplay_when_disabled() {
             freq_audio_mode: Default::default(),
             arrange_pattern: None,
             update_score: true,
+            save_replay: true,
             mode: StorePlayResultMode::Normal,
         },
     )

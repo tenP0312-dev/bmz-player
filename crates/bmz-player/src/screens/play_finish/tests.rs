@@ -3358,3 +3358,161 @@ fn a_nonstop_record_is_saved_only_for_a_real_manual_play_of_a_saved_set() {
     plan.origin = bmz_nonstop::trial::TRIAL_ORIGIN.to_string();
     assert!(!super::should_save_record(&plan, false, false), "a trial cut out of a set");
 }
+
+/// 押下を 1 回判定させた、判定プラグイン（ゲージの種類 12）の追加ルールのセッション。
+fn plugin_comparison_session(id: &str, press_ms: i64) -> GameSession {
+    let mut other = session();
+    let rule = crate::judge_plugins::test_support::gauge_kinds_rule(id);
+    rule.set_gauge_kind(Some(12)).unwrap();
+    other.install_plugin_rule(rule);
+    let chart = other.chart.clone();
+    let outcome = other.judge.process_input(
+        &chart,
+        bmz_core::input::InputEvent {
+            source: InputSource::Human,
+            lane: Lane::Key1,
+            kind: InputKind::Press,
+            time: TimeUs(press_ms * 1000),
+            device_kind: InputDeviceKind::Keyboard,
+            scratch_direction: None,
+        },
+    );
+    for event in &outcome.events {
+        other.score.apply(event);
+        other.gauge.apply_judge(event.judge, 1.0);
+    }
+    other
+}
+
+fn plugin_records_best(
+    paths: &ProfilePaths,
+    id: &str,
+    kind: Option<u16>,
+    key: ScoreKey,
+) -> Option<crate::storage::score_db::BestScoreSummary> {
+    let path =
+        crate::storage::judge_plugin_records::plugin_score_db_for_view(paths, id, kind).unwrap();
+    let db = ScoreDatabase::open(&path).unwrap();
+    db.best_scores_for_charts(&[key.with_rule_mode(bmz_gameplay::rule::RuleMode::Beatoraja)])
+        .unwrap()
+        .pop()
+}
+
+#[test]
+fn additional_rule_plugin_is_recorded_in_its_own_records_without_touching_the_main_ones() {
+    use bmz_gameplay::session::RuleComparison;
+    let paths = profile_paths(&make_temp_dir("additional-plugin"));
+    let mut score = open_score_db();
+    let mut network = open_network_db();
+    let make_primary = |with_plugin: bool| {
+        let mut primary = assist_easy_session(assist_easy_gauge());
+        primary.rule_mode = bmz_gameplay::rule::RuleMode::Beatoraja;
+        if with_plugin {
+            primary
+                .comparisons
+                .push(RuleComparison::new(plugin_comparison_session("fixed-window", 5)));
+        }
+        primary
+    };
+    let finished = finish_with_all_providers(
+        &mut score,
+        &mut network,
+        &paths,
+        &make_primary(true),
+        1_700_000_200,
+    );
+    // 主ルールの結果・保存・IR は、追加ルールのプラグインがあっても変わらない。
+    let mut baseline_score = open_score_db();
+    let mut baseline_network = open_network_db();
+    let baseline_paths = profile_paths(&make_temp_dir("additional-plugin-baseline"));
+    let baseline = finish_with_all_providers(
+        &mut baseline_score,
+        &mut baseline_network,
+        &baseline_paths,
+        &make_primary(false),
+        1_700_000_200,
+    );
+    assert_eq!(finished.summary.ex_score, baseline.summary.ex_score);
+    assert_eq!(finished.summary.clear_type, baseline.summary.clear_type);
+    assert_eq!(finished.summary.ir_queued_jobs, baseline.summary.ir_queued_jobs);
+    assert!(finished.summary.ir_queued_jobs > 0);
+    assert_eq!(score.recent_history(10, 0).unwrap().len(), 1);
+    assert_eq!(
+        network.pending_ir_score_jobs(1_700_000_300, 10).unwrap().len(),
+        baseline_network.pending_ir_score_jobs(1_700_000_300, 10).unwrap().len()
+    );
+    assert!(finished.summary.judge_plugin.is_none());
+    // 追加ルールのプラグインは、種類 12 の記録に 1 件だけ入り、主ルールの記録には入らない。
+    let key = score_key(&make_primary(false));
+    let best = plugin_records_best(&paths, "fixed-window", Some(12), key).unwrap();
+    assert!(best.ex_score > 0);
+    assert!(plugin_records_best(&paths, "fixed-window", Some(11), key).is_none());
+    assert!(
+        score
+            .best_scores_for_charts(&[key.with_rule_mode(bmz_gameplay::rule::RuleMode::Beatoraja)])
+            .unwrap()
+            .len()
+            == 1
+    );
+    // リプレイは残さない（主ルールの分は設定のまま）。
+    let plugin_replays =
+        crate::storage::judge_plugin_records::plugin_record_dir(&paths, "fixed-window")
+            .unwrap()
+            .join("replay");
+    assert!(!plugin_replays.exists() || std::fs::read_dir(plugin_replays).unwrap().count() == 0);
+    // 比較表示：プラグインの名前（1991/1992 の元）・ゲージの種類・自己ベスト。IR には出さない。
+    let comparison = &finished.comparisons[0];
+    assert_eq!(comparison.summary.judge_plugin.as_deref(), Some("fixed-window"));
+    assert_eq!(comparison.display_label(), "fixed-window (Strict)");
+    assert!(comparison.plugin.as_ref().unwrap().failure.is_none());
+    assert_eq!(comparison.summary.best_ex_score, Some(best.ex_score));
+    assert!(comparison.summary.previous_best_ex_score.is_none());
+    assert_eq!(comparison.summary.replay_slots, [false; 4]);
+
+    // 2 回目：比較表示の前回の自己ベストが、プラグインの記録から読める。
+    let second = finish_with_all_providers(
+        &mut score,
+        &mut network,
+        &paths,
+        &make_primary(true),
+        1_700_000_400,
+    );
+    assert_eq!(second.comparisons[0].summary.previous_best_ex_score, Some(best.ex_score));
+}
+
+#[test]
+fn additional_rule_plugin_that_failed_or_was_interrupted_is_not_recorded() {
+    use bmz_gameplay::session::RuleComparison;
+    let paths = profile_paths(&make_temp_dir("additional-plugin-unrecorded"));
+    let mut score = open_score_db();
+    let mut network = open_network_db();
+    let mut primary = assist_easy_session(assist_easy_gauge());
+    primary.rule_mode = bmz_gameplay::rule::RuleMode::Beatoraja;
+    // 実行に失敗したプラグイン（理由が残る）。
+    let mut failed = RuleComparison::new(plugin_comparison_session("failed-one", 5));
+    failed.plugin_failure = Some("failed-one: out of fuel".into());
+    // 主ルールの手動中断で打ち切られたプラグイン。
+    let mut interrupted = RuleComparison::new(plugin_comparison_session("cut-short", 5));
+    interrupted.interrupted = true;
+    // 読み込めなかったプラグイン。
+    let missing = RuleComparison::failed(session(), "gone".into(), "gone: missing".into());
+    primary.comparisons.extend([failed, interrupted, missing]);
+    let finished =
+        finish_with_all_providers(&mut score, &mut network, &paths, &primary, 1_700_000_500);
+    let key = score_key(&primary);
+    for id in ["failed-one", "cut-short"] {
+        assert!(plugin_records_best(&paths, id, Some(12), key).is_none(), "{id}");
+    }
+    assert_eq!(finished.comparisons.len(), 3);
+    let reasons: Vec<_> = finished
+        .comparisons
+        .iter()
+        .map(|c| c.plugin.as_ref().and_then(|p| p.failure.clone()))
+        .collect();
+    assert_eq!(reasons[0].as_deref(), Some("failed-one: out of fuel"));
+    assert_eq!(reasons[1], None);
+    assert_eq!(reasons[2].as_deref(), Some("gone: missing"));
+    // 主ルールは普通に保存され、IR のジョブもできる。
+    assert_eq!(score.recent_history(10, 0).unwrap().len(), 1);
+    assert!(finished.summary.ir_queued_jobs > 0);
+}

@@ -244,6 +244,34 @@ pub fn apply_saved_gauge_kind(
     }
 }
 
+/// 「採点するルール」に入れた判定プラグインを、プレイごとに読み込み直す（状態をプレイごとに別にするため）。
+///
+/// ファイルが無い・読み込めないプラグインも枠は残し、理由を持たせる（その追加ルールだけ止める）。
+/// 選んだゲージの種類がプラグインの一覧に無い（プラグインの更新で消えた）ときは、既定の種類にする。
+pub fn load_additional_plugins(
+    play: &PlayDefaultsConfig,
+    dir: &Path,
+) -> Vec<crate::screens::play_session::AdditionalPluginSlot> {
+    let files = list_plugin_files(dir);
+    play.additional_plugin_rules()
+        .into_iter()
+        .map(|(id, gauge_kind)| {
+            let rule = match files.iter().find(|f| f.id == id) {
+                None => Err(format!("{id}: missing")),
+                Some(file) => load_plugin_rule(file).inspect(|rule| {
+                    if let Err(error) = rule.set_gauge_kind(gauge_kind) {
+                        tracing::warn!(plugin = %id, %error, "additional rule gauge kind is not available");
+                    }
+                }),
+            };
+            if let Err(error) = &rule {
+                tracing::warn!(plugin = %id, %error, "additional rule judge plugin is unavailable");
+            }
+            crate::screens::play_session::AdditionalPluginSlot { id: id.to_owned(), rule }
+        })
+        .collect()
+}
+
 /// テスト用：`fixed_window.wat`（決まった幅で判定するだけの小さいプラグイン）。
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -292,6 +320,30 @@ pub(crate) mod test_support {
         )
     }
 
+    /// 押下の出来事で fuel を使い切る（無限ループする）プラグイン。実行の失敗を作るためのもの。
+    pub(crate) fn looping_press_rule(id: &str) -> Arc<PluginRule> {
+        let looping = FIXED_WINDOW_WAT.replace(
+            "(if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+            "(if (i32.eq (local.get $kind) (i32.const 2)) (then (loop $l (br $l))))\n    (if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+        );
+        assert_ne!(looping, FIXED_WINDOW_WAT);
+        plugin_rule_from_wat(id, &looping)
+    }
+
+    /// どの出来事でも、数えるだけの繰り返しを `iterations` 回してから `fixed_window` と同じに答えるプラグイン
+    /// （1 回の呼び出しの fuel を使い切る近くまで使う、重いプラグインの計測用）。
+    pub(crate) fn burning_rule(id: &str, iterations: u32) -> Arc<PluginRule> {
+        let burn = format!(
+            "(local.set $d (i32.const 0)) (block $b (loop $l (br_if $b (i32.ge_u (local.get $d) (i32.const {iterations}))) (local.set $d (i32.add (local.get $d) (i32.const 1))) (br $l)))\n    (if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))"
+        );
+        let wat = FIXED_WINDOW_WAT.replace(
+            "(if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+            &burn,
+        );
+        assert_ne!(wat, FIXED_WINDOW_WAT);
+        plugin_rule_from_wat(id, &wat)
+    }
+
     pub(crate) fn fixed_window_rule() -> Arc<PluginRule> {
         plugin_rule_from_wat("fixed-window", FIXED_WINDOW_WAT)
     }
@@ -300,10 +352,47 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::profile_config::ProfileConfig;
+    use crate::config::profile_config::{AdditionalRule, ProfileConfig};
+    use std::sync::Arc;
 
     fn ids(values: &[&str]) -> Vec<String> {
         values.iter().map(|v| v.to_string()).collect()
+    }
+
+    #[test]
+    fn additional_plugins_load_fresh_each_time_and_keep_failures_as_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("osu.wasm"),
+            wat::parse_str(test_support::gauge_kinds_wat()).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("broken.wasm"), b"not wasm").unwrap();
+        let mut play = ProfileConfig::new_default("p", "P", 0).play;
+        for (id, gauge_kind) in
+            [("osu", Some(12)), ("broken", None), ("gone", None), ("osu", None), ("extra", None)]
+        {
+            play.additional_rules.push(AdditionalRule::Plugin { id: id.into(), gauge_kind });
+        }
+        // 上限（2）で打ち切り、重複は使わない。読み込めないものも、枠と理由は残る。
+        let slots = load_additional_plugins(&play, dir.path());
+        assert_eq!(slots.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["osu", "broken"]);
+        let osu = slots[0].rule.as_ref().unwrap();
+        assert_eq!(osu.selected_gauge_kind().map(|k| k.id), Some(12));
+        assert!(slots[1].rule.as_ref().unwrap_err().starts_with("broken:"));
+        // 呼ぶたびに別のインスタンス（プレイごとに状態を共有しない）。
+        let again = load_additional_plugins(&play, dir.path());
+        assert!(!Arc::ptr_eq(osu, again[0].rule.as_ref().unwrap()));
+        // ファイルが無い id は missing。
+        play.additional_rules =
+            vec![AdditionalRule::Plugin { id: "gone".into(), gauge_kind: None }];
+        let slots = load_additional_plugins(&play, dir.path());
+        assert_eq!(slots[0].rule.as_ref().unwrap_err(), "gone: missing");
+        // 一覧に無いゲージの種類は、既定の種類にする。
+        play.additional_rules =
+            vec![AdditionalRule::Plugin { id: "osu".into(), gauge_kind: Some(99) }];
+        let slots = load_additional_plugins(&play, dir.path());
+        assert_eq!(slots[0].rule.as_ref().unwrap().selected_gauge_kind().map(|k| k.id), Some(11));
     }
 
     #[test]
@@ -459,7 +548,7 @@ mod tests {
     fn selection_round_trips_and_keeps_builtin_rule() {
         let mut play = ProfileConfig::new_default("p", "P", 0).play;
         play.rule_mode = RuleMode::Lr2Oraja;
-        play.additional_rules = vec![RuleMode::Beatoraja];
+        play.additional_rules = vec![RuleMode::Beatoraja.into()];
         assert_eq!(play.judge_selection(), JudgeSelection::Builtin(RuleMode::Lr2Oraja));
 
         play.set_judge_selection(JudgeSelection::Plugin("osu".into()));

@@ -435,6 +435,11 @@ pub struct RuleComparison {
     pub session: GameSession,
     pub frame_judgements: Vec<JudgementEvent>,
     pub interrupted: bool,
+    /// 判定プラグインの読み込み・実行に失敗した理由。あれば、この追加ルールだけが止まっていて、
+    /// 主ルールのプレイは続く。成績は途中で固定され、記録には残さない。
+    pub plugin_failure: Option<String>,
+    /// 判定プラグインの追加ルールのときの、そのプラグインの id（読み込めなかったときも持つ）。
+    pub plugin_id: Option<String>,
     pub(super) inputs: Vec<crate::replay::TimedInput>,
 }
 
@@ -443,7 +448,31 @@ impl RuleComparison {
         session.comparison_only = true;
         session.state = PlayState::Playing;
         session.input_offset_auto_adjust = None;
-        Self { session, frame_judgements: Vec::new(), inputs: Vec::new(), interrupted: false }
+        let plugin_id = session.judge.plugin().map(|rule| rule.id().to_owned());
+        Self {
+            session,
+            frame_judgements: Vec::new(),
+            inputs: Vec::new(),
+            interrupted: false,
+            plugin_failure: None,
+            plugin_id,
+        }
+    }
+
+    /// 判定プラグインを読み込めなかった追加ルール。最初から止まっていて、採点しない。
+    pub fn failed(session: GameSession, plugin_id: String, reason: String) -> Self {
+        let mut comparison = Self::new(session);
+        comparison.plugin_id = Some(plugin_id);
+        comparison.stop_for_plugin_failure(reason, TimeUs(0));
+        comparison
+    }
+
+    /// プラグインの失敗でこの追加ルールだけを止める。成績はその時点で固定する。
+    pub(super) fn stop_for_plugin_failure(&mut self, reason: String, at: TimeUs) {
+        self.plugin_failure.get_or_insert(reason);
+        self.interrupted = true;
+        self.session.state = PlayState::Failed;
+        self.session.scoring_closed_at.get_or_insert(at);
     }
 }
 

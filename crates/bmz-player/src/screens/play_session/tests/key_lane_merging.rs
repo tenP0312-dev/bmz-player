@@ -13,7 +13,7 @@ const RULES: [RuleMode; 3] = [RuleMode::Beatoraja, RuleMode::Lr2Oraja, RuleMode:
 fn profile_with_two_keys(rule: RuleMode) -> ProfileConfig {
     let mut profile = ProfileConfig::new_default("default", "Default", 1);
     profile.play.rule_mode = rule;
-    profile.play.additional_rules = RULES.to_vec();
+    profile.play.additional_rules = RULES.iter().map(|rule| (*rule).into()).collect();
     profile.input.keyboard_release_bounce_ms = 0;
     let bindings = &mut profile.input.play.get_mut("7k").unwrap().bindings;
     let x = bindings

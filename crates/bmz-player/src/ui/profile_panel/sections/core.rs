@@ -118,6 +118,7 @@ pub(in crate::ui::profile_panel) fn build_profile_volume_section(
 
 pub(in crate::ui::profile_panel) fn build_profile_judge_section(
     ui: &mut egui::Ui,
+    app_paths: &AppPaths,
     section: &mut ProfileSectionContext<'_>,
 ) {
     let profile = &mut *section.profile;
@@ -125,7 +126,7 @@ pub(in crate::ui::profile_panel) fn build_profile_judge_section(
     let text = section.text;
     SettingsSection::for_heading(SettingsHeading::Judge, text).show(ui, |ui| {
         // 主ルールと採点ルールは、プレイ中は変えられない。
-        ui.add_enabled_ui(unrestricted, |ui| build_play_rule_rows(ui, profile, text));
+        ui.add_enabled_ui(unrestricted, |ui| build_play_rule_rows(ui, app_paths, profile, text));
         ui.horizontal_wrapped(|ui| {
             let label = tr!(text, "profile-judge-input-offset");
             offset_ms_slider(ui, &mut profile.judge.input_offset_us, &label)

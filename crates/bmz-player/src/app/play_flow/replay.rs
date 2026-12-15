@@ -139,6 +139,7 @@ impl WinitApp {
         let options = PlayStartOptions {
             read_archive_assets: true,
             judge_plugin: None,
+            additional_plugins: Vec::new(),
             session_mode: SessionMode::Normal,
             autoplay: false,
             key_mode_conversion: self.boot.profile_config.play.key_mode_conversion,
@@ -334,6 +335,7 @@ impl WinitApp {
         let options = PlayStartOptions {
             read_archive_assets: true,
             judge_plugin,
+            additional_plugins: Vec::new(),
             session_mode: SessionMode::Normal,
             autoplay: false,
             key_mode_conversion: self.boot.profile_config.play.key_mode_conversion,

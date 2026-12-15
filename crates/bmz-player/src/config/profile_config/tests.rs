@@ -8,11 +8,70 @@ fn additional_rules_default_off_and_follow_the_selected_primary() {
     assert!(legacy["play"].get("additional_rules").is_none());
     let mut decoded: ProfileConfig = legacy.try_into().unwrap();
     assert!(decoded.play.additional_rules.is_empty());
-    decoded.play.additional_rules = vec![RuleMode::Dx];
+    decoded.play.additional_rules = vec![RuleMode::Dx.into()];
     decoded.play.set_primary_rule(RuleMode::Dx);
     let restored: ProfileConfig = toml::from_str(&toml::to_string(&decoded).unwrap()).unwrap();
     assert_eq!(restored.play.rule_mode, RuleMode::Dx);
-    assert_eq!(restored.play.additional_rules, [RuleMode::Beatoraja]);
+    assert_eq!(restored.play.additional_rules, [AdditionalRule::Builtin(RuleMode::Beatoraja)]);
+}
+
+#[test]
+fn additional_rules_read_old_settings_and_round_trip_judge_plugins() {
+    use bmz_gameplay::rule::RuleMode;
+    // 古い設定（内蔵ルールの名前だけの配列）はそのまま読める。
+    let profile = ProfileConfig::new_default("default", "Player", 0);
+    let mut value = toml::Value::try_from(&profile).unwrap();
+    value["play"].as_table_mut().unwrap().insert(
+        "additional_rules".into(),
+        toml::Value::Array(vec!["Lr2Oraja".into(), "Dx".into()]),
+    );
+    let old: ProfileConfig = value.try_into().unwrap();
+    assert_eq!(
+        old.play.additional_rules,
+        [AdditionalRule::Builtin(RuleMode::Lr2Oraja), AdditionalRule::Builtin(RuleMode::Dx)]
+    );
+    // プラグイン（id と、選んだゲージの種類）も同じ配列に入れられ、読み戻せる。
+    let mut profile = old;
+    profile
+        .play
+        .additional_rules
+        .push(AdditionalRule::Plugin { id: "my-rule".into(), gauge_kind: None });
+    profile
+        .play
+        .additional_rules
+        .push(AdditionalRule::Plugin { id: "other".into(), gauge_kind: Some(12) });
+    let text = toml::to_string(&profile).unwrap();
+    assert!(text.contains("\"plugin:my-rule\"") && text.contains("\"plugin:other:12\""), "{text}");
+    let restored: ProfileConfig = toml::from_str(&text).unwrap();
+    assert_eq!(restored.play.additional_rules, profile.play.additional_rules);
+    assert_eq!(restored.play.additional_plugin_rules(), [("my-rule", None), ("other", Some(12))]);
+    // 内蔵ルールの追加ルールは、プラグインに押されず `RuleMode::ALL` の順で取り出せる。
+    assert_eq!(
+        restored.play.additional_builtin_rules().collect::<Vec<_>>(),
+        [RuleMode::Lr2Oraja, RuleMode::Dx]
+    );
+    // 読めない値は読み込まない（設定の読み込みはエラーになる）。
+    assert!(AdditionalRule::from_config_string("plugin:Bad/Id").is_none());
+    assert!(AdditionalRule::from_config_string("plugin:").is_none());
+    assert!(AdditionalRule::from_config_string("plugin:a:x").is_none());
+    assert!(AdditionalRule::from_config_string("Unknown").is_none());
+}
+
+#[test]
+fn additional_plugin_rules_are_deduplicated_capped_and_survive_a_primary_change() {
+    use bmz_gameplay::rule::RuleMode;
+    let mut play = ProfileConfig::new_default("default", "Player", 0).play;
+    for id in ["a", "b", "a", "c"] {
+        play.additional_rules.push(AdditionalRule::Plugin { id: id.into(), gauge_kind: None });
+    }
+    play.additional_rules.push(RuleMode::Dx.into());
+    // 同じ id は 1 つ、上限（2）を超えた分は使わない。
+    assert_eq!(play.additional_plugin_rules(), [("a", None), ("b", None)]);
+    assert_eq!(MAX_ADDITIONAL_PLUGIN_RULES, 2);
+    // 主ルールを追加ルールのものへ変えても、プラグインは残り、入れ替わった内蔵ルールが追加ルールへ回る。
+    play.set_primary_rule(RuleMode::Dx);
+    assert_eq!(play.additional_plugin_rules(), [("a", None), ("b", None)]);
+    assert_eq!(play.additional_builtin_rules().collect::<Vec<_>>(), [RuleMode::Beatoraja]);
 }
 
 #[test]

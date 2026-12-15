@@ -458,12 +458,12 @@ impl WinitApp {
             })
         {
             let (rule, status) = match play.comparison() {
-                Some(c) if c.interrupted => (c.rule, "result-rule-interrupted"),
-                Some(c) => (c.rule, "result-rule-comparison"),
-                None => (play.rule_mode, "profile-play-rule"),
+                Some(c) if c.interrupted => (c.display_name(), "result-rule-interrupted"),
+                Some(c) => (c.display_name(), "result-rule-comparison"),
+                None => (play.rule_mode.display_name(), "profile-play-rule"),
             };
             let text = Localizer::new(self.boot.profile_config.ui.locale());
-            let mut label = format!("{} · {}", rule.display_name(), text.text(status));
+            let mut label = format!("{} · {}", rule, text.text(status));
             if !system_message.is_empty() {
                 label.push_str(" | ");
                 label.push_str(&system_message);

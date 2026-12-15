@@ -36,9 +36,26 @@ use crate::storage::score_db::{ScoreDatabase, ScoreKey};
 #[derive(Debug, Clone)]
 pub struct ComparisonResult {
     pub rule: bmz_gameplay::rule::RuleMode,
+    /// 判定プラグインの追加ルールのとき、そのプラグイン。`rule` は主ルール（表示の区分に使うだけ）。
+    pub plugin: Option<ComparisonPlugin>,
     pub summary: ResultSummary,
     pub lanes: ResultLaneDetails,
     pub interrupted: bool,
+}
+
+/// 追加ルールの判定プラグイン。
+#[derive(Debug, Clone)]
+pub struct ComparisonPlugin {
+    pub id: String,
+    /// 読み込み・実行に失敗した理由。あれば、成績は途中で固定されていて、記録に残さない。
+    pub failure: Option<String>,
+}
+
+impl ComparisonResult {
+    /// 画面に出すルール名（プラグインはその id）。
+    pub fn display_name(&self) -> &str {
+        self.plugin.as_ref().map_or_else(|| self.rule.display_name(), |plugin| plugin.id.as_str())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -503,8 +520,13 @@ impl FinishSessionSnapshot {
                         &fallback
                     };
                     summary.graph = Arc::new(graph.snapshot_for_session(other));
+                    summary.judge_plugin = comparison.plugin_id.clone();
                     ComparisonResult {
                         rule: other.rule_mode,
+                        plugin: comparison.plugin_id.clone().map(|id| ComparisonPlugin {
+                            id,
+                            failure: comparison.plugin_failure.clone(),
+                        }),
                         summary,
                         lanes: ResultLaneDetails::new(
                             &other.chart,
@@ -788,11 +810,16 @@ fn finish_session_snapshot_result(
         .then(|| score_db.best_scores_for_charts(&[score_key]).ok())
         .flatten()
         .and_then(|mut bests| bests.pop());
-    let comparison_keys: Vec<_> =
-        snapshot.comparisons.iter().map(|c| score_key.with_rule_mode(c.rule)).collect();
+    // 判定プラグインの追加ルールの比較は、内蔵ルールの `score.db` の自己ベストを見ない。
+    let comparison_keys: Vec<_> = snapshot
+        .comparisons
+        .iter()
+        .map(|c| c.plugin.is_none().then(|| score_key.with_rule_mode(c.rule)))
+        .collect();
     let comparison_bests = if conversion_persistence_disabled || comparison_keys.is_empty() {
         HashMap::new()
     } else {
+        let comparison_keys: Vec<_> = comparison_keys.iter().flatten().copied().collect();
         score_db.best_score_map_for_charts(&comparison_keys).unwrap_or_else(|error| {
             tracing::warn!(%error, "failed to load comparison rule bests");
             HashMap::new()
@@ -1003,7 +1030,7 @@ fn finish_session_snapshot_result(
         other.target_clear_type = summary.target_clear_type;
         other.replay_slots = summary.replay_slots;
         other.saved_replay_slots = summary.saved_replay_slots;
-        if let Some(best) = comparison_bests.get(&key) {
+        if let Some(best) = key.and_then(|key| comparison_bests.get(&key)) {
             other.best_clear_type = clear_type_from_name(&best.clear_type);
             other.previous_best_clear_type = other.best_clear_type;
             other.skin_attempt.best_score_options = best.play_options;

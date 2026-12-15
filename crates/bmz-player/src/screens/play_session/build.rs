@@ -300,25 +300,74 @@ pub(crate) fn build_game_session_reusing_chart_index(
         && options.replay_player.is_none()
         && options.battle_opponent.is_none()
         && !options.viewer_replay_seek;
-    if !compare || !profile.play.additional_rules.iter().any(|rule| *rule != primary) {
+    let has_builtin = profile.play.additional_builtin_rules().next().is_some();
+    if !compare || (!has_builtin && options.additional_plugins.is_empty()) {
         return build_rule_session(chart, profile, options, input_backend, reusable_index, primary);
     }
     let mut session =
         build_rule_session(chart, profile, options.clone(), input_backend, reusable_index, primary);
-    for rule in RuleMode::ALL {
-        if rule != primary && profile.play.additional_rules.contains(&rule) {
-            let secondary = build_rule_session(
-                session.chart.clone(),
-                profile,
-                options.clone(),
-                Box::new(NullInputBackend),
-                session.judge.chart_index(),
-                rule,
-            );
-            session.comparisons.push(bmz_gameplay::session::RuleComparison::new(secondary));
-        }
+    for rule in profile.play.additional_builtin_rules() {
+        push_builtin_comparison(&mut session, profile, &options, rule);
+    }
+    for slot in &options.additional_plugins {
+        push_plugin_comparison(&mut session, profile, &options, primary, slot);
     }
     session
+}
+
+/// 追加ルール 1 つ分のセッションは大きいので、呼び出し元のスタックを増やさないよう別の関数で作る。
+#[inline(never)]
+fn push_builtin_comparison(
+    session: &mut GameSession,
+    profile: &ProfileConfig,
+    options: &PlaySessionOptions,
+    rule: RuleMode,
+) {
+    let secondary = build_rule_session(
+        session.chart.clone(),
+        profile,
+        options.clone(),
+        Box::new(NullInputBackend),
+        session.judge.chart_index(),
+        rule,
+    );
+    session.comparisons.push(bmz_gameplay::session::RuleComparison::new(secondary));
+}
+
+/// 判定プラグインの追加ルール。失敗しても枠は残し、その追加ルールだけ止める（主ルールは続く）。
+#[inline(never)]
+fn push_plugin_comparison(
+    session: &mut GameSession,
+    profile: &ProfileConfig,
+    options: &PlaySessionOptions,
+    primary: RuleMode,
+    slot: &super::AdditionalPluginSlot,
+) {
+    let mut secondary = build_rule_session(
+        session.chart.clone(),
+        profile,
+        options.clone(),
+        Box::new(NullInputBackend),
+        session.judge.chart_index(),
+        primary,
+    );
+    let comparison = match &slot.rule {
+        Ok(rule) => match rule.reset() {
+            Ok(()) => {
+                secondary.install_plugin_rule(rule.clone());
+                bmz_gameplay::session::RuleComparison::new(secondary)
+            }
+            Err(error) => bmz_gameplay::session::RuleComparison::failed(
+                secondary,
+                slot.id.clone(),
+                format!("{}: {error}", slot.id),
+            ),
+        },
+        Err(error) => {
+            bmz_gameplay::session::RuleComparison::failed(secondary, slot.id.clone(), error.clone())
+        }
+    };
+    session.comparisons.push(comparison);
 }
 
 fn build_rule_session(

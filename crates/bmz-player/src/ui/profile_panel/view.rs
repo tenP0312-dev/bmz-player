@@ -87,7 +87,7 @@ fn build_profile_settings_part(
         );
         profile_action = manager_action;
         build_profile_volume_section(ui, &mut section);
-        build_profile_judge_section(ui, &mut section);
+        build_profile_judge_section(ui, app_paths, &mut section);
         build_profile_gauge_section(ui, &mut section);
         build_profile_layout_section(ui, &mut section);
         build_profile_display_section(ui, &mut section);

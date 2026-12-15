@@ -194,6 +194,17 @@ pub(crate) fn build_difficulty_table_client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder().user_agent("bmz-player/0.1").build()?)
 }
 
+pub(crate) const LN_HEADER_URL: &str =
+    "https://bmz-player.hyrorre.workers.dev/table/ln_header.json";
+
+// Saved table selections, courses and library entries use the original URL as their key.
+fn json_header_url(source_url: &str) -> &str {
+    match source_url {
+        "https://mocha-repository.info/table/ln_header.json" => LN_HEADER_URL,
+        _ => source_url,
+    }
+}
+
 /// Fetches and parses one difficulty table with an existing HTTP client.
 ///
 /// The caller can run multiple independent sources concurrently while keeping
@@ -204,7 +215,7 @@ pub(crate) async fn fetch_difficulty_table_with_client(
     fetched_at: i64,
 ) -> Result<FetchedDifficultyTable> {
     let head_url = if source_url.ends_with(".json") {
-        source_url.to_string()
+        json_header_url(source_url).to_string()
     } else {
         let response = fetch_table_response(client, source_url, "HTML").await?;
         let rel = find_bmstable_meta(&response.body)
@@ -497,6 +508,60 @@ fn resolve_url(base: &str, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_retired_ln_header_is_redirected() {
+        let old = "https://mocha-repository.info/table/ln_header.json";
+        assert_eq!(json_header_url(old), LN_HEADER_URL);
+        assert_eq!(json_header_url(LN_HEADER_URL), LN_HEADER_URL);
+        let custom = "https://example.org/table/ln_header.json";
+        assert_eq!(json_header_url(custom), custom);
+        let tables = crate::config::app_config::AppConfig::default().tables;
+        assert!(tables.sources.iter().any(|source| source.url == LN_HEADER_URL));
+        assert!(!tables.sources.iter().any(|source| source.url == old));
+    }
+
+    #[test]
+    fn ln_archive_keeps_mocha_course_keys_names_charts_and_constraints() {
+        use bmz_core::course::{CourseConstraints, CourseKind};
+        use sha2::{Digest, Sha256};
+
+        let old = "https://mocha-repository.info/table/ln_header.json";
+        let header: HeaderJson =
+            serde_json::from_str(include_str!("../../../bmz-ir-web/public/table/ln_header.json"))
+                .unwrap();
+        let entries: Vec<DataEntry> =
+            serde_json::from_str(include_str!("../../../bmz-ir-web/public/table/ln_data.json"))
+                .unwrap();
+        assert_eq!(header.data_url.into_vec(), ["ln_data.json"]);
+        assert_eq!(entries.len(), 485);
+        let expected = CourseConstraints::from_beatoraja_names(["grade_mirror", "gauge_lr2", "ln"]);
+        for source in [old, LN_HEADER_URL] {
+            let courses = parse_courses_from_header(source, &header.course);
+            assert_eq!(courses.len(), 13);
+            // Pin the title and ordered MD5s of each Mocha course, independently of its URL.
+            let mut identity = Sha256::new();
+            for (index, course) in courses.iter().enumerate() {
+                assert_eq!(course.key, format!("table:{source}#{index}"));
+                assert_eq!(course.kind, CourseKind::Dan);
+                assert_eq!(course.constraints, expected);
+                assert_eq!(course.entries.len(), 4);
+                assert_eq!(course.trophies.len(), 3);
+                identity.update(course.title.as_bytes());
+                identity.update(b":");
+                for chart in &course.entries {
+                    let md5 = chart.md5.as_deref().unwrap();
+                    assert!(entries.iter().any(|e| e.md5.as_deref() == Some(md5)));
+                    identity.update(md5.as_bytes());
+                }
+                identity.update(b"\n");
+            }
+            assert_eq!(
+                format!("{:x}", identity.finalize()),
+                "678d1508e827d93e024ad70d7f2642c3cdbca2c3378f4b0e731d4076930a0e0e"
+            );
+        }
+    }
 
     #[test]
     fn invalid_json_reports_response_details_and_bounded_unicode_preview() {

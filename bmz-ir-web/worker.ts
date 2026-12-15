@@ -9,13 +9,25 @@ export default {
   ...nitroWorker,
   async fetch(...args: Parameters<WorkerFetch>): Promise<Awaited<ReturnType<WorkerFetch>>> {
     const [request, env, context] = args
-    if (!request.body) return nitroWorker.fetch!(request, env, context)
+    if (!request.body) {
+      return nitroWorker.fetch!(request, env, context)
+    }
     try {
       const body = await readLimitedBody(
         request.body as unknown as ReadableStream<Uint8Array>,
         request.headers.get('content-length'),
         requestBodyLimit(request.method, new URL(request.url).pathname),
       )
+      // Even a zero-length stream is now consumed. Nitro may forward this
+      // request to ASSETS, which requires a fresh, bodyless GET/HEAD.
+      if (request.method === 'HEAD' || request.method === 'GET') {
+        const { method, headers, redirect, signal } = request as unknown as Request
+        const init = { method, headers, redirect, signal, cf: request.cf }
+        const clean = new Request(request.url, init)
+        clean.headers.delete('transfer-encoding')
+        clean.headers.delete('content-length')
+        return nitroWorker.fetch!(clean as unknown as typeof request, env, context)
+      }
       const bounded = new Request(request as unknown as Request, { body })
       bounded.headers.delete('transfer-encoding')
       bounded.headers.set('content-length', String(body.byteLength))

@@ -121,6 +121,8 @@ portableの`data`作成失敗時はエラーとし、AppDataへ切り替えま�
 cacheも除外しません。移行元AppDataの排他ロック（`.bmz-data-migration.lock`）を取得してから始めます。
 起動するプロセスは、解決された保存先（exe横の`data`・旧AppData・環境変数指定先のいずれでも、初回起動を含む）に対し、設定・DBを開く前に `updater/instance.lock`（配布パッケージ時）→ `<data_dir>/.bmz-data-migration.lock` の順で共有ロックを取得して終了まで保持します。他プロセスが移行やアンインストール削除の排他ロックを保持中の場合は完了を待って保存先を再解決するか、取得できなければDB・設定へ書き込まず起動を中断します。
 
+通常起動では、保存先の決定直後に他プロセスの移行が完了した場合にも備え、共有ロックを取得した時点で保存先を再確認します。保存先が変わっていたら、新しい保存先のロックを取り直します。
+
 移行は次の順で進めます。作業用ディレクトリはインストール先の`.bmz-data-migration`です。
 
 1. 移行元を走査し、シンボリックリンク・Windowsジャンクション（reparse point）・特殊ファイルが
@@ -187,7 +189,11 @@ AppDataを使う古いバージョンからは移行前のデータが見えな�
 移行時の複製では、旧AppData配下を指す絶対パス（自動DLで追加された曲ルート・
 `library.db` / `collection.db`の記録、AppData配下のスキン・システム音等）のみ新しい`data`配下へ
 付け替え、外部BMSフォルダや外部スキン・スクリーンショット保存先などユーザー指定の外部絶対パスは
-変更しません。
+変更しません。付け替えの処理（`paths/rebase.rs`）は、利用者が実行する`bmz-player data rebase-paths`
+（[Linux tar.gz配布](linux-tar.md#保存済みのパスを付け替える)）と共通です。
+スキン履歴や外部アクセス許可のキーが付け替え先に既にある場合は、元のキーとその設定も残します。
+選択中のスキンに移動先の履歴がある場合は、移動前の設定を元の履歴へ保存し、移動先の設定で表示します。
+`data rebase-paths`は確認時も`--apply`時も、自動移行を開始・再開しません。現在の保存先を排他ロックし、移行途中の旧AppDataや、ロック取得中に保存先が変わった場合は処理を中止します。
 
 `BMZ_DATA_DIR`指定時、exe横の`data`使用時、開発実行時は、キャッシュとログの
 既定値も選択した`data_dir/cache`と`data_dir/logs`にまとめます。
@@ -250,13 +256,14 @@ dist/windows/installer/bmz-player-<version>-windows-<arch>-setup.exe
 GitHub ActionsのWindows release jobは`triplets/x64-windows-release.cmake`を
 overlay tripletとして使い、workflowで固定したvcpkgからFFmpeg 9.1をRelease-onlyでビルドします。
 
-debug buildで作る:
+既定のビルドでは[ASIO SDKを準備](development.md#windowsのasio-sdk)してから同じPowerShellで実行します。
+debug buildで作る場合は次のように指定します。
 
 ```powershell
 .\scripts\package-windows.ps1 -Profile Debug
 ```
 
-ASIO SDK / LLVM周りでWindows buildが失敗する場合はdefault featureを外す:
+ASIOを含めないパッケージではdefault featureを外せます。
 
 ```powershell
 .\scripts\package-windows.ps1 -NoDefaultFeatures
@@ -714,9 +721,9 @@ workspace versionを使って各OSの配布物をActions artifactとして生成
 GitHub Releaseと更新フィードへの書き込みは公開ジョブが担当します。
 
 Windows jobは`scripts/package-windows.ps1`をdefault featuresで実行するため、
-release artifactはASIO対応を含みます。`cpal/asio`が使う`asio-sys` build scriptは
-ASIO SDKをビルド時に取得し、bindings生成用にrunnerのLLVM `libclang` pathを
-`LIBCLANG_PATH`で明示します。
+release artifactはASIO対応を含みます。[準備スクリプト](../scripts/prepare-asio-sdk.ps1)で
+検証・展開したSDKを`CPAL_ASIO_DIR`で`asio-sys`に渡し、bindings生成用に
+runnerのLLVM `libclang` pathを`LIBCLANG_PATH`で明示します。
 
 macOS jobはarm64 / x64のapp zipを別々に作ります。Apple Developer Program未加入でも
 ad-hoc署名で公開できます。[自動更新](auto-update.md)に記載したWindows / Sparkleの

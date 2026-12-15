@@ -15,6 +15,27 @@ const CLOCKED_FRAME_PUBLISH_LEAD_US: i64 = 8_000;
 const CLOCKED_FRAME_CATCH_UP_TOLERANCE_US: i64 = 8_000;
 const CLOCKED_FRAME_WAIT_MAX_SLEEP_US: i64 = 4_000;
 
+/// Skin movies normally loop as opaque RGBA. These options apply only to
+/// playback-clock driven decoders, independently of chart BGA playback.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClockedVideoOptions {
+    pub play_once: bool,
+    pub bottom_alpha: bool,
+}
+
+/// Transfer the lower grayscale plane into the upper image's alpha channel.
+/// Keep the packed dimensions: skin source rectangles address the original movie.
+pub fn apply_bottom_alpha(width: u32, height: u32, pixels: &mut [u8]) {
+    let expected = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
+    if !height.is_multiple_of(2) || expected != Some(pixels.len()) {
+        return;
+    }
+    let (color, mask) = pixels.split_at_mut(pixels.len() / 2);
+    for (rgba, gray) in color.as_chunks_mut::<4>().0.iter_mut().zip(mask.as_chunks::<4>().0) {
+        rgba[3] = gray[0];
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DecodedFrame {
     pub pts_us: i64,
@@ -78,7 +99,7 @@ pub struct VideoBgaDecoder {
     clocked_frames: Option<Arc<Mutex<ClockedFrameState>>>,
     pending: VecDeque<DecodedFrame>,
     current: Option<DecodedFrame>,
-    finished: bool,
+    status: DecodeStatus,
     playback_target_us: Arc<AtomicI64>,
     channel_decode: Arc<ChannelDecodeState>,
     stop_decode: Arc<AtomicBool>,
@@ -155,10 +176,18 @@ struct VideoDecodeContext {
     timestamp_normalizer: VideoTimestampNormalizer,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum DecodeStatus {
+    #[default]
+    Running,
+    Finished,
+    Failed,
+}
+
 #[derive(Default)]
 struct ClockedFrameState {
     frame: Option<DecodedFrame>,
-    finished: bool,
+    status: DecodeStatus,
     recycled_rgba: Vec<Vec<u8>>,
 }
 
@@ -178,22 +207,22 @@ enum ClockedFrameWait {
 
 impl VideoBgaDecoder {
     pub fn open(path: &Path) -> Result<Self> {
-        Self::open_inner(path, false, ChannelDecodeState::default())
+        Self::open_inner(path, None, ChannelDecodeState::default())
     }
 
     /// Use a fresh input and decoder on restart for deterministic offline frame timing.
     pub fn open_for_export(path: &Path) -> Result<Self> {
-        Self::open_inner(path, false, ChannelDecodeState::for_export())
+        Self::open_inner(path, None, ChannelDecodeState::for_export())
     }
 
     /// Open a chart video for live playback at the given canvas size.
     pub fn open_for_playback(path: &Path, canvas_size: [u32; 2]) -> Result<Self> {
-        Self::open_inner(path, false, ChannelDecodeState::for_playback(canvas_size, false))
+        Self::open_inner(path, None, ChannelDecodeState::for_playback(canvas_size, false))
     }
 
     /// Allow packed YUV420 for the live renderer when the source is eligible.
     pub fn open_for_gpu_playback(path: &Path, canvas_size: [u32; 2]) -> Result<Self> {
-        Self::open_inner(path, false, ChannelDecodeState::for_playback(canvas_size, true))
+        Self::open_inner(path, None, ChannelDecodeState::for_playback(canvas_size, true))
     }
 
     /// Open a decoder that follows the playback clock reported by `poll_frame`.
@@ -202,12 +231,16 @@ impl VideoBgaDecoder {
     /// frames instead of queueing every decoded frame, closer to beatoraja's
     /// SkinSourceMovie behavior.
     pub fn open_following_playback_time(path: &Path) -> Result<Self> {
-        Self::open_inner(path, true, ChannelDecodeState::default())
+        Self::open_clocked(path, ClockedVideoOptions::default())
+    }
+
+    pub fn open_clocked(path: &Path, options: ClockedVideoOptions) -> Result<Self> {
+        Self::open_inner(path, Some(options), ChannelDecodeState::default())
     }
 
     fn open_inner(
         path: &Path,
-        follow_playback_time: bool,
+        clocked: Option<ClockedVideoOptions>,
         channel_decode: ChannelDecodeState,
     ) -> Result<Self> {
         bmz_ffmpeg::ensure_init().map_err(|e| anyhow::anyhow!(e))?;
@@ -218,7 +251,7 @@ impl VideoBgaDecoder {
         let restart_clocked_decode = Arc::new(AtomicBool::new(false));
         let playback_target_us = Arc::new(AtomicI64::new(0));
         let channel_decode = Arc::new(channel_decode);
-        if follow_playback_time {
+        if let Some(options) = clocked {
             let clocked_frames = Arc::new(Mutex::new(ClockedFrameState::default()));
             let thread_playback_target_us = Arc::clone(&playback_target_us);
             let thread_stop_decode = Arc::clone(&stop_decode);
@@ -235,10 +268,13 @@ impl VideoBgaDecoder {
                         thread_playback_target_us,
                         thread_stop_decode,
                         thread_restart_decode,
+                        options,
                     );
                     if let Err(e) = result {
-                        mark_clocked_frames_finished(&thread_clocked_frames);
+                        finish_clocked_frames(&thread_clocked_frames, DecodeStatus::Failed);
                         tracing::warn!(path = %path.display(), error = %e, "video decode thread error");
+                    } else {
+                        finish_clocked_frames(&thread_clocked_frames, DecodeStatus::Finished);
                     }
                 })?;
 
@@ -249,7 +285,7 @@ impl VideoBgaDecoder {
                 clocked_frames: Some(clocked_frames),
                 pending: VecDeque::new(),
                 current: None,
-                finished: false,
+                status: DecodeStatus::Running,
                 playback_target_us,
                 channel_decode,
                 stop_decode,
@@ -284,7 +320,7 @@ impl VideoBgaDecoder {
             clocked_frames: None,
             pending: VecDeque::new(),
             current: None,
-            finished: false,
+            status: DecodeStatus::Running,
             playback_target_us,
             channel_decode,
             stop_decode,
@@ -312,7 +348,7 @@ impl VideoBgaDecoder {
         for frame in self.pending.drain(..) {
             self.channel_decode.recycle(Some(frame));
         }
-        self.finished = false;
+        self.status = DecodeStatus::Running;
         self.playback_target_us.store(video_offset_us, Ordering::Release);
 
         if self.follow_playback_time {
@@ -322,7 +358,9 @@ impl VideoBgaDecoder {
                 if let Some(previous) = state.frame.take() {
                     recycle_clocked_rgba(&mut state, previous.pixels);
                 }
-                state.finished = false;
+                // A terminated worker cannot handle a rewind. Keep its result
+                // even if the failure raced with a restart before the next poll.
+                self.status = state.status;
             }
             self.restart_clocked_decode.store(true, Ordering::Release);
             self.wake_decoder();
@@ -375,7 +413,7 @@ impl VideoBgaDecoder {
             self.current = self.pending.pop_front();
             changed = true;
         }
-        while self.pending.is_empty() && !self.finished {
+        while self.pending.is_empty() && self.status == DecodeStatus::Running {
             self.wake_decoder();
             let receiver = self.receiver.as_ref().expect("channel decoder");
             match receiver.recv() {
@@ -389,12 +427,15 @@ impl VideoBgaDecoder {
                     changed = true;
                 }
                 Ok(ChannelMessage { frame: Some(frame), .. }) => self.pending.push_back(frame),
-                Ok(ChannelMessage { frame: None, .. }) => self.finished = true,
-                Err(_) => {
-                    anyhow::bail!("video decoder failed: {}", self.path.display());
-                }
+                Ok(ChannelMessage { frame: None, .. }) => self.status = DecodeStatus::Finished,
+                Err(_) => self.status = DecodeStatus::Failed,
             }
         }
+        anyhow::ensure!(
+            self.status != DecodeStatus::Failed,
+            "video decoder failed: {}",
+            self.path.display()
+        );
         Ok((self.current.as_ref(), changed))
     }
 
@@ -424,7 +465,7 @@ impl VideoBgaDecoder {
         // 最初の future frame を受信した時点でも止め、残りを bounded channel 側に
         // 留める。ここで全件を pending へ移すと sync_channel(4) の backpressure が
         // 実質解除され、高解像度動画の RGBA frame を動画末尾まで先読みしてしまう。
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && self.status == DecodeStatus::Running {
             let decode_generation = self.channel_decode.generation();
             loop {
                 match receiver.try_recv() {
@@ -441,9 +482,12 @@ impl VideoBgaDecoder {
                         break;
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Ok(ChannelMessage { frame: None, .. })
-                    | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        self.finished = true;
+                    Ok(ChannelMessage { frame: None, .. }) => {
+                        self.status = DecodeStatus::Finished;
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.status = DecodeStatus::Failed;
                         break;
                     }
                 }
@@ -465,7 +509,7 @@ impl VideoBgaDecoder {
             return self.current.as_ref();
         };
         let Ok(mut state) = frames.lock() else {
-            self.finished = true;
+            self.status = DecodeStatus::Failed;
             return self.current.as_ref();
         };
         if let Some(frame) = state.frame.take()
@@ -473,14 +517,18 @@ impl VideoBgaDecoder {
         {
             recycle_clocked_rgba(&mut state, previous.pixels);
         }
-        if state.finished && state.frame.is_none() {
-            self.finished = true;
-        }
+        self.status = state.status;
         self.current.as_ref()
     }
 
     pub fn is_finished(&self) -> bool {
-        self.finished && self.pending.is_empty()
+        self.status != DecodeStatus::Running && self.pending.is_empty()
+    }
+
+    /// True when the last poll observed a worker failure, including a
+    /// disconnected channel without an explicit end-of-stream message.
+    pub fn has_failed(&self) -> bool {
+        self.status == DecodeStatus::Failed
     }
 }
 

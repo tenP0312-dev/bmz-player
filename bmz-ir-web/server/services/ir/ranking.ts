@@ -198,8 +198,9 @@ function fetchRankingPage(
     with best as (${rankingSource(schema.bestScores, sha256, query)}),
     source as (select * from best union all ${rankingSource(schema.scores, sha256, query)}),
     representatives as (
-      select *, row_number() over (partition by player_id order by ex_score desc, clear_rank desc,
-        min_bp, min_cb, max_combo desc, coalesce(played_at,server_received_at), score_id) as representative from source
+      select s.*, row_number() over (partition by s.player_id order by s.ex_score desc, r.clear_rank desc,
+        r.min_bp, r.min_cb, r.max_combo desc, coalesce(s.played_at,s.server_received_at), s.score_id) as representative
+      from source s join scores r on r.id = s.score_id
     ), players as (
       select player_id, max(ex_score) as ex_score, max(clear_rank) as clear_rank, min(min_bp) as bp, min(min_cb) as cb,
         max(max_combo) as combo, max(case when representative=1 then coalesce(played_at,server_received_at) end) as played
@@ -224,10 +225,14 @@ function fetchRankingPage(
         first_value(coalesce(r.best_min_bp_score_id,r.score_id)) over bp as best_min_bp_score_id,
         first_value(coalesce(r.best_min_cb_score_id,r.score_id)) over cb as best_min_cb_score_id
       from visible v join representatives r using(player_id)
-      window clearest as (partition by r.player_id order by r.clear_rank desc, coalesce(r.played_at,r.server_received_at), r.ex_score desc, r.score_id),
-        combo as (partition by r.player_id order by r.max_combo desc, r.ex_score desc, r.score_id),
-        bp as (partition by r.player_id order by r.min_bp, r.ex_score desc, r.score_id),
-        cb as (partition by r.player_id order by r.min_cb, r.ex_score desc, r.score_id)
+      join scores lamp on lamp.id = coalesce(r.best_clear_score_id,r.score_id)
+      join scores mc on mc.id = coalesce(r.best_max_combo_score_id,r.score_id)
+      join scores mbp on mbp.id = coalesce(r.best_min_bp_score_id,r.score_id)
+      join scores mcb on mcb.id = coalesce(r.best_min_cb_score_id,r.score_id)
+      window clearest as (partition by r.player_id order by r.clear_rank desc, coalesce(lamp.played_at,lamp.server_received_at), lamp.ex_score desc, lamp.id),
+        combo as (partition by r.player_id order by r.max_combo desc, mc.server_received_at, mc.id),
+        bp as (partition by r.player_id order by r.min_bp, mbp.server_received_at, mbp.id),
+        cb as (partition by r.player_id order by r.min_cb, mcb.server_received_at, mcb.id)
     ), summary as (
       select (select count(*) from scoped) as total, round(100.0 * avg(clear_rank>1)) as clear_rate,
         case when ${previous} is null then 0 else 1+count(case when ex_score>${previous} and player_id!=${selfId} then 1 end) end as previous_rank,
@@ -357,18 +362,56 @@ export function rankingJudges(value: unknown): IrJudges | undefined {
 }
 
 export function bestRowsFromHistory(rows: ScoreHistoryRankingRow[]): BestScoreRow[] {
-  const bestByRule = new Map<string, BestScoreRow>()
+  // Keep the actual winning plays until the end. A composite of several plays
+  // cannot be used to break an EX tie between two individual submissions.
+  const bestByRule = new Map<
+    string,
+    Record<'ranking' | 'clear' | 'combo' | 'bp' | 'cb', BestScoreRow>
+  >()
   for (const row of rows) {
     const candidate = historyRowToBestRow(row)
     const key = bestRowKey(candidate)
     const current = bestByRule.get(key)
-    if (current) {
-      bestByRule.set(key, mergeBestRows(current, candidate))
-    } else {
-      bestByRule.set(key, candidate)
+    if (!current) {
+      bestByRule.set(key, {
+        ranking: candidate,
+        clear: candidate,
+        combo: candidate,
+        bp: candidate,
+        cb: candidate,
+      })
+      continue
     }
+    if (bestRowWins(candidate, current.ranking)) current.ranking = candidate
+    if (bestClearWins(candidate, current.clear)) current.clear = candidate
+    if (
+      candidate.max_combo > current.combo.max_combo ||
+      (candidate.max_combo === current.combo.max_combo && receivedFirst(candidate, current.combo))
+    )
+      current.combo = candidate
+    if (
+      candidate.min_bp < current.bp.min_bp ||
+      (candidate.min_bp === current.bp.min_bp && receivedFirst(candidate, current.bp))
+    )
+      current.bp = candidate
+    if (
+      candidate.min_cb < current.cb.min_cb ||
+      (candidate.min_cb === current.cb.min_cb && receivedFirst(candidate, current.cb))
+    )
+      current.cb = candidate
   }
-  return [...bestByRule.values()]
+  return [...bestByRule.values()].map(({ ranking, clear, combo, bp, cb }) => ({
+    ...ranking,
+    clear_type: clear.clear_type,
+    clear_rank: clear.clear_rank,
+    max_combo: combo.max_combo,
+    min_bp: bp.min_bp,
+    min_cb: cb.min_cb,
+    best_clear_score_id: clear.best_clear_score_id,
+    best_max_combo_score_id: combo.best_max_combo_score_id,
+    best_min_bp_score_id: bp.best_min_bp_score_id,
+    best_min_cb_score_id: cb.best_min_cb_score_id,
+  }))
 }
 
 export function historyRowToBestRow(row: ScoreHistoryRankingRow): BestScoreRow {
@@ -387,51 +430,28 @@ export function bestRowKey(row: BestScoreRow): string {
   ].join('\0')
 }
 
-export function bestRowWins(next: BestScoreRow, current: BestScoreRow): boolean {
-  if (bestCandidateWins(next, current)) {
-    return true
-  }
-  if (bestCandidateWins(current, next)) {
-    return false
-  }
-  return (
-    String(next.played_at ?? next.server_received_at).localeCompare(
-      String(current.played_at ?? current.server_received_at),
-    ) < 0
-  )
+function playTime(row: BestScoreRow) {
+  return row.played_at === null ? row.server_received_at.getTime() : Date.parse(row.played_at)
 }
 
-export function mergeBestRows(current: BestScoreRow, next: BestScoreRow): BestScoreRow {
-  const ranking = bestRowWins(next, current) ? next : current
-  const clear = bestClearWins(next, current) ? next : current
-  const combo = next.max_combo > current.max_combo ? next : current
-  const bp = next.min_bp < current.min_bp ? next : current
-  const cb = next.min_cb < current.min_cb ? next : current
+function receivedFirst(next: BestScoreRow, current: BestScoreRow): boolean {
+  const diff = next.server_received_at.getTime() - current.server_received_at.getTime()
+  return diff === 0 ? next.score_id < current.score_id : diff < 0
+}
 
-  return {
-    ...ranking,
-    clear_type: clear.clear_type,
-    clear_rank: clear.clear_rank,
-    max_combo: combo.max_combo,
-    min_bp: bp.min_bp,
-    min_cb: cb.min_cb,
-    best_ex_score_id: ranking.best_ex_score_id,
-    best_clear_score_id: clear.best_clear_score_id,
-    best_max_combo_score_id: combo.best_max_combo_score_id,
-    best_min_bp_score_id: bp.best_min_bp_score_id,
-    best_min_cb_score_id: cb.best_min_cb_score_id,
-  }
+export function bestRowWins(next: BestScoreRow, current: BestScoreRow): boolean {
+  if (bestCandidateWins(next, current)) return true
+  if (bestCandidateWins(current, next)) return false
+  const diff = playTime(next) - playTime(current)
+  return diff === 0 ? next.score_id < current.score_id : diff < 0
 }
 
 export function bestClearWins(next: BestScoreRow, current: BestScoreRow): boolean {
-  if (next.clear_rank !== current.clear_rank) {
-    return next.clear_rank > current.clear_rank
-  }
-  return (
-    String(next.played_at ?? next.server_received_at).localeCompare(
-      String(current.played_at ?? current.server_received_at),
-    ) < 0
-  )
+  if (next.clear_rank !== current.clear_rank) return next.clear_rank > current.clear_rank
+  const diff = playTime(next) - playTime(current)
+  if (diff !== 0) return diff < 0
+  if (next.ex_score !== current.ex_score) return next.ex_score > current.ex_score
+  return next.score_id < current.score_id
 }
 
 function rankingEntry(

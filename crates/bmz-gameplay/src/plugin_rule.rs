@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use bmz_chart::model::JudgeRankSpec;
 use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::judge::Judge;
-use bmz_core::lane::KeyMode;
+use bmz_core::lane::{KeyMode, LANE_COUNT};
 use bmz_judge_plugin::{
     ComboOp, Event, EventKind, GaugeFail, GaugeKind, JudgePlugin, JudgeRuntime, MissTimeMode,
     PluginError, Response, Rounding, RuleProfile, TimeMode, Window,
@@ -341,7 +341,11 @@ impl PluginRule {
             auto_shift: false,
             auto_shift_mode: GaugeAutoShiftMode::Off,
             bottom_shiftable_gauge: GaugeType::AssistEasy,
-            gauges: vec![SingleGaugeState { value: definition.init, definition }],
+            gauges: vec![SingleGaugeState {
+                value: definition.init,
+                definition,
+                death_point: None,
+            }],
             reached_zero: false,
         }
     }
@@ -349,7 +353,7 @@ impl PluginRule {
     /// 表のコンボ・点数を載せた採点の状態。
     pub fn score_state(&self) -> ScoreState {
         ScoreState {
-            lane_scores: Some(Box::default()),
+            lane_scores: Some(Box::new([crate::score::LaneScore::default(); LANE_COUNT])),
             combo_break_mask: Some(self.profile.combo_break_mask as u8),
             point_table: Some(self.profile.score_table),
             ..Default::default()

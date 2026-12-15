@@ -6,6 +6,7 @@ pub mod gamecontroller;
 pub mod gameinput;
 pub mod gamepad;
 pub mod gilrs;
+pub(crate) mod keyboard;
 #[cfg(all(target_os = "linux", feature = "linux-evdev"))]
 mod linux_clock;
 #[cfg(all(target_os = "linux", feature = "linux-evdev"))]
@@ -18,6 +19,7 @@ pub mod macos;
 mod macos_clock;
 #[cfg(any(target_os = "macos", test))]
 mod macos_keys;
+pub(crate) mod midi;
 #[cfg(windows)]
 mod native_capture;
 pub mod rawinput;

@@ -181,7 +181,7 @@ impl WinitApp {
             0
         } else if self.detail_options_enabled() {
             self.select.option_session.panel
-        } else if self.lr2_select_active() {
+        } else if self.lr2_select_active() || self.owned_key_filter_active() {
             self.select
                 .option_session
                 .lr2_panel_for_holds(self.input.start_held, self.input.select_held)
@@ -462,19 +462,22 @@ impl WinitApp {
         self.commit_key_config_edit();
     }
 
-    pub(super) fn apply_key_config_gamepad(&mut self, control: &str) {
+    pub(super) fn apply_key_config_button(&mut self, control: &str, midi: bool) {
         let Some(session) = self.select.key_config_edit.as_ref() else {
             return;
         };
         if !session.listening {
             return;
         }
-        if let Some(key) =
-            session.target.slot().device_mismatch_hint_key(KeyConfigDeviceKind::Controller)
-        {
-            // アナログ軸の動きでは案内しない（押した時だけ）。
-            if !control.starts_with("Axis") {
-                self.show_key_config_device_hint(key);
+        if !session.target.slot().accepts_button(midi) {
+            if !midi
+                && let Some(key) =
+                    session.target.slot().device_mismatch_hint_key(KeyConfigDeviceKind::Controller)
+            {
+                // アナログ軸の動きでは案内しない（押した時だけ）。
+                if !control.starts_with("Axis") {
+                    self.show_key_config_device_hint(key);
+                }
             }
             return;
         }
@@ -535,6 +538,11 @@ impl WinitApp {
                 let delta = direction
                     * crate::config::settings_registry::settings_adjust_step(session.entry_id());
                 adjust_settings_draft(&mut self.boot.profile_config, session, delta)
+            }
+            SelectSettingsEditSession::App(session)
+                if session.entry_id == AppSettingsEntryId::MidiPort =>
+            {
+                self.midi.status().cycle_port(&mut self.boot.app_config.input.midi.port, direction)
             }
             SelectSettingsEditSession::App(session) => {
                 session.adjust(&mut self.boot.app_config, direction)
@@ -801,6 +809,21 @@ impl WinitApp {
     /// 選曲 PLAY OPTION パネルの操作。KEY1 / KEY2 は入力元の側の配置、KEY3〜KEY7 は
     /// 側に依存しない共通操作。
     pub(super) fn apply_play_option_input(&mut self, control: &ResolvedControl) -> bool {
+        if self.owned_key_filter_active() {
+            // Match the panel's key legends. The skin event plays the change sound.
+            let (event, direction) = match control.ui_key() {
+                Some(1) => (42, 1),
+                Some(2) => (42, -1),
+                Some(3) => (40, 1),
+                Some(4) => (54, 1),
+                Some(5) => (55, 1),
+                Some(6) => (43, 1),
+                Some(7) => (43, -1),
+                _ => return false,
+            };
+            self.execute_select_skin_event(event, direction);
+            return false;
+        }
         if self.lr2_select_active() {
             // The LR2 button plays the option sound itself, only when a value changes.
             if let Some(lane) = control.option_lane() {
@@ -922,6 +945,18 @@ impl WinitApp {
     }
 
     pub(super) fn apply_detail_option_control(&mut self, control: &ResolvedControl) -> bool {
+        if self.owned_key_filter_active() {
+            let (event, direction) = match control.ui_key() {
+                Some(1) => (72, 1),
+                Some(2) => (78, 1),
+                Some(3) => (75, 1),
+                Some(5) => (74, -1),
+                Some(7) => (74, 1),
+                _ => return false,
+            };
+            self.execute_select_skin_event(event, direction);
+            return false;
+        }
         if control.is_ui_key(1) {
             self.cycle_bga_option();
             true

@@ -100,9 +100,11 @@ impl WinitApp {
             }
             Lr2SelectButtonAction::Battle => {
                 let current = self.lr2_battle_settings();
-                let battle = cycle_lr2_value(LR2_BATTLES, current.battle(), direction);
-                let next =
-                    current.with_battle(battle, self.boot.profile_config.play.assist.auto_scratch);
+                let next = current.cycle_battle(
+                    direction,
+                    self.boot.profile_config.play.assist.auto_scratch,
+                    self.owned_key_filter_active(),
+                );
                 self.select.double_option = next.double_option;
                 if next.session_mode != current.session_mode {
                     self.set_session_mode(next.session_mode);
@@ -160,8 +162,7 @@ impl WinitApp {
     pub(super) fn apply_lr2_option_lane(&mut self, lane: Lane) -> bool {
         let lane = self.selected_arrange_option_lane(lane);
         // LR2 key 3 changes FLIP under a DP key filter and BATTLE otherwise.
-        let dp_filter =
-            matches!(self.select.select_mode_filter, SelectModeFilter::K14 | SelectModeFilter::K10);
+        let dp_filter = self.select.select_mode_filter.key_mode().is_some_and(KeyMode::is_double);
         let (button, direction) = match lane {
             Lane::Key1 | Lane::Key8 => (10, 1),
             Lane::Key2 => (42, 1),

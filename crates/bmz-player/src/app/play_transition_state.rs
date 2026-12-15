@@ -48,6 +48,7 @@ pub(super) fn play_ready_skin_elapsed_time(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResultSkinClickAction {
     SetPanel(i32),
+    TogglePanel,
     SelectIrScope(crate::screens::result_ir::ResultRankingTab),
     ToggleIrScope,
     ToggleFavoriteSong,
@@ -510,6 +511,7 @@ fn hsfix_base_bpm_from_snapshot(snapshot: &RenderSnapshot, hs_fix: HsFixOption) 
 /// コントローラー割り当てで構築する。選曲用の設定は参照しない。
 #[derive(Debug, Clone)]
 pub(super) struct PlayOptionInput {
+    pub(super) analog_rotation: [(f64, f64); 2],
     pub(super) key_mode: KeyMode,
     pub(super) binding: LaneBinding,
     pub(super) scratch_binding: LaneBinding,
@@ -531,8 +533,15 @@ impl PlayOptionInput {
                 gamepad_slots,
             )
             .unwrap_or_else(|_| LaneBinding { entries: Vec::new() });
-        let actions = super::input_resolve::ActionTable::from_config(profile_input);
-        Self { key_mode, binding, scratch_binding, actions, gamepad_slots }
+        let actions = super::input_resolve::ActionTable::for_play(profile_input, key_mode);
+        Self {
+            key_mode,
+            binding,
+            scratch_binding,
+            actions,
+            gamepad_slots,
+            analog_rotation: Default::default(),
+        }
     }
 
     /// テスト用: binding を直接与える。E1〜E4 は既定 profile の設定を使う。
@@ -547,7 +556,8 @@ impl PlayOptionInput {
             key_mode,
             binding,
             scratch_binding,
-            actions: super::input_resolve::ActionTable::from_config(&profile_input),
+            actions: super::input_resolve::ActionTable::for_play(&profile_input, key_mode),
+            analog_rotation: Default::default(),
             gamepad_slots: Default::default(),
         }
     }
@@ -586,6 +596,9 @@ impl PlayOptionInput {
         control: &PhysicalControl,
         action: InputActionConfig,
     ) -> bool {
+        if matches!(control, PhysicalControl::Midi(_)) && self.resolves_lane(device, control) {
+            return false;
+        }
         let slot = self.slot(device, control);
         self.actions.has_action(control, slot, action)
             || (action == InputActionConfig::E1
@@ -628,6 +641,7 @@ pub(super) struct PendingPlayVisualInput {
     pub(super) lane_keyoff_started_at: [Option<TimeUs>; LANE_COUNT],
     held_keys: [bmz_gameplay::session::LaneKeyHold; LANE_COUNT],
     pub(super) lane_scratch_angle_delta_ms: [i64; LANE_COUNT],
+    pub(super) scratch_motion: bmz_gameplay::session::ScratchMotion,
     pub(super) scratch_angle_last_render_at: Option<TimeUs>,
 }
 
@@ -639,9 +653,17 @@ impl PendingPlayVisualInput {
             suppress_human_input,
             lane_keyon_started_at: [None; LANE_COUNT],
             lane_keyoff_started_at: [None; LANE_COUNT],
-            held_keys: Default::default(),
+            held_keys: std::array::from_fn(|_| Default::default()),
             lane_scratch_angle_delta_ms: [0; LANE_COUNT],
+            scratch_motion: Default::default(),
             scratch_angle_last_render_at: None,
+        }
+    }
+
+    pub(super) fn drain_pending(&mut self, input: &SharedInputBackend, visual_now: TimeUs) {
+        // Window events and direct gamepad capture share this queue.
+        for event in input.clone().drain_events() {
+            self.apply_event(&event, visual_now);
         }
     }
 
@@ -653,7 +675,11 @@ impl PendingPlayVisualInput {
             return;
         };
         let lane = binding.lane.index();
-        self.held_keys[lane].update(event.kind, binding.scratch_direction);
+        self.held_keys[lane].update_with_origin(
+            event.kind,
+            binding.scratch_direction,
+            event.bounce_policy == bmz_gameplay::input::backend::InputBouncePolicy::AnalogScratch,
+        );
         match event.kind {
             InputKind::Press => {
                 self.lane_keyon_started_at[lane] = Some(visual_now);
@@ -673,24 +699,13 @@ impl PendingPlayVisualInput {
         let Some(last_render_at) = self.scratch_angle_last_render_at.replace(visual_now) else {
             return;
         };
-        let delta_ms = ((visual_now.0 - last_render_at.0) / 1_000).max(0);
-        if delta_ms == 0 {
-            return;
-        }
-        for lane in [Lane::Scratch, Lane::Scratch2] {
-            let lane_index = lane.index();
-            if self.lane_keyon_started_at[lane_index].is_none() {
-                continue;
-            }
-            let sign = match self.held_keys[lane_index].direction.unwrap_or(ScratchDirection::Down)
-            {
-                ScratchDirection::Up => 1,
-                ScratchDirection::Down => -1,
-            };
-            self.lane_scratch_angle_delta_ms[lane_index] =
-                (self.lane_scratch_angle_delta_ms[lane_index] + sign * delta_ms.saturating_mul(2))
-                    .rem_euclid(2_160);
-        }
+        self.scratch_motion.advance(
+            self.key_mode,
+            visual_now.0.saturating_sub(last_render_at.0),
+            &self.lane_keyon_started_at,
+            &self.held_keys,
+            &mut self.lane_scratch_angle_delta_ms,
+        );
     }
 
     pub(super) fn apply_to_session(&self, session: &mut bmz_gameplay::session::GameSession) {
@@ -698,6 +713,7 @@ impl PendingPlayVisualInput {
         session.lane_keyoff_started_at = self.lane_keyoff_started_at;
         session.lane_key_hold = self.held_keys;
         session.lane_scratch_angle_delta_ms = self.lane_scratch_angle_delta_ms;
+        session.scratch_motion = self.scratch_motion;
         session.scratch_angle_last_render_at = self.scratch_angle_last_render_at;
     }
 }

@@ -1,5 +1,79 @@
 use super::*;
 
+/// Input phase for skins with independent idle and scratch speeds. Keep
+/// sub-millisecond time and direction across frames, including READY.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScratchMotion {
+    /// Same per-frame rounding as the default offset, excluding synthetic axis holds.
+    pub digital_delta_ms: [i64; 2],
+    pub analog_held_us: [i64; 2],
+    pub analog_signed_us: [i64; 2],
+    pub held_us: [i64; 2],
+    pub signed_us: [i64; 2],
+}
+
+impl ScratchMotion {
+    pub fn advance(
+        &mut self,
+        key_mode: KeyMode,
+        elapsed_us: i64,
+        keyon: &[Option<TimeUs>; LANE_COUNT],
+        held: &[LaneKeyHold; LANE_COUNT],
+        legacy_delta_ms: &mut [i64; LANE_COUNT],
+    ) {
+        self.advance_with_legacy_ms(
+            key_mode,
+            elapsed_us,
+            elapsed_us / 1000,
+            keyon,
+            held,
+            legacy_delta_ms,
+        );
+    }
+
+    pub(super) fn advance_with_legacy_ms(
+        &mut self,
+        key_mode: KeyMode,
+        elapsed_us: i64,
+        legacy_ms: i64,
+        keyon: &[Option<TimeUs>; LANE_COUNT],
+        held: &[LaneKeyHold; LANE_COUNT],
+        legacy_delta_ms: &mut [i64; LANE_COUNT],
+    ) {
+        if elapsed_us <= 0 {
+            return;
+        }
+        for &lane in key_mode.active_lanes() {
+            let i = lane.index();
+            if keyon[i].is_none() {
+                continue;
+            }
+            let sign = match held[i].direction.unwrap_or(ScratchDirection::Down) {
+                ScratchDirection::Up => 1,
+                ScratchDirection::Down => -1,
+            };
+            if lane.is_scratch() {
+                let side = usize::from(lane == Lane::Scratch2);
+                if !held[i].is_analog() {
+                    self.digital_delta_ms[side] = (self.digital_delta_ms[side]
+                        + sign * legacy_ms * 2)
+                        .rem_euclid(SCRATCH_ANGLE_PERIOD_MS);
+                } else {
+                    self.analog_held_us[side] =
+                        self.analog_held_us[side].saturating_add(elapsed_us);
+                    self.analog_signed_us[side] =
+                        self.analog_signed_us[side].saturating_add(sign * elapsed_us);
+                }
+                self.held_us[side] = self.held_us[side].saturating_add(elapsed_us);
+                self.signed_us[side] = self.signed_us[side].saturating_add(sign * elapsed_us);
+            }
+            // Preserve beatoraja's integer millisecond phase and wrap period.
+            legacy_delta_ms[i] =
+                (legacy_delta_ms[i] + sign * legacy_ms * 2).rem_euclid(SCRATCH_ANGLE_PERIOD_MS);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayState {
     Ready,
@@ -95,10 +169,16 @@ pub struct BgmScheduler {
 
 /// キー音自動再生用のレーン別カーソル。押下有無に関わらず、譜面の生タイミング
 /// (入力オフセット・表示オフセットの影響を受けない `NoteEvent.time`) でキー音を鳴らす。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct AutoKeysoundScheduler {
     pub next_note_index: [usize; LANE_COUNT],
     pub(super) skip: std::collections::HashSet<(NoteId, SoundId)>,
+}
+
+impl Default for AutoKeysoundScheduler {
+    fn default() -> Self {
+        Self { next_note_index: [0; LANE_COUNT], skip: Default::default() }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -209,6 +289,7 @@ pub struct GameSession {
     pub lane_key_hold: [LaneKeyHold; LANE_COUNT],
     /// Extra turntable phase accumulated by scratch input, in beatoraja scratch-angle ms.
     pub lane_scratch_angle_delta_ms: [i64; LANE_COUNT],
+    pub scratch_motion: ScratchMotion,
     pub scratch_angle_last_render_at: Option<TimeUs>,
     /// オートプレイで Press したレーンの自動 Release 予定時刻。
     /// `audio_now` がこの時刻を超えたら keyon → keyoff へ遷移する。
@@ -321,7 +402,7 @@ pub struct GameSession {
     pub pending_keysounds: Vec<KeySoundEvent>,
     /// 当該フレームで適用するキー音音量変更。`advance_session_frame` の終端で
     /// `SessionFrame.keysound_volumes` に吸い出される (app 層が audio engine に反映)。
-    pub pending_keysound_volumes: Vec<(SoundId, f32)>,
+    pub pending_keysound_volumes: Vec<(NoteId, f32)>,
     /// beatoraja `event_index(BUTTON_HSFIX=55)`。
     pub hsfix_index: i32,
     pub input_timestamp_anchor: Option<InputTimestampAnchor>,
@@ -496,6 +577,9 @@ pub struct BattleOpponentSession {
     pub score: ScoreState,
     pub gauge: GaugeState,
     pub replay_player: Option<ReplayPlayer>,
+    /// A judgement history has no input timestamps. It drives only the
+    /// opponent's score and presentation, without running the input judge.
+    pub ghost: Option<BattleGhost>,
     /// The opponent replay's recorded rate, independent of the primary clock.
     pub replay_judge_rate_percent: u16,
     /// Full autoplay fallback used when the provider has no input replay.
@@ -536,7 +620,7 @@ pub struct FrameOutput<TSnapshot> {
     /// 当該フレームで踏んだ Mine ノーツ。app 層が地雷 SE を鳴らすのに使う。
     pub mine_hits: Vec<MineHitEvent>,
     /// 当該フレームで適用するキー音音量変更 (HCN 早離し時のミュート/復帰)。
-    pub keysound_volumes: Vec<(SoundId, f32)>,
+    pub keysound_volumes: Vec<(NoteId, f32)>,
     /// 当該フレームで発生した、skin runtime 向けの順序付き入力・判定イベント。
     pub skin_events: Vec<SkinRuntimeEvent>,
     pub state: PlayState,
@@ -550,8 +634,8 @@ pub struct SessionFrame {
     /// 副作用処理に使う。`apply_judge_outcome` の中ですでにゲージは削っている。
     pub mine_hits: Vec<MineHitEvent>,
     /// 当該フレームで適用するキー音音量変更 (HCN 早離し時のミュート/復帰)。
-    /// app 層が audio engine の `set_volume_for_sound` に反映する。
-    pub keysound_volumes: Vec<(SoundId, f32)>,
+    /// app 層が audio engine の `set_note_volume` に反映する。
+    pub keysound_volumes: Vec<(NoteId, f32)>,
     /// 当該フレームで発生した、skin runtime 向けの順序付き入力・判定イベント。
     pub skin_events: Vec<SkinRuntimeEvent>,
     pub state: PlayState,
@@ -699,6 +783,7 @@ impl BgmScheduler {
                     sample_offset_frames: 0,
                     sample_end_frames: None,
                     source_slice: None,
+                    note_id: None,
                     sound_id: event.sound,
                     volume: (volume * chart_volume).clamp(0.0, 1.0),
                     pan: 0.0,
@@ -798,7 +883,7 @@ impl AutoKeysoundScheduler {
     /// Skip notes before the seek position while keeping notes exactly on the boundary.
     pub fn starting_at(chart: &PlayableChart, start_time: TimeUs) -> Self {
         let mut scheduler = Self::default();
-        for lane in Lane::ALL {
+        for &lane in chart.metadata.key_mode.active_lanes() {
             scheduler.next_note_index[lane.index()] =
                 chart.notes_for_lane(lane).partition_point(|note| note.time < start_time);
         }
@@ -815,7 +900,7 @@ impl AutoKeysoundScheduler {
         audio: &mut dyn AudioScheduler,
         play_end: &PlayEndSignal,
     ) {
-        for lane in Lane::ALL {
+        for &lane in chart.metadata.key_mode.active_lanes() {
             let lane_index = lane.index();
             if display_only_lane_mask[lane_index] {
                 continue;
@@ -859,6 +944,7 @@ impl AutoKeysoundScheduler {
                             sample_offset_frames: 0,
                             sample_end_frames: None,
                             source_slice: None,
+                            note_id: Some(note.id),
                             sound_id,
                             volume: (volume * chart_volume).clamp(0.0, 1.0),
                             pan: 0.0,

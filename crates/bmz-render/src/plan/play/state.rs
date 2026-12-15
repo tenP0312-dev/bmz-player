@@ -1,7 +1,91 @@
 use super::*;
+use bmz_skin_document::{IdleDirection, ScratchInputDirection, ScratchRotation};
 
 pub(super) fn play_elapsed_ms(snapshot: &RenderSnapshot) -> i32 {
     (snapshot.play_elapsed_time.0 / 1_000).clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+
+fn play_skin_offsets(snapshot: &RenderSnapshot, skin: &SkinContext) -> SkinOffsetValues {
+    let mut offsets = snapshot.skin_offsets;
+    let rates = skin.document().and_then(|doc| doc.scratch_angle).unwrap_or_default();
+    let (elapsed, motion) =
+        snapshot.scratch_motion.unwrap_or((snapshot.play_elapsed_time, Default::default()));
+    for (side, lane) in [Lane::Scratch, Lane::Scratch2].into_iter().enumerate() {
+        if !snapshot.key_mode.active_lanes().contains(&lane) {
+            continue;
+        }
+        let mut rotation = rates.for_player(side == 1);
+        let physical = rotation.analog.take().unwrap_or(true);
+        let scale =
+            rotation.analog_scale.take().filter(|v| v.is_finite() && *v >= 0.).unwrap_or(1.);
+        let (signed, travel) = snapshot.analog_rotation[side];
+        let use_axis = physical && (travel > 0. || motion.analog_held_us[side] > 0);
+        if (!use_axis && rotation == ScratchRotation::default())
+            || rotation.idle.is_some_and(|v| !v.is_finite())
+            || rotation.scratch.is_some_and(|v| !v.is_finite())
+        {
+            continue;
+        }
+        let id = 1 + side as i32;
+        let mut offset = offsets.get(id).unwrap_or_default();
+        let idle_us = elapsed.0.max(0);
+        let mut held = motion.held_us[side];
+        let mut net = motion.signed_us[side];
+        let mut angle = 0.;
+        if use_axis {
+            held -= motion.analog_held_us[side];
+            net -= motion.analog_signed_us[side];
+            angle =
+                directed_rotation(rotation.scratch_direction, signed, travel) * f64::from(scale);
+        }
+        angle += if rotation == ScratchRotation::default() {
+            (motion.digital_delta_ms[side] - idle_us / 1000) as f64 / 6.
+        } else {
+            scratch_rotation_degrees(rotation, idle_us, held, net)
+        };
+        if use_axis && (angle - angle.round()).abs() < 0.00001 {
+            angle = angle.round();
+        }
+        offset.r = angle.rem_euclid(360.0) as i32;
+        offsets.set(id, offset);
+    }
+    offsets
+}
+
+fn scratch_rotation_degrees(
+    rotation: ScratchRotation,
+    idle_us: i64,
+    held_us: i64,
+    signed_us: i64,
+) -> f64 {
+    // Accumulate both phases before division to avoid rounding at degree boundaries.
+    // One legacy degree takes 6000 us, so use a common denominator of 6_000_000.
+    let idle = match rotation.idle {
+        Some(rate) => idle_us as f64 * f64::from(rate) * 6.,
+        None => idle_us as f64 * 1000.,
+    };
+    let idle = match rotation.idle_direction {
+        Some(IdleDirection::Counterclockwise) => idle.abs(),
+        Some(IdleDirection::Clockwise) => -idle.abs(),
+        None => -idle,
+    };
+    let held = held_us as f64;
+    let signed = signed_us as f64;
+    // Legacy input adds +/- two times the default base rate to the continuous idle phase.
+    let (normal, magnitude) = match rotation.scratch {
+        Some(rate) => (signed * f64::from(rate) * 6., held * f64::from(rate).abs() * 6.),
+        None => (signed * 2000., held * 2000.),
+    };
+    (idle + directed_rotation(rotation.scratch_direction, normal, magnitude)) / 6_000_000.
+}
+
+fn directed_rotation(direction: Option<ScratchInputDirection>, normal: f64, magnitude: f64) -> f64 {
+    match direction {
+        Some(ScratchInputDirection::Reverse) => -normal,
+        Some(ScratchInputDirection::Clockwise) => -magnitude,
+        Some(ScratchInputDirection::Counterclockwise) => magnitude,
+        _ => normal,
+    }
 }
 
 pub(in crate::plan) fn build_play_skin_state(
@@ -86,6 +170,7 @@ pub(in crate::plan) fn build_play_skin_state(
         opponent_gauge: snapshot.opponent.as_ref().map(|opponent| opponent.gauge),
         opponent_gauge_type: snapshot.opponent.as_ref().map(|opponent| opponent.gauge_type),
         lr2_opponent: snapshot.opponent.clone(),
+        has_gauge_2p: skin.document().is_some_and(|d| d.gauge_2p.is_some()),
         gauge_auto_shift: snapshot.gauge_auto_shift,
         gauge_max: snapshot.gauge_max,
         gauge_border: snapshot.gauge_border,
@@ -94,13 +179,13 @@ pub(in crate::plan) fn build_play_skin_state(
         end_of_note_ms: snapshot.end_of_note_elapsed_ms,
         bomb_ms,
         // keyon/keyoff は session 側で追跡済みの開始時刻から算出される。
-        keyon_ms: snapshot.keyon_ms,
-        keyoff_ms: snapshot.keyoff_ms,
+        keyon_ms: snapshot.keyon_ms.0,
+        keyoff_ms: snapshot.keyoff_ms.0,
         keyon_started_us: snapshot.keyon_started_at.map(|start| start.map(|start| start.0)),
         keyoff_started_us: snapshot.keyoff_started_at.map(|start| start.map(|start| start.0)),
-        hold_ms: snapshot.hold_ms,
-        hcn_active_ms: snapshot.hcn_active_ms,
-        hcn_damage_ms: snapshot.hcn_damage_ms,
+        hold_ms: snapshot.hold_ms.0,
+        hcn_active_ms: snapshot.hcn_active_ms.0,
+        hcn_damage_ms: snapshot.hcn_damage_ms.0,
         lane_judge,
         judge_ms: judge_region_state.judge_ms,
         full_combo_ms: snapshot.full_combo_elapsed_ms,
@@ -141,7 +226,7 @@ pub(in crate::plan) fn build_play_skin_state(
             snapshot.hidden_cover,
             skin_lane_h,
         ),
-        skin_offsets: snapshot.skin_offsets,
+        skin_offsets: play_skin_offsets(snapshot, skin),
         hispeed: snapshot.hispeed,
         hispeed_display: snapshot.hispeed_display,
         hispeed_mode_index: snapshot.hispeed_mode_index,
@@ -210,7 +295,7 @@ pub(in crate::plan) fn build_play_skin_state(
         adjusted_rate: snapshot.adjusted_rate,
         adjusted_rate_adot: snapshot.adjusted_rate_adot,
         autoplay: snapshot.autoplay,
-        auto_note_lanes: snapshot.auto_note_lanes,
+        auto_note_lanes: snapshot.auto_note_lanes.0,
         play_screen: true,
         replay_playback: snapshot.replay_playback,
         practice_mode: snapshot.practice_mode,
@@ -232,6 +317,12 @@ pub(in crate::plan) fn build_play_skin_state(
         course_stage: snapshot.course_stage,
         hit_error_ring: snapshot.hit_error_ring.values,
         hit_error_ring_index: snapshot.hit_error_ring.index,
+        average_timing_ms: snapshot.play_note_graphs.timing_stats.map(|s| s.0),
+        stddev_timing_ms: snapshot.play_note_graphs.timing_stats.map(|s| s.1),
+        hit_times_ms: snapshot.hit_error_ring.times_ms,
+        hit_details: snapshot.hit_error_ring.details,
+        hit_sequence: snapshot.hit_error_ring.sequence,
+        hit_clock_ms: snapshot.time.0 / 1000,
         audio_spectrum: snapshot.audio_spectrum,
         qwilight_timing: if skin.document().is_some_and(|d| {
             d.qwilight_visualizer
@@ -241,7 +332,7 @@ pub(in crate::plan) fn build_play_skin_state(
             snapshot
                 .recent_judgements
                 .iter()
-                .filter(|j| !j.is_miss)
+                .filter(|j| !j.is_miss && !snapshot.battle_ghost_lanes[j.lane.index()])
                 .map(|j| {
                     let index = match j.judge {
                         bmz_core::judge::Judge::PGreat => 0,

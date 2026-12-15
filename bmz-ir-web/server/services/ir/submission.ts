@@ -22,6 +22,8 @@ import type {
   IrSubmitResponse,
   IrVerificationStatus,
   LnScorePolicy,
+  SelfChartScoreDeleteBucketSummary,
+  SelfChartScoreDeleteSummary,
 } from '../../../shared/types/ir'
 
 import {
@@ -232,8 +234,7 @@ export async function submitScore(
   return {
     accepted: !legacyAutoScratch,
     score_id: score.id,
-    best_updated: updated !== undefined,
-    updated_fields: updatedBestFields(previous, updated),
+    ...bestScoreChanges(previous, updated),
     server_received_at: score.serverReceivedAt.toISOString(),
     previous_best: previousBest,
     rankings: Object.keys(rankings).length > 0 ? rankings : undefined,
@@ -407,40 +408,7 @@ async function deleteLocalBackfillSnapshot(
     db
       .delete(schema.scores)
       .where(and(eq(schema.scores.playerId, playerId), inArray(schema.scores.id, deletedScoreIds))),
-    ...rebuilt.map((row) =>
-      db.insert(schema.bestScores).values({
-        id: randomUUID(),
-        playerId: row.player_id,
-        chartSha256: row.chart_sha256,
-        scoreId: row.score_id,
-        bestExScoreId: row.best_ex_score_id,
-        bestClearScoreId: row.best_clear_score_id,
-        bestMaxComboScoreId: row.best_max_combo_score_id,
-        bestMinBpScoreId: row.best_min_bp_score_id,
-        bestMinCbScoreId: row.best_min_cb_score_id,
-        exScore: row.ex_score,
-        clearType: row.clear_type,
-        clearRank: row.clear_rank,
-        maxCombo: row.max_combo,
-        minBp: row.min_bp,
-        minCb: row.min_cb,
-        deviceType: row.device_type,
-        doubleOption: row.double_option,
-        gauge: row.gauge,
-        lnPolicy: row.ln_policy,
-        effectiveLnMode: row.effective_ln_mode,
-        ruleMode: row.rule_mode,
-        scoring: row.scoring,
-        playedAt: row.played_at ? new Date(row.played_at) : null,
-        serverReceivedAt: row.server_received_at,
-        // Attestation does not invalidate the history snapshot. Read its latest value here.
-        verification: sql`(${db
-          .select({ verification: schema.scores.verification })
-          .from(schema.scores)
-          .where(eq(schema.scores.id, row.score_id))})`,
-        updatedAt,
-      }),
-    ),
+    ...rebuilt.map((row) => buildRebuiltBestScoreInsert(row, updatedAt)),
   ] as [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
   await db.batch(statements)
 
@@ -587,43 +555,28 @@ async function deleteSelfScoreByIdSnapshot(
   }
 }
 
+function selectHistoryRevision(playerId: string) {
+  return db
+    .select({ revision: schema.profiles.scoreHistoryRevision })
+    .from(schema.profiles)
+    .where(eq(schema.profiles.id, playerId))
+}
+
 /**
  * 本人による譜面単位（明示的単一区分 or 全区分）のスコア一括削除。
  * 大量履歴でも D1 の bind 上限（100）を超えないよう、集合単位の SQL で tombstone 記録と削除を原子的に実行する。
  */
 export async function deleteSelfChartScores(
   user: IrRequestUser,
-  chartSha256: string,
+  confirmation: Pick<SelfChartScoreDeleteSummary, 'player_id' | 'chart_sha256' | 'revision'>,
   scope: SelfChartScoreDeleteScope,
 ): Promise<SelfScoreDeleteResult> {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const profile = await db.query.profiles.findFirst({
-      columns: { scoreHistoryRevision: true },
-      where: eq(schema.profiles.id, user.id),
-    })
-    if (!profile) {
-      throw new IrScoreDeleteConflictError('profile no longer exists')
-    }
-    try {
-      return await deleteSelfChartScoresSnapshot(
-        user.id,
-        chartSha256,
-        scope,
-        profile.scoreHistoryRevision,
-      )
-    } catch (error) {
-      if (!isScoreHistoryRevisionMismatch(error)) throw error
-    }
+  const playerId = user.id
+  // Revisions are local to each player. The session may have changed in another tab.
+  if (confirmation.player_id !== playerId) {
+    throw new IrScoreDeleteConflictError('account changed since confirmation')
   }
-  throw new IrScoreDeleteConflictError('score history changed during deletion; retry the request')
-}
-
-async function deleteSelfChartScoresSnapshot(
-  playerId: string,
-  chartSha256: string,
-  scope: SelfChartScoreDeleteScope,
-  revision: number,
-): Promise<SelfScoreDeleteResult> {
+  const { chart_sha256: chartSha256, revision } = confirmation
   const scoreWhere =
     scope.scope === 'all_buckets'
       ? and(eq(schema.scores.playerId, playerId), eq(schema.scores.chartSha256, chartSha256))
@@ -652,38 +605,34 @@ async function deleteSelfChartScoresSnapshot(
         )
 
   const [countRow] = await db
-    .select({ total: sql<number>`count(*)` })
+    .select({
+      total: sql<number>`count(*)`,
+      revision: sql<number>`(${selectHistoryRevision(playerId)})`,
+    })
     .from(schema.scores)
     .where(scoreWhere)
-  const deletedCount = Number(countRow?.total ?? 0)
-  if (deletedCount === 0) {
-    return { deleted_count: 0, chart_sha256: chartSha256 }
+  if (countRow?.revision !== revision) {
+    throw new IrScoreDeleteConflictError('score history changed since confirmation')
   }
+  const deletedCount = Number(countRow.total)
+  if (deletedCount === 0) return { deleted_count: 0, chart_sha256: chartSha256 }
 
-  const deletedAtMs = Date.now()
   const profiles = schema.profiles
-  const insertTombstones =
-    scope.scope === 'all_buckets'
-      ? db.run(sql`
-          INSERT OR IGNORE INTO deleted_score_tombstones (player_id, idempotency_key, deleted_at)
-          SELECT player_id, idempotency_key, ${deletedAtMs}
-          FROM scores
-          WHERE player_id = ${playerId}
-            AND chart_sha256 = ${chartSha256}
-            AND idempotency_key != ''
-        `)
-      : db.run(sql`
-          INSERT OR IGNORE INTO deleted_score_tombstones (player_id, idempotency_key, deleted_at)
-          SELECT player_id, idempotency_key, ${deletedAtMs}
-          FROM scores
-          WHERE player_id = ${playerId}
-            AND chart_sha256 = ${chartSha256}
-            AND ln_policy = ${scope.ln_policy}
-            AND double_option = ${scope.double_option}
-            AND rule_mode = ${scope.rule_mode}
-            AND scoring = ${scope.scoring}
-            AND idempotency_key != ''
-        `)
+  // D1 batch requires a bindable query builder. Use the exact deletion predicate
+  // so that only keys belonging to the selected scope are retired.
+  const insertTombstones = db
+    .insert(deletedScoreTombstones)
+    .select(
+      db
+        .select({
+          playerId: schema.scores.playerId,
+          idempotencyKey: schema.scores.idempotencyKey,
+          deletedAt: sql<number>`${Date.now()}`.as('deleted_at'),
+        })
+        .from(schema.scores)
+        .where(and(scoreWhere, ne(schema.scores.idempotencyKey, ''))),
+    )
+    .onConflictDoNothing()
 
   const statements = [
     db
@@ -698,7 +647,13 @@ async function deleteSelfChartScoresSnapshot(
     db.delete(schema.scores).where(scoreWhere),
   ] as [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]]
 
-  await db.batch(statements)
+  try {
+    await db.batch(statements)
+  } catch (error) {
+    if (!isScoreHistoryRevisionMismatch(error)) throw error
+    // Never retry with a revision the player did not confirm.
+    throw new IrScoreDeleteConflictError('score history changed since confirmation')
+  }
   return { deleted_count: deletedCount, chart_sha256: chartSha256 }
 }
 
@@ -755,41 +710,33 @@ async function isDeletedScoreIdempotencyKey(
   return Boolean(row)
 }
 
-export interface SelfChartScoreDeleteBucketSummary {
-  ln_policy: LnScorePolicy
-  double_option: IrDoubleOption
-  rule_mode: IrRuleMode
-  scoring: 'bms_ex_score_v1'
-  count: number
-}
-
-export interface SelfChartScoreDeleteSummary {
-  chart_sha256: string
-  total_count: number
-  buckets: SelfChartScoreDeleteBucketSummary[]
-}
-
 export async function getSelfChartScoreDeleteSummary(
   user: IrRequestUser,
   chartSha256: string,
 ): Promise<SelfChartScoreDeleteSummary> {
-  const rows = await db
-    .select({
-      ln_policy: schema.scores.lnPolicy,
-      double_option: schema.scores.doubleOption,
-      rule_mode: schema.scores.ruleMode,
-      scoring: schema.scores.scoring,
-      count: sql<number>`count(*)`,
-    })
-    .from(schema.scores)
-    // Match deleteSelfChartScoresSnapshot() exactly, including accepted=false history rows.
-    .where(and(eq(schema.scores.playerId, user.id), eq(schema.scores.chartSha256, chartSha256)))
-    .groupBy(
-      schema.scores.lnPolicy,
-      schema.scores.doubleOption,
-      schema.scores.ruleMode,
-      schema.scores.scoring,
-    )
+  // Read the revision and counts in one transaction, including for an empty chart.
+  const [profiles, rows] = await db.batch([
+    selectHistoryRevision(user.id),
+    db
+      .select({
+        ln_policy: schema.scores.lnPolicy,
+        double_option: schema.scores.doubleOption,
+        rule_mode: schema.scores.ruleMode,
+        scoring: schema.scores.scoring,
+        count: sql<number>`count(*)`,
+      })
+      .from(schema.scores)
+      // Match deleteSelfChartScores() exactly, including accepted=false history rows.
+      .where(and(eq(schema.scores.playerId, user.id), eq(schema.scores.chartSha256, chartSha256)))
+      .groupBy(
+        schema.scores.lnPolicy,
+        schema.scores.doubleOption,
+        schema.scores.ruleMode,
+        schema.scores.scoring,
+      ),
+  ])
+  const profile = profiles[0]
+  if (!profile) throw new IrScoreDeleteConflictError('profile no longer exists')
 
   const buckets: SelfChartScoreDeleteBucketSummary[] = rows.map((row) => ({
     ln_policy: row.ln_policy as LnScorePolicy,
@@ -800,7 +747,9 @@ export async function getSelfChartScoreDeleteSummary(
   }))
   const totalCount = buckets.reduce((sum, bucket) => sum + bucket.count, 0)
   return {
+    player_id: user.id,
     chart_sha256: chartSha256,
+    revision: profile.revision,
     total_count: totalCount,
     buckets,
   }
@@ -984,18 +933,19 @@ export type BestScoreValuesRow = {
   [K in keyof typeof bestScoreValues]: (typeof bestScoreValues)[K]['_']['data']
 }
 
-/** best の UPSERT 前後の値から、単曲APIの `updated_fields` を作る。 */
-export function updatedBestFields(
+/** best の UPSERT 前後の値から、値の更新だけを報告する。同点の参照先だけの変更は除く。 */
+export function bestScoreChanges(
   previous: BestScoreValuesRow | undefined,
   updated: BestScoreValuesRow | undefined,
-): IrSubmitResponse['updated_fields'] {
-  return {
+): Pick<IrSubmitResponse, 'best_updated' | 'updated_fields'> {
+  const fields = {
     ex_score: !!updated && (!previous || updated.ex_score > previous.ex_score),
     clear: !!updated && (!previous || updated.clear_rank > previous.clear_rank),
     max_combo: !!updated && (!previous || updated.max_combo > previous.max_combo),
     min_bp: !!updated && (!previous || updated.min_bp < previous.min_bp),
     min_cb: !!updated && (!previous || updated.min_cb < previous.min_cb),
   }
+  return { best_updated: Object.values(fields).some(Boolean), updated_fields: fields }
 }
 
 /**
@@ -1337,15 +1287,28 @@ function bestScoreConflictSql(): BestScoreConflictSql {
   }
   // Advance the values and provenance IDs in the same write.
   const table = schema.bestScores
+  // Compare the actual play and use numeric timestamps in the same order as
+  // the ranking query and bestRowsFromHistory. A complete tie goes to the lower ID.
   const rankingWins = sql`(excluded.ex_score > ${table.exScore} or
-    (excluded.ex_score = ${table.exScore} and (excluded.clear_rank > ${table.clearRank} or
-    (excluded.clear_rank = ${table.clearRank} and (excluded.min_bp < ${table.minBp} or
-    (excluded.min_bp = ${table.minBp} and (excluded.min_cb < ${table.minCb} or
-    (excluded.min_cb = ${table.minCb} and excluded.max_combo > ${table.maxCombo}))))))))`
-  const clearWins = sql`excluded.clear_rank > ${table.clearRank}`
-  const comboWins = sql`excluded.max_combo > ${table.maxCombo}`
-  const bpWins = sql`excluded.min_bp < ${table.minBp}`
-  const cbWins = sql`excluded.min_cb < ${table.minCb}`
+    (excluded.ex_score = ${table.exScore} and
+      (-excluded.clear_rank, excluded.min_bp, excluded.min_cb, -excluded.max_combo,
+       coalesce(excluded.played_at, excluded.server_received_at), excluded.score_id) <
+      (select -s.clear_rank, s.min_bp, s.min_cb, -s.max_combo, coalesce(s.played_at, s.server_received_at), s.id
+       from scores s where s.id = ${table.scoreId})))`
+  const clearWins = sql`(excluded.clear_rank > ${table.clearRank} or
+    (excluded.clear_rank = ${table.clearRank} and
+      (coalesce(excluded.played_at, excluded.server_received_at), -excluded.ex_score, excluded.score_id) <
+      (select coalesce(s.played_at, s.server_received_at), -s.ex_score, s.id
+       from scores s where s.id = coalesce(${table.bestClearScoreId}, ${table.scoreId}))))`
+  const receivedFirst = (sourceId: AnySQLiteColumn) =>
+    sql`(excluded.server_received_at, excluded.score_id) <
+        (select s.server_received_at, s.id from scores s where s.id = coalesce(${sourceId}, ${table.scoreId}))`
+  const comboWins = sql`(excluded.max_combo > ${table.maxCombo} or
+    (excluded.max_combo = ${table.maxCombo} and ${receivedFirst(table.bestMaxComboScoreId)}))`
+  const bpWins = sql`(excluded.min_bp < ${table.minBp} or
+    (excluded.min_bp = ${table.minBp} and ${receivedFirst(table.bestMinBpScoreId)}))`
+  const cbWins = sql`(excluded.min_cb < ${table.minCb} or
+    (excluded.min_cb = ${table.minCb} and ${receivedFirst(table.bestMinCbScoreId)}))`
   const choose = (condition: SQL, column: AnySQLiteColumn) =>
     sql`case when ${condition} then excluded.${sql.identifier(column.name)} else ${column} end`
   const set: Record<string, SQL> = {

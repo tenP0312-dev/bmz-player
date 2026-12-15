@@ -6,16 +6,41 @@ use bmz_updater::manifest::PackageKind;
 
 #[path = "paths/migration.rs"]
 mod migration;
+#[path = "paths/rebase.rs"]
+pub(crate) mod rebase;
 #[path = "paths/skin_access.rs"]
 mod skin_access;
 
 pub use migration::{
     APPDATA_MIGRATION_LOCK_FILE, AppDataUseGuard, hold_appdata_shared_lock_if_using_legacy,
-    hold_data_dir_shared_lock, migrate_installer_appdata_if_needed, prepare_startup_app_paths,
+    hold_data_dir_shared_lock, lock_data_dir_exclusively, migrate_installer_appdata_if_needed,
+    prepare_startup_app_paths,
 };
 
 pub const RESOURCE_PATH_PREFIX: &str = "resource:";
 pub const DATA_PATH_PREFIX: &str = "data:";
+
+pub(crate) const SQLITE_COMPANION_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+pub(crate) fn sqlite_companion_path(db_path: &Path, suffix: &str) -> PathBuf {
+    let mut os = db_path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+/// symlink_metadata で得た情報から、Windows のジャンクション等もリンクとして扱う。
+pub(crate) fn is_link_or_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
 
 pub(crate) fn sanitize_filename_component(value: &str) -> String {
     let value: String = value
@@ -643,7 +668,7 @@ fn path_to_slash(path: &Path) -> String {
 ///
 /// `..` がルートを越える場合は畳み込まずにそのまま残す。参照キー化の前に
 /// 適用することで、`A/../B` が `A/B` と同一視されるのを防ぐ。
-fn normalize_path_lexically(path: &Path) -> PathBuf {
+pub(crate) fn normalize_path_lexically(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {

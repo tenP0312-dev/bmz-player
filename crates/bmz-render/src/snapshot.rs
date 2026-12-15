@@ -134,6 +134,7 @@ pub struct SkinAttemptState {
     pub source_ln_profile_bits: Option<u8>,
     /// 0=NORMAL, 1=PRACTICE, 2=AUTOPLAY, 3=AUTO BATTLE, 4=G-BATTLE。
     pub session_mode_index: Option<usize>,
+    pub ghost_display: u8,
     pub double_option_index: Option<usize>,
     pub hsfix_index: Option<usize>,
     pub gauge_auto_shift_index: Option<usize>,
@@ -239,9 +240,22 @@ impl ResultTimingMetrics {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ResultGaugeDeaths {
+    pub last_measure: Option<u32>,
+    pub points: [Option<ResultGaugeDeathPoint>; 6],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResultGaugeDeathPoint {
+    pub past_notes: u32,
+    pub measure: u32,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ResultGraphSnapshot {
     pub gauge_points: Vec<ResultGaugeGraphPoint>,
+    pub gauge_deaths: ResultGaugeDeaths,
     pub timing_points: Vec<ResultTimingPoint>,
     pub timing_distribution: ResultTimingDistribution,
     pub timing_metrics: ResultTimingMetrics,
@@ -271,16 +285,22 @@ impl ResultGraphSnapshot {
 }
 
 fn timing_point_stats(points: &[ResultTimingPoint]) -> Option<(f32, f32)> {
-    if points.is_empty() {
+    timing_offset_stats(points.iter().map(|point| point.delta_us))
+}
+
+/// Match Result's f32 accumulation when the timing histogram is empty.
+/// Pass offsets in chart order so Play and Result truncate the same hundredths.
+pub fn timing_offset_stats(
+    offsets: impl ExactSizeIterator<Item = i64> + Clone,
+) -> Option<(f32, f32)> {
+    if offsets.len() == 0 {
         return None;
     }
-    let count = points.len() as f32;
-    let average_ms =
-        points.iter().map(|point| point.delta_us as f32 / 1_000.0).sum::<f32>() / count;
-    let variance = points
-        .iter()
-        .map(|point| {
-            let diff = point.delta_us as f32 / 1_000.0 - average_ms;
+    let count = offsets.len() as f32;
+    let average_ms = offsets.clone().map(|us| us as f32 / 1_000.0).sum::<f32>() / count;
+    let variance = offsets
+        .map(|us| {
+            let diff = us as f32 / 1_000.0 - average_ms;
             diff * diff
         })
         .sum::<f32>()
@@ -360,11 +380,43 @@ pub struct OpponentRenderSnapshot {
 /// the renderer reuses its rectangles without hashing the buckets every frame.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlayNoteGraphs {
+    /// Live Result-compatible mean and population standard deviation, in ms.
+    pub timing_stats: Option<(f32, f32)>,
     pub notes: Arc<[ResultNoteGraphBucket]>,
     pub judge: Arc<[ResultJudgeGraphBucket]>,
     pub early_late: Arc<[ResultEarlyLateGraphBucket]>,
     pub notes_revision: u64,
     pub judge_revision: u64,
+}
+
+/// Fixed-size lane data with a default for arrays larger than 32 elements.
+/// Keep inline storage and ordinary slice/array access in render snapshots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaneArray<T>(pub [T; LANE_COUNT]);
+
+impl<T: Default> Default for LaneArray<T> {
+    fn default() -> Self {
+        Self(std::array::from_fn(|_| T::default()))
+    }
+}
+
+impl<T> From<[T; LANE_COUNT]> for LaneArray<T> {
+    fn from(value: [T; LANE_COUNT]) -> Self {
+        Self(value)
+    }
+}
+
+impl<T> std::ops::Deref for LaneArray<T> {
+    type Target = [T; LANE_COUNT];
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T> std::ops::DerefMut for LaneArray<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -485,6 +537,10 @@ pub struct RenderSnapshot {
     pub note_display_duration_ms: i32,
     pub hidden_cover: f32,
     pub skin_offsets: SkinOffsetValues,
+    /// Visual clock and input phase used by explicit skin.scratchangle.
+    pub scratch_motion: Option<(TimeUs, bmz_gameplay::session::ScratchMotion)>,
+    /// Per-side (signed rotation, absolute travel) in device-calibrated degrees.
+    pub analog_rotation: [(f64, f64); 2],
     pub now_bpm: f64,
     /// Current chart-clock rate when a Play session supplies the snapshot.
     pub playback_rate_percent: Option<u16>,
@@ -529,7 +585,11 @@ pub struct RenderSnapshot {
     /// OPTION_AUTOPLAYON (33) / OPTION_AUTOPLAYOFF (32) 用。
     pub autoplay: bool,
     /// Partial autoplay lanes use LR2 AUTO sprites; full autoplay keeps normal sprites.
-    pub auto_note_lanes: [bool; LANE_COUNT],
+    pub auto_note_lanes: LaneArray<bool>,
+    /// 2P判定列から生成したレーン。キー演出と判定はあるが、入力時差は持たない。
+    pub battle_ghost_lanes: LaneArray<bool>,
+    /// 複製レーンの未入力判定から独立した、ゴーストの見逃し落下用の判定。
+    pub battle_ghost_misses: Option<Arc<bmz_gameplay::session::BattleGhostMisses>>,
     /// リプレイ再生中かどうか。プレイ中 FAST/SLOW 表示など、入力由来の表示制御に使う。
     pub replay_playback: bool,
     /// BMZ extension: frozen scoring rule mode index for Decide/Play.
@@ -573,10 +633,10 @@ pub struct RenderSnapshot {
     /// beatoraja `TEXT_TABLE3` (1003): 表内レベル + 表名。
     pub table_text_fallback: String,
     pub key_mode: KeyMode,
-    pub visible_notes: [Vec<VisibleNote>; LANE_COUNT],
+    pub visible_notes: LaneArray<Vec<VisibleNote>>,
     /// Mine ノーツ。スコア対象外で、専用のスプライト（赤系）で描く。
-    pub visible_mines: [Vec<VisibleMine>; LANE_COUNT],
-    pub visible_potions: [Vec<VisibleMine>; LANE_COUNT],
+    pub visible_mines: LaneArray<Vec<VisibleMine>>,
+    pub visible_potions: LaneArray<Vec<VisibleMine>>,
     pub visible_free_zones: Vec<VisibleFreeZone>,
     pub visible_long_notes: Vec<VisibleLongNote>,
     pub recent_inputs: Vec<DisplayInput>,
@@ -608,25 +668,25 @@ pub struct RenderSnapshot {
     pub stop_lines: Vec<VisibleBarLine>,
     pub time_lines: Vec<VisibleBarLine>,
     /// 各レーンのキー押下開始からの経過 ms(押下中のみ Some)。skin timer 100..=107 に渡る。
-    pub keyon_ms: [Option<i32>; LANE_COUNT],
+    pub keyon_ms: LaneArray<Option<i32>>,
     /// 各レーンのキー解放からの経過 ms(離した直後のみ Some)。skin timer 120..=127 に渡る。
-    pub keyoff_ms: [Option<i32>; LANE_COUNT],
+    pub keyoff_ms: LaneArray<Option<i32>>,
     /// Input timer identities in their source clock, independent of render/scene time.
-    pub keyon_started_at: [Option<TimeUs>; LANE_COUNT],
-    pub keyoff_started_at: [Option<TimeUs>; LANE_COUNT],
+    pub keyon_started_at: LaneArray<Option<TimeUs>>,
+    pub keyoff_started_at: LaneArray<Option<TimeUs>>,
     /// 各レーンの LN ホールド開始からの経過 ms(ホールド中のみ Some)。
     /// beatoraja の TIMER_HOLD (skin timer 70..=77 / 80..=87) に渡る。
-    pub hold_ms: [Option<i32>; LANE_COUNT],
+    pub hold_ms: LaneArray<Option<i32>>,
     /// LN モードでも終端 (tail) キャップを描画するか。既定 OFF (beatoraja 準拠)。
     pub show_ln_tail_cap: bool,
     /// 不可視ノーツをプレイフィールドへ投影するか。
     pub show_hidden_notes: bool,
     /// 各レーンの HCN ACTIVE(回復中) タイマー経過 ms。
     /// beatoraja の TIMER_HCN_ACTIVE (skin timer 250..=257 / 260..=267) に渡る。
-    pub hcn_active_ms: [Option<i32>; LANE_COUNT],
+    pub hcn_active_ms: LaneArray<Option<i32>>,
     /// 各レーンの HCN DAMAGE(減衰中) タイマー経過 ms。
     /// beatoraja の TIMER_HCN_DAMAGE (skin timer 270..=277 / 280..=287) に渡る。
-    pub hcn_damage_ms: [Option<i32>; LANE_COUNT],
+    pub hcn_damage_ms: LaneArray<Option<i32>>,
     /// 右下に常時表示するオーバーレイ文字列。
     pub overlay: OverlaySnapshot,
     /// `#STAGEFILE` テクスチャがロード済みなら true。
@@ -655,6 +715,9 @@ pub struct RenderSnapshot {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HitErrorRingSnapshot {
     pub values: [i64; bmz_gameplay::hit_error::HIT_ERROR_RING_LEN],
+    pub times_ms: [i64; bmz_gameplay::hit_error::HIT_ERROR_RING_LEN],
+    pub details: [bmz_gameplay::hit_error::HitDetail; bmz_gameplay::hit_error::HIT_ERROR_RING_LEN],
+    pub sequence: u64,
     pub index: usize,
 }
 
@@ -663,6 +726,10 @@ impl Default for HitErrorRingSnapshot {
         Self {
             values: [bmz_gameplay::hit_error::HIT_ERROR_EMPTY;
                 bmz_gameplay::hit_error::HIT_ERROR_RING_LEN],
+            times_ms: [0; bmz_gameplay::hit_error::HIT_ERROR_RING_LEN],
+            details: [bmz_gameplay::hit_error::HitDetail::default();
+                bmz_gameplay::hit_error::HIT_ERROR_RING_LEN],
+            sequence: 0,
             index: 0,
         }
     }
@@ -787,7 +854,7 @@ pub struct VisibleLongNote {
 pub struct DisplayJudgement {
     pub lane: Lane,
     pub judge: Judge,
-    /// `None` = FAST/SLOW 表示なし（Auto または閾値以内の PGREAT）。
+    /// `None` = FAST/SLOW 表示なし（Auto・閾値以内の PGREAT、入力時差のない判定列）。
     pub side: Option<TimingSide>,
     pub text: String,
     pub combo: u32,
@@ -797,8 +864,7 @@ pub struct DisplayJudgement {
     /// ノートを押さずに通過した見逃し判定（Poor）。
     /// このとき「打鍵」は発生していないのでキービームやボム演出は不要。
     pub is_miss: bool,
-    /// PGREAT の閾値 ms フィルタ（bmz 独自拡張）で ±ms 表示 (ref 525) も非表示にする。
-    /// Auto (beatoraja 準拠) では常に false（beatoraja は 525 を常に供給する）。
+    /// PGREAT の閾値以内、または入力時差のない判定列では ±ms 表示 (ref 525..527) を隠す。
     pub timing_ms_suppressed: bool,
 }
 

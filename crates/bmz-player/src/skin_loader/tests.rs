@@ -97,6 +97,8 @@ fn with_shared_font_cache(
 mod adfx02_bpm_preview;
 #[path = "tests/animated_source.rs"]
 mod animated_source;
+#[path = "tests/battle_ghost.rs"]
+mod battle_ghost;
 #[path = "tests/cache.rs"]
 mod cache;
 #[path = "tests/chart_text.rs"]
@@ -117,6 +119,8 @@ mod effective_target;
 mod exit_hold;
 #[path = "tests/front_skin.rs"]
 mod front_skin;
+#[path = "tests/keyboard.rs"]
+mod keyboard;
 #[path = "tests/lr2.rs"]
 mod lr2;
 #[path = "tests/lua.rs"]

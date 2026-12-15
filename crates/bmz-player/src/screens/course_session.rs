@@ -78,6 +78,9 @@ pub struct CourseResultSummary {
     pub entry_arranges: Vec<AppliedArrange>,
     /// Any stage was played with Floating HS (IR display mark).
     pub floating_hispeed_used: bool,
+    /// One replay per played stage, including unsaved input logs and the
+    /// hashes of already saved files. Dropped on leaving this course result.
+    pub(crate) stage_replays: Vec<crate::storage::play_result::StoredPlayResult>,
     pub total_ex_score: u32,
     pub max_ex_score: u32,
     pub total_notes: u32,
@@ -297,6 +300,7 @@ impl ActiveCourseSession {
             entry_summaries,
             entry_arranges,
             floating_hispeed_used,
+            stage_replays: Vec::new(),
             total_ex_score,
             max_ex_score,
             total_notes,
@@ -497,7 +501,9 @@ mod tests {
                             played_at: 0,
                             replay_path: String::new(),
                             replay_sha256: None,
+                            replay_size_bytes: 0,
                             replay_save_failed: false,
+                            pending_replay: None,
                             slot_paths: [None, None, None, None],
                             device_type: bmz_core::input::InputDeviceKind::Keyboard,
                         },
@@ -508,7 +514,9 @@ mod tests {
                                 played_at: 0,
                                 replay_path: String::new(),
                                 replay_sha256: None,
+                                replay_size_bytes: 0,
                                 replay_save_failed: false,
+                                pending_replay: None,
                                 slot_paths: [None, None, None, None],
                                 device_type: bmz_core::input::InputDeviceKind::Keyboard,
                             },
@@ -758,7 +766,9 @@ mod tests {
                     played_at: 0,
                     replay_path: String::new(),
                     replay_sha256: None,
+                    replay_size_bytes: 0,
                     replay_save_failed: false,
+                    pending_replay: None,
                     slot_paths: [None, None, None, None],
                     device_type: bmz_core::input::InputDeviceKind::Keyboard,
                 };

@@ -48,6 +48,7 @@ impl SkinContext {
             Arc::new(crate::select_settings_dest::build_select_settings_dest_index(&document));
         let document_sources: HashMap<_, _> =
             document_sources.into_iter().map(|source| (source.source_id.clone(), source)).collect();
+        document_render::graph::timing_effects::validate(&document, &document_sources);
         let runtime_document_sources = Arc::new(Mutex::new(document_sources.clone()));
         let playfield_clip_candidate = super::play::notes_clip_candidate(&document);
         let lua_act_clicks = document_has_lua_acts(&document);
@@ -149,15 +150,15 @@ impl SkinContext {
             || self.lua_draw_runtime.as_ref().is_some_and(|runtime| runtime.chart_text_read())
     }
 
-    pub(super) fn state_with_lua_runtime(
+    pub(super) fn state_with_lua_runtime<'a>(
         &self,
-        state: &SkinDrawState,
+        state: &'a SkinDrawState,
         text: &SkinTextState<'_>,
-    ) -> SkinDrawState {
-        let mut state = state.clone();
+    ) -> std::borrow::Cow<'a, SkinDrawState> {
         let Some(runtime) = self.lua_draw_runtime.as_ref() else {
-            return state;
+            return std::borrow::Cow::Borrowed(state);
         };
+        let mut state = state.clone();
         let enabled_options: Arc<[i32]> = self
             .document
             .as_ref()
@@ -176,7 +177,7 @@ impl SkinContext {
         {
             *frame = Some(state.clone());
         }
-        state
+        std::borrow::Cow::Owned(state)
     }
 
     /// The Lua `act` under a Play / Decide click, tested against the last drawn
@@ -303,6 +304,14 @@ impl SkinContext {
             text,
             SkinRuntimeGraphs::from_result_graph(graph.as_ref()),
         )
+    }
+
+    pub(crate) fn select_cursor_drawn(&self) -> bool {
+        self.select_render_cache.try_lock().is_ok_and(|cache| cache.cursor_drawn)
+    }
+
+    pub(crate) fn result_cursor_drawn(&self) -> bool {
+        self.result_render_cache.try_lock().is_ok_and(|cache| cache.cursor_drawn)
     }
 
     pub fn select_document_items(&self, snapshot: &SelectSnapshot) -> Vec<SkinRenderItem> {

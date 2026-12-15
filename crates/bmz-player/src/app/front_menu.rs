@@ -1077,7 +1077,7 @@ impl WinitApp {
 
     /// キーボードの入力。タイトル・モード選択が出ている間は、ほかの画面へ流さない。
     /// 処理したら true。
-    pub(super) fn route_front_keyboard(&mut self, event: &winit::event::KeyEvent) -> bool {
+    pub(super) fn route_front_keyboard(&mut self, event: &Stroke) -> bool {
         if !self.front.is_active() {
             return false;
         }

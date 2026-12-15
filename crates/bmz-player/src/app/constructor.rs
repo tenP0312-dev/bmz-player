@@ -259,7 +259,7 @@ impl WinitApp {
                         false,
                         KeyMode::default(),
                         BTreeMap::new(),
-                        Default::default(),
+                        [None; bmz_core::lane::LANE_COUNT],
                         &boot.profile_config.display_name,
                     ),
                     options.lua_skin_runtime_mode,
@@ -351,6 +351,7 @@ impl WinitApp {
             ),
             raw_input_bridge,
             gamepad,
+            midi: Default::default(),
             event_loop_probe: if options.latency_event_loop_probe {
                 Some(event_loop_probe::Probe::start(event_proxy.clone())?)
             } else {
@@ -420,6 +421,7 @@ impl WinitApp {
                 select_analog_suppress_until_idle: false,
                 select_scene_timer_armed: false,
                 select_scene_started_at: now,
+                left_first_select: false,
                 select_bar_started_at: now,
                 option_panel_started_at: now,
                 option_panel_off_started_at: [None; 6],
@@ -436,7 +438,7 @@ impl WinitApp {
                 search: SelectSearchRuntime::new(now),
                 slider_drag: SkinSliderDrag::Idle,
             },
-            play: PlayRuntimeState {
+            play: Box::new(PlayRuntimeState {
                 active_play: None,
                 active_course: None,
                 nonstop_set: None,
@@ -494,7 +496,7 @@ impl WinitApp {
                 pending_practice_audio: None,
                 previous_play_pcm: None,
                 practice_chart_zero_time: None,
-            },
+            }),
             result: Box::new(ResultRuntimeState {
                 prepared_course_finish: None,
                 finished_course: None,
@@ -519,6 +521,7 @@ impl WinitApp {
                 result_key7_held: false,
                 result_gauge_graph_type: GaugeType::Normal as i32,
                 result_panel: 0,
+                result_panel_changed_at_ms: None,
                 result_ir_scroll: ResultIrScrollRuntime::default(),
             }),
             jobs: AppJobs {
@@ -627,7 +630,6 @@ impl WinitApp {
                 applied_window_mode: initial_window_mode,
                 applied_monitor_name: initial_monitor_name,
                 exclusive_fullscreen_fallback_active: false,
-                device_events_reconfigure_pending: false,
                 focused: true,
                 last_cursor_action_at: now,
                 last_cursor_position: None,

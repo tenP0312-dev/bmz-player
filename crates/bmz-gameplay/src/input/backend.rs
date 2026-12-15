@@ -12,6 +12,9 @@ pub enum PhysicalControl {
     KeyboardKey(String),
     GamepadButton(String),
     HidButton(u32),
+    /// A MIDI note or one direction of the pitch wheel. The device ID
+    /// distinguishes source ports and channels even with wildcard bindings.
+    Midi(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +31,8 @@ pub enum InputBouncePolicy {
     Apply,
     /// 上位層で正規入力と確認済みのイベントを、状態追跡もせずそのまま通す。
     Bypass,
+    /// Synthetic axis edge. Bypasses debounce and carries no digital rotation.
+    AnalogScratch,
 }
 
 #[derive(Debug, Clone)]

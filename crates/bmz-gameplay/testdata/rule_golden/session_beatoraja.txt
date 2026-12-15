@@ -48,26 +48,25 @@ t=12400000 input=Some(("E", true)) state=Playing gauge=100.0 combo=1 ex=12
 t=12600000 input=Some(("E", false)) state=Playing gauge=90.0 combo=1 ex=12
   mine note=40 damage=10 time=12500000
 t=12900000 input=None state=Playing gauge=90.0 combo=1 ex=12
-t=12950000 input=Some(("Q", true)) state=Playing gauge=93.28571 combo=1 ex=12
-  judge note=Some(50) lane=Key6 Poor Slow delta=149999 time=12949999 score=true advance=true
+t=12950000 input=Some(("Q", true)) state=Playing gauge=99.28571 combo=2 ex=12
   judge note=Some(60) lane=Scratch Good Fast delta=-50000 time=12950000 score=true advance=true
-t=13100000 input=Some(("Q", false)) state=Playing gauge=93.28571 combo=1 ex=12
-t=13200000 input=Some(("A", true)) state=Playing gauge=93.28571 combo=1 ex=12
-t=13500000 input=None state=Playing gauge=93.28571 combo=1 ex=12
-t=14000000 input=None state=Playing gauge=93.28571 combo=1 ex=12
-t=15000000 input=None state=Playing gauge=93.28571 combo=1 ex=12
-judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 1, fast_great: 0, slow_great: 2, fast_good: 1, slow_good: 0, fast_bad: 1, slow_bad: 0, fast_poor: 2, slow_poor: 3, fast_empty_poor: 1, slow_empty_poor: 1 }
-combo=1 max_combo=3 past_notes=14 ex=12 bp=8 ghost=[0, 1, 3, 4, 4, 0, 1, 0, 4, 0, 4, 0, 4, 2]
-gauge AssistEasy = 96.28571
-gauge Easy = 94.78571
-gauge Normal = 93.28571
-gauge Hard = 25.0
+t=13100000 input=Some(("Q", false)) state=Playing gauge=99.28571 combo=2 ex=12
+t=13200000 input=Some(("A", true)) state=Playing gauge=99.28571 combo=2 ex=12
+t=13500000 input=None state=Playing gauge=99.28571 combo=2 ex=12
+t=14000000 input=None state=Playing gauge=99.28571 combo=2 ex=12
+t=15000000 input=None state=Playing gauge=99.28571 combo=2 ex=12
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 1, fast_great: 0, slow_great: 2, fast_good: 1, slow_good: 0, fast_bad: 1, slow_bad: 0, fast_poor: 2, slow_poor: 2, fast_empty_poor: 1, slow_empty_poor: 1 }
+combo=2 max_combo=3 past_notes=13 ex=12 bp=7 ghost=[0, 1, 3, 4, 4, 0, 1, 0, 4, 0, 4, 0, 2]
+gauge AssistEasy = 99.28571
+gauge Easy = 99.28571
+gauge Normal = 99.28571
+gauge Hard = 35.0
 gauge ExHard = 0.0
 gauge Hazard = 0.0
-gauge Class = 83.560005
-gauge ExClass = 77.060005
-gauge ExHardClass = 57.560005
-judged=[(1, PGreat), (2, Great), (3, Bad), (4, Poor), (5, Poor), (6, PGreat), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor), (60, Good)]
+gauge Class = 84.560005
+gauge ExClass = 79.060005
+gauge ExHardClass = 62.560005
+judged=[(1, PGreat), (2, Great), (3, Bad), (4, Poor), (5, Poor), (6, PGreat), (10, Great), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (60, Good)]
 ## Beatoraja K5 rank=rank0
 windows: JudgeWindows { note: JudgeWindow { pgreat_us: 5000, great_us: 12500, good_us: 25000, bad_fast_us: 37500, bad_slow_us: 37500, empty_poor_fast_us: 500000, empty_poor_slow_us: 150000, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 7500, great_us: 15000, good_us: 27500, bad_fast_us: 40000, bad_slow_us: 40000, empty_poor_fast_us: 500000, empty_poor_slow_us: 160000, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 30000, great_us: 37500, good_us: 50000, bad_fast_us: 62500, bad_slow_us: 62500, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 32500, great_us: 40000, good_us: 40000, bad_fast_us: 65000, bad_slow_us: 65000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
 total_notes=12 scored=14
@@ -118,28 +117,27 @@ t=12300000 input=None state=Playing gauge=100.0 combo=1 ex=9
 t=12400000 input=Some(("E", true)) state=Playing gauge=100.0 combo=1 ex=9
 t=12600000 input=Some(("E", false)) state=Playing gauge=90.0 combo=1 ex=9
   mine note=40 damage=10 time=12500000
-t=12900000 input=None state=Playing gauge=84.0 combo=0 ex=9
-  judge note=Some(50) lane=Key6 Poor Slow delta=100000 time=12900000 score=true advance=true
-t=12950000 input=Some(("Q", true)) state=Playing gauge=82.0 combo=0 ex=9
+t=12900000 input=None state=Playing gauge=90.0 combo=1 ex=9
+t=12950000 input=Some(("Q", true)) state=Playing gauge=88.0 combo=0 ex=9
   judge note=None lane=Scratch EmptyPoor Fast delta=-50000 time=12950000 score=true advance=false
-t=13100000 input=Some(("Q", false)) state=Playing gauge=76.0 combo=0 ex=9
+t=13100000 input=Some(("Q", false)) state=Playing gauge=82.0 combo=0 ex=9
   judge note=Some(60) lane=Scratch Poor Slow delta=99999 time=13099999 score=true advance=true
-t=13200000 input=Some(("A", true)) state=Playing gauge=76.0 combo=0 ex=9
-t=13500000 input=None state=Playing gauge=76.0 combo=0 ex=9
-t=14000000 input=None state=Playing gauge=76.0 combo=0 ex=9
-t=15000000 input=None state=Playing gauge=76.0 combo=0 ex=9
-judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 0, fast_great: 0, slow_great: 1, fast_good: 0, slow_good: 1, fast_bad: 0, slow_bad: 1, fast_poor: 2, slow_poor: 5, fast_empty_poor: 3, slow_empty_poor: 1 }
-combo=0 max_combo=3 past_notes=14 ex=9 bp=12 ghost=[0, 3, 4, 4, 4, 1, 2, 0, 4, 0, 4, 0, 4, 4]
-gauge AssistEasy = 83.5
-gauge Easy = 80.0
-gauge Normal = 76.0
-gauge Hard = 0.0
+t=13200000 input=Some(("A", true)) state=Playing gauge=82.0 combo=0 ex=9
+t=13500000 input=None state=Playing gauge=82.0 combo=0 ex=9
+t=14000000 input=None state=Playing gauge=82.0 combo=0 ex=9
+t=15000000 input=None state=Playing gauge=82.0 combo=0 ex=9
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 0, fast_great: 0, slow_great: 1, fast_good: 0, slow_good: 1, fast_bad: 0, slow_bad: 1, fast_poor: 2, slow_poor: 4, fast_empty_poor: 3, slow_empty_poor: 1 }
+combo=0 max_combo=3 past_notes=13 ex=9 bp=11 ghost=[0, 3, 4, 4, 4, 1, 2, 0, 4, 0, 4, 0, 4]
+gauge AssistEasy = 86.5
+gauge Easy = 84.5
+gauge Normal = 82.0
+gauge Hard = 5.0
 gauge ExHard = 0.0
 gauge Hazard = 0.0
-gauge Class = 80.55
-gauge ExClass = 71.05
-gauge ExHardClass = 42.550003
-judged=[(1, PGreat), (2, Bad), (3, Poor), (4, Poor), (5, Poor), (6, Great), (10, Good), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor), (60, Poor)]
+gauge Class = 81.55
+gauge ExClass = 73.05
+gauge ExHardClass = 47.550003
+judged=[(1, PGreat), (2, Bad), (3, Poor), (4, Poor), (5, Poor), (6, Great), (10, Good), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (60, Poor)]
 ## Beatoraja K5 rank=rank4
 windows: JudgeWindows { note: JudgeWindow { pgreat_us: 25000, great_us: 62500, good_us: 125000, bad_fast_us: 187500, bad_slow_us: 187500, empty_poor_fast_us: 500000, empty_poor_slow_us: 150000, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 37500, great_us: 75000, good_us: 137500, bad_fast_us: 200000, bad_slow_us: 200000, empty_poor_fast_us: 500000, empty_poor_slow_us: 160000, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 150000, great_us: 187500, good_us: 250000, bad_fast_us: 312500, bad_slow_us: 312500, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 162500, great_us: 200000, good_us: 200000, bad_fast_us: 325000, bad_slow_us: 325000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
 total_notes=12 scored=14
@@ -191,24 +189,23 @@ t=12600000 input=Some(("E", false)) state=Playing gauge=90.0 combo=1 ex=13
 t=12900000 input=None state=Playing gauge=90.0 combo=1 ex=13
 t=12950000 input=Some(("Q", true)) state=Playing gauge=100.0 combo=2 ex=14
   judge note=Some(60) lane=Scratch Great Fast delta=-50000 time=12950000 score=true advance=true
-t=13100000 input=Some(("Q", false)) state=Playing gauge=94.0 combo=0 ex=14
-  judge note=Some(50) lane=Key6 Poor Slow delta=299999 time=13099999 score=true advance=true
-t=13200000 input=Some(("A", true)) state=Playing gauge=94.0 combo=0 ex=14
-t=13500000 input=None state=Playing gauge=94.0 combo=0 ex=14
-t=14000000 input=None state=Playing gauge=94.0 combo=0 ex=14
-t=15000000 input=None state=Playing gauge=94.0 combo=0 ex=14
-judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 2, fast_great: 1, slow_great: 1, fast_good: 1, slow_good: 0, fast_bad: 0, slow_bad: 1, fast_poor: 2, slow_poor: 2, fast_empty_poor: 1, slow_empty_poor: 0 }
-combo=0 max_combo=3 past_notes=14 ex=14 bp=6 ghost=[0, 1, 2, 3, 4, 0, 0, 0, 4, 0, 4, 0, 1, 4]
-gauge AssistEasy = 97.0
-gauge Easy = 95.5
-gauge Normal = 94.0
-gauge Hard = 40.0
-gauge ExHard = 0.0
+t=13100000 input=Some(("Q", false)) state=Playing gauge=100.0 combo=2 ex=14
+t=13200000 input=Some(("A", true)) state=Playing gauge=100.0 combo=2 ex=14
+t=13500000 input=None state=Playing gauge=100.0 combo=2 ex=14
+t=14000000 input=None state=Playing gauge=100.0 combo=2 ex=14
+t=15000000 input=None state=Playing gauge=100.0 combo=2 ex=14
+judges=JudgeCounts { fast_pgreat: 4, slow_pgreat: 2, fast_great: 1, slow_great: 1, fast_good: 1, slow_good: 0, fast_bad: 0, slow_bad: 1, fast_poor: 2, slow_poor: 1, fast_empty_poor: 1, slow_empty_poor: 0 }
+combo=2 max_combo=3 past_notes=13 ex=14 bp=5 ghost=[0, 1, 2, 3, 4, 0, 0, 0, 4, 0, 4, 0, 1]
+gauge AssistEasy = 100.0
+gauge Easy = 100.0
+gauge Normal = 100.0
+gauge Hard = 50.0
+gauge ExHard = 10.0
 gauge Hazard = 0.0
-gauge Class = 85.07001
-gauge ExClass = 80.07001
-gauge ExHardClass = 65.07001
-judged=[(1, PGreat), (2, Great), (3, Good), (4, Bad), (5, Poor), (6, PGreat), (10, PGreat), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (50, Poor), (60, Great)]
+gauge Class = 86.07001
+gauge ExClass = 82.07001
+gauge ExHardClass = 70.07001
+judged=[(1, PGreat), (2, Great), (3, Good), (4, Bad), (5, Poor), (6, PGreat), (10, PGreat), (12, PGreat), (13, Poor), (20, PGreat), (21, Poor), (30, PGreat), (60, Great)]
 ## Beatoraja K7 rank=none
 windows: JudgeWindows { note: JudgeWindow { pgreat_us: 15000, great_us: 45000, good_us: 112500, bad_fast_us: 165000, bad_slow_us: 210000, empty_poor_fast_us: 500000, empty_poor_slow_us: 150000, fast_bands: None }, scratch: JudgeWindow { pgreat_us: 22500, great_us: 52500, good_us: 120000, bad_fast_us: 172500, bad_slow_us: 217500, empty_poor_fast_us: 500000, empty_poor_slow_us: 160000, fast_bands: None }, long_note_end: JudgeWindow { pgreat_us: 90000, great_us: 120000, good_us: 150000, bad_fast_us: 165000, bad_slow_us: 210000, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_scratch_end: JudgeWindow { pgreat_us: 97500, great_us: 127500, good_us: 157500, bad_fast_us: 172500, bad_slow_us: 217500, empty_poor_fast_us: 0, empty_poor_slow_us: 0, fast_bands: None }, long_note_end_fast: None, long_scratch_end_fast: None, long_note_release_margin_us: 0, long_scratch_release_margin_us: 0 }
 total_notes=12 scored=14

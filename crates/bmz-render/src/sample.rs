@@ -58,7 +58,7 @@ pub fn sample_select_scene() -> AppSceneSnapshot {
         bar_scroll_progress: 0.0,
         bar_scroll_rows: None,
         selected_chart_id: Some(1),
-        lane_note_counts: Default::default(),
+        lane_note_counts: [None; bmz_core::lane::LANE_COUNT],
         selected_score_date_sec: 0,
         last_played_at: None,
         fail_measure: None,
@@ -106,6 +106,8 @@ pub fn sample_select_scene() -> AppSceneSnapshot {
         ln_score_policy_index: None,
         judge_algorithm: "Combo".to_string(),
         bga: "ON".to_string(),
+        bga_expanded: false,
+        first_select: true,
         judge_timing_offset_ms: 0,
         judge_timing_auto_adjust: false,
         lanecover_enabled: false,
@@ -138,6 +140,7 @@ pub fn sample_select_scene() -> AppSceneSnapshot {
         search_caret_byte_index: None,
         search_input_active: false,
         mouse_position: None,
+        skin_cursor_hidden: false,
         ir: crate::scene::ResultIrSnapshot::default(),
         rival: None,
         replay_slot_rule_indices: [10, 1, 3, 0],
@@ -160,7 +163,7 @@ pub fn sample_play_scene() -> AppSceneSnapshot {
         ..Default::default()
     };
 
-    for (index, lane) in Lane::ALL.into_iter().enumerate() {
+    for (index, lane) in snapshot.key_mode.active_lanes().iter().copied().enumerate() {
         snapshot.visible_notes[lane.index()].push(VisibleNote {
             lane,
             time: TimeUs(12_500_000 + index as i64 * 80_000),
@@ -242,6 +245,7 @@ pub fn sample_result_scene() -> AppSceneSnapshot {
         skin_attempt: Default::default(),
         skin_offsets: Default::default(),
         mouse_position: None,
+        skin_cursor_hidden: false,
         hispeed_auto_adjust: false,
         clear_type: bmz_core::clear::ClearType::Normal,
         result_failed: false,
@@ -258,7 +262,7 @@ pub fn sample_result_scene() -> AppSceneSnapshot {
         gauge_value: 84.0,
         gauge_type: bmz_core::clear::GaugeType::Normal as i32,
         total_notes: 1000,
-        lane_scores: Default::default(),
+        lane_scores: [None; bmz_core::lane::LANE_COUNT],
         duration_ms: 120_000,
         note_display_duration_ms: None,
         initial_bpm: 150.0,
@@ -276,6 +280,7 @@ pub fn sample_result_scene() -> AppSceneSnapshot {
         ln_score_policy_index: Some(0),
         result_gauge_graph_type: bmz_core::clear::GaugeType::Normal as i32,
         result_panel: 0,
+        result_panel_changed_at_ms: None,
         favorite_chart: false,
         favorite_song: false,
         judge_counts: DisplayJudgeCounts {
@@ -337,6 +342,7 @@ pub fn sample_result_scene() -> AppSceneSnapshot {
         table_text_fallback: String::new(),
         stagefile_background: false,
         stagefile_image_size: None,
+        course_stage: None,
         course_titles: Default::default(),
         course_levels: [None; 10],
         battle_opponent: None,

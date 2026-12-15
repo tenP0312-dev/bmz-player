@@ -210,7 +210,9 @@ fn bokutachi_enqueues_only_verified_new_native_scores_and_display_battles() {
                 opponent.id = NoteId(999);
                 chart.lane_notes[Lane::Key8.index()].push(opponent);
                 chart.total_notes = 2;
-                s.display_only_lane_mask = crate::screens::play_session::second_player_lane_mask();
+                s.display_only_lane_mask = crate::screens::play_session::second_player_lane_mask(
+                    s.chart.metadata.key_mode,
+                );
                 s.replay_lane_mask = Some(s.display_only_lane_mask);
                 s.replay_player = Some(bmz_gameplay::replay::ReplayPlayer::default());
                 if rejected == "bad-lanes" {
@@ -2439,7 +2441,7 @@ fn seven_to_nine_7k_rule_keeps_source_mode_for_result_and_ir() {
     );
 }
 
-fn session() -> GameSession {
+pub(crate) fn session() -> GameSession {
     let chart = Arc::new(chart());
     let timing_map = bmz_chart::timing::TimingMap::from_chart_timing_events(
         chart.metadata.initial_bpm,
@@ -2488,12 +2490,13 @@ fn session() -> GameSession {
         display_only_lane_mask: [false; bmz_core::lane::LANE_COUNT],
         autoplay: None,
         recent_inputs: Vec::new(),
-        lane_keyon_started_at: Default::default(),
-        lane_keyoff_started_at: Default::default(),
-        lane_key_hold: Default::default(),
-        lane_scratch_angle_delta_ms: Default::default(),
+        lane_keyon_started_at: std::array::from_fn(|_| Default::default()),
+        lane_keyoff_started_at: std::array::from_fn(|_| Default::default()),
+        lane_key_hold: std::array::from_fn(|_| Default::default()),
+        lane_scratch_angle_delta_ms: std::array::from_fn(|_| Default::default()),
+        scratch_motion: Default::default(),
         scratch_angle_last_render_at: None,
-        lane_auto_release_at: Default::default(),
+        lane_auto_release_at: std::array::from_fn(|_| Default::default()),
         recent_judgements: Vec::new(),
         recent_display_judgements: Vec::new(),
         last_miss_judgement_time: None,
@@ -2665,6 +2668,65 @@ fn all_ir_providers() -> IrConfig {
             })
             .collect();
     IrConfig { primary_provider: "bms-ir".to_string(), providers, ..IrConfig::default() }
+}
+
+#[test]
+fn replay_size_limit_preserves_local_replay_and_only_omits_oversized_uploads() {
+    let mut config = all_ir_providers();
+    config.providers.truncate(1);
+    config.primary_provider = config.providers[0].provider_key.clone();
+    config.providers[0].send_policy = crate::config::profile_config::IrSendPolicyConfig::Always;
+    for (events, include) in [(2, true), (52_000, false)] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = profile_paths(root.path());
+        let mut scores = open_score_db();
+        let mut network = open_network_db();
+        let mut s = session();
+        s.replay_recorder.events = (0..events)
+            .map(|i| bmz_core::replay::ReplayEvent {
+                applied_after: None,
+                lane: Lane::Key1,
+                kind: if i % 2 == 0 { InputKind::Press } else { InputKind::Release },
+                time: TimeUs(i * 20_000),
+                device_kind: InputDeviceKind::Keyboard,
+                scratch_direction: None,
+            })
+            .collect();
+        let finished = finish_session_result(
+            &mut scores,
+            &mut network,
+            FinishSessionResultRequest {
+                profile_paths: &paths,
+                replay_config: &ReplayConfig {
+                    auto_save: true,
+                    slot_rules: crate::config::profile_config::default_slot_rules(),
+                },
+                ir_config: &config,
+                session: &s,
+                played_at: 100,
+                applied_arrange: &AppliedArrange::default(),
+                source_ln_profile: ChartLnProfile::from_chart(&s.chart),
+                chart_length_ms: None,
+                play_duration_ms: None,
+                target_ex_score: None,
+                score_key: score_key(&s),
+                practice_mode: false,
+                finish_mode: FinishResultMode::Normal,
+            },
+        )
+        .unwrap();
+        let saved = &finished.stored;
+        let path = paths.root_dir.join(&saved.replay_path);
+        assert!(!saved.replay_save_failed);
+        assert_eq!(path.metadata().unwrap().len() <= 4 * 1024 * 1024, include);
+        let hash = bmz_updater::manifest::hash_file(&path).unwrap();
+        assert_eq!(saved.replay_sha256.as_ref(), Some(&hash));
+        let jobs = network.pending_ir_score_jobs(100, 10).unwrap();
+        assert_eq!(jobs.len(), 1);
+        let payload: crate::ir::types::IrScoreSubmission =
+            serde_json::from_str(&jobs[0].payload_json).unwrap();
+        assert_eq!(payload.replay.map(|r| r.hash), include.then_some(hash));
+    }
 }
 
 #[test]

@@ -39,9 +39,7 @@ use bmz_render::snapshot::{
 use bmz_video::VideoBgaDecoder;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::{
-    DeviceEvent, ElementState, MouseButton, MouseScrollDelta, StartCause, WindowEvent,
-};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::monitor::{MonitorHandle, VideoModeHandle};
@@ -84,10 +82,9 @@ use crate::config::settings_registry::SettingsEntryId;
 use crate::discord_presence::{DiscordPresence, DiscordPresenceConfig, DiscordPresenceHandle};
 use crate::generated_preview::fallback_preview_start_ms;
 use crate::i18n::{FluentArgs, Localizer};
+use crate::input::keyboard::Stroke;
 use crate::input::shared::SharedInputBackend;
-use crate::input::winit::{
-    W_KEYBOARD_DEVICE_ID, key_event_to_device_input, physical_key_to_control,
-};
+use crate::input::winit::{W_KEYBOARD_DEVICE_ID, physical_key_to_control};
 use crate::ir::table::{
     RIAN_TABLE_MANUAL_REFRESH_COOLDOWN, RIAN_TABLE_REFRESH_INTERVAL, RianTableIdentity,
     active_source_urls as active_rian_table_source_urls, is_rian_table_source,
@@ -232,6 +229,7 @@ mod input_resolve;
 mod input_runtime;
 mod integration_support;
 mod integrations;
+mod keyboard;
 mod maintenance;
 mod meta_image_animation;
 mod oraja_helper;
@@ -286,6 +284,8 @@ mod result_timing_support;
 mod rival_sync;
 mod runtime_state;
 mod scene_input;
+#[cfg(windows)]
+mod search_input;
 mod select_archive_preload;
 mod select_assets;
 #[path = "app/select_course_builder.rs"]
@@ -920,6 +920,7 @@ struct WinitApp {
     /// 実行中に Raw Input backend を生成し直すための常設 message bridge。
     raw_input_bridge: Option<crate::input::rawinput::RawInputBridge>,
     gamepad: Option<crate::input::capture::InputCapture>,
+    midi: crate::input::midi::MidiCapture,
     /// worker 完了時に main thread の redraw を起こすための winit user event proxy。
     event_proxy: EventLoopProxy<AppUserEvent>,
     event_loop_probe: Option<event_loop_probe::Probe>,
@@ -939,7 +940,8 @@ struct WinitApp {
     viewer_paused_play_elapsed: Option<TimeUs>,
     skip_result: bool,
     select: SelectRuntimeState,
-    play: PlayRuntimeState,
+    // The last play snapshot includes all lane buffers. Box it with the other play state once at startup.
+    play: Box<PlayRuntimeState>,
     result: Box<ResultRuntimeState>,
     jobs: AppJobs,
     integrations: IntegrationRuntimeState,

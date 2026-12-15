@@ -17,6 +17,8 @@ pub struct SkinReloadRequest {
     pub play9: bool,
     pub play10: bool,
     pub play14: bool,
+    pub play24: bool,
+    pub play48: bool,
     pub offsets: bool,
 }
 
@@ -36,6 +38,8 @@ impl SkinReloadRequest {
             || self.play9
             || self.play10
             || self.play14
+            || self.play24
+            || self.play48
     }
 
     pub fn any(self) -> bool {
@@ -57,6 +61,8 @@ impl SkinReloadRequest {
         self.play9 |= other.play9;
         self.play10 |= other.play10;
         self.play14 |= other.play14;
+        self.play24 |= other.play24;
+        self.play48 |= other.play48;
         self.offsets |= other.offsets;
     }
 }
@@ -271,8 +277,11 @@ pub struct SkinConfigMeta {
     pub play9: SceneSkinDefs,
     pub play10: SceneSkinDefs,
     pub play14: SceneSkinDefs,
+    pub play24: SceneSkinDefs,
+    pub play48: SceneSkinDefs,
     pub battle5: SceneSkinDefs,
     pub battle7: SceneSkinDefs,
+    pub battle24: SceneSkinDefs,
     pub result: SceneSkinDefs,
     pub course_result: SceneSkinDefs,
 }
@@ -291,8 +300,11 @@ pub struct SkinCatalog {
     pub play9: Vec<SkinCandidate>,
     pub play10: Vec<SkinCandidate>,
     pub play14: Vec<SkinCandidate>,
+    pub play24: Vec<SkinCandidate>,
+    pub play48: Vec<SkinCandidate>,
     pub battle5: Vec<SkinCandidate>,
     pub battle7: Vec<SkinCandidate>,
+    pub battle24: Vec<SkinCandidate>,
     pub result: Vec<SkinCandidate>,
     pub course_result: Vec<SkinCandidate>,
 }
@@ -372,6 +384,7 @@ pub struct EguiRunContext<'a, 'practice> {
     pub arena: &'a mut crate::arena::ArenaSlot,
     /// 現在の backend が認識しているゲームパッド一覧。未初期化時は空。
     pub connected_gamepads: &'a [crate::input::gamepad::ConnectedGamepad],
+    pub active_keyboard_backend: &'static str,
     pub active_gamepad_backend: Option<&'static str>,
     pub audio_stream_info: Option<&'a bmz_audio::backend::cpal::CpalStreamInfo>,
     pub audio_open_error: Option<&'a str>,
@@ -589,6 +602,11 @@ pub struct SongScanRequest {
 
 /// egui の状態管理とフレーム構築を担うレイヤ。
 pub struct EguiLayer {
+    pub(super) text_focus: bool,
+    #[cfg(windows)]
+    pub(super) deferred_editor: Vec<egui::Event>,
+    #[cfg(windows)]
+    pub(super) raw_keys: std::collections::HashSet<egui::Key>,
     pub(super) ctx: egui::Context,
     pub(super) state: egui_winit::State,
     /// egui の未指定テキストで最優先する地域別 CJK coverage。
@@ -656,6 +674,8 @@ pub struct EguiLayer {
     /// BMZ メニュー: OS のファイルマネージャでディレクトリを開いた直近結果。
     pub(super) directory_open_status: Option<DirectoryOpenStatus>,
     pub(super) storage_description: Option<StorageDescription>,
+    /// BMZ メニュー「保存先」: キャッシュの削除の確認・実行・結果。
+    pub(super) cache_cleanup: Option<Box<CacheCleanupUi>>,
     /// renderer を作り直したため、次のフレームで managed texture を全体送信する。
     pub(super) textures_lost: bool,
 }
@@ -696,6 +716,8 @@ pub(super) struct EguiKeyConfigStatus {
 
 #[derive(Debug)]
 pub(super) struct EguiKeyConfigUiState {
+    pub(super) midi: crate::input::midi::MidiStatus,
+    pub(super) reconnect_midi: bool,
     pub(super) section: EguiKeyConfigSection,
     pub(super) slot: KeyBindingSlot,
     pub(super) listening: Option<EguiKeyConfigListenTarget>,
@@ -705,6 +727,8 @@ pub(super) struct EguiKeyConfigUiState {
 impl Default for EguiKeyConfigUiState {
     fn default() -> Self {
         Self {
+            midi: Default::default(),
+            reconnect_midi: false,
             section: EguiKeyConfigSection::CommonSelect,
             slot: KeyBindingSlot::KeyboardPrimary,
             listening: None,
@@ -728,6 +752,14 @@ pub enum EguiKeyConfigInput {
     /// 入力待ちのスロットと違う種類の機器が押された。割り当てず、入力待ちも続ける。
     WrongDevice(crate::config::key_config::KeyConfigDeviceKind),
     Action(EguiKeyConfigAction),
+}
+
+/// 「キャッシュを削除」の段階。
+#[derive(Debug)]
+pub(super) enum CacheCleanupUi {
+    Confirming,
+    Running(std::sync::mpsc::Receiver<crate::cache_cleanup::CacheCleanup>),
+    Done(crate::cache_cleanup::CacheCleanup),
 }
 
 #[derive(Debug, Clone)]

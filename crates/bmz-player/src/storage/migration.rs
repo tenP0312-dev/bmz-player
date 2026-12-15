@@ -711,6 +711,31 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_migration_only_retries_failed_bmson_files_including_archives() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let before = LIBRARY_MIGRATIONS
+            .partition_point(|m| m.version < library::KEYBOARD_BMSON_REIMPORT_VERSION);
+        run_migrations(&mut conn, &LIBRARY_MIGRATIONS[..before]).unwrap();
+        for (path, status) in [
+            ("normal.bmson", "Failed"),
+            ("set.zip!/folder/keys.BMSON", "Failed"),
+            ("ok.bmson", "Parsed"),
+            ("other.bms", "Failed"),
+        ] {
+            conn.execute("INSERT INTO chart_files (path, file_size, modified_at, md5, sha256, scanned_at, parse_status, failed_import_version) VALUES (?1, 100, 123, '', '', 1, ?2, 13)", (path,status)).unwrap();
+        }
+        run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
+        let versions: Vec<i32> = conn
+            .prepare("SELECT failed_import_version FROM chart_files ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(versions, [-2, -2, 13, 13]);
+    }
+
+    #[test]
     fn base62_migration_reimports_only_charts_with_base_warnings() {
         use crate::config::app_config::{PathEntry, ScanConfig};
         use crate::storage::library_db::{CHART_IMPORT_VERSION, LibraryDatabase};
@@ -800,6 +825,77 @@ mod tests {
         assert_eq!((summary.imported, summary.skipped), (1, 2));
         assert_eq!(chart(&db, "padded"), plain);
         assert_eq!(scan(&mut db).skipped, 3);
+    }
+
+    #[test]
+    fn bmson_sound_migration_reimports_only_charts_with_exhausted_wav_ids() {
+        check_bmson_sound_migration(library::BASE62_REIMPORT_VERSION);
+    }
+
+    #[test]
+    fn bmson_sound_migration_reaches_databases_updated_by_early_keyboard_builds() {
+        check_bmson_sound_migration(library::KEYBOARD_BMSON_REIMPORT_VERSION);
+    }
+
+    fn check_bmson_sound_migration(old_version: i32) {
+        use crate::config::app_config::{AppConfig, PathEntry};
+        use crate::storage::library_db::LibraryDatabase;
+        let folder = tempfile::tempdir().unwrap();
+        let songs = folder.path().join("songs");
+        std::fs::create_dir(&songs).unwrap();
+        for title in ["affected", "other"] {
+            let json = r#"{"version":"1.0.0","info":{"title":"TITLE","artist":"a","genre":"g",
+                "level":1,"init_bpm":120,"resolution":240,"mode_hint":"beat-7k"},
+                "sound_channels":[{"name":"a.wav","notes":[{"x":1,"y":0,"l":0,"c":false}]}]}"#;
+            std::fs::write(songs.join(format!("{title}.bmson")), json.replace("TITLE", title))
+                .unwrap();
+        }
+        let path = folder.path().join("library.db");
+        let mut conn = Connection::open(&path).unwrap();
+        let before = LIBRARY_MIGRATIONS
+            .partition_point(|m| m.version < library::BMSON_SOUND_REIMPORT_VERSION);
+        run_migrations(&mut conn, &LIBRARY_MIGRATIONS[..before]).unwrap();
+        drop(conn);
+        let roots = [PathEntry {
+            path: songs.to_string_lossy().into_owned(),
+            enabled: true,
+            recursive: true,
+        }];
+        let scan = |db: &mut LibraryDatabase| {
+            crate::storage::scan::scan_song_roots(
+                db,
+                &roots,
+                &AppConfig::default().scan,
+                1_700_000_047,
+                false,
+            )
+            .unwrap()
+            .summary
+        };
+        let mut db = LibraryDatabase::open(&path).unwrap();
+        assert_eq!(scan(&mut db).imported, 2);
+        db.conn().execute_batch("INSERT INTO chart_import_warnings (chart_file_id, code, message, created_at)
+            SELECT links.chart_file_id, CASE charts.title WHEN 'affected' THEN 'BmsonToBmsWavObjIdOutOfRange'
+                ELSE 'BmsonToBmsBgaEventObjIdOutOfRange' END, 'legacy warning', 0
+            FROM chart_file_links links JOIN charts ON charts.id = links.chart_id;").unwrap();
+        assert_eq!(scan(&mut db).skipped, 2);
+        db.conn().pragma_update(None, "user_version", old_version).unwrap();
+        drop(db);
+
+        migrate_library_db(&path).unwrap();
+        let mut db = LibraryDatabase::open(&path).unwrap();
+        let summary = scan(&mut db);
+        assert_eq!((summary.imported, summary.skipped), (1, 1));
+        let remaining: String = db
+            .conn()
+            .query_row(
+                "SELECT code FROM chart_import_warnings WHERE message = 'legacy warning'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, "BmsonToBmsBgaEventObjIdOutOfRange");
+        assert_eq!(scan(&mut db).skipped, 2);
     }
 
     #[test]
@@ -1038,6 +1134,7 @@ mod tests {
                 id INTEGER PRIMARY KEY,
                 root_id INTEGER,
                 path TEXT NOT NULL UNIQUE,
+                parse_status TEXT NOT NULL DEFAULT 'Parsed',
                 scanned_at INTEGER NOT NULL
             );
             CREATE TABLE charts (
@@ -1208,6 +1305,7 @@ mod tests {
                 id INTEGER PRIMARY KEY,
                 root_id INTEGER,
                 path TEXT NOT NULL UNIQUE,
+                parse_status TEXT NOT NULL DEFAULT 'Parsed',
                 scanned_at INTEGER NOT NULL
              );
              CREATE TABLE roots (
@@ -1269,6 +1367,7 @@ mod tests {
                 id INTEGER PRIMARY KEY,
                 root_id INTEGER,
                 path TEXT NOT NULL UNIQUE,
+                parse_status TEXT NOT NULL DEFAULT 'Parsed',
                 scanned_at INTEGER NOT NULL
              );
              CREATE TABLE roots (

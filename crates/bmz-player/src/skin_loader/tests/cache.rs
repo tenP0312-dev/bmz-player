@@ -109,7 +109,7 @@ fn lr2_continue_source_changes_invalidate_document_cache() {
             id: "0".into(),
             path: root.join(name).to_string_lossy().into_owned(),
             lr2_color_key: Some(key),
-            corner_color_key: false,
+            ..Default::default()
         };
         let state = LuaLoadRuntimeState {
             lr2_continue_assets: bmz_skin::Lr2ContinueAssets {

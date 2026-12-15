@@ -7,6 +7,7 @@ import type {
   IrRankingEntry,
   IrRankingScope,
   IrScoreHistoryResult,
+  SelfChartScoreDeleteSummary,
 } from '~~/bmz-ir-web/shared/types/ir'
 import { readDifficultyFilter } from '~~/bmz-ir-web/shared/utils/difficulty_filter'
 
@@ -178,18 +179,6 @@ const {
   () => ({ ...ruleQuery.value, scope: 'self' }),
 )
 
-interface ChartDeleteSummaryResponse {
-  chart_sha256: string
-  total_count: number
-  buckets: Array<{
-    ln_policy: string
-    double_option: IrDoubleOption
-    rule_mode: string
-    scoring: string
-    count: number
-  }>
-}
-
 const toast = useToast()
 const chartDeleteModalOpen = ref(false)
 const chartDeleteScope = ref<'bucket' | 'all_buckets'>('bucket')
@@ -202,9 +191,15 @@ const chartDeleteDoubleOptions: Array<{ label: string; value: IrDoubleOption }> 
 const confirmAllBucketsDelete = ref(false)
 const chartDeletePending = ref(false)
 const chartDeleteError = ref('')
-const chartDeleteSummary = ref<ChartDeleteSummaryResponse | null>(null)
+const chartDeleteSummary = ref<SelfChartScoreDeleteSummary | null>(null)
 const chartDeleteSummaryPending = ref(false)
 const chartDeleteSummaryError = ref('')
+
+watch([sha256, () => user.value?.id], () => {
+  chartDeleteModalOpen.value = false
+  chartDeleteSummary.value = null
+  confirmAllBucketsDelete.value = false
+})
 
 const singleDeleteTarget = ref<IrScoreHistoryResult['scores'][number] | null>(null)
 const singleDeleteModalOpen = computed({
@@ -274,6 +269,8 @@ const selectedDeleteCount = computed<number | null>(() => {
 
 const canConfirmChartDelete = computed(() => {
   if (chartDeletePending.value || chartDeleteSummaryPending.value) return false
+  if (chartDeleteSummary.value?.chart_sha256 !== sha256.value) return false
+  if (chartDeleteSummary.value.player_id !== user.value?.id) return false
   if (selectedDeleteCount.value === null || selectedDeleteCount.value <= 0) return false
   if (chartDeleteScope.value === 'bucket') {
     return Boolean(explicitBucketTarget.value)
@@ -287,9 +284,14 @@ async function loadChartDeleteSummary() {
   chartDeleteSummaryError.value = ''
   chartDeleteSummary.value = null
   try {
-    chartDeleteSummary.value = await $fetch<ChartDeleteSummaryResponse>(
+    const summary = await $fetch<SelfChartScoreDeleteSummary>(
       `/api/v1/charts/${sha256.value}/self-scores-summary`,
     )
+    if (summary.player_id !== user.value?.id) {
+      chartDeleteSummaryError.value = t('scoreDelete.accountChanged')
+      return
+    }
+    chartDeleteSummary.value = summary
   } catch {
     chartDeleteSummaryError.value = t('scoreDelete.summaryLoadFailed')
   } finally {
@@ -317,7 +319,8 @@ async function refreshAfterScoreDeletion() {
 }
 
 async function executeChartScoreDelete() {
-  if (!canConfirmChartDelete.value) return
+  const summary = chartDeleteSummary.value
+  if (!summary || !canConfirmChartDelete.value) return
   chartDeletePending.value = true
   chartDeleteError.value = ''
   try {
@@ -326,8 +329,11 @@ async function executeChartScoreDelete() {
         ? { scope: 'bucket', ...explicitBucketTarget.value }
         : { scope: 'all_buckets' }
     const result = await $fetch<{ deleted_count: number }>(
-      `/api/v1/charts/${sha256.value}/self-scores`,
-      { method: 'DELETE', body },
+      `/api/v1/charts/${summary.chart_sha256}/self-scores`,
+      {
+        method: 'DELETE',
+        body: { ...body, player_id: summary.player_id, revision: summary.revision },
+      },
     )
     chartDeleteModalOpen.value = false
     await refreshAfterScoreDeletion()
@@ -336,6 +342,12 @@ async function executeChartScoreDelete() {
       color: 'success',
     })
   } catch (error) {
+    if ((error as { statusCode?: number })?.statusCode === 409) {
+      confirmAllBucketsDelete.value = false
+      await loadChartDeleteSummary()
+      chartDeleteError.value = chartDeleteSummaryError.value ? '' : t('scoreDelete.historyChanged')
+      return
+    }
     chartDeleteError.value =
       (error as { data?: { message?: string }; statusMessage?: string })?.data?.message ||
       (error as { statusMessage?: string })?.statusMessage ||

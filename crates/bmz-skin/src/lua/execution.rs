@@ -79,11 +79,7 @@ pub(super) fn execute_lua_skin(
         virtual_io_files,
         Some(header_dependencies.clone()),
     )?;
-    let header = header_lua
-        .load(&source)
-        .set_name(input.to_string_lossy().as_ref())
-        .set_mode(ChunkMode::Text)
-        .eval::<Value>()
+    let header = eval_skin_source(&header_lua, &source, &input.to_string_lossy())
         .with_context(|| format!("failed to execute lua skin header: {}", input.display()))?;
     // Only actual header execution contributes dimensions. Header callback
     // inference below must not turn runtime-only reads into load dependencies.
@@ -107,6 +103,12 @@ pub(super) fn execute_lua_skin(
     let skin_named_files = skin_named_files_from_header(path_context, &header_json, files);
     let skin_offsets = skin_config_offsets_from_header(&header_json, runtime_state);
     let mut resolved_runtime_state = runtime_state.clone();
+    // Build the same complete destination list in both VMs. Runtime callbacks
+    // are resolved by their original array indices, including after this table.
+    let dead_point = kaleid_result::layout(&header_json, &skin_options, runtime_state);
+    if dead_point.is_some() {
+        resolved_runtime_state.event_index_values.insert(40, 5);
+    }
     resolved_runtime_state.offset_id_values.clear();
     for (name, id) in skin_offset_definitions_from_header(&header_json) {
         resolved_runtime_state
@@ -144,12 +146,14 @@ pub(super) fn execute_lua_skin(
     )?;
     let skin_enabled_options = skin_config_enabled_options_from_header(&header_json, &skin_options);
     install_skin_config_enabled_options(&lua, &skin_enabled_options, Some(dependencies.clone()))?;
-    let value = lua
-        .load(&source)
-        .set_name(input.to_string_lossy().as_ref())
-        .set_mode(ChunkMode::Text)
-        .eval::<Value>()
+    let value = eval_skin_source(&lua, &source, &input.to_string_lossy())
         .with_context(|| format!("failed to execute lua skin: {}", input.display()))?;
+    let native_panel = value
+        .as_table()
+        .is_some_and(|t| t.raw_get::<Option<Table>>("resultPanel").ok().flatten().is_some());
+    if native_panel {
+        lua.set_app_data(NativeResultPanel);
+    }
     // The initial panel belongs to scene load. Probes may run callbacks that
     // change it while simulating a different runtime state.
     let initial_result_panel =
@@ -187,7 +191,7 @@ pub(super) fn execute_lua_skin(
     if let JsonValue::Object(ref mut root) = json {
         postprocess_lua_skin_json(root, &mut warnings);
 
-        if let Some(panel) = result_panel_default {
+        if !native_panel && let Some(panel) = result_panel_default {
             root.insert(
                 "resultPanelDefault".to_string(),
                 JsonValue::Number(JsonNumber::from(panel)),
@@ -343,7 +347,11 @@ pub(super) fn execute_lua_skin(
             skin_files: &skin_files,
             skin_file_dependency_names: &skin_file_dependency_names_from_header(&header_json),
             skin_offsets: &skin_offsets,
-            runtime_state,
+            runtime_state: if dead_point.is_some() {
+                &resolved_runtime_state
+            } else {
+                runtime_state
+            },
             virtual_io_files,
             runtime_callbacks: &runtime_callbacks,
             declarative_custom_event_ids: &declarative_custom_event_ids,
@@ -363,6 +371,13 @@ pub(super) fn execute_lua_skin(
     // A cached document cannot safely clone its sidecar VM. Keeping runtime
     // callback documents out of the document cache preserves registry/VM IDs.
     dependencies.opaque |= needs_runtime;
+    if let Some(layout) = dead_point {
+        // The synthetic HAZARD value is not a load dependency.
+        dependencies.event_index_values.remove(&40);
+        if kaleid_result::add_compact_layout(&mut json, layout).is_none() {
+            warnings.push("unrecognized Kaleid Dead Point layout".into());
+        }
+    }
     // Only a completed load changes the files later loads read back.
     {
         let probe =
@@ -436,11 +451,7 @@ pub(super) fn build_lua_skin_runtime(request: LuaSkinRuntimeRequest<'_>) -> Resu
         true;
     install_skin_config_enabled_options(&lua, skin_config_enabled_options, None)?;
     let main_state_dispatch = install_runtime_main_state_dispatch(&lua)?;
-    let value = lua
-        .load(source)
-        .set_name(input.to_string_lossy().as_ref())
-        .set_mode(ChunkMode::Text)
-        .eval::<Value>()
+    let value = eval_skin_source(&lua, source, &input.to_string_lossy())
         .with_context(|| format!("failed to execute runtime Lua skin: {}", input.display()))?;
     apply_lua_scene_boolean_state(&lua, runtime_state, None)?;
     // This `main` repeated the document load's writes; callbacks write for real.
@@ -522,7 +533,16 @@ pub(super) fn build_lua_skin_runtime(request: LuaSkinRuntimeRequest<'_>) -> Resu
             }
         }
     }
-    let result_panel_bindings = Arc::new(LuaResultPanelBindings::new(&lua, &callbacks));
+    let result_panel_bindings = Arc::new(
+        if value
+            .as_table()
+            .is_some_and(|t| t.raw_get::<Option<Table>>("resultPanel").ok().flatten().is_some())
+        {
+            LuaResultPanelBindings::default()
+        } else {
+            LuaResultPanelBindings::new(&lua, &callbacks)
+        },
+    );
     let custom_events = lua_custom_events_from_root(&value, declarative_custom_event_ids)
         .with_context(|| format!("failed to read Lua customEvents: {}", input.display()))?;
     let events = Arc::new(LuaRuntimeEvents::new(input, Some(path_context.clone()), custom_events));

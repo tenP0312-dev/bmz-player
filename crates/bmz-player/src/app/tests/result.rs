@@ -315,6 +315,7 @@ fn system_sound_normalization_poll_preserves_set_load_and_rejects_stale_results(
         entry_summaries: Vec::new(),
         entry_arranges: Vec::new(),
         floating_hispeed_used: false,
+        stage_replays: Vec::new(),
         total_ex_score: 0,
         max_ex_score: 0,
         total_notes: 0,
@@ -901,7 +902,9 @@ fn result_lua_load_selects_lane_assets_from_the_finished_score() {
         Some(ResultLaneScore { notes: 0, ex_score: 0, bp: 0, auto_scratch: false });
     scores[Lane::Scratch.index()] =
         Some(ResultLaneScore { notes: 0, ex_score: 0, bp: 0, auto_scratch: true });
-    for (lanes, expected) in [(Default::default(), None), (scores, Some("AA 83.3%"))] {
+    for (lanes, expected) in
+        [([None; bmz_core::lane::LANE_COUNT], None), (scores, Some("AA 83.3%"))]
+    {
         let runtime = lua_runtime_state_for_result(
             false,
             None,
@@ -957,7 +960,7 @@ fn result_lua_next_rank_matches_rendering_before_skin_load() {
             false,
             summary.key_mode,
             values,
-            Default::default(),
+            [None; bmz_core::lane::LANE_COUNT],
             "test",
         );
         assert_eq!(runtime.number_values.get(&154), Some(&expected));
@@ -1130,7 +1133,7 @@ fn result_lr2_red_belt_selects_rank_assets_when_available() {
         false,
         KeyMode::K7,
         BTreeMap::new(),
-        Default::default(),
+        [None; bmz_core::lane::LANE_COUNT],
         "test",
     );
     for (score, rank) in [(800, "AAA"), (700, "AA")] {
@@ -1176,7 +1179,7 @@ fn result_load_state_selects_normal_lr2_bga_layout_includes() {
             false,
             key_mode,
             BTreeMap::new(),
-            Default::default(),
+            [None; bmz_core::lane::LANE_COUNT],
             "test",
         );
         for finished in [false, true] {
@@ -1217,7 +1220,7 @@ fn result_lr2_3r_loads_with_app_state_when_available() {
         false,
         KeyMode::K7,
         BTreeMap::new(),
-        Default::default(),
+        [None; bmz_core::lane::LANE_COUNT],
         "test",
     );
     let decoded = crate::skin_loader::decode_beatoraja_skin_request(
@@ -1255,7 +1258,7 @@ fn result_lua_runtime_state_exposes_scene_options() {
         true,
         KeyMode::K7,
         BTreeMap::new(),
-        Default::default(),
+        [None; bmz_core::lane::LANE_COUNT],
         "Player",
     );
     assert_eq!(online.option_values.get(&50), Some(&false));
@@ -1277,7 +1280,7 @@ fn result_lua_runtime_state_exposes_scene_options() {
         false,
         KeyMode::K5,
         BTreeMap::new(),
-        Default::default(),
+        [None; bmz_core::lane::LANE_COUNT],
         "Player",
     );
     assert_eq!(offline.option_values.get(&50), Some(&true));
@@ -1375,6 +1378,8 @@ fn skin_video_source_runtime_visibility_follows_result_rank_op() {
             decoder: None,
             last_pts: None,
             loop_start_us: 0,
+            options: Default::default(),
+            poster: None,
             active: gating.active,
             gating_op_sets: gating.op_sets,
             enabled_options: document.enabled_options(),
@@ -1583,6 +1588,56 @@ fn result_panel_toggle_requires_supported_skin_and_ir() {
     assert_eq!(toggled_result_panel(0, true, true), None);
     assert_eq!(toggled_result_panel(1, false, true), None);
     assert_eq!(toggled_result_panel(1, true, false), None);
+}
+
+#[test]
+fn native_result_panel_input_modes() {
+    use bmz_render::skin::{ResultPanelArrows, ResultPanelConfig};
+    for kind in [7, 15] {
+        let document: SkinDocument =
+            serde_json::from_value(serde_json::json!({"type":kind, "resultPanel":{}})).unwrap();
+        assert!(result_panel_supported(&document));
+        let config = document.result_panel.unwrap();
+        assert_eq!(config, ResultPanelConfig::default());
+        let e2 = resolve_named(&default_select_keys(), "Button10");
+        assert_eq!(result_panel_action(&e2, config), Some(ResultSkinClickAction::TogglePanel));
+        assert_eq!(
+            result_panel_action(
+                &e2,
+                ResultPanelConfig { toggle: bmz_render::skin::ResultPanelToggle::None, ..config }
+            ),
+            None
+        );
+        assert_eq!(resolved_result_panel(0, config, true), 2);
+        let ranking =
+            ResultPanelConfig { default: bmz_render::skin::ResultPanelDefault::Ranking, ..config };
+        assert_eq!(resolved_result_panel(0, ranking, true), 1);
+        assert_eq!(resolved_result_panel(0, ranking, false), 2);
+        let offline = resolved_result_panel(1, ranking, false);
+        assert_eq!(offline, 2);
+        assert_eq!(resolved_result_panel(offline, ranking, true), 2);
+        for (key, panel) in [("ArrowLeft", 2), ("ArrowRight", 1)] {
+            let key = resolve_named(&default_select_keys(), key);
+            assert_eq!(
+                result_panel_action(&key, config),
+                Some(ResultSkinClickAction::SetPanel(panel))
+            );
+            assert_eq!(
+                result_panel_action(
+                    &key,
+                    ResultPanelConfig { arrows: ResultPanelArrows::Toggle, ..config }
+                ),
+                Some(ResultSkinClickAction::TogglePanel)
+            );
+            assert_eq!(
+                result_panel_action(
+                    &key,
+                    ResultPanelConfig { arrows: ResultPanelArrows::None, ..config }
+                ),
+                None
+            );
+        }
+    }
 }
 
 #[test]

@@ -243,7 +243,8 @@ pub fn bmz_lane(mode: KeyMode, index: usize) -> Option<Lane> {
             15 => Some(Lane::Scratch2),
             _ => None,
         },
-        KeyMode::K4 | KeyMode::K6 | KeyMode::K8 => None,
+        // beatoraja の曲 DB の mode は 5 / 7 / 9 / 10 / 14 だけを取り込む（`key_mode_from_beatoraja`）。
+        KeyMode::K4 | KeyMode::K6 | KeyMode::K8 | KeyMode::K24 | KeyMode::K48 => None,
     }
 }
 
@@ -301,7 +302,7 @@ pub fn parse_speed_changes(value: &str) -> Vec<ChartSpeedChange> {
     }
 }
 
-/// `lanenotes`：レーンごとに `通常,LN,地雷`。BMZ のレーン番号（`Lane::ALL` の 16 個）に直す。
+/// `lanenotes`：レーンごとに `通常,LN,地雷`。BMZ のレーン番号（モードのレーン数ぶん）に直す。
 /// 形が合わなければ `None`。
 pub fn parse_lane_notes(value: &str, mode: KeyMode) -> Option<Vec<ChartLaneNotes>> {
     let numbers: Option<Vec<u32>> =
@@ -310,7 +311,8 @@ pub fn parse_lane_notes(value: &str, mode: KeyMode) -> Option<Vec<ChartLaneNotes
     if numbers.is_empty() || numbers.len() % 3 != 0 {
         return None;
     }
-    let mut lanes: Vec<ChartLaneNotes> = Lane::ALL
+    // BMZ のスキャン（`ChartAnalysis::from_chart_with_total`）と同じく、モードのレーン数だけ持つ。
+    let mut lanes: Vec<ChartLaneNotes> = Lane::ALL[..mode.pattern_len()]
         .iter()
         .map(|lane| ChartLaneNotes { lane_index: lane.index() as u8, ..Default::default() })
         .collect();

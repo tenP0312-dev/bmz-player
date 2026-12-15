@@ -3,11 +3,12 @@ macro_rules! skin_document_render_graph_visualizer_methods {
         fn hiterror_visualizer_render_items(
             &self,
             visualizer: &SkinHitErrorVisualizerDef,
+            sources: &HashMap<String, SkinDocumentTexture>,
             destination: &SkinDestinationDef,
             frame: ResolvedSkinFrame,
             state: &SkinDrawState,
         ) -> Vec<SkinRenderItem> {
-            graph::hiterror_visualizer_items(self, visualizer, destination, frame, state)
+            graph::hiterror_visualizer_items(self, visualizer, sources, destination, frame, state)
         }
 
         fn gaugegraph_render_items(
@@ -45,6 +46,17 @@ macro_rules! skin_document_render_graph_visualizer_methods {
                     uncached_filtered_points.as_deref().filter(|filtered| !filtered.is_empty())
                 })
                 .unwrap_or(points);
+            let points = if graph.stage == 0 {
+                points
+            } else {
+                let range = state
+                    .result_gauge_graph_type
+                    .and_then(|kind| {
+                        cache.as_deref_mut()?.gauge_stage_range(kind, graph.stage, points)
+                    })
+                    .unwrap_or_else(|| gaugegraph_stage_range(points, graph.stage));
+                &points[range]
+            };
             if points.is_empty() {
                 return Vec::new();
             }
@@ -81,6 +93,7 @@ macro_rules! skin_document_render_graph_visualizer_methods {
             };
             let completed = render_progress >= 1.0;
             let key = graph_revision.map(|graph_revision| ResultGaugeGraphRectBatchCacheKey {
+                stage: graph.stage,
                 destination_index,
                 frame: frame.geometry_cache_frame(),
                 graph_revision,
@@ -106,11 +119,22 @@ macro_rules! skin_document_render_graph_visualizer_methods {
         fn timing_visualizer_render_items(
             &self,
             visualizer: &SkinTimingVisualizerDef,
+            sources: &HashMap<String, SkinDocumentTexture>,
             destination: &SkinDestinationDef,
             frame: ResolvedSkinFrame,
             state: &SkinDrawState,
             timing_points: &[crate::snapshot::ResultTimingPoint],
         ) -> Vec<SkinRenderItem> {
+            if state.play_screen {
+                return graph::play_timing_items(
+                    self,
+                    visualizer,
+                    sources,
+                    destination,
+                    frame,
+                    state,
+                );
+            }
             if timing_points.is_empty() {
                 return Vec::new();
             }

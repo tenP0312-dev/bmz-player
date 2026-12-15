@@ -132,7 +132,7 @@ pub struct JudgeRankSpec {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JudgeRankKind {
-    /// BMS `#RANK` index.
+    /// BMS `#RANK` index, also used for BMSON `judge_rank` 0..=4.
     BmsRank,
     /// BMS `#DEFEXRANK` percent, scaled against the mode's normal rank.
     DefExRank,
@@ -193,6 +193,17 @@ impl Default for ChartMetadata {
             long_note_mode: LongNoteMode::default(),
             long_note_mode_defined: false,
         }
+    }
+}
+
+/// beatoraja default #TOTAL for the resolved number of scored notes.
+/// BMSON percentages are relative to this value, including counted CN/HCN ends.
+pub fn beatoraja_default_total(mode: KeyMode, total_notes: u32) -> f64 {
+    let n = f64::from(total_notes);
+    if mode.is_keyboard() {
+        300.0_f64.max(7.605 * (n + 100.0) / (0.01 * n + 6.5))
+    } else {
+        260.0_f64.max(7.605 * n / (0.01 * n + 6.5))
     }
 }
 

@@ -15,7 +15,7 @@ impl Default for Lr2SkinTarget {
 impl Lr2SkinTarget {
     /// Every BMZ skin slot, in the BMZ menu's order. The select screen's settings
     /// folder lists these; LR2 buttons reach only those with a button id.
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 17] = [
         Self(SkinSlot::Select),
         Self(SkinSlot::Decide),
         Self(SkinSlot::Result),
@@ -28,8 +28,11 @@ impl Lr2SkinTarget {
         Self(SkinSlot::Play9),
         Self(SkinSlot::Play10),
         Self(SkinSlot::Play14),
+        Self(SkinSlot::Play24),
+        Self(SkinSlot::Play48),
         Self(SkinSlot::Battle5),
         Self(SkinSlot::Battle7),
+        Self(SkinSlot::Battle24),
     ];
 
     /// A stable key for settings folder paths.
@@ -47,6 +50,9 @@ impl Lr2SkinTarget {
             SkinSlot::Play9 => "play9",
             SkinSlot::Play10 => "play10",
             SkinSlot::Play14 => "play14",
+            SkinSlot::Play24 => "play24",
+            SkinSlot::Play48 => "play48",
+            SkinSlot::Battle24 => "battle24",
             SkinSlot::Battle5 => "battle5",
             SkinSlot::Battle7 => "battle7",
             SkinSlot::Result => "result",
@@ -92,7 +98,7 @@ impl Lr2SkinTarget {
         switch_skin_slot(skin, self.0, app_paths, path.to_string())
     }
 
-    /// LR2 buttons 170..185. KEYCONFIG, SKINSELECT, SOUNDSET, THEME and BATTLE9
+    /// LR2 buttons 170..185 and beatoraja 386..388. KEYCONFIG, SKINSELECT, SOUNDSET, THEME and BATTLE9
     /// have no BMZ skin slot.
     pub(crate) fn from_button(button: i32) -> Option<Self> {
         Some(Self(match button {
@@ -107,6 +113,9 @@ impl Lr2SkinTarget {
             182 => SkinSlot::Battle7,
             183 => SkinSlot::Battle5,
             185 => SkinSlot::CourseResult,
+            386 => SkinSlot::Play24,
+            387 => SkinSlot::Play48,
+            388 => SkinSlot::Battle24,
             _ => return None,
         }))
     }
@@ -124,6 +133,9 @@ impl Lr2SkinTarget {
             SkinSlot::Battle7 => 182,
             SkinSlot::Battle5 => 183,
             SkinSlot::CourseResult => 185,
+            SkinSlot::Play24 => 386,
+            SkinSlot::Play48 => 387,
+            SkinSlot::Battle24 => 388,
             SkinSlot::Play4
             | SkinSlot::Play6
             | SkinSlot::Play8
@@ -188,27 +200,6 @@ impl Lr2SkinTarget {
     }
 }
 
-fn slot_candidates(catalog: &SkinCatalog, slot: SkinSlot) -> &[SkinCandidate] {
-    match slot {
-        SkinSlot::Select => &catalog.select,
-        SkinSlot::Decide => &catalog.decide,
-        SkinSlot::Title => &catalog.title,
-        SkinSlot::ModeSelect => &catalog.mode_select,
-        SkinSlot::Play4 => &catalog.play4,
-        SkinSlot::Play5 => &catalog.play5,
-        SkinSlot::Play6 => &catalog.play6,
-        SkinSlot::Play7 => &catalog.play7,
-        SkinSlot::Play8 => &catalog.play8,
-        SkinSlot::Play9 => &catalog.play9,
-        SkinSlot::Play10 => &catalog.play10,
-        SkinSlot::Play14 => &catalog.play14,
-        SkinSlot::Battle5 => &catalog.battle5,
-        SkinSlot::Battle7 => &catalog.battle7,
-        SkinSlot::Result => &catalog.result,
-        SkinSlot::CourseResult => &catalog.course_result,
-    }
-}
-
 fn slot_options(skin: &SkinConfig, slot: SkinSlot) -> &BTreeMap<String, String> {
     match slot {
         SkinSlot::Select => &skin.select_options,
@@ -223,8 +214,11 @@ fn slot_options(skin: &SkinConfig, slot: SkinSlot) -> &BTreeMap<String, String> 
         SkinSlot::Play9 => &skin.play9_options,
         SkinSlot::Play10 => &skin.play10_options,
         SkinSlot::Play14 => &skin.play14_options,
+        SkinSlot::Play24 => &skin.play24_options,
+        SkinSlot::Play48 => &skin.play48_options,
         SkinSlot::Battle5 => &skin.battle5_options,
         SkinSlot::Battle7 => &skin.battle7_options,
+        SkinSlot::Battle24 => &skin.battle24_options,
         SkinSlot::Result => &skin.result_options,
         SkinSlot::CourseResult => &skin.course_result_options,
     }
@@ -244,8 +238,11 @@ fn slot_files(skin: &SkinConfig, slot: SkinSlot) -> &BTreeMap<String, String> {
         SkinSlot::Play9 => &skin.play9_files,
         SkinSlot::Play10 => &skin.play10_files,
         SkinSlot::Play14 => &skin.play14_files,
+        SkinSlot::Play24 => &skin.play24_files,
+        SkinSlot::Play48 => &skin.play48_files,
         SkinSlot::Battle5 => &skin.battle5_files,
         SkinSlot::Battle7 => &skin.battle7_files,
+        SkinSlot::Battle24 => &skin.battle24_files,
         SkinSlot::Result => &skin.result_files,
         SkinSlot::CourseResult => &skin.course_result_files,
     }

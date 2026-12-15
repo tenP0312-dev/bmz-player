@@ -34,7 +34,7 @@ pub fn update_hcn_lane_timers(session: &mut GameSession, audio_now: TimeUs) {
             &session.judge,
             index,
             pair,
-            session.lane_keyon_started_at[idx],
+            session.scoring_keyon(idx),
             session.lane_hcn_timer[idx],
             audio_now,
         ) else {
@@ -82,11 +82,7 @@ pub fn update_hcn_lane_timers(session: &mut GameSession, audio_now: TimeUs) {
                         * chart_volume)
                         .clamp(0.0, 1.0)
                 };
-                if let Some(note) = session.judge.note_by_id(&session.chart, pair.start_note_id) {
-                    session
-                        .pending_keysound_volumes
-                        .extend(note.sounds().map(|sound_id| (sound_id, volume)));
-                }
+                session.pending_keysound_volumes.push((pair.start_note_id, volume));
             }
             next_muted[idx] = Some(muted);
         }
@@ -166,7 +162,10 @@ pub(super) fn update_battle_opponent_hcn(opponent: &mut BattleOpponentSession, n
         }
     }
     opponent.lane_hcn_timer = next;
-    opponent.last_hcn_gauge_at = next.iter().any(Option::is_some).then_some(now);
+    opponent.last_hcn_gauge_at = next[..opponent.chart.metadata.key_mode.pattern_len()]
+        .iter()
+        .any(Option::is_some)
+        .then_some(now);
 }
 
 /// Merge each lane's 200ms crossings in chart-time order. Gauge caps and depletion
@@ -190,7 +189,7 @@ fn hcn_ticks(
             hln_lanes[pair.lane.index()] = true;
         }
     }
-    for (lane, timer) in timers.iter_mut().enumerate() {
+    for (lane, timer) in timers[..chart.metadata.key_mode.pattern_len()].iter_mut().enumerate() {
         let Some(timer) = timer else { continue };
         if hln_lanes[lane] {
             continue;
@@ -266,7 +265,9 @@ pub(super) fn apply_battle_opponent_hcn_gauge(
 /// 始端を見逃しても途中から押し直せば回復する。
 pub fn apply_hcn_gauge(session: &mut GameSession, audio_now: TimeUs) -> Vec<JudgementEvent> {
     let mut events = Vec::new();
-    if session.lane_hcn_timer.iter().all(Option::is_none)
+    if session.lane_hcn_timer[..session.chart.metadata.key_mode.pattern_len()]
+        .iter()
+        .all(Option::is_none)
         // 判定プラグインの Tick が、200ms ごとの増減の代わりになる。
         || session.judge.plugin_ticks_replace_hcn()
     {

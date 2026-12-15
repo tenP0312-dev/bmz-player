@@ -37,6 +37,14 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'request body is required' })
   }
 
+  const playerId = body.player_id
+  if (typeof playerId !== 'string' || !playerId.trim()) {
+    throw createError({ statusCode: 400, statusMessage: 'confirmed player id is required' })
+  }
+  const revision = body.revision
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) {
+    throw createError({ statusCode: 400, statusMessage: 'score history revision is required' })
+  }
   let scope: SelfChartScoreDeleteScope
   if (body.scope === 'all_buckets') {
     scope = { scope: 'all_buckets' }
@@ -72,7 +80,11 @@ export default defineEventHandler(async (event) => {
   }
 
   try {
-    return await deleteSelfChartScores(user, sha256, scope)
+    return await deleteSelfChartScores(
+      user,
+      { player_id: playerId, chart_sha256: sha256, revision },
+      scope,
+    )
   } catch (error) {
     if (error instanceof IrScoreDeleteConflictError) {
       throw createError({ statusCode: 409, statusMessage: error.message })

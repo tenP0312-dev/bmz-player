@@ -30,6 +30,8 @@ impl ReplayRecorder {
 /// Keep the timestamp used by the judge separate from the hold/passage timeline.
 #[derive(Clone, Copy)]
 pub(crate) struct TimedInput {
+    /// Live display metadata only; never part of the recorded InputEvent.
+    pub analog: bool,
     pub input: InputEvent,
     pub applied_after: Option<TimeUs>,
     pub collected_at: Option<std::time::Instant>,
@@ -37,7 +39,12 @@ pub(crate) struct TimedInput {
 
 impl TimedInput {
     pub(crate) fn new(input: InputEvent, processed: Option<TimeUs>) -> Self {
-        Self { applied_after: processed.filter(|&at| at >= input.time), input, collected_at: None }
+        Self {
+            analog: false,
+            applied_after: processed.filter(|&at| at >= input.time),
+            input,
+            collected_at: None,
+        }
     }
 
     pub(crate) fn order(&self) -> (TimeUs, bool) {
@@ -69,6 +76,8 @@ pub struct ReplayPlayer {
     pub events: Vec<ReplayEvent>,
     pub judge_algorithm: Option<JudgeAlgorithm>,
     pub dx_pop_judge_revision: DxPopJudgeRevision,
+    /// Older BMZ recordings interpreted BMSON rank indices as percentages.
+    pub legacy_bmson_rank: bool,
     /// The source recorded input relative to the chart before the start-note margin.
     pub input_excludes_start_margin: bool,
     pub next_index: usize,

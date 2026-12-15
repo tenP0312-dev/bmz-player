@@ -92,6 +92,7 @@ pub(super) struct SelectRuntimeState {
     /// Select の先頭 frame が surface へ正常に描画された後だけ scene 系 timer を進める。
     pub(super) select_scene_timer_armed: bool,
     pub(super) select_scene_started_at: Instant,
+    pub(super) left_first_select: bool,
     pub(super) select_bar_started_at: Instant,
     pub(super) option_panel_started_at: Instant,
     pub(super) option_panel_off_started_at: [Option<Instant>; 6],
@@ -284,6 +285,7 @@ pub(super) struct ResultRuntimeState {
     pub(super) result_gauge_graph_type: i32,
     /// Lua Result スキンの展開パネル (0=非表示、1=IR、2=グラフ)。
     pub(super) result_panel: i32,
+    pub(super) result_panel_changed_at_ms: Option<i32>,
     /// Result IR のキー長押し・アナログスクラッチ用入力状態。
     pub(super) result_ir_scroll: ResultIrScrollRuntime,
 }
@@ -457,9 +459,6 @@ pub(super) struct UiRuntimeState {
     pub(super) applied_monitor_name: String,
     /// 排他surface初期化失敗後、この起動セッションだけBorderlessを維持する。
     pub(super) exclusive_fullscreen_fallback_active: bool,
-    /// キーボード backend 変更後、次の about_to_wait で winit の
-    /// DeviceEvent 購読を更新する。
-    pub(super) device_events_reconfigure_pending: bool,
     /// ウィンドウがフォーカスを持っているか。フレームレート上限の切替に使う。
     pub(super) focused: bool,
     /// 直近のマウスカーソル移動 / 操作時刻。カーソル非表示判定に使う。

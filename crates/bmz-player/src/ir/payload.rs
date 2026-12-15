@@ -1,6 +1,6 @@
 use bmz_chart::model::{LongNoteMode, NoteKind, PlayableChart, TimingEventKind};
 use bmz_core::input::InputDeviceKind;
-use bmz_gameplay::gauge::gauge_total_for_chart;
+use bmz_gameplay::gauge::gauge_total_for_key_mode;
 use bmz_gameplay::result::PlayResult;
 use bmz_gameplay::score::scored_note_count;
 
@@ -48,10 +48,18 @@ pub(crate) fn insert_auto_scratch_scoring(
 }
 
 pub fn new_score_idempotency_key() -> anyhow::Result<String> {
+    Ok(format!("bmz-score-v2-{}", new_submission_uuid()?))
+}
+
+pub(crate) fn new_course_idempotency_key() -> anyhow::Result<String> {
+    Ok(format!("bmz-course-v2-{}", new_submission_uuid()?))
+}
+
+fn new_submission_uuid() -> anyhow::Result<uuid::Uuid> {
     let mut bytes = [0; 16];
     getrandom::getrandom(&mut bytes)
         .map_err(|error| anyhow::anyhow!("failed to generate IR submission UUID: {error}"))?;
-    Ok(format!("bmz-score-v2-{}", uuid::Builder::from_random_bytes(bytes).into_uuid()))
+    Ok(uuid::Builder::from_random_bytes(bytes).into_uuid())
 }
 
 #[derive(Debug, Clone)]
@@ -181,7 +189,7 @@ pub fn build_score_submission(
             }
         }
         chart_payload.total =
-            Some(gauge_total_for_chart(chart.metadata.total, chart_payload.notes.total));
+            Some(gauge_total_for_key_mode(mode, chart.metadata.total, chart_payload.notes.total));
     }
     chart_payload.length_ms = context.chart_length_ms;
     let key_mode = chart_payload.mode.clone();
@@ -259,7 +267,8 @@ fn build_ir_chart_payload_with_ln_profile(
 ) -> IrChartPayload {
     let (min_bpm, max_bpm) = chart_bpm_range(chart);
     let notes = chart_note_counts(chart);
-    let gauge_total = gauge_total_for_chart(chart.metadata.total, notes.total);
+    let gauge_total =
+        gauge_total_for_key_mode(chart.metadata.key_mode, chart.metadata.total, notes.total);
 
     IrChartPayload {
         kaleid: chart.metadata.kaleid.clone(),
@@ -365,7 +374,7 @@ fn effective_ln_mode_payload(mode: LongNoteMode) -> IrEffectiveLnMode {
 
 fn play_mode_payload(value: &str) -> String {
     match value {
-        "10K" | "14K" => "double",
+        "10K" | "14K" | "48K" => "double",
         _ => "single",
     }
     .to_string()
@@ -422,7 +431,7 @@ mod tests {
                 key_mode: KeyMode::K7,
                 ..ChartMetadata::default()
             },
-            lane_notes: Default::default(),
+            lane_notes: std::array::from_fn(|_| Default::default()),
             long_notes: Vec::new(),
             bgm_events: Vec::new(),
             bga_events: Vec::new(),
@@ -629,7 +638,10 @@ mod tests {
                 assert_eq!(battle.rule.play_mode, "single");
                 assert_eq!(battle.chart.notes.total, 1);
                 assert_eq!(battle.result.notes, 2);
-                assert_eq!(battle.chart.total, Some(gauge_total_for_chart(None, 1)));
+                assert_eq!(
+                    battle.chart.total,
+                    Some(bmz_gameplay::gauge::gauge_total_for_chart(None, 1))
+                );
                 assert_eq!(battle.play_options["double_option"], double.ir_value());
                 assert_eq!(
                     battle.play_options.get("auto_scratch_scoring").and_then(|v| v.as_str()),
@@ -699,7 +711,7 @@ mod tests {
                     kaleid: bmz_chart::kaleid::KaleidProvenance::imported(),
                     ..ChartMetadata::default()
                 },
-                lane_notes: Default::default(),
+                lane_notes: std::array::from_fn(|_| Default::default()),
                 long_notes: Vec::new(),
                 bgm_events: Vec::new(),
                 bga_events: Vec::new(),
@@ -786,9 +798,20 @@ mod tests {
             (Lane::Key5, Lane::Key12),
         ];
         for (source_mode, doubled_mode) in
-            [(KeyMode::K7, KeyMode::K14), (KeyMode::K5, KeyMode::K10)]
+            [(KeyMode::K7, KeyMode::K14), (KeyMode::K5, KeyMode::K10), (KeyMode::K24, KeyMode::K48)]
         {
-            for total in [Some(300.0), None] {
+            let mut lanes = lanes;
+            if source_mode == KeyMode::K24 {
+                lanes = [
+                    (Lane::WheelUp, Lane::WheelUp2),
+                    (Lane::Key1, Lane::Key25),
+                    (Lane::Key2, Lane::Key26),
+                    (Lane::Key3, Lane::Key27),
+                    (Lane::Key23, Lane::Key47),
+                    (Lane::Key24, Lane::Key48),
+                ];
+            }
+            for total in [Some(345.0), None] {
                 let source = build(source_mode, &lanes, false, total);
                 let battle_chart = build(doubled_mode, &lanes, true, total);
                 let source_result = PlayResult {
@@ -802,7 +825,21 @@ mod tests {
                 };
                 let expected = build_score_submission(&source, &source_result, context.clone());
                 assert_eq!(counts(expected.chart.notes), (7, 4, 1, 1, 1, 1));
-                assert_eq!(expected.chart.total, Some(gauge_total_for_chart(total, 7)));
+                assert_eq!(
+                    expected.chart.total,
+                    Some(total.unwrap_or(if source_mode.is_keyboard() { 300.0 } else { 260.0 }))
+                );
+                assert_eq!(expected.chart.mode, source_mode.as_str());
+                assert_eq!(expected.rule.play_mode, "single");
+                let direct = build_score_submission(
+                    &battle_chart,
+                    &PlayResult { total_notes: 14, ..source_result.clone() },
+                    IrSubmissionContext { device_type: InputDeviceKind::Midi, ..context.clone() },
+                );
+                assert_eq!(direct.rule.key_mode, doubled_mode.as_str());
+                assert_eq!(direct.rule.play_mode, "double");
+                assert_eq!(direct.play_options["device_type"], "midi");
+                assert_eq!(direct.chart.notes.total, 14);
                 assert_eq!(scored_note_count(&battle_chart), 14);
                 for double in [DoubleOption::Battle, DoubleOption::BattleAutoScratch] {
                     let mut played_chart = battle_chart.clone();
@@ -810,7 +847,7 @@ mod tests {
                         played_chart.metadata.source_note_counts = Some(chart_note_counts(&source));
                         crate::assist::move_auto_scratch_notes_to_background(
                             &mut played_chart,
-                            &[Lane::Scratch, Lane::Scratch2],
+                            &[lanes[0].0, lanes[0].1],
                         );
                         8
                     } else {
@@ -858,7 +895,7 @@ mod tests {
                 key_mode: KeyMode::K7,
                 ..ChartMetadata::default()
             },
-            lane_notes: Default::default(),
+            lane_notes: std::array::from_fn(|_| Default::default()),
             long_notes: Vec::new(),
             bgm_events: Vec::new(),
             bga_events: Vec::new(),

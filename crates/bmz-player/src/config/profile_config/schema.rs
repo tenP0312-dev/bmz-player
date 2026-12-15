@@ -4,6 +4,8 @@ use super::*;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileConfig {
     #[serde(skip)]
+    pub disk_revision: crate::config::save::ConfigRevision,
+    #[serde(skip)]
     pub cli_play: Option<Box<(crate::cli::PlayOverrides, crate::cli::PlayOverrides)>>,
     pub version: u32,
     pub id: String,
@@ -291,6 +293,9 @@ pub struct PlayDefaultsConfig {
     pub bga: BgaModeConfig,
     #[serde(default = "default_bga_expand")]
     pub bga_expand: BgaExpandConfig,
+    /// Skin ghost display choice (OFF / A / B / C), independent of score ghosts.
+    #[serde(default)]
+    pub ghost_display: u8,
     #[serde(default = "default_misslayer_duration_ms")]
     pub misslayer_duration_ms: u32,
     /// Wait until five seconds after the last chart BGM/BGA placement.
@@ -1519,6 +1524,7 @@ impl ProfileConfig {
     /// `#[serde(skip)]` / `#[serde(skip_serializing)]` フィールドは対象外。
     pub(crate) fn persisted_eq(&self, other: &Self) -> bool {
         let Self {
+            disk_revision: _,
             cli_play: _,
             version,
             id,
@@ -1598,6 +1604,7 @@ impl PlayDefaultsConfig {
             auto_play,
             bga,
             bga_expand,
+            ghost_display,
             misslayer_duration_ms,
             wait_all_notes_result,
             hide_misslayer_on_good,
@@ -1641,6 +1648,7 @@ impl PlayDefaultsConfig {
             && *auto_play == other.auto_play
             && *bga == other.bga
             && *bga_expand == other.bga_expand
+            && *ghost_display == other.ghost_display
             && *misslayer_duration_ms == other.misslayer_duration_ms
             && *wait_all_notes_result == other.wait_all_notes_result
             && *hide_misslayer_on_good == other.hide_misslayer_on_good

@@ -124,6 +124,19 @@ impl WinitApp {
             self.select.slider_drag = SkinSliderDrag::Idle;
             return;
         }
+        if self.owned_key_filter_active()
+            && self.select.select_option_panel != 0
+            && button == MouseButton::Right
+        {
+            self.select.option_session.toggle_lr2_panel(
+                0,
+                self.select.select_option_panel,
+                self.input.start_held,
+                self.input.select_held,
+            );
+            self.update_select_option_panel();
+            return;
+        }
         if self.detail_options_active() {
             let mut snapshot = self.select_snapshot();
             if snapshot.detail_options.as_ref().is_some_and(|panel| panel.menu_geometry.is_some()) {
@@ -237,7 +250,15 @@ impl WinitApp {
 
     /// A Result skin event from a click or a Lua custom event action.
     pub(super) fn execute_result_skin_event(&mut self, event_id: i32) {
+        if self.renderer.result_skin_document().is_some_and(|doc| doc.result_panel.is_some())
+            && (!self.result_input_ready() || self.result.result_exit.is_some())
+        {
+            return;
+        }
         match result_skin_click_action(event_id) {
+            Some(ResultSkinClickAction::TogglePanel) => {
+                self.toggle_result_panel();
+            }
             Some(ResultSkinClickAction::SetPanel(panel)) => {
                 self.set_result_panel(panel);
             }
@@ -398,6 +419,9 @@ impl WinitApp {
 
     pub(super) fn apply_select_scroll_slider(&mut self, value: f32) {
         if self.select.ir_battle.active {
+            if self.select.ir_battle.loading {
+                return;
+            }
             let len =
                 self.select.select_ir.battle_entries_for(self.select.ir_battle.source_sha256).len();
             let Some(next) = select_scroll_slider_index(value, len) else {

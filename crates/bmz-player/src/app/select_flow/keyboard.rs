@@ -1,7 +1,7 @@
 use super::*;
 
 impl WinitApp {
-    pub(super) fn route_keyboard_input(&mut self, event: &winit::event::KeyEvent) {
+    pub(super) fn route_keyboard_input(&mut self, event: &Stroke) {
         // Releases must clear the exit gesture even when a panel/modal consumes input.
         if event.physical_key == PhysicalKey::Code(KeyCode::Escape)
             && event.state == ElementState::Released
@@ -16,12 +16,14 @@ impl WinitApp {
             return;
         }
         let mut event = event.clone();
-        event.repeat = self.input.keyboard_repeat(event.physical_key, event.repeat);
+        if keyboard::is_window_shift_repeat(&event) {
+            event.repeat = self.input.keyboard_repeat(event.physical_key, event.repeat);
+        }
         let event = &event;
         let control_event = ControlInputEvent::keyboard(event);
         self.input.track_control(&control_event);
         let input = self.resolve_control_event(control_event);
-        let released = self.release_select_ir_battle_hold(&input, key_event_to_device_input(event));
+        let released = self.release_select_ir_battle_hold(&input, event.device());
         // Repeat suppression only applies to actions, never physical holds.
         self.sync_select_holds_from_pressed_controls();
         self.sync_play_control_holds_from_pressed_controls();
@@ -42,7 +44,8 @@ impl WinitApp {
             return;
         }
         let accepted = event.repeat
-            || key_event_to_device_input(event)
+            || event
+                .device()
                 .is_none_or(|device_event| self.filter_app_input_bounce(device_event).is_some());
         if accepted && self.route_viewer_keyboard(event) {
             return;
@@ -52,6 +55,11 @@ impl WinitApp {
         }
         let has_play_control_context =
             self.play.active_play.is_some() || self.play.pending_play_start.is_some();
+        if input.play().and_then(ResolvedControl::lane).is_some_and(|lane| lane.mode.is_keyboard())
+            && self.route_practice_lane_control(&input)
+        {
+            return;
+        }
         if should_route_quick_retry_input(
             input.pressed(),
             input.repeat(),
@@ -97,7 +105,8 @@ impl WinitApp {
             self.sync_autoplay_replay_playback_rate();
             return;
         }
-        let window_keyboard_gameplay_enabled = self.window_keyboard_gameplay_enabled();
+        let window_keyboard_gameplay_enabled =
+            !event.native && self.window_keyboard_gameplay_enabled();
         self.input.track_window_keyboard(
             event.physical_key,
             event.state,
@@ -107,7 +116,7 @@ impl WinitApp {
         );
         if has_play_control_context
             && window_keyboard_gameplay_enabled
-            && let Some(device_event) = key_event_to_device_input(event)
+            && let Some(device_event) = event.device()
         {
             self.route_play_device_input(device_event);
         }
@@ -280,7 +289,11 @@ impl WinitApp {
 
     /// 単曲 / コース（段位）リザルト。Key5/Key7 はフェードアウト後の hold 状態で
     /// retry arrange を決める。Key6 はゲージグラフ切替。
-    fn route_finished_play_keyboard(&mut self, input: &ResolvedInput, course_result: bool) {
+    pub(super) fn route_finished_play_keyboard(
+        &mut self,
+        input: &ResolvedInput,
+        course_result: bool,
+    ) {
         // フェードアウト中でも Key5/Key7 の押下状態は追跡し、
         // アニメーション終了時の retry arrange 判定に使う。
         self.sync_result_lane_holds_from_pressed_controls();
@@ -320,7 +333,7 @@ impl WinitApp {
         }
     }
 
-    fn route_select_keyboard(&mut self, event: &winit::event::KeyEvent, input: &ResolvedInput) {
+    fn route_select_keyboard(&mut self, event: &Stroke, input: &ResolvedInput) {
         let control = *input.scene();
         let pressed = input.pressed();
         let repeat = input.repeat();
@@ -404,6 +417,7 @@ impl WinitApp {
         // 文字入力はキーコンフィグの対象外なので、生のキーイベントを渡す。
         if matches!(self.view_state(), AppViewState::Select)
             && !in_settings_stack(&self.select.folder_stack)
+            && (!event.native || event.physical_key == PhysicalKey::Code(KeyCode::Slash))
             && self.handle_search_key(event)
         {
             return;
@@ -474,21 +488,6 @@ impl WinitApp {
             if !pressed {
                 if let Some(source) = input.source() {
                     self.clear_select_hold_control(source);
-                }
-                return;
-            }
-            if self.select.key_config_edit.is_some() && !repeat {
-                // キーコンフィグの入力待ちは、解決前の生のキー名で割り当てる。
-                match standard {
-                    Some(StandardKey::Delete | StandardKey::Backspace) => {
-                        self.clear_key_config_binding();
-                    }
-                    _ => {
-                        if let Some(PhysicalControl::KeyboardKey(name)) = input.physical() {
-                            let name = name.clone();
-                            self.apply_key_config_control(&name);
-                        }
-                    }
                 }
                 return;
             }

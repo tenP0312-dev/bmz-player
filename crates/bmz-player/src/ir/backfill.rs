@@ -4,7 +4,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use bmz_chart::model::LongNoteMode;
 use bmz_core::input::InputDeviceKind;
-use bmz_gameplay::gauge::gauge_total_for_chart;
+use bmz_gameplay::gauge::gauge_total_for_key_mode;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -177,7 +177,7 @@ pub(crate) fn enqueue_local_score_jobs_with_scan(
                 }
             };
 
-            if !options.include_course_stages && row.course_score_id.is_some() {
+            if !options.include_course_stages && row.course_stage {
                 report.skipped_course_stage += 1;
                 continue;
             }
@@ -252,8 +252,13 @@ pub(crate) fn enqueue_local_score_jobs_with_scan(
                 }
             }
 
-            let prepared = match prepare_submission_inputs(profile_root, library_db, &row, options)
-            {
+            let prepared = match prepare_submission_inputs(
+                profile_root,
+                library_db,
+                &row,
+                options,
+                &mut report,
+            ) {
                 Ok(SubmissionInputs::Ready(prepared)) => *prepared,
                 Ok(SubmissionInputs::MissingChart) => {
                     report.skipped_missing_chart += 1;
@@ -270,13 +275,6 @@ pub(crate) fn enqueue_local_score_jobs_with_scan(
                 }
             };
             let PreparedSubmissionInputs { chart, analysis, replay_hash } = prepared;
-            if options.include_replay
-                && row.replay_path.as_deref().is_some_and(|path| !path.is_empty())
-                && replay_hash.is_none()
-            {
-                report.missing_replays += 1;
-            }
-
             report.candidates += 1;
             if options.dry_run {
                 continue;
@@ -379,6 +377,7 @@ fn prepare_submission_inputs(
     library_db: &LibraryDatabase,
     row: &BackfillScoreRow,
     options: &IrLocalUploadOptions,
+    report: &mut IrLocalUploadReport,
 ) -> Result<SubmissionInputs> {
     let sources = library_db.preferred_chart_metadata(row.chart_sha256)?;
     let Some(source) = sources.into_iter().next() else {
@@ -391,23 +390,13 @@ fn prepare_submission_inputs(
         return Ok(SubmissionInputs::ProvisionalChart);
     }
     let chart = source.chart;
-    if options.dry_run {
-        // 件数だけを数える。payload用の解析情報は読まず、replayはhashせず存在だけ確かめる。
-        let replay_present = options.include_replay
-            && replay_file_path(profile_root, row.replay_path.as_deref())
-                .is_some_and(|path| path.is_file());
-        return Ok(SubmissionInputs::Ready(Box::new(PreparedSubmissionInputs {
-            chart,
-            analysis: None,
-            replay_hash: replay_present.then(String::new),
-        })));
-    }
-    let analysis = library_db.chart_analysis_by_chart_id(chart.chart_id)?;
-    let replay_hash = if options.include_replay {
-        replay_hash(profile_root, row.replay_path.as_deref())?
-    } else {
+    // 件数だけを数える場合は、payload用の解析情報を読まない。
+    let analysis = if options.dry_run {
         None
+    } else {
+        library_db.chart_analysis_by_chart_id(chart.chart_id)?
     };
+    let replay_hash = replay_hash(profile_root, row, options, report)?;
     Ok(SubmissionInputs::Ready(Box::new(PreparedSubmissionInputs { chart, analysis, replay_hash })))
 }
 
@@ -582,7 +571,7 @@ struct BackfillScoreRow {
     autoplay: bool,
     device_type: InputDeviceKind,
     replay_path: Option<String>,
-    course_score_id: Option<i64>,
+    course_stage: bool,
     source_kind: ScoreSourceKind,
 }
 
@@ -634,7 +623,10 @@ fn load_score_history_page(
             autoplay,
             device_type,
             replay_path,
-            course_score_id,
+            (course_score_id IS NOT NULL OR EXISTS (
+                SELECT 1 FROM score_history_course_stages stage
+                WHERE stage.score_history_id = score_history.id
+            )) AS course_stage,
             arrange_2p,
             applied_double_option,
             source_kind,
@@ -711,25 +703,41 @@ fn score_history_row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Backf
         autoplay: row.get(29)?,
         device_type: device_type_from_str(&device_type),
         replay_path: if replay_path.is_empty() { None } else { Some(replay_path) },
-        course_score_id: row.get(32)?,
+        course_stage: row.get(32)?,
         source_kind: ScoreSourceKind::from_str_opt(&source_kind).unwrap_or_default(),
     })
 }
 
-fn replay_file_path(profile_root: &Path, replay_path: Option<&str>) -> Option<std::path::PathBuf> {
-    replay_path.filter(|value| !value.is_empty()).map(|path| profile_root.join(path))
-}
-
-fn replay_hash(profile_root: &Path, replay_path: Option<&str>) -> Result<Option<String>> {
-    let Some(path) = replay_file_path(profile_root, replay_path) else {
+fn replay_hash(
+    profile_root: &Path,
+    row: &BackfillScoreRow,
+    options: &IrLocalUploadOptions,
+    report: &mut IrLocalUploadReport,
+) -> Result<Option<String>> {
+    use super::bmz_official::{ReplayTooLarge, check_replay_size, read_replay_for_upload};
+    let Some(name) =
+        row.replay_path.as_deref().filter(|name| options.include_replay && !name.is_empty())
+    else {
         return Ok(None);
     };
+    let path = profile_root.join(name);
     if !path.is_file() {
+        report.missing_replays += 1;
         return Ok(None);
     }
-    let bytes = std::fs::read(&path)
-        .with_context(|| format!("failed to read replay file: {}", path.display()))?;
-    Ok(Some(hash_to_hex(&Sha256::digest(bytes))))
+    let result = if options.dry_run {
+        // Include the same size warning without reading or hashing the file.
+        check_replay_size(path.metadata()?.len()).map(|_| None).map_err(anyhow::Error::from)
+    } else {
+        read_replay_for_upload(&path).map(|bytes| Some(hash_to_hex(&Sha256::digest(bytes))))
+    };
+    match result {
+        Err(error) if error.is::<ReplayTooLarge>() => {
+            report.messages.push(format!("score {}: {error}; replay omitted", row.id));
+            Ok(None)
+        }
+        other => other.with_context(|| format!("failed to read replay file: {}", path.display())),
+    }
 }
 
 fn build_local_score_submission(
@@ -754,6 +762,9 @@ fn build_local_score_submission(
         row.total_notes.max(expected_total_notes)
     };
     let mut play_options = BTreeMap::new();
+    if row.course_stage {
+        play_options.insert("course_stage".to_string(), Value::Bool(true));
+    }
     let arrange_1p = arrange_option_ir(row.arrange);
     play_options
         .insert("device_type".to_string(), Value::String(row.device_type.as_str().to_string()));
@@ -921,7 +932,11 @@ fn chart_payload_from_library(
         .unwrap_or_else(|| u32::from(chart.has_mines));
     let (ln, cn, hcn) = long_note_counts_for_policy(chart, ln_policy);
     let metadata_total = if chart.bms_total > 0.0 { Some(chart.bms_total) } else { None };
-    let gauge_total = gauge_total_for_chart(metadata_total, score_total_notes);
+    let gauge_total = gauge_total_for_key_mode(
+        bmz_core::lane::KeyMode::from_str_opt(&chart.mode).unwrap_or_default(),
+        metadata_total,
+        score_total_notes,
+    );
 
     IrChartPayload {
         kaleid: chart.kaleid.clone(),
@@ -1011,7 +1026,7 @@ fn arrange_option_ir(arrange: ArrangeOption) -> String {
 
 fn play_mode_payload(value: &str) -> String {
     match value {
-        "10K" | "14K" => "double",
+        "10K" | "14K" | "48K" => "double",
         _ => "single",
     }
     .to_string()
@@ -1029,6 +1044,7 @@ fn parse_play_level(value: &str) -> Option<i32> {
 fn device_type_from_str(value: &str) -> InputDeviceKind {
     match value {
         "controller" => InputDeviceKind::Controller,
+        "midi" => InputDeviceKind::Midi,
         _ => InputDeviceKind::Keyboard,
     }
 }

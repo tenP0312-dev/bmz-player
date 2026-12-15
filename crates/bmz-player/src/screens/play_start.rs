@@ -53,6 +53,10 @@ pub struct BattleTarget {
 #[derive(Debug, Clone)]
 pub enum BattleTargetPlayback {
     Replay(Box<ReplayFile>),
+    Ghost {
+        arrangement: BattleTargetArrangement,
+        judges: std::sync::Arc<[bmz_core::judge::Judge]>,
+    },
     Seed {
         arrange: ArrangeOption,
         arrange_2p: ArrangeOption,
@@ -91,7 +95,7 @@ impl SeedScheme {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BattleTargetArrangement {
+pub struct BattleTargetArrangement {
     pub(crate) arrange: ArrangeOption,
     pub(crate) arrange_2p: ArrangeOption,
     pub(crate) double_option: DoubleOption,
@@ -108,8 +112,34 @@ pub(crate) struct BattleTargetArrangement {
 }
 
 impl BattleTargetPlayback {
+    /// Only accept a judgement history belonging to the selected EX record.
+    /// The resolved chart's scoring count is checked separately during preload.
+    pub(crate) fn with_ghost(
+        self,
+        judges: Vec<bmz_core::judge::Judge>,
+        expected_ex: u32,
+    ) -> Option<Self> {
+        use bmz_core::judge::Judge;
+        let ex: u64 = judges
+            .iter()
+            .map(|judge| match judge {
+                Judge::PGreat => 2_u64,
+                Judge::Great => 1,
+                _ => 0,
+            })
+            .sum();
+        if !matches!(self, Self::Seed { .. })
+            || !judges.iter().any(|judge| *judge != Judge::EmptyPoor)
+            || ex != u64::from(expected_ex)
+        {
+            return None;
+        }
+        Some(Self::Ghost { arrangement: self.arrangement(), judges: judges.into() })
+    }
+
     pub(crate) fn arrangement(&self) -> BattleTargetArrangement {
         match self {
+            Self::Ghost { arrangement, .. } => arrangement.clone(),
             Self::Replay(replay) => BattleTargetArrangement {
                 arrange: replay.arrange_option(),
                 arrange_2p: replay.arrange_2p_option(),
@@ -352,15 +382,21 @@ pub fn play_session_options_from_start(
                 replay.bms_random_choices.clone(),
                 replay.bms_switch_choices.clone(),
             ),
-            BattleTargetPlayback::Seed { .. } => (None, None, None),
+            BattleTargetPlayback::Ghost { .. } | BattleTargetPlayback::Seed { .. } => {
+                (None, None, None)
+            }
         };
         BattleOpponentOptions {
+            ghost: match &target.playback {
+                BattleTargetPlayback::Ghost { judges, .. } => Some(judges.clone()),
+                _ => None,
+            },
             replay_player,
             replay_judge_rate_percent: match &target.playback {
                 BattleTargetPlayback::Replay(replay) => {
                     freq_playback_rate_percent(replay.recorded_freq_semitones())
                 }
-                BattleTargetPlayback::Seed { .. } => 100,
+                BattleTargetPlayback::Ghost { .. } | BattleTargetPlayback::Seed { .. } => 100,
             },
             gauge: target.gauge,
             arrange: arrangement.arrange,
@@ -784,14 +820,16 @@ pub fn apply_arrange_override(
     options.bms_switch_choices = Some(arrange.bms_switch_choices.clone());
     options.lr2_seed = arrange.lr2_seed;
     options.mirror_lr2_arrangement = false;
-    // A partial DP pattern would skip the per-note side. Use the applied seeds
-    // for both sides, as for LR2 plays whose layout was converted to side seeds.
-    options.arrange_pattern =
-        if arrange.pattern_is_partial || (arrange.lr2_seed.is_some() && arrange.seed.is_some()) {
-            None
-        } else {
-            arrange.pattern.clone()
-        };
+    // Mixed keyboard DP can have a fixed layout with no inverse seed on
+    // one side. The per-note side is applied independently on retry.
+    options.arrange_pattern = if (arrange.pattern_is_partial
+        && !arrange.source_key_mode.is_some_and(KeyMode::is_keyboard))
+        || (arrange.lr2_seed.is_some() && arrange.seed.is_some())
+    {
+        None
+    } else {
+        arrange.pattern.clone()
+    };
     options.reuse_applied_arrangement = true;
     options.key_mode_conversion = arrange.key_mode_conversion;
     options.seven_to_nine_pattern = arrange.seven_to_nine_pattern;

@@ -492,7 +492,7 @@ fn help_text_lists_supported_options() {
     for flag in ["--codec", "--encoder", "--bitrate", "--metadata"] {
         assert!(help.contains(flag), "export help is missing {flag}");
     }
-    assert!(help.contains("replay import <PATH> [--overwrite] [--controller]"));
+    assert!(help.contains("replay import <PATH> [--overwrite] [--controller | --midi]"));
     assert!(help.contains("table add"));
     assert!(help.contains("table list"));
     assert!(help.contains("table fetch"));
@@ -841,11 +841,50 @@ fn parse_command_routes_replay_import() {
         Command::Replay(ReplayCommand::Import {
             path: "/player".to_string(),
             overwrite: true,
-            controller: true,
+            device: bmz_core::input::InputDeviceKind::Controller,
         })
     );
+    assert!(matches!(
+        parse_command(["replay", "import", "/player", "--midi"]).unwrap(),
+        Command::Replay(ReplayCommand::Import {
+            device: bmz_core::input::InputDeviceKind::Midi,
+            ..
+        })
+    ));
+    assert!(parse_command(["replay", "import", "/player", "--midi", "--controller"]).is_err());
     assert!(parse_command(["replay", "import", "/player", "--unknown"]).is_err());
     assert!(parse_command(["replay", "import", "/player", "/other"]).is_err());
+}
+
+#[test]
+fn parse_command_routes_data_rebase_paths() {
+    let rebase = |from: &str, to: Option<&str>, apply: bool| {
+        Command::Data(DataCommand::RebasePaths {
+            from: from.to_string(),
+            to: to.map(str::to_string),
+            apply,
+        })
+    };
+    // 既定は確認だけで書き換えない。
+    assert_eq!(
+        parse_command(["data", "rebase-paths", "/old"]).unwrap(),
+        rebase("/old", None, false)
+    );
+    assert_eq!(
+        parse_command(["data", "rebase-paths", "--apply", "/old", "/new"]).unwrap(),
+        rebase("/old", Some("/new"), true)
+    );
+    assert_eq!(
+        parse_command(["data", "rebase-paths", "/old", "--dry-run"]).unwrap(),
+        rebase("/old", None, false)
+    );
+    assert!(parse_command(["data", "rebase-paths"]).is_err());
+    assert!(parse_command(["data", "rebase-paths", "/a", "/b", "/c"]).is_err());
+    assert!(parse_command(["data", "rebase-paths", "/old", "--apply", "--dry-run"]).is_err());
+    assert!(parse_command(["data", "rebase-paths", "/old", "--force"]).is_err());
+    assert!(parse_command(["data", "rebase-paths", ""]).is_err());
+    assert!(parse_command(["data", "move"]).is_err());
+    assert!(parse_command(["data"]).is_err());
 }
 
 #[test]

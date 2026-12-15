@@ -38,6 +38,8 @@ impl WinitApp {
                 play9: true,
                 play10: true,
                 play14: true,
+                play24: true,
+                play48: true,
                 offsets: true,
             };
         }
@@ -424,7 +426,11 @@ impl WinitApp {
 
         let (path, path_label, options, files) = if trimmed.is_empty() {
             (
-                default_play_skin_document_path_from_paths(&self.boot.app_paths, key_mode),
+                crate::skin_loader::default_session_skin_path(
+                    &self.boot.app_paths,
+                    key_mode,
+                    session_mode,
+                ),
                 format!("default play skin for {key_mode:?}"),
                 BTreeMap::new(),
                 BTreeMap::new(),

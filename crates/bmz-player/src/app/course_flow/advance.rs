@@ -181,6 +181,10 @@ impl WinitApp {
         let pressed = input.pressed();
         let repeat = input.repeat();
         let control = *input.scene();
+        if let Some(action) = input.play().and_then(ResultLaneAction::keyboard) {
+            self.apply_result_lane_action(input, action, self.course_intermediate_exit_action());
+            return true;
+        }
         if self.handle_result_favorite_control(input) {
             return true;
         }
@@ -203,15 +207,7 @@ impl WinitApp {
         if pressed
             && !repeat
             && self.result_input_ready()
-            && result_panel_for_control(&control).is_some_and(|panel| self.set_result_panel(panel))
-        {
-            return true;
-        }
-        if pressed
-            && !repeat
-            && self.result_input_ready()
-            && control.is_e2()
-            && self.toggle_result_panel()
+            && self.handle_result_panel_control(&control)
         {
             return true;
         }

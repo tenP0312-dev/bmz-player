@@ -18,14 +18,23 @@ impl ResultControlKind {
 impl WinitApp {
     /// 退出直前の物理入力を参照する。複数の割り当て、focus loss、入力再同期でも
     /// 最後に届いた単一イベントの状態をリトライ判定へ持ち越さない。
-    /// 押下中の入力元をそれぞれ現在の設定で解決し、どれか1つが Key5 / Key7 なら保持中とする。
+    /// 同時押し時は各入力を個別に解決し、C# / D# も Key5 / Key7 と同じリトライ対象にする。
     pub(super) fn sync_result_lane_holds_from_pressed_controls(&mut self) {
         let mut key5_held = false;
         let mut key7_held = false;
-        for control in self.pressed_scene_controls() {
-            match control.ui_lane() {
-                Some(Lane::Key5) => key5_held = true,
-                Some(Lane::Key7) => key7_held = true,
+        let keyboard =
+            self.play.play_option_input.as_ref().filter(|input| input.key_mode.is_keyboard());
+        for (device, control) in self.input.pressed_sources() {
+            let action = keyboard
+                .and_then(|input| {
+                    ResultLaneAction::keyboard(&input.resolve_control(device, control))
+                })
+                .unwrap_or_else(|| {
+                    ResultLaneAction::from_scene(&self.resolve_scene_source(device, control))
+                });
+            match action {
+                ResultLaneAction::RetryDifferent => key5_held = true,
+                ResultLaneAction::RetrySame => key7_held = true,
                 _ => {}
             }
         }
@@ -49,6 +58,10 @@ impl WinitApp {
         let pressed = input.pressed();
         let repeat = input.repeat();
         let control = *input.scene();
+        if let Some(action) = input.play().and_then(ResultLaneAction::keyboard) {
+            self.apply_result_lane_action(input, action, kind.exit_action());
+            return true;
+        }
         if (control.standard() == Some(StandardKey::ResultRule)
             || control.ui_lane() == Some(Lane::Key4))
             && matches!(kind, ResultControlKind::Chart)
@@ -88,39 +101,32 @@ impl WinitApp {
         if pressed
             && !repeat
             && self.result_input_ready()
-            && result_panel_for_control(&control).is_some_and(|panel| self.set_result_panel(panel))
+            && self.handle_result_panel_control(&control)
         {
             return true;
         }
-        if pressed
-            && !repeat
-            && self.result_input_ready()
-            && control.is_e2()
-            && self.toggle_result_panel()
-        {
-            return true;
-        }
-        let Some(lane) = control.ui_lane() else {
-            return false;
-        };
-        match lane {
-            // ゲージグラフ種別の切り替え。
-            Lane::Key6 => {
-                if pressed && !repeat && self.result_input_ready() {
-                    self.cycle_result_gauge_graph_type();
-                }
-                true
+        self.apply_result_lane_action(
+            input,
+            ResultLaneAction::from_scene(&control),
+            kind.exit_action(),
+        )
+    }
+
+    pub(super) fn apply_result_lane_action(
+        &mut self,
+        input: &ResolvedInput,
+        action: ResultLaneAction,
+        exit: ResultExitAction,
+    ) -> bool {
+        if input.pressed() && !input.repeat() && self.result_input_ready() {
+            if action == ResultLaneAction::Graph {
+                self.cycle_result_gauge_graph_type();
+            } else if action.starts_exit() {
+                // フェードアウト終了時の保持状態でリトライの有無・配置を確定する。
+                self.begin_result_exit(exit);
             }
-            // Key1-4 / Key5 / Key7 の押下で終了アニメーションを開始する。
-            // フェードアウト終了時の Key5/Key7 押下状態で retry か選曲へ戻るかを決める。
-            lane if lane_starts_result_exit(lane) => {
-                if pressed && !repeat && self.result_input_ready() {
-                    self.begin_result_exit(kind.exit_action());
-                }
-                true
-            }
-            _ => false,
         }
+        action != ResultLaneAction::Ignore
     }
 
     pub(super) fn handle_result_open_ir_control(
@@ -266,19 +272,19 @@ impl WinitApp {
         let Some(finished) = self.result.finished_play.as_mut() else {
             return false;
         };
-        let saved = match crate::storage::play_result::save_existing_replay_to_slot(
+        let saved = match crate::storage::play_result::save_replay_to_slot(
             &mut self.boot.score_db,
             &self.boot.profile_paths,
             &finished.result,
-            &finished.stored,
+            &mut finished.stored,
             finished.ln_policy,
             finished.double_option,
             finished.rule_mode,
             slot,
         ) {
             Ok(Some(path)) => {
-                finished.stored.slot_paths[slot as usize] = Some(path);
                 for summary in finished.summaries_mut() {
+                    summary.replay_path.clone_from(&path);
                     summary.saved_replay_slots[slot as usize] = true;
                     summary.replay_slots[slot as usize] = true;
                 }
@@ -292,58 +298,44 @@ impl WinitApp {
         };
         if saved {
             self.select.replay_slot_cache.replace(None);
-            self.notify_obs_save_recording(crate::obs::ObsRecordingSaveReason::OnReplay);
-            self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+            self.notify_replay_slot_saved(slot);
             tracing::info!(slot, "saved result replay slot");
         } else {
             tracing::info!(slot, "result replay slot was not saved");
+            self.notify_replay_slot_save_failure();
         }
         saved
     }
 
+    fn notify_replay_slot_saved(&mut self, slot: u8) {
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        let mut args = FluentArgs::new();
+        args.set("slot", i64::from(slot) + 1);
+        self.show_left_overlay_toast(text.format("toast-result-replay-slot-saved", &args));
+        self.notify_obs_save_recording(crate::obs::ObsRecordingSaveReason::OnReplay);
+        self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+    }
+
+    fn notify_replay_slot_save_failure(&mut self) {
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        self.show_left_overlay_toast(text.text("toast-result-replay-slot-save-failed"));
+    }
+
     pub(super) fn save_finished_course_replay_slot(&mut self, slot: u8) -> bool {
-        let Some(course_id) = self.result.finished_course.as_ref().map(|course| course.course_id)
-        else {
+        let Some(course) = self.result.finished_course.as_mut() else {
             return false;
         };
-        let Some(course_hash) = self.result.finished_course_hash.clone() else {
-            tracing::warn!(course_id, slot, "course identity unavailable for replay slot save");
-            return false;
-        };
-        let Some(course_score_id) =
-            self.result.finished_course.as_ref().and_then(|course| course.course_score_id)
+        let course_id = course.course_id;
+        let (Some(course_hash), Some(course_score_id)) =
+            (self.result.finished_course_hash.clone(), course.course_score_id)
         else {
-            tracing::info!(slot, "course replay slot unavailable without persisted course score");
+            tracing::info!(course_id, slot, "course replay unavailable without a course score");
+            self.notify_replay_slot_save_failure();
             return false;
         };
         if slot > 3 {
             return false;
         }
-        match self.boot.score_db.course_replay_attempt_is_complete(course_score_id) {
-            Ok(true) => {}
-            Ok(false) => {
-                tracing::warn!(
-                    course_id,
-                    course_score_id,
-                    slot,
-                    "course replay slot unavailable because the saved replay is incomplete"
-                );
-                return false;
-            }
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    course_id,
-                    course_score_id,
-                    slot,
-                    "failed to validate course replay before slot save"
-                );
-                return false;
-            }
-        }
-        let Some(course) = self.result.finished_course.as_mut() else {
-            return false;
-        };
         let max_combo = course.course_max_combo;
         let clear_rank = course.final_clear_type as u8;
         let played_at = course.course_played_at.unwrap_or(0);
@@ -361,15 +353,19 @@ impl WinitApp {
             max_combo,
             clear_rank,
         };
-        match self.boot.score_db.upsert_course_replay_slot(&record) {
+        match crate::storage::play_result::save_course_replay_to_slot(
+            &mut self.boot.score_db,
+            &self.boot.profile_paths,
+            &mut course.stage_replays,
+            &record,
+        ) {
             Ok(()) => {
                 mark_course_replay_slot_saved(
                     course,
                     self.result.finished_course_skin_summary.as_deref_mut(),
                     slot as usize,
                 );
-                self.notify_obs_save_recording(crate::obs::ObsRecordingSaveReason::OnReplay);
-                self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+                self.notify_replay_slot_saved(slot);
                 tracing::info!(
                     course_id,
                     course_hash = %course_hash,
@@ -387,9 +383,28 @@ impl WinitApp {
                     slot,
                     "failed to save course replay slot from result"
                 );
+                self.notify_replay_slot_save_failure();
                 false
             }
         }
+    }
+
+    pub(super) fn handle_result_panel_control(&mut self, control: &ResolvedControl) -> bool {
+        let config = self.renderer.result_skin_document().and_then(|doc| doc.result_panel);
+        match result_panel_action(control, config.unwrap_or_default()) {
+            Some(ResultSkinClickAction::SetPanel(panel)) => {
+                self.set_result_panel(panel) || config.is_some()
+            }
+            Some(ResultSkinClickAction::TogglePanel) => {
+                self.toggle_result_panel() || config.is_some()
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn result_ranking_available(&self) -> bool {
+        self.result.result_ir.is_some()
+            && self.result.finished_play.as_ref().is_none_or(|play| play.comparison().is_none())
     }
 
     pub(super) fn toggle_result_panel(&mut self) -> bool {
@@ -399,7 +414,11 @@ impl WinitApp {
         let Some(requested) = toggled_result_panel(
             self.result.result_panel,
             result_panel_supported(document),
-            self.result.result_ir.is_some(),
+            if document.result_panel.is_some() {
+                self.result_ranking_available()
+            } else {
+                self.result.result_ir.is_some()
+            },
         ) else {
             return false;
         };
@@ -414,15 +433,26 @@ impl WinitApp {
             self.result.result_panel,
             requested,
             result_panel_supported(document),
-            self.result.result_ir.is_some(),
+            if document.result_panel.is_some() {
+                self.result_ranking_available()
+            } else {
+                self.result.result_ir.is_some()
+            },
         ) else {
             return false;
         };
+        self.record_result_panel_change(panel);
+        self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+        true
+    }
+
+    pub(super) fn record_result_panel_change(&mut self, panel: i32) {
+        self.result.result_panel_changed_at_ms =
+            Some(self.result.result_scene_started_at.elapsed().as_millis().min(i32::MAX as u128)
+                as i32);
         self.result.result_panel = panel;
         self.clear_result_ir_scroll_input();
         tracing::info!(panel = self.result.result_panel, "result panel changed");
-        self.play_system_sound(crate::system_sound::SoundType::OptionChange);
-        true
     }
 
     /// `resultIrScopeBinding=active` を宣言したスキンだけが Result IR scope を切り替える。
@@ -434,7 +464,10 @@ impl WinitApp {
         let Some(document) = self.renderer.result_skin_document() else {
             return false;
         };
-        if document.result_ir_scope_binding != bmz_render::skin::ResultIrScopeBinding::Active {
+        if (document.result_panel.is_some()
+            && (self.result.result_panel != 1 || !self.result_ranking_available()))
+            || document.result_ir_scope_binding != bmz_render::skin::ResultIrScopeBinding::Active
+        {
             return false;
         }
         let Some(result_ir) = &mut self.result.result_ir else {

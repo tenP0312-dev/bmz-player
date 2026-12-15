@@ -85,6 +85,21 @@ pub(crate) fn random_lane_refs(
         return refs;
     }
 
+    if key_mode.is_keyboard() {
+        // Legacy random refs only have nine key slots per player.
+        for &lane in key_mode.active_lanes() {
+            let key = key_mode.side_key(lane);
+            if key <= 9
+                && let Some(&source) = pattern.get(lane.index())
+                && let Some(source) = Lane::ALL.get(usize::from(source))
+                && source.keyboard_index().is_some()
+            {
+                let offset = if key_mode.is_second_player(lane) { 10 } else { 0 };
+                refs[offset + key - 1] = key_mode.side_key(*source) as u8;
+            }
+        }
+        return refs;
+    }
     let mut p1_slot = 0;
     let mut p2_slot = 0;
     for &lane in key_mode.active_lanes() {
@@ -212,6 +227,7 @@ pub(super) fn p1_random_side_key_count(key_mode: KeyMode) -> u8 {
         KeyMode::K7 | KeyMode::K8 | KeyMode::K14 => 8,
         KeyMode::K9 => 9,
         KeyMode::K10 => 6,
+        KeyMode::K24 | KeyMode::K48 => 26,
     }
 }
 
@@ -219,6 +235,7 @@ pub(super) fn p2_random_side_key_count(key_mode: KeyMode) -> u8 {
     match key_mode {
         KeyMode::K10 => 6,
         KeyMode::K14 => 8,
+        KeyMode::K48 => 26,
         _ => 0,
     }
 }
@@ -267,6 +284,25 @@ pub(crate) fn play_target_image_index(target: &str) -> usize {
         // BMZ 固有の動的 target は専用 sprite を持たないため、先頭へ
         // fallback する（従来の NONE と同じ扱い）。
         _ => 0,
+    }
+}
+
+// The Select label table has extra ranks and IR targets absent from ref 41.
+pub(super) fn kaleid_target_index(target: &str) -> i32 {
+    match target {
+        "NONE" | "None" | "OFF" | "" => 0,
+        "RANK_A" | "A" => 3,
+        "RANK_AA-" => 5,
+        "RANK_AA" | "AA" => 6,
+        "RANK_AAA-" => 8,
+        "RANK_AAA" | "AAA" => 9,
+        "RANK_MAX-" => 11,
+        "MAX" => 12,
+        "RANK_NEXT" => 13,
+        "IR_TOP" => 15,
+        "IR_NEXT" => 16,
+        // Rival targets have no corresponding label.
+        _ => -1,
     }
 }
 
@@ -323,6 +359,8 @@ pub fn select_mode_label(mode: &str) -> &str {
         "9K" => "9KEYS",
         "10K" => "10KEYS",
         "14K" => "14KEYS",
+        "24K" => "24KEYS",
+        "48K" | "24K_DOUBLE" => "48KEYS",
         other => other,
     }
 }
@@ -335,7 +373,7 @@ pub(super) fn select_mode_index(mode: &str) -> usize {
         "14K" => 4,
         "9K" => 5,
         "24K" => 6,
-        "24K_DOUBLE" => 7,
+        "24K_DOUBLE" | "48K" => 7,
         _ => 0,
     }
 }

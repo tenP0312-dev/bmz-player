@@ -170,12 +170,38 @@ fn lr2_battle_reads_and_writes_bmz_session_dp_and_key_conversion() {
 }
 
 #[test]
+fn kaleid_battle_cycle_adds_autoplay_only_to_the_owned_select_order() {
+    let off = Lr2BattleSettings {
+        session_mode: SessionMode::Normal,
+        double_option: DoubleOption::Off,
+        key_mode_conversion: KeyModeConversionConfig::Off,
+    };
+    let auto = Lr2BattleSettings { session_mode: SessionMode::AutoplayBattle, ..off };
+    let expected = [
+        off,
+        auto,
+        off.with_battle(Lr2Battle::DBattle, false),
+        off.with_battle(Lr2Battle::SpToDp, false),
+        off.with_battle(Lr2Battle::GBattle, false),
+        off,
+    ];
+    for pair in expected.windows(2) {
+        assert_eq!(pair[0].cycle_battle(1, false, true), pair[1]);
+        assert_eq!(pair[1].cycle_battle(-1, false, true), pair[0]);
+    }
+    assert_eq!(off.cycle_battle(1, false, false), expected[2]);
+}
+
+#[test]
 fn lr2_select_panel_and_skin_settings_buttons() {
     use Lr2SelectButtonAction::*;
     for (button, action) in [
         (3, TogglePanel(3)),
         (170, SkinTarget(170)),
         (185, SkinTarget(185)),
+        (386, SkinTarget(386)),
+        (387, SkinTarget(387)),
+        (388, SkinTarget(388)),
         (190, SkinChange),
         (220, SkinItem(0)),
         (229, SkinItem(9)),

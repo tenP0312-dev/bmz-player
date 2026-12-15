@@ -41,7 +41,7 @@ pub(super) fn skin_state_text_with_draw_state(
 ) -> String {
     if let Some(property) = &text.value {
         if let Some(id) = property.resolve_id(PropertyFamily::String) {
-            return skin_main_state_text(id, draw_state, state);
+            return skin_text_with_window(id, draw_state, state, text.window_length);
         }
         let expression = property.expression().unwrap_or_default();
         if let Some(draw_state) = draw_state
@@ -98,7 +98,9 @@ pub(super) fn skin_state_text_with_draw_state(
         return text.constant_text.clone();
     }
     if let Some(ref_id) = text.number_ref {
-        let Some(value) = draw_state.and_then(|state| skin_state_number(ref_id, state)) else {
+        let Some(value) =
+            draw_state.and_then(|state| skin_number_with_window(ref_id, state, text.window_length))
+        else {
             return String::new();
         };
         let width = text.digit.clamp(0, 64) as usize;
@@ -140,7 +142,14 @@ pub(super) fn skin_state_text_with_draw_state(
             state.table_text_fallback,
         );
     }
-    if is_select_bar_text_id(&text.id) {
+    // A songlist.text slot supplies its row title even when the skin chose
+    // an arbitrary object id. Keep explicit values and ordinary text refs.
+    if is_select_bar_text_id(&text.id)
+        || (!state.bar_text.is_empty()
+            && text.ref_id == 0
+            && text.value.is_none()
+            && text.value_expr.is_empty())
+    {
         return state.bar_text.to_string();
     }
     match text.id.as_str() {
@@ -165,7 +174,7 @@ pub(super) fn skin_state_text_with_draw_state(
         }
         _ => {}
     }
-    skin_main_state_text(text.ref_id, draw_state, state)
+    skin_text_with_window(text.ref_id, draw_state, state, text.window_length)
 }
 
 fn is_select_bar_text_id(id: &str) -> bool {
@@ -187,25 +196,45 @@ pub(super) fn skin_main_state_text(
     draw_state: Option<&SkinDrawState>,
     state: &SkinTextState<'_>,
 ) -> String {
+    skin_text_with_window(ref_id, draw_state, state, None)
+}
+
+fn skin_text_with_window(
+    ref_id: i32,
+    draw_state: Option<&SkinDrawState>,
+    state: &SkinTextState<'_>,
+    window: Option<i32>,
+) -> String {
     if let Some(value) = crate::scene::detail_options::text(
         ref_id,
         draw_state.and_then(|state| state.detail_options.as_deref()),
     ) {
         return value.to_string();
     }
+    if let Some((value, lane)) = SkinLaneValue::decode(ref_id) {
+        let score = draw_state.and_then(|state| state.result_lane_scores[lane]);
+        return match value {
+            SkinLaneValue::Rank => {
+                score.and_then(|score| score.rank_label()).unwrap_or_default().to_owned()
+            }
+            SkinLaneValue::ExRate => {
+                score.and_then(|score| score.ex_rate_label()).unwrap_or_default()
+            }
+            _ => String::new(),
+        };
+    }
     match ref_id {
-        SKIN_REF_BMZ_LANE_RANK_BASE..=SKIN_REF_BMZ_LANE_RANK_LAST => draw_state
-            .and_then(|state| {
-                state.result_lane_scores[(ref_id - SKIN_REF_BMZ_LANE_RANK_BASE) as usize]
+        SKIN_REF_BMZ_RECENT_TIMING | SKIN_REF_BMZ_RECENT_STDDEV => draw_state
+            .and_then(|state| recent_timing_stats(state, window))
+            .map(|(mean, deviation)| {
+                if ref_id == SKIN_REF_BMZ_RECENT_TIMING {
+                    let sign = if mean < 0 { "-" } else { "+" };
+                    let magnitude = mean.unsigned_abs();
+                    format!("{sign}{}.{:02}ms", magnitude / 100, magnitude % 100)
+                } else {
+                    format!("{}.{:02}ms", deviation / 100, deviation % 100)
+                }
             })
-            .and_then(|score| score.rank_label())
-            .unwrap_or_default()
-            .to_string(),
-        SKIN_TEXT_BMZ_LANE_EX_RATE_BASE..=SKIN_TEXT_BMZ_LANE_EX_RATE_LAST => draw_state
-            .and_then(|state| {
-                state.result_lane_scores[(ref_id - SKIN_TEXT_BMZ_LANE_EX_RATE_BASE) as usize]
-            })
-            .and_then(|score| score.ex_rate_label())
             .unwrap_or_default(),
         SKIN_TEXT_BMZ_SELECT_BATTLE_NAME..=SKIN_TEXT_BMZ_SELECT_BATTLE_DOUBLE => draw_state
             .filter(|state| state.select_screen)
@@ -222,6 +251,7 @@ pub(super) fn skin_main_state_text(
         1 => state.rival_or_target_name.unwrap_or_default().to_string(),
         2 => state.player_name.to_string(),
         3 => target_setting_name(state.target),
+        60 if draw_state.is_some_and(|s| s.select_owned_keys) => state.select_mode.to_string(),
         10 | 12 => {
             let title = if ref_id == 10 {
                 state.title.to_string()
@@ -453,6 +483,7 @@ pub(super) fn lua_main_state_text_values(
         16,
         17,
         30,
+        60,
         1000,
         1001,
         1002,
@@ -464,6 +495,8 @@ pub(super) fn lua_main_state_text_values(
         1031,
         1900,
         SKIN_REF_BMZ_BASE_HISPEED,
+        SKIN_REF_BMZ_RECENT_TIMING,
+        SKIN_REF_BMZ_RECENT_STDDEV,
         SKIN_REF_BMZ_HISPEED_CONFIG,
         SKIN_TEXT_BMZ_DAILY_RANK,
         SKIN_REF_BMZ_SCORE_GRADE_CURRENT,
@@ -493,10 +526,15 @@ pub(super) fn lua_main_state_text_values(
     if draw_state.front.is_some() {
         refs.extend(SKIN_TEXT_BMZ_FRONT_VERSION..=SKIN_TEXT_BMZ_FRONT_ITEM_STATUS_LAST);
     }
-    for (index, score) in draw_state.result_lane_scores.iter().enumerate() {
+    for (lane, score) in Lane::ALL
+        .iter()
+        .copied()
+        .zip(draw_state.result_lane_scores.iter())
+        .take(draw_state.key_mode.pattern_len())
+    {
         if score.is_some() {
-            refs.push(SKIN_REF_BMZ_LANE_RANK_BASE + index as i32);
-            refs.push(SKIN_TEXT_BMZ_LANE_EX_RATE_BASE + index as i32);
+            refs.push(SkinLaneValue::Rank.id(lane));
+            refs.push(SkinLaneValue::ExRate.id(lane));
         }
     }
     if draw_state.detail_options.is_some() {
@@ -635,13 +673,12 @@ pub(in crate::skin) fn lua_missing_number(ref_id: i32, state: &SkinDrawState) ->
         // beatorajaでは難易度表の未所持譜面にも譜面情報があり、譜面長の初期値は0。
         return Some(0);
     }
-    (matches!(
-        ref_id,
-        243..=249 | 380..=399 | 1163 | 1164
-            | SKIN_REF_BMZ_LANE_NOTES_BASE..=SKIN_REF_BMZ_LANE_NOTES_LAST
-            | SKIN_REF_BMZ_LANE_RANK_BASE..=SKIN_REF_BMZ_LANE_RANK_LAST
-            | SKIN_REF_BMZ_LANE_BP_BASE..=SKIN_REF_BMZ_LANE_BP_LAST
-    ) || (state.result_failed.is_some() && matches!(ref_id, 176 | 178)))
+    (matches!(ref_id, 243..=249 | 380..=399 | 1163 | 1164)
+        || matches!(
+            SkinLaneValue::decode(ref_id),
+            Some((SkinLaneValue::Notes | SkinLaneValue::Rank | SkinLaneValue::Bp, _))
+        )
+        || (state.result_failed.is_some() && matches!(ref_id, 176 | 178)))
     .then_some(i64::from(i32::MIN))
 }
 

@@ -194,6 +194,7 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
         ],
         entry_arranges: Vec::new(),
         floating_hispeed_used: false,
+        stage_replays: Vec::new(),
         total_ex_score: 320,
         max_ex_score: 800,
         // Failed course results keep the full course notes as the rank/rate
@@ -390,7 +391,7 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
         false,
         KeyMode::K7,
         number_values,
-        Default::default(),
+        [None; bmz_core::lane::LANE_COUNT],
         "Player",
     );
     apply_result_summary_lua_load_state(&mut runtime_state, &summary, "Table", "★12", "Table ★12");
@@ -657,6 +658,42 @@ fn course_intermediate_result_keeps_rounded_clear_type_for_skin_display() {
     finished.summary.clear_type = ClearType::NoPlay;
 
     assert_eq!(finished.summary.clear_type, ClearType::NoPlay);
+}
+
+#[test]
+fn course_stage_result_options_match_at_load_and_draw() {
+    use CourseStageMarker::*;
+    use bmz_render::skin::lua_main_state_option;
+
+    let AppSceneSnapshot::Result(mut snapshot) = bmz_render::sample::sample_result_scene() else {
+        panic!("sample result scene");
+    };
+    snapshot.clear_type = ClearType::NoPlay;
+    for (marker, expected) in [
+        (Some(Stage1), 280),
+        (Some(Stage2), 281),
+        (Some(Stage3), 282),
+        (Some(Stage4), 283),
+        (Some(Final), 289),
+        (None, 0),
+    ] {
+        let mut load = bmz_skin::LuaLoadRuntimeState::default();
+        if marker.is_some() {
+            apply_course_mode_lua_options(&mut load, marker);
+        }
+        snapshot.course_stage = marker;
+        for failed in [false, true] {
+            snapshot.result_failed = failed;
+            let draw = bmz_render::plan::result_skin_draw_state(&snapshot, 0);
+            for id in [280, 281, 282, 283, 289, 290] {
+                let enabled = id == expected || (id == 290 && marker.is_some());
+                assert_eq!(load.option_values.get(&id).copied().unwrap_or(false), enabled);
+                assert_eq!(lua_main_state_option(id, &[], &draw), enabled);
+            }
+            assert_eq!(lua_main_state_option(90, &[], &draw), !failed);
+            assert_eq!(lua_main_state_option(91, &[], &draw), failed);
+        }
+    }
 }
 
 #[test]

@@ -242,7 +242,7 @@ mod lr2_tests {
 
     #[test]
     fn lr2_recorded_layout_without_a_matching_seed_keeps_the_pattern() {
-        let mut pattern: Vec<_> = (0..LANE_COUNT as u8).collect();
+        let mut pattern: Vec<_> = (0..bmz_core::lane::LEGACY_LANE_COUNT as u8).collect();
         pattern.swap(Lane::Scratch.index(), Lane::Scratch2.index());
         let chart = transform(
             "",
@@ -266,7 +266,7 @@ mod lr2_tests {
 
         // A recorded pattern is used as is.
         let mut recorded = opponent_options(ArrangeOption::Random);
-        recorded.arrange_pattern = Some((0..LANE_COUNT as u8).collect());
+        recorded.arrange_pattern = Some((0..bmz_core::lane::LEGACY_LANE_COUNT as u8).collect());
         assert_eq!(lr2_table(&transform("", &recorded).chart), [1, 2, 3, 4, 5, 6, 7]);
 
         // An LR2 replay keeps the LR2 resolver even when it also records the choices.
@@ -626,10 +626,8 @@ pub(crate) fn prepare_play_chart_with_verified_bytes(
         opponent_options.arrange_seed_2p = opponent.arrange_seed_2p;
         opponent_options.legacy_arrange_seed = opponent.legacy_arrange_seed;
         if let Some(packed) = opponent.packed_seed.and_then(|seed| u64::try_from(seed).ok())
-            && let Some(seeds) = RandomOptionSeeds::unpack(
-                packed,
-                matches!(imported.source_key_mode, KeyMode::K10 | KeyMode::K14),
-            )
+            && let Some(seeds) =
+                RandomOptionSeeds::unpack(packed, imported.source_key_mode.is_double())
         {
             opponent_options.arrange_seed = Some(i64::from(seeds.p1.value()));
             opponent_options.arrange_seed_2p = seeds.p2.map(|seed| i64::from(seed.value()));
@@ -797,7 +795,9 @@ fn load_prepared_play_chart(
                     prepared_chart.skin_attempt.source_key_mode,
                     prepared_chart.chart.metadata.key_mode
                 ),
-                (Some(KeyMode::K5), KeyMode::K10) | (Some(KeyMode::K7), KeyMode::K14)
+                (Some(KeyMode::K5), KeyMode::K10)
+                    | (Some(KeyMode::K7), KeyMode::K14)
+                    | (Some(KeyMode::K24), KeyMode::K48)
             ),
         prepared_chart.archive_resources.is_some(),
     )?;
@@ -1155,7 +1155,7 @@ fn resolve_lr2_arrangement(
     let battle_option = options.double_option.normalize_for_key_mode(key_mode).is_battle();
     let battle_presentation = (options.session_mode.is_battle()
         || options.battle_opponent.is_some())
-        && matches!(key_mode, KeyMode::K5 | KeyMode::K7);
+        && key_mode.battle_mode().is_some();
     let converted = !battle_presentation && options.key_mode_conversion.applies_to(key_mode);
     if battle_option || converted {
         return None;
@@ -1166,8 +1166,7 @@ fn resolve_lr2_arrangement(
         resolved.arrange_pattern =
             lr2_random_arrange_pattern(&mut rng, key_mode, options.arrange, options.arrange_2p);
         let draws_lanes = options.arrange == ArrangeOption::Random
-            || (matches!(key_mode, KeyMode::K10 | KeyMode::K14)
-                && options.arrange_2p == ArrangeOption::Random);
+            || (key_mode.is_double() && options.arrange_2p == ArrangeOption::Random);
         if resolved.arrange_pattern.is_none() && draws_lanes {
             tracing::warn!(
                 ?key_mode,
@@ -1209,6 +1208,7 @@ fn resolve_lr2_arrangement(
         resolved.arrange_2p = mirrored.arrange_2p;
         resolved.arrange_seed = mirrored.seed;
         resolved.arrange_seed_2p = mirrored.seed_2p;
+        resolved.arrange_pattern = mirrored.pattern;
         resolved.legacy_arrange_seed = false;
     }
     Some(resolved)
@@ -1232,7 +1232,7 @@ pub(super) fn transform_chart_for_play(
     let source_key_mode = chart.metadata.key_mode;
     let battle_presentation = (options.session_mode.is_battle()
         || options.battle_opponent.is_some())
-        && matches!(source_key_mode, KeyMode::K5 | KeyMode::K7);
+        && source_key_mode.battle_mode().is_some();
     let battle_option =
         matches!(options.double_option, DoubleOption::Battle | DoubleOption::BattleAutoScratch);
     let requested_conversion = if battle_presentation || battle_option {
@@ -1384,8 +1384,12 @@ pub(super) fn transform_chart_for_play(
     }
     // LR2oraja Endless Dream と同じく全譜面オプションの後で判定し、配置で
     // スクラッチへ移ったノーツも自動演奏の対象として数える。
-    let auto_scratch_lanes =
-        auto_scratch_chart_lanes(options, applied_double_option, battle_presentation);
+    let auto_scratch_lanes = auto_scratch_chart_lanes(
+        options,
+        applied_double_option,
+        battle_presentation,
+        chart.metadata.key_mode,
+    );
     if !applied_double_option.is_battle() && !auto_scratch_lanes.is_empty() {
         crate::assist::merge_auto_scratch_assist_level(
             &mut assist_runtime,
@@ -1433,11 +1437,12 @@ pub(super) fn auto_scratch_chart_lanes(
     options: &PlaySessionOptions,
     applied_double_option: DoubleOption,
     battle_presentation: bool,
+    mode: KeyMode,
 ) -> &'static [Lane] {
     if applied_double_option == DoubleOption::BattleAutoScratch {
-        &[Lane::Scratch, Lane::Scratch2]
+        mode.auto_scratch_lanes(false)
     } else if options.assist.auto_scratch && options.replay_player.is_none() {
-        if battle_presentation { &[Lane::Scratch] } else { &[Lane::Scratch, Lane::Scratch2] }
+        mode.auto_scratch_lanes(battle_presentation)
     } else {
         &[]
     }
@@ -1576,6 +1581,7 @@ pub fn build_practice_prepared_from_preloaded(
             .collect(),
     ));
     let mut skin_attempt = preloaded.skin_attempt;
+    skin_attempt.ghost_display = profile.play.ghost_display.min(3);
     skin_attempt.session_mode_index =
         Some(crate::skin_extension::session_mode_index(SessionMode::Practice));
     skin_attempt.effective_key_mode = Some(session.primary_key_mode);
@@ -1679,6 +1685,7 @@ pub fn build_prepared_play_session_from_preloaded(
     let mut session = session;
     session.audio_mix.chart_normalization_gain = preloaded.chart_normalization_gain;
     let mut skin_attempt = preloaded.skin_attempt;
+    skin_attempt.ghost_display = profile.play.ghost_display.min(3);
     skin_attempt.effective_key_mode = Some(session.primary_key_mode);
     skin_attempt.hsfix_index = usize::try_from(session.hsfix_index).ok();
     skin_attempt.gauge_auto_shift_index =
@@ -1739,7 +1746,7 @@ pub(super) fn load_or_compute_chart_normalization_gain(
     let mut audible_chart;
     let chart = if battle_presentation {
         audible_chart = chart.clone();
-        let excluded = second_player_lane_mask();
+        let excluded = second_player_lane_mask(chart.metadata.key_mode);
         for (index, notes) in audible_chart.lane_notes.iter_mut().enumerate() {
             if excluded[index] {
                 notes.clear();

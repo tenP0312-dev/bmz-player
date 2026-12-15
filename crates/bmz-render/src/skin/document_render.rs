@@ -514,6 +514,23 @@ pub(super) trait SkinDocumentRenderInternal {
         sources: &HashMap<String, SkinDocumentTexture>,
     ) -> Option<SkinRenderItem>;
 
+    fn long_cap_image_id<'a>(
+        &self,
+        note: &'a SkinNoteSetDef,
+        index: usize,
+        mode: LongNoteMode,
+        end: bool,
+        active: bool,
+    ) -> Option<&'a String>;
+
+    fn long_body_image_id<'a>(
+        &self,
+        note: &'a SkinNoteSetDef,
+        index: usize,
+        mode: LongNoteMode,
+        state: LongBodyState,
+    ) -> Option<&'a String>;
+
     fn ln_body_image_id<'a>(
         &self,
         note: &'a SkinNoteSetDef,
@@ -696,6 +713,7 @@ pub(super) trait SkinDocumentRenderInternal {
     fn hiterror_visualizer_render_items(
         &self,
         visualizer: &SkinHitErrorVisualizerDef,
+        sources: &HashMap<String, SkinDocumentTexture>,
         destination: &SkinDestinationDef,
         frame: ResolvedSkinFrame,
         state: &SkinDrawState,
@@ -715,6 +733,7 @@ pub(super) trait SkinDocumentRenderInternal {
     fn timing_visualizer_render_items(
         &self,
         visualizer: &SkinTimingVisualizerDef,
+        sources: &HashMap<String, SkinDocumentTexture>,
         destination: &SkinDestinationDef,
         frame: ResolvedSkinFrame,
         state: &SkinDrawState,
@@ -837,7 +856,7 @@ pub(super) trait SkinDocumentRenderInternal {
 
 mod core;
 pub(in crate::skin) use core::static_image_destination_cacheable;
-mod graph;
+pub(super) mod graph;
 mod play;
 mod select;
 

@@ -41,7 +41,7 @@ fn display_only_opponent_judgement_does_not_change_primary_score_or_gauge() {
                 TimeUs(0),
                 TimeUs(1_000_000),
             )],
-            keysound_volumes: vec![(SoundId(7), 0.0)],
+            keysound_volumes: vec![(NoteId(1), 0.0)],
             ..JudgeOutcome::default()
         },
     );
@@ -65,6 +65,7 @@ fn independent_battle_opponent_replay_advances_without_taking_primary_lanes() {
     let mut session = session_with_autoplay(chart_with_keysound());
     session.autoplay = None;
     session.opponent.independent = Some(BattleOpponentSession {
+        ghost: None,
         conditional: Default::default(),
         chart: Arc::clone(&opponent_chart),
         key_mode: opponent_chart.metadata.key_mode,
@@ -94,9 +95,9 @@ fn independent_battle_opponent_replay_advances_without_taking_primary_lanes() {
         gauge_increase_started_at: None,
         gauge_max_started_at: None,
         full_combo_started_at: None,
-        lane_keyon_started_at: Default::default(),
-        lane_key_hold: Default::default(),
-        lane_hcn_timer: Default::default(),
+        lane_keyon_started_at: std::array::from_fn(|_| Default::default()),
+        lane_key_hold: std::array::from_fn(|_| Default::default()),
+        lane_hcn_timer: std::array::from_fn(|_| Default::default()),
         last_hcn_gauge_at: None,
     });
     session.display_only_lane_mask[Lane::Key8.index()] = true;
@@ -111,7 +112,7 @@ fn independent_battle_opponent_replay_advances_without_taking_primary_lanes() {
                 TimeUs(500_000),
                 TimeUs(0),
             )],
-            keysound_volumes: vec![(SoundId(7), 0.0)],
+            keysound_volumes: vec![(NoteId(1), 0.0)],
             ..JudgeOutcome::default()
         },
     );
@@ -147,6 +148,7 @@ fn independent_battle_opponent_without_replay_uses_autoplay() {
     session.autoplay = None;
     session.display_only_lane_mask[Lane::Key8.index()] = true;
     session.opponent.independent = Some(BattleOpponentSession {
+        ghost: None,
         conditional: Default::default(),
         chart: Arc::clone(&opponent_chart),
         key_mode: opponent_chart.metadata.key_mode,
@@ -164,9 +166,9 @@ fn independent_battle_opponent_without_replay_uses_autoplay() {
         gauge_increase_started_at: None,
         gauge_max_started_at: None,
         full_combo_started_at: None,
-        lane_keyon_started_at: Default::default(),
-        lane_key_hold: Default::default(),
-        lane_hcn_timer: Default::default(),
+        lane_keyon_started_at: std::array::from_fn(|_| Default::default()),
+        lane_key_hold: std::array::from_fn(|_| Default::default()),
+        lane_hcn_timer: std::array::from_fn(|_| Default::default()),
         last_hcn_gauge_at: None,
     });
     let mut audio = TestAudio::default();
@@ -201,6 +203,7 @@ fn independent_battle_opponent_applies_hcn_hold_and_release_ticks() {
         let mut session = session_with_autoplay((*chart).clone());
         session.gauge = GaugeState::new(bmz_core::clear::GaugeType::Normal, 160.0, 100);
         session.opponent.independent = Some(BattleOpponentSession {
+            ghost: None,
             conditional: Default::default(),
             chart: Arc::clone(&chart),
             key_mode: chart.metadata.key_mode,
@@ -233,9 +236,9 @@ fn independent_battle_opponent_applies_hcn_hold_and_release_ticks() {
             gauge_increase_started_at: None,
             gauge_max_started_at: None,
             full_combo_started_at: None,
-            lane_keyon_started_at: Default::default(),
-            lane_key_hold: Default::default(),
-            lane_hcn_timer: Default::default(),
+            lane_keyon_started_at: std::array::from_fn(|_| Default::default()),
+            lane_key_hold: std::array::from_fn(|_| Default::default()),
+            lane_hcn_timer: std::array::from_fn(|_| Default::default()),
             last_hcn_gauge_at: None,
         });
         let mut audio = TestAudio::default();
@@ -499,6 +502,7 @@ fn note_press_schedules_primary_and_layered_keysounds() {
         audio.scheduled.iter().map(|sound| sound.sound_id).collect::<Vec<_>>(),
         vec![SoundId(7), SoundId(8)]
     );
+    assert!(audio.scheduled.iter().all(|sound| sound.note_id == Some(NoteId(1))));
     assert!(
         audio.scheduled.iter().all(|sound| !sound.catch_up),
         "manual judgement keysounds must not catch_up into the sample attack"
@@ -595,6 +599,7 @@ fn auto_keysound_fallback_flag_on_plays_empty_press_sound() {
     assert!(judgements.is_empty());
     assert_eq!(audio.scheduled.len(), 1);
     assert_eq!(audio.scheduled[0].sound_id, SoundId(8));
+    assert_eq!(audio.scheduled[0].note_id, None);
 }
 
 #[test]
@@ -709,7 +714,58 @@ fn early_bad_ln_release_mutes_held_start_keysound() {
 
     assert_eq!(judgements.len(), 1);
     assert_eq!(judgements[0].judge, Judge::Bad);
-    assert_eq!(session.pending_keysound_volumes, vec![(SoundId(7), 0.0)]);
+    assert_eq!(session.pending_keysound_volumes, vec![(NoteId(1), 0.0)]);
+}
+
+#[test]
+fn early_release_does_not_mute_bgm_sharing_the_long_note_sample() {
+    use crate::runtime::GameplayRuntime;
+    use bmz_audio::command::AudioEngineHandle;
+    use bmz_audio::engine::AudioEngine;
+    use bmz_audio::sample::DecodedSample;
+    use bmz_chart::import::{BmsRandomSource, import_chart_bytes_with_random_source};
+
+    // BGM starts at 750ms. Release before lookahead, while queued, and
+    // after its voice has already replaced the LN start.
+    for release_ms in [600, 700, 850] {
+        let chart = import_chart_bytes_with_random_source(
+            std::path::Path::new("shared.bms"),
+            b"#PLAYER 1\n#TITLE Shared\n#BPM 120\n#LNTYPE 1\n#LNMODE 1\n#WAV01 loop.wav\n#00051:0101\n#00001:0000000100000000\n",
+            BmsRandomSource::Seed(None),
+            false,
+        ).unwrap().chart;
+        let mut engine = AudioEngine::new(48_000);
+        for sound in &chart.sounds {
+            engine.insert_sample(
+                sound.id,
+                DecodedSample { channels: 1, sample_rate: 48_000, frames: vec![0.5; 48_000] },
+            );
+        }
+        let audio = AudioEngineHandle::new(engine);
+        let mut processor = audio.processor();
+        let clock = Arc::new(AtomicU64::new(0));
+        let mut session = session_with_autoplay(chart);
+        session.audio_clock = AudioClock::with_position(48_000, 0, 0, clock.clone(), true);
+        session.autoplay = None;
+        let mut runtime = GameplayRuntime::new(session);
+        for ms in (0..900).step_by(5) {
+            let pos = ms as u64 * 48;
+            clock.store(pos, std::sync::atomic::Ordering::Relaxed);
+            if ms == 0 {
+                runtime.session.conditional.pending_inputs.push(human_press(TimeUs(0)));
+            } else if ms == release_ms {
+                runtime.session.conditional.pending_inputs.push(human_release(TimeUs(ms * 1000)));
+            }
+            let frame = runtime.advance(&audio);
+            if ms == release_ms {
+                assert!(!frame.keysound_volumes.is_empty());
+            }
+            let mut output = [0.0; 480];
+            processor.render_stereo(pos, &mut output);
+            let expected = if (release_ms..750).contains(&ms) { 0.0 } else { 0.5 };
+            assert_eq!(output[0], expected, "released at {release_ms}ms, rendering {ms}ms");
+        }
+    }
 }
 
 #[test]

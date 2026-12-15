@@ -83,6 +83,7 @@ pub(super) fn handle_function_field(
     // 推論は同じ callback を probe 値を変えて複数回呼ぶ。callback ごとに
     // 新しい上限を与えつつ、推論全体の上限は別に維持する。
     instruction_budget.begin_callback();
+    let native = lua.app_data_ref::<NativeResultPanel>().is_some();
     match key {
         "value" => {
             let runtime_supported = runtime_value_field_supported(path);
@@ -98,7 +99,8 @@ pub(super) fn handle_function_field(
                 has_shared_result_rank_state(lua, function, metadata.object_id.as_deref());
             // `floatvalue` callbacks return decimals; load-time inference only knows integers.
             let is_floatvalue = path.contains(".floatvalue[");
-            let inferred = if is_floatvalue || (runtime_supported && (compat || shared_rank_state))
+            let inferred = if is_floatvalue
+                || (runtime_supported && (native || compat || shared_rank_state))
             {
                 false
             } else {
@@ -112,10 +114,15 @@ pub(super) fn handle_function_field(
                         main_state_probe,
                     )
                 };
-                infer_panel_independent_value(lua, object, infer)?
+                if native {
+                    infer(object)
+                } else {
+                    infer_panel_independent_value(lua, object, infer)?
+                }
             };
             if !inferred && runtime_supported {
-                if lua_result_panel_value(lua.globals().raw_get("Expand_op")?).is_some() {
+                if !native && lua_result_panel_value(lua.globals().raw_get("Expand_op")?).is_some()
+                {
                     main_state_probe
                         .lock()
                         .map_err(|_| anyhow!("main_state probe lock poisoned"))?
@@ -160,7 +167,7 @@ pub(super) fn handle_function_field(
             Ok(true)
         }
         "act" => {
-            if infer_act_field(lua, function, object, main_state_probe) {
+            if infer_act_field(lua, function, object, main_state_probe, native) {
                 return Ok(true);
             }
             // Other act functions run in the runtime VM when clicked, keeping
@@ -209,8 +216,10 @@ fn record_keylogger_lane_keyon_timer(
     let Some(timers) = collect_timer_refs(function, main_state_probe) else {
         return;
     };
-    let keyon_timers =
-        timers.into_iter().filter(|timer| (100..=117).contains(timer)).collect::<Vec<_>>();
+    let keyon_timers = timers
+        .into_iter()
+        .filter(|timer| SkinKeyProperty::KeyOn.contains(*timer))
+        .collect::<Vec<_>>();
     if let [timer] = keyon_timers.as_slice()
         && let Ok(mut probe) = main_state_probe.lock()
     {
@@ -425,10 +434,18 @@ fn infer_act_field(
     function: &Function,
     object: &mut JsonMap<String, JsonValue>,
     main_state_probe: &Arc<Mutex<MainStateProbe>>,
+    native: bool,
 ) -> bool {
-    let event_id = infer_constant_integer_at_load(function, main_state_probe)
-        .or_else(|| infer_runtime_toggle_act(lua, function, main_state_probe))
-        .or_else(|| infer_result_panel_act_at_load(lua, function, main_state_probe));
+    if native && !is_constant_act_candidate(lua, function) {
+        return false;
+    }
+    let event_id = infer_constant_integer_at_load(function, main_state_probe).or_else(|| {
+        if native {
+            return None;
+        }
+        infer_runtime_toggle_act(lua, function, main_state_probe)
+            .or_else(|| infer_result_panel_act_at_load(lua, function, main_state_probe))
+    });
     if let Some(event_id) = event_id {
         insert_number(object, "act", event_id);
         true
@@ -480,12 +497,16 @@ fn infer_draw_field(
             main_state_probe.lock().map_err(|_| anyhow!("main_state probe lock poisoned"))?;
         (probe.runtime_mode == LuaSkinRuntimeMode::Compat, probe.has_runtime_global_panel_value)
     };
-    if compat && let Some((_, mode)) = lua_result_mode_upvalue(lua, function) {
+    let native = lua.app_data_ref::<NativeResultPanel>().is_some();
+    if !native
+        && compat
+        && let Some((_, mode)) = lua_result_mode_upvalue(lua, function)
+    {
         record_local_result_panel_default(main_state_probe, mode);
     }
     // Keep readers of the same rank state in Lua too: ID-based nearest-rank
     // inference cannot preserve rank_plus on/off branches or Lua boundaries.
-    let draw = if compat || has_shared_result_rank_state(lua, function, object_id) {
+    let draw = if native || compat || has_shared_result_rank_state(lua, function, object_id) {
         None
     } else {
         infer_result_panel_draw_condition(lua, function, object_id, main_state_probe).ok().and_then(

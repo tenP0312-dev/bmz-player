@@ -3,7 +3,7 @@ use crate::judge::model::{HoldGaugeEvent, HoldSoundEvent};
 
 const INTERVAL_US: i64 = 200_000;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(super) struct HlnState {
     initialized: bool,
     bodies: Vec<HlnBody>,
@@ -25,6 +25,17 @@ struct HlnBody {
     since: TimeUs,
     sound_started: bool,
     ended: bool,
+}
+
+impl Default for HlnState {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            bodies: Vec::new(),
+            latest_captured_head: None,
+            held: [[0; 3]; LANE_COUNT],
+        }
+    }
 }
 
 impl HlnState {
@@ -257,7 +268,7 @@ impl JudgeEngine {
         }
         outcome.hold_ticks.sort_by_key(|event| (event.time, event.lane.index()));
         outcome.events.sort_by_key(|event| (event.time, event.lane.index()));
-        for lane in Lane::ALL {
+        for &lane in chart.metadata.key_mode.active_lanes() {
             let idx = lane.index();
             if self.lanes[idx].active_long.is_none_or(|active| active.mode == LongNoteMode::Hln) {
                 self.lanes[idx].active_long = self
@@ -334,6 +345,9 @@ impl JudgeEngine {
                     body.active = Some(active);
                     outcome.consumed_input = true;
                 } else if input.kind == InputKind::Release
+                    // advance_hln already closed the automatic tail at its exact
+                    // time. An overlapping body is still held until its own end.
+                    && input.source != InputSource::Auto
                     && (input.scratch_direction.is_none()
                         || active.scratch_direction.is_none()
                         || input.scratch_direction == active.scratch_direction)

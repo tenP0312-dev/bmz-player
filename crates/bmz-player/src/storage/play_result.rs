@@ -1,4 +1,6 @@
-use anyhow::Result;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, ensure};
 use bmz_core::clear::ClearType;
 use bmz_core::input::{InputDeviceKind, InputKind};
 use bmz_core::replay::ReplayEvent;
@@ -11,9 +13,12 @@ use crate::paths::ProfilePaths;
 use crate::screens::play_session::SRandomScheme;
 use crate::select_options::{ArrangeOption, DoubleOption, DoubleOptionScoreBucket};
 
-use super::replay::{ReplayFile, replay_file_name, save_replay_with_hash};
+use super::replay::{
+    ReplayFile, replay_file_name, save_replay_with_hash_and_size, serialize_replay,
+};
 use super::score_db::{
-    ReplaySlotRecord, ScoreDatabase, ScoreInsertMode, ScoreRecord, ScoreRecordMetadata,
+    CourseReplayRecord, CourseReplaySlotRecord, CourseStageReplay, ReplaySlotRecord, ScoreDatabase,
+    ScoreInsertMode, ScoreRecord, ScoreRecordMetadata,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -24,7 +29,11 @@ pub struct StoredPlayResult {
     /// 保存したリプレイファイル内容の SHA256 (hex)。保存時に serialize 済み
     /// バイト列から計算するので、IR 送信時にファイルを読み直す必要がない。
     pub replay_sha256: Option<String>,
+    /// Length of the same serialized bytes. Zero when no replay has been saved.
+    pub(crate) replay_size_bytes: usize,
     pub replay_save_failed: bool,
+    /// Share the input log between the stage result and the prepared course result.
+    pub(crate) pending_replay: Option<Arc<ReplayFile>>,
     pub slot_paths: [Option<String>; 4],
     pub device_type: InputDeviceKind,
 }
@@ -78,7 +87,7 @@ impl StorePlayResultMode {
     fn score_insert_mode(self) -> ScoreInsertMode {
         match self {
             Self::Normal => ScoreInsertMode::Full,
-            Self::CourseStage => ScoreInsertMode::Full,
+            Self::CourseStage => ScoreInsertMode::CourseStage,
         }
     }
 
@@ -146,52 +155,59 @@ pub fn store_play_result_with_judge_plugin(
         .unwrap_or(bmz_gameplay::rule::RuleMode::Beatoraja);
     let device_type = classify_replay_device_type(&request.replay_events);
     let mut replay_save_failed = false;
+    let mut pending = None;
 
-    let (replay_path, replay_sha256) =
-        if request.update_score && should_save_replay(replay_config, result) {
-            let mut replay = ReplayFile::new_with_policy(
-                result.chart_sha256,
-                request.ln_policy,
-                request.double_option,
-                request.played_at,
-                request.random_seed,
-                arrange,
-                arrange_2p,
-                request.arrange_seed,
-                request.arrange_pattern,
-                request.replay_events,
-            )
-            .with_branch_decisions(request.branch_decisions)
-            .with_judge_window_rates(request.judge_window_rates)
-            .with_kaleid_evidence(request.kaleid.clone())
-            .with_randomization(
-                request.arrange_seed_2p,
-                request.bms_random_choices,
-                request.bms_switch_choices,
-            )
-            .with_seed_scheme(request.seed_scheme.clone())
-            .with_s_random_schemes(request.s_random_scheme, request.s_random_scheme_2p)
-            .with_playback_metadata(
-                request.applied_double_option,
-                result.gauge_type,
-                request.h_random_threshold_ms,
-            )
-            .with_freq_semitones(request.freq_semitones);
-            replay.freq_audio_mode = request.freq_audio_mode;
-            replay.judge_plugin = judge_plugin;
-            replay.lr2_seed = request.lr2_seed;
-            replay.judge_algorithm = Some(request.judge_algorithm);
+    let keep_replay = request.update_score && !result.autoplay;
+    let (replay_path, replay_sha256, replay_size_bytes) = if keep_replay {
+        let mut replay = ReplayFile::new_with_policy(
+            result.chart_sha256,
+            request.ln_policy,
+            request.double_option,
+            request.played_at,
+            request.random_seed,
+            arrange,
+            arrange_2p,
+            request.arrange_seed,
+            request.arrange_pattern,
+            request.replay_events,
+        )
+        .with_branch_decisions(request.branch_decisions)
+        .with_judge_window_rates(request.judge_window_rates)
+        .with_kaleid_evidence(request.kaleid.clone())
+        .with_randomization(
+            request.arrange_seed_2p,
+            request.bms_random_choices,
+            request.bms_switch_choices,
+        )
+        .with_seed_scheme(request.seed_scheme.clone())
+        .with_s_random_schemes(request.s_random_scheme, request.s_random_scheme_2p)
+        .with_playback_metadata(
+            request.applied_double_option,
+            result.gauge_type,
+            request.h_random_threshold_ms,
+        )
+        .with_freq_semitones(request.freq_semitones);
+        replay.freq_audio_mode = request.freq_audio_mode;
+        replay.judge_plugin = judge_plugin;
+        replay.lr2_seed = request.lr2_seed;
+        replay.judge_algorithm = Some(request.judge_algorithm);
+        if replay_config.auto_save_enabled() {
             match save_play_history_replay(profile_paths, &replay, result.chart_sha256) {
-                Ok((path, hash)) => (path, Some(hash)),
+                Ok((path, hash, size)) => (path, Some(hash), size),
                 Err(error) => {
                     replay_save_failed = true;
                     tracing::warn!(%error, "failed to save play history replay");
-                    (String::new(), None)
+                    pending = Some(replay);
+                    (String::new(), None, 0)
                 }
             }
         } else {
-            (String::new(), None)
-        };
+            pending = Some(replay);
+            (String::new(), None, 0)
+        }
+    } else {
+        (String::new(), None, 0)
+    };
 
     let mut record = ScoreRecord::from_play_result(
         result,
@@ -278,7 +294,9 @@ pub fn store_play_result_with_judge_plugin(
         played_at: request.played_at,
         replay_path,
         replay_sha256,
+        replay_size_bytes,
         replay_save_failed,
+        pending_replay: pending.map(Arc::new),
         slot_paths,
         device_type,
     })
@@ -288,35 +306,115 @@ fn save_play_history_replay(
     paths: &ProfilePaths,
     replay: &ReplayFile,
     chart_sha256: [u8; 32],
-) -> Result<(String, String)> {
+) -> Result<(String, String, usize)> {
     let mut random = [0; 16];
     getrandom::getrandom(&mut random).map_err(|error| anyhow::anyhow!("replay ID: {error}"))?;
     let id = uuid::Builder::from_random_bytes(random).into_uuid();
     let file_name = replay_file_name(chart_sha256, replay.played_at, id);
-    let hash = save_replay_with_hash(&paths.replay_dir.join(&file_name), replay)?;
-    Ok((format!("replay/{file_name}"), hash))
+    let (hash, size) = save_replay_with_hash_and_size(&paths.replay_dir.join(&file_name), replay)?;
+    Ok((format!("replay/{file_name}"), hash, size))
 }
 
-pub fn save_existing_replay_to_slot(
+/// Only files created by this request are removed when a later write or the
+/// SQLite transaction fails. Existing slots and stage replays stay playable.
+#[derive(Default)]
+struct ManualReplayFiles(Vec<tempfile::TempPath>);
+
+impl ManualReplayFiles {
+    /// Prepare a copy of a play. The caller publishes it only after the
+    /// complete slot transaction succeeds.
+    fn prepare(
+        &mut self,
+        db: &ScoreDatabase,
+        paths: &ProfilePaths,
+        play: &mut StoredPlayResult,
+    ) -> Result<()> {
+        if let Some(file) = play.pending_replay.take() {
+            // A stage may have been saved after the course snapshot was taken.
+            if let Some(path) = db.replay_path_for_history(play.score_history_id)? {
+                play.replay_path = path;
+                let (text, hash) = serialize_replay(&file)?;
+                play.replay_sha256 = Some(hash);
+                play.replay_size_bytes = text.len();
+            } else {
+                let (path, hash, size) =
+                    save_play_history_replay(paths, &file, file.chart_sha256_bytes()?)?;
+                self.0.push(tempfile::TempPath::try_from_path(paths.root_dir.join(&path))?);
+                play.replay_path = path;
+                play.replay_sha256 = Some(hash);
+                play.replay_size_bytes = size;
+                return Ok(());
+            }
+        }
+        let path = paths.root_dir.join(&play.replay_path);
+        let expected = play.replay_sha256.as_ref().context("missing replay")?;
+        ensure!(
+            path.is_file() && bmz_updater::manifest::hash_file(&path)? == *expected,
+            "missing or changed replay: {}",
+            path.display()
+        );
+        Ok(())
+    }
+
+    fn commit(mut self) {
+        for file in &mut self.0 {
+            file.disable_cleanup(true);
+        }
+    }
+}
+
+pub(crate) fn save_course_replay_to_slot(
+    db: &mut ScoreDatabase,
+    paths: &ProfilePaths,
+    stages: &mut Vec<StoredPlayResult>,
+    record: &CourseReplaySlotRecord,
+) -> Result<()> {
+    ensure!(!stages.is_empty(), "no course replays to save");
+    let mut files = ManualReplayFiles::default();
+    let mut prepared = stages.clone();
+    let mut links = Vec::new();
+    for (position, stage) in prepared.iter_mut().enumerate() {
+        files.prepare(db, paths, stage)?;
+        if let Some(file) = &stages[position].pending_replay {
+            links.push(CourseStageReplay {
+                history_id: stage.score_history_id,
+                played_at: stage.played_at,
+                record: CourseReplayRecord {
+                    position: position as i64,
+                    chart_sha256: file.chart_sha256_bytes()?,
+                    replay_path: stage.replay_path.clone(),
+                },
+            });
+        }
+    }
+    db.save_manual_course_replay_slot(record, &links)?;
+    files.commit();
+    *stages = prepared;
+    Ok(())
+}
+
+pub fn save_replay_to_slot(
     score_db: &mut ScoreDatabase,
     profile_paths: &ProfilePaths,
     result: &PlayResult,
-    stored: &StoredPlayResult,
+    stored: &mut StoredPlayResult,
     ln_policy: LnScorePolicy,
     double_option: DoubleOptionScoreBucket,
     rule_mode: bmz_gameplay::rule::RuleMode,
     slot: u8,
 ) -> Result<Option<String>> {
-    if slot > 3 || stored.replay_path.is_empty() || result.autoplay {
+    if slot > 3
+        || result.autoplay
+        || (stored.replay_path.is_empty() && stored.pending_replay.is_none())
+    {
         return Ok(None);
     }
-    let source = profile_paths.root_dir.join(&stored.replay_path);
-    if !source.is_file() {
-        return Ok(None);
-    }
-    let rel_path = stored.replay_path.clone();
+    let mut files = ManualReplayFiles::default();
+    let mut prepared = stored.clone();
+    files.prepare(score_db, profile_paths, &mut prepared)?;
+    let rel_path = prepared.replay_path.clone();
     let candidate = candidate_metrics(result);
-    score_db.upsert_replay_slot(&ReplaySlotRecord {
+    let record = ReplaySlotRecord {
         chart_sha256: result.chart_sha256,
         ln_policy,
         double_option,
@@ -333,7 +431,15 @@ pub fn save_existing_replay_to_slot(
         source_kind: super::score_db::ScoreSourceKind::Local,
         source_path: String::new(),
         source_fingerprint: String::new(),
-    })?;
+    };
+    if stored.pending_replay.is_some() {
+        score_db.save_manual_replay_slot(stored.score_history_id, &record)?;
+    } else {
+        score_db.upsert_replay_slot(&record)?;
+    }
+    files.commit();
+    *stored = prepared;
+    stored.slot_paths[slot as usize] = Some(rel_path.clone());
     Ok(Some(rel_path))
 }
 
@@ -348,14 +454,22 @@ pub fn candidate_metrics(result: &PlayResult) -> CandidateMetrics {
 }
 
 pub fn classify_replay_device_type(events: &[ReplayEvent]) -> InputDeviceKind {
-    let (keyboard, controller) = events.iter().filter(|event| event.kind == InputKind::Press).fold(
-        (0_u32, 0_u32),
-        |(keyboard, controller), event| match event.device_kind {
-            InputDeviceKind::Keyboard => (keyboard + 1, controller),
-            InputDeviceKind::Controller => (keyboard, controller + 1),
-        },
-    );
-    if controller > keyboard { InputDeviceKind::Controller } else { InputDeviceKind::Keyboard }
+    let (mut keyboard, mut controller, mut midi) = (0, 0, 0);
+    for event in events.iter().filter(|event| event.kind == InputKind::Press) {
+        match event.device_kind {
+            InputDeviceKind::Keyboard => keyboard += 1,
+            InputDeviceKind::Controller => controller += 1,
+            InputDeviceKind::Midi => midi += 1,
+        }
+    }
+    // Keep the existing keyboard/controller tie break for mixed recordings.
+    if midi > keyboard.max(controller) {
+        InputDeviceKind::Midi
+    } else if controller > keyboard {
+        InputDeviceKind::Controller
+    } else {
+        InputDeviceKind::Keyboard
+    }
 }
 
 fn evaluate_slot_update(
@@ -393,12 +507,6 @@ pub fn slot_rule_passes(
         ReplaySlotRule::MaxComboUpdate => next.max_combo > prev_combo,
         ReplaySlotRule::ClearUpdate => next.clear_rank > prev_clear,
     }
-}
-
-fn should_save_replay(config: &ReplayConfig, result: &PlayResult) -> bool {
-    // オートプレイの記録は保存しない (save_autoplay_runs は廃止: 常に false)
-    // 失敗ランは保存する (save_failed_runs は廃止: 常に true)
-    config.auto_save && !result.autoplay
 }
 
 #[cfg(test)]

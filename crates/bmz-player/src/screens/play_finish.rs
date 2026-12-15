@@ -414,11 +414,12 @@ impl FinishSessionSnapshot {
         graphs: &[ResultGraphCollector],
     ) -> Self {
         let source_key_mode = match applied_arrange.key_mode_conversion {
-            KeyModeConversionConfig::SpToDp => match session.chart.metadata.key_mode {
-                KeyMode::K10 => KeyMode::K5,
-                KeyMode::K14 => KeyMode::K7,
-                mode => mode,
-            },
+            KeyModeConversionConfig::SpToDp => session
+                .chart
+                .metadata
+                .key_mode
+                .battle_source()
+                .unwrap_or(session.chart.metadata.key_mode),
             KeyModeConversionConfig::SevenToNine
             | KeyModeConversionConfig::SevenToSix
             | KeyModeConversionConfig::SevenToEight => KeyMode::K7,
@@ -429,11 +430,12 @@ impl FinishSessionSnapshot {
                         | crate::select_options::DoubleOption::BattleAutoScratch
                 ) =>
             {
-                match session.chart.metadata.key_mode {
-                    KeyMode::K10 => KeyMode::K5,
-                    KeyMode::K14 => KeyMode::K7,
-                    mode => mode,
-                }
+                session
+                    .chart
+                    .metadata
+                    .key_mode
+                    .battle_source()
+                    .unwrap_or(session.chart.metadata.key_mode)
             }
             KeyModeConversionConfig::Off => session.primary_key_mode,
         };
@@ -518,6 +520,7 @@ impl FinishSessionSnapshot {
             chart,
             playtime_seconds: playtime_seconds.min(i64::from(u32::MAX)) as u32,
             skin_attempt: bmz_render::snapshot::SkinAttemptState {
+                ghost_display: 0,
                 display_rule_index: None,
                 best_score_options: None,
                 source_key_mode: Some(source_key_mode),
@@ -572,7 +575,7 @@ impl FinishSessionSnapshot {
                 } else if session.primary_key_mode == KeyMode::K7
                     && applied_arrange.source_key_mode == Some(KeyMode::K7)
                     && session.chart.metadata.key_mode == KeyMode::K14
-                    && mask == crate::screens::play_session::second_player_lane_mask()
+                    && mask == crate::screens::play_session::second_player_lane_mask(KeyMode::K14)
                     && session.replay_lane_mask.is_none_or(|replay_mask| replay_mask == mask)
                 {
                     Some(ScoringScope::DisplayBattle7k)
@@ -808,7 +811,9 @@ fn finish_session_snapshot_result(
                 played_at,
                 replay_path: String::new(),
                 replay_sha256: None,
+                replay_size_bytes: 0,
                 replay_save_failed: false,
+                pending_replay: None,
                 slot_paths: [None, None, None, None],
                 device_type: InputDeviceKind::Keyboard,
             }
@@ -1165,6 +1170,17 @@ fn enqueue_ir_jobs(
             return;
         }
     };
+    // Use the serialized byte count and hash from the save. Keep the full
+    // local replay and avoid reading it again on the result frame.
+    let replay_hash = match crate::ir::bmz_official::check_replay_size(
+        stored.replay_size_bytes as u64,
+    ) {
+        Ok(()) => stored.replay_sha256.clone(),
+        Err(error) => {
+            tracing::warn!(%error, score_id = stored.score_history_id, "sending score without replay");
+            None
+        }
+    };
     let mut payload = build_score_submission(
         &snapshot.chart,
         result,
@@ -1197,9 +1213,7 @@ fn enqueue_ir_jobs(
             rule_mode: ir_rule_mode,
             course_stage: finish_mode == FinishResultMode::CourseStage,
             floating_hispeed_used: snapshot.floating_hispeed_used,
-            // 保存時に serialize 済みバイト列から計算した hash。プレイ終了
-            // 直後のフレームでリプレイファイルを読み直さない。
-            replay_hash: stored.replay_sha256.clone(),
+            replay_hash,
         },
     );
     // play_options is signed and persisted; `evidence` is reserved for the signature envelope.
@@ -1644,3 +1658,5 @@ fn ensure_storable_session(session: &GameSession, readiness: FinishSessionReadin
 #[cfg(test)]
 #[path = "play_finish/tests.rs"]
 mod tests;
+#[cfg(all(test, target_os = "windows"))]
+pub(crate) use tests::session as fixture_finished_session;

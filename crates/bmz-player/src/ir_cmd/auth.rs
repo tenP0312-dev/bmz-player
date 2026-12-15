@@ -1,6 +1,8 @@
 use super::download::{now_unix_seconds, prompt_password};
 use super::*;
-use crate::ir::credentials::{credential_origin, validate_login_origin};
+use crate::ir::credentials::{
+    commit_login, commit_logout, credential_origin, validate_login_origin,
+};
 
 fn prompt_api_key() -> Result<String> {
     let key = rpassword::prompt_password("Bokutachi API key (submit_score): ")?;
@@ -44,7 +46,6 @@ pub(super) async fn login(
     let provider_key = tokens.provider_key.clone();
     let account_id = tokens.player.id.clone();
     let display_name = tokens.player.display_name.clone().unwrap_or_default();
-    let bms_ir_game_token = tokens.access_token.clone();
     let now = now_unix_seconds();
 
     let entry_index = profile
@@ -61,22 +62,20 @@ pub(super) async fn login(
             })
         });
     validate_login_origin(&profile.ir, entry_index, &provider_key, &origin)?;
-    save_credentials(
-        profile_paths.root_dir.as_path(),
-        &IrStoredCredentials {
-            provider: provider_key.clone(),
-            origin,
-            account_id: tokens.player.id,
-            display_name: display_name.clone(),
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
-            expires_at: tokens.expires_at,
-        },
-    )?;
+    let credentials = IrStoredCredentials {
+        provider: provider_key.clone(),
+        origin,
+        account_id: tokens.player.id,
+        display_name: display_name.clone(),
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token,
+        expires_at: tokens.expires_at,
+    };
+    let mut next = profile.clone();
     let entry = match entry_index {
-        Some(index) => &mut profile.ir.providers[index],
+        Some(index) => &mut next.ir.providers[index],
         None => {
-            profile.ir.providers.push(IrProviderConfig {
+            next.ir.providers.push(IrProviderConfig {
                 provider: canonical_provider_protocol(provider).to_string(),
                 provider_key: String::new(),
                 base_url: String::new(),
@@ -88,19 +87,19 @@ pub(super) async fn login(
                 last_login_at: None,
                 last_success_at: None,
             });
-            profile.ir.providers.last_mut().unwrap()
+            next.ir.providers.last_mut().unwrap()
         }
     };
     let was_primary = entry.role == IrProviderRoleConfig::Primary
-        && profile.ir.primary_provider == entry.provider_key;
+        && next.ir.primary_provider == entry.provider_key;
     entry.base_url = base_url;
     entry.provider_key = provider_key.clone();
     entry.enabled = true;
     entry.account_id = account_id.clone();
     entry.account_display_name = display_name.clone();
     entry.last_login_at = Some(now);
-    if !is_bokutachi && (profile.ir.primary_provider.is_empty() || was_primary) {
-        profile.ir.primary_provider = provider_key.clone();
+    if !is_bokutachi && (next.ir.primary_provider.is_empty() || was_primary) {
+        next.ir.primary_provider = provider_key.clone();
         entry.role = IrProviderRoleConfig::Primary;
     }
     if is_rian_ir {
@@ -109,7 +108,7 @@ pub(super) async fn login(
             .await
         {
             Ok(rivals) => {
-                sync_ir_rivals_into_profile(profile, &provider_key, &rivals);
+                sync_ir_rivals_into_profile(&mut next, &provider_key, &rivals);
                 tracing::info!(rivals = rivals.len(), "rianIR rivals synced after login");
             }
             Err(error) => {
@@ -118,11 +117,11 @@ pub(super) async fn login(
         }
     } else if is_bms_ir {
         match crate::ir::bms_ir::BmsIrClient::new(&entry.base_url)?
-            .get_rivals(&account_id, &bms_ir_game_token)
+            .get_rivals(&account_id, &credentials.access_token)
             .await
         {
             Ok(response) => {
-                sync_ir_rivals_into_profile(profile, &provider_key, &response.rivals);
+                sync_ir_rivals_into_profile(&mut next, &provider_key, &response.rivals);
                 tracing::info!(rivals = response.rivals.len(), "BMS-IR rivals synced after login");
             }
             Err(error) => {
@@ -130,8 +129,9 @@ pub(super) async fn login(
             }
         }
     }
-    profile.updated_at = now;
-    save_profile_config(&profile_paths.profile_toml, profile)?;
+    next.updated_at = now;
+    commit_login(profile_paths, &next, &credentials)?;
+    *profile = next;
 
     println!(
         "Signed in to {provider} as {}",
@@ -190,49 +190,34 @@ pub(super) async fn logout(
                 .iter()
                 .position(|entry| same_provider_protocol(&entry.provider, provider))
         });
-    let entry = entry_index.and_then(|index| profile.ir.providers.get(index));
-    let credentials = match entry {
-        Some(entry) => crate::ir::provider_key::configured_provider_key(entry)
-            .map(|provider_key| {
-                load_credentials(profile_paths.root_dir.as_path(), provider_key, &entry.base_url)
-            })
-            .transpose()?
-            .flatten(),
-        None => None,
+    let Some(index) = entry_index else {
+        println!("No stored credentials for {provider}.");
+        return Ok(());
     };
-    if let Some(credentials) = &credentials
-        && let Some(entry) = entry
-        && !crate::ir::rian_ir::is_rian_ir_config(entry)
+    let mut next = profile.clone();
+    next.ir.providers[index].enabled = false;
+    next.updated_at = now_unix_seconds();
+    let removed = commit_logout(profile_paths, &next, &profile.ir.providers[index])?;
+    *profile = next;
+
+    let Some(credentials) = removed else {
+        println!("No stored credentials for {provider}.");
+        return Ok(());
+    };
+    let entry = &profile.ir.providers[index];
+    if !crate::ir::rian_ir::is_rian_ir_config(entry)
         && !crate::ir::bms_ir::is_bms_ir_config(entry)
         && !crate::ir::bokutachi::is_config(entry)
     {
-        let client = BmzOfficialIrClient::new(&entry.base_url, credentials.access_token.clone())?;
-        if let Err(error) = client.logout(&credentials.refresh_token).await {
+        let revoke = async {
+            let client = BmzOfficialIrClient::new(&entry.base_url, credentials.access_token)?;
+            client.logout(&credentials.refresh_token).await
+        };
+        if let Err(error) = revoke.await {
             eprintln!("warning: failed to revoke remote IR session for {provider}: {error:#}");
         }
     }
-
-    let removed = match entry {
-        Some(entry) => crate::ir::provider_key::configured_provider_key(entry)
-            .map(|provider_key| {
-                delete_credentials(profile_paths.root_dir.as_path(), provider_key, &entry.base_url)
-            })
-            .transpose()?
-            .unwrap_or(false),
-        None => false,
-    };
-    if let Some(index) = entry_index
-        && let Some(entry) = profile.ir.providers.get_mut(index)
-    {
-        entry.enabled = false;
-        profile.updated_at = now_unix_seconds();
-        save_profile_config(&profile_paths.profile_toml, profile)?;
-    }
-    if removed {
-        println!("Signed out from {provider}.");
-    } else {
-        println!("No stored credentials for {provider}.");
-    }
+    println!("Signed out from {provider}.");
     Ok(())
 }
 

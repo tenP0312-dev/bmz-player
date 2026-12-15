@@ -49,7 +49,7 @@ fn keyboard(app: &mut WinitApp, seed: &winit::event::KeyEvent, key: KeyCode, pre
     event.text = None;
     event.state = if pressed { ElementState::Pressed } else { ElementState::Released };
     event.repeat = false;
-    app.route_keyboard_input(&event);
+    app.route_keyboard_input(&Stroke::window(&event));
 }
 
 fn gamepad(app: &mut WinitApp, device: DeviceId, name: &str, pressed: bool) {
@@ -312,12 +312,14 @@ fn select_battle_input_and_snapshot_regressions() {
     keyboard(&mut app, &seed, KeyCode::Tab, false);
     keyboard(&mut app, &seed, KeyCode::Tab, true);
     assert_canceled(&mut app);
-    for reason in ["escape", "focus", "transition"] {
+    for reason in ["escape", "focus", "transition", "changed chart", "changed hash"] {
         reset(&mut app, false, false);
         keyboard(&mut app, &seed, KeyCode::Tab, true);
         match reason {
             "escape" => keyboard(&mut app, &seed, KeyCode::Escape, true),
             "focus" => app.ui.focused = false,
+            "changed chart" => app.select.ir_battle.source_chart_id = Some(-1),
+            "changed hash" => app.select.ir_battle.source_sha256.as_mut().unwrap()[0] ^= 1,
             "transition" => {
                 app.change_select_list(SelectListAction::Enter("other".into()));
                 app.select.list_loader.cancel();

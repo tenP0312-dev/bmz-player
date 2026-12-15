@@ -31,7 +31,9 @@ mod database_delete;
 mod database_history;
 mod database_import;
 mod database_query;
+pub(crate) use database_query::BestBattleGhost;
 mod database_replay;
+pub(super) use database_replay::CourseStageReplay;
 mod database_stats;
 mod device_best;
 mod reconcile;
@@ -39,6 +41,7 @@ pub(crate) use reconcile::{migrate_battle_as_bests, rebuild_bests_from_history};
 mod rows;
 mod write;
 
+pub(crate) use codec::{MAX_BATTLE_GHOST_EVENTS, battle_ghost_judges, decode_battle_ghost};
 pub use codec::{decode_beatoraja_ghost, encode_beatoraja_ghost};
 #[cfg(test)]
 pub(crate) use database_delete::LOCAL_SCORE_DELETE_LOCK_FILE;
@@ -286,6 +289,8 @@ pub struct ScoreRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScoreInsertMode {
     Full,
+    /// Updates single-chart bests like Full, even when no course attempt is linked later.
+    CourseStage,
     HistoryOnly,
 }
 

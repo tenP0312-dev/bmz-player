@@ -57,13 +57,13 @@ impl ReadyFirstNotes {
         lane_cover: f32,
         lift: f32,
     ) {
-        for notes in &mut snapshot.visible_notes {
+        for notes in snapshot.visible_notes.iter_mut() {
             notes.clear();
         }
-        for mines in &mut snapshot.visible_mines {
+        for mines in snapshot.visible_mines.iter_mut() {
             mines.clear();
         }
-        for potions in &mut snapshot.visible_potions {
+        for potions in snapshot.visible_potions.iter_mut() {
             potions.clear();
         }
         snapshot.visible_long_notes.clear();

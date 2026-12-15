@@ -1,3 +1,5 @@
+use crate::gauge::GaugeDeathPoint;
+
 pub fn apply_judge_outcome(
     session: &mut GameSession,
     outcome: JudgeOutcome,
@@ -80,11 +82,21 @@ pub(super) fn apply_judge_outcome_with_display_time(
                     if let Some(gauge) = gauge {
                         let previous = gauge.current().value;
                         if let Some(delta) = event.gauge_delta {
-                            gauge.apply_delta_basis(delta, event.gauge_basis);
+                            gauge.apply_delta_basis_at(
+                                delta,
+                                event.gauge_basis,
+                                (!display_only).then_some(GaugeDeathPoint {
+                                    time: event.time,
+                                    past_notes: session.score.past_notes,
+                                }),
+                            );
                         } else if event.increase {
                             gauge.apply_hcn_hold();
                         } else {
-                            gauge.apply_hcn_drain();
+                            gauge.apply_hcn_drain_at((!display_only).then_some(GaugeDeathPoint {
+                                time: event.time,
+                                past_notes: session.score.past_notes,
+                            }));
                         }
                         let current = gauge.current();
                         update_gauge_increase_timer_state(
@@ -174,7 +186,9 @@ fn apply_untimed_judge_outcome(
             } else {
                 0.0
             };
-            session.pending_keysound_volumes.extend(note.sounds().map(|id| (id, volume)));
+            if note.sounds().next().is_some() {
+                session.pending_keysound_volumes.push((gate.note_id, volume));
+            }
             if let Some(start_at) = gate.start_at {
                 outcome.keysounds.push(KeySoundEvent {
                     note_id: gate.note_id,
@@ -254,9 +268,13 @@ fn apply_untimed_judge_outcome(
         if event.affects_score {
             update_course_combo_state(session, &event);
             let previous_gauge = session.gauge.current().value;
+            let death =
+                Some(GaugeDeathPoint { time: event.time, past_notes: session.score.past_notes });
             match event.overrides.gauge_delta {
-                Some(delta) => session.gauge.apply_delta_basis(delta, event.overrides.gauge_basis),
-                None => session.gauge.apply_judge(event.judge, 1.0),
+                Some(delta) => {
+                    session.gauge.apply_delta_basis_at(delta, event.overrides.gauge_basis, death)
+                }
+                None => session.gauge.apply_judge_at(event.judge, 1.0, death),
             }
             update_gauge_increase_timer(session, previous_gauge, event.time);
             if let Some(note_id) = event.note_id {
@@ -293,9 +311,10 @@ fn apply_untimed_judge_outcome(
     for hit in outcome.mine_hits {
         // Mine はスコア/コンボに影響を与えず、ゲージのみ削る。譜面指定音は通常の
         // keysound scheduler へ渡し、未指定時の既定SE判定はフレーム終端へ運ぶ。
+        let death = Some(GaugeDeathPoint { time: hit.time, past_notes: session.score.past_notes });
         match hit.gauge_delta {
-            Some(delta) => session.gauge.apply_delta_basis(delta, hit.gauge_basis),
-            None => session.gauge.apply_mine(hit.damage),
+            Some(delta) => session.gauge.apply_delta_basis_at(delta, hit.gauge_basis, death),
+            None => session.gauge.apply_mine_at(hit.damage, death),
         }
         if session.comparison_only {
             continue;

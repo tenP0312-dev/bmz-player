@@ -6,7 +6,7 @@ use bmz_chart::model::{LongNoteMode, PlayableChart};
 use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::ids::NoteId;
 use bmz_core::lane::KeyMode;
-use bmz_gameplay::gauge::gauge_total_for_chart;
+use bmz_gameplay::gauge::gauge_total_for_key_mode;
 use bmz_gameplay::result::PlayResult;
 use bmz_gameplay::score::JudgeCounts;
 use bmz_gameplay::session::{FrameOutput, GameSession, ResultJudgementDetail};
@@ -101,6 +101,7 @@ pub struct ResultGraphCollector {
     next_gauge_sample_ms: i32,
     /// 採用した結果の確定時刻 (ms)。全ゲージの終端点は一度だけ記録する。
     terminal_gauge_ms: Option<i32>,
+    gauge_deaths: [Option<bmz_gameplay::gauge::GaugeDeathPoint>; 6],
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -217,7 +218,11 @@ impl ResultSummary {
             min_bpm: initial_bpm,
             max_bpm: initial_bpm,
             main_bpm: initial_bpm,
-            total_gauge: gauge_total_for_chart(metadata.total, result.total_notes) as f32,
+            total_gauge: gauge_total_for_key_mode(
+                metadata.key_mode,
+                metadata.total,
+                result.total_notes,
+            ) as f32,
             judge_rank: metadata.judge_rank,
             note_judge_window: None,
             key_mode: metadata.key_mode,
@@ -314,6 +319,9 @@ impl ResultGraphCollector {
         }
         self.graph.hit_error_ring = bmz_render::snapshot::HitErrorRingSnapshot {
             values: session.hit_error_ring.values,
+            times_ms: session.hit_error_ring.times_ms,
+            details: session.hit_error_ring.details,
+            sequence: session.hit_error_ring.sequence,
             index: session.hit_error_ring.index,
         };
         for event in judgements.iter().filter(|event| event.affects_score) {
@@ -416,6 +424,26 @@ impl ResultGraphCollector {
                 _ => points.push(point),
             }
         }
+        // Course stages replace Groove / Hard / ExHard with their Class variants.
+        let class = matches!(
+            gauge_state.original,
+            GaugeType::Class | GaugeType::ExClass | GaugeType::ExHardClass
+        );
+        for gauge in &gauge_state.gauges {
+            let slot = match gauge.definition.gauge_type {
+                GaugeType::Class | GaugeType::ExClass | GaugeType::ExHardClass if class => {
+                    gauge.definition.gauge_type as usize - 4
+                }
+                GaugeType::AssistEasy | GaugeType::Easy | GaugeType::Hazard => {
+                    gauge.definition.gauge_type as usize
+                }
+                GaugeType::Normal | GaugeType::Hard | GaugeType::ExHard if !class => {
+                    gauge.definition.gauge_type as usize
+                }
+                _ => continue,
+            };
+            self.gauge_deaths[slot] = gauge.death_point;
+        }
         self.terminal_gauge_ms = Some(time_ms);
     }
 
@@ -437,6 +465,19 @@ impl ResultGraphCollector {
                 clamp_us_to_ms(chart.end_time.0).saturating_add(RESULT_GAUGE_GRAPH_SAMPLE_MS),
             );
         }
+        graph.gauge_deaths.last_measure = chart.bar_lines.last().map(|bar| bar.measure);
+        graph.gauge_deaths.points = self.gauge_deaths.map(|point| {
+            point.map(|point| {
+                let index = chart.bar_lines.partition_point(|bar| bar.time <= point.time);
+                bmz_render::snapshot::ResultGaugeDeathPoint {
+                    past_notes: point.past_notes,
+                    measure: chart
+                        .bar_lines
+                        .get(index.saturating_sub(1))
+                        .map_or(0, |bar| bar.measure),
+                }
+            })
+        });
         populate_result_note_graphs(&mut graph, chart, result_judgements);
         graph.refresh_timing_metrics();
         graph
@@ -558,6 +599,8 @@ const PLAY_JUDGE_GRAPH_UPDATE_INTERVAL: Duration = Duration::from_millis(750);
 
 #[derive(Debug, Clone, Copy)]
 struct TrackedGraphNote {
+    chart_order: usize,
+    timing_us: Option<i64>,
     second: usize,
     state: usize,
     early_late: usize,
@@ -567,6 +610,10 @@ struct TrackedGraphNote {
 /// them from the judgement events, as `populate_result_note_graphs` does at the end.
 #[derive(Debug)]
 pub(crate) struct PlayJudgeGraphTracker {
+    timing: ResultTimingDistribution,
+    timing_changed: bool,
+    // Result falls back to unquantized offsets when every sample is outside the histogram.
+    fallback_offsets: std::collections::BTreeMap<usize, i64>,
     notes: HashMap<NoteId, TrackedGraphNote>,
     judge: Vec<ResultJudgeGraphBucket>,
     early_late: Vec<ResultEarlyLateGraphBucket>,
@@ -583,10 +630,25 @@ impl PlayJudgeGraphTracker {
         let seconds = graphs.judge.len();
         let notes = bmz_render::chart_graph::judge_graph_notes(chart, seconds)
             .into_iter()
-            .map(|(note, second)| (note.id, TrackedGraphNote { second, state: 0, early_late: 0 }))
+            .enumerate()
+            .map(|(chart_order, (note, second))| {
+                (
+                    note.id,
+                    TrackedGraphNote {
+                        chart_order,
+                        second,
+                        state: 0,
+                        early_late: 0,
+                        timing_us: None,
+                    },
+                )
+            })
             .collect();
         let mut tracker = Self {
             notes,
+            timing: ResultTimingDistribution::default(),
+            timing_changed: true,
+            fallback_offsets: Default::default(),
             judge: graphs.judge.to_vec(),
             early_late: graphs.early_late.to_vec(),
             changed: false,
@@ -630,6 +692,30 @@ impl PlayJudgeGraphTracker {
         let Some(note) = self.notes.get_mut(&note_id) else {
             return;
         };
+        // A revised judgement may keep the same grade and side but change its offset.
+        let us = detail.delta.0.saturating_neg();
+        if note.timing_us != Some(us) {
+            for (value, sign) in [(note.timing_us, -1), (Some(us), 1)] {
+                let Some(value) = value else {
+                    continue;
+                };
+                let ms = clamp_us_to_ms(value);
+                if (-self.timing.range_ms..=self.timing.range_ms).contains(&ms) {
+                    let bucket = &mut self.timing.counts[(ms + self.timing.range_ms) as usize];
+                    if sign > 0 {
+                        *bucket += 1;
+                    } else {
+                        *bucket -= 1;
+                    }
+                } else if sign > 0 {
+                    self.fallback_offsets.insert(note.chart_order, value);
+                } else {
+                    self.fallback_offsets.remove(&note.chart_order);
+                }
+            }
+            note.timing_us = Some(us);
+            self.timing_changed = true;
+        }
         let state = beatoraja_note_state(detail.judge);
         let early_late = beatoraja_early_late_state(state, detail);
         if (note.state, note.early_late) == (state, early_late) {
@@ -649,6 +735,12 @@ impl PlayJudgeGraphTracker {
     /// Copies the buckets into `graphs` after a change, at most once per interval.
     /// `now` is any monotonic clock, which keeps offline exports reproducible.
     pub(crate) fn publish(&mut self, now: Duration, graphs: &mut PlayNoteGraphs) {
+        // Numeric properties must not wait for the graph's 750 ms refresh.
+        if std::mem::take(&mut self.timing_changed) {
+            graphs.timing_stats = self.timing.stats().or_else(|| {
+                bmz_render::snapshot::timing_offset_stats(self.fallback_offsets.values().copied())
+            });
+        }
         let waiting = self.published_at.is_some_and(|published_at| {
             now.saturating_sub(published_at) < PLAY_JUDGE_GRAPH_UPDATE_INTERVAL
         });

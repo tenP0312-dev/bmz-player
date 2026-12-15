@@ -53,7 +53,7 @@ Play:
   -p, --practice               Start the chart in practice mode
   --practice-start-ms <MS>     Initial practice section start
   --practice-end-ms <MS>       Initial practice section end
-  -B, --battle                 Start 5K/7K with the battle skin (with -a or -P)
+  -B, --battle                 Start 5K/7K/24K with the battle skin (with -a or -P)
   --boot-course <ID>           Start course ID
   --boot-course-replay <ID>    Replay the latest attempt of course ID
   --boot-nonstop <SET_ID>      Play a saved nonstop mix set (with -a: autoplay)
@@ -131,7 +131,7 @@ Commands:
   course history <ID> [--limit N]                Show recent attempts (default limit 10)
   course attempt <SCORE_ID>                      Show per-chart breakdown of an attempt
 
-  replay import <PATH> [--overwrite] [--controller]
+  replay import <PATH> [--overwrite] [--controller | --midi]
                                                  Import beatoraja .brd files (directory or file)
 
   profile list                                   List profiles under data/profiles
@@ -140,6 +140,10 @@ Commands:
   profile create <ID> [--name NAME] [--activate] Create a new empty profile
   profile copy <SRC> <ID> [--name NAME] [--activate]
                                                  Copy an existing profile
+
+  data rebase-paths FROM [TO] [--dry-run|--apply]
+                                                 Preview or rewrite saved paths under FROM to TO
+                                                 (default TO: the current data folder)
 
   ir login --email <EMAIL> [--password PASS] [--base-url URL]
   ir login --provider bms-ir --id <BMS_IR_ID> [--password GAME_TOKEN]
@@ -167,7 +171,7 @@ Commands:
     --encoder MODE             auto (default), software, nvenc, qsv, amf, videotoolbox, vaapi
     --bitrate KBPS             Target video bitrate in kbps; optional
     --replay-slot 1..4         Default: autoplay
-    -B, --battle               Use the 5K/7K battle skin and autoplay on both sides
+    -B, --battle               Use the 5K/7K/24K battle skin and autoplay on both sides
     --seed N                   Reproducible autoplay arrangement and BMS branches
     --ffmpeg PATH              FFmpeg with the selected video encoder and AAC (default: ffmpeg)
     --ffmpeg-video-args ARGS   FFmpeg video options, e.g. \"-preset slow -crf 16\" (uses readback)
@@ -194,6 +198,7 @@ Examples:
   bmz-player course import /path/to/course.json
   bmz-player replay import /path/to/player
   bmz-player profile create alt --name Alt --activate
+  bmz-player data rebase-paths /old/bmz-player/data --apply
   bmz-player ir upload-local --dry-run
   bmz-player export video /path/to/chart.bms -o out.mp4"
 }

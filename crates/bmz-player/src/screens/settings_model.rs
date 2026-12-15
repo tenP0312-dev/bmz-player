@@ -1581,6 +1581,7 @@ mod tests {
     fn every_app_setting_entry_has_a_localized_item_description() {
         let profile = ProfileConfig::new_default("default", "Default", 0);
         let mut entries = AppSettingsEntryId::VIDEO_ENTRIES.to_vec();
+        entries.extend_from_slice(AppSettingsEntryId::MIDI_ENTRIES);
         entries.extend([
             AppSettingsEntryId::AudioBackend,
             AppSettingsEntryId::AudioOutputMode,

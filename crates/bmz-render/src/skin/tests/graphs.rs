@@ -85,6 +85,7 @@ fn play_note_graphs() -> crate::snapshot::PlayNoteGraphs {
     let mut early_late = [[0; 10]; 4];
     early_late[0][6] = 1;
     crate::snapshot::PlayNoteGraphs {
+        timing_stats: None,
         notes: notes.map(|values| ResultNoteGraphBucket { values }).into(),
         judge: judge.map(|values| ResultJudgeGraphBucket { values }).into(),
         early_late: early_late.map(|values| ResultEarlyLateGraphBucket { values }).into(),
@@ -489,6 +490,7 @@ fn skin_gauge_flickering_draws_normal_tip_overlay() {
     document.gauge.as_mut().unwrap().nodes = (0..36).map(|index| format!("node-{index}")).collect();
     document.image = (0..36)
         .map(|index| SkinImageDef {
+            mouse_cursor: false,
             qwilight_animation: None,
             qwilight_frame_cells: Vec::new(),
             lr2_button: false,
@@ -653,6 +655,7 @@ fn skin_gauge_omitted_type_has_no_flickering_overlay() {
     document.gauge.as_mut().unwrap().nodes = (0..36).map(|index| format!("node-{index}")).collect();
     document.image = (0..36)
         .map(|index| SkinImageDef {
+            mouse_cursor: false,
             qwilight_animation: None,
             qwilight_frame_cells: Vec::new(),
             lr2_button: false,

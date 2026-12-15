@@ -40,7 +40,7 @@ You can show a webcam pointed at your hands on the play screen. Use it to show y
 2. Turn on "Use the hand camera".
 3. In "Display", choose whether to overlay it on the play screen or show it in the BGA frame.
 
-While the setting is off, or no camera is chosen, the camera is not opened. While it is on, the camera stays open from song select through the result screen so the video is already there when play starts (the camera light stays on during that time). It is not opened on the title or mode select screens. The video itself is shown only on the play screen. The video is only shown on screen and is never saved or sent. It does appear in a full-screen recording or stream.
+While the setting is off, or no camera is chosen, the camera is not opened. While it is on, the camera stays open from song select through the result screen so the video is already there when play starts (the camera light stays on during that time). It is not opened on the title or mode select screens. The video itself is shown only on the play screen. The video is never sent. During play it is recorded to a temporary file (the `tmp` folder in the data folder) so it can be overlaid on a video, and is deleted when you leave the result screen. To stop this, turn off "Record the hand camera during play" in the hand camera settings. It does appear in a full-screen recording or stream.
 
 If the camera cannot be used (permission not granted, unplugged, or an unsupported size or frame rate), only the video disappears and the game continues. When the camera comes back, it appears again on its own.
 

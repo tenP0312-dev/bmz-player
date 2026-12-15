@@ -610,7 +610,7 @@ renderer-opengl-fallback = OpenGL로 시작할 수 없어 { $backend } 백엔드
 settings-video-apply-help = 너비·높이·전체 화면에 사용할 화면·그리기 방식은 다음에 실행할 때 반영됩니다. 그 밖의 항목은 바로 반영됩니다.
 
 settings-hand-camera-title = 손 카메라
-settings-hand-camera-help = 플레이 화면에 손 위치의 웹캠 영상을 표시합니다. 사용하지 않을 때는 꺼 두세요. 꺼져 있는 동안에는 카메라를 열지 않습니다. 영상은 화면에 표시만 하며 저장하거나 전송하지 않습니다.
+settings-hand-camera-help = 플레이 화면에 손 위치의 웹캠 영상을 표시합니다. 사용하지 않을 때는 꺼 두세요. 꺼져 있는 동안에는 카메라를 열지 않습니다. 영상은 화면에 표시만 하며 저장하거나 전송하지 않습니다. 동영상 저장을 위해 플레이 중 영상을 임시 파일에 녹화하며, 결과 화면에서 저장을 선택하지 않으면 삭제됩니다.
 settings-hand-camera-enabled = 손 카메라 사용
 settings-hand-camera-device = 카메라
 settings-hand-camera-refresh = 카메라 목록 새로고침
@@ -2165,3 +2165,10 @@ nonstop-auto-shift-harder = 한 단계 어렵게
 nonstop-editor-lock-song = 곡 고정
 nonstop-editor-lock-range = 구간 고정
 nonstop-editor-lock-join = 연결 고정
+
+settings-hand-camera-record = Record the hand camera during play (to save in videos)
+settings-hand-camera-record-width = Recording width limit
+settings-hand-camera-record-quality = Recording quality
+settings-info-hand-camera-record = Temporarily records the hand camera during play. It is overlaid on the video only when you choose to save a video on the result screen, and is deleted when you leave the result screen otherwise. Only works while the camera is in use; nothing is sent.
+settings-info-hand-camera-record-width = The widest the recorded video can be. Wider video is scaled down. Smaller values use less disk and CPU.
+settings-info-hand-camera-record-quality = The JPEG quality of the recording. Lower values make the temporary file smaller.

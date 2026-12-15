@@ -1,7 +1,7 @@
 use super::*;
 use crate::config::hand_camera::{
     COMMON_FPS, COMMON_SIZES, CROP_RANGE, HandCameraConfig, HandCameraDisplayMode, OFFSET_RANGE,
-    OVERLAY_WIDTH_RANGE, ZOOM_RANGE,
+    OVERLAY_WIDTH_RANGE, RECORD_QUALITY_RANGE, RECORD_WIDTH_RANGE, ZOOM_RANGE,
 };
 
 /// 手元カメラ設定のデバイス選択用キャッシュ。
@@ -248,6 +248,29 @@ pub(super) fn build_hand_camera_section(
                 camera.offset_x_percent = defaults.offset_x_percent;
                 camera.offset_y_percent = defaults.offset_y_percent;
             }
+            ui.checkbox(&mut camera.record_enabled, tr!(text, "settings-hand-camera-record"))
+                .info(tr!(text, "settings-hand-camera-record"), "settings-info-hand-camera-record");
+            if camera.record_enabled {
+                ui.add(
+                    egui::Slider::new(
+                        &mut camera.record_max_width,
+                        RECORD_WIDTH_RANGE.0..=RECORD_WIDTH_RANGE.1,
+                    )
+                    .suffix("px")
+                    .text(text.text("settings-hand-camera-record-width")),
+                )
+                .info(
+                    text.text("settings-hand-camera-record-width"),
+                    info_key_for("settings-hand-camera-record-width"),
+                );
+                percent_slider(
+                    ui,
+                    &mut camera.record_quality_percent,
+                    RECORD_QUALITY_RANGE.0..=RECORD_QUALITY_RANGE.1,
+                    text,
+                    "settings-hand-camera-record-quality",
+                );
+            }
             ui.label(tr!(text, "settings-hand-camera-permission-help"));
         });
 }
@@ -273,7 +296,7 @@ fn info_key_for(key: &str) -> &'static str {
 }
 
 /// 手元カメラの各行の表示名キーと説明キー。
-pub(super) const HAND_CAMERA_INFO_KEYS: [(&str, &str); 17] = [
+pub(super) const HAND_CAMERA_INFO_KEYS: [(&str, &str); 20] = [
     ("settings-hand-camera-enabled", "settings-info-hand-camera-enabled"),
     ("settings-hand-camera-device", "settings-info-hand-camera-device"),
     ("settings-hand-camera-refresh", "settings-info-hand-camera-refresh"),
@@ -291,6 +314,9 @@ pub(super) const HAND_CAMERA_INFO_KEYS: [(&str, &str); 17] = [
     ("settings-hand-camera-crop-y", "settings-info-hand-camera-crop-y"),
     ("settings-hand-camera-offset-x", "settings-info-hand-camera-offset-x"),
     ("settings-hand-camera-offset-y", "settings-info-hand-camera-offset-y"),
+    ("settings-hand-camera-record", "settings-info-hand-camera-record"),
+    ("settings-hand-camera-record-width", "settings-info-hand-camera-record-width"),
+    ("settings-hand-camera-record-quality", "settings-info-hand-camera-record-quality"),
 ];
 
 fn display_mode_label(mode: HandCameraDisplayMode, text: Localizer) -> String {

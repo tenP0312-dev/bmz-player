@@ -610,7 +610,7 @@ renderer-opengl-fallback = 无法使用 OpenGL 启动，正在使用 { $backend 
 settings-video-apply-help = 宽度、高度、全屏使用的显示器和绘制方式会在下次启动时生效。其他项目会立即生效。
 
 settings-hand-camera-title = 手部摄像头
-settings-hand-camera-help = 在游玩画面上显示手部网络摄像头的画面。不使用时请保持关闭；关闭期间不会打开摄像头。画面仅显示在屏幕上，不会保存或发送。
+settings-hand-camera-help = 在游玩画面上显示手部网络摄像头的画面。不使用时请保持关闭；关闭期间不会打开摄像头。画面仅显示在屏幕上，不会保存或发送。为了保存视频，游玩中会把画面临时录到文件，未在结果画面选择保存则会删除。
 settings-hand-camera-enabled = 使用手部摄像头
 settings-hand-camera-device = 摄像头
 settings-hand-camera-refresh = 刷新摄像头列表
@@ -2165,3 +2165,10 @@ nonstop-auto-shift-harder = 高一档
 nonstop-editor-lock-song = 锁定歌曲
 nonstop-editor-lock-range = 锁定区间
 nonstop-editor-lock-join = 锁定衔接
+
+settings-hand-camera-record = Record the hand camera during play (to save in videos)
+settings-hand-camera-record-width = Recording width limit
+settings-hand-camera-record-quality = Recording quality
+settings-info-hand-camera-record = Temporarily records the hand camera during play. It is overlaid on the video only when you choose to save a video on the result screen, and is deleted when you leave the result screen otherwise. Only works while the camera is in use; nothing is sent.
+settings-info-hand-camera-record-width = The widest the recorded video can be. Wider video is scaled down. Smaller values use less disk and CPU.
+settings-info-hand-camera-record-quality = The JPEG quality of the recording. Lower values make the temporary file smaller.

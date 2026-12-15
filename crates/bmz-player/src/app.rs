@@ -954,6 +954,8 @@ struct WinitApp {
     front: FrontMenuRuntime,
     /// 手元カメラ。OFF・デバイス未選択・プレイ以外の画面では何も開かない。
     hand_camera: crate::hand_camera::HandCameraRuntime,
+    /// プレイ中の手元の一時録画。結果画面を出るまで持つ。
+    hand_camera_recording: crate::hand_camera_recording::HandCameraRecording,
     course_editor_cache: course_editor::CourseEditorDataCache,
 }
 

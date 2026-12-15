@@ -31,6 +31,7 @@ impl WinitApp {
             }));
         }
         let mut boot = boot;
+        let handcam_temp_dir = crate::hand_camera_recording::temp_dir(&boot.app_paths.data_dir);
         let viewer_mode = options.viewer_play;
         if let Some(cli_renderer) = &options.renderer {
             tracing::info!(?cli_renderer, "overriding renderer backend via CLI option");
@@ -643,6 +644,12 @@ impl WinitApp {
                 front
             },
             hand_camera: crate::hand_camera::HandCameraRuntime::new(),
+            hand_camera_recording: {
+                crate::hand_camera_recording::HandCameraRecording::spawn_startup_cleanup(
+                    handcam_temp_dir.clone(),
+                );
+                crate::hand_camera_recording::HandCameraRecording::new(handcam_temp_dir)
+            },
             course_editor_cache: course_editor::CourseEditorDataCache::default(),
             meta_animations: Default::default(),
         });

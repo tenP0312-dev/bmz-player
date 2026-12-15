@@ -14,6 +14,11 @@ pub const OFFSET_RANGE: (i32, i32) = (-100, 100);
 /// 重ね表示の幅（画面に対する%）。
 pub const OVERLAY_WIDTH_RANGE: (u32, u32) = (5, 100);
 
+/// 一時録画の幅の上限（これより広い映像は縮めて録る）。
+pub const RECORD_WIDTH_RANGE: (u32, u32) = (160, 1280);
+/// 一時録画のJPEG品質（%）。
+pub const RECORD_QUALITY_RANGE: (u32, u32) = (30, 95);
+
 /// 設定画面に出す、よく使う大きさと FPS。
 pub const COMMON_SIZES: [(u32, u32); 5] =
     [(320, 240), (640, 480), (800, 600), (1280, 720), (1920, 1080)];
@@ -57,6 +62,13 @@ pub struct HandCameraConfig {
     pub overlay_width_percent: u32,
     /// 重ね表示の不透明度（%）。
     pub overlay_opacity_percent: u32,
+    /// プレイ中の手元を一時ファイルへ録る（リザルトで「動画を保存」を選んだときだけ動画に重ねる）。
+    /// カメラが有効なときだけ効く。
+    pub record_enabled: bool,
+    /// 一時録画の幅の上限（px）。
+    pub record_max_width: u32,
+    /// 一時録画のJPEG品質（%）。
+    pub record_quality_percent: u32,
 }
 
 impl Default for HandCameraConfig {
@@ -80,6 +92,9 @@ impl Default for HandCameraConfig {
             overlay_y_percent: 3,
             overlay_width_percent: 22,
             overlay_opacity_percent: 100,
+            record_enabled: true,
+            record_max_width: 640,
+            record_quality_percent: 70,
         }
     }
 }
@@ -101,6 +116,8 @@ impl HandCameraConfig {
             overlay_y_percent: self.overlay_y_percent.min(100),
             overlay_width_percent: clamp(self.overlay_width_percent, OVERLAY_WIDTH_RANGE),
             overlay_opacity_percent: self.overlay_opacity_percent.min(100),
+            record_max_width: clamp(self.record_max_width, RECORD_WIDTH_RANGE),
+            record_quality_percent: clamp(self.record_quality_percent, RECORD_QUALITY_RANGE),
             ..self.clone()
         }
     }
@@ -108,6 +125,20 @@ impl HandCameraConfig {
     /// カメラを開く条件を満たすか。OFF またはデバイス未選択なら開かない。
     pub fn wants_capture(&self) -> bool {
         self.enabled && !self.device_name.trim().is_empty()
+    }
+
+    /// プレイ中の一時録画をする設定か。カメラが有効で、録画がONのときだけ。
+    pub fn wants_recording(&self) -> bool {
+        self.wants_capture() && self.record_enabled
+    }
+
+    /// 一時録画の画質。
+    pub fn recorder_config(&self) -> bmz_camera::RecorderConfig {
+        let config = self.normalized();
+        bmz_camera::RecorderConfig {
+            max_width: config.record_max_width,
+            quality: config.record_quality_percent as u8,
+        }
     }
 
     /// 取得側へ渡す設定。これが変わったときだけカメラを開き直す。
@@ -187,6 +218,30 @@ mod tests {
         let low = HandCameraConfig { width: 0, height: 5000, fps: 999, ..Default::default() }
             .normalized();
         assert_eq!((low.width, low.height, low.fps), (160, 1080, 60));
+    }
+
+    #[test]
+    fn recording_needs_an_enabled_camera_and_defaults_on() {
+        let config = HandCameraConfig::default();
+        assert!(config.record_enabled);
+        assert!(!config.wants_recording());
+        let on = HandCameraConfig { enabled: true, device_name: "Cam".into(), ..config };
+        assert!(on.wants_recording());
+        assert!(!HandCameraConfig { record_enabled: false, ..on.clone() }.wants_recording());
+        assert!(!HandCameraConfig { enabled: false, ..on }.wants_recording());
+    }
+
+    #[test]
+    fn recording_values_are_rounded() {
+        let wild = HandCameraConfig {
+            record_max_width: 99_999,
+            record_quality_percent: 1,
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!((wild.record_max_width, wild.record_quality_percent), (1280, 30));
+        let config = HandCameraConfig { record_quality_percent: 500, ..Default::default() };
+        assert_eq!(config.recorder_config().quality, 95);
     }
 
     #[test]

@@ -46,6 +46,7 @@ pub mod front_menu_ui;
 pub mod gameplay_runtime;
 pub mod generated_preview;
 pub mod hand_camera;
+pub mod hand_camera_recording;
 pub mod i18n;
 #[cfg(target_os = "linux")]
 mod idle_inhibit;

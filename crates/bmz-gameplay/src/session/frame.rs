@@ -228,10 +228,16 @@ fn advance_session_frame_inner<const DEVICE_INPUT: bool>(
         if session.state == PlayState::Finished && comparison.session.scoring_closed_at.is_none() {
             settle_comparison_after_finish(comparison, times.audio_now);
         }
-        let other = &mut comparison.session;
         for event in comparison.frame_judgements.iter().filter(|e| e.affects_score) {
-            other.hit_error_ring.push_at(event.judge, event.delta.0, event.time.0);
+            comparison.session.hit_error_ring.push_at(event.judge, event.delta.0, event.time.0);
         }
+        // 判定プラグインの失敗は、その追加ルールだけを止める。主ルールのプレイは続く。
+        if comparison.plugin_failure.is_none()
+            && let Some(reason) = comparison.session.plugin_failure().map(str::to_owned)
+        {
+            comparison.stop_for_plugin_failure(reason, times.audio_now);
+        }
+        let other = &mut comparison.session;
         if other.scoring_closed_at.is_some() {
             continue;
         }

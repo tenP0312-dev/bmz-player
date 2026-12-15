@@ -195,10 +195,24 @@ fn prepared_for_rules(
     chart: Arc<PlayableChart>,
     profile: &crate::config::profile_config::ProfileConfig,
 ) -> GameSession {
+    prepared_for_rules_with_plugins(input, chart, profile, Vec::new())
+}
+
+fn prepared_for_rules_with_plugins(
+    input: SharedInputBackend,
+    chart: Arc<PlayableChart>,
+    profile: &crate::config::profile_config::ProfileConfig,
+    additional_plugins: Vec<crate::screens::play_session::AdditionalPluginSlot>,
+) -> GameSession {
     let mut session = build_game_session_with_input_backend(
         chart,
         profile,
-        PlaySessionOptions { compare_rules: true, arrange_seed: Some(12345), ..Default::default() },
+        PlaySessionOptions {
+            compare_rules: true,
+            arrange_seed: Some(12345),
+            additional_plugins,
+            ..Default::default()
+        },
         Box::new(input),
     );
     session.audio_clock =

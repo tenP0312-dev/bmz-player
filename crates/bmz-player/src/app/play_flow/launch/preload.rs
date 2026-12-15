@@ -216,6 +216,7 @@ impl WinitApp {
             JudgeChoice, judges_dir, load_plugin_rule, resolve_judge_choice,
         };
         options.judge_plugin = None;
+        options.additional_plugins.clear();
         let manual_single_play = options.course_gauge_override.is_none()
             && options.session_mode == SessionMode::Normal
             && !options.autoplay
@@ -227,7 +228,15 @@ impl WinitApp {
         let dir = judges_dir(&self.boot.app_paths);
         let (name, message_id, error) =
             match resolve_judge_choice(&self.boot.profile_config.play, &dir) {
-                JudgeChoice::Builtin(_) => return true,
+                JudgeChoice::Builtin(_) => {
+                    // 内蔵ルールが主ルールのときは、「採点するルール」の判定プラグインも読み込む。
+                    // 読み込めないものは枠だけ残し、その追加ルールだけ止める（プレイは始める）。
+                    options.additional_plugins = crate::judge_plugins::load_additional_plugins(
+                        &self.boot.profile_config.play,
+                        &dir,
+                    );
+                    return true;
+                }
                 JudgeChoice::Plugin(file) => match load_plugin_rule(&file) {
                     Ok(rule) => {
                         crate::judge_plugins::apply_saved_gauge_kind(

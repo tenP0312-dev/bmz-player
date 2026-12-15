@@ -534,7 +534,7 @@ mod tests {
     #[test]
     fn judge_row_writes_the_builtin_rule_only() {
         let (mut app, mut profile) = configs();
-        profile.play.additional_rules = vec![bmz_gameplay::rule::RuleMode::Dx];
+        profile.play.additional_rules = vec![bmz_gameplay::rule::RuleMode::Dx.into()];
         profile.play.judge_plugin = Some("osu".into());
         let mut apply =
             |key| apply_choice_to_config(&mut app, &mut profile, SettingsChoiceTarget::Judge, key);

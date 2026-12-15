@@ -1,12 +1,14 @@
 use super::*;
 use crate::config::play::{FREQ_SEMITONES_MAX, FREQ_SEMITONES_MIN, format_freq};
 use crate::config::profile_config::{
-    EXTRA_NOTE_MAX_DEPTH, KeyModeConversionConfig, PLAY_EXIT_HOLD_MAX_MS, PLAY_EXIT_HOLD_MIN_MS,
-    SRandomCorrectionConfig, SevenToNinePattern, SevenToNineRuleMode, SevenToNineType,
+    AdditionalRule, EXTRA_NOTE_MAX_DEPTH, KeyModeConversionConfig, MAX_ADDITIONAL_PLUGIN_RULES,
+    PLAY_EXIT_HOLD_MAX_MS, PLAY_EXIT_HOLD_MIN_MS, SRandomCorrectionConfig, SevenToNinePattern,
+    SevenToNineRuleMode, SevenToNineType,
 };
 /// 判定の見出しの先頭に出す、主ルールと採点ルール。
 pub(in crate::ui::profile_panel) fn build_play_rule_rows(
     ui: &mut egui::Ui,
+    app_paths: &AppPaths,
     profile: &mut ProfileConfig,
     text: Localizer,
 ) {
@@ -27,7 +29,8 @@ pub(in crate::ui::profile_panel) fn build_play_rule_rows(
         ui.label(tr!(text, "profile-play-score-rules"))
             .info(tr!(text, "profile-play-score-rules"), "settings-info-score-rules");
         for rule in RuleMode::ALL {
-            let mut checked = primary == rule || rules.contains(&rule);
+            let item = AdditionalRule::Builtin(rule);
+            let mut checked = primary == rule || rules.contains(&item);
             if ui
                 .add_enabled(
                     primary != rule,
@@ -35,9 +38,59 @@ pub(in crate::ui::profile_panel) fn build_play_rule_rows(
                 )
                 .changed()
             {
-                rules.retain(|r| *r != rule);
+                rules.retain(|r| *r != item);
                 if checked {
-                    rules.push(rule);
+                    rules.push(item);
+                }
+            }
+        }
+    });
+    build_additional_plugin_rows(ui, app_paths, profile, text);
+}
+
+/// 「採点するルール」の判定プラグイン。`data/judges/` にあるものを選ぶ。
+/// 見つからない設定済みのプラグインも並べ、外せるようにする。
+fn build_additional_plugin_rows(
+    ui: &mut egui::Ui,
+    app_paths: &AppPaths,
+    profile: &mut ProfileConfig,
+    text: Localizer,
+) {
+    let dir = crate::judge_plugins::judges_dir(app_paths);
+    let mut ids: Vec<String> =
+        crate::judge_plugins::list_plugin_files(&dir).into_iter().map(|f| f.id).collect();
+    for rule in &profile.play.additional_rules {
+        if let Some(id) = rule.plugin_id()
+            && !ids.iter().any(|seen| seen == id)
+        {
+            ids.push(id.to_owned());
+        }
+    }
+    if ids.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr!(text, "profile-play-score-rule-plugins"))
+            .info(tr!(text, "profile-play-score-rule-plugins"), "settings-info-score-rule-plugins");
+        let selected = profile.play.additional_plugin_rules().len();
+        for id in ids {
+            let position = profile
+                .play
+                .additional_rules
+                .iter()
+                .position(|rule| rule.plugin_id() == Some(id.as_str()));
+            let mut checked = position.is_some();
+            let enabled = checked || selected < MAX_ADDITIONAL_PLUGIN_RULES;
+            if ui.add_enabled(enabled, egui::Checkbox::new(&mut checked, &id)).changed() {
+                match (checked, position) {
+                    (false, Some(index)) => {
+                        profile.play.additional_rules.remove(index);
+                    }
+                    (true, None) => profile
+                        .play
+                        .additional_rules
+                        .push(AdditionalRule::Plugin { id: id.clone(), gauge_kind: None }),
+                    _ => {}
                 }
             }
         }

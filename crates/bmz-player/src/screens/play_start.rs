@@ -240,6 +240,8 @@ pub struct PlayStartOptions {
     /// 設定で選んだ判定プラグイン（読み込み済み）。単曲の手動プレイだけで使う。
     /// 保存・IR は止める（`score_save_disabled`）。
     pub judge_plugin: Option<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>,
+    /// 「採点するルール」に入れた判定プラグイン（読み込み済み）。単曲の手動プレイだけで使う。
+    pub additional_plugins: Vec<super::play_session::AdditionalPluginSlot>,
     pub session_mode: SessionMode,
     pub autoplay: bool,
     pub key_mode_conversion: KeyModeConversionConfig,
@@ -434,6 +436,11 @@ pub fn play_session_options_from_start(
         read_archive_assets: start_options.read_archive_assets,
         // プラグインのプレイでは、内蔵ルールを裏で同時に採点しない（Issue #26）。
         compare_rules: manual_single_play && judge_plugin.is_none(),
+        additional_plugins: if manual_single_play && judge_plugin.is_none() {
+            start_options.additional_plugins.clone()
+        } else {
+            Vec::new()
+        },
         judge_plugin,
         ready_first_notes: false,
         play_config_key_mode: None,

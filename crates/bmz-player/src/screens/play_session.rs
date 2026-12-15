@@ -116,9 +116,21 @@ impl SRandomScheme {
     }
 }
 
+/// 「採点するルール」に入れた判定プラグイン 1 つ（読み込みの結果つき）。
+///
+/// 読み込めなかったときも枠は残す。その追加ルールだけ止めて、理由をリザルトに出すため。
+#[derive(Debug, Clone)]
+pub struct AdditionalPluginSlot {
+    pub id: String,
+    /// プレイごとに読み込み直した、このプレイだけのプラグイン。失敗は画面に出す文字列。
+    pub rule: Result<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>, String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct PlaySessionOptions {
     pub compare_rules: bool,
+    /// 追加ルールの判定プラグイン。`compare_rules` のときだけ使う（内蔵ルールの追加ルールの後ろ）。
+    pub additional_plugins: Vec<AdditionalPluginSlot>,
     /// 判定プラグイン。あるときは内蔵ルールの代わりにこの規則で採点する。
     pub judge_plugin: Option<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>,
     /// Preload workers read archive chart assets into memory. Other callers import only the
@@ -455,6 +467,7 @@ impl Default for PlaySessionOptions {
     fn default() -> Self {
         Self {
             compare_rules: false,
+            additional_plugins: Vec::new(),
             judge_plugin: None,
             read_archive_assets: false,
             ready_first_notes: false,

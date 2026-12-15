@@ -383,7 +383,7 @@ fn result_rule_settings_keep_same_song_retry_media() {
             if primary_change {
                 app.boot.profile_config.play.set_primary_rule(RuleMode::Dx);
             } else {
-                app.boot.profile_config.play.additional_rules.push(RuleMode::Dx);
+                app.boot.profile_config.play.additional_rules.push(RuleMode::Dx.into());
             }
             app.apply_profile_settings_changes(&before, None);
             assert_ne!(app.play.play_preload_generation, generation);

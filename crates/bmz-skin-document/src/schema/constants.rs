@@ -283,24 +283,82 @@ pub const SKIN_REF_BMZ_CHART_TOTAL_MINUTES: i32 = 19_262;
 /// Current BMZ FREQ playback multiplier, integer and hundredths.
 pub const SKIN_REF_BMZ_PLAYBACK_INTEGER: i32 = 19_263;
 pub const SKIN_REF_BMZ_PLAYBACK_FRACTION: i32 = 19_264;
+/// Result-style integer and signed hundredths for up to 100 recent hits (FAST positive).
+pub const SKIN_REF_BMZ_RECENT_TIMING: i32 = 19_265;
+pub const SKIN_REF_BMZ_RECENT_TIMING_FRACTION: i32 = 19_266;
+pub const SKIN_REF_BMZ_RECENT_STDDEV: i32 = 19_267;
+pub const SKIN_REF_BMZ_RECENT_STDDEV_FRACTION: i32 = 19_268;
 
 /// Selected or played chart's note count, indexed by BMZ lane.
 pub const SKIN_REF_BMZ_LANE_NOTES_BASE: i32 = 19_270;
 pub const SKIN_REF_BMZ_LANE_NOTES_LAST: i32 =
-    SKIN_REF_BMZ_LANE_NOTES_BASE + bmz_core::lane::LANE_COUNT as i32 - 1;
+    SKIN_REF_BMZ_LANE_NOTES_BASE + bmz_core::lane::LEGACY_LANE_COUNT as i32 - 1;
 
 /// Single-song Result lane ranks (number, text and image index).
 pub const SKIN_REF_BMZ_LANE_RANK_BASE: i32 = 20_230;
 pub const SKIN_REF_BMZ_LANE_RANK_LAST: i32 =
-    SKIN_REF_BMZ_LANE_RANK_BASE + bmz_core::lane::LANE_COUNT as i32 - 1;
+    SKIN_REF_BMZ_LANE_RANK_BASE + bmz_core::lane::LEGACY_LANE_COUNT as i32 - 1;
 /// Single-song Result lane EX rates, formatted as percent text.
 pub const SKIN_TEXT_BMZ_LANE_EX_RATE_BASE: i32 = 20_246;
 pub const SKIN_TEXT_BMZ_LANE_EX_RATE_LAST: i32 =
-    SKIN_TEXT_BMZ_LANE_EX_RATE_BASE + bmz_core::lane::LANE_COUNT as i32 - 1;
+    SKIN_TEXT_BMZ_LANE_EX_RATE_BASE + bmz_core::lane::LEGACY_LANE_COUNT as i32 - 1;
 /// Single-song Result lane BP (number).
 pub const SKIN_REF_BMZ_LANE_BP_BASE: i32 = 20_262;
 pub const SKIN_REF_BMZ_LANE_BP_LAST: i32 =
-    SKIN_REF_BMZ_LANE_BP_BASE + bmz_core::lane::LANE_COUNT as i32 - 1;
+    SKIN_REF_BMZ_LANE_BP_BASE + bmz_core::lane::LEGACY_LANE_COUNT as i32 - 1;
+
+/// The original 16-slot ranges are a public skin ABI. Keep them in place,
+/// including Scratch2 at index 15, and append the other keys in separate blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkinLaneValue {
+    Notes,
+    Rank,
+    ExRate,
+    Bp,
+}
+
+impl SkinLaneValue {
+    const fn bases(self) -> (i32, i32) {
+        match self {
+            Self::Notes => (SKIN_REF_BMZ_LANE_NOTES_BASE, 20_510),
+            Self::Rank => (SKIN_REF_BMZ_LANE_RANK_BASE, 20_550),
+            Self::ExRate => (SKIN_TEXT_BMZ_LANE_EX_RATE_BASE, 20_590),
+            Self::Bp => (SKIN_REF_BMZ_LANE_BP_BASE, 20_630),
+        }
+    }
+
+    pub fn id(self, lane: bmz_core::lane::Lane) -> i32 {
+        let (original, extended) = self.bases();
+        let i = lane.index();
+        if i < bmz_core::lane::LEGACY_LANE_COUNT {
+            original + i as i32
+        } else {
+            extended + (i - bmz_core::lane::LEGACY_LANE_COUNT) as i32
+        }
+    }
+
+    pub fn decode(id: i32) -> Option<(Self, usize)> {
+        use bmz_core::lane::{LANE_COUNT, LEGACY_LANE_COUNT};
+        if !(SKIN_REF_BMZ_LANE_NOTES_BASE..=20_667).contains(&id) {
+            return None;
+        }
+        for property in [Self::Notes, Self::Rank, Self::ExRate, Self::Bp] {
+            let (base, extra) = property.bases();
+            if (base..base + LEGACY_LANE_COUNT as i32).contains(&id) {
+                return Some((property, (id - base) as usize));
+            }
+            if (extra..extra + (LANE_COUNT - LEGACY_LANE_COUNT) as i32).contains(&id) {
+                return Some((property, LEGACY_LANE_COUNT + (id - extra) as usize));
+            }
+        }
+        None
+    }
+}
+
+pub const SKIN_OPTION_BMZ_KEY_MODE_24K: i32 = 20_500;
+pub const SKIN_OPTION_BMZ_KEY_MODE_48K: i32 = 20_501;
+pub const SKIN_OPTION_BMZ_SOURCE_KEY_MODE_24K: i32 = 20_502;
+pub const SKIN_OPTION_BMZ_SOURCE_KEY_MODE_48K: i32 = 20_503;
 
 /// DETAIL OPTIONS v1. Number/text/option are independent namespaces.
 pub const SKIN_REF_DETAIL_OPTIONS_BASE: i32 = 19_300;
@@ -392,6 +450,46 @@ pub fn is_detail_options_event(id: i32) -> bool {
 /// beatoraja の正数イベント ID と衝突しない BMZ 内部予約値を使う。
 pub const SKIN_EVENT_RESULT_PANEL_IR: i32 = -10_001;
 pub const SKIN_EVENT_RESULT_PANEL_GRAPH: i32 = -10_002;
+pub const SKIN_EVENT_RESULT_PANEL_TOGGLE: i32 = -10_007;
+pub const SKIN_TIMER_RESULT_PANEL_GRAPH_ON: i32 = 19076;
+pub const SKIN_TIMER_RESULT_PANEL_GRAPH_OFF: i32 = 19077;
+pub const SKIN_TIMER_RESULT_PANEL_RANKING_ON: i32 = 19078;
+pub const SKIN_TIMER_RESULT_PANEL_RANKING_OFF: i32 = 19079;
+pub const SKIN_TIMER_RESULT_PANEL_CHANGE: i32 = 19080;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ResultPanelConfig {
+    pub default: ResultPanelDefault,
+    pub toggle: ResultPanelToggle,
+    pub arrows: ResultPanelArrows,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultPanelDefault {
+    #[default]
+    Graph,
+    Ranking,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultPanelToggle {
+    #[default]
+    E2Press,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultPanelArrows {
+    #[default]
+    Direct,
+    Toggle,
+    None,
+}
+
 /// BMZ IR scope selection events for compatible skins.
 pub const SKIN_EVENT_IR_SCOPE_GLOBAL: i32 = -10_003;
 pub const SKIN_EVENT_IR_SCOPE_RIVAL: i32 = -10_004;

@@ -81,6 +81,8 @@ GET    /api/v1/charts                          # 譜面の一覧（?q=でタイ�
 GET    /api/v1/charts/{sha256}                 # 詳細 + play_count / clear_countの集計
 GET    /api/v1/charts/{sha256}/ranking         # ランキング
 GET    /api/v1/charts/{sha256}/self-scores     # 自分の履歴
+GET    /api/v1/charts/{sha256}/self-scores-summary # 削除前の区分別件数と履歴の版
+DELETE /api/v1/charts/{sha256}/self-scores     # 確認した履歴を譜面単位で削除
 GET    /api/v1/charts/by-md5/{md5}
 GET    /api/v1/charts/lookup?md5=...           # MD5からSHA-256を引く
 GET    /api/v1/difficulty-tables               # 同期済み難易度表と現在のレベル
@@ -139,6 +141,8 @@ GET    /api/v1/admin/moderation/audit-logs     # 管理者: 監査ログ（?targ
 - refresh tokenはrotation方式です。BMZ Player側はプロセス内のmutexでrefreshを直列化します。サーバーは直前に`rotated`になったtokenの再利用を並行retryとみなし、新しいtokenを含むsession全体の失効はしません。
 - BMZ IRのログインとrefreshの応答は`provider_key`を返します。BMZ Playerはこの値を、credentials・device key・`ir_score_jobs.provider`・`primary_provider`の識別子に使います。ローカルのIRは`bmz-dev`、本番のIRは`bmz`を返します。サーバー側では`NUXT_IR_PROVIDER_KEY`で明示的に変更できます。
 - 認証情報には接続先のorigin（scheme、host、port）を保存します。設定行のoriginが保存値と異なる場合、その行は未ログインとして扱います。ログアウトで別originの認証情報を削除することはありません。
+- CLIと設定画面では、ログイン・ログアウトの保存時に`profile.toml.lock`を取得し、読み込み後に別のプロセスが設定を変更していないか確認します。競合した場合は設定と認証情報を変更せずに終了します。最新のプロファイルを読み直してから操作をやり直してください。認証情報の保存・削除に失敗した場合は、元の`profile.toml`を復元します。
+- 通信中は設定ファイルのロックを保持しません。BMZ IRのCLIログアウトでは、ローカルの保存が成功した後に、削除したセッションだけをサーバーで失効させます。失効要求が失敗した場合は警告を表示します。設定画面のログアウトはローカルの認証情報のみを削除します。
 - `bmz` / `bmz-official`、`bms-ir`、`rian-ir` はそれぞれ組み込みの既定originで使います。有効な別の設定行と同じキーを異なるoriginで使うログインも拒否します。カスタムBMZ IRには組み込みと異なる`provider_key`を設定してください。
 - originを記録していない既存の認証情報は、組み込みキーとその既定originがそろう場合だけ移行します。カスタムIRは再ログインが必要です。キーを返さないカスタムrianIRでは、クライアントがoriginごとに安定したキーを割り当てます。旧キーの送信ジョブは新しいキーへ自動で移しません。
 - Playerで秘密情報を読み書き・削除する際は、`provider_key`を1〜64文字のASCII英数字・`-`・`_`に限定し、Windowsの予約デバイス名も拒否します。独自IRのキーもこの条件を満たす必要があります。refresh応答によるキーの変更は受け付けません。
@@ -319,7 +323,7 @@ POST /api/v1/scores?include=rankings&ranking_scopes=global,self_and_rivals&ranki
 - EXは`2 × (fast/slowのPGREAT合計) + (fast/slowのGREAT合計)`と一致し、`notes × 2`以下。`max_combo`・任意の`pass_notes`・EMPTY POORを除く判定数合計は`notes`以下
 - `play_options.source_kind=lr2`では、POORに空POORが含まれるため、判定数合計の検証からPOORも除きます。PGREAT・GREAT・GOOD・BADの合計上限、EXとの一致、コンボ・処理済みノーツの上限は維持します
 - Failedの未処理ノーツ、EMPTY POOR、取り込み元が独立して保存した最小BP/CBを許容します。整合性エラーはHTTP 400を返します。コースのEX・最大コンボも`max_ex_score`・`max_ex_score / 2`以下に限定します。これらの検証はプレイの真正性を保証するものではありません
-- `play_options.device_type`（`keyboard` / `controller`）
+- `play_options.device_type`（`keyboard` / `controller` / `midi`）
 
 各項目の扱いは次のとおりです。
 
@@ -328,7 +332,7 @@ POST /api/v1/scores?include=rankings&ranking_scopes=global,self_and_rivals&ranki
 - `device_type`はスコアを記録した主な入力デバイスです。判定のルールは[判定・EXスコア・クリアランプ](#判定exスコアクリアランプ)を参照してください。ランキングを分ける条件ではなく、表示・検索・検証の補助に使います。
 - `rule.ln_policy`は、プロファイルの設定と譜面のLN情報からBMZが正規化した値で、ランキング・best・集計の単位に使います。`rule.effective_ln_mode`は実際に降らせたLNの種別を示す補助情報です。`chart.ln_profile`はサーバーが譜面情報を補完・検証するための参考情報で、bestを分ける単位にはしません。
 - `play_options.double_option`はランキングを分ける単位で、`off` / `battle` / `battle_auto_scratch`のどれかです（`flip`は`off`として扱います）。実際に適用したDPオプションは`applied_double_option`（`off` / `flip` / `battle` / `battle_auto_scratch`）に入れ、個別のスコアの履歴に残します。
-- D-BATTLE / BATTLE ASの`chart.mode`・`rule.key_mode`は元譜面の5K / 7Kです。`chart.notes`の種別別件数と既定TOTALは、LNポリシーを適用した元のレーン構成から求めます。自動演奏する皿も含みます。`result.notes`は実際の採点対象数です。BATTLE ASでは自動演奏した両側のスクラッチを除き、一括送信でも記録時の採点対象数を送ります（[スコア保存](score-persistence.md#auto-scratchの採点)）。
+- D-BATTLE / BATTLE ASの`chart.mode`・`rule.key_mode`は元譜面の5K / 7K / 24Kです。`chart.notes`の種別別件数と既定TOTALは、LNポリシーを適用した元のレーン構成から求めます。自動演奏する皿やホイールも含みます。`result.notes`は実際の採点対象数です。BATTLE ASでは自動演奏した両側のスクラッチまたはホイールを除き、一括送信でも記録時の採点対象数を送ります（[スコア保存](score-persistence.md#auto-scratchの採点)）。
 - BMZでプレイしたBATTLE ASのスコアには、`play_options.auto_scratch_scoring = "unscored"`を付けます。自動演奏したスクラッチを採点から外したことを示します。サーバーは、この印が無い`battle_auto_scratch`のスコアのうち、`source_kind`が`local`または省略されたものを旧採点として扱います。`accepted = false`（`rejection_reason = "battle_auto_scratch_legacy_scoring"`）で保存し、bestとランキングに含めません。応答も`accepted: false`です。旧クライアントは`accepted`を見ないため、jobは完了し、再送しません。beatorajaなどの取り込み記録は印が無くても受理します。
 - D1 migration 0021は、0020の旧採点判定で除外された取り込み記録を復元し、受理済みのBATTLE ASからbestを指標ごとに再構築します。復元した記録は元のスコアIDを維持し、同じidempotency keyで再送した場合も受理済みとして返ります。
 - BMZ IRの本人スコア取得APIは、印付きの記録に`auto_scratch_scoring`を返します。`download-scores`は、この印を返さない旧サーバーから受け取ったBMZプレイ由来のBATTLE ASを取り込み対象から外します。
@@ -346,7 +350,10 @@ RANDOMが検出されていない譜面でノーツ数やBPM、譜面フラグ�
 
 ### 入力の上限
 
+単曲送信で入力または署名の検証に失敗して400を返すときは、Workers Logsの `IR score rejected` に理由の分類とクライアントのリリース番号を記録します。バージョンは数値3組に正規化し、解釈できない値とプレリリースは `unknown` とします。要求本文、署名、アカウントID、例外メッセージはこのログに含めません。
+
 通常の要求本文は256 KiB、`PUT /api/v1/scores/{id}/replay/upload`だけは4 MiBまでです。
+Cloudflareでは、退会と譜面別削除の `DELETE` 本文もWorkerで制限し、NitroのCloudflareコンテキストに残るRequestから読み取ります。Workerに届いたGET・HEADにストリームがある場合も上限を検査します。検査後は静的ファイルにも転送できるよう、本文とその長さを示すヘッダーを除いた新しいRequestを渡します。
 Cloudflare WorkerではNitroが本文をbuffer化する前に、Nodeの開発用サーバーではmiddlewareで
 ストリームを制限します。Content-Lengthがない場合や申告値より大きい本文も検査し、超過は413を返します。
 
@@ -375,6 +382,14 @@ KaleidBeat拡張を使った譜面と、拡張に部分対応した結果も、�
 - 実際のプレイのEX・判定数などの整合性検査は、通常の譜面と同じく適用します。
 - `play_options.kaleid`はdevice evidenceとは別に署名の対象へ含めます。
 - サーバーにはSQLite migration 0017が必要です。
+
+### 譜面単位の履歴削除
+
+`self-scores-summary` は本人の `player_id` と、同じトランザクションで取得した履歴の版 `revision` と削除予定件数を返します。
+`DELETE` には対象区分（`bucket` または `all_buckets`）と、確認時の `player_id` と `revision` が必要です。
+削除対象は認証中の本人に限ります。確認後にログイン先が変わった場合は、版番号が同じでも削除せず409を返します。
+画面に別のアカウントが表示されている場合はページを再読み込みしてください。
+本人の履歴が変わった場合も削除せず409を返し、画面では件数を取得し直して再確認を求めます。
 
 ### idempotency key
 
@@ -575,14 +590,16 @@ rank=7, scope_rank=2  ライバル
 1. score submitのpayloadの`replay`に、hash・形式（`bmz-replay-v1`）・`upload_intent`（現在は`later`）を入れます。
 2. 送信が成功してscore IDを受け取ったら、BMZ Playerは`kind=replay`のjobを作ります。scoreの成功履歴の保存とreplay jobの投入は、同じtransactionで確定します。
 3. `POST /api/v1/scores/{id}/replay/upload-url`でupload先を取得します。応答は`upload_url` / `path` / `required_hash`です。submitでhashを申告していないscoreには409を返します。
-4. 応答の`upload_url`（`upload_id` queryを含む）へPUTでリプレイ本体を送ります。URL発行ごとに新しい世代を作り、古いURLは拒否します。
+4. 応答の`upload_url`（`upload_id` queryを含む）へPUTでリプレイ本体を送ります。未検証のときはURL発行ごとに新しい世代を作り、古いURLは拒否します。
 5. `POST /api/v1/scores/{id}/replay/verify`で、保存した実体のSHA-256と申告したhashを比べます。一致すれば`verified`、一致しなければ`rejected`になります。
 
 - リプレイの状態は`replay_objects.status`（`metadata_only` / `pending_upload` / `uploaded` / `verified` / `rejected`）で管理します。スコアの`verification`とは別です。
-- PUTごとに別のblobを保存し、現在のpending世代と一致した要求だけを`uploaded`にします。検証も読み出した保存先・hashとDBの現在値が一致するときだけ反映し、競合時は409を返します。再試行時はupload URLを取得し直します。古い世代・競合で採用されなかったblobは削除を試みます。
+- 検証済みのリプレイを再送するときは、URLを再取得した時点でも公開を続けます。PUTは送信内容のSHA-256が一致した場合だけ保存済みのまま成功し、不一致なら409を返します。保存先に実体がないと確認できたときは新しい世代で再送できます。
+- 未検証のPUTごとに別のblobを保存し、現在のpending世代と一致した要求だけを`uploaded`にします。検証も読み出した保存先・hashとDBの現在値が一致するときだけ反映し、競合時は409を返します。再試行時はupload URLを取得し直します。古い世代・競合で採用されなかったblobは削除を試みます。
 - 本文は4 MiBまでです。Content-Lengthの有無・申告値にかかわらずストリームを読みながら制限し、超過時は読み取りを中止して413を返します。Cloudflare Worker・Nodeの両方で、リプレイアップロード以外の本文は256 KiBまでに制限します。
 - `GET /api/v1/scores/{id}/replay`は、`uploaded` / `verified`のリプレイについて、`download_url` / `expires_in`（300秒） / `hash` / `format` / `size_bytes` / `status`を返します。リプレイはランキングと同じく公開情報として扱います。
-- upload / verifyに失敗した場合は、replay jobだけを再試行し、成功したscoreを未送信には戻しません。
+- BMZ Playerは保存したリプレイが4 MiB（4,194,304バイト）を超えると、ローカルのファイルとハッシュを維持してスコアだけを送ります。上限ちょうどのファイルは送信できます。
+- upload / verifyに失敗しても、成功したscoreは送信済みのままです。通常の一時障害ではreplay jobだけを再試行します。既存のreplay jobで送信前に容量超過を検出した場合や、BMZ IRから413が返った場合は、そのjobの自動再試行を止め、失敗理由を残します。手動での再送は可能です。
 - `rejected`になったblobは削除し、DBのstatus・hash等は記録として残します。削除に失敗した場合は参照を保持し、定期清掃で再試行します。
 - `pending_upload`または未検証の`uploaded`の状態で24時間を過ぎた世代は、定期清掃で`rejected`にしてblobを削除します。時刻はその状態に移った`updated_at`を使います。再送時は新しいupload URLを取得します。`verified`は定期清掃の対象外です。
 - `bmz-player ir replay <SCORE_ID>`でダウンロードし、`bmz-player --boot-replay-file <PATH>`で再生できます。
@@ -614,6 +631,11 @@ WranglerのCronトリガーとNitroのタスク設定の両方に登録します
 期限切れリプレイの状態変更、rejectedのblob削除、失効鍵の削除は、それぞれ1回40件まで実行します。
 D1のbind上限100に収め、期限付きロックで同時実行を防ぎます。世代と状態を条件付きで更新し、新しいPUT・検証済みのリプレイを保護します。
 スコア削除時はDBから消える前にblobのキーを同じトランザクションで`replay_blob_deletions`へ記録します。
+アップロードURLの再発行で世代を置き換える場合も、旧キーを置き換えと同じトランザクションで記録します。
+未検証のPUTはR2への書き込み前に新しいキーを24時間後の削除対象として登録します。
+期限内にDBがその世代を採用した場合だけ、採用と同じトランザクションで削除予約を取り消します。
+古い世代や競合で採用されなかった実体はすぐに削除を試みます。削除の失敗や処理の中断で残った実体は定期清掃で回収します。
+退会時もスコア削除のトリガーと外部キーの連鎖削除を使います。退会が確定するとリプレイはAPIから取得できなくなり、R2の実体は後続の定期処理で削除します。D1の処理がロールバックされた場合、退会に伴う削除予約も取り消されます。
 削除待ちのキーは40件ずつ、1回最大5バッチ処理します。R2削除に失敗すると警告を出して1時間後に再試行し、3回目の失敗からは24時間間隔に切り替えます。
 Workerの更新前にD1のmigration `0018_score_cleanup_consistency.sql`と`0019_score_cleanup_review.sql`を適用します。
 
@@ -622,7 +644,7 @@ Workerの更新前にD1のmigration `0018_score_cleanup_consistency.sql`と`0019
 - EXスコアは`(FAST PGREAT + SLOW PGREAT) * 2 + FAST GREAT + SLOW GREAT`です。
 - 判定数はBMZの`ScoreState`のJudgeCountsと同じで、FAST / SLOWそれぞれの`pgreat` / `great` / `good` / `bad` / `poor` / `empty_poor`です。BMZでは「Miss」という判定名は使わず、見逃しは`poor`、空押しは`empty_poor`です。`empty_poor`にもFAST / SLOWがあるため、丸めずに保存します。
 - APIの`bp`は`bad + poor + empty_poor`、`cb`は`bad + poor`です。BMZはプレイ終了時の処理済みノーツ数を`pass_notes`で送り、途中FAILEDでは未処理ノーツを加えた記録値を`min_bp` / `min_cb`で送ります。単曲のスコア詳細にはそのプレイの`min_bp`と`min_cb`を表示し、自己ベストは項目ごとに各プレイの記録値の最小を取ります。
-- `device_type`は、プレイ中の人による押下入力（`InputSource::Human`の`InputKind::Press`）を数え、コントローラーの押下数がキーボードより多ければ`controller`、それ以外は`keyboard`にします。`mixed`はありません。スクラッチだけをキーボード入力へ変換している環境でも、鍵盤がコントローラーなら`controller`になります。device情報のない古いリプレイは`keyboard`として扱います。
+- `device_type`は、プレイ中の人による押下入力（`InputSource::Human`の`InputKind::Press`）を数え、最も多い入力元を`keyboard` / `controller` / `midi`で記録します。同数のときはキーボード、コントローラー、MIDIの順に優先します。`mixed`はありません。スクラッチだけをキーボード入力へ変換している環境でも、鍵盤がコントローラーなら`controller`になります。device情報のない古いリプレイは`keyboard`として扱います。
 - ローカルのscore DBは、`score_history` / `score_best` / `replay_slots`に`bp` / `cb`を、`score_history` / `score_best`に`device_type`を保存します。IRのpayloadは`score_history`の値から作ります。BMZでは`miss_count`という名前は使いません。
 
 クリアは`ClearType::as_str()`のPascalCaseで送り、保存・応答もこの値にそろえます。`hard_clear`などの別名も受け付けます。
@@ -645,8 +667,9 @@ Workerの更新前にD1のmigration `0018_score_cleanup_consistency.sql`と`0019
 
 サーバーは、score identityごとに次のbestを保持します。
 
-- ランキングの代表となるスコアは、EXスコアが高い、同点ならクリアが高い、BPが低い、CBが低い、最大コンボが高い、の順で比べます。
+- ランキングの代表は、EXスコアが高い、クリアが高い、BPが低い、CBが低い、最大コンボが高い、プレイ日時が早い、スコアIDが小さい、の順で決めます。プレイ日時がない場合は受信日時を使います。投稿時、履歴の削除後、複数の区分をまとめたランキングのいずれでも、同点の比較には各プレイ自身の記録を使います。
 - クリア・最大コンボ・BP・CBは、それぞれの最良値と、その値を記録したscoreを別に保持します（beatorajaの`IR_SEND_UPDATE_SCORE`と同じく、項目ごとに更新します）。
+- 同じクリアランクではプレイ日時が早い、EXスコアが高い、スコアIDが小さい順に選びます。最大コンボ・BP・CBの各値が同じ場合は、受信日時が早い、スコアIDが小さい順に選びます。参照先だけが変わった場合は単曲・一括ともに`best_updated`と`updated_fields`の全項目が`false`になります。
 - `best_scores.device_type`は、代表のスコアを記録した投稿の値で上書きします。
 - `GET /api/v1/players/{id}`は公開譜面のベストスコアを返します。`limit`（1〜200、既定50）、`offset`（0〜100000、既定0）、`ln_policy`、`rule_mode`を指定できます。`pagination.total`は絞り込み後の件数です。LNの選択肢を決める`ln_filters`は、ページや絞り込みにかかわらず、そのプレイヤーの公開ベスト全体を基準にします。
 
@@ -668,7 +691,8 @@ Workerの更新前にD1のmigration `0018_score_cleanup_consistency.sql`と`0019
 - bestは、EXスコア、クリア、BP（小さいほうが良い）、最大コンボの順で比べます。比較と更新を同じSQLで行います。
 - 同じプレイヤー・同じ`idempotency_key`の重複投稿には、既存の`course_score_id`を返します。bestの書き込みが完了していなければ再試行し、実際に更新した場合だけ`best_updated=true`を返します。
 - `GET /api/v1/courses/{course_hash}/ranking`はglobalだけで、`gauge` / `ln_policy` / `rule_mode`（それぞれ`ALL`で全体）で絞り込めます。`limit`（1〜200、既定100）と`offset`（0〜100000、既定0）でページを指定します。同点の順位はページをまたいでも同じです。認証付きの取得では、表示範囲外でも`ranking.self`に自分の順位を返します。`ranking.pagination.total`は条件に合う全プレイヤー数です。BMZ Playerは、ログイン済みならコースランキングも認証付きで取得し、Course Resultの自分の順位と参加人数に使います。
-- BMZ Playerは、コースの終了時に`CourseResultSummary`からpayloadを作り、`ir_score_jobs`へ`kind=course`のjobを入れます。`local_score_id`にはローカルのcourse score ID、`chart_sha256`にはcourse hashを入れます。
+- BMZ Playerは、コースの終了時に`CourseResultSummary`からpayloadを作り、`ir_score_jobs`へ`kind=course`のjobを入れます。`local_score_id`にはローカルのcourse score ID、`chart_sha256`には先頭譜面のSHA-256を入れます。
+- 同じアカウントで複数の端末やプロファイルから遊んでも送信が重複しないよう、プレイごとに`bmz-course-v2-<UUID v4>`を生成します。再送時は旧形式のjobも含め、保存済みのpayloadにある`idempotency_key`をそのまま使います。
 - 未登録の譜面がコースに含まれる場合は、metadataなしでSHA-256だけを登録します。
 
 ```json
@@ -736,7 +760,24 @@ Workerの更新前にD1のmigration `0018_score_cleanup_consistency.sql`と`0019
 - 両方の分析APIは、指定された`table`が未登録または同期済みでなければ`404 Difficulty table not found`を返します。
 - 難易度表を即時に同期する管理APIは、ログイン済みのユーザーのうち`NUXT_IR_ADMIN_USER_IDS`（カンマ区切り）に含まれるIDだけが実行できます。未設定の場合は全員を拒否します。
 - Cronと管理APIが重なった場合は、D1の期限付きのロックで片方を`already_running`としてスキップします。
+- 難易度表で絞り込んだ譜面一覧では、選択中の表の有効世代から登録済み譜面を引き、同じ譜面を1件にまとめてから件数とページを計算します。公開の表・レベル選択肢はWorkerごとに最長60秒保持します。同期が成功したWorkerでは直ちに破棄し、同期前に開始した読み取り結果もキャッシュに戻しません。
 - 同期の失敗は、Cloudflare LogsへURLと原因を最大10件、各500文字まで記録します。全件が失敗した場合は、最初の原因を管理APIの502エラーにも含めます。
+
+### 第3期LN難易度表の保存版
+
+BMZ IR は [奈那樹氏の第3期LN難易度表](http://flowermaster.web.fc2.com/lrnanido/bmsln.html) の
+[2018年8月17日更新分](http://flowermaster.web.fc2.com/lrnanido/LNHistory.html) と
+[第3期LN段位認定#1](http://flowermaster.web.fc2.com/lrnanido/LNclass.html) を旧Mocha互換のbmstable形式で配布します。
+[ヘッダー](../bmz-ir-web/public/table/ln_header.json) は `/table/ln_header.json`、
+[485譜面の一覧](../bmz-ir-web/public/table/ln_data.json) は同じディレクトリの `ln_data.json` です。
+原典のURL欄に混入していたHTML断片1件は空欄としました。楽曲・譜面ファイルは含みません。
+
+全13段位の順序、段位名、各4譜面のMD5と曲順、制約 `grade_mirror`・`gauge_lr2`・`ln`、トロフィー3種を維持します。
+BMZ IRのコース識別子は制約、rianIRの識別子は段位名にも依存します。
+beatoraja同梱のjbmstable-parserが達成条件をDoubleとして読むため、`missrate` と `scorerate` は整数値も小数で記述します。
+
+Cron・管理APIからの同期はWorkersの `ASSETS` で同じ保存版を読みます。公開IDは `ln`、保存IDは `legacySourceUrl` の旧Mocha URLから計算します。
+Playerは旧設定の取得先だけを読み替え、ライブラリのキーを維持します。Playerを配布する前に、BMZ IRでヘッダーと一覧の両方を公開してください。
 
 ## クライアントバージョンの制限
 
@@ -930,6 +971,7 @@ jobの状態は`pending` / `sending` / `succeeded` / `failed`です。
 - 送信済みの履歴と、queueにある履歴は既定で飛ばします。
 - `download-scores`で同じprovider / accountから取得したscoreも、IRにscoreがあるため候補から除き、`--resend`でも入れ直しません。別のprovider・別のaccountへの送信は候補になります。取得元の印はBMZ IR / BMS-IR共通の`bmz_ir`で、providerとaccountも照合します。
 - コース中の単曲とautoplayは既定で除きます。コース中の単曲は`--include-course-stages`で含められます。
+  各曲の保存時点でコース中のプレイを記録するため、コースの途中や、アシストのためコース成績に紐付かない場合も除外します。`--resend`でも同じです。明示的に含めた場合は新しい送信内容に`play_options.course_stage=true`を付けます。
 - 通常ベストの対象外にした履歴（`normal_best_eligible = 0`。v0.5.3までのBATTLE ASの記録）は、候補に含めません（[スコア保存](score-persistence.md#auto-scratchの採点)）。
 - 値を解釈できない履歴や、譜面情報・リプレイファイルを読めない履歴は、その行だけを飛ばし、`invalid`として件数と理由を出力します。ほかの履歴の投入は続け、1件以上あれば最後に非ゼロで終了します。`--all`では、同じ実行の中で失敗した行を読み直しません。
 - local backfillは未登録の譜面を作成できますが、既存の譜面の正規のmetadataは上書きしません。
@@ -940,6 +982,7 @@ jobの状態は`pending` / `sending` / `succeeded` / `failed`です。
 - `--sync`で既存の未完了のscore jobがある場合は、queueを増やさず、先に最大100件を同期します。同期で失敗したjobが残った場合や、他のプロセスの`sending` jobだけが残って進まない場合は、非ゼロで終了します（失敗したjobはqueueに残ります）。
 - `--all`は`--sync`を含む完走モードで、既存のqueueの送信と次のbatchの投入を、候補がなくなるまで繰り返します。履歴は`(played_at, id)`の順に512行ずつ読み、次のbatchは前のbatchが止まった行の次から読みます。
 - dry-run（GUIでの件数の見積もりを含む）は、譜面の解析情報を読まず、リプレイはhashを計算せず存在だけを確かめます。
+- `--all`はキューの件数を調べる前に、中断したローカルスコア削除の状態を照合します。履歴が残っているjobは送信対象に戻し、削除済みの履歴の未送信jobは取り消します。
 - 1回の実行で、各jobは最大1回だけ送ります。実行の開始前から残っている`failed` jobは、backoffを無視して1回だけ再送し、実行中に失敗したjobは取り直しません。
 - 送信に失敗したjobはqueueに残したまま次へ進み、全件を処理した後に失敗の件数を報告して非ゼロで終了します。失敗したjobは、常駐workerのbackoffに従う再試行、送信キューからの再送、次回の`--all`で再び送られます。
 - 他のプロセスの`sending` jobだけが残って進まない場合も非ゼロで終了します。5分のleaseの後に再実行してください。
@@ -964,7 +1007,7 @@ payloadと署名は次のとおりです。
 
 - 送信の直前にdevice keyで署名し、サーバーでは`signed_backfill`として保存します。
 - `source_kind`、1P / 2Pの配置、実際に適用したDPオプションも送り、ランキング用の`double_option`とは別に、個別のスコアの履歴に保持します。
-- `--include-replay`を付けると、score payloadにリプレイのupload intentを付け、scoreが成功した後にreplay jobを作ります。replay jobの送信は、upload-localでは行わず、通常のworkerか`ir sync`が処理します。
+- `--include-replay`を付けると、4 MiB以内のリプレイについてscore payloadにupload intentを付け、scoreが成功した後にreplay jobを作ります。上限を超える場合は対象の履歴IDと理由を表示し、スコアは送信対象に残します。`--dry-run`でもサイズを確認します。replay jobは通常のworkerか`ir sync`が処理します。
 - 一括送信の`pass_notes`は保存済みの判定数から作り、`empty_poor`を除きます。BMZのローカル履歴でBP・CBに同数の未処理ノーツが記録されている場合は、総ノーツ数からその数を引きます。非消費BADなどで判定数と処理済み数が異なる途中FAILEDも、download-scoresで同じBP・CBに復元できます。
 - `pass_notes == notes`のまま保存されたFailedのスコアは、BP / CBの増分が同じ正の数で、そこから推定した処理済みの数が判定数と一致する場合だけ復元します。以前のbackfillと、`pass_notes`を省略していた以前の即時送信が対象です。非消費BADなどで判定数と処理済み数が異なる履歴は推定と一致しないため、取り込まずにエラーにします。
 - 履歴ごとのghostは、現在の`score_history`に保持していないため送りません。
@@ -998,7 +1041,7 @@ payloadと署名は次のとおりです。
 - 失敗したjobの扱いと打ち切りの条件は`--all`と同じです。leaseの待ちから再開しても同じ実行開始時刻を使い、その実行で失敗したjobは再送しません。失敗が残った完了・連続の失敗・認証エラー・送信制限・アカウントの送信停止 / BANは、それぞれ別のトーストで通知します。アカウントの制限では即座に止め、譜面単位の拒否は連続の失敗に数えずに次のjobへ進みます。
 - 「IRからスコアを取得」は`ir download-scores`と同じで、CLIの既定の上限（200件）を付けず、全件を対象にします。取り込み済みのscoreは除くため、中断した後の再実行は続きから進みます。
 - 新しいscoreを保存した場合は、完了・中断・エラーの通知時に、選曲画面の一覧、フォルダの集計、player statsを更新します。既存の履歴へのリンクだけで新しい保存がない場合は更新しません。取得結果には取り込み・紐付け・失敗の件数を表示し、一部の失敗は通常の完了と区別します。
-- 送信は`IR_CLI_SYNC_BATCH_LIMIT`（100）件ずつです。BMZ IRのscore jobは最大50件ずつバッチで送り、進捗はバッチの範囲と成功・失敗の件数で表示します。送信間隔は[送信queue](#送信queue)と同じです。中断は、要求の間・batch間・送信間隔の待ちの間に確認し、処理中の要求（バッチでは最大50件）は終えてから止まります。
+- 送信は`IR_CLI_SYNC_BATCH_LIMIT`（100）件ずつです。BMZ IRのscore jobは最大50件ずつバッチで送り、進捗はバッチの範囲と成功・失敗の件数で表示します。100件の区切りやキューへの追加をまたいでも[送信queue](#送信queue)の送信間隔を維持します。最後の送信後に追加の待機はありません。中断は、要求の間・batch間・送信間隔の待ちの間に確認し、処理中の要求（バッチでは最大50件）は終えてから止まります。
 - 書き込みを伴う操作は、同時に1つだけ実行します。要求ごとの世代番号で、古い結果・進捗・一覧の読み込みを破棄します。専用スレッドのcurrent-thread runtimeで動き、設定ウィンドウを閉じても続きます。完了・失敗・中断はトーストで通知します。
 - 実行中は常駐workerを一時停止し、終了・失敗・中断のどれでも再開します。
 - 他のプロセスや、停止前にclaim済みのjobが`sending`のまま進まない場合は、15秒間隔で再試行します。進まないまま6分（lease 5分 + 余裕）続くと、止めて報告します。待っている間も中断できます。失敗したjobがあった場合は、待たずに止めます。
@@ -1054,7 +1097,7 @@ payloadと署名は次のとおりです。
 - 単曲・コースのランキングと自己スコア履歴、プレイヤー詳細、ライバル比較では、行の「…」に、送信時のバージョンを`bmz-player 0.5.4`の形式で表示します。単曲ではリプレイダウンロードボタンの下に表示します。ローカル履歴の一括送信では、一括送信に使用したバージョンが表示されます。
 - IR Webの日時は閲覧者のタイムゾーンで表示します。ブラウザのタイムゾーンを`ir-time-zone` Cookieに保存し、SSRもその値で描画します。Cookieがない初回のSSRとhydrationは日本標準時で描画し、表示後にブラウザのタイムゾーンへ切り替えます。譜面・コースのランキング、プレイヤー詳細、自己スコア履歴の日時列では、日付を1行目、時刻を2行目に表示します。画面幅1280px未満では譜面ランキングとプレイヤー詳細の入力・日時列、コースランキングと自己スコア履歴の日時列をたたみます。入力デバイスと日時は行の「…」で表示できます。
 - LNのフィルターと列はLNを含む場合に表示します。定義LNが複数種類ある場合は`AutoLn`、定義LNと未定義LNが共存する場合は`AutoLn`・`AutoCn`・`AutoHcn`を選べます。コースでは構成譜面のLN情報を集約します。IR未登録の構成譜面がある場合は、公開対象のコーススコアに記録されたLN区分も使います。コースのランキングと自己履歴はゲージをまとめて表示します。
-- `OPTION`の配置は10K・14Kのほか、単曲のD-BATTLE・BATTLE ASでも両サイドを表示します。通常の5K・7K・9Kは1P側を表示します。コースは記録された配置を譜面順に表示し、同じ表記をまとめます。配置の保存に対応する前のコーススコアでは`-`を表示します。
+- `OPTION`の配置は10K・14K・48Kのほか、単曲のD-BATTLE・BATTLE ASでも両サイドを表示します。通常の5K・7K・9K・24Kは1P側を表示します。コースは記録された配置を譜面順に表示し、同じ表記をまとめます。配置の保存に対応する前のコーススコアでは`-`を表示します。
 
 ### BMS-IR
 
@@ -1064,7 +1107,10 @@ payloadと署名は次のとおりです。
 - ログインした後はprimary providerに選べ、既存のqueueから単曲と、最後のコース / 段位のscoreを送ります。
 - ランキング、登録したライバルとbestの同期、BMS-IRの難易度表、サーバーからローカルへの自己スコアの同期を、providerごとのcacheで扱います。ライバルの追加・解除はWebで行います。
 - プライマリIRがBMS-IRの場合、選曲の数字キー`7`または対応スキンのライバル選択から、登録済みの相手を1人選べます。選択中の相手のベストを比較とプレイ目標に使います。`NONE`では通常のランプを表示します。DXルールはライバル選択の対象外です。
-- 単曲ランキングからのG-BATTLEは、`score_id`があってもseedを使います。seedが無い行を選ぶとエラーを表示します。seedがあり`seed_scheme`が空・欠落・未知の場合は、ローカルのseedで配置します。[G-BATTLEの操作と再現範囲](controls.md#g-battle)
+- [G-BATTLE](controls.md#g-battle)では、単曲ランキングの`score_id`がある行を決定したときだけ、`POST /api/bmz-player/v1/ghost`でゴーストを取得します。カーソル移動時や登録ライバルのベスト同期時には取得しません。
+  - 応答の`score_id`と判定列から求めたEXを選択した行と照合します。`beatoraja-judge-history`の判定配列と`lr2-ghost-text`の圧縮文字列に対応します。応答は4 MiB、展開後の判定は200万件が上限です。
+  - 有効なゴーストがあればseedがなくても開始できます。`score_id`がない場合、`ghost: null`、不正な応答、通信失敗の場合は、seedがあれば相手側をAUTOPLAYにし、なければエラーを表示します。
+  - 配置seedがない場合や`seed_scheme`が空・欠落・未知の場合は、ローカルのseedで配置します。読み込んだ相手譜面の採点数と判定列の件数（空POORを除く）が合わない場合や動的分岐がある場合は、相手側をAUTOPLAYに切り替えます。
 - 登録ライバルのベスト同期の`play_seed`は形式を判別できないため、ライバルの配置オプションとローカルのseedを使います。[本番応答の確認記録](../notes/2026/2026-11-17-bms-ir-lr2-seed-review.md)
 - 選曲では、Kaleid解析情報が未記録の旧ライブラリでも、単曲・コースのランキングを取得できます。旧プレイのスコア送信には、プレイ時のKaleid解析情報が必要です。
 - オートプレイ・リプレイ再生のResultで選曲キャッシュを使えない場合は、コース中間の単曲Resultを含め、実際に再生した譜面のKaleid解析情報でランキング取得可否を判定します。
@@ -1079,7 +1125,7 @@ payloadと署名は次のとおりです。
 ### random seed
 
 - 新しいプレイでは、beatorajaと同じサイド別の24 bitのseedを使います。SPはP1、DPは`P1 + P2 * 2^24`を、`play_options.seed` / `random_seed`に10進数の文字列で送ります。
-- D-BATTLE / BATTLE ASのseedは、`rule.key_mode`が5K / 7KでもDPと同じ`P1 + P2 * 2^24`です。ランキング行やライバルのベストから配置を写すときは、`double_option`がBattle / Battle ASの行をこの形式で展開します。G-BATTLEはP1だけを使い、D-BATTLE同士のライバル複製は両サイドを使います。
+- D-BATTLE / BATTLE ASのseedは、`rule.key_mode`が5K / 7K / 24KでもDPと同じ`P1 + P2 * 2^24`です。ランキング行やライバルのベストから配置を写すときは、`double_option`がBattle / Battle ASの行をこの形式で展開します。G-BATTLEはP1だけを使い、D-BATTLE同士のライバル複製は両サイドを使います。
 - `seed_scheme=beatoraja_24bit_v1`と、BMSの`#RANDOM`の選択列（`bms_random_choices` / `bms_switch_choices`）を、別のmetadataとして送ります。
 - LR2形式のseedを使ったG-BATTLEでは、自分側の鍵盤配置に一致するbeatoraja形式のseedを、読み込み時に求めてスコア保存とIR送信に使います。リプレイにはLR2の分岐用seedも保存します。以前のリプレイにある固定配置を24 bit seedで再現できない場合は、その配置を使い、送信時の配置seedを省略します。
 - F-RANDOM / MF-RANDOMを含むオプションを送るかどうか、外部のIDへどう対応させるかは、共通の層では拒否せず、将来のprovider側の対応状況とユーザーの設定で決めます。
@@ -1144,8 +1190,16 @@ bun run cf:types
 
 `bun run build`はNuxt buildとWeb依存ライセンス生成を実行します。
 Worker設定が必要な`cf:types`はbuild後に実行します。
+画面のLucideアイコンはインストール済みの `@iconify-json/lucide` をWorkerに同梱し、SSR中に配布元への取得待ちが発生しないようにします。
 開発サーバーは`bun run dev`です。現行scriptは`TMPDIR=/tmp nuxt dev`を使うため、
 実行環境のshellと一時ディレクトリがこの指定に対応していることを確認します。
+
+### 本番Workerの配備
+
+1. 公式IR以外で公開する場合は、ビルド前に `NUXT_PUBLIC_SITE_URL` を公開元のURLに設定します。canonicalと各言語のhreflangには既定で `https://bmz-player.hyrorre.workers.dev` を使います。
+2. `bun run build` はSQLファイル名の一覧を `.output/server/ir-migrations.json` に記録します。`bun run deploy:check` は一覧と作業ツリー、ルートと生成済み設定のD1 binding `DB` のIDを照合し、本番の `d1_migrations` に全SQLファイル名があることを読み取り専用で確認します。一覧がない場合や異なる場合は再ビルドします。NuxtHubが生成した設定の `_hub_migrations` はこの手順の履歴には使いません。
+3. 不足時は配備を止め、対象DB、バックアップと適用内容を確認し、承認後に `bun run db:migrate:remote` を実行します。migration用のコマンドではルートの `wrangler.jsonc` を明示します。特に `0026_deleted_score_tombstones.sql` はスコア送信・削除に必要です。
+4. `bun run deploy` は配備直前にも同じ確認を行います。照合不能・未適用時は失敗し、migrationの自動適用は行いません。Wranglerのdeployを直接呼ぶとこの確認を通りません。
 
 ### DB / blob
 
@@ -1160,6 +1214,21 @@ Worker設定が必要な`cf:types`はbuild後に実行します。
 - `.env`、認証token、production dataはコミットしません。
   production / remoteへの破壊的書き込みは、対象と内容への明示的な承認後に実行します。
 
+### 旧版で選ばれた同点の代表スコアを修復する
+
+旧版で独立したクリアやBPなどを使って同点を比較した場合、新しい投稿だけでは過去の代表を訂正できません。
+[`0027_repair_best_score_representatives.sql`](../server/db/migrations/sqlite/0027_repair_best_score_representatives.sql) は、同じプレイヤー・譜面・LN・DOUBLE・ルール・採点方式で、現在の代表と同じEXの採用済み履歴を再比較します。
+代表自身のクリア、BP、CB、最大コンボを順に比べて上回る記録がある行だけを更新します。各指標の独立ベストと元の投稿履歴は保持します。全指標が同一なら現在の代表を維持します。
+
+続く[`0028_resolve_best_score_ties.sql`](../server/db/migrations/sqlite/0028_resolve_best_score_ties.sql) は、同じ区分の採用済み履歴が複数ある場合に、日時とスコアIDまで含めて代表と各指標の参照先を再計算します。
+5項目のベスト値が保存値と一致し、参照先が異なる行だけを更新します。代表に付随する入力機器・日時・検証状態なども更新されるため、移行時に同点内の表示順が変わる場合があります。元の投稿履歴と各ベスト値は変更しません。
+
+1. ローカルでは `bun run db:migrate` で適用します。隔離したDBを使う場合は `bunx wrangler d1 migrations apply DB --config wrangler.jsonc --local --persist-to <検証用ディレクトリ>` を使います。
+2. 本番は運用担当者が対象DB、復旧用バックアップ、未適用の移行一覧と実行時間を確認し、旧版からの書き込みを止めてから、承認を得た範囲で `bun run db:migrate:remote` を実行します。修正版に切り替えてから投稿を再開します。
+3. 適用済み一覧で0027と0028を確認し、同点の履歴がある譜面で代表の `score_id` と `best_ex_score_id`、各項目の参照先が正しいプレイを指すことを照合します。再実行時に参照先が正しければ更新は発生しません。
+
+旧版の0028が `too many columns in result set` で停止した場合は、対象DBの `d1_migrations` で0027が適用済み、0028が未適用であることを確認し、修正版で上の手順を再開します。0028が適用済みなら再適用は不要です。移行履歴を手動で変更する必要はありません。
+
 ### 検証
 
 変更対象のファイルに対してPrettierを確認し、型検査と関連テストを実行します。
@@ -1169,6 +1238,7 @@ bunx vue-tsc --noEmit
 bun run test:ir
 ```
 
+`bun run test:ir` は一時ディレクトリのローカルD1にWranglerで全移行を適用し、移行履歴を照合します。libSQLのテストだけでは検出できないD1の列数制限もこの経路で確認します。
 翻訳変更では`bun run test:i18n`も使います。Webのみの変更にRust全テストは原則不要です。
 
 スコア送信の負荷は`bun run bench:ir:score-batch`で、単曲とバッチの要求数・D1の呼び出し・SQL文・処理時間を比べられます。

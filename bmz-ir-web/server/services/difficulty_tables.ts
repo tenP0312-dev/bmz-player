@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { BatchItem } from 'drizzle-orm/batch'
-import { and, asc, eq, exists, inArray, ne, not, notExists, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, inArray, ne, not, notExists, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import { db, schema } from 'hub:db'
 import type { IrDifficultyLabel, IrDifficultyTableOption } from '../../shared/types/ir'
 import type { DifficultyFilter } from '../../shared/utils/difficulty_filter'
-import { DIFFICULTY_TABLE_SOURCES } from '../constants/difficulty_tables'
+import { DIFFICULTY_TABLE_SOURCES, LN_HEADER_URL } from '../constants/difficulty_tables'
 import { publicChartCondition } from './moderation/visibility'
 
 const DEFAULT_TIMEOUT_MS = 15_000
@@ -20,10 +20,7 @@ const FAILURE_ERROR_MAX_LENGTH = 500
 
 // The existing storage IDs keep synced generations and old links addressable.
 const storageIds = new Map(
-  DIFFICULTY_TABLE_SOURCES.map(({ id, sourceUrl }) => [
-    id,
-    difficultyTableId(normalizeHttpUrl(sourceUrl)),
-  ]),
+  DIFFICULTY_TABLE_SOURCES.map((source) => [source.id, sourceStorageId(source)]),
 )
 const publicIds = new Map([...storageIds].map(([id, storageId]) => [storageId, id]))
 
@@ -37,6 +34,8 @@ export function difficultyTableStorageId(id: string): string {
 
 export interface DifficultyTableSource {
   sourceUrl: string
+  /** Keep the original storage key after a move. Never used as a fetch target. */
+  legacySourceUrl?: string
   /**
    * Header/data JSON may be hosted separately from the table page. Every
    * cross-origin target must be declared here; the source origin is implicit.
@@ -90,8 +89,11 @@ export interface DifficultyTableSyncFailureDiagnostics {
   failures: DifficultyTableSyncFailure[]
 }
 
+type TableFetch = (url: string, init: RequestInit) => Promise<Response>
+
 interface DifficultyTableFetchOptions {
-  fetchImpl?: typeof fetch
+  fetchImpl?: TableFetch
+  assets?: { fetch: TableFetch }
   timeoutMs?: number
   maxResponseBytes?: number
   now?: () => Date
@@ -167,10 +169,11 @@ export async function syncDifficultyTable(
     throw new Error(`difficulty table has no valid entries: ${table.headUrl}`)
   }
 
-  const tableId = difficultyTableId(normalizedSourceUrl)
+  const tableId = sourceStorageId(normalizedSource)
   const generation = (options.generation ?? randomUUID)()
   const store = options.store ?? createDrizzleDifficultyTableStore(options.insertBatchSize)
   await persistDifficultyTableGeneration(store, tableId, generation, normalizedSource, table)
+  clearOptionsCache()
 
   return {
     tableId: difficultyTablePublicId(tableId),
@@ -247,7 +250,31 @@ function activeDifficultyGeneration() {
   )
 }
 
+// Cache only public catalog metadata. Other Worker isolates see a new generation
+// within a minute. Never share an in-flight D1 promise across requests.
+let optionsCache: { expires: number; tables: IrDifficultyTableOption[] } | undefined
+let optionsRevision = 0
+
+function clearOptionsCache() {
+  optionsRevision++
+  optionsCache = undefined
+}
+
 export async function listDifficultyTableOptions(): Promise<IrDifficultyTableOption[]> {
+  return cachedOptions(readDifficultyTableOptions)
+}
+
+async function cachedOptions(read: () => Promise<IrDifficultyTableOption[]>) {
+  const now = Date.now()
+  if (optionsCache && optionsCache.expires > now) return optionsCache.tables
+  const revision = optionsRevision
+  const options = await read()
+  // A D1 read started before activation must not repopulate the invalidated cache.
+  if (revision === optionsRevision) optionsCache = { expires: now + 60_000, tables: options }
+  return options
+}
+
+async function readDifficultyTableOptions(): Promise<IrDifficultyTableOption[]> {
   const { difficultyTables: tables, difficultyTableEntries: entries } = schema
   const rows = await db
     .select({
@@ -316,15 +343,26 @@ function selectedDifficultyEntries(filter: DifficultyFilter) {
 }
 
 export function chartDifficultyCondition(filter: DifficultyFilter): SQL {
-  const selectedDifficulty = selectedDifficultyEntries(filter)
-  // An MD5 match in any active table suppresses every SHA-256 label for the chart.
-  return or(
-    exists(activeDifficultyEntries('md5', selectedDifficulty)),
-    and(
-      notExists(activeDifficultyEntries('md5')),
-      exists(activeDifficultyEntries('sha256', selectedDifficulty)),
-    ),
-  )!
+  const { charts, difficultyTableEntries: entries, difficultyTables: tables } = schema
+  // Resolve only members of the selected generation through the chart indexes.
+  // IN deduplicates repeated levels and entries before pagination and counting.
+  function matches(hash: 'md5' | 'sha256') {
+    return db
+      .select({ sha256: charts.sha256 })
+      .from(entries)
+      .innerJoin(tables, activeDifficultyGeneration())
+      .crossJoin(charts)
+      .where(
+        and(
+          selectedDifficultyEntries(filter),
+          ne(entries[hash], ''),
+          hash === 'md5' ? chartMd5Lookup(entries.md5) : chartSha256Match(),
+          // Any active MD5 label suppresses a SHA-256 match, even in another table.
+          hash === 'sha256' ? notExists(activeDifficultyEntries('md5')) : undefined,
+        ),
+      )
+  }
+  return inArray(charts.sha256, matches('md5').unionAll(matches('sha256')))
 }
 
 export function chartDifficultyLevelOrder(filter: DifficultyFilter): SQL {
@@ -538,8 +576,10 @@ async function fetchDifficultyTable(
   source: DifficultyTableSource,
   options: DifficultyTableFetchOptions,
 ): Promise<FetchedDifficultyTable> {
-  const fetchOptions: Required<Omit<DifficultyTableFetchOptions, 'now'>> = {
-    fetchImpl: options.fetchImpl ?? fetch,
+  // Workers must use their own asset binding instead of fetching their public URL.
+  const assets = source.sourceUrl === LN_HEADER_URL ? options.assets : undefined
+  const fetchOptions: Required<Omit<DifficultyTableFetchOptions, 'now' | 'assets'>> = {
+    fetchImpl: assets ? (url, init) => assets.fetch(url, init) : (options.fetchImpl ?? fetch),
     timeoutMs: difficultyTableRequestTimeoutMs(source, options.timeoutMs),
     maxResponseBytes: options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
   }
@@ -666,6 +706,7 @@ function createDrizzleDifficultyTableStore(
         db
           .update(schema.difficultyTables)
           .set({
+            sourceUrl: table.sourceUrl,
             headUrl: table.headUrl,
             name: table.name,
             symbol: table.symbol,
@@ -755,7 +796,7 @@ function parseDifficultyTableEntries(body: string, url: string): FetchedDifficul
 async function fetchText(
   url: string,
   allowedOrigins: ReadonlySet<string>,
-  options: Required<Omit<DifficultyTableFetchOptions, 'now'>>,
+  options: Required<Omit<DifficultyTableFetchOptions, 'now' | 'assets'>>,
 ): Promise<string> {
   let currentUrl = assertAllowedResourceUrl(url, allowedOrigins)
 
@@ -957,6 +998,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function sourceStorageId(source: DifficultyTableSource): string {
+  return difficultyTableId(normalizeHttpUrl(source.legacySourceUrl ?? source.sourceUrl))
+}
+
 function difficultyTableId(sourceUrl: string): string {
   return `table_${createHash('sha256').update(sourceUrl).digest('hex').slice(0, 32)}`
 }
@@ -1050,6 +1095,8 @@ function compareDifficultyRows(left: DifficultyLabelRow, right: DifficultyLabelR
 }
 
 export const __test = {
+  clearOptionsCache,
+  cachedOptions,
   findBmstableMeta,
   parseDifficultyTableHeader,
   parseDifficultyTableEntries,

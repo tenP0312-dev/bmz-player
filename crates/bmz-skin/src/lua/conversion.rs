@@ -228,6 +228,7 @@ pub(super) fn lua_table_to_json(
     entries.sort_by(|left, right| left.key.compare(&right.key));
     // A runtime value may write Expand_op. Classify its readers after the values.
     if path == "$"
+        && lua.app_data_ref::<NativeResultPanel>().is_none()
         && lua_result_panel_value(lua.globals().raw_get("Expand_op")?).is_some()
         && let Some(index) =
             entries.iter().position(|entry| entry.string_key() == Some(b"destination"))
@@ -236,8 +237,15 @@ pub(super) fn lua_table_to_json(
     }
 
     if entries.is_empty() {
-        // Skins can initialize an empty songlist even on screens without a list.
-        if path == "$.songlist" {
+        // These object definitions may be empty after applying skin options.
+        if matches!(
+            path,
+            "$.songlist"
+                | "$.resultPanel"
+                | "$.scratchangle"
+                | "$.scratchangle.player1"
+                | "$.scratchangle.player2"
+        ) {
             return Ok(JsonValue::Object(JsonMap::new()));
         }
         return Ok(JsonValue::Array(Vec::new()));
@@ -331,7 +339,13 @@ pub(super) fn lua_table_to_json(
             || (key == "event" && path.starts_with("$.slider[")))
             && matches!(value, Value::String(_))
         {
-            if let Some(number) = lua.coerce_number(value.clone())? {
+            if path.starts_with("$.destination[")
+                && let Some(id) = value.as_string().and_then(|s| {
+                    bmz_skin_document::result_destination_id(&key, &s.to_string_lossy())
+                })
+            {
+                Value::Integer(i64::from(id))
+            } else if let Some(number) = lua.coerce_number(value.clone())? {
                 Value::Integer(i64::from(number as i32))
             } else {
                 match lua_script_field_function(lua, value, &key) {
@@ -418,18 +432,15 @@ pub(super) fn lua_script_field_function(
         Value::String(script) if lua.coerce_number(Value::String(script.clone()))?.is_some() => {
             Ok(None)
         }
-        Value::String(script) if matches!(field, "act" | "event") => lua
-            .load(script.to_str()?.as_ref())
-            .set_name("Lua act script")
-            .set_mode(ChunkMode::Text)
-            .into_function()
-            .map(Some),
+        Value::String(script) if matches!(field, "act" | "event") => {
+            compile_skin_source(lua, script.to_str()?.as_ref(), "Lua act script").map(Some)
+        }
         Value::String(script) if field == "timer" => {
-            let function = lua
-                .load(format!("return {}", script.to_str()?))
-                .set_name("Lua timer script")
-                .set_mode(ChunkMode::Text)
-                .into_function()?;
+            let function = compile_skin_source(
+                lua,
+                &format!("return {}", script.to_str()?),
+                "Lua timer script",
+            )?;
             match function.call::<Value>(())? {
                 Value::Function(timer) => Ok(Some(timer)),
                 _ => Ok(Some(function)),

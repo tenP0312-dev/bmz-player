@@ -34,6 +34,28 @@ Intel Macのように`/opt/homebrew`でない場合は、`brew --prefix`の下�
 ターミナルから起動した開発ビルドでは、カメラの許可がターミナルアプリに対して出ます。
 手順は[手元カメラ](hand-camera.md#macos)を参照してください。HomebrewのFFmpegはlibavdevice（avfoundation）を含みます。
 
+## WindowsのASIO SDK
+
+Windowsの既定ビルドはASIOを有効にします。MSVC、LLVM、FFmpegを[README](../README.md#how-to-build)に沿って準備し、
+Cargoを使うPowerShell 7のセッションごとにリポジトリ直下で次を実行します。
+
+```powershell
+.\scripts\prepare-asio-sdk.ps1
+cargo build --locked
+```
+
+[準備スクリプト](../scripts/prepare-asio-sdk.ps1)は配布CIと共通です。初回にSteinbergの
+ASIO SDK 2.3.4（2025-10-15）を取得し、SHA-256を照合してから`.local`以下へ展開します。
+次回は取得済みの版と必須ヘッダーを確認して再利用します。`CPAL_ASIO_DIR`は
+展開先の`ASIOSDK`を指し、現在のプロセスと子プロセスにだけ反映されます。
+CIでは`-CacheDirectory`に`RUNNER_TEMP`を指定します。展開が中断した場合も
+`-CacheDirectory`で別の保存先を指定できます。既存の配置は上書きしません。
+
+`asio-sys`の自動取得では、SDKの構成によって`asiodrivers.h`や`host/pc/asiolist.h`が
+見つからず、MSVCがC1083を返すことがあります。設定後も以前の成果物が使われる場合は
+`cargo clean -p asio-sys`でこのcrateの成果物を削除し、`cargo build --locked`を再実行してください。
+ASIOを省く場合は、SDKの準備を省略してCargoに`--no-default-features`を渡せます。
+
 ## ビルド識別情報
 
 `bmz-player`はGitのHEADとコードのdirty状態をビルド時に記録します。
@@ -333,6 +355,8 @@ cargo test -p bmz-render --release --locked --lib profile_styled_fallback -- --i
 ```
 
 実スキンの描画準備には`bmz-player`の`scene_plan_profile` / `play_plan_profile` exampleを使います。
+play_plan_profile では環境変数 `BMZ_PLAN_PROFILE_MODE` に `7K`（既定）、`14K`、`24K`、`48K` を指定します。
+引数のスキンと同じモードにすると、有効レーンごとに指定個数のノートを置き、対応するプロファイルのスキン設定を使います。
 CPU時間とGPU・surface・presentを含む実ウィンドウの時間は別に比較します。
 条件と測定例は[スキン最適化の記録](../notes/2026/2026-10-21-skin-review-optimization.md)を参照します。
 
@@ -394,8 +418,8 @@ CIジョブ、IDEとターミナルなど、別のテストプロセスが同時
   `-Z unstable-options --report-time`（JSONなら`--format json`も）を渡すと確認できます。
   stableのlibtestでは、実行時に環境変数`RUSTC_BOOTSTRAP=1`が必要です。作業ディレクトリは
   対象crateのディレクトリにし、WindowsではFFmpegのDLLがあるディレクトリをPATHに加えます。
-- Windowsで `CPAL_ASIO_DIR` を指定する場合は、展開済みASIO SDKのルートを指定します。
-  指定したディレクトリが存在しないと、初回ビルドはSDKヘッダーを読み込めず失敗します。
+- Windowsの既定機能でテストする場合は[ASIO SDKの準備](#windowsのasio-sdk)を済ませます。
+  `CPAL_ASIO_DIR`で指定したディレクトリが存在しないと、初回ビルドはSDKヘッダーを読み込めず失敗します。
   成果物が残っている環境でも、Cargoが監視対象の欠落を検出し、音声関連crateと利用側を毎回再ビルドします。
 
 ### パスの別名とOS差

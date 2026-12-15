@@ -221,6 +221,8 @@ pub struct ResultSnapshot {
     /// Result skin mouse position in normalized skin-canvas coordinates.
     /// The origin is the top-left corner.
     pub mouse_position: Option<(f32, f32)>,
+    /// Hide custom cursor artwork while preserving hover and Lua mouse coordinates.
+    pub skin_cursor_hidden: bool,
     /// beatoraja image/index ref 342。
     pub hispeed_auto_adjust: bool,
     pub clear_type: ClearType,
@@ -271,6 +273,7 @@ pub struct ResultSnapshot {
     pub result_gauge_graph_type: i32,
     /// Lua Result スキンの展開パネル (0=非表示、1=IR、2=グラフ)。
     pub result_panel: i32,
+    pub result_panel_changed_at_ms: Option<i32>,
     /// 現在の譜面が favorite chart か。BMZ は invisible を持たないため2状態。
     pub favorite_chart: bool,
     /// 現在曲の favorite song 状態 (image ref 89)。BMZ は2状態。
@@ -324,6 +327,8 @@ pub struct ResultSnapshot {
     pub stagefile_background: bool,
     /// ロード済み `#STAGEFILE` の画像サイズ。
     pub stagefile_image_size: Option<SkinImageSize>,
+    /// Just-finished chart for an individual course result, including the final chart.
+    pub course_stage: Option<crate::snapshot::CourseStageMarker>,
     /// beatoraja STRING_COURSE1_TITLE..10_TITLE (150..159) for course results.
     pub course_titles: [String; 10],
     /// LR2 course stage levels (number 250..259) for course results.

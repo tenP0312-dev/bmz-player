@@ -43,6 +43,12 @@ pub(super) fn negate_runtime_branches(branches: &[Lr2Condition]) -> Lr2Condition
     for branch in branches {
         if branch.op.len() == 1 && branch.not.is_empty() {
             condition.op.push(-branch.op[0]);
+        } else if branch.op.is_empty()
+            && let [inner] = branch.not.as_slice()
+        {
+            // Cancel double negation so repeated OR assignments stay flat.
+            condition.op.extend_from_slice(&inner.op);
+            condition.not.extend_from_slice(&inner.not);
         } else {
             condition.not.push(branch.clone());
         }
@@ -277,25 +283,6 @@ pub(super) fn lr2_gauge_slots(
         }
         slots
     }
-}
-
-pub(super) fn merge_or_push_current_destination(
-    destinations: &mut Vec<JsonValue>,
-    destination: JsonValue,
-) {
-    let Some(next_id) = destination.get("id").and_then(JsonValue::as_str) else {
-        destinations.push(destination);
-        return;
-    };
-    if let Some(previous) = destinations
-        .iter_mut()
-        .rev()
-        .find(|previous| previous.get("id").and_then(JsonValue::as_str) == Some(next_id))
-        && merge_destination_entry(previous, destination.clone())
-    {
-        return;
-    }
-    destinations.push(destination);
 }
 
 pub(super) fn merge_destination_entry(previous: &mut JsonValue, destination: JsonValue) -> bool {
@@ -618,14 +605,15 @@ pub(super) fn parse_i32_str(value: &str) -> i32 {
     })
 }
 
-pub(super) fn parse_option_token(value: &str) -> i32 {
+pub(super) fn parse_option_token(value: &str) -> Option<i32> {
     let cleaned = value
         .trim()
         .replace('!', "-")
         .chars()
         .filter(|ch| ch.is_ascii_digit() || *ch == '-')
         .collect::<String>();
-    cleaned.parse::<i32>().unwrap_or(0)
+    // A negated option must still have a representable positive ID.
+    cleaned.parse::<i32>().ok().filter(|&id| id != i32::MIN)
 }
 
 pub(super) fn field(line: &CsvLine, index: usize) -> &str {

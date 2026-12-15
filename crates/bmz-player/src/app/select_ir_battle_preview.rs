@@ -162,6 +162,16 @@ impl WinitApp {
         let Some(choice) = choices.get(key.cursor) else {
             return;
         };
+        if let SelectBattleChoice::MyBest { available: true } = choice
+            && let Some(target) = self.selected_mybest_ghost()
+        {
+            self.select.ir_battle.preview.ready = Some(Arc::new(arrangement_preview(
+                choice.title(),
+                key_mode,
+                &target.playback.arrangement(),
+            )));
+            return;
+        }
         let path = match choice {
             SelectBattleChoice::MyBest { available: true } => self
                 .selected_chart_row()
@@ -269,8 +279,7 @@ fn ranking_preview(
         ..Default::default()
     };
     if let Some(arrange) = arrange
-        && (!matches!(key_mode, KeyMode::K10 | KeyMode::K14)
-            || (arrange_2p.is_some() && double_option.is_some()))
+        && (!key_mode.is_double() || (arrange_2p.is_some() && double_option.is_some()))
     {
         let arrangement = BattleTargetPlayback::Seed {
             arrange,

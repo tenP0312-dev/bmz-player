@@ -187,7 +187,9 @@ fn stored_result() -> StoredPlayResult {
         played_at: 0,
         replay_path: "replay/test.toml".to_string(),
         replay_sha256: None,
+        replay_size_bytes: 0,
         replay_save_failed: false,
+        pending_replay: None,
         slot_paths: [None, None, None, None],
         device_type: bmz_core::input::InputDeviceKind::Keyboard,
     }
@@ -425,6 +427,42 @@ fn judged(id: u32) -> JudgementEvent {
 }
 
 #[test]
+fn live_timing_stats_match_result_before_graph_refresh_and_after_revisions() {
+    let mut chart = chart();
+    chart.end_time = TimeUs(2_000_000);
+    chart.lane_notes[Lane::Key1.index()] = vec![note(1, 0), note(2, 1_000_000), note(3, 1_000_000)];
+    let cache = crate::screens::play_snapshot::PlayRenderSnapshotCache::from_chart(&chart);
+    let mut graphs = cache.play_note_graphs.clone();
+    let mut judgements = std::collections::HashMap::new();
+    let mut tracker = PlayJudgeGraphTracker::new(&chart, &judgements, &graphs);
+    assert_eq!(graphs.timing_stats, None);
+    for (id, judge, us, expected) in [
+        (1, Judge::Poor, 200_500, (-200.5, 0.)),
+        (1, Judge::Bad, 151_000, (-151., 0.)),
+        (2, Judge::Bad, 160_020, ((-151_f32 - 160.02) / 2., 4.51)),
+        (2, Judge::Great, -5_999, (5., 0.)),
+        (3, Judge::Great, 6_700, (-0.5, 5.5)),
+        (3, Judge::Great, 4_700, (0.5, 4.5)),
+        (
+            1,
+            Judge::Bad,
+            -150_999,
+            (151. / 3., ((25_f32 + 16. + 22500.) / 3. - (151_f32 / 3.).powi(2)).sqrt()),
+        ),
+    ] {
+        judgements.insert(NoteId(id), detail(judge, us));
+        tracker.record(&judgements, &[judged(id), judged(id)]);
+        tracker.publish(Duration::ZERO, &mut graphs);
+        let result =
+            ResultGraphCollector::default().snapshot_for_result_parts(&chart, &judgements, None);
+        assert_eq!(graphs.timing_stats, result.timing_metrics.stats);
+        assert_eq!(graphs.timing_stats.unwrap().0, expected.0);
+        assert!((graphs.timing_stats.unwrap().1 - expected.1).abs() < 0.0001);
+    }
+    assert_eq!(graphs.judge[1].values[0], 2);
+}
+
+#[test]
 fn play_judge_graph_tracker_publishes_at_most_every_750_ms_like_the_result_buckets() {
     let mut chart = chart();
     chart.end_time = TimeUs(2_000_000);
@@ -603,6 +641,42 @@ fn points_of(graph: &ResultGraphSnapshot, gauge_type: GaugeType) -> Vec<(i32, f3
         .filter(|point| point.gauge_type == gauge_type as i32)
         .map(|point| (point.time_ms, point.value))
         .collect()
+}
+
+#[test]
+fn kaleid_death_point_maps_exact_bar_boundaries_and_class_slots_only_once() {
+    use bmz_gameplay::gauge::GaugeDeathPoint;
+    use bmz_render::snapshot::ResultGaugeDeathPoint;
+    let mut chart = chart();
+    chart.bar_lines = (0..=4)
+        .map(|measure| bmz_chart::model::BarLine {
+            measure,
+            tick: ChartTick(measure as u64),
+            sub_tick: 0,
+            time: TimeUs(i64::from(measure) * 500_000),
+        })
+        .collect();
+    for (kind, expected) in [(GaugeType::Hard, 1), (GaugeType::ExClass, 2)] {
+        let mut gauges = GaugeState::new(kind, 260.0, 100);
+        for gauge in &mut gauges.gauges {
+            gauge.death_point = match gauge.definition.gauge_type {
+                GaugeType::Hard => Some(GaugeDeathPoint { time: TimeUs(999_999), past_notes: 1 }),
+                GaugeType::ExClass => {
+                    Some(GaugeDeathPoint { time: TimeUs(1_000_000), past_notes: 2 })
+                }
+                _ => None,
+            };
+        }
+        let mut collector = ResultGraphCollector::default();
+        collector.record_terminal_gauges(&gauges, TimeUs(1_100_000));
+        let graph = collector.snapshot_for_result_parts(&chart, &Default::default(), Some(&gauges));
+        assert_eq!(graph.gauge_deaths.last_measure, Some(4));
+        assert_eq!(
+            graph.gauge_deaths.points[3],
+            Some(ResultGaugeDeathPoint { past_notes: expected, measure: expected })
+        );
+        assert_eq!(graph.gauge_deaths.points.iter().flatten().count(), 1);
+    }
 }
 
 #[test]

@@ -1,6 +1,61 @@
 use super::*;
 
+/// FAST-positive mean and population deviation in whole hundredths of a millisecond.
+pub(in crate::skin) fn recent_timing_stats(
+    state: &SkinDrawState,
+    window: Option<i32>,
+) -> Option<(i64, i64)> {
+    let mut sum = 0.;
+    let mut squares = 0.;
+    let mut count = 0.;
+    let capacity = state.hit_error_ring.len();
+    let length = window.unwrap_or(capacity as i32).clamp(1, capacity as i32) as usize;
+    for age in 0..length {
+        let index = (state.hit_error_ring_index + capacity - age) % capacity;
+        let ms = state.hit_error_ring[index];
+        let detail = &state.hit_details[index];
+        if ms == bmz_gameplay::hit_error::HIT_ERROR_EMPTY {
+            continue;
+        }
+        let offset = -(ms as f64 * 1000. + f64::from(detail.remainder_us));
+        sum += offset;
+        squares += offset * offset;
+        count += 1.;
+    }
+    if count == 0. {
+        return None;
+    }
+    // Keep integer microseconds until the final division. Converting 530 us
+    // to f32 milliseconds first would truncate 0.53 ms to 52 hundredths.
+    let divisor = 10. * count;
+    let deviation = (squares * count - sum * sum).max(0.).sqrt();
+    Some(((sum / divisor) as i64, (deviation / divisor) as i64))
+}
+
 pub(in crate::skin) fn skin_state_number(ref_id: i32, state: &SkinDrawState) -> Option<i64> {
+    skin_number_with_window(ref_id, state, None)
+}
+
+pub(in crate::skin) fn skin_number_with_window(
+    ref_id: i32,
+    state: &SkinDrawState,
+    window: Option<i32>,
+) -> Option<i64> {
+    if let Some((value, lane)) = SkinLaneValue::decode(ref_id) {
+        return match value {
+            SkinLaneValue::Notes => state.lane_note_counts[lane]
+                .or_else(|| state.result_lane_scores[lane].map(|score| score.notes))
+                .map(i64::from),
+            SkinLaneValue::Rank => {
+                state.result_lane_scores[lane]?.rank_index().map(|rank| rank as i64)
+            }
+            SkinLaneValue::Bp => state.result_lane_scores[lane]?.displayed_bp().map(i64::from),
+            SkinLaneValue::ExRate => None,
+        };
+    }
+    if state.key_mode.is_keyboard() && SkinKeyProperty::Judge.contains(ref_id) {
+        return skin_state_lane_judge_event_index(ref_id, state).map(i64::from);
+    }
     if let Some(value) =
         crate::scene::detail_options::number(ref_id, state.detail_options.as_deref())
     {
@@ -43,6 +98,16 @@ pub(in crate::skin) fn skin_state_number(ref_id: i32, state: &SkinDrawState) -> 
         }
     }
     match ref_id {
+        // KaleidBeat uses ordinary IDs in Battle. The two BMZ opponent
+        // modes share the same scroll speed and cover on both sides.
+        15 | 3313 if state.has_gauge_2p && state.lr2_opponent.is_some() => {
+            skin_state_number(if ref_id == 15 { 14 } else { 313 }, state)
+        }
+        125 if state.has_gauge_2p => state.rival_max_combo,
+        127 if state.has_gauge_2p => state.opponent_gauge.map(|value| value.floor() as i64),
+        130..=134 if state.has_gauge_2p => {
+            Some(i64::from(state.rival_judge_counts?[(ref_id - 130) as usize]))
+        }
         LR2_RESULT_NUMBER_BASE..=LR2_RESULT_NUMBER_LAST => {
             let number = ref_id - LR2_RESULT_NUMBER_BASE + 100;
             let second = number >= 120;
@@ -108,6 +173,7 @@ pub(in crate::skin) fn skin_state_number(ref_id: i32, state: &SkinDrawState) -> 
         35 => Some(player_stat_u64(player_total_good(&state.player_stats))),
         36 => Some(player_stat_u64(player_total_bad(&state.player_stats))),
         37 => Some(player_stat_u64(player_total_poor(&state.player_stats))),
+        45..=49 if state.select_owned_keys => lr2_number(ref_id, state),
         45..=49 | 96 => {
             Some(if state.play_level != 0 { state.play_level } else { state.select_play_level })
         }
@@ -198,6 +264,15 @@ pub(in crate::skin) fn skin_state_number(ref_id: i32, state: &SkinDrawState) -> 
         116 | 156 => Some(score_rate_parts(state.ex_score, state.total_notes).1 as i64),
         104 => Some(state.combo as i64),
         107 => Some(state.gauge.floor() as i64),
+        SKIN_REF_BMZ_RECENT_TIMING..=SKIN_REF_BMZ_RECENT_STDDEV_FRACTION => {
+            let (mean, deviation) = recent_timing_stats(state, window)?;
+            Some(match ref_id {
+                SKIN_REF_BMZ_RECENT_TIMING => mean / 100,
+                SKIN_REF_BMZ_RECENT_TIMING_FRACTION => mean % 100,
+                SKIN_REF_BMZ_RECENT_STDDEV => deviation / 100,
+                _ => deviation % 100,
+            })
+        }
         SKIN_REF_BMZ_PLAYBACK_INTEGER | SKIN_REF_BMZ_PLAYBACK_FRACTION => {
             let hundredths =
                 i64::from(bmz_core::freq::freq_playback_rate_percent(state.freq_semitones));
@@ -406,20 +481,6 @@ pub(in crate::skin) fn skin_state_number(ref_id: i32, state: &SkinDrawState) -> 
         SKIN_REF_BMZ_BPM_CHANGE_REMAINING_MS..=SKIN_REF_BMZ_BPM_CHANGE_RATIO_PERCENT => {
             bpm_change_number(ref_id, state)
         }
-        SKIN_REF_BMZ_LANE_NOTES_BASE..=SKIN_REF_BMZ_LANE_NOTES_LAST => {
-            let lane = (ref_id - SKIN_REF_BMZ_LANE_NOTES_BASE) as usize;
-            state.lane_note_counts[lane]
-                .or_else(|| state.result_lane_scores[lane].map(|score| score.notes))
-                .map(i64::from)
-        }
-        SKIN_REF_BMZ_LANE_RANK_BASE..=SKIN_REF_BMZ_LANE_RANK_LAST => state.result_lane_scores
-            [(ref_id - SKIN_REF_BMZ_LANE_RANK_BASE) as usize]?
-            .rank_index()
-            .map(|rank| rank as i64),
-        SKIN_REF_BMZ_LANE_BP_BASE..=SKIN_REF_BMZ_LANE_BP_LAST => state.result_lane_scores
-            [(ref_id - SKIN_REF_BMZ_LANE_BP_BASE) as usize]?
-            .displayed_bp()
-            .map(i64::from),
         SKIN_REF_BMZ_EXIT_HOLD_PERCENT => Some((state.exit_hold.progress() * 100.0).floor() as i64),
         SKIN_REF_BMZ_EXIT_HOLD_REMAINING_MS => Some(i64::from(state.exit_hold.remaining_ms())),
         SKIN_REF_BMZ_EXIT_HOLD_DURATION_MS => Some(i64::from(state.exit_hold.duration_ms)),
@@ -474,6 +535,18 @@ pub(in crate::skin) fn skin_state_number(ref_id: i32, state: &SkinDrawState) -> 
         }
         390..=399 => ir_ranking_entry(&state.ir_ranking, ref_id - 390).and_then(|entry| entry.rank),
         201 => None,
+        2302 if state.result_failed.is_some() => {
+            state.result_gauge_deaths.last_measure.map(i64::from)
+        }
+        2310..=2315 if state.result_failed.is_some() => state.result_gauge_deaths.points
+            [(ref_id - 2310) as usize]
+            .map(|point| i64::from(point.past_notes)),
+        2320..=2325 if state.result_failed.is_some() => state.result_gauge_deaths.points
+            [(ref_id - 2320) as usize]
+            .map(|point| i64::from(point.measure)),
+        250..=259 if state.result_failed.is_some() => {
+            state.select_course_levels[(ref_id - 250) as usize].map(i64::from)
+        }
         243..=249 => {
             let value = last_play_datetime_numbers(state.last_played_at)[(ref_id - 243) as usize];
             (value != i32::MIN).then_some(i64::from(value))

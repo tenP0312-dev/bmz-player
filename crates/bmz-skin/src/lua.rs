@@ -21,7 +21,7 @@ use bmz_skin_document::{
     SKIN_EXPR_GAUGE_PERCENT_FRACTION, SKIN_EXPR_GAUGE_PERCENT_INTEGER,
     SKIN_EXPR_RESULT_TABLE_TITLE, SKIN_EXPR_SELECT_TOTAL_NOTES_RATIO_FRACTION,
     SKIN_EXPR_SELECT_TOTAL_NOTES_RATIO_INTEGER, SKIN_REF_PLAY_GAUGE_TYPE, SkinAudioActionDef,
-    SkinAudioActionKind, SkinLuaEffect, SkinVolumeChannel, lua_act_event_id,
+    SkinAudioActionKind, SkinKeyProperty, SkinLuaEffect, SkinVolumeChannel, lua_act_event_id,
     resolve_boolean_property_name, resolve_property_name,
 };
 
@@ -58,6 +58,9 @@ use sandbox_bit32::*;
 use sandbox_budget::*;
 use sandbox_environment::*;
 use sandbox_event::*;
+
+/// Explicit Result skins keep their callbacks in the live VM.
+struct NativeResultPanel;
 use sandbox_files::*;
 use sandbox_io::*;
 use sandbox_luaj_compat::*;
@@ -99,11 +102,13 @@ pub const LUA_VALUE_CALLBACK_PREFIX: &str = "bmz:lua_value_callback:";
 
 mod config;
 mod execution;
+mod kaleid_result;
 mod loading;
 mod paths;
 mod postprocess;
 mod runtime;
 mod runtime_events;
+mod source;
 
 use config::*;
 use execution::*;
@@ -118,6 +123,7 @@ use runtime::*;
 pub use runtime::{ConvertReport, LuaRuntimeInput, LuaRuntimeStateScope, LuaSkinRuntime};
 use runtime_events::*;
 pub use sandbox_files::LuaSkinFileStore;
+use source::{compile_skin_source, eval_skin_source};
 
 #[cfg(test)]
 #[path = "lua/tests.rs"]

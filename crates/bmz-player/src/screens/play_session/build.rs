@@ -15,7 +15,9 @@ pub(crate) fn effective_primary_key_mode(
         || options.battle_opponent.is_some())
         && matches!(
             (play_config_key_mode(chart_key_mode, options), chart_key_mode),
-            (KeyMode::K5, KeyMode::K10) | (KeyMode::K7, KeyMode::K14)
+            (KeyMode::K5, KeyMode::K10)
+                | (KeyMode::K7, KeyMode::K14)
+                | (KeyMode::K24, KeyMode::K48)
         );
     if battle_presentation {
         DoubleOption::battle_source_key_mode(chart_key_mode).unwrap_or(chart_key_mode)
@@ -335,7 +337,9 @@ fn build_rule_session(
     let battle_presentation = (session_mode.is_battle() || battle_opponent_options.is_some())
         && matches!(
             (play_config_key_mode, chart_key_mode),
-            (KeyMode::K5, KeyMode::K10) | (KeyMode::K7, KeyMode::K14)
+            (KeyMode::K5, KeyMode::K10)
+                | (KeyMode::K7, KeyMode::K14)
+                | (KeyMode::K24, KeyMode::K48)
         );
     let mode_config = profile.play_mode_config(play_config_key_mode);
     let hs_fix = options.hs_fix;
@@ -343,8 +347,11 @@ fn build_rule_session(
         && options.key_mode_conversion == KeyModeConversionConfig::SevenToNine
         && options.seven_to_nine_rule_mode == SevenToNineRuleMode::Keys7;
     let primary_key_mode = effective_primary_key_mode(chart_key_mode, &options);
-    let display_only_lane_mask =
-        if battle_presentation { second_player_lane_mask() } else { [false; LANE_COUNT] };
+    let display_only_lane_mask = if battle_presentation {
+        second_player_lane_mask(chart_key_mode)
+    } else {
+        [false; LANE_COUNT]
+    };
     let replay_lane_mask = None;
     let replay_lane_projection = seven_to_nine_7k_rule.then(|| {
         seven_to_nine_replay_lane_projection(
@@ -397,12 +404,12 @@ fn build_rule_session(
             .into_iter()
             .filter(|lane| display_only_lane_mask[lane.index()])
             .collect::<Vec<_>>();
-        if auto_scratch && !lanes.contains(&Lane::Scratch) {
-            lanes.push(Lane::Scratch);
+        if auto_scratch {
+            lanes.extend_from_slice(chart_key_mode.auto_scratch_lanes(battle_presentation));
         }
         Some(AutoplayController::for_lanes(&lanes))
     } else if auto_scratch {
-        Some(AutoplayController::for_lanes(&[Lane::Scratch, Lane::Scratch2]))
+        Some(AutoplayController::for_lanes(chart_key_mode.auto_scratch_lanes(battle_presentation)))
     } else {
         None
     };
@@ -411,8 +418,7 @@ fn build_rule_session(
     let mut chart = chart;
     let mut auto_scratch_lanes = [false; LANE_COUNT];
     if auto_scratch {
-        let lanes: &[Lane] =
-            if battle_presentation { &[Lane::Scratch] } else { &[Lane::Scratch, Lane::Scratch2] };
+        let lanes = chart_key_mode.auto_scratch_lanes(battle_presentation);
         for lane in lanes {
             auto_scratch_lanes[lane.index()] = true;
         }
@@ -603,6 +609,18 @@ fn build_rule_session(
                 scored_total_notes,
                 rule_mode,
             );
+            let ghost =
+                opponent.ghost.filter(|_| opponent.replay_player.is_none()).and_then(|judges| {
+                    let ghost = bmz_gameplay::session::BattleGhost::new(&chart, judges);
+                    if ghost.is_none() {
+                        tracing::warn!(
+                            "battle ghost does not match the resolved chart, using autoplay"
+                        );
+                    }
+                    ghost
+                });
+            let publish_display_judgements =
+                session_mode.uses_battle_skin() && (ghost.is_none() || battle_presentation);
             bmz_gameplay::session::BattleOpponentSession {
                 conditional: bmz_gameplay::session::conditional::ConditionalRuntime::from_player(
                     opponent.replay_player.as_ref(),
@@ -612,9 +630,9 @@ fn build_rule_session(
                         scale_judge_windows_for_playback_rate(
                             opponent_rates.for_rank(
                                 base_judge_windows,
-                                judge_percent_at_time_for_keymode(
-                                    chart.metadata.judge_rank_spec,
-                                    &chart.judge_rank_events,
+                                judge_percent_for_play(
+                                    &chart,
+                                    opponent.replay_player.as_ref(),
                                     TimeUs(0),
                                     key_mode,
                                     rule_mode,
@@ -646,17 +664,19 @@ fn build_rule_session(
                 base_judge_windows,
                 rule_mode,
                 score: ScoreState::for_rule_mode(key_mode, rule_mode),
-                autoplay: opponent.replay_player.is_none().then(AutoplayController::default),
+                autoplay: (opponent.replay_player.is_none() && ghost.is_none())
+                    .then(AutoplayController::default),
+                ghost,
                 replay_player: opponent.replay_player,
                 replay_judge_rate_percent: opponent.replay_judge_rate_percent,
                 display_uses_primary_arrangement: session_mode == SessionMode::GBattle,
-                publish_display_judgements: session_mode.uses_battle_skin(),
+                publish_display_judgements,
                 gauge_increase_started_at: None,
                 gauge_max_started_at: None,
                 full_combo_started_at: None,
-                lane_keyon_started_at: Default::default(),
-                lane_key_hold: Default::default(),
-                lane_hcn_timer: Default::default(),
+                lane_keyon_started_at: std::array::from_fn(|_| Default::default()),
+                lane_key_hold: std::array::from_fn(|_| Default::default()),
+                lane_hcn_timer: std::array::from_fn(|_| Default::default()),
                 last_hcn_gauge_at: None,
             }
         });
@@ -668,9 +688,9 @@ fn build_rule_session(
         scale_judge_windows_for_playback_rate(
             window_rates.for_rank(
                 base_judge_windows,
-                judge_percent_at_time_for_keymode(
-                    chart.metadata.judge_rank_spec,
-                    &chart.judge_rank_events,
+                judge_percent_for_play(
+                    &chart,
+                    replay_player.as_ref(),
                     TimeUs(0),
                     primary_key_mode,
                     rule_mode,
@@ -734,12 +754,13 @@ fn build_rule_session(
         display_only_lane_mask,
         autoplay,
         recent_inputs: Vec::new(),
-        lane_keyon_started_at: Default::default(),
-        lane_keyoff_started_at: Default::default(),
-        lane_key_hold: Default::default(),
-        lane_scratch_angle_delta_ms: Default::default(),
+        lane_keyon_started_at: std::array::from_fn(|_| Default::default()),
+        lane_keyoff_started_at: std::array::from_fn(|_| Default::default()),
+        lane_key_hold: std::array::from_fn(|_| Default::default()),
+        lane_scratch_angle_delta_ms: std::array::from_fn(|_| Default::default()),
+        scratch_motion: Default::default(),
         scratch_angle_last_render_at: None,
-        lane_auto_release_at: Default::default(),
+        lane_auto_release_at: std::array::from_fn(|_| Default::default()),
         recent_judgements: Vec::new(),
         recent_display_judgements: Vec::new(),
         last_miss_judgement_time: None,
@@ -813,6 +834,7 @@ fn build_rule_session(
         last_hcn_gauge_at: None,
         gauge_zero_at: None,
     };
+    session.prepare_battle_ghost_misses();
     session.hispeed_change_base =
         crate::screens::play_snapshot::display_hispeed_for_session(&session);
     session

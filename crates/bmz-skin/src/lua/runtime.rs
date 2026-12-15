@@ -230,7 +230,7 @@ const LUA_APP_TIMER_ELAPSED_JITTER_MS: i32 = 2;
 /// current time while an input offset holds the elapsed time at 0. Others, such
 /// as TIMER_PLAY and TIMER_RHYTHM, move their start with the playback speed.
 fn is_event_app_timer(id: i32) -> bool {
-    matches!(id, 46 | 47 | 50..=67 | 70..=87 | 100..=117 | 120..=137 | 247 | 250..=287 | 446..=448)
+    matches!(id, 46 | 47 | 247 | 446..=448) || SkinKeyProperty::for_timer(id).is_some()
 }
 
 /// Keeps the reported start within one activation. An event timer's elapsed
@@ -1014,6 +1014,29 @@ impl LuaRuntimeStateScope {
                             }
                             Value::Table(tables)
                         }
+                        RESULT_PANEL => {
+                            Value::String(lua.create_string(match state.result_panel() {
+                                Some(1) => "ranking",
+                                Some(2) => "graph",
+                                _ => "none",
+                            })?)
+                        }
+                        RESULT_AVAILABLE => Value::Boolean(state.option(51)),
+                        RESULT_SCOPE => {
+                            Value::String(lua.create_string(
+                                if state.option(
+                                    bmz_skin_document::SKIN_OPTION_BMZ_RESULT_IR_SCOPE_RIVAL,
+                                ) {
+                                    "rival"
+                                } else {
+                                    "global"
+                                },
+                            )?)
+                        }
+                        RESULT_SELECT_ARROWS => Value::Boolean(
+                            state.result_panel().is_some()
+                                && (state.key_pressed(21) || state.key_pressed(22)),
+                        ),
                         _ => return Err(mlua::Error::runtime("unknown main_state operation")),
                     })
                 },
@@ -1045,6 +1068,7 @@ pub(super) fn install_runtime_main_state_dispatch(lua: &Lua) -> mlua::Result<Tab
     // main_state access. The borrowed dispatcher is cleared before its Lua
     // scope expires; access outside a callback uses the load-time provider.
     let dispatch_slot = lua.create_table_with_capacity(1, 0)?;
+    lua.set_named_registry_value("bmz.result_select", dispatch_slot.clone())?;
     // Keep the stable accessor in Lua: entering Rust just to call the scoped
     // Rust dispatcher adds a second protected call for every property read.
     // Captured accessors still follow the private slot and its nesting guard.

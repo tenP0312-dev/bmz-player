@@ -82,22 +82,37 @@ pub(super) fn skin_text_gradient(
     text: &SkinTextDef,
     color: Color,
 ) -> Option<(Color, TextGradient)> {
+    let tint = |value: Color| {
+        Color::rgba(value.r * color.r, value.g * color.g, value.b * color.b, value.a * color.a)
+    };
+    // Limit the number of pieces a skin can generate per glyph. Ill-formed
+    // stop lists fall back to the two endpoint colors, if supplied.
+    if (2..=64).contains(&text.gradient_stops.len())
+        && text.gradient_stops.windows(2).all(|pair| pair[0].0 < pair[1].0)
+        && let Some(stops) = text
+            .gradient_stops
+            .iter()
+            .map(|(at, hex)| (0.0..=1.0).contains(at).then_some((*at, tint(skin_hex_color(hex)?))))
+            .collect::<Option<Vec<_>>>()
+    {
+        return Some((stops[0].1, TextGradient { color: stops.last()?.1, angle_deg: 0.0, stops }));
+    }
     let top = skin_hex_color(&text.color_top);
     let bottom = skin_hex_color(&text.color_bottom);
     if top.is_none() && bottom.is_none() {
         return None;
     }
-    let tint = |value: Option<Color>| {
-        let value = value.unwrap_or(Color::rgb(1.0, 1.0, 1.0));
-        Color::rgba(value.r * color.r, value.g * color.g, value.b * color.b, value.a * color.a)
-    };
+    let white = Color::rgb(1.0, 1.0, 1.0);
     let angle_deg = if text.gradient_angle.is_finite() { text.gradient_angle } else { 0.0 };
-    Some((tint(top), TextGradient { color: tint(bottom), angle_deg }))
+    Some((
+        tint(top.unwrap_or(white)),
+        TextGradient { color: tint(bottom.unwrap_or(white)), angle_deg, stops: Vec::new() },
+    ))
 }
 
 pub(super) fn skin_hex_color(value: &str) -> Option<Color> {
     let hex = value.trim().trim_start_matches('#');
-    if hex.len() != 6 && hex.len() != 8 {
+    if !hex.is_ascii() || (hex.len() != 6 && hex.len() != 8) {
         return None;
     }
     let r = u8::from_str_radix(&hex[0..2], 16).ok()? as f32 / 255.0;

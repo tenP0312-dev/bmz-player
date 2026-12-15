@@ -107,6 +107,7 @@ pub struct SkinDrawState {
     pub select_ln_mode_index: usize,
     pub select_judge_algorithm_index: usize,
     pub mouse_x: Option<f32>,
+    pub skin_cursor_hidden: bool,
     pub mouse_y: Option<f32>,
     pub combo: u32,
     pub max_combo: u32,
@@ -125,6 +126,7 @@ pub struct SkinDrawState {
     pub gauge: f32,
     pub gauge_type: i32,
     pub opponent_gauge: Option<f32>,
+    pub has_gauge_2p: bool,
     pub opponent_gauge_type: Option<i32>,
     pub lr2_opponent: Option<crate::snapshot::OpponentRenderSnapshot>,
     pub lr2_horizontal: bool,
@@ -312,6 +314,10 @@ pub struct SkinDrawState {
     pub select_folder_song_count: Option<u32>,
     /// 現在の描画状態が選曲画面かどうか。番号 ref の一部は scene ごとに意味が違う。
     pub select_screen: bool,
+    pub select_owned_keys: bool,
+    pub first_select: bool,
+    pub select_bga_expanded: bool,
+    pub select_kaleid_target: i32,
     /// 選曲バーのスクロール位置 0.0-1.0。
     pub select_scroll_progress: f32,
     /// 選曲画面の master/key/bgm 音量 0.0-1.0。
@@ -404,16 +410,8 @@ pub struct SkinDrawState {
     pub fast_slow_counts: Option<crate::snapshot::FastSlowJudgeCounts>,
     /// PeacefulPlay key logger: 直近1秒のPress数。
     pub keylogger_nps: u32,
-    /// display lane別の COOL/GREAT/GOOD/BAD 累積数。
-    pub keylogger_judge_counts: [[u32; 4]; LANE_COUNT],
-    /// display lane別の COOL/FAST/SLOW 累積数。
-    pub keylogger_fast_slow_counts: [[u32; 3]; LANE_COUNT],
-    /// display lane別、直近16 Pressの開始時刻からの経過ms。
-    pub keylogger_event_ms: [[Option<i32>; 16]; LANE_COUNT],
-    pub keylogger_event_judge: [[u8; 16]; LANE_COUNT],
-    pub keylogger_event_fast_slow: [[u8; 16]; LANE_COUNT],
-    /// display lane別のチャタリング警告開始時刻からの経過ms。
-    pub keylogger_chattering_ms: [Option<i32>; LANE_COUNT],
+    /// 表示列ごとの判定数、直近16押下とチャタリングのタイマー。
+    pub keylogger: KeyLoggerFrame,
     pub keylogger_exclude_cool: bool,
     /// 過去ベスト max combo (ref 172)。
     pub best_max_combo: Option<u32>,
@@ -471,14 +469,16 @@ pub struct SkinDrawState {
     pub result_update_score_ms: Option<i32>,
     /// Result gaugegraph display type selected by result key CHANGE_GRAPH.
     pub result_gauge_graph_type: Option<i32>,
+    pub result_gauge_deaths: crate::snapshot::ResultGaugeDeaths,
     /// Lua Result スキンの展開パネル (0=非表示、1=IR、2=グラフ)。
     pub result_panel: Option<i32>,
+    pub result_panel_changed_at_ms: Option<i32>,
     /// RESULT replay slot status for OPTION_REPLAYDATA* / *_SAVED.
     pub result_replay_slots: [bool; 4],
     pub result_saved_replay_slots: [bool; 4],
     /// 閉店/FAILED 演出のタイマー経過 ms (TIMER_FAILED=3)。
     pub failed_ms: Option<i32>,
-    /// Result timing distribution average (NUMBER_AVERAGE_TIMING=374).
+    /// Play / Result timing distribution average (NUMBER_AVERAGE_TIMING=374).
     pub average_timing_ms: Option<f32>,
     /// Result全ノートの平均絶対判定ずれ us (NUMBER_AVERAGE_DURATION=372/373)。
     /// 未判定ノートは beatoraja と同じく 1,000,000us として集計する。
@@ -517,6 +517,11 @@ pub struct SkinDrawState {
     /// HitErrorVisualizer 用の直近判定タイミング (ms)。
     pub hit_error_ring: [i64; bmz_gameplay::hit_error::HIT_ERROR_RING_LEN],
     pub hit_error_ring_index: usize,
+    pub hit_times_ms: [i64; 100],
+    pub hit_details: [bmz_gameplay::hit_error::HitDetail; 100],
+    pub hit_sequence: u64,
+    pub hit_clock_ms: i64,
+    pub timing_average: HashMap<String, f32>,
     pub audio_spectrum: [f32; 32],
     /// (input-minus-note milliseconds, age milliseconds, BMZ judgment index).
     pub qwilight_timing: Vec<(f32, i32, usize)>,
@@ -621,6 +626,7 @@ impl Default for SkinDrawState {
             select_ln_mode_index: 0,
             select_judge_algorithm_index: 0,
             mouse_x: None,
+            skin_cursor_hidden: false,
             mouse_y: None,
             combo: 0,
             max_combo: 0,
@@ -638,6 +644,7 @@ impl Default for SkinDrawState {
             gauge: 0.0,
             gauge_type: 2,
             opponent_gauge: None,
+            has_gauge_2p: false,
             opponent_gauge_type: None,
             lr2_opponent: None,
             lr2_horizontal: false,
@@ -734,6 +741,10 @@ impl Default for SkinDrawState {
             judge_timing_auto_adjust: false,
             select_folder_song_count: None,
             select_screen: false,
+            select_owned_keys: false,
+            first_select: false,
+            select_bga_expanded: false,
+            select_kaleid_target: 0,
             select_scroll_progress: 0.0,
             select_master_volume: 1.0,
             select_key_volume: 1.0,
@@ -787,12 +798,7 @@ impl Default for SkinDrawState {
             select_cb: None,
             fast_slow_counts: None,
             keylogger_nps: 0,
-            keylogger_judge_counts: [[0; 4]; LANE_COUNT],
-            keylogger_fast_slow_counts: [[0; 3]; LANE_COUNT],
-            keylogger_event_ms: [[None; 16]; LANE_COUNT],
-            keylogger_event_judge: [[0; 16]; LANE_COUNT],
-            keylogger_event_fast_slow: [[0; 16]; LANE_COUNT],
-            keylogger_chattering_ms: [None; LANE_COUNT],
+            keylogger: KeyLoggerFrame::default(),
             keylogger_exclude_cool: false,
             best_max_combo: None,
             target_max_combo: None,
@@ -823,7 +829,9 @@ impl Default for SkinDrawState {
             result_graph_end_ms: None,
             result_update_score_ms: None,
             result_gauge_graph_type: None,
+            result_gauge_deaths: Default::default(),
             result_panel: None,
+            result_panel_changed_at_ms: None,
             result_replay_slots: [false; 4],
             result_saved_replay_slots: [false; 4],
             failed_ms: None,
@@ -848,6 +856,11 @@ impl Default for SkinDrawState {
             hit_error_ring: [bmz_gameplay::hit_error::HIT_ERROR_EMPTY;
                 bmz_gameplay::hit_error::HIT_ERROR_RING_LEN],
             hit_error_ring_index: 0,
+            hit_times_ms: [0; 100],
+            hit_details: [bmz_gameplay::hit_error::HitDetail::default(); 100],
+            hit_sequence: 0,
+            hit_clock_ms: 0,
+            timing_average: HashMap::new(),
             audio_spectrum: [0.0; 32],
             qwilight_timing: Vec::new(),
             hit_error_ema: HashMap::new(),

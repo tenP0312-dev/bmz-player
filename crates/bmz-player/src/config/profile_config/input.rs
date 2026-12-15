@@ -130,17 +130,30 @@ impl ProfileInputConfig {
 
 impl GamepadScratchConfig {
     fn persisted_eq(&self, other: &Self) -> bool {
-        let Self { analog_scratch, analog_scratch_sensitivity, analog_scratch_threshold } = self;
+        let Self {
+            analog_scratch,
+            analog_scratch_sensitivity,
+            analog_scratch_threshold,
+            analog_scratch_rotation_scale,
+        } = self;
         *analog_scratch == other.analog_scratch
             && super::schema::persisted_f32_eq(
                 *analog_scratch_sensitivity,
                 other.analog_scratch_sensitivity,
             )
             && *analog_scratch_threshold == other.analog_scratch_threshold
+            && super::schema::persisted_f32_eq(
+                *analog_scratch_rotation_scale,
+                other.analog_scratch_rotation_scale,
+            )
     }
 }
 
 pub const RELEASE_BOUNCE_MS_MAX: u32 = 100;
+
+fn default_rotation_scale() -> f32 {
+    1.0
+}
 
 fn default_analog_scratch_sensitivity() -> f32 {
     1.0
@@ -164,6 +177,8 @@ pub struct GamepadScratchConfig {
     /// beatoraja の analogScratchThreshold 相当。既定は Version2 向けの100。
     #[serde(default = "default_analog_scratch_threshold")]
     pub analog_scratch_threshold: u32,
+    #[serde(default = "default_rotation_scale")]
+    pub analog_scratch_rotation_scale: f32,
 }
 
 impl Default for GamepadScratchConfig {
@@ -172,6 +187,7 @@ impl Default for GamepadScratchConfig {
             analog_scratch: true,
             analog_scratch_sensitivity: default_analog_scratch_sensitivity(),
             analog_scratch_threshold: default_analog_scratch_threshold(),
+            analog_scratch_rotation_scale: default_rotation_scale(),
         }
     }
 }
@@ -340,24 +356,4 @@ impl SelectInputModeConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub enum LaneConfig {
-    Scratch,
-    Key1,
-    Key2,
-    Key3,
-    Key4,
-    Key5,
-    Key6,
-    Key7,
-    // 2P lanes for 10K/14K
-    Scratch2,
-    Key8,
-    Key9,
-    Key10,
-    Key11,
-    Key12,
-    Key13,
-    Key14,
-}
+pub use bmz_core::lane::Lane as LaneConfig;

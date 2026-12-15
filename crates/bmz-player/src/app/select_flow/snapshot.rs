@@ -167,6 +167,7 @@ impl WinitApp {
             DoubleOption::Off
         };
         let skin_attempt = bmz_render::snapshot::SkinAttemptState {
+            ghost_display: self.boot.profile_config.play.ghost_display.min(3),
             display_rule_index: None,
             best_score_options: match selected {
                 Some(SelectItem::Chart(row)) if !self.select.ir_battle.active => {
@@ -391,7 +392,7 @@ impl WinitApp {
             lane_note_counts: selected_chart_id
                 .and_then(|id| chart_distributions.get(&id))
                 .map(|chart| chart.lane_note_counts)
-                .unwrap_or_default(),
+                .unwrap_or([None; bmz_core::lane::LANE_COUNT]),
             selected_replay_slot: if self.select.ir_battle.active {
                 None
             } else {
@@ -505,6 +506,9 @@ impl WinitApp {
                 .beatoraja_name()
                 .to_string(),
             bga: bga_mode_as_str(self.boot.profile_config.play.bga).to_string(),
+            first_select: !self.select.left_first_select,
+            bga_expanded: self.boot.profile_config.play.bga_expand
+                == crate::config::profile_config::BgaExpandConfig::Full,
             judge_timing_offset_ms: mode_config
                 .as_ref()
                 .map(|config| {
@@ -571,6 +575,7 @@ impl WinitApp {
             search_word_alpha,
             search_caret_byte_index,
             search_input_active: self.select.search.is_active(),
+            skin_cursor_hidden: self.skin_cursor_hidden(),
             mouse_position: self
                 .renderer
                 .select_skin_mouse_position(self.cursor_position_normalized()),

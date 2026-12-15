@@ -1,7 +1,7 @@
 //! BMSON → [`IntermediateChart`] adapter。
 //!
-//! bms-rs の `parse_bmson` + `Bms::from_bmson` で BMS 相当へ変換し、
-//! 既存の BMS 正規化パイプラインへ流す。
+//! bms-rs の `parse_bmson` で読み、音声はBMSの2桁のIDを経由せず
+//! 既存の正規化パイプラインへ流す。
 
 use std::path::{Path, PathBuf};
 
@@ -19,14 +19,14 @@ use crate::model::{JudgeRankKind, JudgeRankSpec, LongNoteMode};
 
 use super::bms_rs_adapter::build_intermediate_from_bms;
 use super::bmson_timing::{
-    BmsonBgaExtension, BmsonBgaKind, BmsonLaneLayout, BmsonLayeredSoundExtension,
-    BmsonLongNoteExtension, BmsonSoundSliceExtension, build_measure_boundaries, max_pulse_in_bmson,
+    BmsonBgaExtension, BmsonBgaKind, BmsonLaneLayout, build_measure_boundaries, max_pulse_in_bmson,
     pulse_to_obj_time, rebuild_bms_timing_from_bmson,
 };
 use super::error::{ImportError, ImportWarning};
 use super::intermediate::{IntermediateChart, IntermediateObject, IntermediateObjectKind};
 
 mod kaleid;
+mod sounds;
 
 pub fn import_bmson_to_intermediate(
     source_path: &Path,
@@ -42,7 +42,10 @@ pub(super) fn import_bmson_bytes_to_intermediate(
     bytes: &[u8],
     warnings: &mut Vec<ImportWarning>,
 ) -> Result<IntermediateChart, ImportError> {
-    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|error| {
+    // Only strip the UTF-8 BOM from the parsing view. Chart and replay
+    // identities always use the original bytes, including the BOM.
+    let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let value: serde_json::Value = serde_json::from_slice(json).map_err(|error| {
         ImportError::Parse { path: source_path.to_path_buf(), message: error.to_string() }
     })?;
     if value.get("conditional_blocks").is_some() {
@@ -60,7 +63,11 @@ pub(super) fn import_bmson_bytes_to_intermediate(
         }
         return Ok(chart);
     }
-    parse_bmson_intermediate(source_path, bytes, warnings, false)
+    let mut chart = parse_bmson_intermediate(source_path, json, warnings, false)?;
+    if json.len() != bytes.len() {
+        chart.identity = compute_chart_identity(bytes);
+    }
+    Ok(chart)
 }
 
 fn parse_bmson_intermediate(
@@ -108,29 +115,13 @@ fn parse_bmson_intermediate(
 
     let mut converted = bms_from_bmson_headers_and_resources(&bmson, warnings);
     let mut timing_warnings = Vec::new();
-    let rebuild_info = match layout {
-        BmsonLaneLayout::Beat5
-        | BmsonLaneLayout::Beat7
-        | BmsonLaneLayout::Beat10
-        | BmsonLaneLayout::Beat14 => rebuild_bms_timing_from_bmson::<KeyLayoutBeat>(
-            &mut converted.bms,
-            &bmson,
-            &boundaries,
-            layout,
-            &hln_notes,
-            &mut timing_warnings,
-        ),
-        BmsonLaneLayout::Pms5 | BmsonLaneLayout::Pms9 => {
-            rebuild_bms_timing_from_bmson::<KeyLayoutPmsBmeType>(
-                &mut converted.bms,
-                &bmson,
-                &boundaries,
-                layout,
-                &hln_notes,
-                &mut timing_warnings,
-            )
-        }
-    };
+    let bga_events = rebuild_bms_timing_from_bmson(
+        &mut converted.bms,
+        &bmson,
+        &boundaries,
+        &mut timing_warnings,
+    );
+    let sounds = sounds::build(&bmson, &boundaries, layout, &hln_notes)?;
     for warning in timing_warnings {
         push_bmson_to_bms_warning(warning, warnings);
     }
@@ -145,18 +136,21 @@ fn parse_bmson_intermediate(
         resolve_backbmp_path(bmson.info.back_image.as_deref(), bmson.info.title_image.as_deref());
 
     let mut intermediate = match layout {
-        BmsonLaneLayout::Beat5
+        BmsonLaneLayout::Keyboard(_)
+        | BmsonLaneLayout::Beat5
         | BmsonLaneLayout::Beat7
         | BmsonLaneLayout::Beat10
         | BmsonLaneLayout::Beat14 => build_intermediate_from_bms::<KeyLayoutBeat>(
             &converted.bms,
             ChartKeyLayout::beat(),
+            &sounds.objects,
             warnings,
         )?,
         BmsonLaneLayout::Pms5 | BmsonLaneLayout::Pms9 => {
             build_intermediate_from_bms::<KeyLayoutPmsBmeType>(
                 &converted.bms,
                 ChartKeyLayout::pms(PmsKeyLayout::BmeType),
+                &sounds.objects,
                 warnings,
             )?
         }
@@ -168,23 +162,15 @@ fn parse_bmson_intermediate(
     intermediate.metadata.difficulty_name.clear();
     intermediate.metadata.total_is_bmson_percent = true;
     intermediate.metadata.play_level = bmson.info.level.to_string();
-    apply_bmson_sound_slices(&mut intermediate, &rebuild_info.sound_slices);
-    intermediate.resources.metric_sound_slices = rebuild_info.metric_sound_slices.clone();
-    apply_bmson_layered_sounds(&mut intermediate, &rebuild_info.layered_sounds, layout);
-    apply_bmson_bga_events(&mut intermediate, &rebuild_info.bga_events);
+    intermediate.resources.wavs = sounds.wavs;
+    intermediate.resources.metric_sound_slices = sounds.metric;
+    intermediate.layered_note_sounds = sounds.layered;
+    apply_bmson_bga_events(&mut intermediate, &bga_events);
     if let Some(ln_type) = ln_type {
         intermediate.metadata.long_note_mode = ln_type;
         intermediate.metadata.long_note_mode_defined = true;
     }
-    apply_bmson_long_note_extensions(&mut intermediate, &rebuild_info.long_notes, layout);
     push_bmson_stop_objects(&mut intermediate, &bmson, &boundaries);
-    push_bmson_mine_objects(
-        &mut intermediate,
-        &bmson,
-        &boundaries,
-        layout,
-        &rebuild_info.mine_channel_wav_keys,
-    );
     intermediate.metadata.suppress_bar_lines = suppress_bar_lines;
     if fixed_grid {
         intermediate.metadata.suppress_bar_lines = true;
@@ -206,17 +192,23 @@ fn parse_bmson_intermediate(
         layout,
         &boundaries,
         bmson.info.resolution.get(),
-    );
+    )?;
     let judge_rank = bmson.info.judge_rank.as_f64() as i32;
     intermediate.metadata.judge_rank = Some(judge_rank);
-    intermediate.metadata.judge_rank_spec =
-        Some(JudgeRankSpec { value: judge_rank, kind: JudgeRankKind::BmsonJudgeRank });
+    let kind = if (0..=4).contains(&judge_rank) {
+        JudgeRankKind::BmsRank
+    } else {
+        JudgeRankKind::BmsonJudgeRank
+    };
+    intermediate.metadata.judge_rank_spec = Some(JudgeRankSpec { value: judge_rank, kind });
     Ok(intermediate)
 }
 
 fn bmson_layout_for_mode_hint(mode_hint: &str) -> Result<BmsonLaneLayout, ImportError> {
     let normalized = mode_hint.trim().to_ascii_lowercase();
     match normalized.as_str() {
+        "keyboard-24k" => return Ok(BmsonLaneLayout::Keyboard(KeyMode::K24)),
+        "keyboard-24k-double" => return Ok(BmsonLaneLayout::Keyboard(KeyMode::K48)),
         "beat-5k" => return Ok(BmsonLaneLayout::Beat5),
         "beat-7k" => return Ok(BmsonLaneLayout::Beat7),
         "beat-10k" => return Ok(BmsonLaneLayout::Beat10),
@@ -230,6 +222,7 @@ fn bmson_layout_for_mode_hint(mode_hint: &str) -> Result<BmsonLaneLayout, Import
 
 fn bmson_key_mode(layout: BmsonLaneLayout) -> KeyMode {
     match layout {
+        BmsonLaneLayout::Keyboard(mode) => mode,
         BmsonLaneLayout::Beat5 => KeyMode::K5,
         BmsonLaneLayout::Beat7 => KeyMode::K7,
         BmsonLaneLayout::Beat10 => KeyMode::K10,
@@ -287,9 +280,6 @@ fn bms_from_bmson_headers_and_resources(
 
 fn push_bmson_to_bms_warning(warning: BmsonToBmsWarning, warnings: &mut Vec<ImportWarning>) {
     let (code, message) = match warning {
-        BmsonToBmsWarning::WavObjIdOutOfRange => {
-            ("BmsonToBmsWavObjIdOutOfRange", warning.to_string())
-        }
         BmsonToBmsWarning::BgaHeaderObjIdOutOfRange => {
             ("BmsonToBmsBgaHeaderObjIdOutOfRange", warning.to_string())
         }
@@ -419,103 +409,6 @@ fn map_ln_mode(mode: LnMode) -> crate::model::LongNoteMode {
     }
 }
 
-fn apply_bmson_long_note_extensions(
-    intermediate: &mut IntermediateChart,
-    extensions: &[BmsonLongNoteExtension],
-    layout: BmsonLaneLayout,
-) {
-    for extension in extensions {
-        let Some(lane) = bmson_lane(extension.lane.get(), layout) else {
-            continue;
-        };
-        if let Some(object) = intermediate.objects.iter_mut().find(|object| {
-            object.measure == extension.start.measure
-                && object.position_num == extension.start.numerator
-                && object.position_den == extension.start.denominator
-                && matches!(
-                    object.kind,
-                    super::intermediate::IntermediateObjectKind::LongChannelNote {
-                        lane: object_lane,
-                        ..
-                    } if object_lane == lane
-                )
-        }) && let super::intermediate::IntermediateObjectKind::LongChannelNote { mode, .. } =
-            &mut object.kind
-        {
-            *mode = if extension.hln {
-                Some(LongNoteMode::Hln)
-            } else {
-                extension.mode.map(map_ln_mode)
-            };
-        }
-
-        if extension.explicit_end_sound
-            && let Some(object) = intermediate.objects.iter_mut().find(|object| {
-                object.measure == extension.end.measure
-                    && object.position_num == extension.end.numerator
-                    && object.position_den == extension.end.denominator
-                    && matches!(
-                        object.kind,
-                        super::intermediate::IntermediateObjectKind::LongChannelNote {
-                            lane: object_lane,
-                            ..
-                        } if object_lane == lane
-                    )
-            })
-            && let super::intermediate::IntermediateObjectKind::LongChannelNote {
-                wav_key,
-                explicit_end_sound,
-                ..
-            } = &mut object.kind
-        {
-            *wav_key = extension.end_wav_key;
-            *explicit_end_sound = true;
-        }
-    }
-}
-
-fn apply_bmson_sound_slices(
-    intermediate: &mut IntermediateChart,
-    extensions: &[BmsonSoundSliceExtension],
-) {
-    apply_bmson_sound_slices_to_wavs(&mut intermediate.resources.wavs, extensions);
-}
-
-fn apply_bmson_sound_slices_to_wavs(
-    wavs: &mut [super::intermediate::WavDef],
-    extensions: &[BmsonSoundSliceExtension],
-) {
-    let slices_by_wav_key = extensions
-        .iter()
-        .map(|extension| (extension.wav_key, extension.slice))
-        .collect::<std::collections::HashMap<_, _>>();
-
-    for wav in wavs {
-        if let Some(slice) = slices_by_wav_key.get(&wav.key) {
-            wav.slice = Some(*slice);
-        }
-    }
-}
-
-fn apply_bmson_layered_sounds(
-    intermediate: &mut IntermediateChart,
-    extensions: &[BmsonLayeredSoundExtension],
-    layout: BmsonLaneLayout,
-) {
-    for extension in extensions {
-        let Some(lane) = bmson_lane(extension.lane.get(), layout) else {
-            continue;
-        };
-        intermediate.layered_note_sounds.push(super::intermediate::IntermediateLayeredSound {
-            lane,
-            measure: extension.position.measure,
-            position_num: extension.position.numerator,
-            position_den: extension.position.denominator,
-            wav_key: extension.wav_key,
-        });
-    }
-}
-
 fn apply_bmson_bga_events(intermediate: &mut IntermediateChart, extensions: &[BmsonBgaExtension]) {
     intermediate
         .objects
@@ -553,36 +446,11 @@ fn push_bmson_stop_objects(
     }
 }
 
-fn push_bmson_mine_objects(
-    intermediate: &mut IntermediateChart,
-    bmson: &Bmson<'_>,
-    boundaries: &super::bmson_timing::MeasureBoundaries,
-    layout: BmsonLaneLayout,
-    wav_keys: &[u16],
-) {
-    for (channel, wav_key) in bmson.mine_channels.iter().zip(wav_keys) {
-        let wav_key = (!channel.name.trim().is_empty()).then_some(*wav_key);
-        for event in &channel.notes {
-            let Some(lane) = event.x.and_then(|value| bmson_lane(value.get(), layout)) else {
-                continue;
-            };
-            let time = pulse_to_obj_time(event.y.0, boundaries);
-            intermediate.objects.push(IntermediateObject {
-                measure: u32::try_from(time.track().0).unwrap_or(u32::MAX),
-                position_num: u32::try_from(time.numerator()).unwrap_or(u32::MAX),
-                position_den: u32::try_from(time.denominator().get()).unwrap_or(u32::MAX),
-                kind: IntermediateObjectKind::MineNote {
-                    lane,
-                    wav_key,
-                    damage: event.damage.get(),
-                },
-            });
-        }
-    }
-}
-
 fn bmson_lane(value: u8, layout: BmsonLaneLayout) -> Option<Lane> {
     match layout {
+        BmsonLaneLayout::Keyboard(mode) => {
+            mode.active_lanes().get(usize::from(value.checked_sub(1)?)).copied()
+        }
         BmsonLaneLayout::Pms5 if value <= 5 => Lane::from_pms_key(value),
         BmsonLaneLayout::Pms9 => Lane::from_pms_key(value),
         BmsonLaneLayout::Beat5 => match value {
@@ -700,29 +568,32 @@ mod tests {
     }
 
     #[test]
-    fn apply_bmson_sound_slices_uses_last_extension_for_each_wav_key() {
-        use crate::import::intermediate::WavDef;
-        use crate::model::SoundSlice;
-
-        let mut wavs = vec![
-            WavDef { key: 1, path: PathBuf::from("first.wav"), slice: None },
-            WavDef { key: 2, path: PathBuf::from("second.wav"), slice: None },
-        ];
-        let extensions = [
-            BmsonSoundSliceExtension {
-                wav_key: 1,
-                slice: SoundSlice { start_us: 10, duration_us: Some(20) },
-            },
-            BmsonSoundSliceExtension {
-                wav_key: 1,
-                slice: SoundSlice { start_us: 30, duration_us: None },
-            },
-        ];
-
-        apply_bmson_sound_slices_to_wavs(&mut wavs, &extensions);
-
-        assert_eq!(wavs[0].slice, Some(SoundSlice { start_us: 30, duration_us: None }));
-        assert_eq!(wavs[1].slice, None);
+    fn sound_regions_at_the_same_pulse_are_shared_only_within_a_channel() {
+        let chart = import_bmson_text(
+            r#"{
+            "version":"1.0.0",
+            "info":{"title":"t","artist":"a","genre":"g","level":1,"init_bpm":120,"resolution":240},
+            "sound_channels":[{"name":"first.wav","notes":[
+                {"x":1,"y":0,"l":0,"c":false},{"x":2,"y":0,"l":0,"c":false},
+                {"x":1,"y":240,"l":0,"c":true}]}],
+            "key_channels":[{"name":"second.wav","notes":[{"x":1,"y":480}]}]
+        }"#,
+        )
+        .unwrap();
+        let wavs = &chart.resources.wavs;
+        assert_eq!(wavs.len(), 3);
+        assert_eq!(wavs[0].slice.unwrap().duration_us, Some(500_000));
+        assert_eq!(wavs[1].slice.unwrap().start_us, 500_000);
+        assert_eq!(wavs[2].slice, None);
+        assert_eq!(
+            chart
+                .objects
+                .iter()
+                .filter(|object| matches!(object.kind,
+            IntermediateObjectKind::VisibleNote { wav_key: Some(key), .. } if key == wavs[0].key))
+                .count(),
+            2
+        );
     }
 
     #[test]
@@ -854,14 +725,14 @@ mod tests {
     }
 
     #[test]
-    fn bmson_keyboard_24k_is_rejected() {
+    fn bmson_unknown_keyboard_hint_is_rejected() {
         let error = import_bmson_text(
-            r#"{"version":"1.0.0","info":{"title":"t","artist":"a","genre":"g","level":1,"init_bpm":120,"resolution":240,"mode_hint":"keyboard-24k"},"sound_channels":[]}"#,
+            r#"{"version":"1.0.0","info":{"title":"t","artist":"a","genre":"g","level":1,"init_bpm":120,"resolution":240,"mode_hint":"keyboard-36k"},"sound_channels":[]}"#,
         )
         .unwrap_err();
 
         assert!(
-            matches!(error, ImportError::UnsupportedMode { ref mode } if mode == "keyboard-24k")
+            matches!(error, ImportError::UnsupportedMode { ref mode } if mode == "keyboard-36k")
         );
     }
 }

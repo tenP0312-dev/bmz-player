@@ -90,8 +90,16 @@ impl MixerState {
     }
 
     pub fn set_volume_for_sound(&mut self, id: bmz_core::ids::SoundId, volume: f32) {
+        self.set_volume_where(|sound| sound.sound_id == id, volume);
+    }
+
+    pub(crate) fn set_volume_where(
+        &mut self,
+        matches: impl Fn(&ScheduledSound) -> bool,
+        volume: f32,
+    ) {
         for voice in &mut self.voices {
-            if voice.sound.sound_id == id {
+            if matches(&voice.sound) {
                 voice.sound.volume = volume;
             }
         }
@@ -396,6 +404,7 @@ mod tests {
             sample_offset_frames: 0,
             sample_end_frames: None,
             source_slice: None,
+            note_id: None,
             sound_id: SoundId(1),
             volume: 2.0,
             pan: 0.0,
@@ -428,6 +437,7 @@ mod tests {
             sample_offset_frames: 0,
             sample_end_frames: None,
             source_slice: None,
+            note_id: None,
             sound_id: SoundId(1),
             volume: 1.0,
             pan: 0.0,
@@ -460,6 +470,7 @@ mod tests {
             sample_offset_frames: 0,
             sample_end_frames: None,
             source_slice: None,
+            note_id: None,
             sound_id: SoundId(1),
             volume: 1.0,
             pan: 0.0,
@@ -494,6 +505,7 @@ mod tests {
             sample_offset_frames: 0,
             sample_end_frames: None,
             source_slice: None,
+            note_id: None,
             sound_id: SoundId(1),
             volume: 1.0,
             pan: 0.0,
@@ -525,6 +537,7 @@ mod tests {
             sample_offset_frames: 0,
             sample_end_frames: None,
             source_slice: None,
+            note_id: None,
             sound_id: SoundId(1),
             volume: 1.0,
             pan: 0.0,
@@ -560,6 +573,7 @@ mod tests {
             sample_offset_frames: 0,
             sample_end_frames: None,
             source_slice: None,
+            note_id: None,
             sound_id: SoundId(1),
             volume: 1.0,
             pan: 0.0,
@@ -592,6 +606,7 @@ mod tests {
             sample_offset_frames: 0,
             sample_end_frames: None,
             source_slice: None,
+            note_id: None,
             sound_id: SoundId(1),
             volume: 1.0,
             pan: 0.0,
@@ -628,6 +643,7 @@ mod tests {
             sample_offset_frames: 2,
             sample_end_frames: None,
             source_slice: None,
+            note_id: None,
             sound_id: SoundId(1),
             volume: 1.0,
             pan: 0.0,
@@ -660,6 +676,7 @@ mod tests {
             sample_offset_frames: 0,
             sample_end_frames: None,
             source_slice: None,
+            note_id: None,
             sound_id: SoundId(1),
             volume: 1.0,
             pan: 0.0,
@@ -696,6 +713,7 @@ mod tests {
             sample_offset_frames: 0,
             sample_end_frames: None,
             source_slice: None,
+            note_id: None,
             sound_id: SoundId(1),
             volume: 1.0,
             pan: 0.0,
@@ -813,6 +831,7 @@ mod tests {
             sample_offset_frames: 0,
             sample_end_frames: None,
             source_slice: None,
+            note_id: None,
             sound_id: SoundId(sound_id),
             volume,
             pan: 0.0,

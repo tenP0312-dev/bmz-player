@@ -29,6 +29,22 @@ use crate::config::profile_config::{SkinConfig, SkinOffsetConfig};
 use crate::paths::{AppPaths, resolve_app_paths};
 use crate::select_options::SessionMode;
 
+pub(crate) fn skin_video_options(
+    source: &bmz_render::skin::SkinSourceDef,
+) -> bmz_video::ClockedVideoOptions {
+    bmz_video::ClockedVideoOptions {
+        play_once: source.play_once,
+        bottom_alpha: source.bottom_alpha,
+    }
+}
+
+pub(crate) fn document_video_options(
+    document: &SkinDocument,
+    id: &str,
+) -> bmz_video::ClockedVideoOptions {
+    document.source.iter().find(|s| s.id == id).map(skin_video_options).unwrap_or_default()
+}
+
 /// `SkinConfig` から key_mode に対応するプレイスキン path / options / files / offsets を借用する。
 pub struct PlaySkinSelection<'a> {
     pub key_mode: KeyMode,
@@ -90,6 +106,20 @@ pub fn play_skin_selection_for(skin: &SkinConfig, key_mode: KeyMode) -> PlaySkin
             files: &skin.play14_files,
             offsets: &skin.play14_offsets,
         },
+        KeyMode::K24 => PlaySkinSelection {
+            key_mode,
+            path: skin.play24.as_str(),
+            options: &skin.play24_options,
+            files: &skin.play24_files,
+            offsets: &skin.play24_offsets,
+        },
+        KeyMode::K48 => PlaySkinSelection {
+            key_mode,
+            path: skin.play48.as_str(),
+            options: &skin.play48_options,
+            files: &skin.play48_files,
+            offsets: &skin.play48_offsets,
+        },
         KeyMode::K9 => PlaySkinSelection {
             key_mode,
             path: skin.play9.as_str(),
@@ -100,8 +130,8 @@ pub fn play_skin_selection_for(skin: &SkinConfig, key_mode: KeyMode) -> PlaySkin
     }
 }
 
-/// Battle SessionMode では source 5K/7K のみ専用スロットを使う。
-/// 専用スロットが未設定なら同じ source key mode の通常スロットへ戻し、
+/// Battle SessionMode では source 5K/7K/24K の専用スロットを使う。
+/// 専用スロットが未設定なら 5K/7K は通常スロット、24K は両側を表示する標準 BATTLE を使う。
 /// それ以外のキーモードも通常スロットを使う。
 pub fn play_skin_selection_for_session(
     skin: &SkinConfig,
@@ -138,6 +168,13 @@ pub fn play_skin_selection_for_session(
                 }
             }
         }
+        KeyMode::K24 => PlaySkinSelection {
+            key_mode,
+            path: &skin.battle24,
+            options: &skin.battle24_options,
+            files: &skin.battle24_files,
+            offsets: &skin.battle24_offsets,
+        },
         _ => play_skin_selection_for(skin, key_mode),
     }
 }
@@ -196,6 +233,17 @@ pub fn default_skin_document_path_from_paths(app_paths: &AppPaths, kind: SkinKin
     default_skin_root_from_paths(app_paths).join(file_name)
 }
 
+pub(crate) fn default_session_skin_path(
+    paths: &AppPaths,
+    mode: KeyMode,
+    session: SessionMode,
+) -> PathBuf {
+    if mode == KeyMode::K24 && session.uses_battle_skin() {
+        return default_skin_root_from_paths(paths).join("battle24.json");
+    }
+    default_play_skin_document_path_from_paths(paths, mode)
+}
+
 pub fn default_play_skin_document_path_from_paths(
     app_paths: &AppPaths,
     key_mode: KeyMode,
@@ -209,6 +257,8 @@ pub fn default_play_skin_document_path_from_paths(
         KeyMode::K9 => "play9.json",
         KeyMode::K10 => "play10.json",
         KeyMode::K14 => "play14.json",
+        KeyMode::K24 => "play24.json",
+        KeyMode::K48 => "play48.json",
     };
     default_skin_root_from_paths(app_paths).join(file_name)
 }

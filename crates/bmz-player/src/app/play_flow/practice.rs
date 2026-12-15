@@ -143,6 +143,7 @@ mod tests {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PracticeGamepadAction {
+    Start,
     Move(bool),
     Adjust(bool),
     Ignore,
@@ -154,6 +155,8 @@ pub(super) enum PracticeGamepadAction {
 pub(in crate::app) struct PracticeGamepadHold {
     pub(super) control: (DeviceId, PhysicalControl),
     pub(super) action: PracticeGamepadAction,
+    /// 押した時点の turbo 修飾（キーボード譜面の Practice で、値の変更幅を変える）。
+    pub(super) turbo: bool,
     started_at: Instant,
     applied_ticks: u32,
 }
@@ -171,7 +174,12 @@ impl PracticeGamepadHold {
         action: PracticeGamepadAction,
         started_at: Instant,
     ) -> Self {
-        Self { control, action, started_at, applied_ticks: 0 }
+        Self { control, action, turbo: false, started_at, applied_ticks: 0 }
+    }
+
+    pub(super) fn with_turbo(mut self, turbo: bool) -> Self {
+        self.turbo = turbo;
+        self
     }
 
     /// `now` までに動かすべき未適用の回数を返し、適用済みにする。
@@ -187,6 +195,21 @@ impl PracticeGamepadHold {
         let ticks = due.saturating_sub(self.applied_ticks).min(PRACTICE_HOLD_MAX_TICKS_PER_UPDATE);
         self.applied_ticks = due;
         ticks
+    }
+}
+
+/// ED-rian の Practice 入力。各側の低い方のオクターブを使う。
+/// side_key は 1 始まり。ホイールだけは譜面の UP (25) が下移動になる。
+pub(super) fn keyboard_practice_action(side_key: usize, horizontal: bool) -> PracticeGamepadAction {
+    match side_key {
+        1 => PracticeGamepadAction::Start,
+        7 | 11 => PracticeGamepadAction::Move(false),
+        8 | 10 => PracticeGamepadAction::Move(true),
+        6 => PracticeGamepadAction::Adjust(false),
+        12 => PracticeGamepadAction::Adjust(true),
+        25 | 26 if horizontal => PracticeGamepadAction::Adjust(side_key == 26),
+        25 | 26 => PracticeGamepadAction::Move(side_key == 25),
+        _ => PracticeGamepadAction::Ignore,
     }
 }
 
@@ -211,13 +234,7 @@ pub(super) fn practice_gamepad_action(
         };
     }
 
-    let lane_index = resolution.lane.index();
-    let key_index = if matches!(input.key_mode, KeyMode::K10 | KeyMode::K14) && lane_index >= 8 {
-        lane_index - 7
-    } else {
-        lane_index
-    };
-    PracticeGamepadAction::Adjust(key_index % 2 == 1)
+    PracticeGamepadAction::Adjust(input.key_mode.side_key(resolution.lane) % 2 == 1)
 }
 
 pub(super) fn practice_analog_cursor_delta(
@@ -254,7 +271,7 @@ pub(super) fn apply_session_mode_start_policy(options: &mut PlayStartOptions) {
 }
 
 impl WinitApp {
-    pub(super) fn route_practice_gamepad_control(&mut self, input: &ResolvedInput) -> bool {
+    pub(super) fn route_practice_lane_control(&mut self, input: &ResolvedInput) -> bool {
         let pressed = input.pressed();
         let is_config = self
             .play
@@ -288,23 +305,49 @@ impl WinitApp {
             }
             return true;
         }
-        let action = practice_gamepad_action(
-            device,
-            control,
-            input.synthesized_analog_axis(),
-            self.play.play_option_input.as_ref(),
-        );
-        let applied = self.apply_practice_gamepad_action(action);
+        // OS のキー繰り返しは使わず、連続移動は `practice_gamepad_hold` に任せる。
+        if input.repeat() {
+            return true;
+        }
+        let mut turbo = false;
+        let action = if let Some(play) =
+            self.play.play_option_input.as_ref().filter(|p| p.key_mode.is_keyboard())
+        {
+            let Some(lane) = input.play().and_then(ResolvedControl::lane) else {
+                return true;
+            };
+            let mut horizontal = false;
+            for (source, key) in self.input.pressed_sources() {
+                if let Some(held) = play.resolve_entry(source, key) {
+                    match play.key_mode.side_key(held.lane) {
+                        2 => horizontal = true,
+                        4 | 9 => turbo = true,
+                        _ => {}
+                    }
+                }
+            }
+            keyboard_practice_action(play.key_mode.side_key(lane.lane), horizontal || turbo)
+        } else {
+            practice_gamepad_action(
+                device,
+                control,
+                input.synthesized_analog_axis(),
+                self.play.play_option_input.as_ref(),
+            )
+        };
+        let applied = self.apply_practice_gamepad_action(action, turbo);
         // 設定の移動・値の変更だけ連続移動の対象にする。開始・退出は繰り返さない。
         let repeats = match action {
             PracticeGamepadAction::Move(_) => true,
             PracticeGamepadAction::Adjust(_) => {
                 applied == Some(crate::screens::practice::PracticeCursorAction::None)
             }
-            PracticeGamepadAction::Ignore => false,
+            PracticeGamepadAction::Start | PracticeGamepadAction::Ignore => false,
         };
-        self.play.practice_gamepad_hold = (repeats && !input.repeat())
-            .then(|| PracticeGamepadHold::new((device, control.clone()), action, Instant::now()));
+        self.play.practice_gamepad_hold = repeats.then(|| {
+            PracticeGamepadHold::new((device, control.clone()), action, Instant::now())
+                .with_turbo(turbo)
+        });
         true
     }
 
@@ -312,8 +355,13 @@ impl WinitApp {
     fn apply_practice_gamepad_action(
         &mut self,
         action: PracticeGamepadAction,
+        turbo: bool,
     ) -> Option<crate::screens::practice::PracticeCursorAction> {
         match action {
+            PracticeGamepadAction::Start => {
+                self.start_practice_round();
+                None
+            }
             PracticeGamepadAction::Move(forward) => {
                 if let Some(practice) = &mut self.play.practice_session {
                     crate::screens::practice::move_practice_cursor(
@@ -335,6 +383,7 @@ impl WinitApp {
                             practice.cursor,
                             practice.is_double,
                             increment,
+                            turbo,
                             practice.max_end_time_ms,
                             practice.rules,
                         )
@@ -381,10 +430,10 @@ impl WinitApp {
         let Some(hold) = &mut self.play.practice_gamepad_hold else {
             return;
         };
-        let (ticks, action) = (hold.take_due_ticks(now), hold.action);
+        let (ticks, action, turbo) = (hold.take_due_ticks(now), hold.action, hold.turbo);
         for _ in 0..ticks {
             // 値の変更で開始・退出になる操作は、押した瞬間の1回だけ。
-            if self.apply_practice_gamepad_action(action).is_some_and(|result| {
+            if self.apply_practice_gamepad_action(action, turbo).is_some_and(|result| {
                 result != crate::screens::practice::PracticeCursorAction::None
             }) {
                 self.play.practice_gamepad_hold = None;
@@ -636,7 +685,7 @@ impl WinitApp {
         let graph = crate::screens::result_model::ResultGraphCollector::default()
             .snapshot_for_result_parts(&import.chart, &Default::default(), None);
         let max_end_time_ms = crate::screens::practice::default_end_time_ms(&import.chart);
-        let is_double = matches!(import.chart.metadata.key_mode, KeyMode::K10 | KeyMode::K14);
+        let is_double = import.chart.metadata.key_mode.is_double();
         Ok(PracticeChartDefaults {
             property,
             rules,

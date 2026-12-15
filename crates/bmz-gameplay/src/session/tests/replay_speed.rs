@@ -106,6 +106,7 @@ fn replay_session(mode: LongNoteMode, opponent: bool) -> GameSession {
     };
     if opponent {
         session.opponent.independent = Some(BattleOpponentSession {
+            ghost: None,
             conditional: Default::default(),
             chart: Arc::clone(&session.chart),
             key_mode: session.primary_key_mode,
@@ -123,15 +124,32 @@ fn replay_session(mode: LongNoteMode, opponent: bool) -> GameSession {
             gauge_increase_started_at: None,
             gauge_max_started_at: None,
             full_combo_started_at: None,
-            lane_keyon_started_at: Default::default(),
-            lane_key_hold: Default::default(),
-            lane_hcn_timer: Default::default(),
+            lane_keyon_started_at: std::array::from_fn(|_| Default::default()),
+            lane_key_hold: std::array::from_fn(|_| Default::default()),
+            lane_hcn_timer: std::array::from_fn(|_| Default::default()),
             last_hcn_gauge_at: None,
         });
     } else {
         session.replay_player = Some(replay);
     }
     session
+}
+
+#[test]
+fn ready_to_play_preserves_holds_restored_by_replay_seek() {
+    let mut s = replay_session(LongNoteMode::Hcn, false);
+    s.state = PlayState::Ready;
+    let i = Lane::Scratch.index();
+    s.lane_key_hold[i].update_with_origin(InputKind::Press, None, true);
+    s.lane_keyon_started_at[i] = Some(TimeUs(-1));
+    prepare_viewer_seek(&mut s, TimeUs(200_000));
+    assert!(s.lane_keyon_started_at[i].is_none());
+    let key = Lane::Key1.index();
+    let pressed = s.lane_keyon_started_at[key].unwrap();
+    s.audio_clock.pause_at(TimeUs(200_000));
+    advance_session_frame(&mut s, &mut TestAudio::default());
+    assert_eq!(s.state, PlayState::Playing);
+    assert_eq!(s.lane_keyon_started_at[key], Some(pressed));
 }
 
 #[test]

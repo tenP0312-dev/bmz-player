@@ -216,9 +216,6 @@ impl Simulation {
             bmz_gameplay::session::update_recent_inputs(session, &[], now);
             bmz_gameplay::session::update_recent_judgements(session, &[], now);
         }
-        // The live scratch accumulator consumes whole milliseconds. Preserve its
-        // fractional interval when the offline owner ticks at audio-sample rate.
-        let scratch_anchor = session.scratch_angle_last_render_at;
         let previous_chart =
             session.chart.metadata.conditional.is_some().then(|| session.chart.clone());
         let frame = advance_offline_session_frame(session, &mut self.queue);
@@ -233,11 +230,6 @@ impl Simulation {
             );
         } else {
             self.judge_graph.record(&session.result_judgements, &frame.judgements);
-        }
-        if let Some(anchor) = scratch_anchor
-            && session.audio_clock.now().0 - anchor.0 < 1000
-        {
-            session.scratch_angle_last_render_at = Some(anchor);
         }
         let play_finished = self.finish_us.is_none()
             && matches!(frame.state, PlayState::Finished | PlayState::Failed);
@@ -257,7 +249,7 @@ impl Simulation {
             self.prepared.play.audio.schedule_all(self.queue.drain_in_request_order());
         }
         for (id, volume) in frame.keysound_volumes {
-            self.prepared.play.audio.set_sound_volume(id, volume);
+            self.prepared.play.audio.set_note_volume(id, volume);
         }
         self.skin_events.extend(frame.skin_events);
         self.judge_graph.publish(

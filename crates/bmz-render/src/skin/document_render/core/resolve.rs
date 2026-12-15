@@ -26,6 +26,7 @@ macro_rules! skin_document_render_core_resolve_methods {
                 ));
             }
             let DestinationResolveContext {
+                cursor_items,
                 objects,
                 images,
                 values,
@@ -113,6 +114,7 @@ macro_rules! skin_document_render_core_resolve_methods {
             // Resolve once, then exclude clip animation from object geometry caches.
             // Ambient items are built inside this closure, keeping clip outside blur.
             let clip = frame.take_clip(self.w, self.h);
+            let mut is_cursor = false;
             let items = (|| {
                 if let Some(panel) =
                     indexed_destination_object(&self.panel, objects.map(|o| o.panel), |item| {
@@ -134,6 +136,7 @@ macro_rules! skin_document_render_core_resolve_methods {
                 ) {
                     return Some(self.hiterror_visualizer_render_items(
                         visualizer,
+                        sources,
                         destination,
                         frame,
                         state,
@@ -160,6 +163,7 @@ macro_rules! skin_document_render_core_resolve_methods {
                 ) {
                     return Some(self.timing_visualizer_render_items(
                         visualizer,
+                        sources,
                         destination,
                         frame,
                         state,
@@ -255,6 +259,14 @@ macro_rules! skin_document_render_core_resolve_methods {
                     || skin_image_for_destination_id(&destination.id, images),
                     |o| o.image.map(|i| &self.image[i]),
                 );
+                if image.is_some_and(|image| image.mouse_cursor) {
+                    if state.skin_cursor_hidden {
+                        return None;
+                    }
+                    frame.x = frame.x.saturating_add(state.mouse_x?.round() as i32);
+                    frame.y = frame.y.saturating_add(state.mouse_y?.round() as i32);
+                    is_cursor = true;
+                }
                 if let Some(items) =
                     self.resolve_image_destination_items(destination, frame, image, state, sources)
                 {
@@ -408,7 +420,14 @@ macro_rules! skin_document_render_core_resolve_methods {
                 self.hidden_cover_render_item(hidden_cover, destination, frame, state, sources)
                     .map(|item| vec![item])
             })()?;
-            Some(wrap_skin_destination_clip(items, clip))
+            let items = wrap_skin_destination_clip(items, clip);
+            if is_cursor {
+                // Keep callback order intact. Only the finished commands move to the front.
+                cursor_items.extend(items);
+                None
+            } else {
+                Some(items)
+            }
         }
 
         fn resolve_image_destination_items(
@@ -549,7 +568,7 @@ macro_rules! skin_document_render_core_resolve_methods {
                 frame.r as f32 / 255.0,
                 frame.g as f32 / 255.0,
                 frame.b as f32 / 255.0,
-                frame.a as f32 / 255.0,
+                frame.destination_alpha(),
             );
             let stretch =
                 if destination.stretch < 0 { state.bga_stretch } else { destination.stretch };
@@ -720,7 +739,8 @@ macro_rules! skin_document_render_core_resolve_methods {
             } else if let Some(index) = skin_state_imageset_index(imageset.ref_id, state) {
                 imageset.images.get(index.min(imageset.images.len().saturating_sub(1))).cloned()
             } else {
-                let judge_index = imageset_ref_lane(imageset.ref_id)
+                let judge_index = SkinKeyProperty::Judge
+                    .lane(imageset.ref_id, state.key_mode)
                     .and_then(|lane| state.lane_judge[lane.index()]);
                 imageset_image_for_index(imageset, judge_index)
             };

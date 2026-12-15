@@ -84,6 +84,28 @@ fn exact_hit_is_persisted_on_the_fast_side_even_with_a_slow_display_side() {
 }
 
 #[test]
+fn midi_score_keeps_device_identity_in_history_and_best() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    configure_connection(&conn).unwrap();
+    run_migrations(&mut conn, SCORE_MIGRATIONS).unwrap();
+    let mut db = ScoreDatabase { conn };
+    let mut score = record(180, ClearType::Normal);
+    score.device_type = InputDeviceKind::Midi;
+    let id = db.insert_score(&score).unwrap();
+    let device = db
+        .conn
+        .query_row("SELECT device_type FROM score_history WHERE id=?1", [id], |row| {
+            super::rows::device_type_from_row(row, 0)
+        })
+        .unwrap();
+    assert_eq!(device, InputDeviceKind::Midi);
+    assert_eq!(
+        db.best_scores_for_charts(&[key([7; 32])]).unwrap()[0].device_type,
+        InputDeviceKind::Midi
+    );
+}
+
+#[test]
 fn bokutachi_pms_device_best_aggregates_independent_metrics_before_current_history() {
     for (own, other) in [
         (InputDeviceKind::Controller, InputDeviceKind::Keyboard),
@@ -215,6 +237,64 @@ fn bokutachi_pms_device_best_excludes_external_imports_and_downloads() {
 
 fn key(sha: [u8; 32]) -> ScoreKey {
     ScoreKey::new(sha, LnScorePolicy::ForceLn)
+}
+
+#[test]
+fn course_stage_migration_marks_only_linked_plays_and_survives_unlinking() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::storage::common::configure_connection(&conn).unwrap();
+    let before = SCORE_MIGRATIONS.partition_point(|m| m.version < 48);
+    run_migrations(&mut conn, &SCORE_MIGRATIONS[..before]).unwrap();
+    let mut db = ScoreDatabase::from_connection(conn);
+    let play = record(40, ClearType::NoPlay);
+    let single = db.insert_score(&play).unwrap();
+    let stage = db.insert_score(&play).unwrap();
+    let course = insert_test_course_score(&mut db, "stage-migration");
+    db.conn()
+        .execute(
+            "UPDATE score_history SET course_score_id = ?1 WHERE id = ?2",
+            params![course, stage],
+        )
+        .unwrap();
+    run_migrations(db.conn_mut(), SCORE_MIGRATIONS).unwrap();
+    db.conn().execute("DELETE FROM course_scores WHERE id = ?1", [course]).unwrap();
+    for (id, expected) in [(single, false), (stage, true)] {
+        let row: (bool, Option<i64>) = db
+            .conn()
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM score_history_course_stages WHERE score_history_id = ?1),
+                        course_score_id FROM score_history WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (expected, None));
+    }
+    db.conn().execute("DELETE FROM score_history WHERE id = ?1", [stage]).unwrap();
+    let markers: i64 = db
+        .conn()
+        .query_row("SELECT count(*) FROM score_history_course_stages", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(markers, 0);
+}
+
+#[test]
+fn an_unmarked_course_stage_never_commits() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::storage::common::configure_connection(&conn).unwrap();
+    run_migrations(&mut conn, SCORE_MIGRATIONS).unwrap();
+    let mut db = ScoreDatabase::from_connection(conn);
+    db.conn()
+        .execute_batch(
+            "CREATE TRIGGER reject_stage BEFORE INSERT ON score_history_course_stages
+         BEGIN SELECT RAISE(ABORT, 'stage marker failed'); END;",
+        )
+        .unwrap();
+    let play = record(40, ClearType::FullCombo);
+    let error = db.insert_score_with_mode(&play, ScoreInsertMode::CourseStage).unwrap_err();
+    assert!(format!("{error:#}").contains("stage marker failed"));
+    assert!(db.recent_history(10, 0).unwrap().is_empty());
+    assert!(db.best_scores_for_charts(&[key(play.chart_sha256)]).unwrap().is_empty());
 }
 
 fn insert_test_course_score(db: &mut ScoreDatabase, course_hash: &str) -> i64 {

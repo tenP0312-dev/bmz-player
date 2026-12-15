@@ -1,6 +1,197 @@
 use super::*;
 
 #[test]
+fn first_axis_tick_preserves_default_digital_phase() {
+    let mut snapshot = RenderSnapshot { key_mode: KeyMode::K7, ..Default::default() };
+    let skin = SkinContext::default();
+    let angle = |s: &RenderSnapshot| {
+        play::build_play_skin_state(s, &skin, 300).skin_offsets.get(1).unwrap().r
+    };
+    // 200 frames of 1.5 ms contribute 400 ms of legacy input, minus 300 ms idle.
+    snapshot
+        .skin_offsets
+        .set(1, crate::skin_offset::SkinOffsetValue { r: 16, ..Default::default() });
+    snapshot.scratch_motion = Some((
+        TimeUs(300_000),
+        bmz_gameplay::session::ScratchMotion {
+            held_us: [300_000, 0],
+            signed_us: [300_000, 0],
+            digital_delta_ms: [400, 0],
+            ..Default::default()
+        },
+    ));
+    assert_eq!(angle(&snapshot), 16);
+    snapshot.analog_rotation[0] = (2.5, 2.5);
+    assert_eq!(angle(&snapshot), 19);
+}
+
+#[test]
+fn scratchangle_axis_replaces_only_synthetic_holds() {
+    let angles = |json: &str, duration| {
+        let doc: SkinDocument = serde_json::from_str(json).unwrap();
+        let skin = SkinContext::from_manifest_and_document(SkinManifest::default(), doc, []);
+        let snapshot = RenderSnapshot {
+            key_mode: KeyMode::K14,
+            analog_rotation: [(90., 180.), (-90., 180.)],
+            scratch_motion: Some((
+                TimeUs(duration),
+                bmz_gameplay::session::ScratchMotion {
+                    held_us: [duration; 2],
+                    signed_us: [duration; 2],
+                    analog_held_us: [duration, duration - 100_000],
+                    analog_signed_us: [duration, duration - 100_000],
+                    digital_delta_ms: [0, 200],
+                },
+            )),
+            ..Default::default()
+        };
+        let state = play::build_play_skin_state(&snapshot, &skin, 0);
+        [1, 2].map(|id| state.skin_offsets.get(id).unwrap().r)
+    };
+    for (duration, default_angles, mixed_angles) in
+        [(200_000, [56, 270], [10, 270]), (400_000, [23, 236], [20, 260])]
+    {
+        assert_eq!(angles(r#"{"type":1}"#, duration), default_angles);
+        assert_eq!(
+            angles(
+                r#"{"type":1,"scratchangle":{"analog":false,"idle":50,"scratch":100,"player2":{"analog":true}}}"#,
+                duration
+            ),
+            mixed_angles
+        );
+        assert_eq!(
+            angles(
+                r#"{"type":1,"scratchangle":{"idle":0,"scratch":100,"analogScale":0.5,"scratchDirection":"reverse","player2":{"analog":false}}}"#,
+                duration
+            ),
+            [315, 360 - duration as i32 / 10000]
+        );
+        assert_eq!(
+            angles(
+                r#"{"type":1,"scratchangle":{"idle":0,"scratch":100,"scratchDirection":"clockwise","player2":{"analogScale":0.5}}}"#,
+                duration
+            ),
+            [180, 260]
+        );
+    }
+}
+
+#[test]
+fn scratchangle_merges_each_side_and_preserves_input_history() {
+    let angles = |settings: &str| {
+        let doc: SkinDocument =
+            serde_json::from_str(&format!(r#"{{"type":1,"scratchangle":{settings}}}"#)).unwrap();
+        let skin = SkinContext::from_manifest_and_document(SkinManifest::default(), doc, []);
+        let mut snapshot = RenderSnapshot {
+            key_mode: KeyMode::K14,
+            time: TimeUs(-1_000_000),
+            scratch_motion: Some((
+                TimeUs(1_200_000),
+                bmz_gameplay::session::ScratchMotion {
+                    // 600 ms idle, then 450 ms Up and 150 ms Down (reversed on 2P).
+                    held_us: [600_000; 2],
+                    signed_us: [300_000, -300_000],
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        };
+        for id in [1, 2] {
+            snapshot
+                .skin_offsets
+                .set(id, crate::skin_offset::SkinOffsetValue { r: 42, ..Default::default() });
+        }
+        let state = play::build_play_skin_state(&snapshot, &skin, 1200);
+        [1, 2].map(|id| state.skin_offsets.get(id).unwrap().r)
+    };
+    assert_eq!(angles("{}"), [42, 42]);
+    assert_eq!(angles(r#"{"player1":{"idle":0,"scratch":0}}"#), [0, 42]);
+    assert_eq!(
+        angles(
+            r#"{"idle":100,"scratch":200,"player2":{"idleDirection":"counterclockwise","scratchDirection":"reverse"}}"#
+        ),
+        [300, 180]
+    );
+    assert_eq!(
+        angles(
+            r#"{"idle":100,"scratch":200,"scratchDirection":"clockwise","player1":{"scratchDirection":"counterclockwise"},"player2":{"idle":0}}"#
+        ),
+        [0, 240]
+    );
+    assert_eq!(
+        angles(r#"{"idleDirection":"counterclockwise","scratchDirection":"reverse"}"#),
+        [100, 300]
+    );
+    assert_eq!(angles(r#"{"scratch":0}"#), [160, 160]);
+    assert_eq!(angles(r#"{"idle":0}"#), [100, 260]);
+    assert_eq!(
+        angles(
+            r#"{"idle":0,"scratchDirection":"clockwise","player2":{"scratchDirection":"counterclockwise"}}"#
+        ),
+        [160, 200]
+    );
+}
+
+#[test]
+fn kaleid_battle_numbers_and_scratch_speeds_use_independent_sides() {
+    let doc: SkinDocument = serde_json::from_str(
+        r#"{
+        "type":1, "w":1280, "h":720,
+        "scratchangle":{"idle":120,"scratch":540},
+        "gauge2p":{"id":"p2","nodes":[],"parts":4,"range":0}
+    }"#,
+    )
+    .unwrap();
+    let skin = SkinContext::from_manifest_and_document(SkinManifest::default(), doc, []);
+    let mut snapshot = RenderSnapshot {
+        key_mode: bmz_core::lane::KeyMode::K14,
+        time: TimeUs(-1_000_000),
+        play_elapsed_time: TimeUs(1_000_000),
+        opponent: Some(crate::snapshot::OpponentRenderSnapshot {
+            max_combo: 312,
+            gauge: 66.9,
+            judge_counts: DisplayJudgeCounts {
+                pgreat: 501,
+                great: 86,
+                good: 27,
+                bad: 5,
+                poor: 3,
+                empty_poor: 8,
+            },
+            ..Default::default()
+        }),
+        lane_cover: 0.25,
+        lanecover_enabled: true,
+        note_display_duration_ms: 550,
+        ..Default::default()
+    };
+    let state = play::build_play_skin_state(&snapshot, &skin, 1000);
+    let number = |id| crate::skin::lua_main_state_number(id, &state);
+    for (id, expected) in
+        [(125, 312), (127, 66), (130, 501), (131, 86), (132, 27), (133, 5), (134, 3)]
+    {
+        assert_eq!(number(id), expected, "ref {id}");
+    }
+    assert_eq!(number(15), number(14));
+    assert_eq!(number(3313), number(313));
+    assert_eq!(state.skin_offsets.get(1).unwrap().r, 240);
+    assert_eq!(state.skin_offsets.get(2).unwrap().r, 240);
+    snapshot.scratch_motion = Some((
+        TimeUs(1_500_000),
+        bmz_gameplay::session::ScratchMotion {
+            held_us: [500_000, 500_000],
+            signed_us: [500_000, -500_000],
+            ..Default::default()
+        },
+    ));
+    let state = play::build_play_skin_state(&snapshot, &skin, 1000);
+    assert_eq!(state.skin_offsets.get(1).unwrap().r, 90);
+    assert_eq!(state.skin_offsets.get(2).unwrap().r, 270);
+    let ordinary = play::build_play_skin_state(&snapshot, &SkinContext::default(), 1000);
+    assert_eq!(ordinary.skin_offsets, snapshot.skin_offsets);
+}
+
+#[test]
 fn play_chart_length_is_independent_of_clock_and_note_display_duration() {
     for (length_ms, minute, second) in
         [(59_999, 0, 59), (60_000, 1, 0), (183_456, 3, 3), (3_600_000, 0, 0), (i64::MAX, 12, 55)]
@@ -56,6 +247,17 @@ fn skin_difficulty_code_matches_numeric_and_case_insensitive_names() {
     assert_eq!(skin_difficulty_code(" hyper "), 3);
     assert_eq!(skin_difficulty_code("ANOTHER"), 4);
     assert_eq!(skin_difficulty_code("unknown"), 0);
+}
+
+#[test]
+fn play_snapshot_exports_result_timing_numbers_without_a_visualizer() {
+    let mut snapshot = RenderSnapshot::default();
+    snapshot.play_note_graphs.timing_stats = Some((-0.75, 4.25));
+    let state = play::build_play_skin_state(&snapshot, &SkinContext::default(), 0);
+    assert_eq!(
+        [374, 375, 376, 377].map(|id| crate::skin::lua_main_state_number(id, &state)),
+        [0, -75, 4, 25]
+    );
 }
 
 #[test]
@@ -377,6 +579,7 @@ fn result_plan_uses_skin_document_for_result_and_course_result_types() {
             skin_attempt: Default::default(),
             skin_offsets: Default::default(),
             mouse_position: None,
+            skin_cursor_hidden: false,
             hispeed_auto_adjust: false,
             assist_flags: [false; 7],
             assist_extra_note_depth: 0,
@@ -399,7 +602,7 @@ fn result_plan_uses_skin_document_for_result_and_course_result_types() {
             gauge_value: 80.0,
             gauge_type: bmz_core::clear::GaugeType::Normal as i32,
             total_notes: 100,
-            lane_scores: Default::default(),
+            lane_scores: [None; bmz_core::lane::LANE_COUNT],
             duration_ms: 0,
             note_display_duration_ms: None,
             initial_bpm: 0.0,
@@ -417,6 +620,7 @@ fn result_plan_uses_skin_document_for_result_and_course_result_types() {
             ln_score_policy_index: Some(0),
             result_gauge_graph_type: bmz_core::clear::GaugeType::Normal as i32,
             result_panel: 0,
+            result_panel_changed_at_ms: None,
             favorite_chart: false,
             favorite_song: false,
             judge_counts: DisplayJudgeCounts::default(),
@@ -453,6 +657,7 @@ fn result_plan_uses_skin_document_for_result_and_course_result_types() {
             difficulty_tables: Default::default(),
             stagefile_background: false,
             stagefile_image_size: None,
+            course_stage: None,
             course_titles: Default::default(),
             course_levels: [None; 10],
             battle_opponent: None,
@@ -632,6 +837,7 @@ fn result_plan_supplies_result_judge_graph_data_to_skin_document() {
         skin_attempt: Default::default(),
         skin_offsets: Default::default(),
         mouse_position: None,
+        skin_cursor_hidden: false,
         hispeed_auto_adjust: false,
         assist_flags: [false; 7],
         assist_extra_note_depth: 0,
@@ -654,7 +860,7 @@ fn result_plan_supplies_result_judge_graph_data_to_skin_document() {
         gauge_value: 80.0,
         gauge_type: bmz_core::clear::GaugeType::Normal as i32,
         total_notes: 100,
-        lane_scores: Default::default(),
+        lane_scores: [None; bmz_core::lane::LANE_COUNT],
         duration_ms: 0,
         note_display_duration_ms: None,
         initial_bpm: 0.0,
@@ -672,6 +878,7 @@ fn result_plan_supplies_result_judge_graph_data_to_skin_document() {
         ln_score_policy_index: Some(0),
         result_gauge_graph_type: bmz_core::clear::GaugeType::Normal as i32,
         result_panel: 0,
+        result_panel_changed_at_ms: None,
         favorite_chart: false,
         favorite_song: false,
         judge_counts: DisplayJudgeCounts::default(),
@@ -708,6 +915,7 @@ fn result_plan_supplies_result_judge_graph_data_to_skin_document() {
         difficulty_tables: Default::default(),
         stagefile_background: false,
         stagefile_image_size: None,
+        course_stage: None,
         course_titles: Default::default(),
         course_levels: [None; 10],
         battle_opponent: None,

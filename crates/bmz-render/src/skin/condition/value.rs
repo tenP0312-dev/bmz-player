@@ -57,12 +57,14 @@ pub(in crate::skin) fn keylogger_graph_value(expr: &str, state: &SkinDrawState) 
             };
             let denominator_start = usize::from(state.keylogger_exclude_cool);
             let max = state
-                .keylogger_judge_counts
+                .keylogger
+                .events
+                .judge_counts
                 .iter()
                 .map(|counts| counts[denominator_start..].iter().sum::<u32>())
                 .max()
                 .unwrap_or(0);
-            let count = state.keylogger_judge_counts[lane][start..].iter().sum::<u32>();
+            let count = state.keylogger.events.judge_counts[lane][start..].iter().sum::<u32>();
             Some(if max == 0 { 0.0 } else { count as f32 / max as f32 })
         }
         "fastslow" => {
@@ -74,12 +76,14 @@ pub(in crate::skin) fn keylogger_graph_value(expr: &str, state: &SkinDrawState) 
             };
             let denominator_start = usize::from(state.keylogger_exclude_cool);
             let max = state
-                .keylogger_fast_slow_counts
+                .keylogger
+                .events
+                .fast_slow_counts
                 .iter()
                 .map(|counts| counts[denominator_start..].iter().sum::<u32>())
                 .max()
                 .unwrap_or(0);
-            let count = state.keylogger_fast_slow_counts[lane][start..].iter().sum::<u32>();
+            let count = state.keylogger.events.fast_slow_counts[lane][start..].iter().sum::<u32>();
             Some(if max == 0 { 0.0 } else { count as f32 / max as f32 })
         }
         _ => None,
@@ -143,7 +147,7 @@ pub(in crate::skin) fn skin_value_number(
     state: &SkinDrawState,
 ) -> Option<i64> {
     if let Some(property) = &value.value {
-        return skin_integer_property(property, state);
+        return integer_property_with_window(property, state, value.window_length);
     }
     if value.id == "Number_Todayplayednotes" {
         return Some(player_stat_u64(daily_completed_notes(&state.player_stats.daily)));
@@ -165,15 +169,23 @@ pub(in crate::skin) fn skin_value_number(
     if value.lr2_number && matches!(value.ref_id, 108 | 128) {
         return None;
     }
-    skin_state_number(value.ref_id, state)
+    skin_number_with_window(value.ref_id, state, value.window_length)
 }
 
 pub(in crate::skin) fn skin_integer_property(
     property: &SkinPropertyValue,
     state: &SkinDrawState,
 ) -> Option<i64> {
+    integer_property_with_window(property, state, None)
+}
+
+fn integer_property_with_window(
+    property: &SkinPropertyValue,
+    state: &SkinDrawState,
+    window: Option<i32>,
+) -> Option<i64> {
     if let Some(id) = property.resolve_id(PropertyFamily::Integer) {
-        return skin_state_number(id, state);
+        return skin_number_with_window(id, state, window);
     }
     let expression = property.expression()?;
     evaluate_lua_number_expr(expression, state)

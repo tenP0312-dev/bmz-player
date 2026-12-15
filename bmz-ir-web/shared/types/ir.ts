@@ -8,7 +8,7 @@ export type IrRankingScope = 'global' | 'self_and_rivals' | 'rivals' | 'self' | 
 
 export type IrVerificationStatus = 'unverified' | 'signed_backfill' | 'verified_play'
 
-export type IrDeviceType = 'keyboard' | 'controller'
+export type IrDeviceType = (typeof import('../constants/ir').IR_DEVICE_TYPES)[number]
 
 export type IrDoubleOption = 'off' | 'battle' | 'battle_auto_scratch'
 
@@ -299,6 +299,22 @@ export interface IrRankingEntry {
     is_self: boolean
     is_rival: boolean
   }
+}
+
+export interface SelfChartScoreDeleteBucketSummary {
+  ln_policy: LnScorePolicy
+  double_option: IrDoubleOption
+  rule_mode: IrRuleMode
+  scoring: 'bms_ex_score_v1'
+  count: number
+}
+
+export interface SelfChartScoreDeleteSummary {
+  player_id: string
+  chart_sha256: string
+  revision: number
+  total_count: number
+  buckets: SelfChartScoreDeleteBucketSummary[]
 }
 
 export interface IrScoreHistoryResult {

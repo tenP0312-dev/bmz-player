@@ -304,14 +304,24 @@ where
                         bail!("replay import accepts only one PATH, got: {}", paths[1]);
                     }
                     for flag in flags.iter().filter(|arg| arg.starts_with('-')) {
-                        if !matches!(flag.as_str(), "--overwrite" | "--controller") {
+                        if !matches!(flag.as_str(), "--overwrite" | "--controller" | "--midi") {
                             bail!("unknown replay import flag: {flag}");
                         }
                     }
+                    use bmz_core::input::InputDeviceKind;
+                    let device = match (
+                        flags.iter().any(|arg| arg == "--controller"),
+                        flags.iter().any(|arg| arg == "--midi"),
+                    ) {
+                        (false, false) => InputDeviceKind::Keyboard,
+                        (true, false) => InputDeviceKind::Controller,
+                        (false, true) => InputDeviceKind::Midi,
+                        (true, true) => bail!("--controller and --midi are mutually exclusive"),
+                    };
                     Ok(Command::Replay(ReplayCommand::Import {
                         path,
                         overwrite: flags.iter().any(|arg| arg == "--overwrite"),
-                        controller: flags.iter().any(|arg| arg == "--controller"),
+                        device,
                     }))
                 }
                 Some(sub) => bail!("unknown replay subcommand: {sub}. Use: import"),
@@ -319,6 +329,7 @@ where
             }
         }
         Some("profile") => parse_profile_command(&args[1..]),
+        Some("data") => parse_data_command(&args[1..]),
         Some("ir") => parse_ir_command(&args[1..]),
         _ => {
             let (options, option_warnings) = AppOptions::parse_args_with_warnings(args)?;
@@ -426,7 +437,8 @@ fn command_uses_profile(command: &Command) -> bool {
         | Command::Table(_)
         | Command::Songs(_)
         | Command::Course(CourseCommand::Import { .. } | CourseCommand::List)
-        | Command::Profile(_) => false,
+        | Command::Profile(_)
+        | Command::Data(_) => false,
     }
 }
 
@@ -475,6 +487,32 @@ fn parse_songs_scan_args(args: &[String]) -> Result<(Option<String>, Option<bool
         }
     }
     Ok((target, use_everything))
+}
+
+fn parse_data_command(rest: &[String]) -> Result<Command> {
+    match rest.first().map(String::as_str) {
+        Some("rebase-paths") => {
+            let mut paths = Vec::new();
+            let mut apply = None;
+            for arg in &rest[1..] {
+                match arg.as_str() {
+                    "--dry-run" | "--apply" if apply.is_none() => apply = Some(arg == "--apply"),
+                    flag if flag.starts_with('-') => {
+                        bail!("unexpected data rebase-paths option: {flag}")
+                    }
+                    path if path.trim().is_empty() => bail!("data rebase-paths got an empty path"),
+                    path => paths.push(path.to_string()),
+                }
+            }
+            let mut paths = paths.into_iter();
+            let (Some(from), to, None) = (paths.next(), paths.next(), paths.next()) else {
+                bail!("Use: data rebase-paths FROM [TO] [--dry-run|--apply]");
+            };
+            Ok(Command::Data(DataCommand::RebasePaths { from, to, apply: apply.unwrap_or(false) }))
+        }
+        Some(sub) => bail!("unknown data subcommand: {sub}. Use: rebase-paths"),
+        None => bail!("data requires a subcommand: rebase-paths"),
+    }
 }
 
 fn parse_profile_command(rest: &[String]) -> Result<Command> {

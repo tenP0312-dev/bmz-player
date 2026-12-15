@@ -7,6 +7,8 @@ use crate::paths::normalize_library_path;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(skip)]
+    pub disk_revision: super::save::ConfigRevision,
+    #[serde(skip)]
     pub cli_window_baseline: Option<Box<(crate::cli::WindowOverrides, VideoConfig)>>,
     pub version: u32,
     pub active_profile: String,
@@ -505,6 +507,8 @@ pub enum FrameLatencyModeConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlobalInputConfig {
     #[serde(default)]
+    pub midi: MidiInputConfig,
+    #[serde(default)]
     pub linux_evdev_devices: Vec<String>,
     pub backend: InputBackendKind,
     #[serde(default)]
@@ -528,6 +532,23 @@ pub struct GlobalInputConfig {
     /// プレイ開始時に解決したbmz-gameplayのDeviceId。設定ファイルには保存しない。
     #[serde(skip)]
     pub gamepad_slot_runtime_device_ids: [Option<u32>; 2],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiPortChoice {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MidiInputConfig {
+    pub enabled: bool,
+    /// None selects all input ports. A missing selected ID never falls back to all ports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<MidiPortChoice>,
+    /// 0 listens to all channels, 1..=16 select the channel as shown on a keyboard.
+    pub channel: u8,
 }
 
 fn default_gamepad_slot_gilrs_ids() -> [Option<u32>; 2] {
@@ -616,7 +637,7 @@ pub(super) const DEFAULT_DIFFICULTY_TABLE_SOURCES: &[(usize, &str)] = &[
     (1, "https://stellabms.xyz/sn/table.html"),
     (1, "https://mplwtch.github.io/Solomon/"),
     (2, "https://monibms.github.io/Dystopia/dystopia.html"),
-    (1, "https://mocha-repository.info/table/ln_header.json"),
+    (1, crate::difficulty_table::LN_HEADER_URL),
     (1, "https://ladymade-star.github.io/luminous/"),
     (1, "http://minddnim.web.fc2.com/sara/3rd_hard/bms_sara_3rd_hard.html"),
     (1, "https://egret9.github.io/Scramble/"),
@@ -892,6 +913,7 @@ pub enum LogLevel {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            disk_revision: Default::default(),
             cli_window_baseline: None,
             version: 1,
             active_profile: "default".to_string(),
@@ -933,6 +955,7 @@ impl Default for AppConfig {
             hand_camera: Default::default(),
             select: MusicSelectConfig::default(),
             input: GlobalInputConfig {
+                midi: MidiInputConfig::default(),
                 linux_evdev_devices: Vec::new(),
                 backend: InputBackendKind::Auto,
                 gamepad_backend: GamepadBackendKind::Gilrs,
@@ -958,6 +981,7 @@ impl AppConfig {
     /// `#[serde(skip)]` / `#[serde(skip_serializing)]` フィールドは対象外。
     pub(crate) fn persisted_eq(&self, other: &Self) -> bool {
         let Self {
+            disk_revision: _,
             cli_window_baseline: _,
             version,
             active_profile,
@@ -1002,6 +1026,7 @@ impl AppConfig {
 impl GlobalInputConfig {
     fn persisted_eq(&self, other: &Self) -> bool {
         let Self {
+            midi,
             linux_evdev_devices,
             backend,
             gamepad_backend,
@@ -1015,7 +1040,8 @@ impl GlobalInputConfig {
             .iter()
             .zip(other.gamepad_slot_device_ids.iter())
             .all(|(a, b)| a.as_deref().unwrap_or("") == b.as_deref().unwrap_or(""));
-        *linux_evdev_devices == other.linux_evdev_devices
+        *midi == other.midi
+            && *linux_evdev_devices == other.linux_evdev_devices
             && *backend == other.backend
             && *gamepad_backend == other.gamepad_backend
             && *keyboard_enabled == other.keyboard_enabled

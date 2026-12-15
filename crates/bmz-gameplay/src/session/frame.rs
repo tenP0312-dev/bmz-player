@@ -4,34 +4,42 @@ pub fn sync_judge_windows(session: &mut GameSession, now: TimeUs) {
     } else {
         session.audio_clock.playback_rate_percent()
     };
-    set_judge_windows(
-        &mut session.judge,
+    let percent = judge_percent_for_play(
         &session.chart,
-        session.base_judge_windows,
+        session.replay_player.as_ref(),
+        now,
         session.primary_key_mode,
         session.rule_mode,
-        now,
+    );
+    session.judge.set_ranked_window_set(
+        session.base_judge_windows,
+        percent,
+        session.rule_mode,
+        session.primary_key_mode,
         rate,
     );
 }
 
-fn set_judge_windows(
-    judge: &mut JudgeEngine,
+/// Use the recording's interpretation for both initial and runtime windows,
+/// including when the active chart is replaced by a conditional branch.
+pub fn judge_percent_for_play(
     chart: &PlayableChart,
-    base: crate::judge::model::JudgeWindows,
+    replay: Option<&ReplayPlayer>,
+    now: TimeUs,
     key_mode: KeyMode,
     rule: RuleMode,
-    now: TimeUs,
-    rate: u16,
-) {
-    let percent = judge_percent_at_time_for_keymode(
-        chart.metadata.judge_rank_spec,
-        &chart.judge_rank_events,
-        now,
-        key_mode,
-        rule,
-    );
-    judge.set_ranked_window_set(base, percent, rule, key_mode, rate);
+) -> i32 {
+    use bmz_chart::model::{ChartSourceFormat, JudgeRankKind};
+
+    let mut rank = chart.metadata.judge_rank_spec;
+    if replay.is_some_and(|player| player.legacy_bmson_rank)
+        && chart.metadata.source_format == ChartSourceFormat::Bmson
+        && let Some(spec) = &mut rank
+        && spec.kind == JudgeRankKind::BmsRank
+    {
+        spec.kind = JudgeRankKind::BmsonJudgeRank;
+    }
+    judge_percent_at_time_for_keymode(rank, &chart.judge_rank_events, now, key_mode, rule)
 }
 use super::judgement::{
     update_failed_state_from_gauge, update_gauge_increase_timer_state, update_gauge_max_timer,
@@ -71,6 +79,7 @@ fn advance_session_frame_inner<const DEVICE_INPUT: bool>(
     }
     session.stop_on_plugin_failure();
     let times = compute_frame_times(session);
+    let scoring_was_open = session.scoring_closed_at.is_none();
     for comparison in &mut session.comparisons {
         comparison.frame_judgements.clear();
         comparison.session.audio_clock.clone_from(&session.audio_clock);
@@ -80,7 +89,7 @@ fn advance_session_frame_inner<const DEVICE_INPUT: bool>(
         sync_input_timestamp_anchor(session);
     }
     rebase_pre_ready_visual_times(session, times.audio_now);
-    update_scratch_angle_phase(session, times.audio_now);
+    update_scratch_angle_phase_for_frame(session, times.audio_now, !DEVICE_INPUT);
     let mut judgements = Vec::new();
 
     if session.state == PlayState::Ready && times.audio_now.0 < 0 {
@@ -90,6 +99,7 @@ fn advance_session_frame_inner<const DEVICE_INPUT: bool>(
             update_recent_inputs(session, &[], times.audio_now);
         }
     } else if session.state == PlayState::Ready {
+        clear_ready_replay_holds(session);
         // Mines at song start see keys already held during READY.
         for comparison in &mut session.comparisons {
             comparison.session.lane_keyon_started_at = session.lane_keyon_started_at;
@@ -220,7 +230,7 @@ fn advance_session_frame_inner<const DEVICE_INPUT: bool>(
         }
         let other = &mut comparison.session;
         for event in comparison.frame_judgements.iter().filter(|e| e.affects_score) {
-            other.hit_error_ring.push_judgement(event.judge, event.delta.0);
+            other.hit_error_ring.push_at(event.judge, event.delta.0, event.time.0);
         }
         if other.scoring_closed_at.is_some() {
             continue;
@@ -232,6 +242,9 @@ fn advance_session_frame_inner<const DEVICE_INPUT: bool>(
             other.state = PlayState::Failed;
             other.scoring_closed_at = Some(session.scoring_closed_at.unwrap_or(times.audio_now));
         }
+    }
+    if scoring_was_open && let Some(end) = session.scoring_closed_at {
+        super::input::release_unpaired_replay_keys(session, end);
     }
     update_gauge_max_timer(session, times.audio_now);
     if matches!(session.state, PlayState::Failed | PlayState::Finished) {
@@ -489,6 +502,7 @@ pub(super) fn prepare_viewer_seek_inner(
     // Inputs held for a judgement time at the previous position never score after the seek.
     session.conditional.pending_inputs.clear();
     session.input_system.reset_device_state();
+    clear_ready_replay_holds(session);
     if session.chart.metadata.conditional.is_some() || session.replay_player.is_some() {
         session.conditional.bgm_seek_history =
             session.chart.metadata.conditional.is_some().then(Box::default);
@@ -525,7 +539,7 @@ pub(super) fn prepare_viewer_seek_inner(
     apply_viewer_pgreat_prefix(session, start_time);
     if let Some(autoplay) = &mut session.autoplay {
         autoplay.skip_before(&session.chart, start_time);
-        for lane in Lane::ALL {
+        for &lane in session.chart.metadata.key_mode.active_lanes() {
             if autoplay.is_lane_enabled(lane)
                 && session.judge.lanes[lane.index()].active_long.is_some()
             {
@@ -542,7 +556,12 @@ pub(super) fn prepare_viewer_seek_inner(
         update_hcn_lane_timers(session, start_time);
         session.last_hcn_gauge_at = Some(start_time);
     }
-    if let Some(opponent) = &mut session.opponent.independent {
+    if let Some(opponent) = &mut session.opponent.independent
+        && opponent.ghost.is_some()
+    {
+        // Restore the actual history, leaving the exact boundary for playback.
+        score_battle_ghost_through(opponent, before);
+    } else if let Some(opponent) = &mut session.opponent.independent {
         opponent.judge.skip_before(&opponent.chart, start_time);
         apply_battle_opponent_viewer_pgreat_prefix(opponent, start_time);
         // The prefix has already been restored above. Never run its scoring clock
@@ -550,7 +569,7 @@ pub(super) fn prepare_viewer_seek_inner(
         opponent.conditional.processed_time = Some(before);
         if let Some(autoplay) = &mut opponent.autoplay {
             autoplay.skip_before(&opponent.chart, start_time);
-            for lane in Lane::ALL {
+            for &lane in opponent.chart.metadata.key_mode.active_lanes() {
                 if autoplay.is_lane_enabled(lane)
                     && opponent.judge.lanes[lane.index()].active_long.is_some()
                 {
@@ -591,7 +610,7 @@ pub(super) fn advance_viewer_seek_prefix(
 
 fn apply_viewer_pgreat_prefix(session: &mut GameSession, start_time: TimeUs) {
     let display_only_lane_mask = session.display_only_lane_mask;
-    let events = viewer_pgreat_prefix_events(&session.chart, start_time, |lane| {
+    let events = chart_scoring_events(&session.chart, start_time, |lane| {
         !display_only_lane_mask[lane.index()]
     });
     for event in events {
@@ -619,7 +638,7 @@ fn apply_viewer_pgreat_prefix(session: &mut GameSession, start_time: TimeUs) {
     }
 
     if session.opponent.independent.is_none() {
-        let opponent_events = viewer_pgreat_prefix_events(&session.chart, start_time, |lane| {
+        let opponent_events = chart_scoring_events(&session.chart, start_time, |lane| {
             display_only_lane_mask[lane.index()]
         });
         for event in opponent_events {
@@ -645,7 +664,7 @@ fn apply_battle_opponent_viewer_pgreat_prefix(
     opponent: &mut BattleOpponentSession,
     start_time: TimeUs,
 ) {
-    for event in viewer_pgreat_prefix_events(&opponent.chart, start_time, |_| true) {
+    for event in chart_scoring_events(&opponent.chart, start_time, |_| true) {
         opponent.score.apply(&event);
         opponent.gauge.apply_judge(Judge::PGreat, 1.0);
     }
@@ -657,45 +676,38 @@ fn apply_battle_opponent_viewer_pgreat_prefix(
     }
 }
 
-fn viewer_pgreat_prefix_events(
+/// Stable scoring positions shared by Viewer prefix scoring and G-BATTLE.
+/// LN/HLN commit the head at the tail, whereas CN/HCN score both endpoints.
+pub(super) fn chart_scoring_events(
     chart: &PlayableChart,
-    start_time: TimeUs,
+    before: TimeUs,
     mut includes_lane: impl FnMut(Lane) -> bool,
 ) -> Vec<JudgementEvent> {
     let mut events = Vec::new();
-    for lane in Lane::ALL {
+    let mut long_ids = HashMap::with_capacity(chart.long_notes.len());
+    for pair in &chart.long_notes {
+        match pair.mode.unwrap_or(chart.metadata.long_note_mode) {
+            LongNoteMode::Cn | LongNoteMode::Hcn => {
+                long_ids.insert(pair.start_note_id, pair.start_note_id);
+                long_ids.insert(pair.end_note_id, pair.end_note_id);
+            }
+            LongNoteMode::Ln | LongNoteMode::Hln => {
+                long_ids.insert(pair.end_note_id, pair.start_note_id);
+            }
+        }
+    }
+    // Display-only battle lanes can be present on an SP source chart.
+    for &lane in &Lane::ALL[..chart.metadata.key_mode.pattern_len()] {
         if !includes_lane(lane) {
             continue;
         }
-        for note in chart.notes_for_lane(lane).iter().filter(|note| note.time < start_time) {
+        for note in chart.notes_for_lane(lane).iter().filter(|note| note.time < before) {
             if chart.is_free_zone_inner(note.id) {
                 continue;
             }
             let note_id = match note.kind {
                 NoteKind::Tap | NoteKind::FreeZoneEnd => Some(note.id),
-                NoteKind::LongStart => chart
-                    .long_notes
-                    .iter()
-                    .find(|pair| pair.start_note_id == note.id)
-                    .filter(|pair| {
-                        matches!(
-                            pair.mode.unwrap_or(chart.metadata.long_note_mode),
-                            LongNoteMode::Cn | LongNoteMode::Hcn
-                        )
-                    })
-                    .map(|_| note.id),
-                NoteKind::LongEnd => {
-                    chart.long_notes.iter().find(|pair| pair.end_note_id == note.id).map(|pair| {
-                        if matches!(
-                            pair.mode.unwrap_or(chart.metadata.long_note_mode),
-                            LongNoteMode::Ln | LongNoteMode::Hln
-                        ) {
-                            pair.start_note_id
-                        } else {
-                            pair.end_note_id
-                        }
-                    })
-                }
+                NoteKind::LongStart | NoteKind::LongEnd => long_ids.get(&note.id).copied(),
                 NoteKind::Invisible
                 | NoteKind::Mine
                 | NoteKind::Potion
@@ -727,20 +739,20 @@ fn advance_battle_opponent(
     audio_now: TimeUs,
     primary_cutoff: Option<TimeUs>,
 ) {
-    let Some(opponent) = &session.opponent.independent else { return };
-    if opponent_hold_failed(opponent) {
-        return;
-    }
+    let Some(opponent) = &mut session.opponent.independent else { return };
     let end = opponent.replay_player.as_ref().and_then(ReplayPlayer::explicit_finish_at);
     let failed = session.scoring_closed_at.filter(|_| session.state == PlayState::Failed);
     let cutoff = end.into_iter().chain(primary_cutoff).chain(failed).min();
-    advance_scoring(
-        session,
-        audio_now,
-        cutoff.map_or(audio_now, |end| end.min(audio_now)),
-        cutoff,
-        ScoringTarget::Opponent,
-    );
+    let until = cutoff.map_or(audio_now, |end| end.min(audio_now));
+    if opponent.ghost.is_some() {
+        let judgements = score_battle_ghost_through(opponent, until);
+        publish_battle_judgements(session, judgements, until);
+        return;
+    }
+    if opponent_hold_failed(opponent) {
+        return;
+    }
+    advance_scoring(session, audio_now, until, cutoff, ScoringTarget::Opponent);
     let rival = session.opponent.independent.as_mut().unwrap();
     if let Some(end) = rival.replay_player.as_ref().and_then(|p| p.kaleid.as_ref())
         && end.finished_early
@@ -748,6 +760,25 @@ fn advance_battle_opponent(
     {
         super::conditional::finalize_defaults(&rival.chart, &mut rival.conditional, end.ended_at);
     }
+}
+
+/// Ghost data only describes judgement buckets. Do not run the input,
+/// hold or miss engines, or use the estimated gauge to truncate the history.
+fn score_battle_ghost_through(
+    opponent: &mut BattleOpponentSession,
+    until: TimeUs,
+) -> Vec<DisplayJudgementEvent> {
+    let mut judgements = Vec::new();
+    while let Some(event) = opponent.ghost.as_mut().and_then(|ghost| ghost.next_through(until)) {
+        let display = apply_opponent_judgement(opponent, event);
+        update_battle_opponent_skin_timers(
+            opponent,
+            std::slice::from_ref(&display),
+            display.display_time,
+        );
+        judgements.push(display);
+    }
+    judgements
 }
 
 fn score_battle_opponent_through(
@@ -801,8 +832,10 @@ pub(super) fn next_battle_opponent_time(
     }
     let next_tick = TimeUs(previous.0.div_euclid(1_000).saturating_add(1).saturating_mul(1_000));
     let pending = opponent.judge.hln_body_visuals().next().is_some()
-        || opponent.lane_hcn_timer.iter().any(Option::is_some)
-        || Lane::ALL.iter().any(|lane| {
+        || opponent.lane_hcn_timer[..opponent.chart.metadata.key_mode.pattern_len()]
+            .iter()
+            .any(Option::is_some)
+        || opponent.chart.metadata.key_mode.active_lanes().iter().any(|lane| {
             let state = &opponent.judge.lanes[lane.index()];
             state.active_long.is_some()
                 || opponent.chart.notes_for_lane(*lane)[state.next_note_index..]
@@ -869,8 +902,6 @@ fn score_battle_opponent_at(session: &mut GameSession, now: TimeUs, input_limit:
     let Some(opponent) = &mut session.opponent.independent else {
         return;
     };
-    let display_uses_primary_arrangement = opponent.display_uses_primary_arrangement;
-    let publish_display_judgements = opponent.publish_display_judgements;
     if opponent.conditional.processed_time.is_some_and(|time| now < time) {
         return;
     }
@@ -886,9 +917,8 @@ fn score_battle_opponent_at(session: &mut GameSession, now: TimeUs, input_limit:
     };
     // The first update may jump directly to a note/zone boundary. Set this
     // before inputs, which can themselves settle a zone at that same timestamp.
-    opponent.judge.free_zone_autoplay = std::array::from_fn(|i| {
-        opponent.autoplay.as_ref().is_some_and(|auto| auto.is_lane_enabled(Lane::ALL[i]))
-    });
+    opponent.judge.free_zone_autoplay =
+        opponent.autoplay.as_ref().map_or([false; LANE_COUNT], |auto| auto.lane_mask());
 
     let inputs: Vec<_> = if let Some(replay) = &mut opponent.replay_player {
         replay.poll_timed_until(now, input_limit).collect()
@@ -910,26 +940,65 @@ fn score_battle_opponent_at(session: &mut GameSession, now: TimeUs, input_limit:
     update_battle_opponent_hcn(opponent, now);
     update_battle_opponent_skin_timers(opponent, &display_judgements, now);
 
-    if !publish_display_judgements {
+    publish_battle_judgements(session, display_judgements, now);
+}
+
+pub(super) fn battle_display_lane(
+    judgement: &JudgementEvent,
+    primary: Option<(&JudgeEngine, &PlayableChart)>,
+    key_mode: KeyMode,
+) -> Lane {
+    let source = primary
+        .and_then(|(judge, chart)| judge.note_by_id(chart, judgement.note_id?))
+        .map_or(judgement.lane, |note| note.lane);
+    let display_mode = if key_mode.is_keyboard() { KeyMode::K48 } else { KeyMode::K14 };
+    if display_mode.is_second_player(source) { source } else { display_mode.flipped_lane(source) }
+}
+
+fn publish_battle_judgements(
+    session: &mut GameSession,
+    mut display_judgements: Vec<DisplayJudgementEvent>,
+    now: TimeUs,
+) {
+    let Some(opponent) = &session.opponent.independent else { return };
+    if !opponent.publish_display_judgements {
         return;
     }
+    let display_uses_primary_arrangement = opponent.display_uses_primary_arrangement;
+    let ghost = opponent.ghost.is_some();
 
     for display in &mut display_judgements {
-        let source_lane = if display_uses_primary_arrangement {
-            display
-                .judgement
-                .note_id
-                .and_then(|note_id| session.judge.note_by_id(&session.chart, note_id))
-                .map_or(display.judgement.lane, |note| note.lane)
-        } else {
-            display.judgement.lane
-        };
-        display.judgement.lane = second_player_lane(source_lane);
+        display.judgement.lane = battle_display_lane(
+            &display.judgement,
+            display_uses_primary_arrangement.then_some((&session.judge, &session.chart)),
+            session.chart.metadata.key_mode,
+        );
         display.judgement.affects_score = false;
+        let lane = display.judgement.lane.index();
+        if ghost
+            && session.display_only_lane_mask[lane]
+            && !matches!(display.judgement.judge, Judge::Poor | Judge::EmptyPoor)
+        {
+            // Purely visual pulses. Never inject a key into the primary input,
+            // recorded replay, keysounds or held-key tracking.
+            session.lane_keyon_started_at[lane] = Some(display.display_time);
+            session.lane_keyoff_started_at[lane] = None;
+        }
         push_skin_runtime_event(
             session,
             SkinRuntimeEventKind::Judgement(display.judgement.clone()),
         );
+    }
+    if ghost {
+        for (lane, &display_only) in session.display_only_lane_mask.iter().enumerate() {
+            if display_only && let Some(start) = session.lane_keyon_started_at[lane] {
+                let release = TimeUs(start.0.saturating_add(AUTO_KEYBEAM_DURATION_US));
+                if now >= release {
+                    session.lane_keyon_started_at[lane] = None;
+                    session.lane_keyoff_started_at[lane] = Some(release);
+                }
+            }
+        }
     }
     session
         .recent_judgements
@@ -938,13 +1007,18 @@ fn score_battle_opponent_at(session: &mut GameSession, now: TimeUs, input_limit:
 }
 
 fn sync_opponent_judge_windows(opponent: &mut BattleOpponentSession, now: TimeUs, rate: u16) {
-    set_judge_windows(
-        &mut opponent.judge,
+    let percent = judge_percent_for_play(
         &opponent.chart,
-        opponent.base_judge_windows,
+        opponent.replay_player.as_ref(),
+        now,
         opponent.key_mode,
         opponent.rule_mode,
-        now,
+    );
+    opponent.judge.set_ranked_window_set(
+        opponent.base_judge_windows,
+        percent,
+        opponent.rule_mode,
+        opponent.key_mode,
         rate,
     );
 }
@@ -984,14 +1058,15 @@ impl super::input::InputScoring for BattleOpponentSession {
             opponent_reflected_time(self, input.time).unwrap_or(input.time)
         };
         let lane = input.lane.index();
+        let outcome = self.judge.process_input_at(&self.chart, input, judge_time);
         let held = &mut self.lane_key_hold[lane];
-        held.update(input.kind, input.scratch_direction);
+        held.apply_input(input, self.judge.lanes[lane].active_long.as_ref(), false);
         if input.kind == InputKind::Press {
             self.lane_keyon_started_at[lane] = Some(input.time);
         } else if !held.is_held() {
             self.lane_keyon_started_at[lane] = None;
         }
-        (input, self.judge.process_input_at(&self.chart, input, judge_time))
+        (input, outcome)
     }
     fn pass_mines(&mut self, time: TimeUs) -> Vec<Self::Event> {
         let outcome = battle_opponent_passes(self, time);
@@ -1053,7 +1128,7 @@ fn battle_opponent_misses(opponent: &mut BattleOpponentSession, at: TimeUs) -> J
 fn battle_opponent_passes(opponent: &mut BattleOpponentSession, at: TimeUs) -> JudgeOutcome {
     let mut held = opponent.lane_keyon_started_at;
     if let Some(autoplay) = &opponent.autoplay {
-        for lane in Lane::ALL {
+        for &lane in opponent.chart.metadata.key_mode.active_lanes() {
             if autoplay.is_lane_enabled(lane) {
                 held[lane.index()] = None;
             }
@@ -1131,29 +1206,36 @@ pub(super) fn apply_battle_opponent_outcome(
     let mut display_judgements = Vec::with_capacity(outcome.events.len());
     outcome.events.sort_by_key(|event| event.time);
     for event in outcome.events {
-        opponent.score.apply(&event);
-        if event.affects_score {
-            let previous_gauge = opponent.gauge.current().value;
-            opponent.gauge.apply_judge(event.judge, 1.0);
-            let current = opponent.gauge.current();
-            update_gauge_increase_timer_state(
-                &mut opponent.gauge_increase_started_at,
-                previous_gauge,
-                current.value,
-                current.definition.max,
-                event.time,
-            );
-        }
-        display_judgements.push(DisplayJudgementEvent {
-            display_time: event.time,
-            judgement: event,
-            combo: opponent.score.combo,
-        });
+        display_judgements.push(apply_opponent_judgement(opponent, event));
     }
     for mine in outcome.mine_hits {
         opponent.gauge.apply_mine(mine.damage);
     }
     display_judgements
+}
+
+fn apply_opponent_judgement(
+    opponent: &mut BattleOpponentSession,
+    event: JudgementEvent,
+) -> DisplayJudgementEvent {
+    opponent.score.apply(&event);
+    if event.affects_score {
+        let previous_gauge = opponent.gauge.current().value;
+        opponent.gauge.apply_judge(event.judge, 1.0);
+        let current = opponent.gauge.current();
+        update_gauge_increase_timer_state(
+            &mut opponent.gauge_increase_started_at,
+            previous_gauge,
+            current.value,
+            current.definition.max,
+            event.time,
+        );
+    }
+    DisplayJudgementEvent {
+        display_time: event.time,
+        judgement: event,
+        combo: opponent.score.combo,
+    }
 }
 
 fn update_battle_opponent_skin_timers(
@@ -1170,13 +1252,14 @@ fn update_battle_opponent_skin_timers(
         now,
     );
     if opponent.full_combo_started_at.is_some()
+        || opponent.scored_total_notes == 0
+        || opponent.score.past_notes < opponent.scored_total_notes
+        || opponent.score.combo < opponent.scored_total_notes
+        || opponent.ghost.as_ref().is_some_and(|ghost| !ghost.is_finished())
         || opponent.chart.long_notes.iter().any(|pair| {
             pair.mode.unwrap_or(opponent.chart.metadata.long_note_mode) == LongNoteMode::Hln
                 && pair.end_time > now
         })
-        || opponent.scored_total_notes == 0
-        || opponent.score.past_notes < opponent.scored_total_notes
-        || opponent.score.combo < opponent.scored_total_notes
     {
         return;
     }
@@ -1186,20 +1269,6 @@ fn update_battle_opponent_skin_timers(
         .find(|display| display.judgement.affects_score && display.judgement.note_id.is_some())
         .map(|display| display.judgement.time)
         .or(Some(TimeUs(now.0.max(0))));
-}
-
-fn second_player_lane(lane: Lane) -> Lane {
-    match lane {
-        Lane::Scratch => Lane::Scratch2,
-        Lane::Key1 => Lane::Key8,
-        Lane::Key2 => Lane::Key9,
-        Lane::Key3 => Lane::Key10,
-        Lane::Key4 => Lane::Key11,
-        Lane::Key5 => Lane::Key12,
-        Lane::Key6 => Lane::Key13,
-        Lane::Key7 => Lane::Key14,
-        lane => lane,
-    }
 }
 
 pub(super) fn update_full_combo_timer(session: &mut GameSession, judgements: &[JudgementEvent]) {
@@ -1349,6 +1418,10 @@ fn primary_score_time(session: &GameSession, audio_now: TimeUs) -> TimeUs {
 }
 
 fn battle_opponent_result_settled(opponent: &BattleOpponentSession, audio_now: TimeUs) -> bool {
+    if let Some(ghost) = &opponent.ghost {
+        // There is no pending input/miss window and the judge cursor is unused.
+        return ghost.is_finished();
+    }
     if opponent_hold_failed(opponent) {
         return true;
     }
@@ -1405,7 +1478,7 @@ fn schedule_chart_audio(session: &mut GameSession, until: TimeUs, audio: &mut dy
     // 押鍵時のキー音は `schedule_keysounds` 側で抑制する。
     // 部分オートでは、自動演奏のレーンだけを予約する。
     if let Some(lanes) = scheduled_keysound_lanes(session) {
-        let skipped = std::array::from_fn(|i| !lanes[i]);
+        let skipped = lanes.map(|enabled| !enabled);
         session.auto_keysound_scheduler.schedule_until(
             &session.chart,
             &skipped,

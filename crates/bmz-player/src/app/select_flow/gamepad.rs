@@ -21,6 +21,20 @@ fn select_scratch_is_idle(last_tick_at: Option<Instant>, tick_at: Instant) -> bo
 
 impl WinitApp {
     pub(super) fn consume_captured_gamepad_events(&mut self) {
+        self.midi.configure(&self.boot.app_config.input.midi);
+        for event in self.midi.poll() {
+            if self.jobs.profile_change.is_none() {
+                let control = ControlInputEvent {
+                    device: event.device,
+                    physical: Some(event.control.clone()),
+                    pressed: event.kind == bmz_core::input::InputKind::Press,
+                    repeat: false,
+                    timestamp: event.timestamp,
+                    synthesized_analog_axis: false,
+                };
+                self.route_captured_control(control, event);
+            }
+        }
         let should_log_raw_input = self.should_log_gamepad_key_config_raw_input();
         let configs = gamepad_scratch_configs(&self.boot.profile_config.input);
         let slots = crate::input::gamepad::GamepadSlotMap::from_device_ids(
@@ -130,19 +144,35 @@ impl WinitApp {
             return;
         }
         let control_event = ControlInputEvent::gamepad_button(event);
-        let navigation_blocked = self.select_navigation_blocks_gamepad_input(event.timestamp);
-        if self.route_select_navigation_control(&control_event, navigation_blocked) {
-            return;
-        }
-        self.input.track_control(&control_event);
-        let input = self.resolve_control_event(control_event);
         let mut device_event = crate::input::gamepad::to_device_input_event(event);
         if should_bypass_analog_scratch_bounce(
             event,
             self.play.play_option_input.as_ref().map(|input| &input.binding),
         ) {
-            device_event.bounce_policy = InputBouncePolicy::Bypass;
+            device_event.bounce_policy = InputBouncePolicy::AnalogScratch;
         }
+        self.route_captured_control(control_event, device_event);
+    }
+
+    fn route_captured_control(
+        &mut self,
+        control_event: ControlInputEvent,
+        device_event: bmz_gameplay::input::backend::DeviceInputEvent,
+    ) {
+        use bmz_gameplay::input::backend::PhysicalControl;
+        let (name, midi) = match &device_event.control {
+            PhysicalControl::GamepadButton(name) => (name, false),
+            PhysicalControl::Midi(name) => (name, true),
+            _ => return,
+        };
+        let pressed = control_event.pressed;
+        let navigation_blocked =
+            self.select_navigation_blocks_buffered_input(control_event.timestamp);
+        if self.route_select_navigation_control(&control_event, navigation_blocked) {
+            return;
+        }
+        self.input.track_control(&control_event);
+        let input = self.resolve_control_event(control_event);
         let released = self.release_select_ir_battle_hold(&input, Some(device_event.clone()));
         // holdは物理状態を正とする。2回押しなどの単発操作はこの後のフィルターを通す。
         self.sync_select_holds_from_pressed_controls();
@@ -161,10 +191,10 @@ impl WinitApp {
             return;
         }
         // キーコンフィグの入力待ちは解決前の生の名前を使い、通常操作へ流さない。
-        if self.capture_egui_key_config_gamepad(&event.name, event.pressed) {
+        if self.capture_egui_key_config_button(name, pressed, midi) {
             return;
         }
-        if event.pressed
+        if pressed
             && self.select.key_config_edit.is_none()
             && input.scene().has_shortcut(InputActionConfig::OpenRandomTrainer)
         {
@@ -176,14 +206,14 @@ impl WinitApp {
             return;
         }
         // 入力待ちのE4は離したときに決める（短押しで割り当て、1秒以上で取り消し）。
-        if self.route_key_config_listen_e4(&input, &event.name) {
+        if self.route_key_config_listen_e4(&input, name) {
             return;
         }
         if in_settings_stack(&self.select.folder_stack)
             && self.select.key_config_edit.as_ref().is_some_and(|session| session.listening)
         {
-            if event.pressed {
-                self.apply_key_config_gamepad(&event.name);
+            if pressed {
+                self.apply_key_config_button(name, midi);
             }
             return;
         }
@@ -197,7 +227,7 @@ impl WinitApp {
         let device_event = self.filter_app_input_bounce(device_event);
         // E4（システムボタン）はbounce filterの後、画面ごとの分岐より先に判定する。
         // bounceとして捨てたPressはレイヤーにも渡さない。
-        if (device_event.is_some() || !event.pressed) && self.route_system_button(&input) {
+        if (device_event.is_some() || !pressed) && self.route_system_button(&input) {
             return;
         }
         if self.route_select_option_session_event(&input, device_event.is_some()) {
@@ -263,12 +293,13 @@ impl WinitApp {
     }
 
     fn route_gamepad_axis_tick(&mut self, event: &GamepadAxisTickEvent) {
-        let GamepadAxisTickEvent { device_id, name: axis, timestamp, ticks } = event;
+        let GamepadAxisTickEvent { device_id, name: axis, timestamp, ticks, rotation_counts } =
+            event;
         let (device, ticks) = (*device_id, *ticks);
         if self.route_text_input_axis_ticks(device, axis, ticks) {
             return;
         }
-        if self.select_navigation_blocks_gamepad_input(*timestamp) {
+        if self.select_navigation_blocks_buffered_input(*timestamp) {
             if self.resolve_gamepad_axis_tick(device, axis, ticks).scene_scroll.is_some() {
                 self.suppress_select_analog_until_idle_at(scratch_tick_at(
                     *timestamp,
@@ -283,7 +314,7 @@ impl WinitApp {
             return;
         }
         if self.select.key_config_edit.as_ref().is_some_and(|session| session.listening) {
-            self.apply_key_config_gamepad(&control);
+            self.apply_key_config_button(&control, false);
             return;
         }
         // E4 hold 中の皿は、ページ移動に使い、通常の移動へ渡さない。
@@ -304,6 +335,16 @@ impl WinitApp {
             && self.apply_practice_analog_cursor_ticks(device, axis, ticks)
         {
             return;
+        }
+        if !practice_config && let Some(play) = &mut self.play.play_option_input {
+            accumulate_axis_rotation(
+                play,
+                self.play.play_ending.is_some(),
+                &self.boot.profile_config.input,
+                device,
+                control,
+                *rotation_counts,
+            );
         }
         // tick ごとにデバイスと方向を解決してから合算する。
         let tick = self.resolve_gamepad_axis_tick(device, axis, ticks);
@@ -604,7 +645,7 @@ impl WinitApp {
             self.request_manual_screenshot();
             return;
         }
-        if self.route_practice_gamepad_control(input) {
+        if self.route_practice_lane_control(input) {
             return;
         }
         if should_route_quick_retry_input(pressed, false, self.play.play_ending.is_some())
@@ -854,9 +895,65 @@ impl WinitApp {
     }
 }
 
+fn accumulate_axis_rotation(
+    play: &mut PlayOptionInput,
+    ending: bool,
+    input: &crate::config::profile_config::ProfileInputConfig,
+    device: DeviceId,
+    control: String,
+    rotation_counts: f64,
+) {
+    if ending {
+        return;
+    }
+    if let Some(binding) =
+        play.binding.resolve_entry(device, &PhysicalControl::GamepadButton(control))
+        && binding.lane.is_scratch()
+    {
+        let pad = if play.gamepad_slots().player_for_device(device) == Some(2) {
+            &input.gamepad2
+        } else {
+            &input.gamepad1
+        };
+        let degrees =
+            rotation_counts * (360. / 144.) * f64::from(pad.analog_scratch_rotation_scale);
+        let side = usize::from(binding.lane == bmz_core::lane::Lane::Scratch2);
+        let (signed, travel) = &mut play.analog_rotation[side];
+        *signed += if binding.scratch_direction == Some(bmz_core::input::ScratchDirection::Up) {
+            degrees
+        } else {
+            -degrees
+        };
+        *travel += degrees;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ending_keeps_previous_axis_travel_but_ignores_new_ticks() {
+        use bmz_gameplay::input::binding::{BindingEntry, LaneBinding};
+        let binding = LaneBinding {
+            entries: vec![BindingEntry {
+                device: None,
+                control: PhysicalControl::GamepadButton("Axis2+".into()),
+                lane: bmz_core::lane::Lane::Scratch,
+                scratch_direction: Some(bmz_core::input::ScratchDirection::Up),
+            }],
+        };
+        let mut play = PlayOptionInput::from_bindings_for_test(
+            bmz_core::lane::KeyMode::K7,
+            binding,
+            LaneBinding { entries: vec![] },
+        );
+        let input = crate::config::play_input::default_profile_input();
+        for ending in [false, true] {
+            accumulate_axis_rotation(&mut play, ending, &input, DeviceId(16), "Axis2+".into(), 36.);
+            assert_eq!(play.analog_rotation[0], (90., 90.));
+        }
+    }
 
     #[test]
     fn delayed_scratch_ticks_use_the_captured_gap_to_end_suppression() {

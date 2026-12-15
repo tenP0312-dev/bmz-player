@@ -203,6 +203,7 @@ impl WinitApp {
     pub(super) fn run_egui_frame(&mut self, song_scan_status: Option<&str>) {
         self.close_text_input_if_unavailable();
         self.poll_settings_ir_login();
+        let keyboard_backend_status = self.keyboard_backend_status();
         let profile_change_available = self.profile_change_allowed();
         if let Some(egui) = self.ui.egui.as_mut() {
             egui.set_profile_change_available(profile_change_available);
@@ -309,7 +310,8 @@ impl WinitApp {
             app_input: self.boot.app_config.input.clone(),
             settings: ProfileSettingsSnapshot::capture(&self.boot.profile_config),
         };
-        let output = egui.run(
+        egui.sync_midi(&mut self.midi);
+        let mut output = egui.run(
             &window,
             EguiRunContext {
                 downloads: &self.jobs.chart_downloads,
@@ -354,6 +356,7 @@ impl WinitApp {
                 obs_connection_status: &obs_connection_status,
                 arena: &mut self.integrations.arena,
                 connected_gamepads: &connected_gamepads,
+                active_keyboard_backend: keyboard_backend_status,
                 active_gamepad_backend: self
                     .gamepad
                     .as_ref()
@@ -362,7 +365,15 @@ impl WinitApp {
                 audio_open_error: self.audio.audio_open_error.as_deref(),
             },
         );
+        if egui.finish_ir_auth(&mut self.boot.profile_config, &self.boot.profile_paths, || {
+            self.jobs.config_saver.flush();
+        }) {
+            // The auth commit already saved this frame's profile edits.
+            output.save_profile_config = false;
+            egui.settings_save_finished(false, Ok(()));
+        }
         self.ui.egui = Some(egui);
+        self.sync_keyboard_boundary();
         // Commands carry IDs/data only; UI reads task references without cloning
         // the queue on every frame.
         self.apply_egui_output(&window, output, profile_before);
@@ -461,8 +472,11 @@ impl WinitApp {
             slot(&skin.play9, true, &skin.play9_options),
             slot(&skin.play10, true, &skin.play10_options),
             slot(&skin.play14, true, &skin.play14_options),
+            slot(&skin.play24, true, &skin.play24_options),
+            slot(&skin.play48, true, &skin.play48_options),
             slot(&skin.battle5, true, &skin.battle5_options),
             slot(&skin.battle7, true, &skin.battle7_options),
+            slot(&skin.battle24, true, &skin.battle24_options),
             slot(&skin.course_result, true, &skin.course_result_options),
         ];
         let [
@@ -479,8 +493,11 @@ impl WinitApp {
             play9,
             play10,
             play14,
+            play24,
+            play48,
             battle5,
             battle7,
+            battle24,
             course_result,
         ] = paths.map(|(path, play, options)| {
             if requested.as_deref() == Some(path.as_str()) {
@@ -530,8 +547,11 @@ impl WinitApp {
             play9,
             play10,
             play14,
+            play24,
+            play48,
             battle5,
             battle7,
+            battle24,
             result,
             course_result,
         }
@@ -556,6 +576,20 @@ impl WinitApp {
         if scene_kind == AppSceneKind::Result || self.play.play_ending.is_some() {
             self.poll_result_ir_into_select_cache();
             if scene_kind == AppSceneKind::Result {
+                if let Some(config) =
+                    self.renderer.result_skin_document().and_then(|doc| doc.result_panel)
+                {
+                    let panel = resolved_result_panel(
+                        self.result.result_panel,
+                        config,
+                        self.result_ranking_available(),
+                    );
+                    if self.result.result_panel == 0 {
+                        self.result.result_panel = panel;
+                    } else if panel != self.result.result_panel {
+                        self.record_result_panel_change(panel);
+                    }
+                }
                 self.refresh_result_skin_load_numbers();
             }
         } else {
@@ -775,20 +809,10 @@ impl WinitApp {
             self.course_editor_cache.reload_requirements(visible, &query);
 
         if reload_courses {
-            let courses = self
-                .boot
-                .library_db
-                .list_courses()
-                .unwrap_or_else(|error| {
-                    tracing::error!(%error, "failed to load courses for editor");
-                    Vec::new()
-                })
-                .into_iter()
-                .filter(|course| {
-                    course.definition.constraints.gauge
-                        != bmz_core::course::CourseGaugeConstraint::Keys24
-                })
-                .collect::<Vec<_>>();
+            let courses = self.boot.library_db.list_courses().unwrap_or_else(|error| {
+                tracing::error!(%error, "failed to load courses for editor");
+                Vec::new()
+            });
             let titles = self.boot.library_db.course_chart_titles().unwrap_or_else(|error| {
                 tracing::error!(%error, "failed to load course chart titles for editor");
                 ChartTitles::new()

@@ -57,7 +57,14 @@ fn style(gradient: Option<TextGradient>, decorated: bool) -> TextStyle {
 }
 
 fn command(origin: Point, post_scale: Point, style: TextStyle) -> DrawCommand {
-    DrawCommand::Text { origin, text: "AWAW".to_string(), style, caret: None, post_scale }
+    DrawCommand::Text {
+        blend: BlendMode::Normal,
+        origin,
+        text: "AWAW".to_string(),
+        style,
+        caret: None,
+        post_scale,
+    }
 }
 
 fn render(atlas: &mut TextAtlasCache, commands: Vec<DrawCommand>) -> TextFrame {
@@ -72,7 +79,7 @@ fn fresh(commands: Vec<DrawCommand>) -> TextFrame {
 }
 
 fn vertical() -> Option<TextGradient> {
-    Some(TextGradient { color: BLUE, angle_deg: 0.0 })
+    Some(TextGradient { stops: Vec::new(), color: BLUE, angle_deg: 0.0 })
 }
 
 fn assert_plain(instance: &Instance) {
@@ -82,6 +89,37 @@ fn assert_plain(instance: &Instance) {
 
 fn approx(actual: f32, expected: f32) -> bool {
     (actual - expected).abs() < 1e-4
+}
+
+#[test]
+fn kaleid_stops_split_only_the_body_and_preserve_following_draw_ranges() {
+    let green = Color::rgb(0.0, 1.0, 0.0);
+    let gradient = TextGradient {
+        color: BLUE,
+        angle_deg: 0.0,
+        stops: vec![(0.0, RED), (0.5, green), (1.0, BLUE)],
+    };
+    let frame = fresh(vec![
+        command(ORIGIN, UNIT, style(Some(gradient), true)),
+        command(ORIGIN, UNIT, style(None, false)),
+    ]);
+    let quads = instances(&frame);
+    let counts = &frame.command_quad_counts;
+    assert_eq!(counts.iter().sum::<usize>(), quads.len());
+    assert_eq!(counts[1], 4);
+    let (first, second) = quads.split_at(counts[0]);
+    second.iter().for_each(assert_plain);
+    let upper: Vec<_> =
+        first.iter().filter(|q| q.color == rgba(RED) && q.color_end == rgba(green)).collect();
+    let lower: Vec<_> =
+        first.iter().filter(|q| q.color == rgba(green) && q.color_end == rgba(BLUE)).collect();
+    assert_eq!((upper.len(), lower.len()), (4, 4));
+    for ((a, b), reference) in upper.iter().zip(lower).zip(second) {
+        assert!(approx(a.rect[1] + a.rect[3], b.rect[1]));
+        assert!(approx(a.rect[3] + b.rect[3], reference.rect[3]));
+        assert!(approx(a.gradient[0] + a.gradient[2], 1.0));
+        assert!(approx(b.gradient[0], 0.0));
+    }
 }
 
 #[test]
@@ -115,7 +153,7 @@ fn angled_gradient_spans_the_text_width_in_screen_pixels() {
     let frame = fresh(vec![command(
         ORIGIN,
         UNIT,
-        style(Some(TextGradient { color: BLUE, angle_deg: 90.0 }), false),
+        style(Some(TextGradient { stops: Vec::new(), color: BLUE, angle_deg: 90.0 }), false),
     )]);
     let quads = instances(&frame);
     let left = quads.iter().map(|quad| quad.rect[0]).fold(f32::INFINITY, f32::min);
@@ -140,7 +178,7 @@ fn angled_gradient_spans_the_text_width_in_screen_pixels() {
     let frame = fresh(vec![command(
         ORIGIN,
         UNIT,
-        style(Some(TextGradient { color: BLUE, angle_deg: 45.0 }), false),
+        style(Some(TextGradient { stops: Vec::new(), color: BLUE, angle_deg: 45.0 }), false),
     )]);
     for quad in instances(&frame) {
         let [_, _, width, height] = quad.rect;
@@ -177,6 +215,7 @@ fn color_glyphs_keep_their_own_colors() {
     let mut style = style(vertical(), false);
     style.size = 0.3;
     let frame = fresh(vec![DrawCommand::Text {
+        blend: BlendMode::Normal,
         origin: ORIGIN,
         text: "A😀".to_string(),
         style,
@@ -227,6 +266,7 @@ fn bitmap_font_text_uses_the_same_gradient() {
     let plan = DrawPlan {
         clear: Color::rgb(0.0, 0.0, 0.0),
         commands: vec![DrawCommand::Text {
+            blend: BlendMode::Normal,
             origin: ORIGIN,
             text: "AA".to_string(),
             style: TextStyle { font_id: Some("bitmap".to_string()), ..style(vertical(), false) },
@@ -269,6 +309,7 @@ fn gradient_text_renders_on_gpu() {
         renderer.last_plan = Some(DrawPlan {
             clear: Color::rgb(0.0, 0.0, 0.0),
             commands: vec![DrawCommand::Text {
+                blend: BlendMode::Normal,
                 origin: Point { x: 0.02, y: 0.0 },
                 text: "W".to_string(),
                 style,
@@ -294,7 +335,11 @@ fn gradient_text_renders_on_gpu() {
     assert!(top[0] > 0 && bottom[0] > 0, "the glyph is drawn");
     assert_eq!(top[1] + bottom[1], 0, "plain text has no blue");
 
-    let graded = render(Some(TextGradient { color: Color::rgb(0.0, 0.0, 1.0), angle_deg: 0.0 }));
+    let graded = render(Some(TextGradient {
+        stops: Vec::new(),
+        color: Color::rgb(0.0, 0.0, 1.0),
+        angle_deg: 0.0,
+    }));
     let [top, bottom] = halves(&graded);
     assert!(top[0] > top[1] * 2, "top is mostly red: {top:?}");
     assert!(bottom[1] > bottom[0] * 2, "bottom is mostly blue: {bottom:?}");
@@ -307,7 +352,7 @@ fn gradient_text_renders_on_gpu() {
 }
 
 fn angled(angle_deg: f32) -> Option<TextGradient> {
-    Some(TextGradient { color: BLUE, angle_deg })
+    Some(TextGradient { stops: Vec::new(), color: BLUE, angle_deg })
 }
 
 fn assert_finite(frame: &TextFrame) {
@@ -375,6 +420,7 @@ fn mirrored_bitmap_and_wrapped_text_carry_their_gradient() {
         let plan = DrawPlan {
             clear: Color::rgb(0.0, 0.0, 0.0),
             commands: vec![DrawCommand::Text {
+                blend: BlendMode::Normal,
                 origin: ORIGIN,
                 text: "AAA".to_string(),
                 style: TextStyle {
@@ -400,6 +446,7 @@ fn mirrored_bitmap_and_wrapped_text_carry_their_gradient() {
     wrapped_style.max_width = 0.15;
     let wrapped = |scale: Point| {
         fresh(vec![DrawCommand::Text {
+            blend: BlendMode::Normal,
             origin: ORIGIN,
             text: "AW AW AW".to_string(),
             style: wrapped_style.clone(),
@@ -471,6 +518,7 @@ fn horizontal_text(text: &str, overflow: TextOverflow) -> Vec<Instance> {
     style.overflow = overflow;
     style.max_width = 0.3;
     instances(&fresh(vec![DrawCommand::Text {
+        blend: BlendMode::Normal,
         origin: ORIGIN,
         text: text.to_string(),
         style,
@@ -510,6 +558,7 @@ fn whitespace_only_text_has_no_gradient_instances() {
         let frame = fresh(vec![
             command(ORIGIN, UNIT, style(angled(90.0), decorated)),
             DrawCommand::Text {
+                blend: BlendMode::Normal,
                 origin: ORIGIN,
                 text: "   ".to_string(),
                 style: style(angled(90.0), decorated),

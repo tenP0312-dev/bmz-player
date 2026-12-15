@@ -296,6 +296,43 @@ fn imports_bmson_into_playable_chart() {
 }
 
 #[test]
+fn bmson_judge_rank_distinguishes_rank_indices_from_percentages() {
+    for (raw, value, kind) in [
+        (Some(-1), -1, JudgeRankKind::BmsonJudgeRank),
+        (Some(0), 0, JudgeRankKind::BmsRank),
+        (Some(1), 1, JudgeRankKind::BmsRank),
+        (Some(2), 2, JudgeRankKind::BmsRank),
+        (Some(3), 3, JudgeRankKind::BmsRank),
+        (Some(4), 4, JudgeRankKind::BmsRank),
+        (Some(5), 5, JudgeRankKind::BmsonJudgeRank),
+        (Some(75), 75, JudgeRankKind::BmsonJudgeRank),
+        (None, 100, JudgeRankKind::BmsonJudgeRank),
+    ] {
+        let mut json = serde_json::json!({
+            "version": "1.0.0",
+            "info": {"title": "Rank", "artist": "", "genre": "", "level": 1, "init_bpm": 120},
+            "sound_channels": []
+        });
+        if let Some(raw) = raw {
+            json["info"]["judge_rank"] = raw.into();
+        }
+        let result = import_chart_bytes_with_random_source(
+            Path::new("rank.bmson"),
+            &serde_json::to_vec(&json).unwrap(),
+            BmsRandomSource::Seed(None),
+            false,
+        )
+        .unwrap();
+        assert_eq!(result.chart.metadata.judge_rank, Some(value));
+        assert_eq!(
+            result.chart.metadata.judge_rank_spec,
+            Some(crate::model::JudgeRankSpec { value, kind }),
+            "{raw:?}"
+        );
+    }
+}
+
+#[test]
 fn bmson_rejects_pulses_past_the_measure_limit() {
     let limit = crate::import::bmson_timing::MAX_BMSON_MEASURES;
     let import_note = |pulse| {
@@ -632,6 +669,55 @@ fn bmson_mine_keeps_fractional_damage_and_channel_sound() {
         Some("mine.wav")
     );
     std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn bmson_keeps_sound_regions_beyond_two_digit_ids() {
+    for continuous in [false, true] {
+        let notes = (0..4002)
+            .map(|index| {
+                format!(r#"{{"x":1,"y":{},"l":0,"c":{}}}"#, index * 24, continuous && index > 0)
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let json = r#"{
+            "version":"1.0.0",
+            "info":{"title":"t","artist":"a","genre":"g","level":1,"init_bpm":120,
+                    "resolution":240,"mode_hint":"beat-7k"},
+            "sound_channels":[
+                {"name":"full.wav","notes":[NOTES]},
+                {"name":"layer.wav","notes":[{"x":1,"y":96024,"l":0,"c":false}]},
+                {"name":"bgm.wav","notes":[{"x":0,"y":96024,"l":0,"c":false}]},
+                {"name":"start.wav","notes":[{"x":2,"y":96024,"l":240,"c":false}]},
+                {"name":"end.wav","notes":[{"x":2,"y":96264,"l":0,"up":true,"c":false}]}
+            ]
+        }"#
+        .replace("NOTES", &notes);
+        let result = import_chart_bytes_with_random_source(
+            Path::new("large.bmson"),
+            json.as_bytes(),
+            BmsRandomSource::Seed(None),
+            false,
+        )
+        .unwrap();
+        let chart = result.chart;
+        let keys = &chart.lane_notes[Lane::Key1.index()];
+        assert_eq!(keys.len(), 4002);
+        for (index, note) in keys.iter().enumerate() {
+            let sound = &chart.sounds[note.sound.expect("missing BMSON sound").0 as usize];
+            assert!(sound.path.ends_with("full.wav"));
+            let slice = sound.slice.unwrap();
+            assert_eq!(slice.start_us, if continuous { index as u64 * 50_000 } else { 0 });
+            assert_eq!(slice.duration_us, (continuous && index < 4001).then_some(50_000));
+        }
+        let last = keys.last().unwrap();
+        assert!(chart.sounds[last.layered_sounds[0].0 as usize].path.ends_with("layer.wav"));
+        assert!(chart.sounds[chart.bgm_events[0].sound.0 as usize].path.ends_with("bgm.wav"));
+        let long = &chart.lane_notes[Lane::Key2.index()];
+        assert!(chart.sounds[long[0].sound.unwrap().0 as usize].path.ends_with("start.wav"));
+        assert!(chart.sounds[long[1].sound.unwrap().0 as usize].path.ends_with("end.wav"));
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings.first());
+    }
 }
 
 #[test]

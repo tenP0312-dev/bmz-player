@@ -14,9 +14,7 @@ pub enum GaugeAutoShiftMode {
     SelectToUnder,
 }
 
-/// beatoraja `GaugeProperty` 相当。キーモード別の段位ゲージ係数を選ぶ。
-/// グルーヴ系ゲージ (AssistEasy..Hazard) は本実装では全プロパティ共通だが、
-/// CLASS / EXCLASS / EXHARDCLASS は beatoraja の各キーモード値を移植する。
+/// beatoraja `GaugeProperty` 相当。キーモード別に通常・段位ゲージの係数を選ぶ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GaugeProperty {
@@ -26,7 +24,7 @@ pub enum GaugeProperty {
     /// pop'n music 系（9K）。通常は K9 chart から選び、
     /// `CourseGaugeConstraint::Keys9` から明示される場合もある。
     Pms,
-    /// keyboard mania 系（24K）。コース定義側から指定された場合のみ使う。
+    /// keyboard 系（24K / 48K）。コース定義からも指定できる。
     Keyboard,
     /// LR2 互換。コース側で `gauge_lr2` 指定時に明示的に使う。
     Lr2,
@@ -47,12 +45,12 @@ impl GaugeProperty {
     /// - K9 → Pms (POPN_9K)
     /// - K4 / K6 / K8 は beatoraja に対応モードがないため、`Beatoraja_Other`
     ///   と同じ SevenKeys にフォールバック（Qwilight 系の派生キーモード）。
-    ///
-    /// KEYBOARD はチャート由来では選ばれず、コース定義側からのみ来る。
+    /// - K24 / K48 → Keyboard
     pub fn from_keymode(key_mode: KeyMode) -> Self {
         match key_mode {
             KeyMode::K5 | KeyMode::K10 => Self::FiveKeys,
             KeyMode::K9 => Self::Pms,
+            KeyMode::K24 | KeyMode::K48 => Self::Keyboard,
             KeyMode::K4 | KeyMode::K6 | KeyMode::K7 | KeyMode::K8 | KeyMode::K14 => Self::SevenKeys,
         }
     }
@@ -112,9 +110,17 @@ pub struct GaugeRuntimeDefinition {
     pub display_step: f32,
 }
 
+/// First transition to zero from actual scoring, before any auto shift.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GaugeDeathPoint {
+    pub time: bmz_core::time::TimeUs,
+    pub past_notes: u32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SingleGaugeState {
     pub definition: GaugeRuntimeDefinition,
+    pub death_point: Option<GaugeDeathPoint>,
     pub value: f32,
 }
 
@@ -195,7 +201,7 @@ impl GaugeState {
                     total_notes,
                     rule_mode,
                 );
-                SingleGaugeState { value: definition.init, definition }
+                SingleGaugeState { value: definition.init, definition, death_point: None }
             })
             .collect();
 
@@ -371,9 +377,26 @@ impl GaugeState {
     }
 
     pub fn apply_judge(&mut self, judge: Judge, rate: f32) {
+        self.apply_judge_at(judge, rate, None);
+    }
+
+    pub(crate) fn apply_judge_at(&mut self, judge: Judge, rate: f32, at: Option<GaugeDeathPoint>) {
         let index = GaugeJudgeIndex::from(judge);
+        self.update_gauges(at, |gauge| gauge.apply(index, rate));
+    }
+
+    fn update_gauges(
+        &mut self,
+        at: Option<GaugeDeathPoint>,
+        update: impl Fn(&mut SingleGaugeState),
+    ) {
         for gauge in &mut self.gauges {
-            gauge.apply(index, rate);
+            let previous = gauge.value;
+            update(gauge);
+            // A carried zero, a forced stop and the graph's failed tail aren't deaths.
+            if previous > 0.0 && gauge.value <= 0.0 && gauge.death_point.is_none() {
+                gauge.death_point = at;
+            }
         }
         self.note_reached_zero();
         self.auto_shift_if_needed();
@@ -381,31 +404,40 @@ impl GaugeState {
 
     /// 判定プラグインの答えによる増減（1/10000 = 0.01%）を、表の値の代わりに適用する。
     pub fn apply_delta(&mut self, delta: i32) {
-        for gauge in &mut self.gauges {
-            gauge.apply_increase(delta as f32 / 100.0);
-        }
-        self.note_reached_zero();
-        self.auto_shift_if_needed();
+        self.apply_delta_at(delta, None);
+    }
+
+    pub(crate) fn apply_delta_at(&mut self, delta: i32, at: Option<GaugeDeathPoint>) {
+        self.update_gauges(at, |gauge| gauge.apply_increase(delta as f32 / 100.0));
     }
 
     /// `apply_delta` に、増減の読み方（`GaugeBasis`）を加えたもの。割合の基準は、選んでいるゲージの今の値。
     pub fn apply_delta_basis(&mut self, delta: i32, basis: bmz_judge_plugin::GaugeBasis) {
+        self.apply_delta_basis_at(delta, basis, None);
+    }
+
+    pub(crate) fn apply_delta_basis_at(
+        &mut self,
+        delta: i32,
+        basis: bmz_judge_plugin::GaugeBasis,
+        at: Option<GaugeDeathPoint>,
+    ) {
         let current = self.current();
         // 1/10000 単位の整数で計算する（割合は 0 方向へ丸める）。条件は適用する時点の値で決める。
         let value = (f64::from(current.value) * 100.0).round() as i64;
         let max = (f64::from(current.definition.max) * 100.0).round() as i64;
         let resolved = basis.resolve(delta, value, max);
-        self.apply_delta(resolved.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
+        self.apply_delta_at(resolved.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32, at);
     }
 
     /// Mine ノーツを踏んだときの直接ダメージ適用（beatoraja 準拠で
     /// gauge から `damage` を引く）。コンボ/スコアには影響しない。
     pub fn apply_mine(&mut self, damage: f64) {
-        for gauge in &mut self.gauges {
-            gauge.apply_mine(damage);
-        }
-        self.note_reached_zero();
-        self.auto_shift_if_needed();
+        self.apply_mine_at(damage, None);
+    }
+
+    pub(crate) fn apply_mine_at(&mut self, damage: f64, at: Option<GaugeDeathPoint>) {
+        self.update_gauges(at, |gauge| gauge.apply_mine(damage));
     }
 
     /// Direct recovery affects every living gauge; it cannot revive a failed gauge.
@@ -424,7 +456,11 @@ impl GaugeState {
     /// HCN 早離し中のゲージ減衰 1 tick。beatoraja `JudgeManager` は
     /// `mpassingcount` が -200ms を下回るたびに BAD を rate 0.5 で適用する。
     pub fn apply_hcn_drain(&mut self) {
-        self.apply_judge(Judge::Bad, 0.5);
+        self.apply_hcn_drain_at(None);
+    }
+
+    pub(crate) fn apply_hcn_drain_at(&mut self, at: Option<GaugeDeathPoint>) {
+        self.apply_judge_at(Judge::Bad, 0.5, at);
     }
 
     fn best_auto_shift_clear_gauge(&self) -> Option<&SingleGaugeState> {

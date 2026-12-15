@@ -142,6 +142,9 @@ struct SourceRegion {
 #[derive(Debug, Clone)]
 struct CurrentObject {
     variants: Vec<CurrentObjectVariant>,
+    has_destination: bool,
+    // First destination of each deferred IF branch, in declaration order.
+    branches: Vec<(Lr2Condition, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -186,6 +189,7 @@ struct CsvBuilder<'a> {
     warnings: Vec<SkinLoadWarning>,
     sources: Vec<JsonValue>,
     source_paths: Vec<Option<String>>,
+    deferred_continue_slots: BTreeSet<usize>,
     transparent_color: [u8; 3],
     inherited_assets: crate::Lr2ContinueAssets,
     fonts: Vec<JsonValue>,
@@ -213,7 +217,7 @@ struct CsvBuilder<'a> {
     destinations: Vec<JsonValue>,
     current: Option<CurrentObject>,
     current_kind: String,
-    current_by_kind: HashMap<String, (Option<CurrentObject>, bool)>,
+    current_by_kind: HashMap<String, CurrentObject>,
     conditional_ops: Vec<i32>,
     conditional_not_ops: Vec<Lr2Condition>,
     runtime_option_aliases: HashMap<i32, Lr2Condition>,
@@ -221,7 +225,6 @@ struct CsvBuilder<'a> {
     lr2_gauge_id: Option<String>,
     lr2_gauge_add_x: i32,
     lr2_gauge_add_y: i32,
-    current_has_destination: bool,
     note_marker_inserted: bool,
     next_id: usize,
     remap_single_play_2p_lanes: bool,
@@ -335,6 +338,15 @@ pub(super) fn load_lr2_csv_skin_value_with_path_context(
     tracing::debug!(path = %path.display(), "lr2 skin header load complete");
     apply_default_play_header_items(&mut header);
     apply_selected_header_options(&mut header, options);
+    // Keep the internal options and both CSV passes on the same mode.
+    // The header supplies the fallback when no LR2 chart mode is available.
+    if matches!(header.skin_type, 0..=4 | 12 | 13) {
+        for id in 160..=164 {
+            if let Some(&enabled) = runtime_options.get(&id) {
+                header.selected_ops.insert(id, enabled);
+            }
+        }
+    }
     let mut builder = CsvBuilder::with_path_context(context, header, files);
     builder.inherited_assets = inherited_assets.clone();
     tracing::debug!(path = %path.display(), "lr2 skin command file read begin");
@@ -460,15 +472,7 @@ fn load_header_with_context(
             continue;
         }
         match line.command.as_str() {
-            "SETOPTION" => {
-                let condition = processor.active_runtime_condition();
-                if condition.op.is_empty() && condition.not.is_empty() {
-                    processor.assign_option(
-                        parse_i32(line.fields.get(1)),
-                        parse_i32(line.fields.get(2)) >= 1,
-                    );
-                }
-            }
+            "SETOPTION" => processor.set_option(line, None)?,
             "RESOLUTION" => {
                 (header.w, header.h) = lr2_resolution(line);
                 header.resolution_fixed = true;
@@ -649,8 +653,8 @@ fn apply_derived_play_options(header: &mut Header) {
         header.selected_ops.entry(op).or_insert(false);
     }
     let mode_op = match header.skin_type {
-        0 | 12 | 13 => Some(160),
-        1 => Some(161),
+        0 | 12 => Some(160),
+        1 | 13 => Some(161),
         2 => Some(162),
         3 => Some(163),
         4 => Some(164),

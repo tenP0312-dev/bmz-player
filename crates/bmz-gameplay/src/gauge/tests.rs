@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn kaleid_death_points_survive_auto_shift_and_exclude_carried_zero() {
+    let mut state = GaugeState::new_auto_shift(260.0, 500);
+    let point = |notes| {
+        Some(GaugeDeathPoint {
+            time: bmz_core::time::TimeUs(1000 * i64::from(notes)),
+            past_notes: notes,
+        })
+    };
+    let death = |state: &GaugeState, kind| {
+        state.gauges.iter().find(|g| g.definition.gauge_type == kind).unwrap().death_point
+    };
+    state.apply_judge_at(Judge::Poor, 1.0, point(4));
+    assert_eq!(death(&state, GaugeType::Hazard), point(4));
+    assert_ne!(state.selected, GaugeType::Hazard);
+    assert_eq!(death(&state, GaugeType::Hard), None);
+    state.apply_mine_at(200.0, point(5));
+    assert_eq!(death(&state, GaugeType::Hazard), point(4));
+    assert_eq!(death(&state, GaugeType::Hard), point(5));
+    assert_eq!(death(&state, GaugeType::Normal), None);
+
+    let mut stage = GaugeState::new(GaugeType::Class, 260.0, 500);
+    stage.set_initial_values(&[
+        GaugeCarryValue { gauge_type: GaugeType::Class, value: 0.0 },
+        GaugeCarryValue { gauge_type: GaugeType::ExClass, value: 0.1 },
+    ]);
+    stage.apply_hcn_drain_at(point(10));
+    stage.apply_mine_at(200.0, point(12));
+    assert_eq!(death(&stage, GaugeType::Class), None);
+    assert_eq!(death(&stage, GaugeType::ExClass), point(10));
+    assert_eq!(death(&stage, GaugeType::ExHardClass), point(12));
+}
+
+#[test]
 fn default_gauge_total_matches_beatoraja_formula() {
     assert_eq!(default_gauge_total(0), 260.0);
     assert_eq!(default_gauge_total(100), 260.0);
@@ -306,6 +339,56 @@ fn class_gauges_drain_strictly_more_than_normal() {
     // Bad index = 3. Each tier should drain at least as hard as Class.
     assert!(class.values[3] >= exclass.values[3]);
     assert!(exclass.values[3] >= exhardclass.values[3]);
+}
+
+#[test]
+fn keyboard_gauge_progression_follows_each_rules_total_and_penalties() {
+    use bmz_chart::model::ChartMetadata;
+    for mode in [KeyMode::K24, KeyMode::K48] {
+        let mut metadata = ChartMetadata {
+            key_mode: mode,
+            bmson_total_percent: Some(100.0),
+            ..Default::default()
+        };
+        assert_eq!(GaugeProperty::from_keymode(mode), GaugeProperty::Keyboard);
+        assert_eq!(gauge_total_for_play(&metadata, 1, RuleMode::Beatoraja), 300.0);
+        for (rule, total, init, border, bad, poor) in [
+            (RuleMode::Beatoraja, 507.0, 20.0, 70.0, 2.0, 4.0),
+            (RuleMode::Lr2Oraja, 352.0, 20.0, 80.0, 4.0, 6.0),
+            (RuleMode::Dx, 7605.0 / 16.5, 22.0, 80.0, 2.0, 6.0),
+        ] {
+            let actual = gauge_total_for_play(&metadata, 1000, rule);
+            assert!((actual - total).abs() < 0.00001);
+            let prop = GaugeProperty::for_rule_mode(mode, rule, None);
+            let mut gauge = GaugeState::new_with_property_and_rule_mode_and_keymode(
+                GaugeType::Normal,
+                actual,
+                1000,
+                prop,
+                rule,
+                mode,
+            );
+            assert_eq!(gauge.current().definition.border, border);
+            assert_eq!(gauge.current().value, init);
+            let inc = total as f32 / 1000.0;
+            let mut expected = init;
+            for (judge, delta) in [
+                (Judge::PGreat, inc),
+                (Judge::Great, inc),
+                (Judge::Good, inc * 0.5),
+                (Judge::Bad, -bad),
+                (Judge::Poor, -poor),
+                (Judge::EmptyPoor, -2.0),
+            ] {
+                gauge.apply_judge(judge, 1.0);
+                expected += delta;
+                assert!((gauge.current().value - expected).abs() < 0.0001, "{rule:?} {judge:?}");
+            }
+        }
+        metadata.bmson_total_percent = Some(150.0);
+        assert_eq!(gauge_total_for_play(&metadata, 1000, RuleMode::Beatoraja), 760.5);
+        assert_eq!(gauge_total_for_play(&metadata, 1000, RuleMode::Lr2Oraja), 528.0);
+    }
 }
 
 #[test]

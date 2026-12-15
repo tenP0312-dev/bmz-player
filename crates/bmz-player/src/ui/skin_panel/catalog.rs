@@ -95,7 +95,7 @@ pub(in crate::ui) fn show_bundled_skin_origin_cached(
 }
 
 pub(in crate::ui) fn skin_catalog_has_non_bundled_candidate(skin_catalog: &SkinCatalog) -> bool {
-    let groups: [&[SkinCandidate]; 14] = [
+    let groups: [&[SkinCandidate]; 17] = [
         &skin_catalog.select,
         &skin_catalog.decide,
         &skin_catalog.play4,
@@ -106,14 +106,41 @@ pub(in crate::ui) fn skin_catalog_has_non_bundled_candidate(skin_catalog: &SkinC
         &skin_catalog.play9,
         &skin_catalog.play10,
         &skin_catalog.play14,
+        &skin_catalog.play24,
+        &skin_catalog.play48,
         &skin_catalog.battle5,
         &skin_catalog.battle7,
+        &skin_catalog.battle24,
         &skin_catalog.result,
         &skin_catalog.course_result,
     ];
     groups.iter().any(|candidates| {
         candidates.iter().any(|candidate| candidate.origin != SkinCandidateOrigin::Bundled)
     })
+}
+
+pub(super) fn slot_candidates(catalog: &SkinCatalog, slot: SkinSlot) -> &[SkinCandidate] {
+    match slot {
+        SkinSlot::Select => &catalog.select,
+        SkinSlot::Decide => &catalog.decide,
+        SkinSlot::Title => &catalog.title,
+        SkinSlot::ModeSelect => &catalog.mode_select,
+        SkinSlot::Play4 => &catalog.play4,
+        SkinSlot::Play5 => &catalog.play5,
+        SkinSlot::Play6 => &catalog.play6,
+        SkinSlot::Play7 => &catalog.play7,
+        SkinSlot::Play8 => &catalog.play8,
+        SkinSlot::Play9 => &catalog.play9,
+        SkinSlot::Play10 => &catalog.play10,
+        SkinSlot::Play14 => &catalog.play14,
+        SkinSlot::Play24 => &catalog.play24,
+        SkinSlot::Play48 => &catalog.play48,
+        SkinSlot::Battle5 => &catalog.battle5,
+        SkinSlot::Battle7 => &catalog.battle7,
+        SkinSlot::Battle24 => &catalog.battle24,
+        SkinSlot::Result => &catalog.result,
+        SkinSlot::CourseResult => &catalog.course_result,
+    }
 }
 
 pub(in crate::ui) fn skin_slot_path(skin: &SkinConfig, slot: SkinSlot) -> &str {
@@ -130,8 +157,11 @@ pub(in crate::ui) fn skin_slot_path(skin: &SkinConfig, slot: SkinSlot) -> &str {
         SkinSlot::Play9 => &skin.play9,
         SkinSlot::Play10 => &skin.play10,
         SkinSlot::Play14 => &skin.play14,
+        SkinSlot::Play24 => &skin.play24,
+        SkinSlot::Play48 => &skin.play48,
         SkinSlot::Battle5 => &skin.battle5,
         SkinSlot::Battle7 => &skin.battle7,
+        SkinSlot::Battle24 => &skin.battle24,
         SkinSlot::Result => &skin.result,
         SkinSlot::CourseResult => &skin.course_result,
     }
@@ -151,8 +181,11 @@ pub(in crate::ui) fn skin_slot_path_mut(skin: &mut SkinConfig, slot: SkinSlot) -
         SkinSlot::Play9 => &mut skin.play9,
         SkinSlot::Play10 => &mut skin.play10,
         SkinSlot::Play14 => &mut skin.play14,
+        SkinSlot::Play24 => &mut skin.play24,
+        SkinSlot::Play48 => &mut skin.play48,
         SkinSlot::Battle5 => &mut skin.battle5,
         SkinSlot::Battle7 => &mut skin.battle7,
+        SkinSlot::Battle24 => &mut skin.battle24,
         SkinSlot::Result => &mut skin.result,
         SkinSlot::CourseResult => &mut skin.course_result,
     }
@@ -175,8 +208,11 @@ pub(in crate::ui) fn skin_slot_options_mut(
         SkinSlot::Play9 => &mut skin.play9_options,
         SkinSlot::Play10 => &mut skin.play10_options,
         SkinSlot::Play14 => &mut skin.play14_options,
+        SkinSlot::Play24 => &mut skin.play24_options,
+        SkinSlot::Play48 => &mut skin.play48_options,
         SkinSlot::Battle5 => &mut skin.battle5_options,
         SkinSlot::Battle7 => &mut skin.battle7_options,
+        SkinSlot::Battle24 => &mut skin.battle24_options,
         SkinSlot::Result => &mut skin.result_options,
         SkinSlot::CourseResult => &mut skin.course_result_options,
     }
@@ -199,8 +235,11 @@ pub(in crate::ui) fn skin_slot_files_mut(
         SkinSlot::Play9 => &mut skin.play9_files,
         SkinSlot::Play10 => &mut skin.play10_files,
         SkinSlot::Play14 => &mut skin.play14_files,
+        SkinSlot::Play24 => &mut skin.play24_files,
+        SkinSlot::Play48 => &mut skin.play48_files,
         SkinSlot::Battle5 => &mut skin.battle5_files,
         SkinSlot::Battle7 => &mut skin.battle7_files,
+        SkinSlot::Battle24 => &mut skin.battle24_files,
         SkinSlot::Result => &mut skin.result_files,
         SkinSlot::CourseResult => &mut skin.course_result_files,
     }
@@ -223,8 +262,11 @@ pub(in crate::ui) fn skin_slot_offsets_mut(
         SkinSlot::Play9 => &mut skin.play9_offsets,
         SkinSlot::Play10 => &mut skin.play10_offsets,
         SkinSlot::Play14 => &mut skin.play14_offsets,
+        SkinSlot::Play24 => &mut skin.play24_offsets,
+        SkinSlot::Play48 => &mut skin.play48_offsets,
         SkinSlot::Battle5 => &mut skin.battle5_offsets,
         SkinSlot::Battle7 => &mut skin.battle7_offsets,
+        SkinSlot::Battle24 => &mut skin.battle24_offsets,
         SkinSlot::Result => &mut skin.result_offsets,
         SkinSlot::CourseResult => &mut skin.course_result_offsets,
     }
@@ -244,8 +286,11 @@ pub(in crate::ui) fn skin_slot_history_key(slot: SkinSlot, path: &str) -> String
         SkinSlot::Play9 => "play9",
         SkinSlot::Play10 => "play10",
         SkinSlot::Play14 => "play14",
+        SkinSlot::Play24 => "play24",
+        SkinSlot::Play48 => "play48",
         SkinSlot::Battle5 => "battle5",
         SkinSlot::Battle7 => "battle7",
+        SkinSlot::Battle24 => "battle24",
         SkinSlot::Result => "result",
         SkinSlot::CourseResult => "course_result",
     };
@@ -269,52 +314,13 @@ pub(in crate::ui) fn switch_skin_slot(
 }
 
 pub(super) fn skin_history_path(app_paths: &AppPaths, skin: &SkinConfig, path: &str) -> String {
-    let path = path.trim();
-    let Some(resolved) = app_paths.resolve_optional_path_ref(path).ok().flatten() else {
-        return path.to_owned();
-    };
-    let grant = if skin.external_access.is_empty() {
-        None
-    } else {
-        app_paths.skin_access_key(&resolved).ok().and_then(|key| skin.external_access.get(&key))
-    };
-    let (entry, fallback) = if let Some(grant) = grant {
-        // Keep the identity pinned to the approved file even when the link is unavailable.
-        let entry = Path::new(&grant.entry);
-        if !entry.is_absolute() {
-            return path.to_owned();
+    app_paths.skin_history_path(path, |resolved| {
+        if skin.external_access.is_empty() {
+            return None;
         }
-        (entry, grant.entry.as_str())
-    } else {
-        (resolved.as_path(), path)
-    };
-    let reference = if path.starts_with(RESOURCE_PATH_PREFIX) {
-        app_paths.resource_path_ref(entry).or_else(|| app_paths.data_path_ref(entry))
-    } else if path.starts_with(DATA_PATH_PREFIX) {
-        app_paths.data_path_ref(entry).or_else(|| app_paths.resource_path_ref(entry))
-    } else {
-        let data = app_paths.data_path_ref(entry);
-        let resource = app_paths.resource_path_ref(entry);
-        match (data, resource) {
-            (Some(data), Some(resource)) => {
-                let data_relative = data.strip_prefix(DATA_PATH_PREFIX).unwrap_or_default();
-                let resource_relative =
-                    resource.strip_prefix(RESOURCE_PATH_PREFIX).unwrap_or_default();
-                // A shared root is listed as bundled. A nested resource root may
-                // also be the only one that lists the skin in its catalog.
-                if data_relative == resource_relative
-                    || (resource_relative.starts_with("skins/")
-                        && !data_relative.starts_with("skins/"))
-                {
-                    Some(resource)
-                } else {
-                    Some(data)
-                }
-            }
-            (data, resource) => data.or(resource),
-        }
-    };
-    reference.unwrap_or_else(|| fallback.to_owned())
+        let key = app_paths.skin_access_key(resolved).ok()?;
+        Some(&skin.external_access.get(&key)?.entry)
+    })
 }
 
 fn save_skin_slot_history(skin: &mut SkinConfig, slot: SkinSlot, path: &str) {
@@ -376,12 +382,70 @@ fn restore_skin_slot_history(skin: &mut SkinConfig, slot: SkinSlot, app_paths: &
     *skin_slot_offsets_mut(skin, slot) = entry.offsets;
 }
 use super::*;
-use crate::paths::{DATA_PATH_PREFIX, RESOURCE_PATH_PREFIX};
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::profile_config::SkinAccessGrant;
+
+    #[test]
+    fn switching_after_rebase_does_not_overwrite_an_existing_destination_history() {
+        use crate::paths::rebase::{PathRebaser, RebaseReport, SkinRefs, rebase_profile_text};
+        let temp = tempfile::tempdir().unwrap();
+        let paths = app_paths(&temp);
+        let old = temp.path().join("old");
+        let path = crate::paths::normalize_library_path(&old.join("skins/a").to_string_lossy());
+        let text = format!(
+            r#"
+[skin]
+select = "{path}"
+play7 = "{path}"
+[skin.select_options]
+mode = "active"
+[skin.select_files]
+notes = "old.png"
+[[skin.select_offsets]]
+id = 20
+x = 10
+[skin.history."select::{path}".options]
+mode = "old"
+[skin.history."select::data:skins/a".options]
+mode = "new"
+[skin.history."select::data:skins/a".files]
+notes = "new.png"
+"#
+        );
+        // 保存するパスは絶対パスでも、画面は data: を履歴のキーに使う。
+        let rebaser =
+            PathRebaser::new(&old.join("skins"), &paths.data_dir.join("skins"), SkinRefs::Absolute)
+                .with_skin_paths(&paths)
+                .unwrap();
+        let updated =
+            rebase_profile_text(&text, &rebaser, &mut RebaseReport::default()).unwrap().unwrap();
+        let doc: toml::Table = toml::from_str(&updated).unwrap();
+        let mut skin: SkinConfig = doc["skin"].clone().try_into().unwrap();
+        assert_eq!(
+            skin.select,
+            crate::paths::normalize_library_path(&paths.data_dir.join("skins/a").to_string_lossy())
+        );
+        assert_eq!(skin.play7, skin.select);
+        assert_eq!(skin.select_options["mode"], "new");
+        assert_eq!(skin.select_files["notes"], "new.png");
+        assert!(skin.select_offsets.is_empty());
+        assert!(switch_skin_slot(
+            &mut skin,
+            SkinSlot::Select,
+            &paths,
+            "resource:skins/default".into()
+        ));
+        let mut skin: SkinConfig = toml::from_str(&toml::to_string(&skin).unwrap()).unwrap();
+        assert!(switch_skin_slot(&mut skin, SkinSlot::Select, &paths, "data:skins/a".into()));
+        assert_eq!(skin.select_options["mode"], "new");
+        let previous = &skin.history[&format!("select::{path}")];
+        assert_eq!(previous.options["mode"], "active");
+        assert_eq!(previous.files["notes"], "old.png");
+        assert_eq!(previous.offsets[0].x, 10);
+    }
 
     #[test]
     fn dotted_roots_restore_options_files_and_offsets_from_legacy_paths() {

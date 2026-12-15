@@ -1,4 +1,6 @@
 //! 採点の自然確定と、確定後に結果が変わらないことの回帰テスト。
+#[path = "result_settlement/ghost.rs"]
+mod ghost;
 #[path = "result_settlement/hold_timing.rs"]
 mod hold_timing;
 #[path = "result_settlement/negative_offset.rs"]
@@ -301,6 +303,21 @@ fn batched_live_hcn_regrab_suppresses_empty_poor_and_keeps_the_mine_hit() {
 }
 
 #[test]
+fn manual_ready_release_does_not_clear_a_replay_hold_after_seek() {
+    let (mut s, backend) = dx_human_session(tap_chart(TimeUs(1_000_000)), 0);
+    let mut recorded = ReplayRecorder::default();
+    recorded.record(human_press(TimeUs(100_000)));
+    s.replay_player = Some(ReplayPlayer::new(recorded.events));
+    prepare_viewer_seek(&mut s, TimeUs(200_000));
+    let lane = Lane::Key1.index();
+    assert_eq!(s.lane_keyon_started_at[lane], Some(TimeUs(100_000)));
+    backend.release();
+    drain_pre_ready_visual_inputs(&mut s, TimeUs(200_000));
+    assert_eq!(s.lane_keyon_started_at[lane], Some(TimeUs(100_000)));
+    assert!(s.lane_key_hold[lane].is_held());
+}
+
+#[test]
 fn mine_passage_uses_timestamped_edges_in_live_play_and_replay() {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Playback {
@@ -457,6 +474,23 @@ fn opponent_keeps_no_good_after_recalculating_replay_windows() {
         Some(independent_replay(rival, ReplayPlayer::new(recorder.events)));
     advance_at(&mut session, &mut TestAudio::default(), 1_080_000);
     assert_eq!(session.opponent.independent.unwrap().score.judges.slow_bad, 1);
+}
+
+#[test]
+fn kaleid_death_point_uses_the_scoring_event_not_the_sampling_time() {
+    let time = TimeUs(1_000_000);
+    let (mut session, _) = dx_human_session(tap_chart(time), 0);
+    let frame = advance_at(&mut session, &mut TestAudio::default(), 2_000_000);
+    let hazard = session
+        .gauge
+        .gauges
+        .iter()
+        .find(|g| g.definition.gauge_type == bmz_core::clear::GaugeType::Hazard)
+        .unwrap();
+    let point = hazard.death_point.unwrap();
+    assert_eq!(point.time, frame.judgements[0].time);
+    assert_eq!(point.past_notes, 1);
+    assert!(session.gauge.current().death_point.is_none());
 }
 
 #[test]
@@ -731,6 +765,170 @@ fn full_replay_settles_only_after_the_processed_tick_passes_the_window() {
 }
 
 #[test]
+fn replay_settlement_releases_only_unpaired_directions_without_changing_results() {
+    use InputKind::{Press, Release};
+    use ScratchDirection::{Down, Up};
+    let event = |lane, kind, time, scratch_direction| bmz_core::replay::ReplayEvent {
+        applied_after: None,
+        lane,
+        kind,
+        time: TimeUs(time),
+        device_kind: InputDeviceKind::Keyboard,
+        scratch_direction,
+    };
+    let mut audio = TestAudio::default();
+    let mut baseline = None;
+    for complete in [true, false] {
+        let (mut s, _) = dx_human_session(with_trailing_invisible(tap_chart(TimeUs(1_000_000))), 0);
+        let mut events = vec![
+            event(Lane::Key1, Press, 1_000_000, None),
+            event(Lane::Scratch, Press, 1_010_000, Some(Up)),
+            event(Lane::Scratch, Press, 1_020_000, Some(Down)),
+        ];
+        if complete {
+            events.push(event(Lane::Key1, Release, 1_250_000, None));
+            events.push(event(Lane::Scratch, Release, 1_260_000, Some(Down)));
+        }
+        events.push(event(Lane::Scratch, Release, 1_300_000, Some(Up)));
+        events.push(event(Lane::Key1, Press, 1_400_000, None));
+        if complete {
+            events.push(event(Lane::Key1, Release, 1_500_000, None));
+        }
+        s.replay_player = Some(ReplayPlayer::new(events.clone()));
+        let key = Lane::Key1.index();
+        let scratch = Lane::Scratch.index();
+        advance_at(&mut s, &mut audio, 1_200_000);
+        assert_eq!(s.scoring_closed_at, None);
+        assert_eq!(s.lane_keyon_started_at[key], Some(TimeUs(1_000_000)));
+        let frame = advance_at(&mut s, &mut audio, 1_201_000);
+        assert_eq!(s.scoring_closed_at, Some(TimeUs(1_201_000)));
+        assert!(frame.judgements.is_empty());
+        assert!(
+            !frame.skin_events.iter().any(|e| matches!(e.kind, SkinRuntimeEventKind::Input(_)))
+        );
+        assert_eq!(s.replay_player.as_ref().unwrap().next_index, 3);
+        assert_eq!(s.lane_keyoff_started_at[key], (!complete).then_some(TimeUs(1_201_000)));
+        assert_eq!(s.lane_key_hold[scratch].direction, Some(if complete { Down } else { Up }));
+        assert_eq!(s.lane_keyoff_started_at[scratch], None);
+        advance_at(&mut s, &mut audio, 1_300_000);
+        assert_eq!(s.lane_keyoff_started_at[scratch], Some(TimeUs(1_300_000)));
+        assert!(!s.lane_key_hold[scratch].is_held());
+        assert_eq!(
+            s.lane_keyoff_started_at[key],
+            Some(TimeUs(if complete { 1_250_000 } else { 1_201_000 }))
+        );
+        let released = s.lane_keyoff_started_at[key];
+        for now in [1_400_000, 1_500_000] {
+            let frame = advance_at(&mut s, &mut audio, now);
+            assert_eq!(s.lane_keyon_started_at[key], None);
+            assert_eq!(s.lane_keyoff_started_at[key], released);
+            assert!(
+                !frame.skin_events.iter().any(|e| matches!(e.kind, SkinRuntimeEventKind::Input(_)))
+            );
+        }
+        assert_eq!(s.replay_player.as_ref().unwrap().next_index, events.len());
+        assert_eq!(s.replay_player.as_ref().unwrap().events, events);
+        assert!(s.replay_recorder.events.is_empty());
+        let result = (
+            format!("{:?}", s.score),
+            s.result_judgements.clone(),
+            s.gauge.carry_values(),
+            s.display_max_combo(),
+        );
+        assert_eq!(baseline.get_or_insert_with(|| result.clone()), &result);
+    }
+}
+
+#[test]
+fn post_settlement_scratch_ignores_both_edges_of_an_unheld_direction() {
+    for projected in [false, true] {
+        let mut chart = tap_chart(TimeUs(1_000_000));
+        if projected {
+            chart.metadata.key_mode = KeyMode::K9;
+        }
+        let (mut s, _) = dx_human_session(chart, 0);
+        let lane = if projected { Lane::Key8 } else { Lane::Scratch };
+        if projected {
+            let mut mapping = Lane::ALL;
+            mapping[Lane::Scratch.index()] = Lane::Key9;
+            s.replay_lane_projection = Some(ReplayLaneProjection {
+                record_to_source: [None; LANE_COUNT],
+                playback_to_chart: mapping,
+                playback_scratch_lane_mask: Lane::ALL.map(|l| matches!(l, Lane::Key8 | Lane::Key9)),
+                active_playback_scratch_lane: Some(lane),
+            });
+        }
+        let edge = |kind, direction, time| bmz_core::replay::ReplayEvent {
+            applied_after: None,
+            lane: Lane::Scratch,
+            kind,
+            time: TimeUs(time),
+            device_kind: InputDeviceKind::Controller,
+            scratch_direction: Some(direction),
+        };
+        s.replay_player = Some(ReplayPlayer::new(vec![
+            edge(InputKind::Press, ScratchDirection::Down, 110),
+            edge(InputKind::Release, ScratchDirection::Down, 120),
+            edge(InputKind::Release, ScratchDirection::Up, 130),
+        ]));
+        let i = lane.index();
+        s.lane_key_hold[i].update(InputKind::Press, Some(ScratchDirection::Up));
+        s.lane_keyon_started_at[i] = Some(TimeUs(10));
+        super::super::input::release_unpaired_replay_keys(&mut s, TimeUs(100));
+        present_inputs_after_scoring_closed(&mut s, TimeUs(120));
+        assert_eq!(s.lane_keyon_started_at[i], Some(TimeUs(10)));
+        assert!(s.pending_skin_events.is_empty());
+        present_inputs_after_scoring_closed(&mut s, TimeUs(130));
+        assert_eq!(s.lane_keyoff_started_at[i], Some(TimeUs(130)));
+        assert_eq!(s.pending_skin_events.len(), 1);
+    }
+}
+
+#[test]
+fn replay_cleanup_respects_live_lanes_and_projected_scratch_releases() {
+    let mut chart = tap_chart(TimeUs(1_000_000));
+    chart.metadata.key_mode = KeyMode::K14;
+    let (mut s, _) = dx_human_session(chart, 0);
+    let mut mask = [false; LANE_COUNT];
+    mask[Lane::Scratch2.index()] = true;
+    s.replay_lane_mask = Some(mask);
+    s.replay_player = Some(ReplayPlayer::default());
+    for lane in [Lane::Scratch, Lane::Scratch2] {
+        s.lane_key_hold[lane.index()].update(InputKind::Press, Some(ScratchDirection::Up));
+        s.lane_keyon_started_at[lane.index()] = Some(TimeUs(10));
+    }
+    s.state = PlayState::Failed;
+    advance_at(&mut s, &mut TestAudio::default(), 100);
+    assert_eq!(s.lane_keyon_started_at[Lane::Scratch.index()], Some(TimeUs(10)));
+    assert_eq!(s.lane_keyoff_started_at[Lane::Scratch2.index()], Some(TimeUs(100)));
+    assert!(!s.lane_key_hold[Lane::Scratch2.index()].is_held());
+
+    let mut chart = tap_chart(TimeUs(1_000_000));
+    chart.metadata.key_mode = KeyMode::K9;
+    let (mut s, _) = dx_human_session(chart, 0);
+    s.replay_lane_projection = Some(ReplayLaneProjection {
+        record_to_source: [None; LANE_COUNT],
+        playback_to_chart: Lane::ALL,
+        playback_scratch_lane_mask: [false; LANE_COUNT],
+        active_playback_scratch_lane: Some(Lane::Key9),
+    });
+    s.replay_player = Some(ReplayPlayer::new(vec![bmz_core::replay::ReplayEvent {
+        applied_after: None,
+        lane: Lane::Scratch,
+        kind: InputKind::Release,
+        time: TimeUs(200),
+        device_kind: InputDeviceKind::Keyboard,
+        scratch_direction: None,
+    }]));
+    s.lane_key_hold[Lane::Key9.index()].update(InputKind::Press, None);
+    s.lane_keyon_started_at[Lane::Key9.index()] = Some(TimeUs(10));
+    super::super::input::release_unpaired_replay_keys(&mut s, TimeUs(100));
+    assert_eq!(s.lane_keyon_started_at[Lane::Key9.index()], Some(TimeUs(10)));
+    present_inputs_after_scoring_closed(&mut s, TimeUs(200));
+    assert_eq!(s.lane_keyoff_started_at[Lane::Key9.index()], Some(TimeUs(200)));
+}
+
+#[test]
 fn settled_scoring_ignores_old_inputs_offset_changes_and_late_stop_requests() {
     let (mut session, keys) = dx_human_session(with_trailing_invisible(tap_chart(TimeUs(0))), 0);
     let mut audio = TestAudio::default();
@@ -877,6 +1075,59 @@ fn normal_gauge_hcn_session() -> (GameSession, SharedBackend) {
     let (mut play, keys) = hcn_regrab_session(RuleMode::Beatoraja, false);
     play.gauge = GaugeState::new(GaugeType::Normal, 120.0, play.scored_total_notes);
     (play, keys)
+}
+
+#[test]
+fn pending_scratch_edges_keep_their_own_origin_until_delivery() {
+    let (mut live, keys) = dx_human_session(tap_chart(TimeUs(1_000_000)), 50_000);
+    let axis = PhysicalControl::GamepadButton("Axis2+".into());
+    let binding = LaneBinding {
+        entries: [PhysicalControl::KeyboardKey("Z".into()), axis.clone()]
+            .into_iter()
+            .map(|control| BindingEntry {
+                device: None,
+                control,
+                lane: Lane::Scratch,
+                scratch_direction: Some(ScratchDirection::Up),
+            })
+            .collect(),
+    };
+    live.input_system.translator =
+        Box::new(DefaultInputTranslator { binding }.with_key_lane_merging());
+    let mut audio = TestAudio::default();
+    keys.press();
+    advance_at(&mut live, &mut audio, 100_000);
+    keys.0.lock().unwrap().push(DeviceInputEvent {
+        device: DeviceId(2),
+        control: axis,
+        kind: InputKind::Press,
+        timestamp: DeviceTimestamp::Unknown,
+        bounce_policy: crate::input::backend::InputBouncePolicy::AnalogScratch,
+    });
+    advance_at(&mut live, &mut audio, 120_000);
+    advance_at(&mut live, &mut audio, 150_000);
+    let i = Lane::Scratch.index();
+    assert!(live.lane_key_hold[i].is_held());
+    assert!(!live.lane_key_hold[i].is_analog());
+    advance_at(&mut live, &mut audio, 170_000);
+    assert!(live.lane_key_hold[i].is_analog());
+    keys.0.lock().unwrap().push(DeviceInputEvent {
+        device: DeviceId(2),
+        control: PhysicalControl::GamepadButton("Axis2+".into()),
+        kind: InputKind::Release,
+        timestamp: DeviceTimestamp::Unknown,
+        bounce_policy: crate::input::backend::InputBouncePolicy::AnalogScratch,
+    });
+    advance_at(&mut live, &mut audio, 180_000);
+    advance_at(&mut live, &mut audio, 230_000);
+    assert!(!live.lane_key_hold[i].is_analog());
+    assert!(live.lane_keyon_started_at[i].is_some());
+    assert!(live.lane_keyoff_started_at[i].is_none());
+    keys.release();
+    advance_at(&mut live, &mut audio, 240_000);
+    advance_at(&mut live, &mut audio, 290_000);
+    assert!(live.lane_keyon_started_at[i].is_none());
+    assert_eq!(live.lane_keyoff_started_at[i], Some(TimeUs(290_000)));
 }
 
 #[test]
@@ -1231,6 +1482,7 @@ fn missed_long_notes_keep_settlement_past_the_tail_in_every_mode() {
 
 fn independent_replay(rival: GameSession, replay: ReplayPlayer) -> BattleOpponentSession {
     BattleOpponentSession {
+        ghost: None,
         conditional: Default::default(),
         judge: rival.judge,
         chart: rival.chart,
@@ -1248,9 +1500,9 @@ fn independent_replay(rival: GameSession, replay: ReplayPlayer) -> BattleOpponen
         gauge_increase_started_at: None,
         gauge_max_started_at: None,
         full_combo_started_at: None,
-        lane_keyon_started_at: Default::default(),
-        lane_key_hold: Default::default(),
-        lane_hcn_timer: Default::default(),
+        lane_keyon_started_at: std::array::from_fn(|_| Default::default()),
+        lane_key_hold: std::array::from_fn(|_| Default::default()),
+        lane_hcn_timer: std::array::from_fn(|_| Default::default()),
         last_hcn_gauge_at: None,
     }
 }

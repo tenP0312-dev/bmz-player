@@ -38,6 +38,7 @@ pub(super) fn plan_result(
             table_text_fallback: snapshot.table_text_fallback.as_str(),
             difficulty_tables: &snapshot.difficulty_tables,
             ir_ranking: &snapshot.ir,
+            course_stage: snapshot.course_stage,
             course_titles: string_array_refs(&snapshot.course_titles),
             ..SkinTextState::default()
         };
@@ -93,6 +94,7 @@ pub fn result_skin_draw_state_for_document(
         [state.result_graph_begin_ms, state.result_graph_end_ms, state.result_update_score_ms] =
             snapshot.lr2_progress.timers(spec, state.elapsed_ms);
     }
+    state.skin_cursor_hidden = snapshot.skin_cursor_hidden;
     if let Some((x, y)) = snapshot.mouse_position {
         state.mouse_x = Some(x.clamp(0.0, 1.0) * document.w as f32);
         state.mouse_y = Some((1.0 - y.clamp(0.0, 1.0)) * document.h as f32);
@@ -192,12 +194,15 @@ pub(super) fn build_result_skin_draw_state(
         max_combo: snapshot.max_combo,
         judge_counts: snapshot.judge_counts,
         player_stats: snapshot.player_stats.clone(),
+        course_stage: snapshot.course_stage,
         course_result: snapshot.course_result,
         fast_slow_counts: Some(snapshot.fast_slow_counts),
         gauge,
         gauge_type,
         result_gauge_graph_type: Some(snapshot.result_gauge_graph_type),
+        result_gauge_deaths: snapshot.graph.gauge_deaths,
         result_panel: Some(snapshot.result_panel),
+        result_panel_changed_at_ms: snapshot.result_panel_changed_at_ms,
         result_favorite_chart: Some(snapshot.favorite_chart),
         result_favorite_song: Some(snapshot.favorite_song),
         hispeed_auto_adjust: snapshot.hispeed_auto_adjust,
@@ -254,6 +259,7 @@ pub(super) fn build_result_skin_draw_state(
         score_save_enabled: Some(snapshot.score_save_enabled),
         hit_error_ring: snapshot.graph.hit_error_ring.values,
         hit_error_ring_index: snapshot.graph.hit_error_ring.index,
+        hit_details: snapshot.graph.hit_error_ring.details,
         average_timing_ms: timing_stats.map(|stats| stats.0),
         average_duration_us,
         stddev_timing_ms: timing_stats.map(|stats| stats.1),

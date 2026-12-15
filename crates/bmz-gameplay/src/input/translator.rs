@@ -32,7 +32,26 @@ pub trait InputTranslator: Send {
         events: Vec<DeviceInputEvent>,
         ctx: &InputTimingContext<'_>,
     ) -> Vec<InputEvent> {
-        events.into_iter().filter_map(|event| self.translate(event, ctx)).collect()
+        self.translate_with_origin(events, ctx).into_iter().map(|(input, _)| input).collect()
+    }
+
+    fn order_events(&self, _events: &mut [DeviceInputEvent]) {}
+
+    /// Keep synthetic axis metadata attached to its edge across sorting and filtering.
+    fn translate_with_origin(
+        &mut self,
+        mut events: Vec<DeviceInputEvent>,
+        ctx: &InputTimingContext<'_>,
+    ) -> Vec<(InputEvent, bool)> {
+        self.order_events(&mut events);
+        events
+            .into_iter()
+            .filter_map(|event| {
+                let analog =
+                    event.bounce_policy == super::backend::InputBouncePolicy::AnalogScratch;
+                self.translate(event, ctx).map(|input| (input, analog))
+            })
+            .collect()
     }
 
     fn reset(&mut self) {}
@@ -45,7 +64,10 @@ pub struct DefaultInputTranslator {
 
 impl DefaultInputTranslator {
     pub fn with_key_lane_merging(self) -> KeyLaneInputTranslator {
-        KeyLaneInputTranslator { binding: self.binding, lanes: Default::default() }
+        KeyLaneInputTranslator {
+            binding: self.binding,
+            lanes: std::array::from_fn(|_| KeyLaneState::default()),
+        }
     }
 }
 
@@ -124,11 +146,7 @@ impl InputTranslator for KeyLaneInputTranslator {
         Some(input)
     }
 
-    fn translate_batch(
-        &mut self,
-        mut events: Vec<DeviceInputEvent>,
-        ctx: &InputTimingContext<'_>,
-    ) -> Vec<InputEvent> {
+    fn order_events(&self, events: &mut [DeviceInputEvent]) {
         // Events can arrive out of order from different devices. Compare only
         // successive events whose original timestamps share the monotonic clock.
         for run in events.chunk_by_mut(|first, second| {
@@ -140,7 +158,6 @@ impl InputTranslator for KeyLaneInputTranslator {
                 _ => 0,
             });
         }
-        events.into_iter().filter_map(|event| self.translate(event, ctx)).collect()
     }
 
     fn reset(&mut self) {
@@ -169,6 +186,7 @@ fn translate_bound_event(
 fn device_kind_for_control(control: &PhysicalControl) -> InputDeviceKind {
     match control {
         PhysicalControl::KeyboardKey(_) => InputDeviceKind::Keyboard,
+        PhysicalControl::Midi(_) => InputDeviceKind::Midi,
         PhysicalControl::GamepadButton(_) | PhysicalControl::HidButton(_) => {
             InputDeviceKind::Controller
         }
@@ -283,6 +301,44 @@ mod tests {
                 "rate={rate}"
             );
         }
+    }
+
+    #[test]
+    fn midi_keeps_source_and_capture_clock_for_replay() {
+        let clock = AudioClock::stopped(48_000);
+        let ctx = InputTimingContext {
+            audio_clock: &clock,
+            offsets: PlayOffsets { input_offset_us: 0, visual_offset_us: 0 },
+            timestamp_anchor: Some(InputTimestampAnchor {
+                monotonic_ns: 1_000_000,
+                audio_time: TimeUs(12_000),
+            }),
+        };
+        let control = PhysicalControl::Midi("Note60".into());
+        let mut translator = DefaultInputTranslator {
+            binding: LaneBinding {
+                entries: vec![BindingEntry {
+                    device: None,
+                    control: control.clone(),
+                    lane: Lane::Key1,
+                    scratch_direction: None,
+                }],
+            },
+        };
+        let input = translator
+            .translate(
+                DeviceInputEvent {
+                    device: DeviceId(1),
+                    control,
+                    kind: InputKind::Press,
+                    timestamp: DeviceTimestamp::MonotonicNs(3_000_000),
+                    bounce_policy: Default::default(),
+                },
+                &ctx,
+            )
+            .unwrap();
+        assert_eq!(input.device_kind, InputDeviceKind::Midi);
+        assert_eq!(input.time, TimeUs(14_000));
     }
 
     #[test]
@@ -407,6 +463,33 @@ mod tests {
             assert_eq!(translator.translate(release, &ctx).is_some(), should_emit);
         }
         assert!(translator.translate(press(1, x(), 30), &ctx).is_some());
+    }
+
+    #[test]
+    fn scratch_axis_metadata_follows_sorted_edges_without_changing_game_inputs() {
+        let clock = AudioClock::stopped(48_000);
+        let ctx = InputTimingContext {
+            audio_clock: &clock,
+            offsets: PlayOffsets { input_offset_us: 0, visual_offset_us: 0 },
+            timestamp_anchor: Some(InputTimestampAnchor { monotonic_ns: 0, audio_time: TimeUs(0) }),
+        };
+        let control = PhysicalControl::GamepadButton("Axis2+".into());
+        let up = Some(ScratchDirection::Up);
+        let mut translator = merge_key_lanes(vec![BindingEntry {
+            device: None,
+            control: control.clone(),
+            lane: Lane::Scratch,
+            scratch_direction: up,
+        }]);
+        let mut event = press(1, control, 10);
+        let digital = translator.translate(event.clone(), &ctx).unwrap();
+        event.bounce_policy = crate::input::backend::InputBouncePolicy::AnalogScratch;
+        let mut earlier = event.clone();
+        earlier.bounce_policy = Default::default();
+        earlier.timestamp = DeviceTimestamp::MonotonicNs(0);
+        let edges = translator.translate_with_origin(vec![event, earlier], &ctx);
+        assert_eq!(edges[0], (InputEvent { time: TimeUs(0), ..digital }, false));
+        assert_eq!(edges[1], (digital, true));
     }
 
     #[test]

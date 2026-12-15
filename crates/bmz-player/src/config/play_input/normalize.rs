@@ -3,6 +3,11 @@ use crate::config::profile_config::{GamepadScratchConfig, InputActionConfig};
 
 pub fn normalize_profile_input(input: &mut ProfileInputConfig) {
     migrate_legacy_analog_scratch_config(input);
+    for pad in [&mut input.gamepad1, &mut input.gamepad2] {
+        let scale = pad.analog_scratch_rotation_scale;
+        pad.analog_scratch_rotation_scale =
+            if scale.is_finite() { scale.clamp(0.01, 10.) } else { 1. };
+    }
     if !input.legacy_bindings.is_empty() {
         let (ui, play) = migrate_legacy_bindings(&input.legacy_bindings);
         if input.ui.bindings.is_empty() && !ui.is_empty() {
@@ -48,6 +53,13 @@ fn migrate_configurable_shortcut_bindings(ui: &mut crate::config::profile_config
     if ui.version < 5 {
         let keyboard_defaults = crate::config::profile_config::default_keyboard_bindings();
         normalize_select_digit_defaults(ui, &keyboard_defaults);
+    }
+    if ui.version < 7 {
+        for entry in crate::config::profile_config::default_midi_actions() {
+            if !ui.bindings.iter().any(|e| e.device == "midi" && e.action == entry.action) {
+                ui.bindings.push(entry);
+            }
+        }
     }
     ui.version = UI_INPUT_BINDING_VERSION;
 }
@@ -247,6 +259,7 @@ pub fn migrate_legacy_bindings(
             | LaneConfig::Key12
             | LaneConfig::Key13
             | LaneConfig::Key14 => play_14k.push(entry.clone()),
+            _ => {} // keyboard lanes did not exist in legacy flat bindings
         }
     }
 

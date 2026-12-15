@@ -1,7 +1,131 @@
 use super::*;
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DestinationId {
+    Number(i32),
+    Name(String),
+}
+
+pub fn result_destination_id(field: &str, name: &str) -> Option<i32> {
+    match (field, name) {
+        ("timer", "result_panel_graph_on") => Some(SKIN_TIMER_RESULT_PANEL_GRAPH_ON),
+        ("timer", "result_panel_graph_off") => Some(SKIN_TIMER_RESULT_PANEL_GRAPH_OFF),
+        ("timer", "result_panel_ranking_on") => Some(SKIN_TIMER_RESULT_PANEL_RANKING_ON),
+        ("timer", "result_panel_ranking_off") => Some(SKIN_TIMER_RESULT_PANEL_RANKING_OFF),
+        ("timer", "result_panel_change") => Some(SKIN_TIMER_RESULT_PANEL_CHANGE),
+        ("act", "result_panel_graph") => Some(SKIN_EVENT_RESULT_PANEL_GRAPH),
+        ("act", "result_panel_ranking") => Some(SKIN_EVENT_RESULT_PANEL_IR),
+        ("act", "result_panel_toggle") => Some(SKIN_EVENT_RESULT_PANEL_TOGGLE),
+        ("act", "result_ir_global") => Some(SKIN_EVENT_IR_SCOPE_GLOBAL),
+        ("act", "result_ir_rival") => Some(SKIN_EVENT_IR_SCOPE_RIVAL),
+        ("act", "result_ir_toggle") => Some(SKIN_EVENT_IR_SCOPE_TOGGLE),
+        _ => None,
+    }
+}
+
+fn deserialize_destination_id<'de, D: serde::Deserializer<'de>>(
+    field: &str,
+    deserializer: D,
+) -> Result<Option<i32>, D::Error> {
+    Option::<DestinationId>::deserialize(deserializer)?
+        .map(|value| match value {
+            DestinationId::Number(id) => Ok(id),
+            DestinationId::Name(name) => result_destination_id(field, &name).ok_or_else(|| {
+                serde::de::Error::custom(format!("unknown destination {field} {name}"))
+            }),
+        })
+        .transpose()
+}
+
+fn deserialize_result_timer<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i32>, D::Error> {
+    deserialize_destination_id("timer", deserializer)
+}
+
+fn deserialize_result_act<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i32>, D::Error> {
+    deserialize_destination_id("act", deserializer)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+pub struct SkinScratchAngleDef {
+    #[serde(flatten)]
+    pub common: ScratchRotation,
+    #[serde(default)]
+    pub player1: ScratchRotation,
+    #[serde(default)]
+    pub player2: ScratchRotation,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ScratchRotation {
+    pub idle: Option<f32>,
+    pub scratch: Option<f32>,
+    pub idle_direction: Option<IdleDirection>,
+    pub scratch_direction: Option<ScratchInputDirection>,
+    pub analog: Option<bool>,
+    pub analog_scale: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IdleDirection {
+    Clockwise,
+    Counterclockwise,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScratchInputDirection {
+    Normal,
+    Reverse,
+    Clockwise,
+    Counterclockwise,
+}
+
+impl SkinScratchAngleDef {
+    pub fn for_player(self, second: bool) -> ScratchRotation {
+        let side = if second { self.player2 } else { self.player1 };
+        ScratchRotation {
+            idle: side.idle.or(self.common.idle),
+            scratch: side.scratch.or(self.common.scratch),
+            idle_direction: side.idle_direction.or(self.common.idle_direction),
+            scratch_direction: side.scratch_direction.or(self.common.scratch_direction),
+            analog: side.analog.or(self.common.analog),
+            analog_scale: side.analog_scale.or(self.common.analog_scale),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct SkinNoteSetDef {
+    /// One-based note array positions, back to front.
+    #[serde(default, rename = "drawOrder")]
+    pub draw_order: Vec<i32>,
+    #[serde(default, rename = "lnstartActive", deserialize_with = "deserialize_skin_id_vec")]
+    pub lnstart_active: Vec<String>,
+    #[serde(default, rename = "lnendActive", deserialize_with = "deserialize_skin_id_vec")]
+    pub lnend_active: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_skin_id_vec")]
+    pub cnstart: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_skin_id_vec")]
+    pub cnend: Vec<String>,
+    #[serde(default, rename = "cnstartActive", deserialize_with = "deserialize_skin_id_vec")]
+    pub cnstart_active: Vec<String>,
+    #[serde(default, rename = "cnendActive", deserialize_with = "deserialize_skin_id_vec")]
+    pub cnend_active: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_skin_id_vec")]
+    pub cnbody: Vec<String>,
+    #[serde(default, rename = "cnbodyActive", deserialize_with = "deserialize_skin_id_vec")]
+    pub cnbody_active: Vec<String>,
+    #[serde(default, rename = "hcnstartActive", deserialize_with = "deserialize_skin_id_vec")]
+    pub hcnstart_active: Vec<String>,
+    #[serde(default, rename = "hcnendActive", deserialize_with = "deserialize_skin_id_vec")]
+    pub hcnend_active: Vec<String>,
     /// Qwilight uses signed, independent cap geometry and body overlap per lane.
     #[serde(default, rename = "qwilightGeometry")]
     pub qwilight_geometry: Vec<QwilightNoteGeometry>,
@@ -273,6 +397,8 @@ fn default_ambient_blur() -> f32 {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(remote = "Self")]
 pub struct SkinDestinationDef {
+    #[serde(default, rename = "fixedGap")]
+    pub fixed_gap: bool,
     #[serde(default, deserialize_with = "deserialize_skin_id")]
     pub id: String,
     #[serde(default)]
@@ -288,7 +414,7 @@ pub struct SkinDestinationDef {
     pub ambient_spread: f32,
     #[serde(default = "default_ambient_blur", rename = "ambientBlur")]
     pub ambient_blur: f32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_result_timer")]
     pub timer: Option<i32>,
     /// Lua destination timer callback、またはPeacefulPlay key loggerのruntime式。
     #[serde(default)]
@@ -341,7 +467,7 @@ pub struct SkinDestinationDef {
     #[serde(default)]
     pub draw: String,
     /// BMZ extension: make any destination, including text and panel, an event target.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_result_act")]
     pub act: Option<i32>,
     #[serde(default)]
     pub click: i32,

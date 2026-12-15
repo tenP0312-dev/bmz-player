@@ -1,8 +1,43 @@
 use super::*;
 
+/// Zero is the pending initial selection until the first IR task check.
+pub(super) fn resolved_result_panel(
+    current: i32,
+    config: bmz_render::skin::ResultPanelConfig,
+    available: bool,
+) -> i32 {
+    if available
+        && (current == 1
+            || (current == 0 && config.default == bmz_render::skin::ResultPanelDefault::Ranking))
+    {
+        1
+    } else {
+        2
+    }
+}
+
+pub(super) fn result_panel_action(
+    control: &ResolvedControl,
+    config: bmz_render::skin::ResultPanelConfig,
+) -> Option<ResultSkinClickAction> {
+    use bmz_render::skin::{ResultPanelArrows, ResultPanelToggle};
+    if let Some(panel) = result_panel_for_control(control) {
+        return match config.arrows {
+            ResultPanelArrows::Direct => Some(ResultSkinClickAction::SetPanel(panel)),
+            ResultPanelArrows::Toggle => Some(ResultSkinClickAction::TogglePanel),
+            ResultPanelArrows::None => None,
+        };
+    }
+    (control.is_e2() && config.toggle == ResultPanelToggle::E2Press)
+        .then_some(ResultSkinClickAction::TogglePanel)
+}
+
 pub(super) fn result_skin_click_action(event_id: i32) -> Option<ResultSkinClickAction> {
     match event_id {
         SKIN_EVENT_RESULT_PANEL_IR => Some(ResultSkinClickAction::SetPanel(1)),
+        bmz_render::skin::SKIN_EVENT_RESULT_PANEL_TOGGLE => {
+            Some(ResultSkinClickAction::TogglePanel)
+        }
         SKIN_EVENT_RESULT_PANEL_GRAPH => Some(ResultSkinClickAction::SetPanel(2)),
         SKIN_EVENT_IR_SCOPE_GLOBAL => Some(ResultSkinClickAction::SelectIrScope(
             crate::screens::result_ir::ResultRankingTab::Global,
@@ -162,6 +197,15 @@ pub(super) fn result_lua_runtime_number_values_for_summary(
     let difference = |current: u32, previous: u32| value(current).saturating_sub(value(previous));
     number_values.insert(71, value(summary.ex_score));
     number_values.insert(74, value(summary.total_notes));
+    if let Some(last) = summary.graph.gauge_deaths.last_measure {
+        number_values.insert(2302, value(last));
+    }
+    for (index, point) in summary.graph.gauge_deaths.points.iter().enumerate() {
+        if let Some(point) = point {
+            number_values.insert(2310 + index as i32, value(point.past_notes));
+            number_values.insert(2320 + index as i32, value(point.measure));
+        }
+    }
     // Lua skins choose number sheets while loading; use the same next-rank
     // calculation as rendering rather than letting ref 154 fall back to zero.
     let grade_state = bmz_render::skin::SkinDrawState {
@@ -327,6 +371,11 @@ pub(super) fn apply_course_result_lua_load_state(
         runtime_state.text_values.insert(150 + index as i32, title.clone());
     }
     insert_lr2_course_stage_options(runtime_state, course);
+    for (index, level) in course_stage_levels(course).into_iter().enumerate() {
+        if let Some(level) = level {
+            runtime_state.number_values.insert(250 + index as i32, i32::from(level));
+        }
+    }
     let course_result = course_result_skin_snapshot(course);
     runtime_state.number_values.insert(
         bmz_render::skin::SKIN_REF_BMZ_COURSE_STAGE_COUNT,
@@ -416,6 +465,10 @@ pub(super) fn apply_result_summary_lua_load_state(
     table_full: &str,
 ) {
     apply_chart_hashes_lua_load_state(runtime_state, summary.chart_md5, summary.chart_sha256);
+    runtime_state.event_index_values.insert(40, summary.gauge_type as i32);
+    for (index, point) in summary.graph.gauge_deaths.points.iter().enumerate() {
+        runtime_state.option_values.insert(2310 + index as i32, point.is_some());
+    }
     // Asset #IF branches must see the finished chart and score before decoding.
     // Share difficulty conversion and rank boundaries with Result rendering.
     let result_state = bmz_render::skin::SkinDrawState {
@@ -569,10 +622,7 @@ pub(super) fn lua_runtime_state_for_result(
     lane_scores: [Option<bmz_render::scene::ResultLaneScore>; LANE_COUNT],
     player_name: &str,
 ) -> bmz_skin::LuaLoadRuntimeState {
-    use bmz_render::skin::{
-        SKIN_REF_BMZ_LANE_BP_BASE, SKIN_REF_BMZ_LANE_NOTES_BASE, SKIN_REF_BMZ_LANE_RANK_BASE,
-        SKIN_TEXT_BMZ_LANE_EX_RATE_BASE,
-    };
+    use bmz_render::skin::SkinLaneValue;
 
     let ir_online = ir_name.is_some();
     let mut option_values = BTreeMap::new();
@@ -601,14 +651,13 @@ pub(super) fn lua_runtime_state_for_result(
         (1020, ir_name.unwrap_or_default().to_string()),
     ]);
     let count = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
-    for (index, score) in lane_scores.into_iter().enumerate() {
-        let offset = index as i32;
-        let rank = SKIN_REF_BMZ_LANE_RANK_BASE + offset;
+    for (lane, score) in Lane::ALL.into_iter().zip(lane_scores).take(key_mode.pattern_len()) {
+        let rank = SkinLaneValue::Rank.id(lane);
         number_values.extend([
-            (SKIN_REF_BMZ_LANE_NOTES_BASE + offset, score.map_or(i32::MIN, |s| count(s.notes))),
+            (SkinLaneValue::Notes.id(lane), score.map_or(i32::MIN, |s| count(s.notes))),
             (rank, score.and_then(|s| s.rank_index()).map_or(i32::MIN, |n| n as i32)),
             (
-                SKIN_REF_BMZ_LANE_BP_BASE + offset,
+                SkinLaneValue::Bp.id(lane),
                 score.and_then(|s| s.displayed_bp()).map_or(i32::MIN, count),
             ),
         ]);
@@ -616,7 +665,7 @@ pub(super) fn lua_runtime_state_for_result(
             text_values.insert(rank, label.to_string());
         }
         if let Some(rate) = score.and_then(|s| s.ex_rate_label()) {
-            text_values.insert(SKIN_TEXT_BMZ_LANE_EX_RATE_BASE + offset, rate);
+            text_values.insert(SkinLaneValue::ExRate.id(lane), rate);
         }
     }
     bmz_skin::LuaLoadRuntimeState {
@@ -830,6 +879,10 @@ pub(super) fn apply_skin_attempt_lua_load_state(
         SKIN_SOURCE_LN_DEFINED_CN_BIT, SKIN_SOURCE_LN_DEFINED_HCN_BIT,
         SKIN_SOURCE_LN_DEFINED_LN_BIT, SKIN_SOURCE_LN_UNDEFINED_BIT,
     };
+    runtime_state.event_index_values.insert(71, i32::from(attempt.ghost_display));
+    for id in 34..=37 {
+        runtime_state.option_values.insert(id, id == 34 + i32::from(attempt.ghost_display));
+    }
     runtime_state
         .option_values
         .insert(SKIN_OPTION_BMZ_BEST_SCORE_OPTIONS_AVAILABLE, attempt.best_score_options.is_some());
@@ -860,6 +913,10 @@ pub(super) fn apply_skin_attempt_lua_load_state(
         let value = bmz_key_mode_number(mode);
         runtime_state.number_values.insert(SKIN_REF_BMZ_SOURCE_KEY_MODE, value);
         runtime_state.event_index_values.insert(SKIN_REF_BMZ_SOURCE_KEY_MODE, value);
+        runtime_state.option_values.extend([
+            (bmz_render::skin::SKIN_OPTION_BMZ_SOURCE_KEY_MODE_24K, mode == KeyMode::K24),
+            (bmz_render::skin::SKIN_OPTION_BMZ_SOURCE_KEY_MODE_48K, mode == KeyMode::K48),
+        ]);
         for option in SKIN_OPTION_BMZ_SOURCE_KEY_MODE_BASE..=SKIN_OPTION_BMZ_SOURCE_KEY_MODE_LAST {
             let effective_option =
                 SKIN_OPTION_BMZ_KEY_MODE_BASE + option - SKIN_OPTION_BMZ_SOURCE_KEY_MODE_BASE;
@@ -1017,6 +1074,8 @@ pub(super) fn result_key_mode_option_matches(option: i32, key_mode: KeyMode) -> 
         162 => key_mode == KeyMode::K14,
         163 => key_mode == KeyMode::K10,
         164 => key_mode == KeyMode::K9,
+        1160 => key_mode == KeyMode::K24,
+        1161 => key_mode == KeyMode::K48,
         _ => false,
     }
 }
@@ -1028,6 +1087,12 @@ pub(super) fn extend_bmz_key_mode_lua_state(
 ) {
     number_values.insert(SKIN_REF_BMZ_KEY_MODE, bmz_key_mode_number(key_mode));
     number_values.insert(SKIN_REF_BMZ_ACTIVE_LANE_COUNT, key_mode.lane_count() as i32);
+    option_values.extend([
+        (1160, key_mode == KeyMode::K24),
+        (1161, key_mode == KeyMode::K48),
+        (bmz_render::skin::SKIN_OPTION_BMZ_KEY_MODE_24K, key_mode == KeyMode::K24),
+        (bmz_render::skin::SKIN_OPTION_BMZ_KEY_MODE_48K, key_mode == KeyMode::K48),
+    ]);
     for option in SKIN_OPTION_BMZ_KEY_MODE_BASE
         ..SKIN_OPTION_BMZ_KEY_MODE_BASE + SKIN_OPTION_BMZ_KEY_MODE_COUNT as i32
     {
@@ -1050,6 +1115,8 @@ pub(super) fn bmz_key_mode_number(key_mode: KeyMode) -> i32 {
         KeyMode::K9 => 9,
         KeyMode::K10 => 10,
         KeyMode::K14 => 14,
+        KeyMode::K24 => 24,
+        KeyMode::K48 => 48,
     }
 }
 
@@ -1066,11 +1133,49 @@ pub(super) fn bmz_key_mode_option_matches(option: i32, key_mode: KeyMode) -> boo
         _ if option == SKIN_OPTION_BMZ_NO_SCRATCH => {
             matches!(key_mode, KeyMode::K4 | KeyMode::K6 | KeyMode::K8 | KeyMode::K9)
         }
-        _ if option == SKIN_OPTION_BMZ_SINGLE_PLAY => matches!(key_mode, KeyMode::K5 | KeyMode::K7),
-        _ if option == SKIN_OPTION_BMZ_DOUBLE_PLAY => {
-            matches!(key_mode, KeyMode::K10 | KeyMode::K14)
+        _ if option == SKIN_OPTION_BMZ_SINGLE_PLAY => {
+            matches!(key_mode, KeyMode::K5 | KeyMode::K7 | KeyMode::K24)
         }
+        _ if option == SKIN_OPTION_BMZ_DOUBLE_PLAY => key_mode.is_double(),
         _ => false,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ResultLaneAction {
+    Confirm,
+    RetryDifferent,
+    RetrySame,
+    Graph,
+    Ignore,
+}
+
+impl ResultLaneAction {
+    /// 24K / 48K はプレイに使った割り当てを優先する。ホイールが選曲側の
+    /// 操作に重なっても、リザルトの決定やリトライには使わない。
+    pub(super) fn keyboard(play: &ResolvedControl) -> Option<Self> {
+        let resolved = play.lane().filter(|lane| lane.mode.is_keyboard())?;
+        Some(match resolved.lane.keyboard_pitch() {
+            Some(1) => Self::RetryDifferent,
+            Some(2) => Self::Graph,
+            Some(3) => Self::RetrySame,
+            Some(_) => Self::Confirm,
+            None => Self::Ignore,
+        })
+    }
+
+    pub(super) fn from_scene(control: &ResolvedControl) -> Self {
+        match control.ui_lane() {
+            Some(Lane::Key5) => Self::RetryDifferent,
+            Some(Lane::Key7) => Self::RetrySame,
+            Some(Lane::Key6) => Self::Graph,
+            Some(lane) if lane_starts_result_exit(lane) => Self::Confirm,
+            _ => Self::Ignore,
+        }
+    }
+
+    pub(super) fn starts_exit(self) -> bool {
+        matches!(self, Self::Confirm | Self::RetryDifferent | Self::RetrySame)
     }
 }
 

@@ -2,14 +2,14 @@
 //! Audio callbacks consume commands only; all judgement stays on this owner.
 use bmz_audio::command::AudioEngineHandle;
 use bmz_audio::queue::{AudioScheduler, ScheduledSoundQueue};
-use bmz_core::ids::SoundId;
+use bmz_core::ids::NoteId;
 
 use crate::session::{GameSession, PlayState, SessionFrame, advance_session_frame};
 
 pub struct GameplayRuntime {
     pub session: GameSession,
     pub pending_audio: ScheduledSoundQueue,
-    pub pending_keysound_volumes: Vec<(SoundId, f32)>,
+    pub pending_keysound_volumes: Vec<(NoteId, f32)>,
 }
 
 impl GameplayRuntime {
@@ -47,7 +47,7 @@ impl GameplayRuntime {
         if let Some(time) = crate::session::conditional::next_evaluation(session) {
             consider(time.0);
         }
-        for lane in bmz_core::lane::Lane::ALL {
+        for &lane in session.chart.metadata.key_mode.active_lanes() {
             let state = &session.judge.lanes[lane.index()];
             if let Some(note) = session.chart.notes_for_lane(lane).get(state.next_note_index) {
                 consider(note.time.0.saturating_add(delay));
@@ -93,7 +93,7 @@ impl GameplayRuntime {
         }
         if let Some(lanes) = crate::session::scheduled_keysound_lanes(session) {
             // Judgement can already be past a note whose auto keysound is still due.
-            for lane in bmz_core::lane::Lane::ALL {
+            for &lane in session.chart.metadata.key_mode.active_lanes() {
                 let next = session.auto_keysound_scheduler.next_note_index[lane.index()];
                 if lanes[lane.index()]
                     && let Some(note) = session.chart.notes_for_lane(lane).get(next)
@@ -181,9 +181,11 @@ impl GameplayRuntime {
                     for sound in sounds {
                         self.pending_audio.schedule(sound);
                     }
+                    // The volume update must not overtake the voice it controls.
+                    return;
                 }
             }
         }
-        self.pending_keysound_volumes.retain(|&(id, volume)| !audio.set_sound_volume(id, volume));
+        self.pending_keysound_volumes.retain(|&(id, volume)| !audio.set_note_volume(id, volume));
     }
 }

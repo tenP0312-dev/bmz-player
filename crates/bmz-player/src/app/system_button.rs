@@ -338,7 +338,7 @@ impl WinitApp {
             return false;
         };
         match hold.release(Instant::now()) {
-            ListenE4Outcome::Assign(raw) => self.apply_key_config_gamepad(&raw),
+            ListenE4Outcome::Assign(raw) => self.apply_key_config_button(&raw, false),
             ListenE4Outcome::Cancel => self.cancel_key_config_edit(),
         }
         true

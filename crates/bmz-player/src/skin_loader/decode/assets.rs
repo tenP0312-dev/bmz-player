@@ -23,6 +23,7 @@ pub(in crate::skin_loader) enum SourceDecodeTask {
         index: usize,
         source_id: String,
         path: PathBuf,
+        options: bmz_video::ClockedVideoOptions,
     },
     Builtin {
         index: usize,

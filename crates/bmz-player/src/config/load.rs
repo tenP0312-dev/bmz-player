@@ -10,7 +10,9 @@ use super::profile_config::ProfileConfig;
 
 pub fn load_app_config(path: &Path) -> Result<AppConfig> {
     let text = std::fs::read_to_string(path)?;
-    parse_app_config(&text)
+    let mut config = parse_app_config(&text)?;
+    config.disk_revision = super::save::ConfigRevision::loaded(path, &text);
+    Ok(config)
 }
 
 fn parse_app_config(text: &str) -> Result<AppConfig> {
@@ -18,6 +20,9 @@ fn parse_app_config(text: &str) -> Result<AppConfig> {
     normalize_song_root_paths(&mut config.songs.roots);
     migrate_difficulty_table_defaults(&mut config.tables, text)?;
     config.downloads.migrate_legacy_save_dir();
+    if config.input.midi.channel > 16 {
+        config.input.midi.channel = 0;
+    }
     for slot in &mut config.input.gamepad_slot_device_ids {
         if slot.as_deref().is_some_and(|id| id.starts_with("gc-session:")) {
             *slot = None;
@@ -55,7 +60,9 @@ fn migrate_difficulty_table_defaults(
 
 pub fn load_profile_config(path: &Path) -> Result<ProfileConfig> {
     let text = std::fs::read_to_string(path)?;
-    parse_profile_config(&text)
+    let mut config = parse_profile_config(&text)?;
+    config.disk_revision = super::save::ConfigRevision::loaded(path, &text);
+    Ok(config)
 }
 
 pub(crate) fn load_profile_config_with_skin_paths(
@@ -258,6 +265,29 @@ mod tests {
             assert!(available.keyboards().any(|choice| choice == loaded.input.backend));
             assert!(available.gamepads().any(|choice| choice == loaded.input.gamepad_backend));
         }
+    }
+
+    #[test]
+    fn app_config_round_trips_midi_device_selection() {
+        use crate::config::app_config::{MidiInputConfig, MidiPortChoice};
+
+        let default = AppConfig::default();
+        let mut config = default.clone();
+        config.input.midi = MidiInputConfig {
+            enabled: true,
+            port: Some(MidiPortChoice { id: "port-1".into(), name: "Keyboard".into() }),
+            channel: 16,
+        };
+        assert!(!config.persisted_eq(&default));
+        assert_eq!(
+            parse_app_config(&toml::to_string(&config).unwrap()).unwrap().input.midi,
+            config.input.midi
+        );
+
+        config.input.midi.channel = 17;
+        let loaded = parse_app_config(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(loaded.input.midi.channel, 0);
+        assert_eq!(loaded.input.midi.port, config.input.midi.port);
     }
 
     #[test]

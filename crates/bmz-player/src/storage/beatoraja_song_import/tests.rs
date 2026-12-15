@@ -290,7 +290,7 @@ fn speed_changes_and_lane_notes_follow_beatoraja_text_forms() {
 
     let lanes =
         parse_lane_notes("1,2,3,4,5,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,8,9", KeyMode::K7).unwrap();
-    assert_eq!(lanes.len(), 16);
+    assert_eq!(lanes.len(), KeyMode::K7.pattern_len());
     assert_eq!(lanes[Lane::Key1.index()].normal_notes, 1);
     assert_eq!(lanes[Lane::Key2.index()].long_notes, 5);
     assert_eq!(lanes[Lane::Scratch.index()].mines, 9);
@@ -331,7 +331,7 @@ fn analysis_counts_follow_the_lane_notes_when_usable_and_n_ln_otherwise() {
     );
     assert_eq!((with_lanes.normal_notes, with_lanes.long_notes), (7, 1));
     assert_eq!((with_lanes.scratch_notes, with_lanes.long_scratch_notes), (0, 0));
-    assert_eq!(with_lanes.lane_notes.len(), 16);
+    assert_eq!(with_lanes.lane_notes.len(), KeyMode::K7.pattern_len());
     // 使えなければ n + s、ln + ls。
     let fallback = convert_analysis(&info("broken"), KeyMode::K7, 100);
     assert_eq!((fallback.normal_notes, fallback.long_notes), (24, 4));

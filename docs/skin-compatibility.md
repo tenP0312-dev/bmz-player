@@ -1,6 +1,6 @@
 # スキン互換の対応状況
 
-この文書は、互換修正や次の作業を選ぶための索引です。最終確認日は2026-10-06です。
+この文書は、互換修正や次の作業を選ぶための索引です。最終確認日は2026-12-13です。
 「対応済み」は記載した範囲の実装・テストがあることを意味し、全スキンでの見た目の完全一致を保証しません。
 BMZ固有のIDや詳細な動作契約は[skin.md](skin.md)、互換修正の方針は[AGENTS.md](../AGENTS.md)を参照します。
 
@@ -9,6 +9,11 @@ BMZ固有のIDや詳細な動作契約は[skin.md](skin.md)、互換修正の方
 第三者製スキンや個人の設定・DBはコミットに含めません。
 
 ## 対応済みの主な範囲
+
+24K / 48K / 24K BATTLEはtype 16 / 17 / 18の独立した設定を使います。
+26 / 52レーンと拡張timer・判定refに対応します。[配列とID](skin.md#24k--48kのプレイスキン)を参照してください。
+[描画テスト](../crates/bmz-player/src/skin_loader/tests/keyboard.rs)ではBMZ標準3種と
+beatoraja標準の `play24.json`、`play24double.json`、`play24.luaskin` を対象にします。
 
 beatoraja 開発版の採点ルール文字列 1011〜1015 に対応します。数値と名前で参照でき、単曲リザルトでは表示ルールを切り替えると 1012 と 1014 が追従します。BMZ 拡張の ref 1987 と option 1988〜1990 も表示ルールに追従します。判定プラグインの名前は BMZ 独自の text 1991 と option 1992 で出します（beatoraja 互換ではありません。内蔵 3 ルールの番号は変えていません。[仕様](skin.md#bmz-judge-plugin-refs)）。BMZ 固有のルール名とコースの扱いは [採点ルールの文字列](skin.md#beatoraja-採点ルールの文字列) を参照してください。
 
@@ -91,7 +96,12 @@ CLEAR演出は空POOR等の受付終了を含む結果の自然確定時に始�
 [仕様と制限](skin.md#qwilightのプレイスキン)、[実素材テスト](../crates/bmz-player/src/skin_loader/tests/qwilight.rs)、
 [実装記録](../notes/2026/2026-11-10-qwilight-play-skins.md)を参照してください。
 
-Resultのお気に入りは、単曲・コース曲間で`act = 89 / 90`とimage/index `ref = 89 / 90`に対応します。
+コースの各曲リザルトでは、Luaの読み込み時と描画時に終了した曲のステージを参照できます。
+WMIIのステージ表示などで使う[option 280〜283・289・290](skin.md#コースの各曲リザルトとステージ表示)と
+[回帰テスト](../crates/bmz-player/src/app/tests/course.rs)を参照してください。
+
+Resultのお気に入りは、単曲・コース曲間で`act = 89 / 90`に対応します。
+WMII_FHDの画像（`ref = 90`）とKaleidのLuaテキスト（`main_state.event_index(90)`）は同じ譜面の登録状態を参照します。
 スキンにボタンがなくても選曲と共通のF8 / F9割り当てで操作できます。2状態・コース最終での制限は
 [仕様](skin.md#resultのお気に入り)、[入力・保存の回帰テスト](../crates/bmz-player/src/app/tests/result_favorites.rs)を参照してください。
 
@@ -133,7 +143,9 @@ Resultのお気に入りは、単曲・コース曲間で`act = 89 / 90`とimage
 | SESSION MODEの画像とクリック | BMZ拡張`ref=1970`をimage / imagesetでも参照し、5モードを表示します。選曲画面の`act=-10006`は`click=0/1`の左右ボタン、`click=2/3`の左右・上下領域で前後へ循環し、プレイを開始しません。`click=3`は既存互換の上＝次、下＝前です。Lua custom eventの1970は組み込みイベントにしません。[仕様](skin.md#bmz-attempt-session-mode-ref)、[描画テスト](../crates/bmz-render/src/skin/tests/select/session_mode.rs)、[クリックテスト](../crates/bmz-player/src/app/tests/select/session_mode.rs)、[Luaテスト](../crates/bmz-player/src/skin_loader/tests/lua/session_mode.rs) |
 | 選曲キーフィルター画像 | beatoraja互換の`ref=11`（4K/6K/8Kは0）を維持し、BMZ拡張`ref=19250` / `bmz_select_mode_index`で4K/6K/8Kを10/11/12として公開します。image・imageset ref、number、event_index、IntegerPropertyに対応します。8/9はbeatorajaのSINGLE/DOUBLE予約です。既存スキンは修正不要です。[仕様](skin.md#bmz-select-key-filter-index)、[描画テスト](../crates/bmz-render/src/skin/tests/select/mode_filter_index.rs)、[JSON / Luaローダーテスト](../crates/bmz-player/src/skin_loader/tests/select_mode_index.rs) |
 | 名前付きプロパティ | 型付き`value`、destinationの`op` / `draw`、Luaの`main_state.number` / `float_number` / `text` / `option`を上流名から既存IDへ解決します。Boolean名の`!`否定と混在条件のANDを保持します。固定512名と番号付き名の解決に対応するが、未対応IDの意味実装は別です。[仕様](skin.md#名前によるプロパティ参照)、[対応表](../crates/bmz-skin-document/src/property_names/generated.rs)、[回帰テスト](../crates/bmz-skin/src/tests/property_names.rs) |
-| LR2減算合成 | `blend=3`はsource alphaを掛けたRGBを描画先から減算し、描画先alphaを保持します。通常描画とAmbient内の描画に対応 |
+| LR2の合成 | 画像・画像数字・テキストは区間ごとの合成指定を使います。加算（2 / 5）、減算（3）、乗算（4 / 11）、反転（9 / 10）に対応します。5の挙動はOpenLR2付属のDxLibで測定しました。[検証範囲](../notes/2026/2026-12-12-lr2-csv-rendering.md)・[GPUテスト](../crates/bmz-render/src/renderer/tests/cases_05.rs) |
+| LR2 Playの鍵数条件 | option 160..164は譜面の鍵数を優先します。Score Graphや`#SETOPTION`と組み合わせたincludeの分岐、画像番号、キャッシュの再利用を確認します。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lr2/scenes.rs) |
+| LR2の条件付き代入と描画順 | 同じIDへの代入を宣言順に反映し、ロード時の条件で画像番号を決めます。includeをまたぐ種類別のSRCと分岐ごとの先頭DST位置を保持します。[仕様](skin.md#lr2の条件分岐)、[変換テスト](../crates/bmz-skin/src/lr2/tests/play_compat.rs)、[描画順テスト](../crates/bmz-player/src/skin_loader/tests/lr2/select_bar_order.rs) |
 | LR2スライダーのalpha | `blend=0`はDSTのalphaを無視し、素材の透過を維持します。WMIX HDの選曲スクロールバーを含みます。開始時刻・ループ・つまみ位置・ドラッグを確認します。[回帰テスト](../crates/bmz-render/src/skin/tests/select/lr2_slider.rs) |
 | LR2 DST / SRC animation | 区間ごとの三次accとblend/filter/center、SRC/DSTが同じ時計の場合の画像cycle原点を保持します。数字はSRC時計で更新 |
 | LR2 PlayのSRC/DSTと分岐 | 種類別のSRC保持、既定画像の条件付き置換、ロード時の通常 / AUTO等の分岐、複合ELSEの否定を保持します。[仕様](skin.md#lr2のplay描画)、[変換テスト](../crates/bmz-skin/src/lr2/tests/play_compat.rs) |
@@ -162,11 +174,12 @@ Resultのお気に入りは、単曲・コース曲間で`act = 89 / 90`とimage
 | Selectの`judgegraph`背景 | type 0の背景を密度10刻みの帯で塗り、ピークに応じた縦軸で拡縮します。Luxe Flat等の標準描画へ適用し、`backTexOff=1`では非表示です。[仕様](skin.md#selectのノート分布グラフ)、[回帰テスト](../crates/bmz-render/src/skin/state_values/note_graph.rs) |
 | PlayのFAST/SLOW閾値 | 標準の判定詳細、改造LR2のref 210、BMZのScratch／鍵盤別表示が対象です。Lua/JSONでは数値ref 19170から1Pの表示方向を取得でき、同梱のRmz-skinがDefaultで使います。閾値0では誤差があるPGREATだけ方向を表示します。[仕様](skin.md#標準のfastslow文字表示)、[検証記録](../notes/2026/2026-12-03-play-skin-fast-slow-threshold.md) |
 | Playの`judgegraph` | ノート種別・判定・FAST/SLOWの積み上げ、現在位置の白線、`delay`に対応します。判定は最短750 ms間隔で更新します。[仕様](skin.md#playのノート分布グラフ) |
+| Playの判定履歴（BMZ拡張） | JSON・Luaの両visualizerで方向、寿命、判定ごとのEMA、内外の三角、連番画像、判定別・FAST/SLOW別・最新判定の画像と色、目盛りを指定できます。PlayとResultでは[累積と直近1〜100件の平均時差・標準偏差](skin.md#判定時差の平均と標準偏差を独立して表示する)を表示できます。[仕様と例](skin.md#playの判定履歴と平均マーカーbmz拡張)、[描画テスト](../crates/bmz-render/src/skin/tests/timing_visualizer.rs) |
 | Playの`hiterrorvisualizer` | 内部画像の線幅・タイミング位置をdestinationへ拡縮し、FASTを左、SLOWを右に描きます。履歴の減衰・判定色・POOR透過・中央線・EMAの線／三角に対応します。EMAだけの設定も表示します。[仕様](skin.md#playのヒットエラービジュアライザー)、[描画テスト](../crates/bmz-render/src/skin/tests/hit_error.rs)、[実スキン・GPUテスト](../crates/bmz-player/src/skin_loader/tests/lua/hit_error.rs) |
 | LR2のレーン上端 | BMZ拡張の `#LANETOP` で、縦スクロールの固定上端を指定できます。SUDDEN+の透過はスキンのカバー画像が決めます。[仕様](skin.md#lr2のレーン上端)、[回帰テスト](../crates/bmz-player/src/screens/play_snapshot/tests/lr2_lanetop.rs) |
 | PMS見逃しノーツ | `note.dst2` / `DST_NOTE2`による判定ライン上の待機・落下・消滅と、処理済みノーツの即時非表示に対応します。キーモードによらず、`dst2`を持つスキンに適用します。[仕様](skin.md#playの見逃しノーツと判定領域)、[描画テスト](../crates/bmz-render/src/skin/tests/play/cases_04.rs)、[snapshotテスト](../crates/bmz-player/src/screens/play_snapshot/tests/cases_01.rs) |
 | PeacefulPlayのKEY LOGGER | 押下ノーツ・判定数グラフ・NPS・チャタリング警告を、BMZの入力履歴で描きます。表示列はボタン点灯のkey-on timerから求め、7 to 9版のレーン割り当てに従います。[仕様](skin.md#peacefulplay互換のキーロガー)、[runtimeテスト](../crates/bmz-render/src/skin/tests/runtime/cases_01.rs)、[decodeテスト](../crates/bmz-skin/src/tests/cases_06.rs) |
-| 判定領域 | judgeの`index`ごとの領域を、キーモード内のレーン番号から選びます。9KEYSの3領域はKEY1-3 / KEY4-6 / KEY7-9です。5K/7Kの対戦表示は通常スキン使用時も1P/2Pを分離し、通常DPの共通1領域・左右2領域は維持します。[仕様](skin.md#battle-session-skin)、[対戦・通常DPの回帰テスト](../crates/bmz-render/src/plan/tests/judge_regions.rs)、[レーン対応テスト](../crates/bmz-render/src/skin/tests/play/cases_06.rs) |
+| 判定領域 | judgeの`index`ごとの領域を、キーモード内のレーン番号から選びます。9KEYSの3領域はKEY1-3 / KEY4-6 / KEY7-9です。5K/7K/24Kの対戦表示は通常スキン使用時も1P/2Pを分離し、通常DPの共通1領域・左右2領域は維持します。[仕様](skin.md#battle-session-skin)、[対戦・通常DPの回帰テスト](../crates/bmz-render/src/plan/tests/judge_regions.rs)、[レーン対応テスト](../crates/bmz-render/src/skin/tests/play/cases_06.rs) |
 | Resultのゲージ伸び演出 | Result画面のゲージは、`starttime`〜`endtime`（既定0〜500ms、画面時間）で最小値（ASSIST EASY / EASY / NORMALは2、他は0）から最後の値まで伸びます。最後の値は超えません。Playは従来どおり現在値です。LR2の`#SRC_GROOVEGAUGE`は17・18列目を渡します。[回帰テスト](../crates/bmz-render/src/skin/tests/gauge_result_stretch.rs) |
 | RANDOM gauge animation | `type=0`のanimationをシーンごとのruntime stateで更新します。[GaugeAnimationRuntime](../crates/bmz-render/src/skin/runtime/gauge_animation.rs)です。parts・flashの一致確認は下記の未検証項目を参照 |
 | text / font | align、overflow、wrapping、shadow/outline、TTF/OTF/TTC、bitmap font等です。beatorajaの`font.fallback`と欠字の代替候補（□ ▢ ☐ ■ ?）に対応します。文字atlas cacheを利用します。[仕様](skin.md#フォントのfallbackと欠字表示)、[text renderer](../crates/bmz-render/src/renderer/text/)、[GPU側cache利用](../crates/bmz-render/src/renderer/gpu/text.rs) |
@@ -183,6 +196,27 @@ GPU scissorへ反映します。notes・songlist・judgeの外枠、Ambient合�
 一覧の表示にはoption `20200`を使います。相手一覧中の実効キーモード・assist ref `73`・LR2 BATTLE表示は
 従来どおりで、相手決定時もSESSION MODE設定は変更しません。決定／プレイ／リザルトでは試行開始時の値を維持します。
 
+### KaleidBeat同梱スキン
+
+[互換機能の仕様](skin.md#kaleidbeat同梱スキンの互換機能)と[検証記録](../notes/2026/2026-12-13-kaleid-skin.md)を参照してください。
+
+- [選曲](../crates/bmz-render/src/skin/tests/select/kaleid.rs)の行名、難易度、ランプ、設定表示、カーソルと
+  [ボタン操作](../crates/bmz-player/src/app/select_flow/skin_events.rs)に対応します。
+- [上下分割動画](../crates/bmz-video/src/decode/clocked.rs)の透過と単発再生、選曲からリザルトへの共有option、
+  [文字グラデーション](../crates/bmz-render/src/renderer/tests/text_gradient.rs)に対応します。
+- [プレイ](../crates/bmz-render/src/skin/tests/play/kaleid.rs)のコンボ間隔、CNと押下画像、レーン描画順、
+  Battleの相手側表示、スクラッチ回転速度の指定に対応します。
+  **KaleidBeatとの違い**として、`scratchangle.scratch` を明示すると、KaleidBeatは入力中にその速度へ切り替えます。
+  BMZは入力中も `idle` を維持し、入力による回転を加算します。`analog = false` でも加算します。
+  [ターンテーブルの回転設定](skin.md#ターンテーブルの回転設定)に速度の比較例とBMZ独自の方向指定、1P・2P別設定を掲載しています。
+- [リザルト](../crates/bmz-render/src/skin/tests/result/cases_03.rs)の曲別グラフとレベル、
+  ゲージ脱落地点、SELECT入力、判定分布の背景制御に対応します。
+- [24K / 48Kの通常プレイ](../crates/bmz-player/src/skin_loader/tests/keyboard.rs)はPiano / Separateと
+  ホイールの左右配置に対応します。Kaleidには24K BATTLE専用のスキンはありません。
+- PlayのJudge Historyは下段の判定グラフと上段の[判定タイミング表示](skin.md#playの判定タイミング表示)に対応します。
+- 万華鏡の画面遷移（`kaleidomosh`）、9K Battle、Footpedal、Arenaは対象外です。
+  同梱スキンや素材はBMZの配布物に含めません。
+
 ### Luaの推論とruntime
 
 `auto`はfunctionを宣言的なref / expr / draw条件等へ変換できる場合に推論を使い、
@@ -196,6 +230,7 @@ closure/module stateを維持し、frameごとのmain_stateを参照します。
 | Lua文字列の`act` / `timer` | act script、関数・数値を返すtimer式を永続VMへ保持します。destinationの任意timer関数も描画時に評価し、クリックは最後の結果を参照します。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/events.rs) |
 | Lua destinationの入れ子`op` | beatorajaと同じく入れ子table・booleanを条件から除外し、他の条件を維持します。ORには解釈しません。SocialSkinのSelectにある条件の合成fixtureと7K Playのロードを確認します。[回帰テスト](../crates/bmz-skin/src/tests/lua_document_conversion.rs) |
 | 推論の順序 | tableのfieldを固定順で変換し、`pairs`順に依存しません。Luxe Flat Selectのランク画像とスコアレート帯を確認します。[回帰テスト](../crates/bmz-skin/src/tests/lua_inference_order.rs) |
+| Resultのパネル宣言 | 通常・コースのJSON / Luaで[`resultPanel`](skin.md#resultのパネル切り替えbmz拡張)を指定すると、BMZがキー、クリック、表示、切り替えタイマーを管理します。以下のパネル変数の同期は未指定時だけ適用します。 |
 | Resultのパネル状態 | `Expand_op` / callbackが直接保持する`result_mode`を現在のパネルへ同期します。WMII FHDのIR利用可否でパネルを変更する描画条件はLuaで評価し、Luaボタンの切替をBMZの現在パネルへ反映します。[AutoとCompatの回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/result_panels.rs)、[Luxe FlatとWMIIの作業記録](../notes/2026/2026-10-03-result-panel-lua-state.md) |
 | Resultのパネルと入力 | 数値コールバックが更新したパネルは同じ描画中の後続の表示条件から参照できます。E2のパネル切替はBMZが行い、WMII FHDの入力処理による反転は表示しません。BMZが受け付けたE2はそのフレームから切替先を表示し、入力待機中のE2では1フレームも切り替えません。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/result_panels.rs)、[値の書き込みのテスト](../crates/bmz-skin/src/tests/cases_03.rs) |
 | value / text / graph / sliderの`value` | ロード時推論とruntime callback |

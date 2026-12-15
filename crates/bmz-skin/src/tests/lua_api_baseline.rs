@@ -456,6 +456,150 @@ end } } }
 "#;
 
 #[test]
+fn scratchangle_empty_lua_tables_keep_default_rotation() {
+    for settings in ["{}", "{player1={},player2={}}"] {
+        let loaded = load_fixture(
+            &format!("return {{type=1,w=1280,h=720,scratchangle={settings}}}"),
+            &LuaLoadRuntimeState::default(),
+        );
+        let rotation = loaded.document.scratch_angle.unwrap();
+        for second in [false, true] {
+            assert_eq!(rotation.for_player(second), bmz_skin_document::ScratchRotation::default());
+        }
+    }
+}
+
+#[test]
+fn scratchangle_lua_matches_partial_json_overrides() {
+    let loaded = load_fixture(
+        r#"return {type=1,w=1280,h=720,scratchangle={
+        idle=120, scratch=540, idleDirection="clockwise", scratchDirection="normal",
+        analog=true, analogScale=1.25,
+        player1={scratch=0,analog=false}, player2={idleDirection="counterclockwise",scratchDirection="reverse"}
+    }}"#,
+        &LuaLoadRuntimeState::default(),
+    );
+    let expected: bmz_skin_document::SkinScratchAngleDef = serde_json::from_value(serde_json::json!({
+        "idle":120,"scratch":540,"idleDirection":"clockwise","scratchDirection":"normal",
+        "analog":true,"analogScale":1.25,
+        "player1":{"scratch":0,"analog":false},"player2":{"idleDirection":"counterclockwise","scratchDirection":"reverse"}
+    })).unwrap();
+    assert_eq!(loaded.document.scratch_angle, Some(expected));
+}
+
+#[test]
+fn timing_effects_lua_matches_json() {
+    let loaded = load_fixture(
+        r#"
+        local v={id="timing",direction="fast_left",windowLength=23,historyLifetime=320,
+        historyAnimation="once",historyFade="linear",historyImage="line",averageMethod="ema",
+        historyPgreatImage="p",historyBadColor="FF0000FF",historyFastImage="early",
+        historySlowColor="00FF00FF",latestImage="glow",latestColor="ABCDEF80",
+        tickInterval=25,tickLength=6,tickWidth=2,tickColor="FF000080",tickLabels=true,
+        alpha=0.35,averageLine=false,averageSmoothing=80,markerShape="triangle",
+        markerImage="arrow",markerAnimation="loop",markerTrigger="average",markerPosition="bottom_inside"}
+        return {type=0,w=100,h=100,timingvisualizer={v},hiterrorvisualizer={v},
+            value={{id="avg",ref=19265,windowLength=20}},text={{id="sd",ref=19267,windowLength=45}}}
+    "#,
+        &LuaLoadRuntimeState::default(),
+    );
+    assert_eq!(loaded.document.value[0].window_length, Some(20));
+    assert_eq!(loaded.document.text[0].window_length, Some(45));
+    let expected = serde_json::json!({"id":"timing","direction":"fast_left","windowLength":23,"historyLifetime":320,
+        "historyAnimation":"once","historyFade":"linear","historyImage":"line","averageMethod":"ema",
+        "historyPgreatImage":"p","historyBadColor":"FF0000FF","historyFastImage":"early",
+        "historySlowColor":"00FF00FF","latestImage":"glow","latestColor":"ABCDEF80",
+        "tickInterval":25,"tickLength":6,"tickWidth":2,"tickColor":"FF000080","tickLabels":true,
+        "alpha":0.35,"averageLine":false,"averageSmoothing":80,"markerShape":"triangle",
+        "markerImage":"arrow","markerAnimation":"loop","markerTrigger":"average","markerPosition":"bottom_inside"});
+    assert_eq!(
+        loaded.document.timingvisualizer[0],
+        serde_json::from_value::<bmz_skin_document::SkinTimingVisualizerDef>(expected.clone())
+            .unwrap()
+    );
+    assert_eq!(
+        loaded.document.hiterror_visualizer[0],
+        serde_json::from_value::<bmz_skin_document::SkinHitErrorVisualizerDef>(expected).unwrap()
+    );
+}
+
+#[test]
+fn native_result_panel_preserves_imageset_and_constant_actions() {
+    for runtime_mode in [LuaSkinRuntimeMode::Auto, LuaSkinRuntimeMode::Compat] {
+        for panel in ["", "resultPanel={},"] {
+            let source = r#"
+                local main_state = require("main_state")
+                return {type=7, w=100, h=100, PANEL
+                    imageset={{id="gauge",images={"normal","hard"},value=function() return main_state.gauge_type() end}},
+                    destination={{id="gauge",act=function() return 90 end,dst={{x=0,y=0,w=10,h=10}}}}
+                }
+            "#.replace("PANEL",panel);
+            let loaded =
+                load_fixture(&source, &LuaLoadRuntimeState { runtime_mode, ..Default::default() });
+            assert_eq!(loaded.document.imageset[0].ref_id, 44);
+            let bmz_skin_document::DestinationListEntry::Single(d) =
+                &loaded.document.destination[0]
+            else {
+                panic!()
+            };
+            assert_eq!(d.act, Some(90));
+        }
+    }
+}
+
+#[test]
+fn native_result_panel_reads_live_state_without_binding_legacy_variables() {
+    for runtime_mode in [LuaSkinRuntimeMode::Auto, LuaSkinRuntimeMode::Compat] {
+        for kind in [7, 15] {
+            let source = r#"
+                local bmz = require("bmz")
+                Expand_op = 2
+                local result_mode = 0
+                return {type=KIND, w=100, h=100, resultPanel={}, destination={
+                    {id="ir", act=bmz.event.RESULT_PANEL_RANKING, timer="result_panel_ranking_on",
+                     draw=function() return Expand_op == 2 and result_mode == 0
+                        and bmz.result.panel()=="ranking" and bmz.result.ranking_available()
+                        and bmz.result.ir_scope()=="rival" end, dst={{x=0,y=0,w=10,h=10}}},
+                    {id="graph", act="result_panel_graph", dst={{x=10,y=0,w=10,h=10}}}
+                }}
+            "#
+            .replace("KIND", &kind.to_string());
+            let mut loaded =
+                load_fixture(&source, &LuaLoadRuntimeState { runtime_mode, ..Default::default() });
+            assert_eq!(loaded.document.result_panel, Some(Default::default()));
+            assert_eq!(loaded.document.result_panel_default, None);
+            let destinations: Vec<_> = loaded
+                .document
+                .destination
+                .iter()
+                .map(|entry| {
+                    let bmz_skin_document::DestinationListEntry::Single(d) = entry else {
+                        panic!()
+                    };
+                    d
+                })
+                .collect();
+            assert_eq!(destinations[0].act, Some(-10001));
+            assert_eq!(
+                destinations[0].timer,
+                Some(bmz_skin_document::SKIN_TIMER_RESULT_PANEL_RANKING_ON)
+            );
+            assert_eq!(destinations[1].act, Some(-10002));
+            let runtime = loaded.lua_runtime.as_mut().unwrap();
+            let mut state = TestLuaMainState { result_panel: Some(1), ..Default::default() };
+            assert!(!runtime.evaluate_draw(0, &state));
+            state.options.insert(51, true);
+            state.options.insert(bmz_skin_document::SKIN_OPTION_BMZ_RESULT_IR_SCOPE_RIVAL, true);
+            runtime.begin_frame();
+            assert!(runtime.evaluate_draw(0, &state));
+            state.result_panel = Some(2);
+            runtime.begin_frame();
+            assert!(!runtime.evaluate_draw(0, &state));
+        }
+    }
+}
+
+#[test]
 fn pre_extension_runtime_lua_api_surface_and_values_are_preserved() {
     let mut loaded = load_fixture(
         RUNTIME_FIXTURE,

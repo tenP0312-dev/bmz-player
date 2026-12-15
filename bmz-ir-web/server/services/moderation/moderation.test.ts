@@ -33,6 +33,8 @@ db.batch = ((statements: Parameters<typeof db.batch>[0]) => {
   return libsqlBatch(statements)
 }) as typeof db.batch
 mock.module('hub:db', () => ({ db, schema }))
+const deleteBlob = mock(async () => {})
+mock.module('hub:blob', () => ({ blob: { delete: deleteBlob, del: deleteBlob } }))
 
 const runtimeConfig = { ir: { adminUserIds: 'admin', providerKey: 'bmz-test' } }
 Object.assign(globalThis, {
@@ -89,6 +91,13 @@ const refreshHandler = (await import('../../api/v1/auth/refresh.post')).default 
 const logoutHandler = (await import('../../api/v1/auth/logout.post')).default as Handler
 const registerHandler = (await import('../../api/v1/auth/register.post')).default as Handler
 const scoresPostHandler = (await import('../../api/v1/scores.post')).default as Handler
+const accountDeleteHandler = (await import('../../api/v1/account/index.delete')).default as Handler
+const chartDeleteHandler = (await import('../../api/v1/charts/[sha256]/self-scores.delete'))
+  .default as Handler
+const chartDeleteSummaryHandler = (
+  await import('../../api/v1/charts/[sha256]/self-scores-summary.get')
+).default as Handler
+const { __test: difficultyTest } = await import('../difficulty_tables')
 const courseScoresPostHandler = (await import('../../api/v1/course-scores.post')).default as Handler
 const clientVersionGetHandler = (await import('../../api/v1/admin/client-version.get'))
   .default as Handler
@@ -136,6 +145,9 @@ const ADMIN_IDS = new Set(['admin'])
 afterAll(() => client.close())
 
 beforeEach(async () => {
+  difficultyTest.clearOptionsCache()
+  deleteBlob.mockClear()
+  await db.delete(schema.replayBlobDeletions)
   // 監査ログは追記専用 (DELETE トリガーで拒否) なので、テスト間の初期化は他のテーブルだけ行う。
   await db.delete(schema.replayObjects)
   await db.delete(schema.rivalRelationships)
@@ -200,6 +212,151 @@ async function expectHttpError(promise: Promise<unknown>, statusCode: number, co
   }
   throw new Error(`expected HTTP ${statusCode}`)
 }
+
+test('score 400 logs only the rejection category and normalized release', async () => {
+  const { accessToken: token } = await createAuthTokens('alice')
+  const log = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const payload = submission({ key: 'private-key' })
+    payload.client.version = 'v0.5.4+private-build'
+    payload.result.ex_score -= 1
+    const post = (body: Record<string, unknown>) =>
+      scoresPostHandler(event({ token, method: 'POST', body }))
+    await expectHttpError(post({ ...payload }), 400)
+    await expectHttpError(post({ client: { version: 'private-value' } }), 400)
+    await expectHttpError(
+      post({
+        ...submission({ key: 'bad-evidence' }),
+        evidence: { client_signature: 'private-signature' },
+      }),
+      400,
+    )
+    expect(log.mock.calls).toEqual([
+      ['IR score rejected', { reason: 'ex_score_mismatch', clientVersion: '0.5.4' }],
+      ['IR score rejected', { reason: 'payload', clientVersion: 'unknown' }],
+      ['IR score rejected', { reason: 'evidence', clientVersion: '0.3.0' }],
+    ])
+  } finally {
+    log.mockRestore()
+  }
+})
+
+test('chart deletion rejects another account’s confirmation even at the same revision', async () => {
+  const { accessToken: alice } = await createAuthTokens('alice')
+  const { accessToken: bob } = await createAuthTokens('bob')
+  const params = { sha256: CHART_A }
+  await submitScore({ id: 'alice' }, submission({ key: 'alice-play' }), [], 10)
+  await submitScore({ id: 'bob' }, submission({ key: 'bob-play' }), [], 10)
+  const preview = await chartDeleteSummaryHandler(event({ token: alice, params }))
+  const other = await chartDeleteSummaryHandler(event({ token: bob, params }))
+  expect(preview.revision).toBe(other.revision)
+  const options = { token: bob, method: 'DELETE', params }
+  for (const scope of [
+    { scope: 'all_buckets' },
+    {
+      scope: 'bucket',
+      ln_policy: 'ForceLn',
+      double_option: 'off',
+      rule_mode: 'Beatoraja',
+      scoring: 'bms_ex_score_v1',
+    },
+  ]) {
+    const body = { ...scope, player_id: preview.player_id, revision: preview.revision }
+    await expectHttpError(chartDeleteHandler(event({ ...options, body })), 409)
+  }
+  expect(preview.player_id).toBe('alice')
+  expect(other.player_id).toBe('bob')
+  expect(await db.select().from(schema.scores)).toHaveLength(2)
+  expect(await db.select().from(schema.bestScores)).toHaveLength(2)
+  expect(await db.select().from(schema.deletedScoreTombstones)).toHaveLength(0)
+  expect(await chartDeleteSummaryHandler(event({ token: bob, params }))).toEqual(other)
+})
+
+test('chart and account DELETE require a body and keep ownership and password checks', async () => {
+  const { accessToken: token } = await createAuthTokens('alice')
+  const payload = submission({ key: 'delete-route' })
+  await submitScore({ id: 'alice' }, payload, [], 10)
+  const { player_id, revision } = await chartDeleteSummaryHandler(
+    event({ token, params: { sha256: CHART_A } }),
+  )
+  await submitScore({ id: 'bob' }, submission({ key: 'other-owner' }), [], 10)
+  const options = { token, method: 'DELETE', params: { sha256: CHART_A } }
+  await expectHttpError(chartDeleteHandler(event(options)), 400)
+  await expectHttpError(
+    chartDeleteHandler(event({ ...options, body: { scope: 'all_buckets', player_id } })),
+    400,
+  )
+  await expectHttpError(
+    chartDeleteHandler(event({ ...options, body: { scope: 'all_buckets', revision } })),
+    400,
+  )
+  await expectHttpError(
+    chartDeleteHandler(
+      event({ ...options, body: { scope: 'all_buckets', player_id, revision: revision - 1 } }),
+    ),
+    409,
+  )
+  await chartDeleteHandler(
+    event({ ...options, body: { scope: 'all_buckets', player_id, revision } }),
+  )
+  expect((await db.select().from(schema.scores)).map((row) => row.playerId)).toEqual(['bob'])
+  await expectHttpError(
+    scoresPostHandler(event({ token, method: 'POST', body: { ...payload } })),
+    410,
+    'SCORE_DELETED',
+  )
+  await expectHttpError(accountDeleteHandler(event(options)), 400)
+  await expectHttpError(
+    accountDeleteHandler(event({ ...options, body: { current_password: 'wrong' } })),
+    401,
+  )
+  expect(
+    await accountDeleteHandler(event({ ...options, body: { current_password: 'alice-password' } })),
+  ).toEqual({ deleted: true })
+  expect(await db.query.users.findFirst({ where: eq(schema.users.id, 'alice') })).toBeUndefined()
+})
+
+test('account deletion queues replay cleanup atomically and leaves other players intact', async () => {
+  const { accessToken: token } = await createAuthTokens('alice')
+  for (const [key, playerId] of [
+    ['first', 'alice'],
+    ['second', 'alice'],
+    ['third', 'bob'],
+  ] as const) {
+    const score = await submitScore({ id: playerId }, submission({ key }), [], 10)
+    await db.insert(schema.replayObjects).values({
+      id: key,
+      scoreId: score.score_id,
+      playerId,
+      objectPath: playerId + '/' + key,
+      hash: 'replay-hash',
+      format: 'bmz-replay-v1',
+      status: 'verified',
+    })
+  }
+  const remove = () =>
+    accountDeleteHandler(
+      event({ token, method: 'DELETE', body: { current_password: 'alice-password' } }),
+    )
+  const paths = async () =>
+    (await db.select().from(schema.replayObjects)).map((row) => row.objectPath).sort()
+  await client.execute(`CREATE TRIGGER fail_user_delete BEFORE DELETE ON users
+    BEGIN SELECT RAISE(ABORT, 'simulated account failure'); END`)
+  try {
+    await expect(remove()).rejects.toThrow()
+  } finally {
+    await client.execute('DROP TRIGGER fail_user_delete')
+  }
+  expect(await paths()).toEqual(['alice/first', 'alice/second', 'bob/third'])
+  expect(await db.select().from(schema.replayBlobDeletions)).toHaveLength(0)
+  expect(deleteBlob).not.toHaveBeenCalled()
+
+  expect(await remove()).toEqual({ deleted: true })
+  expect(await paths()).toEqual(['bob/third'])
+  const queued = await db.select().from(schema.replayBlobDeletions)
+  expect(queued.map((row) => row.objectPath).sort()).toEqual(['alice/first', 'alice/second'])
+  expect(deleteBlob).not.toHaveBeenCalled()
+})
 
 test('rival best scores page through identities, protect visibility, and use the EX best seed', async () => {
   const path = '/api/v1/rivals/alice/scores?rule_mode=Beatoraja&limit=1'
@@ -1730,6 +1887,16 @@ describe('rankings, courses, and aggregates', () => {
       { tableId: 'insane', generation: 'current', level: '1' },
     ])
     const result = await difficultyTablesHandler(event({ path: '/api/v1/difficulty-tables' }))
+    const cached = await difficultyTablesHandler(event({ path: '/api/v1/difficulty-tables' }))
+    expect(cached.tables).toBe(result.tables)
+    const clock = spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+    try {
+      const refreshed = await difficultyTablesHandler(event({ path: '/api/v1/difficulty-tables' }))
+      expect(refreshed.tables).not.toBe(result.tables)
+      expect(refreshed.tables).toEqual(result.tables)
+    } finally {
+      clock.mockRestore()
+    }
     expect(result.tables).toEqual([
       { id: 'insane', name: 'Insane', symbol: '★', levels: ['1'] },
       { id: 'stella', name: 'Stella', symbol: 'st', levels: ['10', '2', '3', '30'] },
@@ -1769,6 +1936,7 @@ describe('rankings, courses, and aggregates', () => {
     const level = { tableId: stellaStorageId, level: '1+', generation: 'current' }
     await db.insert(schema.difficultyTableEntries).values([
       { ...level, md5: md5s[0] },
+      { ...level, md5: md5s[0], sha256: hashes[0] },
       { ...level, sha256: hashes[1] },
       { ...level, sha256: hashes[2] },
       { ...level, sha256: hashes[3], generation: 'old' },
@@ -1792,6 +1960,10 @@ describe('rankings, courses, and aggregates', () => {
       levels: ['2', '1+'],
     })
     expect(first.pagination).toEqual({ limit: 1, offset: 0, total: 2, has_more: true })
+    expect(first.charts[0]).not.toHaveProperty('total')
+    const pastEnd = await chartsIndexHandler(event({ path: `${url}&offset=2` }))
+    expect(pastEnd.charts).toEqual([])
+    expect(pastEnd.pagination).toEqual({ limit: 1, offset: 2, total: 2, has_more: false })
     expect(first.difficulty_filter).toEqual({
       table_id: 'stella',
       table_name: 'Stella',

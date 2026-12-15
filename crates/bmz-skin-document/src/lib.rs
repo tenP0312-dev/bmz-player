@@ -12,6 +12,8 @@ use serde::de::{Error as DeError, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value as JsonValue;
 
+mod key_property;
+pub use key_property::SkinKeyProperty;
 mod load;
 mod property_names;
 mod property_value;
@@ -336,6 +338,11 @@ impl<'de> Visitor<'de> for SkinIdVisitor {
 }
 
 impl SkinDocument {
+    /// Select documents that opt into KaleidBeat's key filter and option IDs.
+    pub fn uses_owned_key_filter(&self) -> bool {
+        self.skin_type == 5 && self.keysfilter == "owned"
+    }
+
     /// DETAIL OPTIONS is opt-in; absent/unknown versions keep the legacy E2 UI.
     pub fn uses_detail_options(&self) -> bool {
         self.skin_type == 5 && self.bmz_detail_options == 1

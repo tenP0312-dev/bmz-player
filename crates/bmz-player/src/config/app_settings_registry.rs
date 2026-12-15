@@ -34,6 +34,9 @@ pub enum AppSettingsEntryId {
     SelectExperimentalDetailOptions,
     SelectScrollDurationLow,
     SelectScrollDurationHigh,
+    MidiEnabled,
+    MidiPort,
+    MidiChannel,
 }
 
 /// The `config.toml` section an entry edits. Cancelling an edit restores only this section.
@@ -69,10 +72,16 @@ impl AppSettingsEntryId {
         Self::InputKeyboardBackend,
         Self::InputGamepadBackend,
         Self::InputKeyboardEnabled,
+        Self::MidiEnabled,
+        Self::MidiPort,
+        Self::MidiChannel,
         Self::SelectExperimentalDetailOptions,
         Self::SelectScrollDurationLow,
         Self::SelectScrollDurationHigh,
     ];
+
+    pub const MIDI_ENTRIES: &'static [Self] =
+        &[Self::MidiEnabled, Self::MidiPort, Self::MidiChannel];
 
     pub const VIDEO_ENTRIES: &'static [Self] = &[
         Self::VideoWindowMode,
@@ -89,8 +98,14 @@ impl AppSettingsEntryId {
 
     // Controller input ON / OFF is left to the BMZ menu: turning it off from a
     // controller would leave a controller-only player without input.
-    pub const INPUT_ENTRIES: &'static [Self] =
-        &[Self::InputKeyboardBackend, Self::InputGamepadBackend, Self::InputKeyboardEnabled];
+    pub const INPUT_ENTRIES: &'static [Self] = &[
+        Self::InputKeyboardBackend,
+        Self::InputGamepadBackend,
+        Self::InputKeyboardEnabled,
+        Self::MidiEnabled,
+        Self::MidiPort,
+        Self::MidiChannel,
+    ];
 
     pub const SELECT_ENTRIES: &'static [Self] = &[
         Self::SelectExperimentalDetailOptions,
@@ -118,9 +133,12 @@ impl AppSettingsEntryId {
             | Self::VideoTargetFps
             | Self::VideoBackgroundFps
             | Self::VideoRenderer => AppSettingsSection::Video,
-            Self::InputKeyboardBackend | Self::InputGamepadBackend | Self::InputKeyboardEnabled => {
-                AppSettingsSection::Input
-            }
+            Self::InputKeyboardBackend
+            | Self::InputGamepadBackend
+            | Self::InputKeyboardEnabled
+            | Self::MidiEnabled
+            | Self::MidiPort
+            | Self::MidiChannel => AppSettingsSection::Input,
             Self::SelectExperimentalDetailOptions
             | Self::SelectScrollDurationLow
             | Self::SelectScrollDurationHigh => AppSettingsSection::Select,
@@ -129,6 +147,10 @@ impl AppSettingsEntryId {
 
     pub const fn is_audio(self) -> bool {
         matches!(self.section(), AppSettingsSection::Audio)
+    }
+
+    pub const fn is_midi(self) -> bool {
+        matches!(self, Self::MidiEnabled | Self::MidiPort | Self::MidiChannel)
     }
 
     pub const fn label(self) -> &'static str {
@@ -157,6 +179,9 @@ impl AppSettingsEntryId {
             Self::SelectExperimentalDetailOptions => "DETAIL OPTIONS (EXPERIMENTAL)",
             Self::SelectScrollDurationLow => "SCROLL FIRST",
             Self::SelectScrollDurationHigh => "SCROLL REPEAT",
+            Self::MidiEnabled => "MIDI INPUT",
+            Self::MidiPort => "MIDI PORT",
+            Self::MidiChannel => "MIDI CHANNEL",
         }
     }
 
@@ -187,6 +212,9 @@ impl AppSettingsEntryId {
             }
             Self::SelectScrollDurationLow => "settings-entry-description-select-scroll-first",
             Self::SelectScrollDurationHigh => "settings-entry-description-select-scroll-repeat",
+            Self::MidiEnabled => "settings-midi-help",
+            Self::MidiPort => "settings-midi-port-help",
+            Self::MidiChannel => "settings-midi-channel-help",
         }
     }
 }
@@ -279,6 +307,20 @@ pub fn format_app_settings_value(
         AppSettingsEntryId::SelectScrollDurationHigh => {
             format!("{} ms", config.select.scroll_duration_high_ms)
         }
+        AppSettingsEntryId::MidiEnabled => {
+            if config.input.midi.enabled {
+                "ON".into()
+            } else {
+                "OFF".into()
+            }
+        }
+        AppSettingsEntryId::MidiPort => {
+            config.input.midi.port.as_ref().map_or_else(|| "ALL".into(), |port| port.name.clone())
+        }
+        AppSettingsEntryId::MidiChannel => match config.input.midi.channel {
+            0 => "ALL".into(),
+            channel => channel.to_string(),
+        },
     }
 }
 
@@ -428,6 +470,13 @@ pub fn adjust_app_settings_value(
         AppSettingsEntryId::SelectScrollDurationHigh => {
             config.select.scroll_duration_high_ms =
                 adjust_bounded(config.select.scroll_duration_high_ms, direction, 10, 1, 1000);
+        }
+        AppSettingsEntryId::MidiEnabled => config.input.midi.enabled = !config.input.midi.enabled,
+        // Live port choices are supplied by the window thread.
+        AppSettingsEntryId::MidiPort => return config.input.midi.port.take().is_some(),
+        AppSettingsEntryId::MidiChannel => {
+            config.input.midi.channel =
+                adjust_bounded(config.input.midi.channel.into(), direction, 1, 0, 16) as u8;
         }
     }
     before != format_app_settings_value(config, entry_id, AppLocale::DEFAULT)

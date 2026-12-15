@@ -398,6 +398,7 @@ impl<'a> RuntimeBuilder<'a> {
             path: path.to_string_lossy().to_string(),
             lr2_color_key: None,
             corner_color_key,
+            ..Default::default()
         });
         id
     }

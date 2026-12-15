@@ -180,7 +180,7 @@ impl WinitApp {
         true
     }
 
-    pub(in crate::app) fn select_navigation_blocks_gamepad_input(
+    pub(in crate::app) fn select_navigation_blocks_buffered_input(
         &self,
         timestamp: DeviceTimestamp,
     ) -> bool {
@@ -326,7 +326,13 @@ impl WinitApp {
             );
         }
         match action {
-            SelectListAction::Enter(_) => self.play_select_folder_feedback(SoundType::FolderOpen),
+            SelectListAction::Enter(_) | SelectListAction::EnterDifficulty { .. } => {
+                self.play_select_folder_feedback(SoundType::FolderOpen)
+            }
+            SelectListAction::CycleOwnedKeys(_) => {
+                self.restart_select_bar_timer_without_scroll(Instant::now());
+                self.play_system_sound(SoundType::OptionChange);
+            }
             SelectListAction::Exit => self.play_select_folder_feedback(SoundType::FolderClose),
             _ => {}
         }

@@ -23,7 +23,8 @@ pub const REPLAY_FILE_VERSION: u32 = 8;
 /// records the scoring boundary for inputs that arrive after it, and records the
 /// scoring position at each branch evaluation.
 /// Revision 5 extends DX POP early-release windows and the re-press margin.
-pub const REPLAY_JUDGE_REVISION: u32 = 5;
+/// Revision 6 treats BMSON judge_rank 0..=4 as BMS rank indices.
+pub const REPLAY_JUDGE_REVISION: u32 = 6;
 pub const SEED_SCHEME_BEATORAJA_24BIT_V1: &str = "beatoraja_24bit_v1";
 pub const SEED_SCHEME_LEGACY_SHARED_V3: &str = "legacy_shared_v3";
 pub const S_RANDOM_SCHEME_LEGACY_40MS_V1: &str = SRandomScheme::LEGACY_40MS_V1;
@@ -125,6 +126,8 @@ impl ReplayFile {
             kaleid: self.kaleid.clone(),
             events: self.events.clone(),
             judge_algorithm: self.judge_algorithm,
+            // Imported beatoraja replays already used rank indices, including revision 0.
+            legacy_bmson_rank: self.judge_revision < 6 && !self.input_excludes_start_margin,
             dx_pop_judge_revision: match self.judge_revision {
                 0 => DxPopJudgeRevision::Legacy,
                 1..=4 => DxPopJudgeRevision::V1ToV4,
@@ -380,6 +383,13 @@ pub fn save_replay(path: &Path, replay: &ReplayFile) -> Result<()> {
 /// 保存直後にファイルを読み直して hash を取るのを避けるため、
 /// serialize したテキストから直接計算する。
 pub fn save_replay_with_hash(path: &Path, replay: &ReplayFile) -> Result<String> {
+    Ok(save_replay_with_hash_and_size(path, replay)?.0)
+}
+
+pub(super) fn save_replay_with_hash_and_size(
+    path: &Path,
+    replay: &ReplayFile,
+) -> Result<(String, usize)> {
     save_replay_with_durability(path, replay, true)
 }
 
@@ -390,30 +400,29 @@ pub(crate) fn save_replay_for_import(path: &Path, replay: &ReplayFile) -> Result
     Ok(())
 }
 
+pub(super) fn serialize_replay(replay: &ReplayFile) -> Result<(String, String)> {
+    use sha2::{Digest, Sha256};
+    let text = toml::to_string_pretty(replay)?;
+    let hash = hash_to_hex(&Sha256::digest(text.as_bytes()));
+    Ok((text, hash))
+}
+
 fn save_replay_with_durability(
     path: &Path,
     replay: &ReplayFile,
     sync_file: bool,
-) -> Result<String> {
-    use sha2::{Digest, Sha256};
+) -> Result<(String, usize)> {
+    let (text, hash) = serialize_replay(replay)?;
 
-    let text = toml::to_string_pretty(replay)?;
-    let hash = super::common::hash_to_hex(&Sha256::digest(text.as_bytes()));
-
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(text.as_bytes())?;
+    if sync_file {
+        tmp.as_file().sync_all()?;
     }
-
-    let tmp_path = path.with_extension("tmp");
-    {
-        let mut file = std::fs::File::create(&tmp_path)?;
-        file.write_all(text.as_bytes())?;
-        if sync_file {
-            file.sync_all()?;
-        }
-    }
-    std::fs::rename(tmp_path, path)?;
-    Ok(hash)
+    tmp.persist(path).map_err(|error| error.error)?;
+    Ok((hash, text.len()))
 }
 
 pub fn load_replay(path: &Path) -> Result<ReplayFile> {
@@ -776,6 +785,19 @@ mod tests {
     use bmz_core::time::TimeUs;
 
     use super::*;
+
+    #[test]
+    fn failed_replay_rename_cleans_up_only_its_own_temp_file() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("test.toml");
+        std::fs::create_dir(&target).unwrap();
+        let neighbor = target.with_extension("tmp");
+        std::fs::write(&neighbor, b"keep").unwrap();
+        let replay = ReplayFile::new([1; 32], 1, None, ArrangeOption::Normal, None, None, vec![]);
+        assert!(save_replay(&target, &replay).is_err());
+        assert_eq!(std::fs::read(&neighbor).unwrap(), b"keep");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
+    }
 
     #[test]
     fn conditional_replay_roundtrip_and_duplicate_rejection() {

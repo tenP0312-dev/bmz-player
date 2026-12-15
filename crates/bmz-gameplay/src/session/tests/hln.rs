@@ -41,7 +41,7 @@ fn early_hln_changes_body_timer_and_sound_before_the_gauge_starts() {
         if reactive {
             assert_eq!(
                 session.pending_keysound_volumes,
-                [(SoundId(7), if held { 1.0 } else { 0.0 })]
+                [(NoteId(1), if held { 1.0 } else { 0.0 })]
             );
         }
     }
@@ -211,6 +211,7 @@ fn hln_independent_battle_autoplay_matches_primary() {
     session.gauge = GaugeState::new(bmz_core::clear::GaugeType::Normal, 160.0, 100);
     session.gauge.set_initial_value(50.0);
     session.opponent.independent = Some(BattleOpponentSession {
+        ghost: None,
         replay_judge_rate_percent: 100,
         conditional: Default::default(),
         chart: Arc::clone(&chart),
@@ -228,9 +229,9 @@ fn hln_independent_battle_autoplay_matches_primary() {
         gauge_increase_started_at: None,
         gauge_max_started_at: None,
         full_combo_started_at: None,
-        lane_keyon_started_at: Default::default(),
-        lane_key_hold: Default::default(),
-        lane_hcn_timer: Default::default(),
+        lane_keyon_started_at: std::array::from_fn(|_| Default::default()),
+        lane_key_hold: std::array::from_fn(|_| Default::default()),
+        lane_hcn_timer: std::array::from_fn(|_| Default::default()),
         last_hcn_gauge_at: None,
     });
     let mut audio = TestAudio::default();

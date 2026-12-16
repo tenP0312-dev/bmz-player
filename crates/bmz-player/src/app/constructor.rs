@@ -330,6 +330,8 @@ impl WinitApp {
                 }
             },
         ));
+        let applied_ir_roots =
+            boot.app_config.songs.roots.iter().filter(|root| root.disable_ir).cloned().collect();
 
         // Return the heap-owned app directly. Returning `Self` first also reserves
         // full-size temporaries in the async startup frame in debug builds, leaving
@@ -362,6 +364,9 @@ impl WinitApp {
             frame: FrameRuntime::new(now),
             deferred_boot: deferred_boot_action(boot_chart_id, &options),
             viewer_mode: options.viewer_play,
+            viewer_resident: options.viewer_resident,
+            select_viewer: None,
+            chart_drop_since_redraw: false,
             viewer_waiting: false,
             viewer_seeks: Default::default(),
             viewer_chart_path: options.boot_play_path.as_deref().map(PathBuf::from),
@@ -373,6 +378,7 @@ impl WinitApp {
                 list_loader: Default::default(),
                 autoplay_folder: None,
                 select_ir: crate::screens::select_ir::SelectIrRanking::default(),
+                applied_ir_roots,
                 ir_battle: crate::app::select_ir_battle::SelectIrBattleRuntime::default(),
                 player_stats,
                 last_fail_measure: None,
@@ -536,6 +542,7 @@ impl WinitApp {
                 provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime::new(),
                 pending_replay_import: None,
                 pending_song_import: None,
+                dropped_replay: None,
                 chart_downloads: Default::default(),
                 bulk_download: Default::default(),
                 pending_bulk_download: None,

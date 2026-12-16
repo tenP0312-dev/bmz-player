@@ -210,6 +210,8 @@ pub fn load_nonstop_mix(
         score_save_disabled: true,
         opponent_chart: None,
         archive_resources: archive_resources.first().cloned(),
+        // ノンストップミックスは IR に送らない。
+        ir_source: None,
     };
     prepare_preloaded_play_audio(&mut preloaded, &options, || false)
         .map_err(|e| NonstopLoadError::Audio(format!("{e:#}")))?;
@@ -480,6 +482,7 @@ mod tests {
                 score_db,
                 network_db,
                 crate::screens::play_finish::FinishSessionResultRequest {
+                    ir_privacy: None,
                     profile_paths: &profile_paths,
                     replay_config: &replay_config,
                     ir_config: &Default::default(),

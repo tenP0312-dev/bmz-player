@@ -127,6 +127,7 @@ pub(super) fn course_result_summary_for_skin(course: &CourseResultSummary) -> Re
         target_max_combo: None,
         target_bp: None,
         target_clear_type: None,
+        folder_ir_disabled: course.folder_ir_disabled,
         ir_queued_jobs: course.entry_summaries.iter().map(|summary| summary.ir_queued_jobs).sum(),
         ir_last_error: course
             .entry_summaries
@@ -310,7 +311,7 @@ pub(super) fn debug_boot_finished_play_session() -> FinishedPlaySession {
             played_at: 0,
             replay_path: String::new(),
             replay_sha256: None,
-            replay_size_bytes: 0,
+            replay_sizes: Default::default(),
             replay_save_failed: false,
             pending_replay: None,
             slot_paths: [None, None, None, None],
@@ -417,6 +418,7 @@ pub(super) fn debug_boot_result_summary() -> ResultSummary {
         target_max_combo: Some(594),
         target_bp: Some(10),
         target_clear_type: Some(ClearType::Hard),
+        folder_ir_disabled: false,
         ir_queued_jobs: 0,
         ir_last_error: None,
         judge_plugin: None,

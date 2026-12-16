@@ -228,6 +228,7 @@ fn scan_song_roots_inner(
                 path: library_path_key(&root.root_path),
                 enabled: true,
                 recursive: root.recursive,
+                disable_ir: false,
             });
             continue;
         }
@@ -646,6 +647,7 @@ fn scan_song_roots_inner(
                     path: library_path_key(root_path),
                     enabled: true,
                     recursive: root.recursive,
+                    disable_ir: false,
                 });
             }
             pending_prune.push((
@@ -660,6 +662,7 @@ fn scan_song_roots_inner(
                 path: library_path_key(root_path),
                 enabled: true,
                 recursive: root.recursive,
+                disable_ir: false,
             });
             tracing::warn!(
                 root = %root_path.display(),
@@ -710,6 +713,7 @@ fn scan_song_roots_inner(
                 path: library_path_key(&root_path),
                 enabled: true,
                 recursive,
+                disable_ir: false,
             });
             continue;
         }

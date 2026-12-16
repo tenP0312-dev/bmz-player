@@ -16,6 +16,7 @@ impl std::fmt::Display for IneligibleChart {
 impl std::error::Error for IneligibleChart {}
 
 pub struct BokutachiClient {
+    privacy: Option<crate::ir::folder_privacy::RequestPrivacy>,
     http: Client,
     origin: String,
 }
@@ -130,7 +131,15 @@ impl BokutachiClient {
             // Even same-origin redirects are unnecessary for this fixed API contract.
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        Ok(Self { http, origin })
+        Ok(Self { http, origin, privacy: None })
+    }
+
+    pub(crate) fn with_privacy(
+        mut self,
+        privacy: crate::ir::folder_privacy::RequestPrivacy,
+    ) -> Self {
+        self.privacy = Some(privacy);
+        self
     }
 
     pub(super) async fn request<T: DeserializeOwned>(
@@ -150,6 +159,9 @@ impl BokutachiClient {
         key: Option<&str>,
         expected: Option<StatusCode>,
     ) -> Result<T> {
+        if let Some(privacy) = &self.privacy {
+            privacy.check()?;
+        }
         let response = request.send().await?;
         let status = response.status();
         let retry = crate::ir::http_error::retry_after_header(&response)

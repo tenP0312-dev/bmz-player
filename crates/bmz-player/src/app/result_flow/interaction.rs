@@ -153,6 +153,20 @@ impl WinitApp {
     /// プレイした譜面（コースなら完了したコース）のプライマリIRページを開く。
     pub(super) fn open_result_primary_ir(&mut self, course_result: bool) {
         let identity = if course_result {
+            let Some(course) = &self.result.finished_course else {
+                return;
+            };
+            if crate::ir::folder_privacy::check_course(
+                &self.boot.profile_paths.root_dir,
+                Some(course.course_id),
+                course.course_score_id,
+            )
+            .is_err()
+                || course.folder_ir_disabled
+            {
+                self.show_ir_folder_disabled();
+                return;
+            }
             PrimaryIrPageIdentity::Course {
                 canonical_hash: self.result.finished_course_hash.clone(),
                 rian_hash_v1: self.result.finished_course_rian_hash_v1.clone(),
@@ -162,12 +176,20 @@ impl WinitApp {
             let Some(finished) = &self.result.finished_play else {
                 return;
             };
+            if finished.summary.folder_ir_disabled {
+                self.show_ir_folder_disabled();
+                return;
+            }
             PrimaryIrPageIdentity::Chart {
                 md5: None,
                 sha256: Some(hash_to_hex(&finished.result.chart_sha256)),
             }
         };
-        self.open_primary_ir_page(identity);
+        let local_score_id = (!course_result)
+            .then_some(self.result.finished_play.as_ref())
+            .flatten()
+            .map(|play| play.stored.score_history_id);
+        self.open_primary_ir_page(identity, local_score_id);
     }
 
     pub(super) fn handle_result_ir_scroll_control(&mut self, input: &ResolvedInput) -> bool {

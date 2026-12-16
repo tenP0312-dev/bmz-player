@@ -53,7 +53,12 @@ fn library(count: usize) -> tempfile::TempDir {
 }
 
 fn entry(root: &Path) -> PathEntry {
-    PathEntry { path: root.to_string_lossy().into_owned(), enabled: true, recursive: true }
+    PathEntry {
+        path: root.to_string_lossy().into_owned(),
+        enabled: true,
+        recursive: true,
+        disable_ir: false,
+    }
 }
 
 fn indexes(db: &LibraryDatabase) -> BTreeSet<String> {

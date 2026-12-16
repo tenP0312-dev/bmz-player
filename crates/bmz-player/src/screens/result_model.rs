@@ -78,6 +78,7 @@ pub struct ResultSummary {
     pub target_bp: Option<u32>,
     pub target_clear_type: Option<ClearType>,
     pub ir_queued_jobs: u32,
+    pub(crate) folder_ir_disabled: bool,
     pub ir_last_error: Option<String>,
     /// 判定プラグインで遊んだプレイのプラグイン id。内蔵ルールのプレイは `None`。
     pub judge_plugin: Option<String>,
@@ -247,6 +248,7 @@ impl ResultSummary {
             target_bp: None,
             target_clear_type: None,
             ir_queued_jobs: 0,
+            folder_ir_disabled: false,
             ir_last_error: None,
             judge_plugin: None,
             ir_ineligible: Vec::new(),

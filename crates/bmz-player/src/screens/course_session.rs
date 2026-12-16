@@ -21,6 +21,8 @@ pub struct CourseStageChartInfo {
 
 #[derive(Clone)]
 pub struct ActiveCourseSession {
+    pub(crate) ir_charts: Vec<crate::ir::folder_privacy::CourseIrChart>,
+    pub(crate) folder_ir_disabled: bool,
     pub course_id: i64,
     pub definition: CourseDefinition,
     /// Runtime profile setting captured when this attempt starts.
@@ -62,6 +64,7 @@ pub struct CourseEntryResult {
 
 #[derive(Debug, Clone)]
 pub struct CourseResultSummary {
+    pub(crate) folder_ir_disabled: bool,
     pub course_id: i64,
     pub course_score_id: Option<i64>,
     pub course_played_at: Option<i64>,
@@ -288,6 +291,7 @@ impl ActiveCourseSession {
         let entry_summaries = self.entry_results.into_iter().map(|r| r.finished.summary).collect();
 
         CourseResultSummary {
+            folder_ir_disabled: self.folder_ir_disabled,
             course_id: self.course_id,
             course_score_id: None,
             course_played_at: None,
@@ -501,7 +505,7 @@ mod tests {
                             played_at: 0,
                             replay_path: String::new(),
                             replay_sha256: None,
-                            replay_size_bytes: 0,
+                            replay_sizes: Default::default(),
                             replay_save_failed: false,
                             pending_replay: None,
                             slot_paths: [None, None, None, None],
@@ -514,7 +518,7 @@ mod tests {
                                 played_at: 0,
                                 replay_path: String::new(),
                                 replay_sha256: None,
-                                replay_size_bytes: 0,
+                                replay_sizes: Default::default(),
                                 replay_save_failed: false,
                                 pending_replay: None,
                                 slot_paths: [None, None, None, None],
@@ -543,6 +547,8 @@ mod tests {
             .collect();
 
         ActiveCourseSession {
+            ir_charts: Vec::new(),
+            folder_ir_disabled: false,
             course_id,
             definition: CourseDefinition {
                 key: "test#0".to_string(),
@@ -766,7 +772,7 @@ mod tests {
                     played_at: 0,
                     replay_path: String::new(),
                     replay_sha256: None,
-                    replay_size_bytes: 0,
+                    replay_sizes: Default::default(),
                     replay_save_failed: false,
                     pending_replay: None,
                     slot_paths: [None, None, None, None],
@@ -809,6 +815,8 @@ mod tests {
             .collect();
 
         ActiveCourseSession {
+            ir_charts: Vec::new(),
+            folder_ir_disabled: false,
             course_id: 1,
             definition: CourseDefinition {
                 key: "test#0".to_string(),

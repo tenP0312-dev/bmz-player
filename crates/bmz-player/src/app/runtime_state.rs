@@ -21,6 +21,7 @@ pub(super) struct SelectRuntimeState {
     pub(super) autoplay_folder: Option<AutoplayFolderSession>,
     /// 選曲カーソル譜面の IR ランキングキャッシュ。
     pub(super) select_ir: crate::screens::select_ir::SelectIrRanking,
+    pub(super) applied_ir_roots: Vec<PathEntry>,
     /// LR2-style temporary IR ranking list used to choose a G-BATTLE ghost.
     pub(super) ir_battle: crate::app::select_ir_battle::SelectIrBattleRuntime,
     /// profile 全体の player statistics。Select / Result skin の NUMBER_TOTAL* 系に渡す。
@@ -322,6 +323,7 @@ pub(super) struct AppJobs {
     pub(super) provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime,
     pub(super) pending_replay_import: Option<PendingReplayImport>,
     pub(super) pending_song_import: Option<PendingSongImport>,
+    pub(super) dropped_replay: Option<super::play_flow_replay::DroppedReplay>,
     pub(super) chart_downloads: crate::song_download::ChartDownloadManager,
     pub(super) bulk_download: crate::song_download::BulkDownloadPreview,
     pub(super) pending_bulk_download:

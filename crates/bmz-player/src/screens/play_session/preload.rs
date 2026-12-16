@@ -720,6 +720,7 @@ pub(crate) fn prepare_play_chart_with_verified_bytes(
         score_save_disabled: imported.score_save_disabled,
         opponent_chart,
         archive_resources: imported.archive_resources,
+        ir_source: imported.ir_source,
     };
     let sound_counts = sound_preload_counts(&prepared_chart.chart);
     tracing::info!(
@@ -827,6 +828,7 @@ fn load_prepared_play_chart(
         score_save_disabled: prepared_chart.score_save_disabled,
         opponent_chart: prepared_chart.opponent_chart,
         archive_resources: prepared_chart.archive_resources,
+        ir_source: prepared_chart.ir_source,
     })
 }
 
@@ -870,6 +872,7 @@ pub(crate) fn load_play_session_reloading_audio_with_progress(
         score_save_disabled,
         opponent_chart,
         archive_resources,
+        ir_source,
     } = prepared_chart;
     let sound_counts = sound_preload_counts(&chart);
     let audio_load_started_at = Instant::now();
@@ -898,6 +901,7 @@ pub(crate) fn load_play_session_reloading_audio_with_progress(
         score_save_disabled,
         opponent_chart,
         archive_resources,
+        ir_source,
     })
 }
 
@@ -922,6 +926,7 @@ pub(crate) fn prepare_preloaded_play_audio(
 }
 
 pub(super) struct TransformedPlayChart {
+    ir_source: Option<std::path::PathBuf>,
     pub(super) archive_resources: Option<Arc<bmz_song_resource::SongResourceSet>>,
     pub(super) chart: PlayableChart,
     pub(super) source_ln_profile: ChartLnProfile,
@@ -959,6 +964,7 @@ pub(crate) fn load_source_chart_for_chart_with_verified_bytes(
 
 /// A chart import for play and, for archive charts, the in-memory entries its assets read.
 pub(super) struct PlayChartImport {
+    pub(super) source: std::path::PathBuf,
     pub(super) import: ImportResult,
     pub(super) archive_resources: Option<Arc<bmz_song_resource::SongResourceSet>>,
 }
@@ -1025,7 +1031,7 @@ pub(super) fn load_source_chart_import_with_random(
         "chart source changed during preload; retry to use {}",
         source.path.display()
     );
-    Ok(PlayChartImport { import, archive_resources })
+    Ok(PlayChartImport { source: source.path, import, archive_resources })
 }
 
 #[cfg(test)]
@@ -1053,6 +1059,7 @@ fn load_play_chart_with_verified_bytes(
     )?;
     let mut transformed = transform_chart_import(loaded.import, options)?;
     transformed.archive_resources = loaded.archive_resources;
+    transformed.ir_source = Some(loaded.source);
     Ok(transformed)
 }
 
@@ -1415,6 +1422,7 @@ pub(super) fn transform_chart_for_play(
     }
 
     TransformedPlayChart {
+        ir_source: None,
         archive_resources: None,
         chart,
         source_ln_profile,
@@ -1614,6 +1622,7 @@ pub fn build_practice_prepared_from_preloaded(
         score_save_disabled,
         playback_rate_percent,
         archive_resources: preloaded.archive_resources,
+        ir_source: preloaded.ir_source,
     }
 }
 
@@ -1714,6 +1723,7 @@ pub fn build_prepared_play_session_from_preloaded(
         score_save_disabled,
         playback_rate_percent,
         archive_resources: preloaded.archive_resources,
+        ir_source: preloaded.ir_source,
     }
 }
 

@@ -94,7 +94,12 @@ fn slash(path: &Path) -> String {
 }
 
 fn roots(path: &Path) -> Vec<SongRoot> {
-    SongRoot::from_entries(&[PathEntry { path: slash(path), enabled: true, recursive: true }])
+    SongRoot::from_entries(&[PathEntry {
+        path: slash(path),
+        enabled: true,
+        recursive: true,
+        disable_ir: false,
+    }])
 }
 
 fn request(dir: &Path, roots: Vec<SongRoot>) -> ImportRequest {
@@ -205,8 +210,8 @@ fn archive_paths_are_recognized_in_both_beatoraja_forms() {
 #[test]
 fn disabled_roots_are_ignored() {
     let entries = [
-        PathEntry { path: r"D:\on\".into(), enabled: true, recursive: true },
-        PathEntry { path: "D:/off".into(), enabled: false, recursive: true },
+        PathEntry { path: r"D:\on\".into(), enabled: true, recursive: true, disable_ir: false },
+        PathEntry { path: "D:/off".into(), enabled: false, recursive: true, disable_ir: false },
     ];
     assert_eq!(SongRoot::from_entries(&entries), vec![root("D:/on")]);
 }
@@ -585,7 +590,8 @@ fn sample_chart_columns_compared_with_a_bmz_scan() {
     migrate_library_db(&library_db).unwrap();
     {
         let mut db = LibraryDatabase::open(&library_db).unwrap();
-        let entries = [PathEntry { path: slash(&songs), enabled: true, recursive: true }];
+        let entries =
+            [PathEntry { path: slash(&songs), enabled: true, recursive: true, disable_ir: false }];
         let config = ScanConfig {
             follow_symlinks: false,
             use_everything: false,
@@ -833,9 +839,19 @@ fn beatoraja_dash_archive_form_and_bmz_virtual_paths_are_archives_but_plain_bang
 fn bundled_sample_root_does_not_count_as_a_registered_song_folder() {
     let mut config = crate::config::app_config::AppConfig::default();
     assert!(!SongRoot::any_user_registered(&config), "no roots registered");
-    config.songs.roots = vec![PathEntry { path: "D:/off".into(), enabled: false, recursive: true }];
+    config.songs.roots = vec![PathEntry {
+        path: "D:/off".into(),
+        enabled: false,
+        recursive: true,
+        disable_ir: false,
+    }];
     assert!(!SongRoot::any_user_registered(&config), "all disabled");
-    config.songs.roots.push(PathEntry { path: "D:/on".into(), enabled: true, recursive: true });
+    config.songs.roots.push(PathEntry {
+        path: "D:/on".into(),
+        enabled: true,
+        recursive: true,
+        disable_ir: false,
+    });
     assert!(SongRoot::any_user_registered(&config));
 }
 

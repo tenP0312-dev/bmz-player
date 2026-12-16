@@ -56,7 +56,7 @@ fn scan_config() -> ScanConfig {
 }
 
 fn entries(songs: &Path) -> Vec<PathEntry> {
-    vec![PathEntry { path: slash(songs), enabled: true, recursive: true }]
+    vec![PathEntry { path: slash(songs), enabled: true, recursive: true, disable_ir: false }]
 }
 
 impl Fixture {

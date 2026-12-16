@@ -190,6 +190,9 @@ impl WinitApp {
             return false;
         }
         if event.physical_key == PhysicalKey::Code(KeyCode::F1) {
+            if self.select_viewer.is_some() {
+                return true;
+            }
             if let Some(egui) = self.ui.egui.as_mut() {
                 egui.toggle();
             }
@@ -608,6 +611,7 @@ impl WinitApp {
         }
         if !egui_consumed
             && !self.front_active()
+            && self.select_viewer.is_none()
             && self.select.key_config_edit.is_none()
             && event.state == ElementState::Pressed
             && !event.repeat

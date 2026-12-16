@@ -552,8 +552,18 @@ mod tests {
     fn song_root_and_table_rows_write_the_menu_fields() {
         let (mut app, mut profile) = configs();
         app.songs.roots = vec![
-            PathEntry { path: "/songs/a".into(), enabled: true, recursive: true },
-            PathEntry { path: "/songs/b".into(), enabled: true, recursive: false },
+            PathEntry {
+                path: "/songs/a".into(),
+                enabled: true,
+                recursive: true,
+                disable_ir: false,
+            },
+            PathEntry {
+                path: "/songs/b".into(),
+                enabled: true,
+                recursive: false,
+                disable_ir: false,
+            },
         ];
         app.tables.sources =
             vec![DifficultyTableSource { url: "https://t/".into(), enabled: true }];

@@ -457,8 +457,12 @@ impl EguiLayer {
         self.key_config.status = Some(EguiKeyConfigStatus { message, error });
     }
 
+    pub(crate) fn menu_or_modal_open(&self) -> bool {
+        self.visible || self.blocks_game_input(false)
+    }
+
     pub(crate) fn uses_system_cursor(&self) -> bool {
-        self.visible || self.blocks_game_input(false) || self.ctx.egui_wants_pointer_input()
+        self.menu_or_modal_open() || self.ctx.egui_wants_pointer_input()
     }
 
     pub fn course_editor_visible(&self) -> bool {
@@ -554,6 +558,7 @@ impl EguiLayer {
         has_update_dialog: bool,
     ) -> bool {
         self.profile_manager.busy
+            || self.profile_operations_busy()
             || SettingsFeedback::has_pending(&self.ctx)
             || egui_frame_needs_full_state(
                 self.visible,
@@ -679,6 +684,7 @@ impl EguiLayer {
         if let Some(path) = self.merge_folders.poll() {
             song_scan_requests.push(SongScanRequest {
                 roots: vec![PathEntry {
+                    disable_ir: false,
                     path: crate::paths::normalize_library_path(&path.to_string_lossy()),
                     enabled: true,
                     recursive: true,

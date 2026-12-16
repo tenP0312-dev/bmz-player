@@ -530,8 +530,14 @@ impl WinitApp {
         self.jobs.song_scan.pause.set_paused(true);
         self.normalize_key_mode_conversion_options(chart_id, &mut options);
         self.resolve_play_target_from_cache(chart_id, &mut options);
+        let viewer_library = self.select_viewer.as_ref().map(|viewer| Arc::clone(&viewer.cleanup));
+        let library_db_path = viewer_library
+            .as_ref()
+            .map_or(&self.boot.app_paths.library_db, |cleanup| &cleanup.path)
+            .clone();
         let source = PlayPreloadSource::Import {
-            library_db_path: self.boot.app_paths.library_db.clone(),
+            library_db_path,
+            viewer_library,
             normalization_output_gain: crate::config::play::chart_normalization_output_gain(
                 &self.boot.profile_config,
             ),
@@ -573,21 +579,22 @@ impl WinitApp {
         {
             return plan.key_mode;
         }
-        if let Some(key_mode) = self
-            .select
-            .select_items
-            .iter()
-            .find_map(|item| match item {
-                SelectItem::Chart(row) => row.chart.as_ref().and_then(|chart| {
-                    (chart.chart_id == chart_id).then(|| KeyMode::from_str_opt(&chart.mode))
-                }),
-                _ => None,
-            })
-            .flatten()
+        if self.select_viewer.is_none()
+            && let Some(key_mode) = self
+                .select
+                .select_items
+                .iter()
+                .find_map(|item| match item {
+                    SelectItem::Chart(row) => row.chart.as_ref().and_then(|chart| {
+                        (chart.chart_id == chart_id).then(|| KeyMode::from_str_opt(&chart.mode))
+                    }),
+                    _ => None,
+                })
+                .flatten()
         {
             return key_mode;
         }
-        match self.boot.library_db.list_charts_by_ids(&[chart_id]) {
+        match self.play_library().list_charts_by_ids(&[chart_id]) {
             Ok(mut charts) => charts
                 .pop()
                 .and_then(|chart| KeyMode::from_str_opt(&chart.mode))
@@ -621,6 +628,9 @@ impl WinitApp {
     }
 
     pub(super) fn skin_attempt_chart(&self, chart_id: i64) -> Option<ChartListItem> {
+        if self.select_viewer.is_some() {
+            return self.play_skin_chart(chart_id);
+        }
         self.select
             .select_items
             .iter()
@@ -808,11 +818,7 @@ impl WinitApp {
     }
 
     fn play_skin_chart(&self, chart_id: i64) -> Option<ChartListItem> {
-        self.boot
-            .library_db
-            .list_charts_by_ids(&[chart_id])
-            .ok()
-            .and_then(|mut charts| charts.pop())
+        self.play_library().list_charts_by_ids(&[chart_id]).ok().and_then(|mut charts| charts.pop())
     }
 
     fn play_skin_previous_best_ex_score_for_chart(
@@ -864,6 +870,9 @@ impl WinitApp {
             _ => 0,
         };
         options.resolved_target = ResolvedTarget::ranking_fallback(options.target, rival_count);
+        if self.viewer_mode {
+            return;
+        }
         let Some(chart) = self
             .boot
             .library_db
@@ -972,6 +981,12 @@ impl WinitApp {
     /// corked stream の内部
     /// worker だけが動き続ける状態を避ける。
     pub(super) fn decide_snapshot_for_chart(&self, chart_id: i64) -> RenderSnapshot {
+        if self.select_viewer.is_some() {
+            return self.decide_snapshot_for_chart_metadata(
+                chart_id,
+                self.play_skin_chart(chart_id).map(|chart| (chart, None)),
+            );
+        }
         let metadata = chart_snapshot_metadata_for_chart(
             &self.select.select_items,
             chart_id,

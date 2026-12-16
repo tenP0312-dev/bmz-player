@@ -639,6 +639,7 @@ mod tests {
             path: songs.to_string_lossy().into_owned(),
             enabled: true,
             recursive: true,
+            disable_ir: false,
         }];
         let config = ScanConfig {
             follow_symlinks: false,
@@ -764,6 +765,7 @@ mod tests {
             path: songs.to_string_lossy().into_owned(),
             enabled: true,
             recursive: true,
+            disable_ir: false,
         }];
         let config = ScanConfig {
             follow_symlinks: false,
@@ -860,6 +862,7 @@ mod tests {
             path: songs.to_string_lossy().into_owned(),
             enabled: true,
             recursive: true,
+            disable_ir: false,
         }];
         let scan = |db: &mut LibraryDatabase| {
             crate::storage::scan::scan_song_roots(

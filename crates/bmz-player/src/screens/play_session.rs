@@ -84,6 +84,17 @@ pub enum SRandomScheme {
     NoThresholdV1,
 }
 
+#[derive(Debug)]
+pub(crate) struct UnsupportedSRandomScheme(String);
+
+impl std::fmt::Display for UnsupportedSRandomScheme {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unsupported S-RANDOM scheme: {}", self.0)
+    }
+}
+
+impl std::error::Error for UnsupportedSRandomScheme {}
+
 impl SRandomScheme {
     pub const LEGACY_40MS_V1: &'static str = "legacy_40ms_v1";
     pub const LM_120HZ_V1: &'static str = "lm_120hz_v1";
@@ -111,7 +122,7 @@ impl SRandomScheme {
             Self::LEGACY_40MS_V1 => Ok(Self::Legacy40MsV1),
             Self::LM_120HZ_V1 => Ok(Self::Lm120HzV1),
             Self::NO_THRESHOLD_V1 => Ok(Self::NoThresholdV1),
-            _ => bail!("unsupported S-RANDOM scheme: {value}"),
+            _ => bail!(UnsupportedSRandomScheme(value.to_owned())),
         }
     }
 }
@@ -363,6 +374,7 @@ impl AppliedArrange {
 }
 
 pub struct PreparedPlaySession {
+    pub(crate) ir_source: Option<std::path::PathBuf>,
     pub session: GameSession,
     pub(crate) seek_options: Option<Box<PlaySessionOptions>>,
     pub skin_attempt: bmz_render::snapshot::SkinAttemptState,
@@ -389,6 +401,7 @@ pub struct PreparedPlaySession {
 /// 静的な譜面情報を供給するために main thread へ先行公開する。
 #[derive(Debug, Clone)]
 pub struct PreparedPlayChart {
+    pub(crate) ir_source: Option<std::path::PathBuf>,
     pub chart: Arc<PlayableChart>,
     pub skin_attempt: bmz_render::snapshot::SkinAttemptState,
     pub source_ln_profile: ChartLnProfile,
@@ -405,6 +418,7 @@ pub struct PreparedPlayChart {
 }
 
 pub struct PreloadedPlaySession {
+    pub(crate) ir_source: Option<std::path::PathBuf>,
     pub chart: Arc<PlayableChart>,
     pub skin_attempt: bmz_render::snapshot::SkinAttemptState,
     pub source_ln_profile: ChartLnProfile,
@@ -437,6 +451,7 @@ impl PreloadedPlaySession {
             score_save_disabled: self.score_save_disabled,
             opponent_chart: self.opponent_chart.clone(),
             archive_resources: self.archive_resources.clone(),
+            ir_source: self.ir_source.clone(),
         }
     }
 
@@ -459,6 +474,7 @@ impl PreloadedPlaySession {
             score_save_disabled: self.score_save_disabled,
             opponent_chart: self.opponent_chart.clone(),
             archive_resources: self.archive_resources.clone(),
+            ir_source: self.ir_source.clone(),
         }
     }
 }

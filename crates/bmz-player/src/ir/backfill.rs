@@ -67,6 +67,7 @@ pub struct IrLocalUploadReport {
     /// ノーツ数などが BMZ の解析の値ではないので、スキャンが終わるまで送らない。
     pub skipped_provisional_chart: u32,
     pub skipped_course_stage: u32,
+    pub skipped_folder_ir_disabled: u32,
     pub skipped_autoplay: u32,
     /// IR に送れない判定（DX MODE・判定プラグイン・不明なルール）の履歴。
     pub skipped_not_ir_eligible: u32,
@@ -155,8 +156,8 @@ pub(crate) fn enqueue_local_score_jobs_with_scan(
         ..IrLocalUploadReport::default()
     };
     let processed = &mut scan.processed;
-
     'scan: loop {
+        let folder_privacy = super::folder_privacy::FolderPrivacy::load(profile_root)?;
         let page =
             load_score_history_page(score_db, scan.resume_after, SCORE_HISTORY_SCAN_PAGE_SIZE)?;
         if page.is_empty() {
@@ -177,6 +178,15 @@ pub(crate) fn enqueue_local_score_jobs_with_scan(
                 }
             };
 
+            if folder_privacy.blocks_history(
+                score_db,
+                library_db,
+                row.id,
+                &hash_to_hex(&row.chart_sha256),
+            )? {
+                report.skipped_folder_ir_disabled += 1;
+                continue;
+            }
             if !options.include_course_stages && row.course_stage {
                 report.skipped_course_stage += 1;
                 continue;
@@ -274,7 +284,7 @@ pub(crate) fn enqueue_local_score_jobs_with_scan(
                     continue;
                 }
             };
-            let PreparedSubmissionInputs { chart, analysis, replay_hash } = prepared;
+            let PreparedSubmissionInputs { chart, analysis, replay_payload } = prepared;
             report.candidates += 1;
             if options.dry_run {
                 continue;
@@ -287,7 +297,7 @@ pub(crate) fn enqueue_local_score_jobs_with_scan(
             }
 
             let mut payload =
-                build_local_score_submission(&row, &chart, analysis.as_ref(), replay_hash);
+                build_local_score_submission(&row, &chart, analysis.as_ref(), replay_payload);
             // A rescan describes the current importer, never the historical play.
             match score_db.kaleid_evidence(row.id) {
                 Ok(Some(evidence)) => {
@@ -304,6 +314,19 @@ pub(crate) fn enqueue_local_score_jobs_with_scan(
                     report.record_invalid(row.id, &error);
                     continue;
                 }
+            }
+            let current_privacy = super::folder_privacy::FolderPrivacy::load(profile_root)?;
+            if current_privacy.key() != folder_privacy.key()
+                && current_privacy.blocks_history(
+                    score_db,
+                    library_db,
+                    row.id,
+                    &hash_to_hex(&row.chart_sha256),
+                )?
+            {
+                report.candidates -= 1;
+                report.skipped_folder_ir_disabled += 1;
+                continue;
             }
             let new_job = NewIrScoreJob {
                 provider: target.provider_key.clone(),
@@ -359,7 +382,7 @@ pub(crate) fn enqueue_local_score_jobs_with_scan(
 struct PreparedSubmissionInputs {
     chart: ChartListItem,
     analysis: Option<ChartAnalysis>,
-    replay_hash: Option<String>,
+    replay_payload: Option<IrReplayPayload>,
 }
 
 enum SubmissionInputs {
@@ -396,8 +419,12 @@ fn prepare_submission_inputs(
     } else {
         library_db.chart_analysis_by_chart_id(chart.chart_id)?
     };
-    let replay_hash = replay_hash(profile_root, row, options, report)?;
-    Ok(SubmissionInputs::Ready(Box::new(PreparedSubmissionInputs { chart, analysis, replay_hash })))
+    let replay_payload = replay_payload(profile_root, row, options, report)?;
+    Ok(SubmissionInputs::Ready(Box::new(PreparedSubmissionInputs {
+        chart,
+        analysis,
+        replay_payload,
+    })))
 }
 
 fn has_score_from_target_ir_source(
@@ -708,13 +735,13 @@ fn score_history_row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Backf
     })
 }
 
-fn replay_hash(
+fn replay_payload(
     profile_root: &Path,
     row: &BackfillScoreRow,
     options: &IrLocalUploadOptions,
     report: &mut IrLocalUploadReport,
-) -> Result<Option<String>> {
-    use super::bmz_official::{ReplayTooLarge, check_replay_size, read_replay_for_upload};
+) -> Result<Option<IrReplayPayload>> {
+    use super::bmz_official::{ReplayTooLarge, read_replay_for_upload};
     let Some(name) =
         row.replay_path.as_deref().filter(|name| options.include_replay && !name.is_empty())
     else {
@@ -725,14 +752,18 @@ fn replay_hash(
         report.missing_replays += 1;
         return Ok(None);
     }
-    let result = if options.dry_run {
-        // Include the same size warning without reading or hashing the file.
-        check_replay_size(path.metadata()?.len()).map(|_| None).map_err(anyhow::Error::from)
-    } else {
-        read_replay_for_upload(&path).map(|bytes| Some(hash_to_hex(&Sha256::digest(bytes))))
-    };
+    let result = read_replay_for_upload(&path).map(|bytes| {
+        (!options.dry_run).then(|| IrReplayPayload {
+            format: crate::storage::replay::replay_format(&bytes).into(),
+            hash: hash_to_hex(&Sha256::digest(&bytes)),
+            upload_intent: "later".into(),
+        })
+    });
     match result {
-        Err(error) if error.is::<ReplayTooLarge>() => {
+        Err(error)
+            if error.is::<ReplayTooLarge>()
+                || error.is::<crate::storage::replay::ReplayTomlTooLarge>() =>
+        {
             report.messages.push(format!("score {}: {error}; replay omitted", row.id));
             Ok(None)
         }
@@ -744,7 +775,7 @@ fn build_local_score_submission(
     row: &BackfillScoreRow,
     chart: &ChartListItem,
     analysis: Option<&ChartAnalysis>,
-    replay_hash: Option<String>,
+    replay_payload: Option<IrReplayPayload>,
 ) -> IrScoreSubmission {
     let double_multiplier = match row.double_option {
         DoubleOptionScoreBucket::Off => 1,
@@ -866,11 +897,7 @@ fn build_local_score_submission(
             ghost: None,
         },
         play_options,
-        replay: replay_hash.map(|hash| IrReplayPayload {
-            hash,
-            format: "bmz-replay-v1".to_string(),
-            upload_intent: "later".to_string(),
-        }),
+        replay: replay_payload,
         evidence: Default::default(),
         idempotency_key: row.idempotency_key.clone(),
     }

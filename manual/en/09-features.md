@@ -2,6 +2,20 @@
 
 Play against a replay or an IR score, or change how fast a song plays. It also covers the hand camera.
 
+## Preview a chart in Viewer
+
+Close any menus or dialogs, then drop a chart onto the song selection screen to autoplay it. Drop another chart onto Viewer to switch charts. Press **Esc** to return to the same song selection screen.
+
+Dropping a chart onto `bmz-player.exe` on Windows or running `bmz-player "chart.bms"` also opens Viewer. Press **Esc** to close a Viewer launched this way. Viewer leaves your library, scores, and replays as they were and makes no IR requests for the chart.
+
+To launch normal play directly, run `bmz-player --play "chart.bms"`. Add `--play` to existing scripts that used the chart path alone for normal play.
+
+## Open a replay file
+
+Add the matching chart to your library, close any menus or dialogs, then drop one `.bmzreplay` file onto the song selection screen.
+
+On Windows, double-click the file or drop it onto `bmz-player.exe` to launch the player. Choose BMZ Player if prompted. To use an existing window, drop the file directly onto the song selection screen.
+
 ## G-BATTLE
 
 1. Select a chart on the song select screen and press **Tab** to open the opponent list. On a controller, hold **KEY4**. With 9K song select controls, hold **KEY8**.

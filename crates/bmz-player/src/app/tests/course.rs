@@ -129,6 +129,7 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
             target_max_combo: None,
             target_bp: None,
             target_clear_type: None,
+            folder_ir_disabled: false,
             ir_queued_jobs: 0,
             ir_last_error: None,
             judge_plugin: None,
@@ -168,6 +169,7 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
     }
 
     let mut course = CourseResultSummary {
+        folder_ir_disabled: false,
         course_id: 1,
         course_score_id: None,
         course_played_at: None,

@@ -628,6 +628,11 @@ impl WinitApp {
             &self.boot.profile_config.ir,
             score_id,
             crate::screens::result_ir::ResultIrCourseHashes {
+                library_course_id: self
+                    .result
+                    .finished_course
+                    .as_ref()
+                    .map(|course| course.course_id),
                 entry_kaleid: self
                     .result
                     .finished_course
@@ -660,6 +665,9 @@ impl WinitApp {
         let Some(finished) = &self.result.finished_play else {
             return;
         };
+        if finished.summary.folder_ir_disabled {
+            return;
+        }
         if finished.stored.score_history_id <= 0 {
             if super::result_support::cached_result_ir_applies(
                 finished.result.autoplay,
@@ -733,6 +741,9 @@ impl WinitApp {
         &mut self,
     ) -> Option<crate::screens::select_ir::SelectIrResultLookup> {
         let finished = self.result.finished_play.as_ref()?;
+        if finished.summary.folder_ir_disabled {
+            return None;
+        }
         let bokutachi_game = self.bokutachi_result_ranking_game(finished);
         let context = select_ir_cache_context(
             self.boot.profile_config.play.ln_mode_policy,
@@ -1386,13 +1397,17 @@ impl WinitApp {
         if self.integrations.exit_configs_saved {
             return;
         }
-        self.save_configs_after_play(hispeed, reason);
+        let restored_select = self.restore_select_viewer_state();
+        self.save_configs_after_play(if restored_select { None } else { hispeed }, reason);
         self.jobs.config_saver.flush();
         self.integrations.exit_configs_saved = true;
     }
 
     /// Queued: play end and quick retry must not wait for TOML serialization.
     pub(super) fn save_configs_after_play(&mut self, hispeed: Option<f32>, reason: &'static str) {
+        if self.viewer_mode && !self.viewer_resident {
+            return;
+        }
         self.save_current_play_options(hispeed, reason);
         self.queue_app_config_save(reason);
     }

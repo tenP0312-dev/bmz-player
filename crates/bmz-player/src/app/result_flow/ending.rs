@@ -82,7 +82,6 @@ impl WinitApp {
                 return;
             }
             PlayEndingCompletion::ViewerExit => {
-                tracing::info!("viewer fadeout completed; exiting app");
                 self.finish_viewer_exit("viewer fadeout completed");
                 return;
             }
@@ -136,6 +135,7 @@ impl WinitApp {
                         profile_paths: &self.boot.profile_paths,
                         replay_config: &self.boot.profile_config.replay,
                         ir_config: &self.boot.profile_config.ir,
+                        ir_privacy: Some(&started.running.ir_privacy),
                         session: &started.running.gameplay,
                         played_at: now_unix_seconds(),
                         applied_arrange: &started.running.applied_arrange,
@@ -193,7 +193,7 @@ impl WinitApp {
 
         match finished_play_action(
             self.viewer_mode,
-            self.skip_result,
+            self.skip_result && self.select_viewer.is_none(),
             self.play.active_course.is_some(),
         ) {
             FinishedPlayAction::ViewerWait => {

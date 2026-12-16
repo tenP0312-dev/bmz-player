@@ -346,6 +346,7 @@ pub fn store_session_result(
         score_db,
         network_db,
         FinishSessionResultRequest {
+            ir_privacy: None,
             profile_paths,
             replay_config,
             ir_config,
@@ -365,6 +366,7 @@ pub fn store_session_result(
 }
 
 pub struct FinishSessionResultRequest<'a> {
+    pub(crate) ir_privacy: Option<&'a crate::ir::folder_privacy::PlayIrPrivacy>,
     pub profile_paths: &'a ProfilePaths,
     pub replay_config: &'a ReplayConfig,
     pub ir_config: &'a IrConfig,
@@ -713,12 +715,14 @@ fn store_request(
     gauge_option: String,
     rule_mode: bmz_gameplay::rule::RuleMode,
     save_replay: bool,
+    ir_privacy: &crate::ir::folder_privacy::PlayIrPrivacy,
 ) -> StorePlayResultRequest {
     let arrange = applied_arrange.arrange;
     let arrange_seed = applied_arrange.seed;
     let random_seed = applied_arrange.packed_beatoraja_seed(snapshot.primary_key_mode);
     let arrange_pattern = applied_arrange.pattern.clone();
     StorePlayResultRequest {
+        ir_privacy: ir_privacy.clone(),
         played_at,
         playtime_seconds: snapshot.playtime_seconds,
         ln_policy: score_key.ln_policy,
@@ -801,6 +805,7 @@ fn record_plugin_comparison(
                 meta.gauge_option(),
                 bmz_gameplay::rule::RuleMode::Beatoraja,
                 false,
+                &Default::default(),
             ),
             Some(crate::storage::replay::ReplayJudgePlugin {
                 plugin_id: meta.plugin_id.clone(),
@@ -839,6 +844,7 @@ fn record_plugin_comparison(
 }
 
 struct FinishSessionSnapshotResultRequest<'a> {
+    ir_privacy: Option<&'a crate::ir::folder_privacy::PlayIrPrivacy>,
     profile_paths: &'a ProfilePaths,
     replay_config: &'a ReplayConfig,
     ir_config: &'a IrConfig,
@@ -869,6 +875,7 @@ fn finish_session_result_when(
     readiness: FinishSessionReadiness,
 ) -> Result<FinishedPlaySession> {
     let FinishSessionResultRequest {
+        ir_privacy,
         profile_paths,
         replay_config,
         ir_config,
@@ -893,6 +900,7 @@ fn finish_session_result_when(
         score_db,
         network_db,
         FinishSessionSnapshotResultRequest {
+            ir_privacy,
             profile_paths,
             replay_config,
             ir_config,
@@ -916,6 +924,7 @@ fn finish_session_snapshot_result(
     request: FinishSessionSnapshotResultRequest<'_>,
 ) -> Result<FinishedPlaySession> {
     let FinishSessionSnapshotResultRequest {
+        ir_privacy,
         profile_paths,
         replay_config,
         ir_config,
@@ -930,6 +939,11 @@ fn finish_session_snapshot_result(
         practice_mode,
         finish_mode,
     } = request;
+    let mut ir_privacy = ir_privacy.cloned().unwrap_or_default();
+    let sha256 = crate::storage::common::hash_to_hex(&snapshot.result.chart_sha256);
+    ir_privacy.disabled |=
+        crate::ir::folder_privacy::check_play(&profile_paths.root_dir, &ir_privacy, &sha256)
+            .is_err();
     let result = snapshot.result.clone();
     let summary_clear_type = finish_mode.summary_clear_type(result.clear_type);
     let replay_playback = snapshot.replay_playback;
@@ -1001,7 +1015,7 @@ fn finish_session_snapshot_result(
             played_at,
             replay_path: String::new(),
             replay_sha256: None,
-            replay_size_bytes: 0,
+            replay_sizes: Default::default(),
             replay_save_failed: false,
             pending_replay: None,
             slot_paths: [None, None, None, None],
@@ -1028,6 +1042,7 @@ fn finish_session_snapshot_result(
                     snapshot.rule_mode
                 },
                 true,
+                &ir_privacy,
             ),
             snapshot.judge_plugin.as_ref().map(|meta| crate::storage::replay::ReplayJudgePlugin {
                 plugin_id: meta.plugin_id.clone(),
@@ -1051,6 +1066,7 @@ fn finish_session_snapshot_result(
         stored.slot_paths = [None, None, None, None];
     }
     let mut summary = ResultSummary::from_play_result(&result, &stored, &snapshot.chart);
+    summary.folder_ir_disabled = ir_privacy.disabled;
     summary.total_gauge = bmz_gameplay::gauge::gauge_total_for_play(
         &snapshot.chart.metadata,
         snapshot.reference_total.unwrap_or(result.total_notes),
@@ -1105,7 +1121,8 @@ fn finish_session_snapshot_result(
             }
         }
     }
-    if finish_mode.enqueue_score_ir()
+    if !ir_privacy.disabled
+        && finish_mode.enqueue_score_ir()
         && snapshot.assist.score_update_enabled()
         && !conversion_persistence_disabled
         && snapshot.judge_id.ir_eligible()
@@ -1356,7 +1373,7 @@ fn enqueue_ir_jobs(
     // Use the serialized byte count and hash from the save. Keep the full
     // local replay and avoid reading it again on the result frame.
     let replay_hash = match crate::ir::bmz_official::check_replay_size(
-        stored.replay_size_bytes as u64,
+        stored.replay_sizes.file.max(stored.replay_sizes.toml) as u64,
     ) {
         Ok(()) => stored.replay_sha256.clone(),
         Err(error) => {
@@ -1645,6 +1662,7 @@ fn finish_session_result_once_when(
         score_db,
         network_db,
         FinishSessionResultRequest {
+            ir_privacy: request.ir_privacy,
             profile_paths: request.profile_paths,
             replay_config: request.replay_config,
             ir_config: request.ir_config,
@@ -1667,6 +1685,7 @@ fn finish_session_result_once_when(
 }
 
 pub struct FinishSessionResultOnceRequest<'a> {
+    pub(crate) ir_privacy: Option<&'a crate::ir::folder_privacy::PlayIrPrivacy>,
     pub profile_paths: &'a ProfilePaths,
     pub replay_config: &'a ReplayConfig,
     pub ir_config: &'a IrConfig,
@@ -1684,6 +1703,7 @@ pub struct FinishSessionResultOnceRequest<'a> {
 }
 
 struct FinishSessionResultJob {
+    ir_privacy: Option<crate::ir::folder_privacy::PlayIrPrivacy>,
     profile_paths: ProfilePaths,
     replay_config: ReplayConfig,
     ir_config: IrConfig,
@@ -1756,6 +1776,7 @@ pub fn spawn_settled_session_result(
 ) -> Result<PendingFinishedPlaySession> {
     request.session.ensure_result_ready(Some(settled_at))?;
     let job = FinishSessionResultJob {
+        ir_privacy: request.ir_privacy.cloned(),
         profile_paths: request.profile_paths.clone(),
         replay_config: request.replay_config.clone(),
         ir_config: request.ir_config.clone(),
@@ -1792,6 +1813,7 @@ fn finish_session_result_job(job: FinishSessionResultJob) -> Result<FinishedPlay
         &mut score_db,
         &mut network_db,
         FinishSessionSnapshotResultRequest {
+            ir_privacy: job.ir_privacy.as_ref(),
             profile_paths: &job.profile_paths,
             replay_config: &job.replay_config,
             ir_config: &job.ir_config,

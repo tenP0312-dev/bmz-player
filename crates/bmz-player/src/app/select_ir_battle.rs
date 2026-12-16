@@ -459,6 +459,18 @@ impl WinitApp {
         let Some(sha256) = self.select.ir_battle.source_sha256 else {
             return;
         };
+        let chart_hash = crate::storage::common::hash_to_hex(&sha256);
+        if crate::ir::folder_privacy::check_chart(
+            &self.boot.profile_paths.root_dir,
+            None,
+            Some(&chart_hash),
+            None,
+        )
+        .is_err()
+        {
+            self.show_ir_folder_disabled();
+            return;
+        }
         let key_mode =
             self.select_ir_battle_source().map(|(_, _, key_mode)| key_mode).unwrap_or_default();
         let is_bms_ir =
@@ -528,15 +540,16 @@ impl WinitApp {
                     &provider_key,
                     &provider.base_url,
                     &score_id,
+                    &sha256,
                 )
                 .await;
                 bms_ir_battle_target(provider_key, entry, ghost)
             } else {
                 download_ir_battle_target(
+                    &profile_root,
                     &provider.base_url,
                     &provider_key,
                     &score_id,
-                    chart_id,
                     sha256,
                     key_mode,
                     ln_policy,
@@ -833,10 +846,10 @@ fn select_ir_battle_close_sound(
 }
 
 async fn download_ir_battle_target(
+    profile_root: &Path,
     base_url: &str,
     provider: &str,
     score_id: &str,
-    _chart_id: i64,
     chart_sha256: [u8; 32],
     key_mode: KeyMode,
     ln_policy: crate::ln_policy::LnScorePolicy,
@@ -847,23 +860,16 @@ async fn download_ir_battle_target(
         return Err(crate::ir::bokutachi::unsupported());
     }
     let client = crate::ir::bmz_official::BmzOfficialIrClient::anonymous(base_url)?;
-    let (bytes, metadata) = client.download_replay_with_metadata(score_id).await?;
+    let chart_hash = crate::storage::common::hash_to_hex(&chart_sha256);
+    let (bytes, metadata) = client
+        .download_replay_checked(score_id, || {
+            crate::ir::folder_privacy::check_chart(profile_root, None, Some(&chart_hash), None)
+        })
+        .await?;
     if metadata.status.as_deref() != Some("verified") {
         anyhow::bail!("IR replay is not verified");
     }
-    if metadata.format.as_deref() != Some("bmz-replay-v1") {
-        anyhow::bail!("IR replay format is not supported");
-    }
-    if metadata.size_bytes.is_some_and(|size| size != bytes.len() as u64) {
-        anyhow::bail!("IR replay size does not match its metadata");
-    }
-    let actual_hash = hash_to_hex(&Sha256::digest(&bytes));
-    let declared_hash = metadata.hash.as_deref().filter(|hash| !hash.is_empty());
-    if declared_hash != Some(actual_hash.as_str()) {
-        anyhow::bail!("IR replay hash does not match its metadata");
-    }
-    let text = std::str::from_utf8(&bytes).context("IR replay is not UTF-8 TOML")?;
-    let mut replay = crate::storage::replay::parse_replay(text)?;
+    let mut replay = crate::ir::bmz_official::decode_download(&bytes, &metadata)?;
     if replay.chart_sha256_bytes()? != chart_sha256 {
         anyhow::bail!("IR replay chart hash does not match the selected chart");
     }
@@ -879,8 +885,9 @@ async fn download_ir_battle_target(
 
     let provider_cache = hash_to_hex(&Sha256::digest(provider.as_bytes()));
     let score_cache = hash_to_hex(&Sha256::digest(score_id.as_bytes()));
-    let cache_path = replay_dir.join("ir").join(provider_cache).join(format!("{score_cache}.toml"));
-    crate::storage::replay::save_replay(&cache_path, &replay)
+    let cache_path =
+        replay_dir.join("ir").join(provider_cache).join(format!("{score_cache}.bmzreplay"));
+    crate::storage::replay::cache_download(&cache_path, &bytes)
         .with_context(|| format!("failed to cache IR replay: {}", cache_path.display()))?;
 
     Ok(crate::screens::play_start::BattleTarget {

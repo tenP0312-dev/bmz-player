@@ -14,7 +14,7 @@ use crate::screens::play_session::SRandomScheme;
 use crate::select_options::{ArrangeOption, DoubleOption, DoubleOptionScoreBucket};
 
 use super::replay::{
-    ReplayFile, replay_file_name, save_replay_with_hash_and_size, serialize_replay,
+    ReplayFile, ReplaySizes, replay_file_name, save_replay_with_hash_and_size, saved_replay_info,
 };
 use super::score_db::{
     CourseReplayRecord, CourseReplaySlotRecord, CourseStageReplay, ReplaySlotRecord, ScoreDatabase,
@@ -29,8 +29,8 @@ pub struct StoredPlayResult {
     /// 保存したリプレイファイル内容の SHA256 (hex)。保存時に serialize 済み
     /// バイト列から計算するので、IR 送信時にファイルを読み直す必要がない。
     pub replay_sha256: Option<String>,
-    /// Length of the same serialized bytes. Zero when no replay has been saved.
-    pub(crate) replay_size_bytes: usize,
+    /// Lengths of the stored file and original TOML. Zero when no replay has been saved.
+    pub(crate) replay_sizes: ReplaySizes,
     pub replay_save_failed: bool,
     /// Share the input log between the stage result and the prepared course result.
     pub(crate) pending_replay: Option<Arc<ReplayFile>>,
@@ -40,6 +40,7 @@ pub struct StoredPlayResult {
 
 #[derive(Debug, Clone)]
 pub struct StorePlayResultRequest {
+    pub(crate) ir_privacy: crate::ir::folder_privacy::PlayIrPrivacy,
     pub played_at: i64,
     pub playtime_seconds: u32,
     pub ln_policy: LnScorePolicy,
@@ -160,7 +161,7 @@ pub fn store_play_result_with_judge_plugin(
     let mut pending = None;
 
     let keep_replay = request.save_replay && request.update_score && !result.autoplay;
-    let (replay_path, replay_sha256, replay_size_bytes) = if keep_replay {
+    let (replay_path, replay_sha256, replay_sizes) = if keep_replay {
         let mut replay = ReplayFile::new_with_policy(
             result.chart_sha256,
             request.ln_policy,
@@ -200,15 +201,15 @@ pub fn store_play_result_with_judge_plugin(
                     replay_save_failed = true;
                     tracing::warn!(%error, "failed to save play history replay");
                     pending = Some(replay);
-                    (String::new(), None, 0)
+                    (String::new(), None, ReplaySizes::default())
                 }
             }
         } else {
             pending = Some(replay);
-            (String::new(), None, 0)
+            (String::new(), None, ReplaySizes::default())
         }
     } else {
-        (String::new(), None, 0)
+        (String::new(), None, ReplaySizes::default())
     };
 
     let mut record = ScoreRecord::from_play_result(
@@ -232,10 +233,11 @@ pub fn store_play_result_with_judge_plugin(
     );
     record.clear_type = request.mode.stored_clear_type(result.clear_type);
     let score_history_id = if request.update_score {
-        score_db.insert_score_with_kaleid(
+        score_db.insert_play_score(
             &record,
             request.mode.score_insert_mode(),
             request.kaleid.as_ref(),
+            &request.ir_privacy,
         )?
     } else {
         score_db.update_score_clear_only(&record)?;
@@ -296,7 +298,7 @@ pub fn store_play_result_with_judge_plugin(
         played_at: request.played_at,
         replay_path,
         replay_sha256,
-        replay_size_bytes,
+        replay_sizes,
         replay_save_failed,
         pending_replay: pending.map(Arc::new),
         slot_paths,
@@ -308,7 +310,7 @@ fn save_play_history_replay(
     paths: &ProfilePaths,
     replay: &ReplayFile,
     chart_sha256: [u8; 32],
-) -> Result<(String, String, usize)> {
+) -> Result<(String, String, ReplaySizes)> {
     let mut random = [0; 16];
     getrandom::getrandom(&mut random).map_err(|error| anyhow::anyhow!("replay ID: {error}"))?;
     let id = uuid::Builder::from_random_bytes(random).into_uuid();
@@ -335,16 +337,18 @@ impl ManualReplayFiles {
             // A stage may have been saved after the course snapshot was taken.
             if let Some(path) = db.replay_path_for_history(play.score_history_id)? {
                 play.replay_path = path;
-                let (text, hash) = serialize_replay(&file)?;
+                let (hash, sizes) =
+                    saved_replay_info(&paths.root_dir.join(&play.replay_path), &file)?;
                 play.replay_sha256 = Some(hash);
-                play.replay_size_bytes = text.len();
+                play.replay_sizes = sizes;
+                return Ok(());
             } else {
                 let (path, hash, size) =
                     save_play_history_replay(paths, &file, file.chart_sha256_bytes()?)?;
                 self.0.push(tempfile::TempPath::try_from_path(paths.root_dir.join(&path))?);
                 play.replay_path = path;
                 play.replay_sha256 = Some(hash);
-                play.replay_size_bytes = size;
+                play.replay_sizes = size;
                 return Ok(());
             }
         }

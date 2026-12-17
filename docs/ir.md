@@ -1176,6 +1176,7 @@ payloadと署名は次のとおりです。
 - DX、full autoplay、リプレイ再生、プラクティス、実効アシスト、リプレイファイルの送受信、local backfillは対象外です。
 - クリアは`Failed` / `Easy` / `Normal` / `Hard` / `ExHard` / `FullCombo` / `Perfect` / `Max`と、`gauge`が`AssistEasy`の`LightAssistEasy`を送ります。後者はASSIST EASYゲージ（GASの最終ゲージを含む）のクリアで、実効アシストのプレイはqueueに入りません。実効Assistのランプである`AssistEasy`は送りません。ランプを`Easy`などへ置き換えて送ることもしません。
 - コース中の単曲のスコアには`course_stage=true`を付け、保存時と同じくNoPlay / FullCombo / Perfect / Maxへ丸めたランプを送ります。ゲージ枯渇や手動中断でNoPlayとなった曲も、送信するBP・CBと`UpdateScore`の比較値にはその曲の未処理ノーツを含めます。最後のコース / 段位のscoreは別のjobとして送ります。
+- ノンストップミックスの共有（公開・検索・取り込み・スコア・ランキング）は、同じログインで別のAPI（`/new/api/oraja/nonstop_mix.json`）を使います。通常のスコア送信・コース・段位には入りません。契約・エラーの扱い・曲フォルダごとのIR停止との関係は[ノンストップミックス](nonstop-mix.md#bms-ir-での共有issue-182)を参照してください。
 - ローカルでの結合確認用のビルドだけは、`cargo build`の時に`BMZ_BMS_IR_BASE_URL`を指定すると、固定のendpointを差し替えられます。通常のビルドでは本番のURLに固定で、プロファイルの設定からgame tokenの送信先を変えることはできません。
 
 ### random seed

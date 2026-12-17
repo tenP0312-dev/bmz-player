@@ -512,6 +512,101 @@ bmz-player --boot-nonstop night-run -a   # オートで通し再生
 - **固定**: 曲のページに「曲を固定」「区間を固定」、つなぎのページに「つなぎを固定」があります（元に戻せる編集です）。
   レシピには書き出しません。
 
+## BMS-IR での共有（Issue [#182](https://github.com/tenP0312-dev/bmz-player/issues/182)）
+
+セットを BMS-IR の NONSTOP MIX API（Arena oraja と同じ契約。レシピ形式 `bmsir-nonstop-mix` version 1）で
+公開・検索・取り込み・スコア送信するための土台です。BMZ の保存形式とは変換します。画面とスコア送信は
+次の段階（PR 2）で入れます。本番の BMS-IR へ送るのは運営者の確認が済んでからです。
+
+| 内容 | 状態 | 場所 |
+|---|---|---|
+| レシピの変換（BMZ ⇄ `bmsir-nonstop-mix` v1）と識別（identity） | 実装済み（PR 1） | `bmz-nonstop::ir_recipe` |
+| BMS-IR との結び付き（`MixPlan::ir`） | 実装済み（PR 1） | `bmz-nonstop::plan::IrLink` |
+| HTTP クライアント（list / get / publish / unpublish / submit_score / ranking） | 実装済み（PR 1。画面なし） | `bmz-player` の `ir/nonstop_mix.rs` |
+| 編集画面（公開・公開をやめる・新しい版・IR で探す・取り込み） | PR 2 | |
+| モード選択の「IR のセット」 | PR 2 | |
+| 通しプレイ後のスコア送信・順位・ランキング | PR 2 | |
+
+### 通信
+
+`POST <BMS-IR>/new/api/oraja/nonstop_mix.json`（JSON。GET は 405、640KiB を超えると 413）。
+サーバーの場所は BMS-IR のプロバイダーと同じ固定の場所で、プロファイルの設定では変えられません。
+
+- 名乗り: HTTP `User-Agent: BMZ-Player-BMSIR/<version>` と、全リクエストの本文の `action` と `client_version`。
+  `<version>` はパッケージの版から空白を除いた64文字までです（例 `0.5.5`）。違う名乗りは断られます。
+- 認証: `player_id`（数値）と `game_token`（BMS-IR のログインと同じもの）。publish / unpublish /
+  submit_score / `list` の `sort=mine` は必須で、ログインしていなければ送りません。list / get / ranking は
+  ログインがあれば付けます（あると `own` が付く）。`game_token` はログ・エラー・`Debug` に出しません。
+- 応答は `{ok:true,…}` か `{ok:false,error}`。`error` は次のように扱います。
+
+| `error`（HTTP） | 扱い |
+|---|---|
+| `authentication_failed`（401） | IR の設定（ID とトークン）を見直すよう案内 |
+| `client_not_allowed`（403。submit_score） | 再試行しない。「更新が必要」と案内 |
+| `not_owner`（403）/ `not_found`（404） | 自分のセットではない / セットが無い |
+| `revision_mismatch`（409） | 公開済みの版と内容が違う。セットを取り直す |
+| `too_many_sets` / `too_many_revisions`（409） | 公開できるセット・版の数の上限 |
+| `invalid_request` / `invalid_recipe` / `invalid_score` / `unsupported`（400） | 内容を直す。送り直しても通らない |
+| `rate_limited`（429） | しばらく待つ。自動では再送しない |
+| `db_busy`（503） | サーバーが混み合っている。あとで試す |
+| HTTP 404 で JSON が無い | 「このサーバーはノンストップミックスに未対応」 |
+
+書き込み（publish / unpublish / submit_score）は自動で再送しません（二重に登録しないため）。
+通信の失敗・断りは、ローカルのプレイ・保存・記録に影響させません。
+
+曲フォルダごとの IR 停止（[ir.md](ir.md#送信ポリシー)）に従い、止めたフォルダの曲が1曲でも入るセットは
+publish / submit_score で送りません（`FolderDisabled`）。方針を読めないときも送りません。
+list / get / ranking は曲を送らないので対象外です。応答は8MiBまで、送る本文は600KiBまでです。
+
+### レシピの変換（`bmz_nonstop::ir_recipe::IrRecipe`）
+
+クリップボードのレシピ（[上](#レシピrecipe)）とは別の形式です。音源・譜面ファイルの場所・セットのローカルの
+`id`・編集用のロック・BGA の有無は入れません。
+
+| BMZ | BMS-IR | 変換できないとき |
+|---|---|---|
+| `key_mode` K5 / K7 / K10 / K14 / K9 / K24 / K48 | `mode` `beat-5k` / `beat-7k` / `beat-10k` / `beat-14k` / `popn-9k` / `keyboard-24k` / `keyboard-24k-double` | K4・K6・K8 は共有できず公開を断る。取り込みで `popn-5k` などは断る |
+| `judge`（`very_easy`…`strictest`） | `VERY_EASY`…`STRICTEST` | 知らない名前は取り込みを断る |
+| `total_scale`（0〜10） | `totalScale`（0.25〜4） | 範囲外は公開を断る（黙って丸めない）。取り込みは範囲へ丸める |
+| 曲の `gain_db`（−48〜+24） | `gainDb`（−24〜+12） | 範囲外は公開を断る。取り込みは丸める |
+| 曲の `in_ms` / `out_ms`（`null` = 最後まで） | `inMs` / `outMs`（`-1` = 最後まで） | |
+| 曲の `random` | `random`（256個まで） | 多すぎる曲があれば公開を断る |
+| つなぎ `type` / `curve` / `overlap_ms` / `handoff_ms` / `gap_ms` | `BLEND`… / `LINEAR`… / `overlapMs` / `handoffMs` / `gapMs` | `gap_ms` が 10000 を超えると公開を断る。取り込みは丸める |
+| `name`（80文字）/ `description`（1000）/ `author`（40）、曲の `title` / `subtitle` / `artist`（200）/ `genre`（100） | 同名 | 超えた分は切る（遊ぶ内容は変わらない） |
+| `origin` | `manual` / `auto:v1`（おまかせ生成のセット） | 取り込んだセットの `origin` は `ir` |
+| `no_bga` | 入れない | 取り込んだセットは BGA ありになる |
+| 曲の `lock_song` / `lock_range`、つなぎの `locked` | 常に `false` | 取り込むと全て `false` |
+| 曲の `path`・セットの `id`・日時 | 入れない | |
+| （なし） | `normalizeLoudness` | BMZ は音量の解析を使わないので `false`。取り込んでも無視 |
+| `ir`（結び付き） | `irId` / `irRevision` | |
+
+公開するレシピには md5 だけの曲は入れません（BMZ は譜面を sha256 で探すため。取り込みも sha256 の無い曲は断ります）。
+1〜64曲、`transitions` は曲数 − 1 個、512KiBまでです。読むときは知らない項目（Arena oraja の `noBga` など）を
+無視します。浮動小数は公開時に `totalScale` を4桁、`gainDb`・`bpm` を3桁へ丸めるので、出し直しても同じレシピになります。
+
+### 識別（identity）
+
+遊ぶ中身の SHA-256（64桁の16進）で、Arena oraja の `MixJson.playIdentity` と同じ作り方です。レシピの値から
+次の文章を作ってハッシュします（`\n` 区切り）。
+
+```text
+1|<mode>|<JUDGE>|<totalScale 小数4桁>|<normalizeLoudness>
+<sha256>|<inMs>|<outMs>|<gainDb 小数3桁>|<randomを「値,」で並べたもの>      （曲の数だけ）
+<TYPE>|<CURVE>|<overlapMs>|<有効な handoffMs>|<gapMs>                      （つなぎの数だけ）
+```
+
+有効な `handoffMs` は、`BLEND` のとき 0〜`overlapMs` へ収めた値、ほかは 0 です。名前・説明・作者・曲の表示用の項目・
+ロック・`irId` / `irRevision` は含めないので、名前を変えても識別は変わりません。同じレシピは同じ値になります。
+スコアは (セットの id, 版) に結び付き、識別が違うと `revision_mismatch` で断られます。
+BMZ 内の記録の識別（`MixPlan::identity_hash`）とは別物です（そちらは `nonstopmix/records/` の分け方）。
+
+### 公開した・取り込んだ版との結び付き（`MixPlan::ir`）
+
+保存したセットの `ir` に、BMS-IR のセット ID・版・その版の識別・自分が公開したか（`own`）を持ちます。
+遊ぶ内容（`identity_hash`）には含めません。公開した後や取り込んだ後に曲・区間・つなぎ・判定などを
+編集すると、今の内容の識別が `ir.identity` と食い違い（`ir_link_matches_content`）、スコアは送りません。
+複製したセットは結び付きを外します。
+
 ## 検証
 
 ```bash

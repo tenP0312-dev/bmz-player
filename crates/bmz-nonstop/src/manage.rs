@@ -31,6 +31,8 @@ pub fn duplicate_plan(plan: &MixPlan, new_id: &str, new_name: &str, now_ms: i64)
     copy.name = new_name.to_string();
     copy.created_at = now_ms;
     copy.updated_at = now_ms;
+    // 複製は別のセット。BMS-IR の版へ結び付けたままにしない。
+    copy.ir = None;
     copy
 }
 

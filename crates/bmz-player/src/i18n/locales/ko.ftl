@@ -1933,7 +1933,8 @@ front-nonstop-problem-missing = 가지고 있지 않은 곡이 { $count }곡 있
 front-nonstop-problem-key-mode = { $song }번째 곡의 건반 모드가 세트와 다릅니다
 front-nonstop-warning-many = { $count }곡입니다. 시작할 때 모든 곡의 음원을 읽어 들이므로 시간과 메모리가 필요합니다.
 plugin-mode-badge = 판정 플러그인: [{ $name }] (IR에 전송 안 함)
-front-mode-hint = 턴테이블·↑↓: 선택 / 홀수 건반·Enter·클릭: 결정 / 짝수 건반·Escape: 뒤로
+front-mode-hint = 턴테이블·↑↓: 선택 / 홀수 건반·Enter·클릭: 결정 / 짝수 건반·Escape: 뒤로 (짝수 건반 길게 누르면 종료)
+front-exit-hold = 짝수 건반을 계속 누르면 종료
 
 delete-score-section-title = 로컬 스코어 삭제
 delete-score-section-help = 선곡 화면에서 선택한 채보의 로컬 기록을 삭제합니다(검색창에서 /deletescore 입력으로도 열 수 있습니다).

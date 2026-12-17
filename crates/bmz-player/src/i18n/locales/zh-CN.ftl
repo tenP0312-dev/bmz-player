@@ -1933,7 +1933,8 @@ front-nonstop-problem-missing = 有{ $count }首曲目未拥有
 front-nonstop-problem-key-mode = 第{ $song }首曲目的键数模式与套组不同
 front-nonstop-warning-many = 共{ $count }首。开始时会读取全部曲目的音源，需要较多时间和内存。
 plugin-mode-badge = 判定插件：[{ $name }]（不发送到 IR）
-front-mode-hint = 转盘、↑↓：选择 / 奇数键、Enter、点击：确定 / 偶数键、Escape：返回
+front-mode-hint = 转盘、↑↓：选择 / 奇数键、Enter、点击：确定 / 偶数键、Escape：返回（长按偶数键退出）
+front-exit-hold = 持续按住偶数键即可退出
 
 delete-score-section-title = 删除本地成绩
 delete-score-section-help = 删除选曲界面当前选中谱面的本地记录（也可在搜索栏输入 /deletescore 打开）。

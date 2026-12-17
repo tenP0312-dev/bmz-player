@@ -147,8 +147,85 @@ pub(super) enum FrontCommand {
 }
 
 /// タイトル・モード選択の状態。
+/// モード選択で偶数鍵（黒鍵）を押し続けている状態。
+/// 短く離せば「戻る」、`exit_hold_ms` 以上押し続けるとBMZ Playerを終了する。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct BlackKeyHold {
+    held: Option<(bmz_core::lane::Lane, Instant)>,
+    /// 押し切って終了を要求した。離したときに「戻る」を重ねて出さない。
+    fired: bool,
+}
+
+/// 偶数鍵を離したときの扱い。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BlackKeyRelease {
+    /// 押している鍵ではない、または終了済み。何もしない。
+    Ignore,
+    /// 短押し。今までどおり「戻る」。
+    Back,
+}
+
+impl BlackKeyHold {
+    pub(super) fn is_black(lane: bmz_core::lane::Lane) -> bool {
+        use bmz_core::lane::Lane;
+        matches!(lane, Lane::Key2 | Lane::Key4 | Lane::Key6)
+    }
+
+    pub(super) fn is_active(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// 押し始める。すでにほかの鍵を押していれば、最初の鍵だけを数える。
+    pub(super) fn press(&mut self, lane: bmz_core::lane::Lane, now: Instant) {
+        if self.held.is_none() {
+            self.held = Some((lane, now));
+            self.fired = false;
+        }
+    }
+
+    pub(super) fn release(&mut self, lane: bmz_core::lane::Lane) -> BlackKeyRelease {
+        match self.held {
+            Some((held, _)) if held == lane => {
+                self.held = None;
+                if std::mem::take(&mut self.fired) {
+                    BlackKeyRelease::Ignore
+                } else {
+                    BlackKeyRelease::Back
+                }
+            }
+            _ => BlackKeyRelease::Ignore,
+        }
+    }
+
+    /// 押し切ったら一度だけ true。
+    pub(super) fn poll_due(&mut self, now: Instant, hold: Duration) -> bool {
+        match self.held {
+            Some((_, started)) if !self.fired && now.saturating_duration_since(started) >= hold => {
+                self.fired = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 長押しの進み具合（0.0〜1.0）。押していない・押し切った後は `None`。
+    pub(super) fn progress(&self, now: Instant, hold: Duration) -> Option<f32> {
+        let (_, started) = self.held?;
+        if self.fired || hold.is_zero() {
+            return None;
+        }
+        let elapsed = now.saturating_duration_since(started).as_secs_f32();
+        Some((elapsed / hold.as_secs_f32()).clamp(0.0, 1.0))
+    }
+
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct FrontMenuRuntime {
+    pub(super) black_hold: BlackKeyHold,
     stage: Option<FrontStage>,
     cursor: usize,
     /// タイトルから始めた。モード選択から Escape でタイトルへ戻れる。
@@ -176,6 +253,7 @@ pub(super) struct FrontMenuRuntime {
 impl FrontMenuRuntime {
     pub(super) fn starting_at_title(start_at_title: bool) -> Self {
         Self {
+            black_hold: BlackKeyHold::default(),
             stage: start_at_title.then_some(FrontStage::Title),
             cursor: 0,
             has_title: start_at_title,
@@ -1120,13 +1198,86 @@ impl WinitApp {
         self.play_system_sound(crate::system_sound::SoundType::FolderClose);
     }
 
+    /// モード選択の偶数鍵（黒鍵）の長押し終了が働く状態か。
+    /// 時間が0のときは、長押しでは終了しない（短押しの「戻る」だけ）。
+    fn black_key_exit_enabled(&self) -> bool {
+        self.front.stage() == Some(FrontStage::ModeSelect)
+            && !self.ui.quick_menu.is_open()
+            && self.boot.profile_config.select.exit_hold_ms > 0
+            && !self.ui.egui.as_ref().is_some_and(|egui| egui.is_menu_visible())
+    }
+
+    fn black_key_exit_hold(&self) -> Duration {
+        Duration::from_millis(u64::from(self.boot.profile_config.select.exit_hold_ms))
+    }
+
+    /// 偶数鍵の押下・離上をモード選択の長押し終了として扱う。処理したら true。
+    fn route_front_black_key(&mut self, system: SystemInput, pressed: bool) -> bool {
+        let SystemInput::Key(lane) = system else {
+            return false;
+        };
+        if !BlackKeyHold::is_black(lane) {
+            return false;
+        }
+        if pressed {
+            if !self.black_key_exit_enabled() {
+                return false;
+            }
+            self.front.black_hold.press(lane, Instant::now());
+            return true;
+        }
+        if !self.front.black_hold.is_active() {
+            return false;
+        }
+        if self.front.black_hold.release(lane) == BlackKeyRelease::Back {
+            self.apply_front_input(FrontInput::Back);
+        }
+        true
+    }
+
+    /// 毎フレーム: 偶数鍵を押し切ったら、確認なしで終了する。
+    /// 画面が変わった・メニューを開いたときは、数えていた長押しを捨てる。
+    pub(super) fn tick_front_black_hold(&mut self) {
+        if !self.front.black_hold.is_active() {
+            return;
+        }
+        if !self.black_key_exit_enabled() {
+            self.front.black_hold.clear();
+            return;
+        }
+        if self.front.black_hold.poll_due(Instant::now(), self.black_key_exit_hold()) {
+            tracing::info!("exit requested by holding an even key on mode select");
+            self.select.select_exit_requested = true;
+        }
+    }
+
+    /// egui へ渡す、長押しの進み具合の表示。
+    pub(super) fn front_exit_hold_panel(&self) -> Option<crate::front_menu_ui::FrontExitHoldPanel> {
+        let progress =
+            self.front.black_hold.progress(Instant::now(), self.black_key_exit_hold())?;
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        Some(crate::front_menu_ui::FrontExitHoldPanel {
+            progress,
+            label: text.text("front-exit-hold"),
+        })
+    }
+
     /// キーボードの入力。タイトル・モード選択が出ている間は、ほかの画面へ流さない。
     /// 処理したら true。
     pub(super) fn route_front_keyboard(&mut self, event: &Stroke) -> bool {
         if !self.front.is_active() {
             return false;
         }
-        if event.state != ElementState::Pressed || event.repeat {
+        if event.state != ElementState::Pressed {
+            if self.front.black_hold.is_active() {
+                let control_event = ControlInputEvent::keyboard(event);
+                self.input.track_control(&control_event);
+                let input = self.resolve_control_event(control_event);
+                self.route_front_black_key(classify_system_input(input.scene()), false);
+            }
+            return true;
+        }
+        if event.repeat {
             return true;
         }
         if self.ui.egui.as_ref().is_some_and(|egui| egui.is_menu_visible()) {
@@ -1142,6 +1293,9 @@ impl WinitApp {
             if let Some(menu_input) = quick_menu_keyboard_input(input.scene().standard(), system) {
                 self.apply_quick_menu_input(menu_input);
             }
+            return true;
+        }
+        if self.route_front_black_key(classify_system_input(input.scene()), true) {
             return true;
         }
         let front_input =
@@ -1339,6 +1493,47 @@ fn nonstop_detail_notice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_even_key_press_goes_back_and_a_long_one_exits_once() {
+        use bmz_core::lane::Lane;
+        let hold = Duration::from_millis(1000);
+        let t0 = Instant::now();
+
+        // 短押し: 離したときに「戻る」。
+        let mut black = BlackKeyHold::default();
+        black.press(Lane::Key2, t0);
+        assert!(!black.poll_due(t0 + Duration::from_millis(400), hold));
+        assert_eq!(black.release(Lane::Key2), BlackKeyRelease::Back);
+        assert!(!black.is_active());
+
+        // 長押し: 押し切ったら一度だけ終了。離しても「戻る」は出さない。
+        let mut black = BlackKeyHold::default();
+        black.press(Lane::Key4, t0);
+        assert!(black.poll_due(t0 + hold, hold));
+        assert!(!black.poll_due(t0 + hold * 2, hold));
+        assert_eq!(black.release(Lane::Key4), BlackKeyRelease::Ignore);
+    }
+
+    #[test]
+    fn even_key_hold_shows_progress_and_ignores_other_keys() {
+        use bmz_core::lane::Lane;
+        let hold = Duration::from_millis(1000);
+        let t0 = Instant::now();
+        let mut black = BlackKeyHold::default();
+        assert_eq!(black.progress(t0, hold), None);
+        black.press(Lane::Key6, t0);
+        // 最初の鍵だけを数える。
+        black.press(Lane::Key2, t0 + Duration::from_millis(100));
+        assert_eq!(black.release(Lane::Key2), BlackKeyRelease::Ignore);
+        let half = black.progress(t0 + Duration::from_millis(500), hold).unwrap();
+        assert!((half - 0.5).abs() < 0.01);
+        assert_eq!(black.progress(t0 + Duration::from_millis(5000), hold), Some(1.0));
+        assert!(black.poll_due(t0 + hold, hold));
+        assert_eq!(black.progress(t0 + hold, hold), None);
+        assert!(BlackKeyHold::is_black(Lane::Key4));
+        assert!(!BlackKeyHold::is_black(Lane::Key1));
+    }
 
     fn mode_select() -> FrontMenuRuntime {
         let mut front = FrontMenuRuntime::starting_at_title(true);

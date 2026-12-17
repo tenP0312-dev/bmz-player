@@ -53,6 +53,8 @@ Arena connects to BMS-IR Arena and goes to song select. If you are not logged in
 | Enter, KEY1 / KEY3 / KEY5 / KEY7, click | Confirm |
 | Esc, KEY2 / KEY4 / KEY6, E2, E4 | Go back (from mode select to the title) |
 
+- On mode select, hold KEY2, KEY4 or KEY6 to quit BMZ Player without a confirmation. The hold time is the same setting as the Esc hold on the select screen, and a progress bar appears at the bottom while you hold. A short press still goes back as before. Setting the hold time to 0 turns off quitting by holding.
+
 - **Normal play**: go to song select.
 - **Course / Dan**: go to a song select that lists only courses and dan. It shows the courses and dan from your difficulty tables, courses you made, and RANDOM MIX, and never leads to song folders. Go back, or choose "Back to mode select" in the quick menu, to return to mode select. To make a new course, use song select from Normal play.
 - **Plugin**: play with a judge plugin from the `data/judges` folder. Only this mode lets a judge plugin replace the main rule (you can also score a normal play with up to two plugins at the same time from "Scoring judge plugins" in the BMZ menu. Those results appear in the result screen's comparison view, are saved in the plugin's records and are not sent to IR). It cannot be chosen when there are no plugins. With two or more, you choose the plugin before song select. Song select lists only single songs and shows the plugin name at the top right. Records are saved separately for each plugin and are not sent to IR. Going back to mode select turns the plugin off.

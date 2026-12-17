@@ -29,10 +29,15 @@ pub(super) enum TextRowError {
     SongRootDuplicate(String),
     InvalidTableUrl,
     TableDuplicate(String),
+    /// A BMS-IR register field the server would refuse (name or password rule).
+    IrRegister(crate::ir::bms_ir::BmsIrRegisterError),
 }
 
 impl TextRowError {
     fn toast(&self, text: Localizer) -> String {
+        if let Self::IrRegister(error) = self {
+            return crate::ui::register_error_text(text, error);
+        }
         let mut args = FluentArgs::new();
         let (key, value) = match self {
             Self::Empty => ("toast-settings-text-empty", None),
@@ -43,6 +48,7 @@ impl TextRowError {
             Self::SongRootDuplicate(path) => ("toast-settings-song-root-duplicate", Some(path)),
             Self::InvalidTableUrl => ("toast-settings-table-url-invalid", None),
             Self::TableDuplicate(url) => ("toast-settings-table-duplicate", Some(url)),
+            Self::IrRegister(_) => unreachable!("handled above"),
         };
         if let Some(value) = value {
             args.set("value", value.clone());
@@ -81,6 +87,16 @@ pub(super) fn settings_text_spec(
             .masked()
             .with_max_chars(IR_TOKEN_MAX_CHARS)
             .without_space(),
+        // The BMS-IR player name can hold any character, so every page is offered.
+        SettingsActionKind::IrRegName => SoftKeyboardFieldSpec::text(label)
+            .with_initial_text(initial)
+            .with_max_chars(crate::ir::bms_ir::REGISTER_NAME_MAX_CHARS),
+        // Passwords are hidden and never put back into the field.
+        SettingsActionKind::IrRegPassword | SettingsActionKind::IrRegConfirm => {
+            SoftKeyboardFieldSpec::text(label)
+                .masked()
+                .with_max_chars(crate::ir::bms_ir::REGISTER_PASSWORD_MAX_CHARS)
+        }
         _ => SoftKeyboardFieldSpec::text(label),
     }
 }
@@ -171,6 +187,19 @@ impl WinitApp {
             SettingsActionKind::IrSetId => {
                 ("profile-ir-login-id", self.ui.text_input.ir_login_id.clone())
             }
+            SettingsActionKind::IrRegName => {
+                let name = self
+                    .ui
+                    .egui
+                    .as_ref()
+                    .map(|egui| {
+                        egui.ir_register_snapshot(self.boot.profile_config.ui.locale()).name
+                    })
+                    .unwrap_or_default();
+                ("profile-ir-register-name", name)
+            }
+            SettingsActionKind::IrRegPassword => ("profile-ir-register-password", String::new()),
+            SettingsActionKind::IrRegConfirm => ("profile-ir-register-confirm", String::new()),
             _ => ("profile-ir-game-token", String::new()),
         };
         let request = TextInputRequest {
@@ -190,6 +219,9 @@ impl WinitApp {
             SettingsActionKind::TableAdd => self.commit_table_url(typed),
             SettingsActionKind::IrSetId => self.commit_ir_login_id(typed),
             SettingsActionKind::IrSetToken => self.commit_ir_login_token(typed),
+            SettingsActionKind::IrRegName
+            | SettingsActionKind::IrRegPassword
+            | SettingsActionKind::IrRegConfirm => self.commit_ir_register_field(kind, typed),
             _ => return,
         };
         match result {
@@ -294,6 +326,141 @@ impl WinitApp {
         }
         self.ui.text_input.ir_login_token = token.to_string();
         Ok(None)
+    }
+
+    /// Keeps a typed registration field in memory (only the egui state holds it).
+    /// The name and password are checked with the server's rules before they are kept.
+    fn commit_ir_register_field(
+        &mut self,
+        kind: SettingsActionKind,
+        typed: &str,
+    ) -> Result<Option<&'static str>, TextRowError> {
+        use crate::ir::bms_ir::{validate_register_name, validate_register_password};
+        let value = if kind == SettingsActionKind::IrRegName { typed.trim() } else { typed };
+        if value.is_empty() {
+            return Err(TextRowError::Empty);
+        }
+        match kind {
+            SettingsActionKind::IrRegName => {
+                validate_register_name(value).map_err(TextRowError::IrRegister)?
+            }
+            SettingsActionKind::IrRegPassword => {
+                validate_register_password(value).map_err(TextRowError::IrRegister)?
+            }
+            _ => {}
+        }
+        if let Some(egui) = self.ui.egui.as_mut() {
+            match kind {
+                SettingsActionKind::IrRegName => egui.set_ir_register_name(value),
+                SettingsActionKind::IrRegPassword => egui.set_ir_register_password(value),
+                _ => egui.set_ir_register_confirm(value),
+            }
+        }
+        Ok(None)
+    }
+
+    /// Loads the terms (the first press) or opens their full text in the browser.
+    pub(super) fn run_ir_register_terms(&mut self) {
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        let Some(egui) = self.ui.egui.as_mut() else {
+            self.show_left_overlay_toast(text.text("toast-settings-ir-login-unavailable"));
+            return;
+        };
+        if let Some(url) = egui.ir_register_terms_url() {
+            // Only a web page is opened, whatever the server returned.
+            if !url.starts_with("https://") {
+                self.show_left_overlay_toast(text.text("ir-register-terms-failed"));
+                return;
+            }
+            self.open_url_from_window(url, move |app, result| {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "failed to open the BMS-IR terms page");
+                    let text = Localizer::new(app.boot.profile_config.ui.locale());
+                    app.show_left_overlay_toast(text.text("ir-register-terms-failed"));
+                }
+            });
+            return;
+        }
+        if egui.start_settings_ir_fetch_terms(&self.boot.profile_config) {
+            self.ui.text_input.ir_register_terms_pending = true;
+            self.show_left_overlay_toast(text.text("toast-settings-ir-register-terms-loading"));
+        } else {
+            self.show_left_overlay_toast(text.text("toast-settings-ir-login-unavailable"));
+        }
+        self.reload_select_items();
+    }
+
+    /// Toggles the agreement. It is only possible after the terms are loaded.
+    pub(super) fn run_ir_register_agree(&mut self) {
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        let toggled = self.ui.egui.as_mut().is_some_and(|egui| egui.toggle_ir_register_agree());
+        if !toggled {
+            self.show_left_overlay_toast(text.text("toast-settings-ir-register-terms-first"));
+        }
+        self.reload_select_items();
+    }
+
+    /// Registers and logs in. The password is taken out of memory when the request starts.
+    pub(super) fn start_settings_ir_register(&mut self) {
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        let started = match self.ui.egui.as_mut() {
+            Some(egui) => egui.start_settings_ir_register(
+                &self.boot.profile_config,
+                &self.boot.profile_paths.root_dir,
+            ),
+            None => Err(text.text("toast-settings-ir-login-unavailable")),
+        };
+        match started {
+            Ok(()) => {
+                self.ui.text_input.ir_register_pending = true;
+                self.show_left_overlay_toast(text.text("toast-settings-ir-register-started"));
+            }
+            Err(message) => self.show_left_overlay_toast(message),
+        }
+        self.reload_select_items();
+    }
+
+    /// Shows the result of the terms fetch and the registration started from the settings folder.
+    pub(super) fn poll_settings_ir_register(&mut self) {
+        if !self.ui.text_input.ir_register_pending && !self.ui.text_input.ir_register_terms_pending
+        {
+            return;
+        }
+        let Some(egui) = self.ui.egui.as_ref() else {
+            self.ui.text_input.ir_register_pending = false;
+            self.ui.text_input.ir_register_terms_pending = false;
+            return;
+        };
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        if self.ui.text_input.ir_register_terms_pending && !egui.ir_register_terms_busy() {
+            self.ui.text_input.ir_register_terms_pending = false;
+            let failure = egui.ir_register_message();
+            match failure {
+                Some(message) => self.show_left_overlay_toast(message),
+                None => self
+                    .show_left_overlay_toast(text.text("toast-settings-ir-register-terms-loaded")),
+            }
+            self.reload_select_items();
+            return;
+        }
+        if self.ui.text_input.ir_register_pending && !egui.ir_login_busy() {
+            self.ui.text_input.ir_register_pending = false;
+            let result = egui.ir_login_result();
+            match result {
+                Some((true, _)) => {
+                    self.show_left_overlay_toast(text.text("toast-settings-ir-register-ok"))
+                }
+                Some((false, message)) => {
+                    let mut args = FluentArgs::new();
+                    args.set("value", message);
+                    self.show_left_overlay_toast(
+                        text.format("toast-settings-ir-register-failed", &args),
+                    );
+                }
+                None => {}
+            }
+            self.reload_select_items();
+        }
     }
 
     /// Logs in to BMS-IR with the typed id and token. The token is dropped from memory

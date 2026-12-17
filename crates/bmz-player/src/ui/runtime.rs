@@ -219,6 +219,118 @@ impl EguiLayer {
         self.ir_login.message.as_ref().map(|message| (message.ok, message.text.clone()))
     }
 
+    /// 設定フォルダの「新しく登録」の入力の状態（表示用。パスワードの中身は出さない）。
+    pub fn ir_register_snapshot(
+        &self,
+        locale: crate::i18n::AppLocale,
+    ) -> crate::screens::settings_model::IrRegisterExtras {
+        let register = &self.ir_login.register;
+        crate::screens::settings_model::IrRegisterExtras {
+            name: register.name.clone(),
+            password_typed: !register.password.is_empty(),
+            confirm_typed: !register.confirm.is_empty(),
+            terms_version: register
+                .terms
+                .as_ref()
+                .map(|terms| terms.version.clone())
+                .unwrap_or_default(),
+            terms_summary: register
+                .terms
+                .as_ref()
+                .map(|terms| terms.summary_for(locale == crate::i18n::AppLocale::Ja).to_string())
+                .unwrap_or_default(),
+            agreed: register.agreed,
+            busy: self.ir_login.busy || register.terms_busy,
+        }
+    }
+
+    pub fn set_ir_register_name(&mut self, value: &str) {
+        self.ir_login.register.name = value.to_string();
+    }
+
+    pub fn set_ir_register_password(&mut self, value: &str) {
+        self.ir_login.register.password = value.to_string();
+    }
+
+    pub fn set_ir_register_confirm(&mut self, value: &str) {
+        self.ir_login.register.confirm = value.to_string();
+    }
+
+    /// 規約に同意する／しないを切り替える。規約を読み込む前は同意できず false。
+    pub fn toggle_ir_register_agree(&mut self) -> bool {
+        let register = &mut self.ir_login.register;
+        if register.terms.is_none() {
+            return false;
+        }
+        register.agreed = !register.agreed;
+        true
+    }
+
+    /// 規約の全文の URL（読み込み済みのとき）。
+    pub fn ir_register_terms_url(&self) -> Option<String> {
+        self.ir_login.register.terms.as_ref().map(|terms| terms.url.clone())
+    }
+
+    /// 規約の取得中か。
+    pub fn ir_register_terms_busy(&self) -> bool {
+        self.ir_login.register.terms_busy
+    }
+
+    /// 直近の規約取得・入力確認・登録の失敗の文。
+    pub fn ir_register_message(&self) -> Option<String> {
+        self.ir_login.register.message.as_ref().map(|(_, text)| text.clone())
+    }
+
+    /// BMS-IR の枠（ログイン用の枠と同じもの）を探す。
+    fn bms_ir_row(profile: &ProfileConfig) -> Option<(usize, String, String)> {
+        profile.ir.providers.iter().enumerate().find_map(|(index, provider)| {
+            crate::ir::bms_ir::is_bms_ir_config(provider)
+                .then(|| (index, provider.provider.clone(), provider.base_url.clone()))
+        })
+    }
+
+    /// 設定フォルダから規約を取りにいく。始められないとき（実行中・枠がない）は false。
+    pub fn start_settings_ir_fetch_terms(&mut self, profile: &ProfileConfig) -> bool {
+        let Some((_, _, base_url)) = Self::bms_ir_row(profile) else {
+            return false;
+        };
+        if self.ir_login.busy || self.ir_login.register.terms_busy {
+            return false;
+        }
+        let text = Localizer::new(profile.ui.locale());
+        self.ir_login.start_fetch_terms(base_url, text);
+        true
+    }
+
+    /// 設定フォルダから新しく登録して、そのままログインする。
+    /// 始められないときは、表示する文を返す。
+    pub fn start_settings_ir_register(
+        &mut self,
+        profile: &ProfileConfig,
+        profile_root: &Path,
+    ) -> Result<(), String> {
+        let text = Localizer::new(profile.ui.locale());
+        let Some((index, provider, base_url)) = Self::bms_ir_row(profile) else {
+            return Err(tr!(text, "toast-settings-ir-login-unavailable"));
+        };
+        if self.ir_login.busy {
+            return Err(tr!(text, "toast-settings-ir-login-unavailable"));
+        }
+        self.ir_login.provider_form_mut(index);
+        if self.ir_login.start_register(index, profile_root.to_path_buf(), provider, base_url, text)
+        {
+            Ok(())
+        } else {
+            Err(self
+                .ir_login
+                .register
+                .message
+                .as_ref()
+                .map(|(_, text)| text.clone())
+                .unwrap_or_else(|| tr!(text, "toast-settings-ir-login-unavailable")))
+        }
+    }
+
     /// 選曲スキンの beatoraja event 14 からスキン設定を直接開く。
     pub fn open_skin_settings(&mut self) {
         self.open_bmz_menu();

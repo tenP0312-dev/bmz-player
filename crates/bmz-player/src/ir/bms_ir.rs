@@ -28,6 +28,15 @@ use super::types::{
 };
 
 mod ghost;
+mod register;
+#[cfg(test)]
+pub(crate) mod test_server;
+
+pub use register::{
+    BmsIrRegisterError, BmsIrRegistration, BmsIrTerms, REGISTER_NAME_MAX_CHARS,
+    REGISTER_PASSWORD_MAX_CHARS, REGISTER_PASSWORD_MIN_CHARS, register_error_from,
+    validate_register_name, validate_register_password,
+};
 
 pub const BMS_IR_PROVIDER: &str = "bms-ir";
 pub const BMS_IR_PRODUCTION_BASE_URL: &str = "https://www.bms-ir.org";
@@ -206,6 +215,12 @@ impl BmsIrClient {
     pub fn new(base_url: &str) -> Result<Self> {
         let base_url = fixed_base_url(Some(base_url))?;
         Self::new_with_timeout(&base_url, std::time::Duration::from_secs(15))
+    }
+
+    /// テスト用。固定の origin の確認を通さず、偽のサーバーへつなぐ。
+    #[cfg(test)]
+    pub(crate) fn for_test(base_url: &str) -> Result<Self> {
+        Self::new_with_timeout(base_url, std::time::Duration::from_secs(2))
     }
 
     fn new_with_timeout(base_url: &str, timeout: std::time::Duration) -> Result<Self> {

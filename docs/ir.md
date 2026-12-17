@@ -928,8 +928,22 @@ BMZ IR の管理画面で「クライアントバージョン」を開き、投�
 
 ### CLI
 
-`bmz-player ir login|logout|status|ranking|sync|upload-local|download-scores|attest-submitted|cleanup-imported|cleanup-duplicate|rivals|device-key|replay`です。
+`bmz-player ir login|register|logout|status|ranking|sync|upload-local|download-scores|attest-submitted|cleanup-imported|cleanup-duplicate|rivals|device-key|replay`です。
 「BMZ メニュー → 曲・データ → IR」からもログインできます。
+
+### BMS-IRの新規登録
+
+BMS-IRのplayerを本体から登録し、そのままログインします。入れるのはWebと同じプレイヤー名とパスワードだけです。
+Webでgame tokenを発行する手順は要りません。
+
+- 入口は3つです。BMZ メニュー「曲・データ」→「IR」のBMS-IRの枠の「新しく登録」、選曲画面の設定フォルダ「IR」の登録の行、CLIの`ir register`です。設定フォルダの行は、名前・パスワード・確認を画面キーボード（`TextInputRequest`）で入れるため、コントローラーだけで操作できます。ログイン済みの間は出しません。
+- 流れは、規約の取得（`GET /api/bmz-player/v1/terms`、認証なし）、利用者の同意、登録（`POST /api/bmz-player/v1/register`）の順です。本体は要点（日本語UIでは`summary_ja`、それ以外は`summary`）と全文のリンクを見せ、同意した版（`version`）を`terms_version`に載せます。`https://`のリンクだけをブラウザで開きます。
+- 登録のリクエストは`player_name`、`password`、`terms_version`、`client`（`name: "BMZ"`、本体の版、`platform`）です。HTTPS以外（localhostの結合確認を除く）では送りません。接続先は`ensure_ir_origin_allowed`とBMS-IRの固定originに従い、設定では変えられません。
+- 成功すると`player_id`・`player_name`・`game_token`を受け取ります。`game_token`は応答にしか出ないため、すぐ`/api/bmz-player/v1/login`で確認し、通常のログインと同じcredential storeに保存します。確認だけが失敗しても、受け取ったトークンは保存します。保存の結果はログインと同じで、プロファイルの`[ir]`にBMS-IRの枠を有効にし、primary providerにします。ログアウトするまで、起動し直してもログインしたままです。
+- パスワードは保存せず、ログにも出しません。送信を始めた時点でメモリの入力欄から消し、成功したときは名前・同意も消します。失敗したときもパスワードは入れ直しです。
+- 送る前に、サーバーと同じ規則で確かめます。名前は空・空白だけ・64文字超・制御文字を拒否し、パスワードは6文字未満・1024文字超を拒否します。確認用のパスワードの一致と、規約への同意も要ります。
+- サーバーのエラーは、種類ごとに6言語の文にします。`invalid_name`・`weak_password`・`terms_required`・`https_required`・`registration_closed`・`rate_limited`・`db_busy`と、その他です。サーバーが返した文はそのまま表示しません。`rate_limited`は`retry_after`（なければ`Retry-After`）から「しばらく待ってください（あとN分）」と出します（1分未満は1分）。`terms_required`では、読み込んだ規約と同意を捨てて、読み込み直して同意し直してもらいます。名前の重複は拒否されません。
+- CLIは`bmz-player ir register --name NAME [--agree-terms]`です。規約の要点と全文のURLを出し、`--agree-terms`がなければ`yes`の入力を求めます。パスワードは引数で受け取らず、端末で2回入力します（`--password`は拒否）。成功後は`ir login`と同じ保存をします。
 
 ### 曲フォルダのIR通信設定
 
@@ -1145,6 +1159,7 @@ payloadと署名は次のとおりです。
 `https://www.bms-ir.org`を3番目の固定providerとして保持します。
 
 - 既定では無効です。BMS-IRの数値IDとLR2のgame tokenを、秘密情報の保存先に保存します。
+- 本体から新しく登録して、そのままログインできます（[新規登録](#bms-irの新規登録)）。
 - ログインした後はprimary providerに選べ、既存のqueueから単曲と、最後のコース / 段位のscoreを送ります。
 - ランキング、登録したライバルとbestの同期、BMS-IRの難易度表、サーバーからローカルへの自己スコアの同期を、providerごとのcacheで扱います。ライバルの追加・解除はWebで行います。
 - プライマリIRがBMS-IRの場合、選曲の数字キー`7`または対応スキンのライバル選択から、登録済みの相手を1人選べます。選択中の相手のベストを比較とプレイ目標に使います。`NONE`では通常のランプを表示します。DXルールはライバル選択の対象外です。

@@ -336,6 +336,16 @@ pub enum SettingsActionKind {
     IrSetToken,
     /// Log in to BMS-IR with the id and token typed above.
     IrLogin,
+    /// Register a new BMS-IR account (name and password are typed with the keyboard).
+    IrRegName,
+    IrRegPassword,
+    IrRegConfirm,
+    /// Load the terms (first press), then open the full text (later presses).
+    IrRegTerms,
+    /// Agree to the loaded terms (toggle).
+    IrRegAgree,
+    /// Send the registration and log in.
+    IrRegSubmit,
 }
 
 impl SettingsActionKind {
@@ -349,6 +359,9 @@ impl SettingsActionKind {
                 | Self::TableAdd
                 | Self::IrSetId
                 | Self::IrSetToken
+                | Self::IrRegName
+                | Self::IrRegPassword
+                | Self::IrRegConfirm
         )
     }
 }
@@ -377,6 +390,33 @@ pub struct SettingsFolderExtras {
     /// The BMS-IR id typed in the IR folder (not yet logged in), and whether a token is typed.
     pub ir_login_id: String,
     pub ir_token_typed: bool,
+    /// The "register a new account" rows of the IR folder.
+    pub ir_register: IrRegisterExtras,
+}
+
+/// What the BMS-IR "register" rows show. Passwords are never held here, only whether typed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IrRegisterExtras {
+    pub name: String,
+    pub password_typed: bool,
+    pub confirm_typed: bool,
+    /// Empty until the terms are loaded.
+    pub terms_version: String,
+    pub terms_summary: String,
+    pub agreed: bool,
+    pub busy: bool,
+}
+
+impl IrRegisterExtras {
+    pub const EMPTY: Self = Self {
+        name: String::new(),
+        password_typed: false,
+        confirm_typed: false,
+        terms_version: String::new(),
+        terms_summary: String::new(),
+        agreed: false,
+        busy: false,
+    };
 }
 
 /// What the folder of one skin type needs from the installed skins.
@@ -397,6 +437,7 @@ impl SettingsFolderExtras {
         table_names: Vec::new(),
         ir_login_id: String::new(),
         ir_token_typed: false,
+        ir_register: IrRegisterExtras::EMPTY,
     };
 }
 

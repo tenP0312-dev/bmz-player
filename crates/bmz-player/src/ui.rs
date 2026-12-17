@@ -152,6 +152,7 @@ pub use delete_score_dialog::{
     DeleteScoreScopeChoice,
 };
 use ir_manual_ui::*;
+pub(crate) use ir_state::register_error_text;
 use ir_state::*;
 use menu::*;
 use model::*;

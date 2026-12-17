@@ -615,6 +615,9 @@ pub struct EguiLayer {
     pub(super) font_search_paths: Vec<PathBuf>,
     /// BMZ メニュー（設定・ツールを統合したウィンドウ）の表示状態。F1 でトグルする。
     pub(super) visible: bool,
+    /// BMZ メニューを、オーバーレイではなく全画面の設定画面として出しているか。
+    /// モード選択の「設定」だけが立てる。閉じると下ろす。
+    pub(super) fullscreen_menu: bool,
     /// 直前フレームに表示していた BMZ メニューのページ。切替時に一覧キャッシュを無効化する。
     pub(super) last_menu_page: Option<SettingsPage>,
     /// 設定タブの変更検知に使う直近スナップショット。

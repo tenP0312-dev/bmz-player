@@ -501,8 +501,32 @@ impl SettingsSection {
     }
 }
 
+/// モード選択の「設定」で出す、画面いっぱいの設定画面の枠。
+/// 位置・大きさは毎フレーム画面に合わせ、タイトルバーや移動は持たない。
+/// 背景は半透明にして、後ろの BMZ の背景を透かす。
+fn settings_scene_window(ctx: &egui::Context) -> egui::Window<'static> {
+    let screen = ctx.content_rect();
+    let mut fill = ctx.global_style().visuals.window_fill;
+    fill = egui::Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), 236);
+    egui::Window::new("settings_scene")
+        .id(egui::Id::new("settings_scene_window"))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .movable(false)
+        .fixed_pos(screen.min)
+        .fixed_size(screen.size() - egui::vec2(26.0, 26.0))
+        .frame(
+            egui::Frame::window(&ctx.global_style())
+                .fill(fill)
+                .corner_radius(egui::CornerRadius::ZERO)
+                .inner_margin(egui::Margin::same(12)),
+        )
+}
+
 /// F1 の「BMZ メニュー」。設定ページとツールページを1つのウィンドウにまとめ、
 /// 自動保存の状態とナビゲーションをスクロール領域の外に配置する。
+#[cfg(test)]
 pub(super) fn build_menu_window(
     ctx: &egui::Context,
     open: &mut bool,
@@ -511,17 +535,32 @@ pub(super) fn build_menu_window(
     course_stage_result: bool,
     contents: impl FnOnce(&mut egui::Ui, SettingsPage),
 ) -> bool {
-    let window = localized_sized_panel_window(
-        MENU_WINDOW_ID,
-        tr!(text, "menu-title"),
-        ctx,
-        open,
-        900.0,
-        650.0,
-        egui::pos2(220.0, 32.0),
-    )
-    .collapsible(true);
-    window.show(ctx, |ui| {
+    build_menu_window_as(ctx, open, false, profile_name, text, course_stage_result, contents)
+}
+
+/// `fullscreen` のとき、同じ中身を画面いっぱいの設定画面として出す（モード選択の「設定」）。
+pub(super) fn build_menu_window_as(
+    ctx: &egui::Context,
+    open: &mut bool,
+    fullscreen: bool,
+    profile_name: &str,
+    text: Localizer,
+    course_stage_result: bool,
+    contents: impl FnOnce(&mut egui::Ui, SettingsPage),
+) -> bool {
+    let mut back_clicked = false;
+    let body = |ui: &mut egui::Ui| {
+        if fullscreen {
+            // 中身が短くても、画面の下まで枠を広げる。
+            ui.set_min_size(ui.available_size());
+            ui.horizontal(|ui| {
+                if ui.button(tr!(text, "settings-scene-back")).clicked() {
+                    back_clicked = true;
+                }
+                ui.heading(tr!(text, "settings-scene-title"));
+            });
+            ui.separator();
+        }
         ui.label(format!("{}: {profile_name}", tr!(text, "settings-nav-profile")));
         ui.separator();
         let mut navigation = SettingsNavigation::load(ctx);
@@ -697,7 +736,25 @@ pub(super) fn build_menu_window(
                 ui.small(tr!(text, "settings-autosave-help"));
             }
         });
-    });
+    };
+    if fullscreen {
+        settings_scene_window(ctx).show(ctx, body);
+        if back_clicked {
+            *open = false;
+        }
+        return *open;
+    }
+    localized_sized_panel_window(
+        MENU_WINDOW_ID,
+        tr!(text, "menu-title"),
+        ctx,
+        open,
+        900.0,
+        650.0,
+        egui::pos2(220.0, 32.0),
+    )
+    .collapsible(true)
+    .show(ctx, body);
     // egui still paints the body while closing. The title bar updates this state
     // before show returns, so input capture can end on the actual click.
     *open
@@ -1025,6 +1082,75 @@ mod tests {
                 ctx.memory(|memory| memory.area_rect(egui::Id::new("settings_workspace"))).unwrap();
             assert!(rect.contains_rect(window), "window outside viewport: {window:?}");
         }
+    }
+
+    #[test]
+    fn settings_scene_fills_the_screen_and_back_button_closes_it() {
+        let ctx = egui::Context::default();
+        let text = Localizer::new(AppLocale::En);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let mut open = true;
+        let mut back_pos = None;
+        for _ in 0..3 {
+            let output = ctx.run_ui(
+                egui::RawInput { screen_rect: Some(rect), ..Default::default() },
+                |ui| {
+                    build_menu_window_as(
+                        ui.ctx(),
+                        &mut open,
+                        true,
+                        "Default",
+                        text,
+                        false,
+                        |_, _| {},
+                    );
+                },
+            );
+            for shape in output.shapes {
+                if let egui::Shape::Text(label) = shape.shape
+                    && label.galley.job.text == text.text("settings-scene-back")
+                {
+                    back_pos = Some(label.pos);
+                }
+            }
+        }
+        // 画面いっぱいに出る（既定のオーバーレイの位置 220,32 には出ない）。
+        let area = ctx.memory(|m| m.area_rect(egui::Id::new("settings_scene_window"))).unwrap();
+        assert!(
+            area.width() >= rect.width() - 2.0 && area.height() >= rect.height() - 2.0,
+            "{area:?}"
+        );
+        assert!(open);
+        // 戻るボタンを押すと、閉じる。
+        let pos = back_pos.expect("back button is visible");
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let events = [egui::Event::PointerMoved(pos), click(true), click(false)];
+        for event in events {
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events: vec![event],
+                    ..Default::default()
+                },
+                |ui| {
+                    build_menu_window_as(
+                        ui.ctx(),
+                        &mut open,
+                        true,
+                        "Default",
+                        text,
+                        false,
+                        |_, _| {},
+                    );
+                },
+            );
+        }
+        assert!(!open);
     }
 
     #[test]

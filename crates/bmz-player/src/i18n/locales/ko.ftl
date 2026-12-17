@@ -185,6 +185,8 @@ common-reload = 다시 불러오기
 common-unspecified = (지정 안 함)
 
 menu-title = BMZ 메뉴
+settings-scene-title = 설정
+settings-scene-back = 뒤로
 menu-open-manual = 매뉴얼 ↗
 menu-manual-open-failed = 매뉴얼을 열 수 없습니다: { $error }
 menu-debug = 디버그 정보

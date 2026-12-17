@@ -31,12 +31,14 @@ pub(super) enum FrontStage {
     NonstopSelect,
     /// 選んだセットの詳細。プレイ・オートで通し再生を決める。
     NonstopDetail,
+    /// 「設定」の専用画面。中身は egui の BMZ メニュー（全画面）で、ここでは戻り先だけ持つ。
+    Settings,
 }
 
 impl FrontStage {
     /// カーソルで項目を選ぶ一覧の画面か。
     const fn is_list(self) -> bool {
-        !matches!(self, Self::Title)
+        !matches!(self, Self::Title | Self::Settings)
     }
 }
 
@@ -364,6 +366,20 @@ impl FrontMenuRuntime {
         self.notice = Some(key);
     }
 
+    /// 設定の専用画面へ入る。カーソルは「設定」に置いたまま、戻ればそこへ帰る。
+    pub(super) fn show_settings(&mut self) {
+        self.stage = Some(FrontStage::Settings);
+        self.notice = None;
+        self.analog.reset();
+    }
+
+    /// 設定の専用画面からモード選択へ戻る。カーソルは「設定」に置く。
+    pub(super) fn close_settings(&mut self) {
+        self.show_mode_select();
+        self.cursor =
+            FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Settings).unwrap_or(0);
+    }
+
     /// 選曲画面などからモード選択へ戻る。カーソルは「通常プレイ」へ置く。
     pub(super) fn show_mode_select(&mut self) {
         self.stage = Some(FrontStage::ModeSelect);
@@ -478,6 +494,13 @@ impl FrontMenuRuntime {
                     FrontCommand::StageChanged
                 }
             },
+            Some(FrontStage::Settings) => match input {
+                FrontInput::Back => {
+                    self.close_settings();
+                    FrontCommand::StageChanged
+                }
+                _ => FrontCommand::None,
+            },
             Some(FrontStage::NonstopDetail) => match input {
                 FrontInput::Up => self.moved(-1),
                 FrontInput::Down => self.moved(1),
@@ -500,6 +523,7 @@ impl FrontMenuRuntime {
         match self.stage {
             None => FrontCommand::None,
             Some(FrontStage::Title) => self.handle(FrontInput::Confirm),
+            Some(FrontStage::Settings) => FrontCommand::None,
             Some(FrontStage::ModeSelect) => {
                 let Some(mode) = FrontMode::ALL.get(index).copied() else {
                     return FrontCommand::None;
@@ -612,9 +636,10 @@ impl WinitApp {
         match self.front.stage()? {
             FrontStage::Title => Some(SkinKind::Title),
             FrontStage::ModeSelect => Some(SkinKind::ModeSelect),
-            FrontStage::PluginSelect | FrontStage::NonstopSelect | FrontStage::NonstopDetail => {
-                None
-            }
+            FrontStage::PluginSelect
+            | FrontStage::NonstopSelect
+            | FrontStage::NonstopDetail
+            | FrontStage::Settings => None,
         }
     }
 
@@ -676,6 +701,10 @@ impl WinitApp {
 
     fn front_panel_data(&self) -> Option<crate::front_menu_ui::FrontMenuPanel> {
         let stage = self.front.stage()?;
+        if stage == FrontStage::Settings {
+            // 設定の画面は egui の BMZ メニュー（全画面）が描くので、一覧は出さない。
+            return None;
+        }
         let text = Localizer::new(self.boot.profile_config.ui.locale());
         let mut args = FluentArgs::new();
         args.set("version", env!("CARGO_PKG_VERSION"));
@@ -974,9 +1003,10 @@ impl WinitApp {
         match mode {
             FrontMode::Normal => self.enter_normal_play_select(),
             FrontMode::Settings => {
-                // BMZ メニューを開く。閉じればそのままモード選択へ戻る。
+                // 専用の設定画面へ入る。閉じれば（sync_front_settings）モード選択へ戻る。
+                self.front.show_settings();
                 if let Some(egui) = self.ui.egui.as_mut() {
-                    egui.open_advanced_settings();
+                    egui.open_settings_scene();
                 }
                 self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
             }
@@ -1076,6 +1106,20 @@ impl WinitApp {
         true
     }
 
+    /// 設定の専用画面が閉じられていたら（Escape・戻るボタン・E4・F1）、モード選択へ戻る。
+    /// 毎フレーム egui の描画のあとに呼ぶ。
+    pub(super) fn sync_front_settings(&mut self) {
+        if self.front.stage() != Some(FrontStage::Settings) {
+            return;
+        }
+        if self.ui.egui.as_ref().is_some_and(|egui| egui.is_settings_scene()) {
+            return;
+        }
+        self.front.close_settings();
+        self.refresh_front_nonstop();
+        self.play_system_sound(crate::system_sound::SoundType::FolderClose);
+    }
+
     /// キーボードの入力。タイトル・モード選択が出ている間は、ほかの画面へ流さない。
     /// 処理したら true。
     pub(super) fn route_front_keyboard(&mut self, event: &Stroke) -> bool {
@@ -1127,6 +1171,16 @@ impl WinitApp {
             return true;
         }
         if self.ui.egui.as_ref().is_some_and(|egui| egui.is_menu_visible()) {
+            // 設定の専用画面は、鍵盤・皿で項目は選べない（マウスとキーボード）。戻るだけ受ける。
+            // キー設定の入力待ち中は、押したボタンを割り当てるので戻らない。
+            if self.front.stage() == Some(FrontStage::Settings)
+                && self.ui.egui.as_ref().is_some_and(|egui| !egui.key_config_listening())
+                && quick_menu_input_for(classify_system_input(input.scene()))
+                    == Some(QuickMenuInput::Close)
+                && let Some(egui) = self.ui.egui.as_mut()
+            {
+                egui.close_menu();
+            }
             return true;
         }
         let system = classify_system_input(input.scene());
@@ -1351,6 +1405,22 @@ mod tests {
             assert_eq!(front.cursor(), 0);
             assert_eq!(FrontMode::Arena.unavailable_key(), "front-mode-arena-not-in-build");
         }
+    }
+
+    #[test]
+    fn settings_is_its_own_stage_and_back_returns_to_the_settings_row() {
+        let mut front = mode_select();
+        let settings = FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Settings).unwrap();
+        front.show_settings();
+        assert_eq!(front.stage(), Some(FrontStage::Settings));
+        assert!(front.is_active());
+        // 一覧ではないので、カーソル移動・決定・クリックは何も起こさない。
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::None);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::None);
+        assert_eq!(front.click(0), FrontCommand::None);
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
+        assert_eq!(front.stage(), Some(FrontStage::ModeSelect));
+        assert_eq!(front.cursor(), settings);
     }
 
     #[test]

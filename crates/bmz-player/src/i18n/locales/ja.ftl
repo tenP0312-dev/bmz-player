@@ -185,6 +185,8 @@ common-reload = 再読込
 common-unspecified = （未指定）
 
 menu-title = BMZ メニュー
+settings-scene-title = 設定
+settings-scene-back = 戻る
 menu-open-manual = マニュアル ↗
 menu-manual-open-failed = マニュアルを開けませんでした: { $error }
 menu-debug = デバッグ表示

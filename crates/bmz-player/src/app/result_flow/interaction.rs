@@ -257,7 +257,7 @@ impl WinitApp {
     }
 
     pub(super) fn advance_result_ir_scroll_hold(&mut self) {
-        if !self.ui.focused || !self.result_ir_scroll_interactive() {
+        if !self.input_focused() || !self.result_ir_scroll_interactive() {
             self.clear_result_ir_scroll_input();
             return;
         }

@@ -80,7 +80,7 @@ impl WinitApp {
     }
 
     pub(super) fn advance_select_hold_move(&mut self, now: Instant) {
-        if !self.ui.focused {
+        if !self.input_focused() {
             self.clear_select_hold();
             return;
         }

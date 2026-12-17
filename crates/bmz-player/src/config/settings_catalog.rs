@@ -430,6 +430,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     app(AppSettingsEntryId::VideoBackgroundFps, SettingsHeading::Rendering, true),
     app(AppSettingsEntryId::VideoRenderer, SettingsHeading::Rendering, true),
     app(AppSettingsEntryId::InputKeyboardEnabled, SettingsHeading::InputDevices, true),
+    app(AppSettingsEntryId::InputAcceptUnfocused, SettingsHeading::InputDevices, true),
     app(AppSettingsEntryId::MidiEnabled, SettingsHeading::InputDevices, true),
     app(AppSettingsEntryId::MidiPort, SettingsHeading::InputDevices, true),
     app(AppSettingsEntryId::MidiChannel, SettingsHeading::InputDevices, true),

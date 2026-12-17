@@ -5,6 +5,13 @@ use super::*;
 mod windows_modal_redraw;
 
 impl WinitApp {
+    /// 入力を受け付けるか。ウィンドウにフォーカスがある、または設定
+    /// 「フォーカスが無くても入力を受け付ける」が ON のとき true。
+    /// 描画・画面のフォーカス表示は `ui.focused` のまま使う。
+    pub(super) fn input_focused(&self) -> bool {
+        self.ui.focused || self.boot.app_config.input.accept_unfocused_input
+    }
+
     pub(super) fn sync_input_capture_target(&self) {
         #[cfg(all(target_os = "linux", feature = "linux-evdev"))]
         if let Some(capture) = &self.gamepad {
@@ -37,7 +44,8 @@ impl WinitApp {
                     .unwrap_or_else(|| bmz_gameplay::input::binding::LaneBinding {
                         entries: Vec::new(),
                     }),
-                focused: self.ui.focused,
+                focused: self.input_focused(),
+                allow_background: self.boot.app_config.input.accept_unfocused_input,
                 keyboard_enabled: self.keyboard_input_backend()
                     == Some(KeyboardInputBackend::RawInput)
                     || (cfg!(target_os = "linux")
@@ -49,7 +57,7 @@ impl WinitApp {
                         )),
             })
         };
-        self.midi.set_route(route.as_ref(), self.ui.focused);
+        self.midi.set_route(route.as_ref(), self.input_focused());
         if let Some(capture) = &self.gamepad {
             capture.set_route(route);
         }
@@ -727,6 +735,7 @@ pub(super) fn keyboard_runtime_config_changed(
 ) -> bool {
     before.backend != after.backend
         || before.keyboard_enabled != after.keyboard_enabled
+        || before.accept_unfocused_input != after.accept_unfocused_input
         || before.linux_evdev_devices != after.linux_evdev_devices
 }
 

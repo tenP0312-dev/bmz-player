@@ -12,6 +12,7 @@ fn state(modern: bool) -> (PadState, SharedInputBackend) {
         binding: LaneBinding { entries: vec![] },
         focused: true,
         keyboard_enabled: false,
+        allow_background: false,
     });
     send(&mut state, 1, u32::from(modern), 0.0, 1.0, true);
     (state, input)

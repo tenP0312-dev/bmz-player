@@ -570,3 +570,20 @@ fn macos_keyboard_backend_round_trip_preserves_opt_in() {
     let loaded: AppConfig = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
     assert_eq!(loaded.input.gamepad_backend, GamepadBackendKind::GameController);
 }
+
+#[test]
+fn accept_unfocused_input_defaults_off_and_round_trips() {
+    let config = AppConfig::default();
+    assert!(!config.input.accept_unfocused_input);
+
+    // 既存の設定ファイルにキーが無くても OFF で読み込む。
+    let mut legacy = toml::Value::try_from(&config).unwrap();
+    legacy["input"].as_table_mut().unwrap().remove("accept_unfocused_input");
+    let loaded: AppConfig = legacy.try_into().unwrap();
+    assert!(!loaded.input.accept_unfocused_input);
+
+    let mut enabled = AppConfig::default();
+    enabled.input.accept_unfocused_input = true;
+    let reloaded: AppConfig = toml::from_str(&toml::to_string(&enabled).unwrap()).unwrap();
+    assert!(reloaded.input.accept_unfocused_input);
+}

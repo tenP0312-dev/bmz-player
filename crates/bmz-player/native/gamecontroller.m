@@ -10,6 +10,13 @@ int bmz_gc_available(void) {
     return 0;
 }
 
+// コントローラーのバックグラウンド監視。キーボードは GameController では対象外。
+void bmz_gc_set_background(int enabled) {
+    if (@available(macOS 11.3, *)) {
+        GCController.shouldMonitorBackgroundEvents = enabled != 0;
+    }
+}
+
 typedef void (*BMZGCKeyEvent)(void *, uint64_t, uint32_t, int32_t);
 
 API_AVAILABLE(macos(11.0))

@@ -309,6 +309,7 @@ mod tests {
             input,
             focused: true,
             keyboard_enabled: true,
+            allow_background: false,
             binding: bmz_gameplay::input::binding::LaneBinding { entries: vec![] },
         };
         let mut context = Context {
@@ -341,6 +342,7 @@ mod tests {
             input,
             focused: true,
             keyboard_enabled: true,
+            allow_background: false,
             binding: bmz_gameplay::input::binding::LaneBinding { entries: vec![] },
         };
         let mut state = RouteState::default();

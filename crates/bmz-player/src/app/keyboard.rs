@@ -275,7 +275,12 @@ impl WinitApp {
         let boundary_changed = self.keyboard_boundary_changed();
         let Some(capture) = self.gamepad.as_ref() else { return };
         let (overflow, events, editor_ready) = capture.keyboard_ui.take();
-        if !self.effective_keyboard().accepts(true) || !self.ui.focused {
+        // フォーカスが無いままキーボードを受け付けるのは、検索欄などの文字入力が無いときだけ。
+        let unfocused_text_input = !self.ui.focused
+            && (self.select.search.is_active()
+                || self.ui.egui.as_ref().is_some_and(|e| e.keyboard_target().is_some()));
+        if !self.effective_keyboard().accepts(true) || !self.input_focused() || unfocused_text_input
+        {
             return;
         }
         if overflow {

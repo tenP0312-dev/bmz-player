@@ -170,7 +170,7 @@ impl WinitApp {
         let unavailable = !matches!(self.view_state(), AppViewState::Select)
             || self.select_navigation_pending()
             || in_settings_stack(&self.select.folder_stack)
-            || !self.ui.focused
+            || !self.input_focused()
             || self.select.search.is_active()
             || self.select.ir_battle.active
             || self.select.key_config_edit.is_some()

@@ -250,7 +250,7 @@ impl WinitApp {
 
     pub(super) fn detail_options_available(&self) -> bool {
         matches!(self.view_state(), AppViewState::Select)
-            && self.ui.focused
+            && self.input_focused()
             && !in_settings_stack(&self.select.folder_stack)
             && !self.select.search.is_active()
             && !self.select.ir_battle.active

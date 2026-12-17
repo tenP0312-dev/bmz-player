@@ -357,9 +357,9 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                     // Wayland can stop RedrawRequested while hidden. Publish
                     // both focus loss and regain without waiting for rendering.
                     if let Some(capture) = &self.gamepad {
-                        capture.set_focused(self.ui.focused);
+                        capture.set_focused(self.input_focused());
                     }
-                    self.midi.set_focused(self.ui.focused);
+                    self.midi.set_focused(self.input_focused());
                     let effective_frame_limit = self.current_frame_limit();
                     tracing::info!(
                         previous_effective_focused,

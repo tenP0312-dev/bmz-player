@@ -571,6 +571,23 @@ mod tests {
     }
 
     #[test]
+    fn focus_loss_with_unfocused_input_still_releases_and_resyncs_gamepad_once() {
+        // 「フォーカス無しでも入力」がON: 入力側のフォーカスは常に true。
+        // フォーカスを失った時点の解放と、押下状態の読み直しは1回だけ行う。
+        let window_key = PhysicalKey::Code(KeyCode::KeyX);
+        let mut runtime = AppInputRuntime::default();
+        runtime.track_window_keyboard(window_key, ElementState::Pressed, false, true, true);
+        runtime.track_control(&ControlInputEvent::gamepad(DeviceId(2), "Button9", true));
+
+        let releases = runtime.handle_focus_lost();
+
+        assert_eq!(releases.len(), 1);
+        assert!(!held_named(&runtime, "Button9"));
+        assert!(runtime.should_discard_gamepad_output(true));
+        assert!(!runtime.should_discard_gamepad_output(true));
+    }
+
+    #[test]
     fn focus_loss_releases_keyboard_state_and_resyncs_gamepad_once() {
         let window_key = PhysicalKey::Code(KeyCode::KeyX);
         let mut runtime = AppInputRuntime::default();

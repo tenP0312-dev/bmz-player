@@ -125,7 +125,7 @@ impl WinitApp {
     }
 
     fn select_ir_battle_is_available(&self) -> bool {
-        self.ui.focused
+        self.input_focused()
             && matches!(self.view_state(), AppViewState::Select)
             && !self.viewer_waiting
             && self.jobs.profile_change.is_none()
@@ -256,7 +256,7 @@ impl WinitApp {
     pub(super) fn reconcile_select_ir_battle_hold(&mut self) {
         // Keep the existing lifetime of pinned lists. A blocking UI cancels an
         // input-owned gesture, but does not itself close a Tab-pinned list.
-        if !self.ui.focused
+        if !self.input_focused()
             || !matches!(self.view_state(), AppViewState::Select)
             || !self.select_ir_battle_list_is_available()
             || (self.select.ir_battle.active && !self.select_ir_battle_source_matches())

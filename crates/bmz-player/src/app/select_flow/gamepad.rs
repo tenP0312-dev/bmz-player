@@ -50,7 +50,7 @@ impl WinitApp {
         if self.jobs.profile_change.is_some() {
             return;
         }
-        if self.input.should_discard_gamepad_output(self.ui.focused) {
+        if self.input.should_discard_gamepad_output(self.input_focused()) {
             for event in output
                 .buttons
                 .iter()
@@ -58,7 +58,7 @@ impl WinitApp {
             {
                 self.route_gamepad_button_event(event);
             }
-            if self.ui.focused
+            if self.input_focused()
                 && let Some(pressed_buttons) = output.pressed_buttons.as_deref()
             {
                 self.resync_gamepad_pressed_controls(pressed_buttons);
@@ -86,7 +86,7 @@ impl WinitApp {
         for event in &output.buttons {
             self.route_gamepad_button_event(event);
         }
-        if self.ui.focused
+        if self.input_focused()
             && let Some(pressed_buttons) = output.pressed_buttons.as_deref()
         {
             self.resync_gamepad_pressed_controls(pressed_buttons);
@@ -553,7 +553,7 @@ impl WinitApp {
     }
 
     pub(super) fn advance_result_ir_analog_scroll(&mut self) {
-        if !self.ui.focused
+        if !self.input_focused()
             || !matches!(self.view_state(), AppViewState::Result)
             || !self.result_ir_scroll_interactive()
         {
@@ -583,7 +583,7 @@ impl WinitApp {
             self.reset_select_analog_scroll();
             return;
         }
-        if !self.ui.focused {
+        if !self.input_focused() {
             self.reset_select_analog_scroll();
             return;
         }

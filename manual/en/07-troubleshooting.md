@@ -60,6 +60,7 @@ See [Timing and latency](06-timing.md).
 - In Settings → **Input**, check that your controller is shown as connected.
 - In Settings → **Key Config**, check the bindings for the key mode you are playing (such as 7K). Each key mode has its own bindings.
 - A warning icon next to a binding means the same key is also used by another action.
+- To play with another app in front, turn on **Input without focus** in Settings → **Input** (off by default). Controllers and MIDI work on every OS. The keyboard works only with the Windows Raw Input backend, the Linux evdev backend (X11) or the macOS HID backend (needs Input Monitoring permission in System Settings).
 
 ### My MIDI keyboard does not respond
 

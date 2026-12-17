@@ -93,6 +93,13 @@ WSOLAの入力から除く範囲と、加工後に倍率換算位置へ戻す範
   ウィンドウ作成時にNativeCaptureを接続する前だけ設定します。ゲームパッドの変更時も
   入力スレッドとキーボードの受信ウィンドウを維持し、物理押下を引き継ぎます。
 - 判定先やフォーカスが変わると、入力スレッドは前の判定先で受理したキーを解放します。
+- 設定「フォーカス無しでも入力」（`accept_unfocused_input`、既定OFF）がONのときは、`InputRoute.focused` を「ウィンドウのフォーカス、またはこの設定」とし、
+  `InputRoute.allow_background` で前面ウィンドウの確認を省きます。Windowsは前面ウィンドウの照合（Raw Inputは`RIDEV_INPUTSINK`で登録済み）、
+  LinuxのevdevはX11の入力フォーカス照合（logindのセッション有効・ロックは引き続き確認）、
+  macOSは`bmz_keyboard_foreground`の前面確認を省き、`GCController.shouldMonitorBackgroundEvents`を有効にします。
+  コントローラー（gilrs・GameController・Raw Input）とMIDIは、同じ`input_focused`で判定します。
+  ウィンドウ（winit）経由のキーボードはフォーカスが無いと届かないため対象外です。
+  ウィンドウのフォーカス喪失時の解放と読み直し（`handle_focus_lost`）は、この設定がONでも実行します。
   滞留中のWM_INPUTを処理してから次の判定先を有効にします。登録待ちだけの変更は判定先に影響しません。
   選曲フォルダの移動完了・取消前に取得した入力は、取得時刻を使って通常操作から除外します。
 - 検索開始の`/`は実効経路でE1〜E4の保持や登録待ちを確認して処理します。WindowsのRaw Inputでは

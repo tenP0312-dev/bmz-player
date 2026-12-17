@@ -298,6 +298,14 @@ pub(super) fn build_integration_settings_sections(
                     tr!(text, "settings-input-keyboard"),
                     AppSettingsEntryId::InputKeyboardEnabled.description_key(),
                 );
+            ui.checkbox(
+                &mut config.input.accept_unfocused_input,
+                tr!(text, "settings-input-accept-unfocused"),
+            )
+            .info(
+                tr!(text, "settings-input-accept-unfocused"),
+                AppSettingsEntryId::InputAcceptUnfocused.description_key(),
+            );
             ui.checkbox(&mut config.input.gamepad_enabled, tr!(text, "settings-input-gamepad"))
                 .info(tr!(text, "settings-input-gamepad"), "settings-info-input-gamepad-enabled");
             ui.checkbox(&mut config.input.midi.enabled, "MIDI")

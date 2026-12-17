@@ -7,6 +7,7 @@ fn route(input: SharedInputBackend) -> InputRoute {
         binding: LaneBinding { entries: Vec::new() },
         focused: true,
         keyboard_enabled: true,
+        allow_background: false,
     }
 }
 fn event(kind: InputKind) -> DeviceInputEvent {

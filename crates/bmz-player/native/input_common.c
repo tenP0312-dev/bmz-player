@@ -5,7 +5,16 @@
 #include <mach/mach_time.h>
 #include <unistd.h>
 
+// 設定「フォーカスが無くても入力を受け付ける」。1 の間は前面確認を省く。
+static volatile int bmz_background_input = 0;
+extern void bmz_gc_set_background(int enabled);
+void bmz_input_set_background(int enabled) {
+    bmz_background_input = enabled != 0;
+    bmz_gc_set_background(enabled);
+}
+
 int bmz_keyboard_foreground(void) {
+    if (bmz_background_input) return 1;
     ProcessSerialNumber process;
     pid_t pid = 0;
     if (GetFrontProcess(&process) != noErr ||

@@ -26,6 +26,14 @@ unsafe extern "C" {
     fn bmz_gc_keyboard_generation(handle: *mut c_void, generation: u64);
     fn bmz_gc_keyboard_close(handle: *mut c_void);
     fn bmz_keyboard_foreground() -> i32;
+    fn bmz_input_set_background(enabled: i32);
+}
+
+/// 設定「フォーカスが無くても入力を受け付ける」。前面確認を省き、
+/// GameController のコントローラー入力のバックグラウンド監視を有効にする。
+/// IOHID 経路も同じ前面確認を共有する。
+pub(crate) fn set_background_input(enabled: bool) {
+    unsafe { bmz_input_set_background(i32::from(enabled)) }
 }
 
 pub(crate) fn is_available() -> bool {
@@ -276,6 +284,7 @@ mod tests {
             binding: LaneBinding { entries: vec![] },
             focused: true,
             keyboard_enabled: true,
+            allow_background: false,
         }
     }
     fn window_key(pressed: bool) -> DeviceInputEvent {

@@ -393,6 +393,22 @@ mod tests {
     }
 
     #[test]
+    fn accept_unfocused_input_toggles_and_restores_with_the_input_section() {
+        let mut config = AppConfig::default();
+        let session = AppSettingsEditSession::capture(
+            &config,
+            AppSettingsEntryId::InputAcceptUnfocused,
+            AppSettingsChoices::None,
+        );
+        assert!(!config.input.accept_unfocused_input);
+        assert!(session.adjust(&mut config, 1));
+        assert!(config.input.accept_unfocused_input);
+        session.restore(&mut config);
+        assert!(!config.input.accept_unfocused_input);
+        assert!(session.input_baseline().is_some());
+    }
+
+    #[test]
     fn app_edit_session_restores_only_its_own_section() {
         let mut config = AppConfig::default();
         let input = AppSettingsEditSession::capture(

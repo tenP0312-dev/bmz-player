@@ -17,6 +17,8 @@ pub struct InputRoute {
     pub binding: LaneBinding,
     pub focused: bool,
     pub keyboard_enabled: bool,
+    /// 設定「フォーカスが無くても入力を受け付ける」。前面ウィンドウの確認を省く。
+    pub allow_background: bool,
 }
 
 struct State {
@@ -204,8 +206,9 @@ impl InputCapture {
                     delivery.set_hid_boundary(None);
                     (route, owner)
                 };
-                let active_route =
-                    route.as_deref().filter(|route| route.focused && foreground_matches(owner));
+                let active_route = route.as_deref().filter(|route| {
+                    route.focused && (route.allow_background || foreground_matches(owner))
+                });
                 delivery.set_route(active_route);
                 if let Some(route) = active_route {
                     for button in &output.buttons {
@@ -408,6 +411,10 @@ impl InputCapture {
     }
 
     pub fn set_route(&self, route: Option<InputRoute>) {
+        #[cfg(target_os = "macos")]
+        super::gamecontroller::set_background_input(
+            route.as_ref().is_some_and(|r| r.allow_background),
+        );
         #[cfg(all(target_os = "linux", feature = "linux-evdev"))]
         if let Some(keyboard) = &self.linux_keyboard.lock().unwrap_or_else(|e| e.into_inner()).1 {
             keyboard.set_route(route.clone());
@@ -429,6 +436,7 @@ impl InputCapture {
                     !a.input.same_source(&b.input)
                         || a.focused != b.focused
                         || a.keyboard_enabled != b.keyboard_enabled
+                        || a.allow_background != b.allow_background
                 }
                 (None, None) => false,
                 _ => true,
@@ -839,6 +847,23 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn set_focused_keeps_the_background_input_setting() {
+        let capture = InputCapture::new(None, [GamepadScratchConfig::default(); 2], None).unwrap();
+        capture.set_route(Some(InputRoute {
+            input: SharedInputBackend::default(),
+            binding: LaneBinding { entries: Vec::new() },
+            focused: true,
+            keyboard_enabled: false,
+            allow_background: true,
+        }));
+        capture.set_focused(false);
+        let route = capture.state.lock().unwrap().route.clone().unwrap();
+        assert!(route.allow_background);
+        assert!(!route.focused);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn focus_changes_reach_capture_without_a_redraw_or_new_route() {
         let capture = InputCapture::new(None, [GamepadScratchConfig::default(); 2], None).unwrap();
         // A focus event before Play must not manufacture a gameplay route.
@@ -851,6 +876,7 @@ mod tests {
             binding: LaneBinding { entries: Vec::new() },
             focused: true,
             keyboard_enabled: false,
+            allow_background: false,
         }));
         let mut delivery = ButtonDelivery::default();
         let event = DeviceInputEvent {
@@ -892,6 +918,7 @@ mod tests {
             binding: LaneBinding { entries: Vec::new() },
             focused: true,
             keyboard_enabled: true,
+            allow_background: false,
         };
         let report = |ns| DeviceInputEvent {
             device: DeviceId(1),
@@ -930,6 +957,7 @@ mod tests {
             binding: LaneBinding { entries: Vec::new() },
             focused: true,
             keyboard_enabled: true,
+            allow_background: false,
         };
         delivery.set_route(Some(&route(old.clone())));
         delivery.push(DeviceInputEvent {

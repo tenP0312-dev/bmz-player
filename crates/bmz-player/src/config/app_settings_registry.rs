@@ -31,6 +31,7 @@ pub enum AppSettingsEntryId {
     InputKeyboardBackend,
     InputGamepadBackend,
     InputKeyboardEnabled,
+    InputAcceptUnfocused,
     SelectExperimentalDetailOptions,
     SelectScrollDurationLow,
     SelectScrollDurationHigh,
@@ -72,6 +73,7 @@ impl AppSettingsEntryId {
         Self::InputKeyboardBackend,
         Self::InputGamepadBackend,
         Self::InputKeyboardEnabled,
+        Self::InputAcceptUnfocused,
         Self::MidiEnabled,
         Self::MidiPort,
         Self::MidiChannel,
@@ -102,6 +104,7 @@ impl AppSettingsEntryId {
         Self::InputKeyboardBackend,
         Self::InputGamepadBackend,
         Self::InputKeyboardEnabled,
+        Self::InputAcceptUnfocused,
         Self::MidiEnabled,
         Self::MidiPort,
         Self::MidiChannel,
@@ -136,6 +139,7 @@ impl AppSettingsEntryId {
             Self::InputKeyboardBackend
             | Self::InputGamepadBackend
             | Self::InputKeyboardEnabled
+            | Self::InputAcceptUnfocused
             | Self::MidiEnabled
             | Self::MidiPort
             | Self::MidiChannel => AppSettingsSection::Input,
@@ -176,6 +180,7 @@ impl AppSettingsEntryId {
             Self::InputKeyboardBackend => "KEYBOARD BACKEND",
             Self::InputGamepadBackend => "CONTROLLER BACKEND",
             Self::InputKeyboardEnabled => "KEYBOARD INPUT",
+            Self::InputAcceptUnfocused => "INPUT WITHOUT FOCUS",
             Self::SelectExperimentalDetailOptions => "DETAIL OPTIONS (EXPERIMENTAL)",
             Self::SelectScrollDurationLow => "SCROLL FIRST",
             Self::SelectScrollDurationHigh => "SCROLL REPEAT",
@@ -207,6 +212,7 @@ impl AppSettingsEntryId {
             Self::InputKeyboardBackend => "settings-entry-description-input-keyboard-backend",
             Self::InputGamepadBackend => "settings-entry-description-input-gamepad-backend",
             Self::InputKeyboardEnabled => "settings-entry-description-input-keyboard-enabled",
+            Self::InputAcceptUnfocused => "settings-entry-description-input-accept-unfocused",
             Self::SelectExperimentalDetailOptions => {
                 "settings-select-experimental-detail-options-help"
             }
@@ -298,6 +304,7 @@ pub fn format_app_settings_value(
             gamepad_backend_label(&config.input.gamepad_backend, text)
         }
         AppSettingsEntryId::InputKeyboardEnabled => on_off(config.input.keyboard_enabled),
+        AppSettingsEntryId::InputAcceptUnfocused => on_off(config.input.accept_unfocused_input),
         AppSettingsEntryId::SelectExperimentalDetailOptions => {
             on_off(config.select.experimental_detail_options)
         }
@@ -458,6 +465,9 @@ pub fn adjust_app_settings_value(
         }
         AppSettingsEntryId::InputKeyboardEnabled => {
             config.input.keyboard_enabled = !config.input.keyboard_enabled;
+        }
+        AppSettingsEntryId::InputAcceptUnfocused => {
+            config.input.accept_unfocused_input = !config.input.accept_unfocused_input;
         }
         AppSettingsEntryId::SelectExperimentalDetailOptions => {
             config.select.experimental_detail_options = !config.select.experimental_detail_options;

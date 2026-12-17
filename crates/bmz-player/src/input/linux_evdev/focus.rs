@@ -64,7 +64,7 @@ pub(super) struct Guard {
     window: u32,
     bus: zbus::blocking::Connection,
     session: zbus::zvariant::OwnedObjectPath,
-    cached: Option<(Instant, bool)>,
+    cached: Option<(Instant, bool, bool)>,
     failures: u8,
 }
 
@@ -115,32 +115,37 @@ impl Guard {
     }
     /// Cached for FOCUS_REFRESH so event delivery does not wait on D-Bus/X11 round trips.
     /// A single timed-out query keeps the previous answer; repeated failures deny input.
-    pub(super) fn focused(&mut self) -> bool {
+    /// `background` は X11 の入力フォーカスを見ない。セッションの有効・ロックは常に見る。
+    pub(super) fn focused(&mut self, background: bool) -> bool {
         let now = Instant::now();
-        if let Some((at, focused)) = self.cached
+        if let Some((at, cached_background, focused)) = self.cached
+            && cached_background == background
             && now.saturating_duration_since(at) < FOCUS_REFRESH
         {
             return focused;
         }
-        let focused = match self.query() {
+        let focused = match self.query(background) {
             Ok(focused) => {
                 self.failures = 0;
                 focused
             }
             Err(_) => {
                 self.failures = self.failures.saturating_add(1);
-                self.failures < FOCUS_FAILURES && self.cached.is_some_and(|(_, focused)| focused)
+                self.failures < FOCUS_FAILURES && self.cached.is_some_and(|(_, _, focused)| focused)
             }
         };
-        self.cached = Some((now, focused));
+        self.cached = Some((now, background, focused));
         focused
     }
-    fn query(&mut self) -> anyhow::Result<bool> {
+    fn query(&mut self, background: bool) -> anyhow::Result<bool> {
         let properties = session_properties(&self.bus, &self.session)?;
         if properties.get("Active").and_then(|v| bool::try_from(v).ok()) != Some(true)
             || properties.get("LockedHint").and_then(|v| bool::try_from(v).ok()) != Some(false)
         {
             return Ok(false);
+        }
+        if background {
+            return Ok(true);
         }
         self.x.stream().deadline.set(Instant::now() + Duration::from_millis(5));
         Ok(self.x.get_input_focus()?.reply()?.focus == self.window)

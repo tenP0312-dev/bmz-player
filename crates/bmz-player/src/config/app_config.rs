@@ -558,6 +558,9 @@ pub struct GlobalInputConfig {
     pub gamepad_backend: GamepadBackendKind,
     pub keyboard_enabled: bool,
     pub gamepad_enabled: bool,
+    /// ウィンドウにフォーカスが無くても、コントローラー・MIDI・OS ごとに可能なキーボード入力を受け付ける。
+    #[serde(default)]
+    pub accept_unfocused_input: bool,
     /// 論理スロット `gamepad1` / `gamepad2` に割り当てるbackend非依存のデバイスID。
     #[serde(
         default,
@@ -1004,6 +1007,7 @@ impl Default for AppConfig {
                 gamepad_backend: GamepadBackendKind::Gilrs,
                 keyboard_enabled: true,
                 gamepad_enabled: true,
+                accept_unfocused_input: false,
                 gamepad_slot_device_ids: [None, None],
                 gamepad_slot_gilrs_ids: default_gamepad_slot_gilrs_ids(),
                 gamepad_slot_runtime_device_ids: [None, None],
@@ -1075,6 +1079,7 @@ impl GlobalInputConfig {
             gamepad_backend,
             keyboard_enabled,
             gamepad_enabled,
+            accept_unfocused_input,
             gamepad_slot_device_ids,
             gamepad_slot_gilrs_ids,
             gamepad_slot_runtime_device_ids: _,
@@ -1089,6 +1094,7 @@ impl GlobalInputConfig {
             && *gamepad_backend == other.gamepad_backend
             && *keyboard_enabled == other.keyboard_enabled
             && *gamepad_enabled == other.gamepad_enabled
+            && *accept_unfocused_input == other.accept_unfocused_input
             && stable_slots_eq
             && *gamepad_slot_gilrs_ids == other.gamepad_slot_gilrs_ids
     }

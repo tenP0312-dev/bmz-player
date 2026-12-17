@@ -28,6 +28,8 @@ mod focus;
 // 0 disabled, 1 ready, 2 unsupported display/session, 3 no selection,
 // 4 permission, 5 missing node, 6 clock/setup/read failure, 7 focus lease expired.
 static STATUS: AtomicU8 = AtomicU8::new(0);
+/// 設定「フォーカスが無くても入力を受け付ける」。X11 の入力フォーカス確認だけを省く。
+static BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static UNSUPPORTED_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn unsupported_key_seen() -> bool {
     UNSUPPORTED_KEY.load(Ordering::Relaxed)
@@ -85,6 +87,7 @@ impl Routing {
         }
     }
     fn set_route(&mut self, route: Option<InputRoute>) {
+        BACKGROUND.store(route.as_ref().is_some_and(|r| r.allow_background), Ordering::Release);
         let route = route.filter(|r| r.focused && r.keyboard_enabled);
         let same = match (&self.route, &route) {
             (Some(a), Some(b)) => a.input.same_source(&b.input),
@@ -429,7 +432,7 @@ fn run(
             None => clock.is_some(),
         };
         // Do not query X while holding the routing lock; replies have a bounded wait.
-        let focused = !devices.is_empty() && focus.focused();
+        let focused = !devices.is_empty() && focus.focused(BACKGROUND.load(Ordering::Acquire));
         let mut route = routing.lock().unwrap_or_else(|e| e.into_inner());
         let input_overflow = route.route.as_ref().map_or(0, |r| r.input.overflow_count());
         let permitted = route.native && focused && continuous;

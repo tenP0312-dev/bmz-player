@@ -90,7 +90,9 @@ impl NativeCapture {
         ui: &super::keyboard::KeyboardUi,
     ) {
         let (requested, editor) = ui.requests();
-        let foreground = self.owner != 0 && super::capture::foreground_matches(self.owner);
+        let background = route.is_some_and(|r| r.allow_background);
+        let foreground =
+            self.owner != 0 && (background || super::capture::foreground_matches(self.owner));
         let target =
             route.filter(|r| foreground && r.focused && r.keyboard_enabled).map(|r| &r.input);
         self.delivery.begin_drain(changed_at, target);

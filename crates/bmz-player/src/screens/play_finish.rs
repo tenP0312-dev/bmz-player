@@ -112,11 +112,32 @@ pub struct NonstopFinished {
     pub track_titles: Vec<String>,
     /// 記録を保存できたか。オートの通し再生や保存の失敗では `false`。
     pub saved: bool,
+    /// BMS-IR のセットを遊んだときの、スコア送信の状況。BMS-IR のセットでなければ `None`。
+    pub ir: Option<Arc<crate::nonstop_ir::ScoreCell>>,
 }
 
 /// 記録を保存するか。オートの通し再生・リプレイ・編集画面の試聴・試奏（切り出したセット）は保存しない。
 fn should_save_record(plan: &bmz_nonstop::MixPlan, autoplay: bool, replay: bool) -> bool {
     !autoplay && !replay && !bmz_nonstop::trial::is_trial(plan)
+}
+
+/// BMS-IR のセットの通しプレイなら、スコアを背景で送る。送らない条件のプレイは理由だけ残す。
+/// 通信の失敗はローカルの記録に影響しない。BMS-IR のセットでなければ何もしない。
+fn nonstop_ir_send(
+    plan: &bmz_nonstop::MixPlan,
+    record: &bmz_nonstop::MixRecord,
+    completed: bool,
+    autoplay: bool,
+    replay: bool,
+    factory: crate::nonstop_ir::ClientFactory,
+) -> Option<Arc<crate::nonstop_ir::ScoreCell>> {
+    use crate::nonstop_ir::{NotSent, ScoreCell, ScoreSendStatus, score_submission};
+    plan.ir.as_ref()?;
+    Some(match score_submission(plan, record, completed, autoplay, replay) {
+        Ok(submission) => crate::nonstop_ir::spawn_score_submit(factory, submission, || {}),
+        Err(NotSent::NotLinked) => return None,
+        Err(reason) => ScoreCell::new(ScoreSendStatus::NotSent(reason)),
+    })
 }
 
 /// 遊んだのがノンストップミックスなら、専用の記録を作って保存する。
@@ -151,7 +172,15 @@ fn nonstop_finish(
             }
         };
     let track_titles = play.plan.tracks.iter().map(bmz_nonstop::MixTrack::display_title).collect();
-    Some(Arc::new(NonstopFinished { record, previous_best, track_titles, saved }))
+    let ir = nonstop_ir_send(
+        &play.plan,
+        &record,
+        snapshot.completed,
+        snapshot.result.autoplay,
+        snapshot.replay_playback,
+        crate::nonstop_ir::production_factory(profile_paths.root_dir.clone()),
+    );
+    Some(Arc::new(NonstopFinished { record, previous_best, track_titles, saved, ir }))
 }
 
 impl FinishedPlaySession {

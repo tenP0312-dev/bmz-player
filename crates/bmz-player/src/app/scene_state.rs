@@ -10,6 +10,8 @@ impl WinitApp {
                 | FrontStage::PluginSelect
                 | FrontStage::NonstopSelect
                 | FrontStage::NonstopDetail
+                | FrontStage::IrSets
+                | FrontStage::IrDetail
                 | FrontStage::Settings,
             ) => {
                 return AppViewState::ModeSelect;
@@ -46,6 +48,8 @@ impl WinitApp {
                 | FrontStage::PluginSelect
                 | FrontStage::NonstopSelect
                 | FrontStage::NonstopDetail
+                | FrontStage::IrSets
+                | FrontStage::IrDetail
                 | FrontStage::Settings,
             ) => {
                 return AppSceneKind::ModeSelect;

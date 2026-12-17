@@ -99,9 +99,9 @@ impl ResultPanelState {
                             }
                         },
                         ResultPanelTab::Ranking => {
-                            if matches!(details, ResultPanelDetails::Mix(..)) {
-                                // ノンストップミックスは IR に送らない。
-                                ui.label(tr!(text, "result-ir-nonstop-not-sent"));
+                            if let ResultPanelDetails::Mix(mix, _) = &details {
+                                // ノンストップミックスは通常の IR には送らない。BMS-IR のセットは別に送る。
+                                build_nonstop_ir_content(ui, mix, text);
                             } else if judge_plugin.is_some() {
                                 // 判定プラグインのプレイは IR に送らない（Issue #26）。
                                 ui.label(tr!(text, "result-ir-judge-plugin-not-sent"));
@@ -167,6 +167,12 @@ fn build_nonstop_result_content(
     } else {
         tr!(text, "result-nonstop-not-saved")
     });
+    if let Some(cell) = &mix.ir {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!(text, "result-nonstop-ir"));
+            ui.label(nonstop_ir_summary(&cell.get(), ui, text));
+        });
+    }
     ui.add_space(5.0);
     ui.strong(tr!(text, "result-nonstop-tracks"));
     egui::Grid::new("result_nonstop_tracks").spacing([6.0, 3.0]).striped(true).show(ui, |ui| {
@@ -191,6 +197,87 @@ fn build_nonstop_result_content(
         }
     });
 }
+
+/// 「IR: 3位（自己ベスト EX 520）」のような1行。送信中は待つ表示を出す。
+fn nonstop_ir_summary(
+    status: &crate::nonstop_ir::ScoreSendStatus,
+    ui: &egui::Ui,
+    text: Localizer,
+) -> egui::RichText {
+    use crate::nonstop_ir::ScoreSendStatus as S;
+    match status {
+        S::Pending => {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            egui::RichText::new(tr!(text, "result-nonstop-ir-sending"))
+        }
+        S::Sent { result, .. } => {
+            let mut line = tr!(text, "result-nonstop-ir-rank", "rank" => i64::from(result.rank));
+            if let Some(best) = result.best_ex_score {
+                line.push_str("  ");
+                line.push_str(&tr!(text, "result-nonstop-ir-best", "ex" => i64::from(best)));
+            }
+            egui::RichText::new(line).strong()
+        }
+        S::Failed(error) => egui::RichText::new(text.text(crate::nonstop_ir::error_key(error)))
+            .color(ui.visuals().error_fg_color),
+        S::NotSent(reason) => egui::RichText::new(text.text(not_sent_key(*reason))).weak(),
+    }
+}
+
+fn not_sent_key(reason: crate::nonstop_ir::NotSent) -> &'static str {
+    use crate::nonstop_ir::NotSent as N;
+    match reason {
+        N::NotLinked => "result-nonstop-ir-not-linked",
+        N::ContentChanged => "result-nonstop-ir-changed",
+        N::Incomplete => "result-nonstop-ir-incomplete",
+        N::Autoplay => "result-nonstop-ir-autoplay",
+        N::Replay => "result-nonstop-ir-replay",
+        N::Trial => "result-nonstop-ir-trial",
+        N::Inconsistent => "result-nonstop-ir-inconsistent",
+    }
+}
+
+/// 「ランキング」タブ。BMS-IR のセットでなければ、送らない旨だけを出す。
+fn build_nonstop_ir_content(
+    ui: &mut egui::Ui,
+    mix: &crate::screens::play_finish::NonstopFinished,
+    text: Localizer,
+) {
+    let Some(cell) = &mix.ir else {
+        ui.label(tr!(text, "result-ir-nonstop-not-sent"));
+        return;
+    };
+    let status = cell.get();
+    ui.label(nonstop_ir_summary(&status, ui, text));
+    let crate::nonstop_ir::ScoreSendStatus::Sent { result, ranking } = &status else {
+        return;
+    };
+    ui.add_space(4.0);
+    ui.strong(tr!(text, "result-nonstop-ir-ranking"));
+    if ranking.is_empty() {
+        ui.weak(tr!(text, "result-nonstop-ir-ranking-empty"));
+        return;
+    }
+    egui::Grid::new("result_nonstop_ir_ranking").spacing([8.0, 3.0]).striped(true).show(ui, |ui| {
+        for (index, entry) in ranking.iter().take(RANKING_ROWS).enumerate() {
+            let own = u32::try_from(index + 1).is_ok_and(|rank| rank == result.rank);
+            let name = egui::RichText::new(&entry.player_name);
+            ui.label(egui::RichText::new((index + 1).to_string()).monospace());
+            ui.label(if own { name.strong() } else { name });
+            ui.label(egui::RichText::new(entry.ex_score.to_string()).monospace());
+            ui.label(
+                egui::RichText::new(format!(
+                    "{}%",
+                    mix_rate_label(entry.ex_score, entry.max_ex_score)
+                ))
+                .monospace(),
+            );
+            ui.end_row();
+        }
+    });
+}
+
+const RANKING_ROWS: usize = 20;
 
 /// 判定プラグインのバッジ。例：`[osu]`。
 pub(super) fn judge_badge(plugin_id: &str) -> String {

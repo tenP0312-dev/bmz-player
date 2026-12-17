@@ -237,6 +237,7 @@ impl WinitApp {
         self.update_egui_select_ir(scene_kind);
         self.update_egui_course_editor_data(scene_kind);
         self.ui.nonstop_editor.pump(&self.boot.profile_paths, &self.boot.library_db);
+        self.pump_front_ir();
         if let Some((plan, autoplay)) = self.ui.nonstop_editor.take_trial() {
             // egui を取り出す前に始める（BMZ メニューを閉じるため）
             self.start_nonstop_trial(plan, autoplay);

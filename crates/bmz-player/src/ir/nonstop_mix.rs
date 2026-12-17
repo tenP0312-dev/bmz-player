@@ -659,4 +659,6 @@ fn decode(
 }
 
 #[cfg(test)]
+pub(crate) mod test_server;
+#[cfg(test)]
 mod tests;

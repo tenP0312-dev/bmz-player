@@ -31,6 +31,10 @@ pub(super) enum FrontStage {
     NonstopSelect,
     /// 選んだセットの詳細。プレイ・オートで通し再生を決める。
     NonstopDetail,
+    /// BMS-IR のセットの一覧（ノンストップミックスの先頭の行から入る）。
+    IrSets,
+    /// 選んだ BMS-IR のセットの詳細。取り込んで遊ぶ・取り込むだけ・ランキング。
+    IrDetail,
     /// 「設定」の専用画面。中身は egui の BMZ メニュー（全画面）で、ここでは戻り先だけ持つ。
     Settings,
 }
@@ -46,6 +50,9 @@ impl FrontStage {
 const LIST_WINDOW: usize = 7;
 /// セットの詳細の先頭にある操作の行（プレイ・オートで通し再生）。曲の行はその後ろ。
 const NONSTOP_DETAIL_ACTIONS: usize = 2;
+/// セットの一覧の先頭にある「IR のセット」の行数。
+const NONSTOP_IR_ROWS: usize = 1;
+use super::front_menu_ir::{IR_DETAIL_ACTIONS, RANKING_ROWS, RankingState};
 
 /// モード選択に並べる項目。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +151,14 @@ pub(super) enum FrontCommand {
         set: usize,
         auto: bool,
     },
+    /// セットの一覧の先頭の「IR のセット」を決定した。
+    OpenIrSets,
+    /// IR のセットの一覧で、何番目のセットを開くか。
+    OpenIrSet(usize),
+    /// IR のセットの詳細で、取り込んで遊ぶ（`play: true`）か取り込むだけ（`false`）を決定した。
+    RunIr {
+        play: bool,
+    },
 }
 
 /// タイトル・モード選択の状態。
@@ -164,6 +179,8 @@ pub(super) struct FrontMenuRuntime {
     nonstop_open: usize,
     /// アリーナに接続中か。接続中はノンストップミックスを遊べない。
     arena_open: bool,
+    /// BMS-IR のセット（一覧・詳細・取り込み）。
+    pub(super) ir: super::front_menu_ir::FrontIr,
     /// 一覧の窓の先頭の行。
     scroll: usize,
     /// スキンのタイマー用。画面に入った時刻、カーソルが動いた時刻、決定した時刻。
@@ -185,6 +202,7 @@ impl FrontMenuRuntime {
             nonstop_sets: Vec::new(),
             nonstop_open: 0,
             arena_open: false,
+            ir: Default::default(),
             scroll: 0,
             entered_at: start_at_title.then(Instant::now),
             cursor_moved_at: None,
@@ -249,7 +267,8 @@ impl FrontMenuRuntime {
         mode.available()
             && match mode {
                 FrontMode::Plugin => !self.plugin_ids.is_empty(),
-                FrontMode::Nonstop => !self.arena_open && !self.nonstop_sets.is_empty(),
+                // 先頭の「IR のセット」があるので、保存済みのセットが無くても入れる。
+                FrontMode::Nonstop => !self.arena_open,
                 _ => true,
             }
     }
@@ -272,10 +291,13 @@ impl FrontMenuRuntime {
     fn item_count(&self) -> usize {
         match self.stage {
             Some(FrontStage::PluginSelect) => self.plugin_ids.len(),
-            Some(FrontStage::NonstopSelect) => self.nonstop_sets.len(),
+            // 先頭は「IR のセット」。保存済みのセットはその次から。
+            Some(FrontStage::NonstopSelect) => self.nonstop_sets.len() + NONSTOP_IR_ROWS,
             Some(FrontStage::NonstopDetail) => {
                 NONSTOP_DETAIL_ACTIONS + self.open_nonstop_set().map_or(0, |set| set.songs.len())
             }
+            Some(FrontStage::IrSets) => self.ir.rows().len(),
+            Some(FrontStage::IrDetail) => self.ir_detail_rows(),
             _ => FrontMode::ALL.len(),
         }
     }
@@ -287,7 +309,11 @@ impl FrontMenuRuntime {
                 FrontMode::ALL.get(index).is_some_and(|mode| self.is_available(*mode))
             }
             Some(FrontStage::PluginSelect) => index < self.plugin_ids.len(),
-            Some(FrontStage::NonstopSelect) => index < self.nonstop_sets.len(),
+            Some(FrontStage::NonstopSelect) => index < self.nonstop_sets.len() + NONSTOP_IR_ROWS,
+            Some(FrontStage::IrSets) => index < self.ir.rows().len(),
+            Some(FrontStage::IrDetail) => {
+                index < IR_DETAIL_ACTIONS && self.ir_actions_available(index)
+            }
             // 詳細は、プレイ・オートの行だけ選べる。曲の行は見るだけ。
             Some(FrontStage::NonstopDetail) => {
                 index < NONSTOP_DETAIL_ACTIONS && self.nonstop_actions_available()
@@ -317,8 +343,9 @@ impl FrontMenuRuntime {
     /// セットを選ぶ画面を出す。`last` が見つかればそこへカーソルを置く。
     pub(super) fn show_nonstop_select(&mut self, last: Option<&str>) {
         self.stage = Some(FrontStage::NonstopSelect);
-        self.cursor =
-            last.and_then(|id| self.nonstop_sets.iter().position(|set| set.id == id)).unwrap_or(0);
+        self.cursor = last
+            .and_then(|id| self.nonstop_sets.iter().position(|set| set.id == id))
+            .map_or(0, |index| index + NONSTOP_IR_ROWS);
         self.scroll = 0;
         self.sync_scroll();
         self.notice = None;
@@ -332,6 +359,60 @@ impl FrontMenuRuntime {
         self.stage = Some(FrontStage::NonstopDetail);
         self.cursor = 0;
         self.scroll = 0;
+        self.notice = None;
+        self.analog.reset();
+        self.restart_timers();
+    }
+
+    /// IR のセットの詳細の行数（操作 + 曲 + ランキング）。
+    fn ir_detail_rows(&self) -> usize {
+        let Some(row) = self.ir.open_row() else {
+            return 0;
+        };
+        IR_DETAIL_ACTIONS + row.summary.tracks.len() + self.ir_ranking_rows()
+    }
+
+    /// ランキングの行数。取得中・失敗・空のときも1行の説明を出す。
+    pub(super) fn ir_ranking_rows(&self) -> usize {
+        match &self.ir.ranking {
+            RankingState::Loaded(list) => list.len().clamp(1, RANKING_ROWS),
+            _ => 1,
+        }
+    }
+
+    /// IR のセットの詳細の操作の行が選べるか。
+    fn ir_actions_available(&self, index: usize) -> bool {
+        let Some(row) = self.ir.open_row() else {
+            return false;
+        };
+        if self.arena_open || self.ir.is_busy() {
+            return false;
+        }
+        match index {
+            0 => row.all_present(),
+            _ => row.imported_as.is_none(),
+        }
+    }
+
+    /// IR のセットの一覧を出す。
+    pub(super) fn show_ir_sets(&mut self) {
+        self.stage = Some(FrontStage::IrSets);
+        self.cursor = 0;
+        self.scroll = 0;
+        self.notice = None;
+        self.analog.reset();
+        self.restart_timers();
+    }
+
+    /// IR のセットの詳細を出す。
+    pub(super) fn show_ir_detail(&mut self, set: usize) {
+        self.ir.open = set;
+        self.ir.ranking = RankingState::Idle;
+        self.ir.error = None;
+        self.ir.last_import_missing = None;
+        self.stage = Some(FrontStage::IrDetail);
+        self.scroll = 0;
+        self.cursor = (0..IR_DETAIL_ACTIONS).find(|i| self.ir_actions_available(*i)).unwrap_or(0);
         self.notice = None;
         self.analog.reset();
         self.restart_timers();
@@ -480,8 +561,9 @@ impl FrontMenuRuntime {
             Some(FrontStage::NonstopSelect) => match input {
                 FrontInput::Up => self.moved(-1),
                 FrontInput::Down => self.moved(1),
-                FrontInput::Confirm if self.cursor < self.nonstop_sets.len() => {
-                    FrontCommand::OpenNonstopSet(self.cursor)
+                FrontInput::Confirm if self.cursor < NONSTOP_IR_ROWS => FrontCommand::OpenIrSets,
+                FrontInput::Confirm if self.cursor - NONSTOP_IR_ROWS < self.nonstop_sets.len() => {
+                    FrontCommand::OpenNonstopSet(self.cursor - NONSTOP_IR_ROWS)
                 }
                 FrontInput::Confirm => FrontCommand::None,
                 FrontInput::Back => {
@@ -515,6 +597,34 @@ impl FrontMenuRuntime {
                     FrontCommand::StageChanged
                 }
             },
+            Some(FrontStage::IrSets) => match input {
+                FrontInput::Up => self.moved(-1),
+                FrontInput::Down => self.moved(1),
+                FrontInput::Confirm if self.cursor < self.ir.rows().len() => {
+                    FrontCommand::OpenIrSet(self.cursor)
+                }
+                FrontInput::Confirm => FrontCommand::None,
+                FrontInput::Back => {
+                    // セットの一覧へ戻る。カーソルは「IR のセット」に置く。
+                    self.show_nonstop_select(None);
+                    FrontCommand::StageChanged
+                }
+            },
+            Some(FrontStage::IrDetail) => match input {
+                FrontInput::Up => self.moved(-1),
+                FrontInput::Down => self.moved(1),
+                FrontInput::Confirm if self.selectable(self.cursor) => {
+                    FrontCommand::RunIr { play: self.cursor == 0 }
+                }
+                FrontInput::Confirm => FrontCommand::None,
+                FrontInput::Back => {
+                    let open = self.ir.open;
+                    self.show_ir_sets();
+                    self.cursor = open.min(self.ir.rows().len().saturating_sub(1));
+                    self.sync_scroll();
+                    FrontCommand::StageChanged
+                }
+            },
         }
     }
 
@@ -543,11 +653,31 @@ impl FrontMenuRuntime {
             }
             Some(FrontStage::NonstopSelect) => {
                 let index = self.scroll + index;
-                if index >= self.nonstop_sets.len() {
+                if index >= self.nonstop_sets.len() + NONSTOP_IR_ROWS {
                     return FrontCommand::None;
                 }
                 self.cursor = index;
-                FrontCommand::OpenNonstopSet(index)
+                if index < NONSTOP_IR_ROWS {
+                    FrontCommand::OpenIrSets
+                } else {
+                    FrontCommand::OpenNonstopSet(index - NONSTOP_IR_ROWS)
+                }
+            }
+            Some(FrontStage::IrSets) => {
+                let index = self.scroll + index;
+                if index >= self.ir.rows().len() {
+                    return FrontCommand::None;
+                }
+                self.cursor = index;
+                FrontCommand::OpenIrSet(index)
+            }
+            Some(FrontStage::IrDetail) => {
+                let index = self.scroll + index;
+                if !self.selectable(index) {
+                    return FrontCommand::None;
+                }
+                self.cursor = index;
+                FrontCommand::RunIr { play: index == 0 }
             }
             Some(FrontStage::NonstopDetail) => {
                 let index = self.scroll + index;
@@ -587,7 +717,12 @@ impl FrontMenuRuntime {
     pub(super) fn hover(&mut self, index: usize) {
         // 一覧の窓は、描画した行の番号で報告される。
         let index = match self.stage {
-            Some(FrontStage::NonstopSelect | FrontStage::NonstopDetail) => self.scroll + index,
+            Some(
+                FrontStage::NonstopSelect
+                | FrontStage::NonstopDetail
+                | FrontStage::IrSets
+                | FrontStage::IrDetail,
+            ) => self.scroll + index,
             _ => index,
         };
         if self.selectable(index) {
@@ -639,6 +774,8 @@ impl WinitApp {
             FrontStage::PluginSelect
             | FrontStage::NonstopSelect
             | FrontStage::NonstopDetail
+            | FrontStage::IrSets
+            | FrontStage::IrDetail
             | FrontStage::Settings => None,
         }
     }
@@ -729,9 +866,50 @@ impl WinitApp {
             FrontStage::NonstopSelect => {
                 heading = text.text("front-nonstop-title");
                 let window = self.front.window();
-                let items = self.front.nonstop_sets()[window.clone()]
+                let mut all = vec![crate::front_menu_ui::FrontMenuPanelItem {
+                    label: text.text("front-nonstop-ir"),
+                    description: text.text("front-nonstop-ir-description"),
+                    available: true,
+                    status: None,
+                }];
+                all.extend(
+                    self.front.nonstop_sets().iter().map(|set| nonstop_set_item(&text, set)),
+                );
+                let items = all[window.clone()].to_vec();
+                (items, self.front.cursor().saturating_sub(window.start))
+            }
+            FrontStage::IrSets => {
+                heading = text.text("front-ir-title");
+                let window = self.front.window();
+                match &self.front.ir.list {
+                    super::front_menu_ir::IrList::Loading | super::front_menu_ir::IrList::Idle => {
+                        notice = notice.or_else(|| Some(text.text("front-ir-loading")));
+                    }
+                    super::front_menu_ir::IrList::Failed(error) => {
+                        notice =
+                            notice.or_else(|| Some(text.text(crate::nonstop_ir::error_key(error))));
+                    }
+                    super::front_menu_ir::IrList::Loaded { rows, .. } if rows.is_empty() => {
+                        notice = notice.or_else(|| Some(text.text("front-ir-empty")));
+                    }
+                    super::front_menu_ir::IrList::Loaded { .. } => {}
+                }
+                let items = self.front.ir.rows()[window.clone()]
                     .iter()
-                    .map(|set| nonstop_set_item(&text, set))
+                    .map(|row| ir_set_item(&text, row))
+                    .collect();
+                (items, self.front.cursor().saturating_sub(window.start))
+            }
+            FrontStage::IrDetail => {
+                let window = self.front.window();
+                let row = self.front.ir.open_row();
+                heading = row.map_or_else(String::new, |row| row.summary.name.clone());
+                notice = notice.or_else(|| ir_detail_notice(&text, &self.front));
+                let items = window
+                    .clone()
+                    .filter_map(|index| {
+                        row.map(|row| ir_detail_item(&text, &self.front, row, index))
+                    })
                     .collect();
                 (items, self.front.cursor().saturating_sub(window.start))
             }
@@ -907,6 +1085,18 @@ impl WinitApp {
             FrontCommand::RunNonstop { set, auto } => {
                 self.front.mark_decided();
                 self.run_nonstop_set(set, auto);
+            }
+            FrontCommand::OpenIrSets => {
+                self.front.mark_decided();
+                self.enter_ir_sets();
+            }
+            FrontCommand::OpenIrSet(index) => {
+                self.front.mark_decided();
+                self.open_ir_set(index);
+            }
+            FrontCommand::RunIr { play } => {
+                self.front.mark_decided();
+                self.run_ir_set(play);
             }
         }
     }
@@ -1278,6 +1468,127 @@ fn nonstop_summary_text(text: &Localizer, set: &crate::nonstop_menu::NonstopSetE
         line.push_str(&text.format("front-nonstop-set-best", &args));
     }
     line
+}
+
+/// IR のセットの一覧の1行。
+fn ir_set_item(
+    text: &Localizer,
+    row: &super::front_menu_ir::IrSetRow,
+) -> crate::front_menu_ui::FrontMenuPanelItem {
+    let summary = &row.summary;
+    let mut args = FluentArgs::new();
+    args.set("author", summary.author_name.as_str());
+    args.set("songs", i64::from(summary.track_count));
+    args.set("minutes", (summary.duration_ms.max(0) + 59_999) / 60_000);
+    args.set("plays", i64::try_from(summary.plays).unwrap_or(i64::MAX));
+    args.set("have", row.have.iter().filter(|h| **h).count() as i64);
+    args.set("total", row.have.len() as i64);
+    crate::front_menu_ui::FrontMenuPanelItem {
+        label: summary.name.clone(),
+        description: text.format("front-ir-set-description", &args),
+        available: true,
+        status: row.imported_as.is_some().then(|| text.text("front-ir-imported")),
+    }
+}
+
+/// IR のセットの詳細の1行。0行目が取り込んで遊ぶ、1行目が取り込むだけ、その後ろが曲、最後がランキング。
+fn ir_detail_item(
+    text: &Localizer,
+    front: &FrontMenuRuntime,
+    row: &super::front_menu_ir::IrSetRow,
+    index: usize,
+) -> crate::front_menu_ui::FrontMenuPanelItem {
+    let busy = front.ir.is_busy();
+    match index {
+        0 => crate::front_menu_ui::FrontMenuPanelItem {
+            label: text.text("front-ir-play"),
+            description: text.text("front-ir-play-description"),
+            available: !busy && !front.arena_open && row.all_present(),
+            status: (!row.all_present()).then(|| text.text("front-ir-play-missing")),
+        },
+        1 => crate::front_menu_ui::FrontMenuPanelItem {
+            label: text.text("front-ir-import"),
+            description: text.text("front-ir-import-description"),
+            available: !busy && row.imported_as.is_none(),
+            status: row.imported_as.is_some().then(|| text.text("front-ir-imported")),
+        },
+        _ => {
+            let songs = row.summary.tracks.len();
+            let song = index - IR_DETAIL_ACTIONS;
+            if song < songs {
+                let track = &row.summary.tracks[song];
+                crate::front_menu_ui::FrontMenuPanelItem {
+                    label: track.title.clone(),
+                    description: track.artist.clone(),
+                    available: false,
+                    status: (!row.have.get(song).copied().unwrap_or(false))
+                        .then(|| text.text("front-nonstop-song-missing")),
+                }
+            } else {
+                ir_ranking_item(text, &front.ir.ranking, song - songs)
+            }
+        }
+    }
+}
+
+fn ir_ranking_item(
+    text: &Localizer,
+    ranking: &RankingState,
+    index: usize,
+) -> crate::front_menu_ui::FrontMenuPanelItem {
+    let plain = |label: String| crate::front_menu_ui::FrontMenuPanelItem {
+        label,
+        description: String::new(),
+        available: false,
+        status: None,
+    };
+    match ranking {
+        RankingState::Idle | RankingState::Loading => plain(text.text("front-ir-ranking-loading")),
+        RankingState::Failed(error) => plain(text.text(crate::nonstop_ir::error_key(error))),
+        RankingState::Loaded(list) if list.is_empty() => plain(text.text("front-ir-ranking-empty")),
+        RankingState::Loaded(list) => match list.get(index) {
+            Some(entry) => {
+                let mut label = FluentArgs::new();
+                label.set("rank", index as i64 + 1);
+                label.set("name", entry.player_name.as_str());
+                let mut detail = FluentArgs::new();
+                detail.set("ex", i64::from(entry.ex_score));
+                detail.set(
+                    "rate",
+                    if entry.max_ex_score == 0 {
+                        "—".to_string()
+                    } else {
+                        format!(
+                            "{:.2}",
+                            f64::from(entry.ex_score) * 100.0 / f64::from(entry.max_ex_score)
+                        )
+                    },
+                );
+                crate::front_menu_ui::FrontMenuPanelItem {
+                    label: text.format("front-ir-ranking-row", &label),
+                    description: text.format("front-ir-ranking-detail", &detail),
+                    available: false,
+                    status: None,
+                }
+            }
+            None => plain(String::new()),
+        },
+    }
+}
+
+/// 詳細の下に出す一言（取り込み中・取り込めなかった理由・取り込んだ結果）。
+fn ir_detail_notice(text: &Localizer, front: &FrontMenuRuntime) -> Option<String> {
+    if front.ir.is_busy() {
+        return Some(text.text("front-ir-importing"));
+    }
+    if let Some(error) = &front.ir.error {
+        return Some(text.text(crate::nonstop_ir::error_key(error)));
+    }
+    front.ir.last_import_missing.map(|missing| {
+        let mut args = FluentArgs::new();
+        args.set("missing", missing as i64);
+        text.format("front-ir-import-done", &args)
+    })
 }
 
 /// セットの詳細の1行。0行目がプレイ、1行目がオートで通し再生、2行目からが曲。
@@ -1699,15 +2010,14 @@ mod tests {
     }
 
     #[test]
-    fn nonstop_cannot_be_chosen_without_sets_or_while_arena_is_open() {
+    fn nonstop_can_be_chosen_without_sets_for_the_ir_row_but_not_while_arena_is_open() {
+        // 保存済みのセットが無くても、先頭の「IR のセット」に入れる
         let mut front = mode_select();
-        assert!(!front.is_available(FrontMode::Nonstop));
-        assert_eq!(front.unavailable_key(FrontMode::Nonstop), "front-mode-nonstop-none");
-        assert_eq!(front.click(nonstop_index()), FrontCommand::None);
-        for _ in 0..FrontMode::ALL.len() {
-            front.handle(FrontInput::Down);
-            assert_ne!(FrontMode::ALL[front.cursor()], FrontMode::Nonstop);
-        }
+        assert!(front.is_available(FrontMode::Nonstop));
+        assert_eq!(front.click(nonstop_index()), FrontCommand::Run(FrontMode::Nonstop));
+        front.show_nonstop_select(None);
+        assert_eq!(front.item_count(), 1);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenIrSets);
 
         let front = mode_select_with_sets(vec![nonstop_entry("a", 2, vec![])], true);
         assert!(!front.is_available(FrontMode::Nonstop));
@@ -1725,6 +2035,9 @@ mod tests {
             false,
         );
         front.show_nonstop_select(None);
+        // 先頭は「IR のセット」。保存済みのセットはその次から
+        assert_eq!(front.cursor(), 0);
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
         assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
         assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenNonstopSet(1));
         front.show_nonstop_detail(1);
@@ -1746,7 +2059,7 @@ mod tests {
         // 戻ると一覧の同じセットへ、さらに戻るとモード選択のノンストップへ
         assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
         assert_eq!(front.stage(), Some(FrontStage::NonstopSelect));
-        assert_eq!(front.cursor(), 1);
+        assert_eq!(front.cursor(), 2);
         assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
         assert_eq!(front.stage(), Some(FrontStage::ModeSelect));
         assert_eq!(front.cursor(), nonstop_index());
@@ -1760,6 +2073,7 @@ mod tests {
             false,
         );
         front.show_nonstop_select(None);
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
         assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenNonstopSet(0));
         front.show_nonstop_detail(0);
         assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::None);
@@ -1782,15 +2096,15 @@ mod tests {
         let window = front.window();
         assert_eq!(window.len(), LIST_WINDOW);
         assert!(window.contains(&front.cursor()));
-        // 窓の中の番号でクリックしても、一覧の番号のセットを開く
+        // 窓の中の番号でクリックしても、一覧の番号のセットを開く（先頭の1行は「IR のセット」）
         let first = window.start;
-        assert_eq!(front.click(2), FrontCommand::OpenNonstopSet(first + 2));
+        assert_eq!(front.click(2), FrontCommand::OpenNonstopSet(first + 2 - 1));
         // 末尾へ回り込んでも窓は一覧の中に収まる
         front.show_nonstop_select(Some("s19"));
         let window = front.window();
-        assert_eq!(window.end, 20);
-        assert!(window.contains(&19));
-        assert_eq!(front.cursor(), 19);
+        assert_eq!(window.end, 21);
+        assert!(window.contains(&20));
+        assert_eq!(front.cursor(), 20);
     }
 
     #[test]
@@ -1801,5 +2115,111 @@ mod tests {
         assert_eq!(front.item_count(), NONSTOP_DETAIL_ACTIONS + 30);
         // 曲の行を指しても何も起きない（見るだけ）
         assert_eq!(front.click(NONSTOP_DETAIL_ACTIONS), FrontCommand::None);
+    }
+
+    fn ir_row(id: &str, have: Vec<bool>, imported: bool) -> crate::app::front_menu_ir::IrSetRow {
+        let tracks: Vec<_> = have
+            .iter()
+            .map(|_| serde_json::json!({"sha256": "aa", "title": "t", "artist": "a"}))
+            .collect();
+        let summary = serde_json::from_value(serde_json::json!({
+            "id": id, "revision": 1, "name": format!("ir {id}"), "tracks": tracks
+        }))
+        .unwrap();
+        crate::app::front_menu_ir::IrSetRow {
+            summary,
+            have,
+            imported_as: imported.then(|| format!("ir-{id}-r1")),
+        }
+    }
+
+    fn with_ir_rows(rows: Vec<crate::app::front_menu_ir::IrSetRow>) -> FrontMenuRuntime {
+        let mut front = mode_select_with_sets(vec![], false);
+        front.ir.list = crate::app::front_menu_ir::IrList::Loaded { rows, at: Instant::now() };
+        front
+    }
+
+    #[test]
+    fn the_ir_row_opens_the_ir_sets_and_back_returns_to_it() {
+        let mut front =
+            with_ir_rows(vec![ir_row("a", vec![true], false), ir_row("b", vec![true], false)]);
+        front.show_nonstop_select(None);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenIrSets);
+        front.show_ir_sets();
+        assert_eq!(front.item_count(), 2);
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenIrSet(1));
+        front.show_ir_detail(1);
+        assert_eq!(front.stage(), Some(FrontStage::IrDetail));
+        // 戻ると、開いていたセットの行へ
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
+        assert_eq!(front.stage(), Some(FrontStage::IrSets));
+        assert_eq!(front.cursor(), 1);
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
+        assert_eq!(front.stage(), Some(FrontStage::NonstopSelect));
+        assert_eq!(front.cursor(), 0);
+    }
+
+    #[test]
+    fn an_ir_set_with_missing_songs_can_be_imported_but_not_played() {
+        let mut front = with_ir_rows(vec![ir_row("a", vec![true, false], false)]);
+        front.show_ir_detail(0);
+        // 遊ぶ行は選べず、取り込む行にカーソルが置かれる
+        assert!(!front.selectable(0));
+        assert!(front.selectable(1));
+        assert_eq!(front.cursor(), 1);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::RunIr { play: false });
+        assert_eq!(front.click(0), FrontCommand::None);
+        // 曲の行は見るだけ
+        assert_eq!(front.click(IR_DETAIL_ACTIONS), FrontCommand::None);
+    }
+
+    #[test]
+    fn an_ir_set_with_every_song_plays_and_an_imported_one_cannot_be_imported_again() {
+        let mut front = with_ir_rows(vec![ir_row("a", vec![true, true], false)]);
+        front.show_ir_detail(0);
+        assert_eq!(front.cursor(), 0);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::RunIr { play: true });
+        assert_eq!(front.click(1), FrontCommand::RunIr { play: false });
+
+        let mut front = with_ir_rows(vec![ir_row("a", vec![true], true)]);
+        front.show_ir_detail(0);
+        assert!(front.selectable(0));
+        assert!(!front.selectable(1), "this version is already imported");
+        assert_eq!(front.click(1), FrontCommand::None);
+    }
+
+    #[test]
+    fn ir_actions_are_locked_while_arena_is_open() {
+        let mut front = with_ir_rows(vec![ir_row("a", vec![true], false)]);
+        front.show_ir_detail(0);
+        front.set_nonstop_sets(vec![], true);
+        assert!(!front.selectable(0));
+        assert!(!front.selectable(1));
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::None);
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
+    }
+
+    #[test]
+    fn the_ir_detail_counts_songs_and_ranking_rows_in_its_window() {
+        let mut front = with_ir_rows(vec![ir_row("a", vec![true; 3], false)]);
+        front.show_ir_detail(0);
+        // 取得中のランキングも1行の説明として数える
+        assert_eq!(front.item_count(), IR_DETAIL_ACTIONS + 3 + 1);
+        front.ir.ranking = RankingState::Loaded(vec![]);
+        assert_eq!(front.item_count(), IR_DETAIL_ACTIONS + 3 + 1);
+        front.ir.ranking = RankingState::Loaded(
+            (0..30)
+                .map(|n| crate::ir::nonstop_mix::RankingEntry {
+                    player_name: format!("p{n}"),
+                    ex_score: 1,
+                    max_ex_score: 2,
+                    clear: 5,
+                    bad_poor: 0,
+                    played_at: 0,
+                })
+                .collect(),
+        );
+        assert_eq!(front.item_count(), IR_DETAIL_ACTIONS + 3 + RANKING_ROWS);
     }
 }

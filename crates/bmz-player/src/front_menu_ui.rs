@@ -218,3 +218,34 @@ pub fn build_plugin_mode_badge(ctx: &Context, text: &str) {
                 });
         });
 }
+
+/// モード選択で偶数鍵を長押ししている間の進み具合。押し切るとBMZ Playerを終了する。
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrontExitHoldPanel {
+    /// 0.0〜1.0。
+    pub progress: f32,
+    pub label: String,
+}
+
+pub fn build_front_exit_hold(ctx: &Context, panel: &FrontExitHoldPanel) {
+    egui::Area::new(egui::Id::new("bmz_front_exit_hold"))
+        .order(egui::Order::Foreground)
+        .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -40.0))
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(20, 26, 44, 230))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(16, 10))
+                .show(ui, |ui| {
+                    ui.set_min_width(320.0);
+                    ui.label(RichText::new(&panel.label).color(ACCENT).size(16.0));
+                    ui.add(
+                        egui::ProgressBar::new(panel.progress.clamp(0.0, 1.0))
+                            .desired_height(10.0)
+                            .fill(ACCENT),
+                    );
+                });
+        });
+    ctx.request_repaint();
+}

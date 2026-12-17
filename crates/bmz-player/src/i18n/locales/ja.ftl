@@ -1933,7 +1933,8 @@ front-nonstop-problem-missing = 持っていない曲が{ $count }曲ありま�
 front-nonstop-problem-key-mode = { $song }曲目の鍵盤モードがセットと違います
 front-nonstop-warning-many = { $count }曲あります。開始時に全曲の音源を読み込むため、時間とメモリがかかります
 plugin-mode-badge = 判定プラグイン: [{ $name }]（IR に送りません）
-front-mode-hint = 皿・↑↓で選択 / 奇数鍵・Enter・クリックで決定 / 偶数鍵・Escapeで戻る
+front-mode-hint = 皿・↑↓で選択 / 奇数鍵・Enter・クリックで決定 / 偶数鍵・Escapeで戻る（長押しで終了）
+front-exit-hold = 偶数鍵を長押しで終了
 
 delete-score-section-title = ローカルスコア削除
 delete-score-section-help = 選曲画面で選択中の譜面のローカル記録を削除します（検索欄の /deletescore でも開けます）。

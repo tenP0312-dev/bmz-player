@@ -368,6 +368,8 @@ pub struct EguiRunContext<'a, 'practice> {
     pub quick_menu: Option<&'a crate::quick_menu_ui::QuickMenuPanel>,
     /// タイトル・モード選択。操作はアプリ側がキー・パッドで行い、マウスの結果だけ返す。
     pub front_menu: Option<&'a crate::front_menu_ui::FrontMenuPanel>,
+    /// モード選択で偶数鍵を長押ししている間の進み具合（スキン表示でも出す）。
+    pub front_exit_hold: Option<&'a crate::front_menu_ui::FrontExitHoldPanel>,
     /// 文字入力の依頼で開く画面キーボード。操作はアプリ側がパッド入力で行う。
     pub soft_keyboard: Option<&'a SoftKeyboardPanel>,
     pub result_ir: Option<&'a mut crate::screens::result_ir::ResultIrState>,

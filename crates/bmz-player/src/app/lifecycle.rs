@@ -576,6 +576,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                         "skin reload redraw timings"
                     );
                 }
+                self.tick_front_black_hold();
                 match self.take_select_exit_action() {
                     Some(SelectExitAction::Quit) => {
                         tracing::info!("select exit requested; exiting app");

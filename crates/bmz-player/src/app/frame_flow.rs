@@ -286,6 +286,7 @@ impl WinitApp {
         };
         let quick_menu_panel = self.quick_menu_panel();
         let front_menu_panel = self.front_menu_panel();
+        let front_exit_hold = self.front_exit_hold_panel();
         let soft_keyboard_panel = self.soft_keyboard_panel();
         let mut practice_panel_ctx = practice_panel_context(
             self.play.practice_session.as_mut(),
@@ -344,6 +345,7 @@ impl WinitApp {
                 practice: practice_panel_ctx.as_mut(),
                 quick_menu: quick_menu_panel.as_ref(),
                 front_menu: front_menu_panel.as_ref(),
+                front_exit_hold: front_exit_hold.as_ref(),
                 soft_keyboard: soft_keyboard_panel.as_ref(),
                 result_ir: result_ir_panel,
                 profile_root: &self.boot.profile_paths.root_dir,

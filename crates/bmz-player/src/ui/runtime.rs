@@ -765,6 +765,7 @@ impl EguiLayer {
             mut practice,
             quick_menu,
             front_menu,
+            front_exit_hold,
             soft_keyboard,
             mut result_ir,
             profile_root,
@@ -887,6 +888,9 @@ impl EguiLayer {
             }
             if let Some(panel) = front_menu {
                 front_menu_output = crate::front_menu_ui::build_front_menu_panel(ui.ctx(), panel);
+            }
+            if let Some(panel) = front_exit_hold {
+                crate::front_menu_ui::build_front_exit_hold(ui.ctx(), panel);
             }
             if let Some(panel) = quick_menu {
                 build_quick_menu_panel(ui.ctx(), panel);

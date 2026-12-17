@@ -1,5 +1,17 @@
 use super::*;
 
+/// Timer of an image / value / floatvalue object: a Lua `timer` function wins over the id.
+pub(in crate::skin) fn object_timer_elapsed_ms(
+    timer: Option<i32>,
+    timer_expr: &str,
+    state: &SkinDrawState,
+) -> Option<i32> {
+    if let Some(elapsed) = lua_timer_callback_elapsed_ms(timer_expr, state) {
+        return elapsed;
+    }
+    skin_timer_elapsed_ms(timer, state)
+}
+
 pub(super) fn skin_timer_elapsed_ms(timer: Option<i32>, state: &SkinDrawState) -> Option<i32> {
     if let Some(start) = timer.and_then(|id| state.lua_custom_timer_us.get(&id)) {
         return start.map(|start| {

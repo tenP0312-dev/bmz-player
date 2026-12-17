@@ -1773,6 +1773,15 @@ runtime callbackで評価します。スキン開発・beatoraja比較では
 - `value[]`, `text[]`, `graph[]`, `slider[]`の`value`
 - `customTimers[].timer`（ID `10000..19999`）
 
+### 部品の`timer`関数と`imageset`の`value`関数（Arena oraja互換）
+
+`image[]` / `value[]` / `floatvalue[]`は、destinationと同じく`timer`にLua関数を書けます。
+関数は開始時刻をマイクロ秒で返し、`nil` / -1 / 範囲外はOFFです。固定の組み込みtimerだけを読む関数は、
+従来どおりtimer IDへ置き換えます。関数が残ったときは`timer_expr`（`bmz:lua_timer_callback:N`）として保持し、
+`timer`のIDより優先します。画像の`cycle`・数字のアニメーションの経過時間に使い、OFFの間は先頭フレームです。
+`imageset[]`の`value`関数（画像の番号を返す）は、数字の`value`と同じruntime callbackで毎フレーム評価します。
+どちらも実行時エラーはlog-onceで、callbackの安全値（timerはOFF、valueは先頭の画像）に戻ります。
+
 beatorajaの`LuaSkinLoader`は関数・数値・文字列以外の`draw`をnullとして読むため、
 `draw = false`のようなbooleanは条件になりません。BMZも条件を付けず、常に描画します。
 ModernChicの`draw = not CUSTOM.OP.isMainBpm`はこれに依存し、現在のBPMを常に表示します。

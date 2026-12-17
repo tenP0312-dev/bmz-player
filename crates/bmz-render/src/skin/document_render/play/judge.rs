@@ -187,7 +187,9 @@ macro_rules! skin_document_render_play_judge_public_methods {
                     self.value
                         .iter()
                         .find(|value| value.id == number_destination.id)
-                        .and_then(|value| skin_timer_elapsed_ms(value.timer, state))
+                        .and_then(|value| {
+                            object_timer_elapsed_ms(value.timer, &value.timer_expr, state)
+                        })
                         .unwrap_or(0)
                         .max(0)
                 } else {

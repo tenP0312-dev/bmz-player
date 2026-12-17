@@ -1275,6 +1275,7 @@ fn image_negative_crop_size_uses_remaining_source_extent() {
         divx: 1,
         divy: 1,
         timer: None,
+        timer_expr: String::new(),
         cycle: 0,
         len: 0,
         ref_id: 0,

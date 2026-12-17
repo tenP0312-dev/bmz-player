@@ -254,7 +254,7 @@ impl PreparedNoteLayout<'_> {
                 matches!(part, NotePart::Cap { .. }) && self.state.hold_ms[lane.index()].is_none();
             if inactive_cap { 0 } else { lr2_source_elapsed(image.timer, destination, self.state) }
         } else if matches!(part, NotePart::Body(..)) || !note.qwilight_geometry.is_empty() {
-            skin_timer_elapsed_ms(image.timer, self.state).unwrap_or(0)
+            object_timer_elapsed_ms(image.timer, &image.timer_expr, self.state).unwrap_or(0)
         } else {
             0
         };

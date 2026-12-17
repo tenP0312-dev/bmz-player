@@ -194,6 +194,7 @@ fn grade_diff_destinations_use_the_fixed_next_rank_in_select_and_result() {
             divx: default_grid_division(),
             divy: default_grid_division(),
             timer: None,
+            timer_expr: String::new(),
             cycle: 0,
             align: 0,
             judge_align: None,

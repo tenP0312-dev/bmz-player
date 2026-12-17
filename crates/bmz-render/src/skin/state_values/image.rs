@@ -53,7 +53,7 @@ pub(super) fn skin_image_texture_region_for_state(
     // beatoraja の SkinImage は destination timer を座標補間だけに使い、
     // source image の cycle は scene 全体の時刻または image.timer で進める。
     // image.timer が off の間も画像自体は隠さず、先頭フレームを表示する。
-    let elapsed_ms = skin_timer_elapsed_ms(image.timer, state).unwrap_or(0);
+    let elapsed_ms = object_timer_elapsed_ms(image.timer, &image.timer_expr, state).unwrap_or(0);
     skin_image_texture_region_with_elapsed(image, source_size, elapsed_ms, Some(state), pixel_rect)
 }
 

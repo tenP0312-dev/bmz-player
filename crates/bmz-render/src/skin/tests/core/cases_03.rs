@@ -242,6 +242,7 @@ fn skin_image_act_uses_event_index_for_button_frame_row() {
         divx: 1,
         divy: 3,
         timer: None,
+        timer_expr: String::new(),
         cycle: 0,
         len: 0,
         ref_id: 0,

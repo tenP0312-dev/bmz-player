@@ -56,6 +56,25 @@ pub struct MixPlan {
     /// `transitions[i]` は曲 `i` と `i + 1` をつなぐ。空なら全て既定値。
     #[serde(default)]
     pub transitions: Vec<MixTransition>,
+    /// BMS-IR で公開した版・取り込んだ版との結び付き。遊ぶ内容（識別）には含めない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ir: Option<IrLink>,
+}
+
+/// BMS-IR のセットとの結び付き（公開した・取り込んだ版）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IrLink {
+    /// BMS-IR 側のセット ID。
+    pub id: String,
+    /// 公開した・取り込んだ版。
+    pub revision: u32,
+    /// その版の遊ぶ内容の識別（64桁の16進。`IrRecipe::identity`）。編集で内容が変わると
+    /// 今の内容の識別と食い違い、スコアは送らない。
+    pub identity: String,
+    /// 自分が公開したセット（「新しい版を公開」「公開をやめる」ができる）。
+    #[serde(default)]
+    pub own: bool,
 }
 
 fn current_format_version() -> u32 {
@@ -358,6 +377,7 @@ impl MixPlan {
             updated_at: 0,
             tracks: Vec::new(),
             transitions: Vec::new(),
+            ir: None,
         }
     }
 

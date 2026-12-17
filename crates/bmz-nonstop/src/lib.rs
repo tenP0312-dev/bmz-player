@@ -21,6 +21,7 @@ pub mod edit;
 pub mod gains;
 pub mod generate;
 pub mod genre;
+pub mod ir_recipe;
 pub mod issue;
 pub mod manage;
 pub mod overview;
@@ -49,10 +50,12 @@ pub use generate::{
     Request as GenerateRequest, Scope as GenerateScope, Usage, generate,
 };
 pub use genre::{GenreCondition, GenreFamily, Match as GenreMatch};
+pub use ir_recipe::{IrRecipe, IrShareError};
 pub use issue::{Issue, IssueKind, Severity};
 pub use overview::ChartOverview;
 pub use plan::{
-    Curve, FORMAT_VERSION, JudgeRule, Layout, MixPlan, MixTrack, MixTransition, TransitionType,
+    Curve, FORMAT_VERSION, IrLink, JudgeRule, Layout, MixPlan, MixTrack, MixTransition,
+    TransitionType,
 };
 pub use recipe::{MissingSong, Recipe, RecipeError, parse_recipe};
 pub use record::{MixRecord, RecordError};

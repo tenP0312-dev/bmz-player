@@ -44,6 +44,7 @@ impl EguiLayer {
             font_coverage,
             font_search_paths,
             visible: false,
+            fullscreen_menu: false,
             last_menu_page: None,
             settings_diff: SettingsDiffTracker::default(),
             result_panel: ResultPanelState::default(),
@@ -117,6 +118,7 @@ impl EguiLayer {
     pub fn toggle(&mut self) {
         if self.visible {
             self.visible = false;
+            self.fullscreen_menu = false;
             self.cancel_key_config_listening();
             self.reset_menu_session_caches();
         } else {
@@ -156,6 +158,19 @@ impl EguiLayer {
     pub fn open_advanced_settings(&mut self) {
         self.open_bmz_menu();
         tracing::info!("egui advanced settings opened from select");
+    }
+
+    /// モード選択の「設定」から、BMZ メニューを全画面の設定画面として開く。
+    /// 閉じる操作（Escape・戻るボタン・コントローラーの戻る）はオーバーレイと同じ。
+    pub fn open_settings_scene(&mut self) {
+        self.open_bmz_menu();
+        self.fullscreen_menu = true;
+        tracing::info!("egui settings scene opened from mode select");
+    }
+
+    /// 全画面の設定画面として出しているか。
+    pub fn is_settings_scene(&self) -> bool {
+        self.visible && self.fullscreen_menu
     }
 
     /// 試聴・試奏のあと、BMZ メニューをノンストップミックスの編集画面で開く。
@@ -711,6 +726,7 @@ impl EguiLayer {
         let mut course_editor_action = None;
         let mut select_course_builder_action = None;
         let settings_editable = !course_stage_result && !scene_restricts_settings(info.scene);
+        let fullscreen_menu = self.fullscreen_menu;
         let visible_flag = &mut self.visible;
         let ir_login = &mut self.ir_login;
         let directory_open_status = &mut self.directory_open_status;
@@ -1053,15 +1069,17 @@ impl EguiLayer {
                         }
                     }
                 };
-                let menu_expanded = build_menu_window(
+                let menu_expanded = build_menu_window_as(
                     ctx,
                     visible_flag,
+                    fullscreen_menu,
                     &profile_name,
                     text,
                     course_stage_result,
                     build_contents,
                 );
                 if !*visible_flag {
+                    self.fullscreen_menu = false;
                     self.last_menu_page = None;
                     self.profile_manager.summaries.invalidate();
                     self.settings_diff.clear();

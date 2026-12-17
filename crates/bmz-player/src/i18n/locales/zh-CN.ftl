@@ -185,6 +185,8 @@ common-reload = 重新加载
 common-unspecified = （未指定）
 
 menu-title = BMZ 菜单
+settings-scene-title = 设置
+settings-scene-back = 返回
 menu-open-manual = 使用手册 ↗
 menu-manual-open-failed = 无法打开使用手册：{ $error }
 menu-debug = 调试信息

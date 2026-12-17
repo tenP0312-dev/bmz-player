@@ -185,6 +185,8 @@ common-reload = Reload
 common-unspecified = (Unspecified)
 
 menu-title = BMZ Menu
+settings-scene-title = Settings
+settings-scene-back = Back
 menu-open-manual = Manual ↗
 menu-manual-open-failed = Could not open the manual: { $error }
 menu-debug = Debug information

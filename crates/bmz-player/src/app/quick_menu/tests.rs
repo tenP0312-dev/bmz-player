@@ -455,3 +455,23 @@ fn exit_confirm_can_open_directly_and_cancel_closes_the_menu() {
         QuickMenuCommand::Execute(QuickMenuAction::ConfirmExit)
     );
 }
+
+#[test]
+fn keyboard_moves_with_arrows_in_both_directions_and_runs_with_enter() {
+    use crate::app::input_resolve::StandardKey;
+    let key = |standard| quick_menu_keyboard_input(Some(standard), SystemInput::Other);
+    // はい / いいえの2択でも、上下・左右のどちらの矢印でも選べる。
+    assert_eq!(key(StandardKey::ArrowUp), Some(QuickMenuInput::Up));
+    assert_eq!(key(StandardKey::ArrowLeft), Some(QuickMenuInput::Up));
+    assert_eq!(key(StandardKey::ArrowDown), Some(QuickMenuInput::Down));
+    assert_eq!(key(StandardKey::ArrowRight), Some(QuickMenuInput::Down));
+    assert_eq!(key(StandardKey::Enter), Some(QuickMenuInput::Run));
+    assert_eq!(key(StandardKey::Space), Some(QuickMenuInput::Run));
+    assert_eq!(key(StandardKey::Escape), Some(QuickMenuInput::Close));
+    // 標準キーでなければ、コントローラーと同じ決まりに従う。
+    assert_eq!(
+        quick_menu_keyboard_input(None, SystemInput::ScratchDown),
+        Some(QuickMenuInput::Down)
+    );
+    assert_eq!(quick_menu_keyboard_input(None, SystemInput::Other), None);
+}

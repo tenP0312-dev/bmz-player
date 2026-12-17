@@ -567,13 +567,8 @@ impl WinitApp {
             }
             return;
         }
-        // コントローラーで開いたクイックメニューも ESC で閉じられるようにする。
-        if event.physical_key == PhysicalKey::Code(KeyCode::Escape)
-            && event.state == ElementState::Pressed
-            && !event.repeat
-            && self.ui.quick_menu.is_open()
-        {
-            self.close_quick_menu(true);
+        // クイックメニューは、キーボード（矢印・Enter・Escape）でも同じ決まりで操作する。
+        if self.route_quick_menu_keyboard(event) {
             return;
         }
         // ESC は BMZ メニュー (とメニュー内ポップアップ) を閉じる操作を、

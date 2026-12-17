@@ -15,6 +15,7 @@
 
 use super::quick_menu::{
     AnalogStepper, QuickMenu, QuickMenuContext, QuickMenuInput, quick_menu_input_for,
+    quick_menu_keyboard_input,
 };
 use super::system_button::{SystemButtonScreen, SystemInput, classify_system_input};
 use super::*;
@@ -1094,14 +1095,7 @@ impl WinitApp {
         if self.ui.quick_menu.is_open() {
             // 終了の確認などは、キーボードでも同じ決まりで操作する。
             let system = classify_system_input(input.scene());
-            let menu_input = match input.scene().standard() {
-                Some(StandardKey::ArrowUp) => Some(QuickMenuInput::Up),
-                Some(StandardKey::ArrowDown) => Some(QuickMenuInput::Down),
-                Some(StandardKey::Enter) => Some(QuickMenuInput::Run),
-                Some(StandardKey::Escape) => Some(QuickMenuInput::Close),
-                _ => quick_menu_input_for(system),
-            };
-            if let Some(menu_input) = menu_input {
+            if let Some(menu_input) = quick_menu_keyboard_input(input.scene().standard(), system) {
                 self.apply_quick_menu_input(menu_input);
             }
             return true;

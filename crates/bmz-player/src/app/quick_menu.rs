@@ -9,7 +9,7 @@
 //! - 偶数鍵・E2・E4: 閉じる（確認ページでは前のページへ戻る）
 //! - BMZ メニュー表示中のE4短押し: BMZ メニューを閉じる
 
-use super::system_button::{SystemButtonScreen, SystemInput};
+use super::system_button::{SystemButtonScreen, SystemInput, classify_system_input};
 use super::*;
 
 mod menu;
@@ -51,6 +51,21 @@ pub(super) fn quick_menu_input_for(input: SystemInput) -> Option<QuickMenuInput>
         ) => Some(QuickMenuInput::Run),
         SystemInput::Key(_) | SystemInput::E2 | SystemInput::E4 => Some(QuickMenuInput::Close),
         SystemInput::E1 | SystemInput::E3 | SystemInput::Other => None,
+    }
+}
+
+/// キーボードの入力をメニュー操作へ変える。矢印の上・左を「上」、下・右を「下」とし、
+/// Enter・Space で実行、Escape で閉じる。皿・鍵盤・E2・E4 の決まりはコントローラーと同じ。
+pub(super) fn quick_menu_keyboard_input(
+    standard: Option<StandardKey>,
+    system: SystemInput,
+) -> Option<QuickMenuInput> {
+    match standard {
+        Some(StandardKey::ArrowUp | StandardKey::ArrowLeft) => Some(QuickMenuInput::Up),
+        Some(StandardKey::ArrowDown | StandardKey::ArrowRight) => Some(QuickMenuInput::Down),
+        Some(StandardKey::Enter | StandardKey::Space) => Some(QuickMenuInput::Run),
+        Some(StandardKey::Escape) => Some(QuickMenuInput::Close),
+        _ => quick_menu_input_for(system),
     }
 }
 
@@ -97,6 +112,35 @@ impl WinitApp {
         self.sync_select_holds_from_pressed_controls();
         self.play_system_sound(crate::system_sound::SoundType::OptionOpen);
         tracing::info!(?screen, "quick menu opened");
+    }
+
+    /// クイックメニューを開いている間のキーボード入力。処理したら true（ほかの画面へ流さない）。
+    /// Escape は、確認ページでもメニュー全体を閉じる。
+    pub(super) fn route_quick_menu_keyboard(&mut self, event: &Stroke) -> bool {
+        if !self.ui.quick_menu.is_open() {
+            return false;
+        }
+        if event.state != ElementState::Pressed {
+            return true;
+        }
+        let control_event = ControlInputEvent::keyboard(event);
+        self.input.track_control(&control_event);
+        let input = self.resolve_control_event(control_event);
+        let standard = input.scene().standard();
+        if standard == Some(StandardKey::Escape) {
+            if !event.repeat {
+                self.close_quick_menu(true);
+            }
+            return true;
+        }
+        let system = classify_system_input(input.scene());
+        if let Some(menu_input) = quick_menu_keyboard_input(standard, system) {
+            // 長押しの繰り返しは、カーソル移動だけ受け付ける。
+            if !event.repeat || matches!(menu_input, QuickMenuInput::Up | QuickMenuInput::Down) {
+                self.apply_quick_menu_input(menu_input);
+            }
+        }
+        true
     }
 
     /// E4 hold + KEY の近道。

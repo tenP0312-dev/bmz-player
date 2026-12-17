@@ -11,6 +11,7 @@ pub(in crate::ui::profile_panel) fn build_profile_ir_section(
     let ir_device_key = &mut *section.ir_device_key;
     let ir_manual = &mut *section.ir_manual;
     let profile_root = section.profile_root;
+    let locale_is_ja = profile.ui.locale() == crate::i18n::AppLocale::Ja;
     SettingsSection::new(SettingsPage::Select, tr!(text, "profile-ir-title"))
         .info(tr!(text, "profile-ir-title"), "settings-info-ir")
         .scope(tr!(text, "settings-scope-profile"))
@@ -244,6 +245,19 @@ pub(in crate::ui::profile_panel) fn build_profile_ir_section(
                         if is_bms_ir {
                             ui.small(tr!(text, "profile-ir-bms-ir-help"));
                         }
+                        if is_bms_ir {
+                            show_register_section(
+                                ui,
+                                text,
+                                ir_login,
+                                index,
+                                profile_root,
+                                &provider.provider,
+                                &provider.base_url,
+                                locale_is_ja,
+                            );
+                        }
+                        let form = ir_login.provider_form_mut(index);
                         let credentials_ready = if is_bokutachi {
                             !form.api_key.trim().is_empty()
                         } else {
@@ -369,5 +383,105 @@ pub(in crate::ui::profile_panel) fn build_profile_ir_section(
                 ir_device_key.remove_provider(index);
             }
             build_ir_bulk_operations(ui, &profile.ir, ir_manual, text);
+        });
+}
+
+/// BMS-IR に新しく登録して、そのままログインする入力。ログインしていない間だけ出す。
+/// 規約の要点を見せ、同意した版を登録に送る。パスワードは保存しない。
+#[allow(clippy::too_many_arguments)]
+fn show_register_section(
+    ui: &mut egui::Ui,
+    text: Localizer,
+    ir_login: &mut IrLoginUiState,
+    index: usize,
+    profile_root: &Path,
+    provider: &str,
+    base_url: &str,
+    locale_is_ja: bool,
+) {
+    egui::CollapsingHeader::new(tr!(text, "profile-ir-register"))
+        .id_salt(("ir_register", index))
+        .show(ui, |ui| {
+            ui.small(tr!(text, "profile-ir-register-help"));
+            let busy = ir_login.busy || ir_login.register.terms_busy;
+            let mut load_terms = false;
+            let mut submit = false;
+            {
+                let register = &mut ir_login.register;
+                ui.horizontal(|ui| {
+                    ui.label(tr!(text, "profile-ir-register-name"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut register.name)
+                            .char_limit(crate::ir::bms_ir::REGISTER_NAME_MAX_CHARS),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.label(tr!(text, "profile-ir-register-password"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut register.password)
+                            .password(true)
+                            .char_limit(crate::ir::bms_ir::REGISTER_PASSWORD_MAX_CHARS),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.label(tr!(text, "profile-ir-register-confirm"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut register.confirm)
+                            .password(true)
+                            .char_limit(crate::ir::bms_ir::REGISTER_PASSWORD_MAX_CHARS),
+                    );
+                });
+                if let Some(terms) = &register.terms {
+                    let summary = terms.summary_for(locale_is_ja);
+                    if !summary.is_empty() {
+                        ui.label(summary);
+                    }
+                    ui.horizontal(|ui| {
+                        ui.small(tr!(text, "profile-ir-register-terms-version", "version" => terms.version.clone()));
+                        // 全文は https のページだけ開く。
+                        if terms.url.starts_with("https://") {
+                            ui.hyperlink_to(
+                                tr!(text, "profile-ir-register-terms-link"),
+                                terms.url.clone(),
+                            );
+                        } else {
+                            ui.small(terms.url.clone());
+                        }
+                    });
+                    ui.checkbox(&mut register.agreed, tr!(text, "profile-ir-register-agree"));
+                } else if ui
+                    .add_enabled(!busy, egui::Button::new(tr!(text, "profile-ir-register-terms-load")))
+                    .clicked()
+                {
+                    load_terms = true;
+                }
+            }
+            ui.horizontal(|ui| {
+                let can_submit = !busy && ir_login.register.terms.is_some() && ir_login.register.agreed;
+                if ui
+                    .add_enabled(can_submit, egui::Button::new(tr!(text, "profile-ir-register-submit")))
+                    .clicked()
+                {
+                    submit = true;
+                }
+                if busy {
+                    ui.spinner();
+                }
+            });
+            if let Some((_, message)) = &ir_login.register.message {
+                ui.colored_label(egui::Color32::LIGHT_RED, message);
+            }
+            if load_terms {
+                ir_login.start_fetch_terms(base_url.to_string(), text);
+            }
+            if submit {
+                ir_login.start_register(
+                    index,
+                    profile_root.to_path_buf(),
+                    provider.to_string(),
+                    base_url.to_string(),
+                    text,
+                );
+            }
         });
 }

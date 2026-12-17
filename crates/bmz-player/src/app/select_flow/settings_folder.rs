@@ -207,8 +207,23 @@ impl WinitApp {
             | SettingsActionKind::SongRootAdd
             | SettingsActionKind::TableAdd
             | SettingsActionKind::IrSetId
-            | SettingsActionKind::IrSetToken => {
+            | SettingsActionKind::IrSetToken
+            | SettingsActionKind::IrRegName
+            | SettingsActionKind::IrRegPassword
+            | SettingsActionKind::IrRegConfirm => {
                 self.open_settings_text_input(kind);
+                return;
+            }
+            SettingsActionKind::IrRegTerms => {
+                self.run_ir_register_terms();
+                return;
+            }
+            SettingsActionKind::IrRegAgree => {
+                self.run_ir_register_agree();
+                return;
+            }
+            SettingsActionKind::IrRegSubmit => {
+                self.start_settings_ir_register();
                 return;
             }
             SettingsActionKind::IrLogin => {
@@ -303,6 +318,12 @@ impl WinitApp {
             gamepads,
             ir_login_id: self.ui.text_input.ir_login_id.clone(),
             ir_token_typed: !self.ui.text_input.ir_login_token.is_empty(),
+            ir_register: self
+                .ui
+                .egui
+                .as_ref()
+                .map(|egui| egui.ir_register_snapshot(self.boot.profile_config.ui.locale()))
+                .unwrap_or_default(),
             ..Default::default()
         };
         match shown.and_then(parse_settings_path) {
@@ -422,7 +443,13 @@ pub(super) fn apply_gamepad_assignment_action(
         | SettingsActionKind::TableAdd
         | SettingsActionKind::IrSetId
         | SettingsActionKind::IrSetToken
-        | SettingsActionKind::IrLogin => {}
+        | SettingsActionKind::IrLogin
+        | SettingsActionKind::IrRegName
+        | SettingsActionKind::IrRegPassword
+        | SettingsActionKind::IrRegConfirm
+        | SettingsActionKind::IrRegTerms
+        | SettingsActionKind::IrRegAgree
+        | SettingsActionKind::IrRegSubmit => {}
     }
 }
 

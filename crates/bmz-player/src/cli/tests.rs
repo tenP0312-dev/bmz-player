@@ -1284,3 +1284,20 @@ fn app_options_reject_invalid_boot_nonstop_set() {
 fn help_text_lists_boot_nonstop() {
     assert!(app_help_text().contains("--boot-nonstop"));
 }
+
+#[test]
+fn parse_command_routes_ir_register_without_a_password_argument() {
+    assert_eq!(
+        parse_command(["ir", "register", "--name", "Taro"]).unwrap(),
+        Command::Ir(IrCommand::Register { name: "Taro".to_string(), agree_terms: false })
+    );
+    assert_eq!(
+        parse_command(["ir", "register", "--agree-terms", "--name", "Taro"]).unwrap(),
+        Command::Ir(IrCommand::Register { name: "Taro".to_string(), agree_terms: true })
+    );
+    assert!(parse_command(["ir", "register"]).is_err(), "the name is required");
+    assert!(parse_command(["ir", "register", "--name"]).is_err());
+    let error = parse_command(["ir", "register", "--name", "Taro", "--password", "x"]).unwrap_err();
+    assert!(error.to_string().contains("prompted"), "{error}");
+    assert!(parse_command(["ir", "register", "--name", "Taro", "--unknown"]).is_err());
+}

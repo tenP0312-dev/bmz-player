@@ -148,6 +148,19 @@ With an IR account, your scores are registered in an online ranking where you ca
 After you log in, your scores are submitted automatically.
 BMZ Player also supports rianIR and BMS-IR, and you can log in to them on the same page.
 
+You can also register a new BMS-IR account from the game and be logged in right away.
+
+1. Open "Register a new account" in the BMS-IR box under Settings → **Songs & Data** → **IR**. The same items are in the IR folder of the settings on the song select screen, so a controller alone is enough. Type the name and password with the on-screen keyboard.
+2. Enter a player name, a password, and the password again to confirm. The name and password are the same as for registering on the web. The password must be at least 6 characters.
+3. Press "Load the terms" and read the summary. The full terms open from the link. When you agree, check "I agree to the terms".
+4. Press "Register and log in".
+
+When the registration succeeds you are logged in right away and stay logged in, even after restarting, until you log out. The password is not saved in the game, so type it again for each registration.
+
+If the registration fails, the reason is shown. When there are too many registrations, you see "Please wait (N more minutes)". Try again after that time. The game saves the game token itself, so you do not need to issue one on the web.
+
+From the command line, `bmz-player ir register --name NAME` registers an account. The password is typed twice in the terminal, never as an argument.
+
 For Bokutachi, enter an API key with `submit_score` permission and select “Validate and save key”. Use “Check connection” to validate it again or “Delete API key” to remove it.
 
 Bokutachi supports new normal singles and course stages: 7K/14K with LR2oraja and 9K with beatoraja, saved with LN-only scoring. AUTO(LN) is eligible when it produces that saved scoring mode. Key conversions, original RANDOM/SWITCH branches and past-history uploads are excluded. RANDOM lane arrangements are allowed. A display-only 7K G-BATTLE is eligible when your scoring lanes can be verified.

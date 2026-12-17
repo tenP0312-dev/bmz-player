@@ -33,6 +33,31 @@ pub(super) fn parse_ir_command(rest: &[String]) -> Result<Command> {
             };
             Ok(Command::Ir(IrCommand::Login { email, password, base_url, provider }))
         }
+        Some("register") => {
+            let mut name = None;
+            let mut agree_terms = false;
+            let mut iter = rest[1..].iter();
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--name" => {
+                        name = Some(
+                            iter.next()
+                                .cloned()
+                                .ok_or_else(|| anyhow::anyhow!("--name requires a value"))?,
+                        )
+                    }
+                    "--agree-terms" => agree_terms = true,
+                    "--password" => {
+                        bail!(
+                            "ir register does not take the password as an argument; it is prompted"
+                        )
+                    }
+                    other => bail!("unknown flag for ir register: {other}"),
+                }
+            }
+            let name = name.ok_or_else(|| anyhow::anyhow!("ir register requires --name <NAME>"))?;
+            Ok(Command::Ir(IrCommand::Register { name, agree_terms }))
+        }
         Some("logout") => {
             let provider = match rest.get(1).map(|s| s.as_str()) {
                 Some("--provider") => rest

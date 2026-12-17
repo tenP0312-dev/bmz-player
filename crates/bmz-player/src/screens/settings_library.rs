@@ -10,8 +10,8 @@ use crate::config::profile_config::{IrSendPolicyConfig, ProfileConfig};
 use crate::i18n::{AppLocale, Localizer};
 use crate::screens::select_model::SelectItem;
 use crate::screens::settings_model::{
-    SettingsActionKind, SettingsActionRow, SettingsChoice, SettingsChoiceRow, SettingsChoiceTarget,
-    SettingsFolderExtras,
+    IrRegisterExtras, SettingsActionKind, SettingsActionRow, SettingsChoice, SettingsChoiceRow,
+    SettingsChoiceTarget, SettingsFolderExtras,
 };
 
 /// An ON / OFF setting. The key of the confirmed choice is `"on"` or `"off"`.
@@ -455,10 +455,72 @@ pub fn ir_folder_items(
             "settings-ir-login-help",
             if signed_in { account } else { String::new() },
         ));
+        if !signed_in {
+            items.extend(ir_register_rows(text, &extras.ir_register));
+        }
     }
     items.push(toggle_row(text, SettingsToggle::IrPrefetchGlobal, app, profile));
     items.push(toggle_row(text, SettingsToggle::IrPrefetchRival, app, profile));
     items
+}
+
+/// Rows to register a new BMS-IR account from the controller. Passwords are never shown.
+fn ir_register_rows(text: Localizer, register: &IrRegisterExtras) -> Vec<SelectItem> {
+    let masked = |typed: bool| if typed { "********".to_string() } else { String::new() };
+    let on_off = |on: bool| if on { "ON" } else { "OFF" }.to_string();
+    let terms_loaded = !register.terms_version.is_empty();
+    vec![
+        text_row(
+            text,
+            SettingsActionKind::IrRegName,
+            "profile-ir-register-name",
+            "settings-ir-register-name-help",
+            register.name.clone(),
+        ),
+        text_row(
+            text,
+            SettingsActionKind::IrRegPassword,
+            "profile-ir-register-password",
+            "settings-ir-register-password-help",
+            masked(register.password_typed),
+        ),
+        text_row(
+            text,
+            SettingsActionKind::IrRegConfirm,
+            "profile-ir-register-confirm",
+            "settings-ir-register-confirm-help",
+            masked(register.confirm_typed),
+        ),
+        // The summary of the terms is the help text once loaded; pressing again opens the full text.
+        SelectItem::SettingsAction(SettingsActionRow {
+            kind: SettingsActionKind::IrRegTerms,
+            label: text.text("profile-ir-register-terms"),
+            description: if terms_loaded {
+                format!(
+                    "{}\n{}",
+                    register.terms_summary,
+                    text.text("settings-ir-register-terms-open-help")
+                )
+            } else {
+                text.text("settings-ir-register-terms-load-help")
+            },
+            value: if terms_loaded { register.terms_version.clone() } else { "-".to_string() },
+        }),
+        text_row(
+            text,
+            SettingsActionKind::IrRegAgree,
+            "profile-ir-register-agree",
+            "settings-ir-register-agree-help",
+            on_off(register.agreed),
+        ),
+        text_row(
+            text,
+            SettingsActionKind::IrRegSubmit,
+            "profile-ir-register-submit",
+            "settings-ir-register-submit-help",
+            String::new(),
+        ),
+    ]
 }
 
 pub fn system_folder_items(
@@ -698,7 +760,11 @@ mod tests {
         assert_eq!(ir_folder_items(AppLocale::En, &app, &profile, &extras).len(), 2);
         profile.ir.providers.push(crate::config::profile_config::IrProviderConfig::bms_ir());
         let ir = ir_folder_items(AppLocale::En, &app, &profile, &extras);
-        assert_eq!(ir.len(), 6, "send policy, id, token, login, then two prefetch toggles");
+        assert_eq!(
+            ir.len(),
+            12,
+            "send policy, id, token, login, six register rows, then two prefetch toggles"
+        );
         assert_eq!(choices(&ir)[0].value_text(), "ALWAYS");
         assert_eq!(
             apply_choice_to_config(
@@ -732,6 +798,12 @@ mod tests {
                 (SettingsActionKind::IrSetId, "-".to_string()),
                 (SettingsActionKind::IrSetToken, "-".to_string()),
                 (SettingsActionKind::IrLogin, "-".to_string()),
+                (SettingsActionKind::IrRegName, "-".to_string()),
+                (SettingsActionKind::IrRegPassword, "-".to_string()),
+                (SettingsActionKind::IrRegConfirm, "-".to_string()),
+                (SettingsActionKind::IrRegTerms, "-".to_string()),
+                (SettingsActionKind::IrRegAgree, "OFF".to_string()),
+                (SettingsActionKind::IrRegSubmit, "-".to_string()),
             ],
             "nothing typed yet"
         );
@@ -745,5 +817,46 @@ mod tests {
         profile.ir.providers[0].account_id = "42".into();
         profile.ir.providers[0].account_display_name = "Taro".into();
         assert_eq!(rows(&extras, &profile)[2].1, "Taro", "the login row shows the account");
+    }
+
+    #[test]
+    fn register_rows_hide_passwords_and_vanish_once_logged_in() {
+        let (app, mut profile) = configs();
+        profile.ir.providers.push(crate::config::profile_config::IrProviderConfig::bms_ir());
+        let mut extras = SettingsFolderExtras::EMPTY;
+        extras.ir_register = IrRegisterExtras {
+            name: "Taro".into(),
+            password_typed: true,
+            confirm_typed: true,
+            terms_version: "2026-12".into(),
+            terms_summary: "the summary".into(),
+            agreed: true,
+            busy: false,
+        };
+        let rows: Vec<_> = ir_folder_items(AppLocale::En, &app, &profile, &extras)
+            .into_iter()
+            .filter_map(|item| match item {
+                SelectItem::SettingsAction(row) => Some(row),
+                _ => None,
+            })
+            .collect();
+        let value = |kind| rows.iter().find(|row| row.kind == kind).unwrap();
+        assert_eq!(value(SettingsActionKind::IrRegName).value, "Taro");
+        assert_eq!(value(SettingsActionKind::IrRegPassword).value, "********");
+        assert_eq!(value(SettingsActionKind::IrRegConfirm).value, "********");
+        assert_eq!(value(SettingsActionKind::IrRegTerms).value, "2026-12");
+        assert!(value(SettingsActionKind::IrRegTerms).description.contains("the summary"));
+        assert_eq!(value(SettingsActionKind::IrRegAgree).value, "ON");
+        assert!(SettingsActionKind::IrRegName.is_text_input());
+        assert!(SettingsActionKind::IrRegPassword.is_text_input());
+        assert!(!SettingsActionKind::IrRegSubmit.is_text_input());
+
+        profile.ir.providers[0].provider_key = "bms-ir".into();
+        profile.ir.providers[0].account_id = "42".into();
+        let signed_in = ir_folder_items(AppLocale::En, &app, &profile, &extras);
+        assert!(signed_in.iter().all(|item| !matches!(
+            item,
+            SelectItem::SettingsAction(row) if row.kind == SettingsActionKind::IrRegName
+        )));
     }
 }

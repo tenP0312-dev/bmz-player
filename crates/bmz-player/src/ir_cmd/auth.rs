@@ -10,6 +10,49 @@ fn prompt_api_key() -> Result<String> {
     Ok(key)
 }
 
+/// BMS-IR に新しく登録して、そのままログインする。規約の要点と全文の URL を見せて
+/// 同意を取り、パスワードは端末で 2 回入力する（引数・ログには出さない）。
+pub(super) async fn register(
+    profile_paths: &ProfilePaths,
+    profile: &mut ProfileConfig,
+    name: &str,
+    agree_terms: bool,
+) -> Result<()> {
+    let base_url = crate::ir::bms_ir::fixed_base_url(None)?;
+    let client = crate::ir::bms_ir::BmsIrClient::new(&base_url)?;
+    crate::ir::bms_ir::validate_register_name(name)?;
+    let terms = client.fetch_terms().await?;
+    println!("BMS-IR terms (version {})", terms.version);
+    let summary = terms.summary_for(false);
+    if !summary.is_empty() {
+        println!("{summary}");
+    }
+    println!("Full terms: {}", terms.url);
+    if !agree_terms {
+        print!("Type 'yes' to agree to these terms: ");
+        std::io::Write::flush(&mut std::io::stdout())?;
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        anyhow::ensure!(answer.trim().eq_ignore_ascii_case("yes"), "terms were not agreed to");
+    }
+    let password = rpassword::prompt_password("password: ")?;
+    let confirm = rpassword::prompt_password("password (again): ")?;
+    anyhow::ensure!(password == confirm, "the passwords do not match");
+    let registration = client.register(name, &password, &terms.version).await?;
+    drop((password, confirm));
+    println!("Registered as {} (ID {}).", registration.player_name, registration.player_id);
+    // 登録のトークンは応答にしか出ない。通常のログインと同じ保存のしかたで保存する。
+    login(
+        profile_paths,
+        profile,
+        crate::ir::bms_ir::BMS_IR_PROVIDER,
+        &registration.player_id.to_string(),
+        Some(registration.game_token.clone()),
+        None,
+    )
+    .await
+}
+
 pub(super) async fn login(
     profile_paths: &ProfilePaths,
     profile: &mut ProfileConfig,

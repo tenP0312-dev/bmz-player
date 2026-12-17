@@ -203,6 +203,7 @@ impl WinitApp {
     pub(super) fn run_egui_frame(&mut self, song_scan_status: Option<&str>) {
         self.close_text_input_if_unavailable();
         self.poll_settings_ir_login();
+        self.poll_settings_ir_register();
         let keyboard_backend_status = self.keyboard_backend_status();
         let profile_change_available = self.profile_change_allowed();
         if let Some(egui) = self.ui.egui.as_mut() {

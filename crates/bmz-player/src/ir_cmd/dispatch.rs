@@ -17,6 +17,9 @@ pub async fn run_ir_command_with_paths_and_profile(
         IrCommand::Login { email, password, base_url, provider } => {
             login(&profile_paths, &mut profile, &provider, &email, password, base_url).await
         }
+        IrCommand::Register { name, agree_terms } => {
+            register(&profile_paths, &mut profile, &name, agree_terms).await
+        }
         IrCommand::Logout { provider } => logout(&profile_paths, &mut profile, &provider).await,
         IrCommand::Status => status(&profile_paths, &profile).await,
         IrCommand::Ranking { sha256, ln_policy, scope, limit } => {
@@ -83,7 +86,7 @@ pub async fn run_ir_command_with_paths_and_profile(
     }
 }
 use super::account::{device_key, load_active_profile_with_paths, replay, rivals};
-use super::auth::{login, logout, status};
+use super::auth::{login, logout, register, status};
 use super::cleanup::{cleanup_duplicate_score_history, cleanup_imported_scores};
 use super::download::download_scores;
 use super::ranking::{attest_submitted_scores, ranking, sync};

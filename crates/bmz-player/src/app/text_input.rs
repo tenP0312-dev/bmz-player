@@ -63,6 +63,10 @@ pub(super) struct TextInputRuntime {
     pub(super) ir_login_token: String,
     /// 設定フォルダからログインを始めて、結果を待っている間 true。
     pub(super) ir_login_pending: bool,
+    /// 設定フォルダから新しく登録して、結果を待っている間 true。
+    pub(super) ir_register_pending: bool,
+    /// 設定フォルダから規約を取りにいって、結果を待っている間 true。
+    pub(super) ir_register_terms_pending: bool,
 }
 
 impl TextInputRuntime {

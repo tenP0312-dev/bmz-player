@@ -313,8 +313,10 @@ macro_rules! skin_document_render_core_resolve_methods {
                 if let Some(value) = value_for_destination {
                     let elapsed = if value.qwilight_animation.is_some() {
                         crate::skin::qwilight_animation::value_elapsed(value, state)
-                    } else if destination.lr2_timing {
-                        skin_timer_elapsed_ms(value.timer, state).unwrap_or(0).max(0)
+                    } else if destination.lr2_timing || !value.timer_expr.is_empty() {
+                        object_timer_elapsed_ms(value.timer, &value.timer_expr, state)
+                            .unwrap_or(0)
+                            .max(0)
                     } else {
                         elapsed
                     };
@@ -352,8 +354,10 @@ macro_rules! skin_document_render_core_resolve_methods {
                 if let Some(floatvalue) =
                     self.floatvalue.iter().find(|item| item.id == destination.id)
                 {
-                    let elapsed = if destination.lr2_timing {
-                        skin_timer_elapsed_ms(floatvalue.timer, state).unwrap_or(0).max(0)
+                    let elapsed = if destination.lr2_timing || !floatvalue.timer_expr.is_empty() {
+                        object_timer_elapsed_ms(floatvalue.timer, &floatvalue.timer_expr, state)
+                            .unwrap_or(0)
+                            .max(0)
                     } else {
                         elapsed
                     };
@@ -466,7 +470,8 @@ macro_rules! skin_document_render_core_resolve_methods {
                 frame.b = b;
             }
             let animation_source = image.qwilight_animation.as_ref().and_then(|animation| {
-                let elapsed = skin_timer_elapsed_ms(image.timer, state).unwrap_or(0);
+                let elapsed =
+                    object_timer_elapsed_ms(image.timer, &image.timer_expr, state).unwrap_or(0);
                 animation
                     .sources
                     .get(crate::skin::qwilight_animation::frame_index(animation, elapsed))
@@ -869,8 +874,10 @@ macro_rules! skin_document_render_core_resolve_methods {
             if let Some(value) = self.value.iter().find(|value| value.id == destination.id) {
                 let elapsed = if value.qwilight_animation.is_some() {
                     crate::skin::qwilight_animation::value_elapsed(value, state)
-                } else if destination.lr2_timing {
-                    skin_timer_elapsed_ms(value.timer, state).unwrap_or(0).max(0)
+                } else if destination.lr2_timing || !value.timer_expr.is_empty() {
+                    object_timer_elapsed_ms(value.timer, &value.timer_expr, state)
+                        .unwrap_or(0)
+                        .max(0)
                 } else {
                     elapsed
                 };
@@ -891,8 +898,10 @@ macro_rules! skin_document_render_core_resolve_methods {
 
             if let Some(floatvalue) = self.floatvalue.iter().find(|item| item.id == destination.id)
             {
-                let elapsed = if destination.lr2_timing {
-                    skin_timer_elapsed_ms(floatvalue.timer, state).unwrap_or(0).max(0)
+                let elapsed = if destination.lr2_timing || !floatvalue.timer_expr.is_empty() {
+                    object_timer_elapsed_ms(floatvalue.timer, &floatvalue.timer_expr, state)
+                        .unwrap_or(0)
+                        .max(0)
                 } else {
                     elapsed
                 };

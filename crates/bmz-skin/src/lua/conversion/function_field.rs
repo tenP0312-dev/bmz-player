@@ -99,8 +99,11 @@ pub(super) fn handle_function_field(
                 has_shared_result_rank_state(lua, function, metadata.object_id.as_deref());
             // `floatvalue` callbacks return decimals; load-time inference only knows integers.
             let is_floatvalue = path.contains(".floatvalue[");
+            // The gauge-type imageset has a ref that BMZ resolves natively; only an
+            // imageset value that cannot be reduced to one stays a runtime callback.
+            let is_imageset = path.contains(".imageset[");
             let inferred = if is_floatvalue
-                || (runtime_supported && (native || compat || shared_rank_state))
+                || (runtime_supported && !is_imageset && (native || compat || shared_rank_state))
             {
                 false
             } else {
@@ -134,11 +137,9 @@ pub(super) fn handle_function_field(
                     &field_path,
                     LuaRuntimeCallbackKind::Value,
                 )?;
-                insert_expr(
-                    object,
-                    "value_expr",
-                    format!("{LUA_VALUE_CALLBACK_PREFIX}{callback_id}"),
-                );
+                // imageset.value is an IntegerProperty (SkinPropertyValue), not a digit expression.
+                let key = if path.contains(".imageset[") { "value" } else { "value_expr" };
+                insert_expr(object, key, format!("{LUA_VALUE_CALLBACK_PREFIX}{callback_id}"));
                 tracing::debug!(
                     %field_path,
                     callback_id,
@@ -373,7 +374,7 @@ fn infer_value_field(
 }
 
 fn runtime_value_field_supported(path: &str) -> bool {
-    [".value[", ".floatvalue[", ".text[", ".graph[", ".slider["]
+    [".value[", ".floatvalue[", ".text[", ".graph[", ".slider[", ".imageset["]
         .into_iter()
         .any(|segment| path.contains(segment))
 }
@@ -649,7 +650,10 @@ fn infer_timer_field(
         insert_number(object, "timer", timer_id);
         return Ok(true);
     }
-    if path.contains(".destination[") {
+    // A destination, and an image / value / floatvalue object that
+    // owns its own timer, both take a start time in microseconds from the
+    // runtime VM (beatoraja `TimerProperty`).
+    if path.contains(".destination[") || is_object_timer_path(path) {
         let callback_id = register_runtime_callback(
             main_state_probe,
             &format!("{path}.timer"),
@@ -659,6 +663,16 @@ fn infer_timer_field(
         return Ok(true);
     }
     Ok(false)
+}
+
+/// `$.image[N]` / `$.value[N]` / `$.floatvalue[N]`: objects whose own `timer`
+/// drives their animation, rather than a destination.
+fn is_object_timer_path(path: &str) -> bool {
+    ["$.image[", "$.value[", "$.floatvalue["].into_iter().any(|prefix| {
+        path.strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(']'))
+            .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+    })
 }
 
 /// `$.destination[N]` itself, not a nested `dst` frame.

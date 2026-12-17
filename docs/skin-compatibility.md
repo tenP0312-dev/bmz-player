@@ -227,6 +227,8 @@ closure/module stateを維持し、frameごとのmain_stateを参照します。
 |---|---|
 | Luaヘッダのproperty型変換 | `item[].op`の数値文字列・小数・非数値と、数値・booleanの`def`をbeatorajaの`toint()` / `tojstring()`に合わせます。SocialSkinのSelect / Result / Course Resultの一覧登録を確認します。[回帰テスト](../crates/bmz-skin/src/tests/lua_header_compat.rs) |
 | destination `draw` | ロード時推論とruntime callbackです。booleanの`draw`はbeatorajaと同じく条件なしです。[仕様](skin.md#lua-runtime-compatibility-mode) |
+| `image` / `value` / `floatvalue`の`timer`関数 | Luaで`timer = function() ... end`と書いた部品の`timer`を、destinationの関数timerと同じく永続VMで評価します（開始時刻をマイクロ秒で返し、OFFは`nil`か-1）。固定IDだけを返す関数は従来どおり`timer`のIDへ置き換えます。画像・数字の`cycle`の経過時間に使います。`scenes`の`timer`関数はSkin Scene対応（#189の段階2）で受け付けます。[decodeテスト](../crates/bmz-skin/src/tests/lua_object_timers.rs)、[timer評価テスト](../crates/bmz-render/src/skin/tests/runtime/cases_01.rs) |
+| `imageset`の`value`関数 | `value = function() return n end`で画像の番号を選びます（Select / Resultの決定画面等）。`ref`は使いません。範囲外は先頭の画像です |
 | Lua文字列の`act` / `timer` | act script、関数・数値を返すtimer式を永続VMへ保持します。destinationの任意timer関数も描画時に評価し、クリックは最後の結果を参照します。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/events.rs) |
 | Lua destinationの入れ子`op` | beatorajaと同じく入れ子table・booleanを条件から除外し、他の条件を維持します。ORには解釈しません。SocialSkinのSelectにある条件の合成fixtureと7K Playのロードを確認します。[回帰テスト](../crates/bmz-skin/src/tests/lua_document_conversion.rs) |
 | 推論の順序 | tableのfieldを固定順で変換し、`pairs`順に依存しません。Luxe Flat Selectのランク画像とスコアレート帯を確認します。[回帰テスト](../crates/bmz-skin/src/tests/lua_inference_order.rs) |

@@ -252,6 +252,7 @@ fn skin_gauge_sprite_selects_exhard_nodes_and_tip_frame() {
             divx: 1,
             divy: 1,
             timer: None,
+            timer_expr: String::new(),
             cycle: 0,
             len: 0,
             ref_id: 0,

@@ -948,6 +948,9 @@ pub struct SkinImageDef {
     pub divy: i32,
     #[serde(default)]
     pub timer: Option<i32>,
+    /// Lua `timer = function()` (runtime callback expression). Takes precedence over `timer`.
+    #[serde(default)]
+    pub timer_expr: String,
     #[serde(default)]
     pub cycle: i32,
     #[serde(default)]
@@ -1011,6 +1014,9 @@ pub struct SkinValueDef {
     pub divy: i32,
     #[serde(default)]
     pub timer: Option<i32>,
+    /// Lua `timer = function()` (runtime callback expression). Takes precedence over `timer`.
+    #[serde(default)]
+    pub timer_expr: String,
     #[serde(default)]
     pub cycle: i32,
     #[serde(default)]
@@ -1061,6 +1067,9 @@ pub struct SkinFloatValueDef {
     pub divy: i32,
     #[serde(default)]
     pub timer: Option<i32>,
+    /// Lua `timer = function()` (runtime callback expression). Takes precedence over `timer`.
+    #[serde(default)]
+    pub timer_expr: String,
     #[serde(default)]
     pub cycle: i32,
     #[serde(default)]

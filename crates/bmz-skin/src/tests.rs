@@ -275,6 +275,8 @@ mod lua_document_conversion;
 mod lua_header_compat;
 #[path = "tests/lua_inference_order.rs"]
 mod lua_inference_order;
+#[path = "tests/lua_object_timers.rs"]
+mod lua_object_timers;
 #[path = "tests/lua_runtime_events.rs"]
 mod lua_runtime_events;
 #[path = "tests/lua_sandbox_hardening.rs"]

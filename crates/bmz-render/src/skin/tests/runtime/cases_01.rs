@@ -1023,6 +1023,7 @@ fn display_signed_number_digits_uses_sign_cell_and_row_offset() {
         divx: 12,
         divy: 2,
         timer: None,
+        timer_expr: String::new(),
         cycle: 0,
         align: 0,
         judge_align: None,
@@ -1065,4 +1066,15 @@ fn display_signed_number_digits_uses_sign_cell_and_row_offset() {
         display_number_digits(-344, 4, number_padding(&unsigned_next_diff)),
         vec![10, 3, 4, 4]
     );
+}
+
+#[test]
+fn object_timer_expr_wins_over_id_and_reads_off_without_a_runtime() {
+    let state = SkinDrawState { elapsed_ms: 500, ..Default::default() };
+    // No Lua timer expression: the numeric id keeps its meaning (timer 0 is the scene clock).
+    assert_eq!(object_timer_elapsed_ms(Some(0), "", &state), Some(500));
+    assert_eq!(object_timer_elapsed_ms(None, "", &state), Some(500));
+    // A Lua timer function takes precedence; with no runtime it reads as OFF
+    // instead of silently falling back to the id.
+    assert_eq!(object_timer_elapsed_ms(Some(0), "bmz:lua_timer_callback:0", &state), None);
 }

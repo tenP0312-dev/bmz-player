@@ -540,6 +540,7 @@ mod tests {
                         score_data_changed: false,
                         nonstop: None,
                         saved_best_score: None,
+                        ir_backing: None,
                         bokutachi_dan_stage: None,
                     },
                 }
@@ -808,6 +809,7 @@ mod tests {
                         score_data_changed: false,
                         nonstop: None,
                         saved_best_score: None,
+                        ir_backing: None,
                         bokutachi_dan_stage: None,
                     },
                 }

@@ -3753,3 +3753,104 @@ mod nonstop_ir {
         assert!(matches!(down.get(), ScoreSendStatus::Failed(_)));
     }
 }
+
+/// 主判定がプラグインのセッション。裏で採点した内蔵ルール（`rule`）を 1 つ持ち、IR に送る裏の判定にする。
+fn plugin_main_session(rule: bmz_gameplay::rule::RuleMode, ir_backing: bool) -> GameSession {
+    use bmz_gameplay::session::RuleComparison;
+    let mut primary = plugin_comparison_session("fixed-window", 5);
+    primary.rule_mode = bmz_gameplay::rule::RuleMode::Beatoraja;
+    let mut backing = assist_easy_session(assist_easy_gauge());
+    backing.rule_mode = rule;
+    let mut comparison = RuleComparison::new(backing);
+    comparison.ir_backing = ir_backing;
+    primary.comparisons.push(comparison);
+    primary
+}
+
+/// Issue #205：主判定がプラグインでも、IR に送る裏の判定（内蔵ルール）は、通常のプレイと同じように
+/// 内蔵ルールの `score.db` に保存して IR に送る。プラグインの成績はプラグインの記録先にだけ残る。
+#[test]
+fn ir_backing_rule_is_stored_in_score_db_and_sent_while_the_plugin_stays_local() {
+    use bmz_gameplay::rule::RuleMode;
+    let paths = profile_paths(&make_temp_dir("ir-backing"));
+    let mut score = open_score_db();
+    let mut network = open_network_db();
+    let primary = plugin_main_session(RuleMode::Lr2Oraja, true);
+    let key = score_key(&primary);
+    let finished =
+        finish_with_all_providers(&mut score, &mut network, &paths, &primary, 1_700_000_600);
+
+    // 裏の判定の成績が、その内蔵ルールの `score.db` にある。
+    let history = score.recent_history(10, 0).unwrap();
+    assert_eq!(history.len(), 1);
+    let lr2 = score.best_scores_for_charts(&[key.with_rule_mode(RuleMode::Lr2Oraja)]).unwrap();
+    assert_eq!(lr2.len(), 1);
+    // IR のジョブは、裏の判定の成績から作る（`rule_mode` が内蔵ルール）。
+    let jobs = network.pending_ir_score_jobs(1_700_000_700, 10).unwrap();
+    assert!(!jobs.is_empty());
+    assert!(finished.summary.ir_queued_jobs > 0);
+    assert!(finished.summary.ir_ineligible.is_empty());
+    assert!(jobs.iter().all(|job| job.payload_json.to_lowercase().contains("lr2")));
+    // 保存した成績と送った成績は、同じ裏の判定のもの（食い違わない）。選曲画面もその区分で更新する。
+    assert!(finished.summary.ir_last_error.is_none());
+    assert_eq!(finished.rule_mode, RuleMode::Lr2Oraja);
+    assert_eq!(
+        finished.ir_backing,
+        Some(super::IrBackingResult {
+            rule: RuleMode::Lr2Oraja,
+            scored: true,
+            queued_jobs: finished.summary.ir_queued_jobs,
+            last_error: None,
+        })
+    );
+    assert!(finished.score_data_changed);
+    assert!(finished.saved_best_score.is_some());
+    // 画面の主判定（プラグイン）の成績は、プラグインの記録先にだけある。IR にも内蔵の `score.db` にも出ない。
+    assert_eq!(finished.summary.judge_plugin.as_deref(), Some("fixed-window"));
+    let plugin_best = plugin_records_best(&paths, "fixed-window", Some(12), key).unwrap();
+    assert_eq!(finished.summary.ex_score, plugin_best.ex_score);
+    assert!(
+        score
+            .best_scores_for_charts(&[key.with_rule_mode(RuleMode::Beatoraja)])
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn ir_backing_rule_that_did_not_finish_is_neither_stored_nor_sent() {
+    use bmz_gameplay::rule::RuleMode;
+    let paths = profile_paths(&make_temp_dir("ir-backing-cut"));
+    let mut score = open_score_db();
+    let mut network = open_network_db();
+    // 主判定のゲージ落ち・手動中断などで、裏の判定が最後まで採点できなかった。
+    let mut primary = plugin_main_session(RuleMode::Beatoraja, true);
+    primary.comparisons[0].interrupted = true;
+    let finished =
+        finish_with_all_providers(&mut score, &mut network, &paths, &primary, 1_700_000_800);
+    assert_eq!(score.recent_history(10, 0).unwrap().len(), 0);
+    assert!(network.pending_ir_score_jobs(1_700_000_900, 10).unwrap().is_empty());
+    assert_eq!(finished.summary.ir_queued_jobs, 0);
+    let backing = finished.ir_backing.as_ref().unwrap();
+    assert!(!backing.scored);
+    assert_eq!(backing.queued_jobs, 0);
+    assert!(!finished.score_data_changed);
+    // プラグイン自体は今までどおり、IR に送らない理由が出る。
+    assert!(!finished.summary.ir_ineligible.is_empty());
+}
+
+#[test]
+fn plugin_main_without_an_ir_backing_rule_sends_nothing() {
+    use bmz_gameplay::rule::RuleMode;
+    let paths = profile_paths(&make_temp_dir("ir-backing-none"));
+    let mut score = open_score_db();
+    let mut network = open_network_db();
+    // 裏で採点した内蔵ルールがあっても、「IR に送る裏の判定」に選んでいなければ送らない。
+    let primary = plugin_main_session(RuleMode::Beatoraja, false);
+    let finished =
+        finish_with_all_providers(&mut score, &mut network, &paths, &primary, 1_700_000_810);
+    assert!(finished.ir_backing.is_none());
+    assert_eq!(score.recent_history(10, 0).unwrap().len(), 0);
+    assert!(network.pending_ir_score_jobs(1_700_000_900, 10).unwrap().is_empty());
+    assert_eq!(finished.summary.ir_queued_jobs, 0);
+}

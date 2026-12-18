@@ -266,7 +266,7 @@ pub(in crate::ui::profile_panel) fn build_profile_layout_section(
                 }
             })
             .response
-            .info_entry(tr!(text, "profile-play-random-2p"), SettingsEntryId::Random);
+            .info_entry(tr!(text, "profile-play-random-2p"), SettingsEntryId::Random2);
         egui::ComboBox::new("profile_dp_option", tr!(text, "profile-play-dp-option"))
             .selected_text(double_option_label(profile.play.double_option))
             .show_ui(ui, |ui| {

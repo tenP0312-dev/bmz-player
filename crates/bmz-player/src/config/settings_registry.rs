@@ -410,7 +410,8 @@ impl SettingsEntryId {
             Self::Gauge => "settings-entry-description-gauge",
             Self::GaugeAutoShift => "settings-entry-description-gauge-auto-shift",
             Self::BottomShiftableGauge => "settings-entry-description-bottom-shiftable-gauge",
-            Self::Random | Self::Random2 => "settings-entry-description-random",
+            Self::Random => "settings-entry-description-random",
+            Self::Random2 => "settings-entry-description-random2",
             Self::DoubleOption => "settings-entry-description-double-option",
             Self::HsFix => "settings-entry-description-hs-fix",
             Self::Target => "settings-entry-description-target",
@@ -521,13 +522,15 @@ impl SettingsEntryId {
                 "settings-entry-description-difficulty-table-level-display"
             }
             Self::SelectRandomSelect => "settings-entry-description-random-select",
-            Self::SelectRandomNoPlay => "settings-entry-description-random-select",
-            Self::SelectRandomFailed => "settings-entry-description-random-select",
-            Self::SelectRandomNotEasy => "settings-entry-description-random-select",
-            Self::SelectRandomNotClear => "settings-entry-description-random-select",
-            Self::SelectRandomNotHard => "settings-entry-description-random-select",
-            Self::SelectRandomNotExHard => "settings-entry-description-random-select",
-            Self::SelectRandomNotFullCombo => "settings-entry-description-random-select",
+            Self::SelectRandomNoPlay => "settings-entry-description-random-select-no-play",
+            Self::SelectRandomFailed => "settings-entry-description-random-select-failed",
+            Self::SelectRandomNotEasy => "settings-entry-description-random-select-not-easy",
+            Self::SelectRandomNotClear => "settings-entry-description-random-select-not-clear",
+            Self::SelectRandomNotHard => "settings-entry-description-random-select-not-hard",
+            Self::SelectRandomNotExHard => "settings-entry-description-random-select-not-ex-hard",
+            Self::SelectRandomNotFullCombo => {
+                "settings-entry-description-random-select-not-full-combo"
+            }
             Self::RandomMixTargetLevel => "settings-entry-description-random-mix-target-level",
             Self::RandomMixMaxLevel => "settings-entry-description-random-mix-max-level",
             Self::RandomMixMinLevel => "settings-entry-description-random-mix-min-level",
@@ -536,10 +539,10 @@ impl SettingsEntryId {
             Self::RandomMixMinBpm => "settings-entry-description-random-mix-min-bpm",
             Self::RandomMixStages => "settings-entry-description-random-mix-stages",
             Self::ReplayAutoSave => "settings-entry-description-replay-auto-save",
-            Self::ReplaySlot1Rule
-            | Self::ReplaySlot2Rule
-            | Self::ReplaySlot3Rule
-            | Self::ReplaySlot4Rule => "settings-entry-description-replay-slot-rule",
+            Self::ReplaySlot1Rule => "settings-entry-description-replay-slot-1-rule",
+            Self::ReplaySlot2Rule => "settings-entry-description-replay-slot-2-rule",
+            Self::ReplaySlot3Rule => "settings-entry-description-replay-slot-3-rule",
+            Self::ReplaySlot4Rule => "settings-entry-description-replay-slot-4-rule",
             Self::Language => "settings-entry-description-language",
             Self::ShowFps => "settings-entry-description-show-fps",
             Self::UiScale => "settings-entry-description-ui-scale",

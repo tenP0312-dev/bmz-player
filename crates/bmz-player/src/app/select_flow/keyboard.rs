@@ -380,6 +380,9 @@ impl WinitApp {
             }
             return;
         }
+        if self.route_select_back_hold(input) {
+            return;
+        }
         if matches!(self.view_state(), AppViewState::Select)
             && self.select.select_option_panel == 0
             && pressed

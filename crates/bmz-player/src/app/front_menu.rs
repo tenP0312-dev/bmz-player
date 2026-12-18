@@ -1212,6 +1212,7 @@ impl WinitApp {
         self.clear_select_hold();
         self.reset_select_analog_scroll();
         self.select.select_exit_hold_started_at = None;
+        self.select.select_back_hold.clear();
         self.select.select_exit_requested = false;
         self.close_quick_menu(false);
         // アリーナが開いていれば閉じる（BMZ メニューの「閉じる」と同じ）。

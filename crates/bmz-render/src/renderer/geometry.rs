@@ -755,6 +755,9 @@ pub(super) fn encode_mesh_vertices(
                 vertex.add[1],
                 vertex.add[2],
                 vertex.add[3],
+                vertex.hsl[0],
+                vertex.hsl[1],
+                vertex.hsl[2],
             ]));
         }
     }

@@ -1808,10 +1808,16 @@ JSON / Luaの`scenes`配列で`.scene.json`を参照し、destinationの順番�
     canvasをdestinationの矩形へ写し、`origin`が`top-left`のときはY軸を1回だけ反転します。
   - 色: `clamp(texel * mul + add)`。親子は`worldMul = childMul * parentMul`、`worldAdd = childAdd * parentMul + parentAdd`です。
     `premultipliedAlpha`のtextureは元に戻してから計算し、乗算済みアルファで出力します。mulのalphaとaddのalphaがともに0以下なら、そのinstanceと子を描きません。
-  - 合成: `normal`（`SRC_ALPHA`、乗算済みなら`ONE`、`ONE_MINUS_SRC_ALPHA`）と`add`（`ONE`加算）です。
+  - 合成: Arena orajaの`ProjectiveBatch`と同じ7種です。source係数は`SRC_ALPHA`、入力が乗算済みアルファのtextureか`multiply` / `screen`のときは出力を乗算済みアルファにして`ONE`です。
+    `normal`は`(src, 1 - srcA)`、`add`は`(src, ONE)`、`subtract`は逆減算、`multiply`は`(DST_COLOR, 1 - srcA)`、`screen`は`(ONE, 1 - SRC_COLOR)`、
+    `erase`は`(ZERO, 1 - srcA)`、`invert`はalphaを色にして`(1 - DST_COLOR, 1 - SRC_COLOR)`です。
+  - HSL: `texture -> 乗算済みなら元に戻す -> HSLのシフト -> clamp(rgba * mul + add)`。hueは1.0で一周し、saturationとlightnessは適用時にclampします。親子は足し合わせます。
+  - カメラ: `orthographic`と`focal`。`focal`は`w = (z - cz) / f`、画面座標は`(cx * w + x - cx) / w`で、カメラの後ろ（`z - cz <= 0.0001`）や焦点距離0以下の図形はinstanceごと描きません。
+    頂点にclip-spaceのWを持たせるので、UVは遠近を考慮して（perspective-correctに）補間します。
+  - マスク（`clipRectTrack`）: 投影した矩形同士の重なりだけを描くhard maskです。入れ子は深さ8まで。全てのマスクが軸に平行なら、重なりの矩形でscissor（`PushClip`）にします。
+    軸に平行でない（回転・遠近）ときは、stencilを使わず、三角形をマスクの凸四角形でCPUで切り取ります（辺で切るUVとWも遠近を考慮して補間）。結果はstencilと同じhard maskです。
+    scissorの端は、Arena orajaのように窓のpixelへ切り上げ・切り下げするのではなく、BMZの他のclipと同じ丸めです。
   - textureは通常の`source`としてスキンの画像と同じ経路で読み込みます（id `bmz:scene:{scene id}:{index}`）。`filter`はnearest / linear、`wrapX` / `wrapY`の`repeat`は未対応（端の画素を伸ばします）です。
-  - 未対応（段階4で追加）: `focal`カメラ・`clipRectTrack`・`normal` / `add`以外の合成（subtract / multiply / screen / erase / invert）・HSLのシフト。
-    これらを使うinstanceは、いまは描かずに飛ばします。
 - 実装の位置: schemaは`bmz-skin-document`（`scene.rs`）、読み込みと検証は`bmz-skin`（`scene.rs`）、描画評価は`bmz-render`です。
   decode結果は`SkinDocument.loaded_scenes`（`id`をキーとする検証済みScene）に入り、serdeの対象外です。
 

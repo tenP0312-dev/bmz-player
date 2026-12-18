@@ -168,6 +168,8 @@ pub struct MeshVertex {
     pub mul: [f32; 4],
     /// Color addend (RGBA), applied after `mul`.
     pub add: [f32; 4],
+    /// Hue / saturation / lightness shift, applied to the texel before `mul` and `add`.
+    pub hsl: [f32; 3],
 }
 
 /// Blend modes of a Skin Scene instance (Arena oraja `BlendMode`).
@@ -175,6 +177,11 @@ pub struct MeshVertex {
 pub enum MeshBlendMode {
     Normal,
     Add,
+    Subtract,
+    Multiply,
+    Screen,
+    Erase,
+    Invert,
 }
 
 /// Blend of a Skin Scene triangle list. A premultiplied-alpha texture is un-premultiplied

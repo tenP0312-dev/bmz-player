@@ -888,11 +888,21 @@ fn fs_multiply_alpha(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// Skin Scene triangle list: `[x, y, 0, w]` (normalized canvas, top-origin) + uv + color mul/add.
-pub(super) const MESH_VERTEX_FLOATS: usize = 14;
+/// Skin Scene triangle list: `[x, y, 0, w]` + uv + color mul/add + hsl.
+pub(super) const MESH_VERTEX_FLOATS: usize = 17;
 pub(super) const MESH_VERTEX_BYTES: usize = MESH_VERTEX_FLOATS * std::mem::size_of::<f32>();
-/// `mesh_pipeline_index` の取りうる数。
-pub(super) const MESH_PIPELINE_COUNT: usize = 4;
+/// 合成 7 種 × 乗算済みアルファの有無。`mesh_pipeline_index` の取りうる数。
+pub(super) const MESH_PIPELINE_COUNT: usize = 14;
+
+const MESH_MODES: [MeshBlendMode; 7] = [
+    MeshBlendMode::Normal,
+    MeshBlendMode::Add,
+    MeshBlendMode::Subtract,
+    MeshBlendMode::Multiply,
+    MeshBlendMode::Screen,
+    MeshBlendMode::Erase,
+    MeshBlendMode::Invert,
+];
 
 pub(super) const MESH_SHADER: &str = r#"
 @group(0) @binding(0)
@@ -905,6 +915,7 @@ struct VertexOutput {
     @location(0) uv: vec2<f32>,
     @location(1) mul: vec4<f32>,
     @location(2) add: vec4<f32>,
+    @location(3) hsl: vec3<f32>,
 };
 
 @vertex
@@ -913,6 +924,7 @@ fn vs_main(
     @location(1) uv: vec2<f32>,
     @location(2) mul: vec4<f32>,
     @location(3) add: vec4<f32>,
+    @location(4) hsl: vec3<f32>,
 ) -> VertexOutput {
     // x / y are already divided by w. Multiplying them back keeps clip-space W so the
     // rasterizer interpolates the UV perspective-correctly.
@@ -922,68 +934,166 @@ fn vs_main(
     out.uv = uv;
     out.mul = mul;
     out.add = add;
+    out.hsl = hsl;
     return out;
 }
 
-// texture -> clamp(rgba * mul + add). Straight alpha in, straight alpha out.
+fn rgb_to_hsl(color: vec3<f32>) -> vec3<f32> {
+    let maximum = max(max(color.r, color.g), color.b);
+    let minimum = min(min(color.r, color.g), color.b);
+    let lightness = (maximum + minimum) * 0.5;
+    let delta = maximum - minimum;
+    if delta < 0.000001 {
+        return vec3<f32>(0.0, 0.0, lightness);
+    }
+    let saturation = delta / (1.0 - abs(2.0 * lightness - 1.0));
+    var hue: f32;
+    if maximum == color.r {
+        let sector = (color.g - color.b) / delta;
+        hue = sector - 6.0 * floor(sector / 6.0);
+    } else if maximum == color.g {
+        hue = (color.b - color.r) / delta + 2.0;
+    } else {
+        hue = (color.r - color.g) / delta + 4.0;
+    }
+    return vec3<f32>(fract(hue / 6.0), clamp(saturation, 0.0, 1.0), lightness);
+}
+
+fn hue_to_rgb(p: f32, q: f32, hue: f32) -> f32 {
+    let t = fract(hue);
+    if t < 1.0 / 6.0 {
+        return p + (q - p) * 6.0 * t;
+    }
+    if t < 1.0 / 2.0 {
+        return q;
+    }
+    if t < 2.0 / 3.0 {
+        return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+    }
+    return p;
+}
+
+fn hsl_to_rgb(hsl: vec3<f32>) -> vec3<f32> {
+    if hsl.y < 0.000001 {
+        return vec3<f32>(hsl.z);
+    }
+    var q: f32;
+    if hsl.z < 0.5 {
+        q = hsl.z * (1.0 + hsl.y);
+    } else {
+        q = hsl.z + hsl.y - hsl.z * hsl.y;
+    }
+    let p = 2.0 * hsl.z - q;
+    return vec3<f32>(
+        hue_to_rgb(p, q, hsl.x + 1.0 / 3.0),
+        hue_to_rgb(p, q, hsl.x),
+        hue_to_rgb(p, q, hsl.x - 1.0 / 3.0),
+    );
+}
+
+// texture -> (un-premultiply) -> HSL shift -> clamp(rgba * mul + add)
+fn shade(input: VertexOutput, unpremultiply: bool) -> vec4<f32> {
+    let texel = textureSample(image_texture, image_sampler, input.uv);
+    var rgb = texel.rgb;
+    if unpremultiply && texel.a > 0.000001 {
+        rgb = texel.rgb / texel.a;
+    }
+    if any(input.hsl != vec3<f32>(0.0)) {
+        var hsl = rgb_to_hsl(rgb);
+        hsl = vec3<f32>(
+            fract(hsl.x + input.hsl.x),
+            clamp(hsl.y + input.hsl.y, 0.0, 1.0),
+            clamp(hsl.z + input.hsl.z, 0.0, 1.0),
+        );
+        rgb = hsl_to_rgb(hsl);
+    }
+    return clamp(vec4<f32>(rgb, texel.a) * input.mul + input.add, vec4<f32>(0.0), vec4<f32>(1.0));
+}
+
+// Straight alpha in, straight alpha out.
 @fragment
 fn fs_straight(input: VertexOutput) -> @location(0) vec4<f32> {
-    let texel = textureSample(image_texture, image_sampler, input.uv);
-    return clamp(texel * input.mul + input.add, vec4<f32>(0.0), vec4<f32>(1.0));
+    return shade(input, false);
+}
+
+// Straight alpha in, premultiplied out (multiply / screen).
+@fragment
+fn fs_out_premultiplied(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = shade(input, false);
+    return vec4<f32>(color.rgb * color.a, color.a);
 }
 
 // A premultiplied-alpha texture is un-premultiplied first and written back premultiplied.
 @fragment
 fn fs_premultiplied(input: VertexOutput) -> @location(0) vec4<f32> {
-    let texel = textureSample(image_texture, image_sampler, input.uv);
-    var rgb = texel.rgb;
-    if texel.a > 0.000001 {
-        rgb = texel.rgb / texel.a;
-    }
-    let color = clamp(vec4<f32>(rgb, texel.a) * input.mul + input.add, vec4<f32>(0.0), vec4<f32>(1.0));
+    let color = shade(input, true);
     return vec4<f32>(color.rgb * color.a, color.a);
+}
+
+// invert: the blend factors read the source color, which is the alpha.
+@fragment
+fn fs_invert(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = shade(input, false);
+    return vec4<f32>(vec3<f32>(color.a), color.a);
+}
+
+@fragment
+fn fs_invert_premultiplied(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = shade(input, true);
+    return vec4<f32>(vec3<f32>(color.a), color.a);
 }
 "#;
 
 pub(super) fn mesh_pipeline_index(blend: MeshBlend) -> usize {
-    let mode = match blend.mode {
-        MeshBlendMode::Normal => 0,
-        MeshBlendMode::Add => 1,
-    };
+    let mode = MESH_MODES.iter().position(|mode| *mode == blend.mode).unwrap_or(0);
     mode * 2 + usize::from(blend.premultiplied)
 }
 
-/// Arena oraja `ProjectiveBatch.applyBlend`: the source factor is `SRC_ALPHA`, or `ONE` when the
-/// output is premultiplied. Normal keeps the destination `1 - src_alpha`; Add accumulates.
-fn mesh_blend_state(blend: MeshBlend) -> wgpu::BlendState {
-    let source =
-        if blend.premultiplied { wgpu::BlendFactor::One } else { wgpu::BlendFactor::SrcAlpha };
-    match blend.mode {
-        MeshBlendMode::Normal => wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: source,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
-            },
-            alpha: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::One,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
-            },
-        },
-        MeshBlendMode::Add => wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: source,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            },
-            alpha: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::One,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            },
-        },
+fn mesh_fragment_entry(blend: MeshBlend) -> &'static str {
+    match (blend.mode, blend.premultiplied) {
+        (MeshBlendMode::Invert, false) => "fs_invert",
+        (MeshBlendMode::Invert, true) => "fs_invert_premultiplied",
+        (MeshBlendMode::Multiply | MeshBlendMode::Screen, false) => "fs_out_premultiplied",
+        (_, true) => "fs_premultiplied",
+        (_, false) => "fs_straight",
     }
+}
+
+/// Arena oraja `ProjectiveBatch.applyBlend`. The source factor is `SRC_ALPHA`, or `ONE` when the
+/// output is premultiplied (a premultiplied texture, multiply, or screen).
+fn mesh_blend_state(blend: MeshBlend) -> wgpu::BlendState {
+    use wgpu::BlendFactor::{Dst, One, OneMinusDst, OneMinusSrc, OneMinusSrcAlpha, SrcAlpha, Zero};
+    use wgpu::BlendOperation::{Add, ReverseSubtract};
+    let output_premultiplied = blend.premultiplied
+        || matches!(blend.mode, MeshBlendMode::Multiply | MeshBlendMode::Screen);
+    let source = if output_premultiplied { One } else { SrcAlpha };
+    let component = |src_factor, dst_factor, operation| wgpu::BlendComponent {
+        src_factor,
+        dst_factor,
+        operation,
+    };
+    let (color, alpha) = match blend.mode {
+        MeshBlendMode::Normal => {
+            (component(source, OneMinusSrcAlpha, Add), component(One, OneMinusSrcAlpha, Add))
+        }
+        MeshBlendMode::Add => (component(source, One, Add), component(One, One, Add)),
+        MeshBlendMode::Subtract => {
+            (component(source, One, ReverseSubtract), component(One, OneMinusSrcAlpha, Add))
+        }
+        MeshBlendMode::Multiply => {
+            (component(Dst, OneMinusSrcAlpha, Add), component(One, OneMinusSrcAlpha, Add))
+        }
+        MeshBlendMode::Screen => {
+            (component(One, OneMinusSrc, Add), component(One, OneMinusSrcAlpha, Add))
+        }
+        MeshBlendMode::Erase => {
+            (component(Zero, OneMinusSrcAlpha, Add), component(Zero, OneMinusSrcAlpha, Add))
+        }
+        MeshBlendMode::Invert => {
+            (component(OneMinusDst, OneMinusSrc, Add), component(One, OneMinusSrcAlpha, Add))
+        }
+    };
+    wgpu::BlendState { color, alpha }
 }
 
 pub(super) fn create_mesh_pipelines(
@@ -995,8 +1105,20 @@ pub(super) fn create_mesh_pipelines(
         label: Some("bmz-render scene mesh shader"),
         source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(MESH_SHADER)),
     });
+    let attribute = |offset: u64, shader_location: u32, format| wgpu::VertexAttribute {
+        offset,
+        shader_location,
+        format,
+    };
+    let attributes = [
+        attribute(0, 0, wgpu::VertexFormat::Float32x4),
+        attribute(16, 1, wgpu::VertexFormat::Float32x2),
+        attribute(24, 2, wgpu::VertexFormat::Float32x4),
+        attribute(40, 3, wgpu::VertexFormat::Float32x4),
+        attribute(56, 4, wgpu::VertexFormat::Float32x3),
+    ];
     let mut pipelines = Vec::with_capacity(MESH_PIPELINE_COUNT);
-    for mode in [MeshBlendMode::Normal, MeshBlendMode::Add] {
+    for mode in MESH_MODES {
         for premultiplied in [false, true] {
             let blend = MeshBlend { mode, premultiplied };
             debug_assert_eq!(mesh_pipeline_index(blend), pipelines.len());
@@ -1010,37 +1132,12 @@ pub(super) fn create_mesh_pipelines(
                     buffers: &[wgpu::VertexBufferLayout {
                         array_stride: MESH_VERTEX_BYTES as u64,
                         step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &[
-                            wgpu::VertexAttribute {
-                                offset: 0,
-                                shader_location: 0,
-                                format: wgpu::VertexFormat::Float32x4,
-                            },
-                            wgpu::VertexAttribute {
-                                offset: 16,
-                                shader_location: 1,
-                                format: wgpu::VertexFormat::Float32x2,
-                            },
-                            wgpu::VertexAttribute {
-                                offset: 24,
-                                shader_location: 2,
-                                format: wgpu::VertexFormat::Float32x4,
-                            },
-                            wgpu::VertexAttribute {
-                                offset: 40,
-                                shader_location: 3,
-                                format: wgpu::VertexFormat::Float32x4,
-                            },
-                        ],
+                        attributes: &attributes,
                     }],
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some(if premultiplied {
-                        "fs_premultiplied"
-                    } else {
-                        "fs_straight"
-                    }),
+                    entry_point: Some(mesh_fragment_entry(blend)),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,

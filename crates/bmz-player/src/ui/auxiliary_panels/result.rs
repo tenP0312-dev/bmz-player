@@ -233,6 +233,8 @@ fn not_sent_key(reason: crate::nonstop_ir::NotSent) -> &'static str {
         N::Autoplay => "result-nonstop-ir-autoplay",
         N::Replay => "result-nonstop-ir-replay",
         N::Trial => "result-nonstop-ir-trial",
+        N::Assist => "result-nonstop-ir-assist",
+        N::JudgeNotEligible => "result-nonstop-ir-judge",
         N::Inconsistent => "result-nonstop-ir-inconsistent",
     }
 }

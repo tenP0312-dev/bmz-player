@@ -126,14 +126,12 @@ fn should_save_record(plan: &bmz_nonstop::MixPlan, autoplay: bool, replay: bool)
 fn nonstop_ir_send(
     plan: &bmz_nonstop::MixPlan,
     record: &bmz_nonstop::MixRecord,
-    completed: bool,
-    autoplay: bool,
-    replay: bool,
+    facts: crate::nonstop_ir::PlayFacts,
     factory: crate::nonstop_ir::ClientFactory,
 ) -> Option<Arc<crate::nonstop_ir::ScoreCell>> {
     use crate::nonstop_ir::{NotSent, ScoreCell, ScoreSendStatus, score_submission};
     plan.ir.as_ref()?;
-    Some(match score_submission(plan, record, completed, autoplay, replay) {
+    Some(match score_submission(plan, record, facts) {
         Ok(submission) => crate::nonstop_ir::spawn_score_submit(factory, submission, || {}),
         Err(NotSent::NotLinked) => return None,
         Err(reason) => ScoreCell::new(ScoreSendStatus::NotSent(reason)),
@@ -175,9 +173,14 @@ fn nonstop_finish(
     let ir = nonstop_ir_send(
         &play.plan,
         &record,
-        snapshot.completed,
-        snapshot.result.autoplay,
-        snapshot.replay_playback,
+        crate::nonstop_ir::PlayFacts {
+            completed: snapshot.completed,
+            autoplay: snapshot.result.autoplay,
+            replay: snapshot.replay_playback,
+            // 通常の IR 送信と同じ基準（アシスト・IR に送れない判定）
+            assist_allows_score: snapshot.assist.score_update_enabled(),
+            judge_ir_eligible: snapshot.judge_id.ir_eligible(),
+        },
         crate::nonstop_ir::production_factory(profile_paths.root_dir.clone()),
     );
     Some(Arc::new(NonstopFinished { record, previous_best, track_titles, saved, ir }))

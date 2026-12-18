@@ -29,6 +29,14 @@ fn linked_plan() -> MixPlan {
     recipe.to_plan("ir-abc-r2", Some(("abc", 2)), false, 1, |_| None).unwrap()
 }
 
+const OK: PlayFacts = PlayFacts {
+    completed: true,
+    autoplay: false,
+    replay: false,
+    assist_allows_score: true,
+    judge_ir_eligible: true,
+};
+
 fn tally(notes: u32, pg: u32, gr: u32, gd: u32, bd: u32, pr: u32) -> TrackTally {
     TrackTally {
         notes,
@@ -86,7 +94,7 @@ fn wait<T>(mut check: impl FnMut() -> Option<T>) -> T {
 #[test]
 fn a_finished_plain_play_of_a_linked_set_is_sent_with_the_contract_numbers() {
     let plan = linked_plan();
-    let s = score_submission(&plan, &record(), true, false, false).unwrap();
+    let s = score_submission(&plan, &record(), OK).unwrap();
     assert_eq!((s.id.as_str(), s.revision), ("abc", 2));
     assert_eq!(s.identity, plan.ir.as_ref().unwrap().identity);
     assert_eq!(s.notes, 300);
@@ -104,19 +112,70 @@ fn a_finished_plain_play_of_a_linked_set_is_sent_with_the_contract_numbers() {
 fn plays_that_must_not_be_sent_say_why() {
     let linked = linked_plan();
     let rec = record();
-    assert_eq!(score_submission(&base_plan(), &rec, true, false, false), Err(NotSent::NotLinked));
-    assert_eq!(score_submission(&linked, &rec, false, false, false), Err(NotSent::Incomplete));
-    assert_eq!(score_submission(&linked, &rec, true, true, false), Err(NotSent::Autoplay));
-    assert_eq!(score_submission(&linked, &rec, true, false, true), Err(NotSent::Replay));
+    assert_eq!(score_submission(&base_plan(), &rec, OK), Err(NotSent::NotLinked));
+    assert_eq!(
+        score_submission(&linked, &rec, PlayFacts { completed: false, ..OK }),
+        Err(NotSent::Incomplete)
+    );
+    assert_eq!(
+        score_submission(&linked, &rec, PlayFacts { autoplay: true, ..OK }),
+        Err(NotSent::Autoplay)
+    );
+    assert_eq!(
+        score_submission(&linked, &rec, PlayFacts { replay: true, ..OK }),
+        Err(NotSent::Replay)
+    );
     let mut edited = linked.clone();
     edited.tracks[0].in_ms = 500;
-    assert_eq!(score_submission(&edited, &rec, true, false, false), Err(NotSent::ContentChanged));
+    assert_eq!(score_submission(&edited, &rec, OK), Err(NotSent::ContentChanged));
     let mut bad = record();
     bad.ex_score += 1;
-    assert_eq!(score_submission(&linked, &bad, true, false, false), Err(NotSent::Inconsistent));
+    assert_eq!(score_submission(&linked, &bad, OK), Err(NotSent::Inconsistent));
     let mut short = record();
     short.tracks.pop();
-    assert_eq!(score_submission(&linked, &short, true, false, false), Err(NotSent::Inconsistent));
+    assert_eq!(score_submission(&linked, &short, OK), Err(NotSent::Inconsistent));
+}
+
+#[test]
+fn assisted_plays_and_judges_that_normal_ir_refuses_are_not_sent() {
+    let linked = linked_plan();
+    let rec = record();
+    // 通常の IR 送信と同じ基準（アシスト・IR に送れない判定）。それぞれ単独でも送らない
+    assert_eq!(
+        score_submission(&linked, &rec, PlayFacts { assist_allows_score: false, ..OK }),
+        Err(NotSent::Assist)
+    );
+    assert_eq!(
+        score_submission(&linked, &rec, PlayFacts { judge_ir_eligible: false, ..OK }),
+        Err(NotSent::JudgeNotEligible)
+    );
+    assert_eq!(
+        score_submission(
+            &linked,
+            &rec,
+            PlayFacts { assist_allows_score: false, judge_ir_eligible: false, ..OK }
+        ),
+        Err(NotSent::Assist)
+    );
+    // どちらも満たすなら送れる
+    assert!(score_submission(&linked, &rec, OK).is_ok());
+}
+
+#[test]
+fn the_criteria_are_the_same_functions_normal_ir_uses() {
+    use bmz_gameplay::judge_id::JudgeId;
+    use bmz_gameplay::rule::RuleMode;
+    // 通常の IR 送信が使う判定の関数と同じ結果になる（新しい判断を作らない）
+    for (judge, expected) in [
+        (JudgeId::Builtin(RuleMode::Beatoraja), true),
+        (JudgeId::Builtin(RuleMode::Lr2Oraja), true),
+        (JudgeId::Builtin(RuleMode::Dx), false),
+        (JudgeId::Plugin { id: "osu".into(), rule_revision: 1 }, false),
+    ] {
+        assert_eq!(judge.ir_eligible(), expected, "{judge:?}");
+    }
+    let plain = bmz_gameplay::session::AssistRuntime::default();
+    assert!(plain.score_update_enabled(), "no assist keeps the score eligible");
 }
 
 #[test]
@@ -125,11 +184,11 @@ fn a_trial_cut_of_a_linked_set_is_never_sent() {
     // 切り出した試聴・試奏のセットは、結び付きを引き継がない。
     let cut = bmz_nonstop::trial::from_song_trial(&linked, 0).unwrap();
     assert!(bmz_nonstop::trial::is_trial(&cut));
-    assert_eq!(score_submission(&cut, &record(), true, false, false), Err(NotSent::NotLinked));
+    assert_eq!(score_submission(&cut, &record(), OK), Err(NotSent::NotLinked));
     // 結び付きが残っていても、試聴・試奏の印があれば送らない。
     let mut marked = linked;
     marked.origin = cut.origin.clone();
-    assert_eq!(score_submission(&marked, &record(), true, false, false), Err(NotSent::Trial));
+    assert_eq!(score_submission(&marked, &record(), OK), Err(NotSent::Trial));
 }
 
 #[test]
@@ -140,7 +199,7 @@ fn submit_then_fetch_the_ranking_into_the_cell() {
             r#"{"ok":true,"scores":[{"player_name":"A","ex_score":500,"max_ex_score":600,"clear":6,"bad_poor":3,"played_at":1}]}"#,
         ),
     ]);
-    let s = score_submission(&linked_plan(), &record(), true, false, false).unwrap();
+    let s = score_submission(&linked_plan(), &record(), OK).unwrap();
     let cell = spawn_score_submit(factory(&base), s, || {});
     let status = wait(|| match cell.get() {
         ScoreSendStatus::Pending => None,
@@ -168,7 +227,7 @@ fn errors_are_kept_in_the_cell_and_not_retried() {
     ] {
         let (base, seen) =
             fake_server(vec![reply_status(status, &format!(r#"{{"ok":false,"error":"{code}"}}"#))]);
-        let s = score_submission(&linked_plan(), &record(), true, false, false).unwrap();
+        let s = score_submission(&linked_plan(), &record(), OK).unwrap();
         let cell = spawn_score_submit(factory(&base), s, || {});
         let got = wait(|| match cell.get() {
             ScoreSendStatus::Pending => None,
@@ -182,7 +241,7 @@ fn errors_are_kept_in_the_cell_and_not_retried() {
 
 #[test]
 fn a_network_failure_leaves_a_failed_status_only() {
-    let s = score_submission(&linked_plan(), &record(), true, false, false).unwrap();
+    let s = score_submission(&linked_plan(), &record(), OK).unwrap();
     let cell = spawn_score_submit(factory("http://127.0.0.1:1"), s, || {});
     let got = wait(|| match cell.get() {
         ScoreSendStatus::Pending => None,

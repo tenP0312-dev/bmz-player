@@ -254,6 +254,12 @@ pub enum NotSent {
     Replay,
     /// 編集画面の試聴・試奏。
     Trial,
+    /// クリア扱いが変わるアシスト（判定幅のカスタム・AUTO SCRATCH・LN や地雷の追加など）を使った。
+    /// 通常の IR 送信と同じ基準（`AssistRuntime::score_update_enabled`）。
+    Assist,
+    /// IR に送れない判定（DX MODE・判定プラグイン）。通常の IR 送信と同じ基準
+    /// （`JudgeId::ir_eligible`）。
+    JudgeNotEligible,
     /// 結果の内訳が合わない（送らない）。
     Inconsistent,
 }
@@ -273,14 +279,26 @@ fn gauge_id(name: &str) -> u8 {
     }
 }
 
+/// プレイの事実（送るかどうかの判断に使う）。
+#[derive(Debug, Clone, Copy)]
+pub struct PlayFacts {
+    /// 最後まで遊んだ。
+    pub completed: bool,
+    pub autoplay: bool,
+    pub replay: bool,
+    /// アシストを使っていない（`AssistRuntime::score_update_enabled`）。通常の IR 送信と同じ基準。
+    pub assist_allows_score: bool,
+    /// 判定が IR に送れるもの（`JudgeId::ir_eligible`）。通常の IR 送信と同じ基準。
+    pub judge_ir_eligible: bool,
+}
+
 /// 通しプレイの結果から、送るスコアを作る。送れないときは理由を返す。
 pub fn score_submission(
     plan: &MixPlan,
     record: &MixRecord,
-    completed: bool,
-    autoplay: bool,
-    replay: bool,
+    facts: PlayFacts,
 ) -> Result<ScoreSubmission, NotSent> {
+    let PlayFacts { completed, autoplay, replay, assist_allows_score, judge_ir_eligible } = facts;
     let link = plan.ir.as_ref().ok_or(NotSent::NotLinked)?;
     if bmz_nonstop::trial::is_trial(plan) {
         return Err(NotSent::Trial);
@@ -290,6 +308,12 @@ pub fn score_submission(
     }
     if replay {
         return Err(NotSent::Replay);
+    }
+    if !assist_allows_score {
+        return Err(NotSent::Assist);
+    }
+    if !judge_ir_eligible {
+        return Err(NotSent::JudgeNotEligible);
     }
     if !completed {
         return Err(NotSent::Incomplete);

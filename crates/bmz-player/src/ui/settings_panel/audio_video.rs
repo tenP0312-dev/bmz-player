@@ -384,6 +384,14 @@ pub(super) fn build_audio_video_settings_sections(
             tr!(text, "settings-video-background-fps"),
             AppSettingsEntryId::VideoBackgroundFps.description_key(),
         );
+        ui.add(
+            egui::Slider::new(&mut config.video.prepare_fps, 0..=120)
+                .text(tr!(text, "settings-video-prepare-fps")),
+        )
+        .info(
+            tr!(text, "settings-video-prepare-fps"),
+            AppSettingsEntryId::VideoPrepareFps.description_key(),
+        );
         let available_renderer_backends = available_renderer_backends();
         if !available_renderer_backends.contains(&config.video.renderer) {
             config.video.renderer = RendererBackend::Auto;

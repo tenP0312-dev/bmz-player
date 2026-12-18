@@ -256,6 +256,14 @@ pub(super) fn build_library_settings_sections(
             tr!(text, "settings-select-scroll-repeat"),
             AppSettingsEntryId::SelectScrollDurationHigh.description_key(),
         );
+        ui.add(
+            egui::Slider::new(&mut config.select.max_search_results, 0..=1000)
+                .text(tr!(text, "settings-select-max-search-results")),
+        )
+        .info(
+            tr!(text, "settings-select-max-search-results"),
+            AppSettingsEntryId::SelectMaxSearchResults.description_key(),
+        );
     });
 
     SettingsSection::new(SettingsPage::Select, tr!(text, "settings-tables-title"))

@@ -587,3 +587,25 @@ fn accept_unfocused_input_defaults_off_and_round_trips() {
     let reloaded: AppConfig = toml::from_str(&toml::to_string(&enabled).unwrap()).unwrap();
     assert!(reloaded.input.accept_unfocused_input);
 }
+
+#[test]
+fn p1_misc_settings_default_to_the_previous_behavior() {
+    let config = AppConfig::default();
+    assert_eq!(config.select.max_search_results, 0, "0 is unlimited");
+    assert_eq!(config.video.prepare_fps, 0, "0 keeps the target FPS");
+    assert!(!config.screenshot.sound);
+    assert_eq!(config.screenshot.sound_volume, 50);
+
+    // 既存の設定ファイルにキーが無くても、同じ既定値で読み込む。
+    let mut legacy = toml::Value::try_from(&config).unwrap();
+    legacy["select"].as_table_mut().unwrap().remove("max_search_results");
+    legacy["video"].as_table_mut().unwrap().remove("prepare_fps");
+    let screenshot = legacy["screenshot"].as_table_mut().unwrap();
+    screenshot.remove("sound");
+    screenshot.remove("sound_volume");
+    let loaded: AppConfig = legacy.try_into().unwrap();
+    assert_eq!(loaded.select.max_search_results, 0);
+    assert_eq!(loaded.video.prepare_fps, 0);
+    assert!(!loaded.screenshot.sound);
+    assert_eq!(loaded.screenshot.sound_volume, 50);
+}

@@ -157,6 +157,17 @@ pub(super) fn build_integration_settings_sections(
                     "settings-info-screenshot-clipboard",
                 );
             });
+            ui.checkbox(&mut config.screenshot.sound, tr!(text, "settings-screenshot-sound"))
+                .info(tr!(text, "settings-screenshot-sound"), "settings-info-screenshot-sound");
+            ui.add_enabled(
+                config.screenshot.sound,
+                egui::Slider::new(&mut config.screenshot.sound_volume, 0..=100)
+                    .text(tr!(text, "settings-screenshot-sound-volume")),
+            )
+            .info(
+                tr!(text, "settings-screenshot-sound-volume"),
+                "settings-info-screenshot-sound-volume",
+            );
         });
 
     SettingsSection::for_heading(SettingsHeading::InputDevices, text)

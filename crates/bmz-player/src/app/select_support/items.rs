@@ -286,16 +286,24 @@ fn build_select_items_for_stack_with_startup(
             )?
         }
         Some(path) if path.starts_with(SEARCH_PATH_PREFIX) => match parse_search_query(path) {
-            Some(query) => load_select_items_for_search_for_rule_mode_with_filters(
-                boot.library_db,
-                boot.score_db,
-                query,
-                boot.profile_config.play.ln_mode_policy,
-                boot.profile_config.play.rule_mode,
-                &active_table_sources,
-                Some(&active_song_roots),
-                Some(&active_table_sources),
-            )?,
+            Some(query) => {
+                let mut items = load_select_items_for_search_for_rule_mode_with_filters(
+                    boot.library_db,
+                    boot.score_db,
+                    query,
+                    boot.profile_config.play.ln_mode_policy,
+                    boot.profile_config.play.rule_mode,
+                    &active_table_sources,
+                    Some(&active_song_roots),
+                    Some(&active_table_sources),
+                )?;
+                // 0 は無制限。上限は表示する件数だけを切り、検索自体は変えない。
+                let limit = boot.app_config.select.max_search_results;
+                if limit > 0 {
+                    items.truncate(limit as usize);
+                }
+                items
+            }
             None => Vec::new(),
         },
         Some(path) if parse_same_folder_path(path).is_some() => {

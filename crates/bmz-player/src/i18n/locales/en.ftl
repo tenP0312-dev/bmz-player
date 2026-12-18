@@ -2251,3 +2251,13 @@ toast-result-export-video-queued = Added the video to the export queue
 toast-result-export-video-failed = Could not queue the video
 toast-result-export-video-unsupported = Videos can be saved only from a normal play result (not autoplay, replay or course)
 toast-result-export-video-slots-full = All 4 replay slots hold other replays. Save this play to a slot first (the number keys), then try again
+settings-select-max-search-results = Max search results (0 = no limit)
+settings-entry-description-select-max-search-results = Limits how many songs a search shows. 0 means no limit. The search itself is unchanged; only the list is cut.
+settings-video-prepare-fps = Loading FPS (0 = off)
+settings-entry-description-video-prepare-fps = Lowers the frame rate while a song is loading on the decide screen, to leave CPU for loading. 0 keeps the target FPS. It never raises a lower target FPS.
+profile-input-analog-scroll-enabled = Scroll with analog turntable
+settings-entry-description-analog-scroll-enabled = ON scrolls the select and result lists by how far the analog turntable turns. OFF treats a turn as a direction button press. Play is not affected.
+settings-screenshot-sound = Screenshot sound
+settings-info-screenshot-sound = Plays a sound when a screenshot is taken (default: off). The sound is screenshot.wav (or .ogg etc.) in the system sound set; nothing plays if the file is missing.
+settings-screenshot-sound-volume = Screenshot sound volume
+settings-info-screenshot-sound-volume = Volume of the screenshot sound, 0 to 100. It is multiplied by the master and system SE volume.

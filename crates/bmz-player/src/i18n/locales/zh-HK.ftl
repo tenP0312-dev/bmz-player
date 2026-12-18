@@ -2240,3 +2240,13 @@ toast-result-export-video-queued = Added the video to the export queue
 toast-result-export-video-failed = Could not queue the video
 toast-result-export-video-unsupported = Videos can be saved only from a normal play result (not autoplay, replay or course)
 toast-result-export-video-slots-full = All 4 replay slots hold other replays. Save this play to a slot first (the number keys), then try again
+settings-select-max-search-results = 搜尋結果最大數量（0 = 不限）
+settings-entry-description-select-max-search-results = 搜尋時顯示的歌曲數量上限。0 表示不限。搜尋本身不變，只截斷清單。
+settings-video-prepare-fps = 載入時 FPS（0 = 不使用）
+settings-entry-description-video-prepare-fps = 在決定畫面載入歌曲期間降低幀率，把 CPU 留給載入。0 表示維持目標 FPS。不會高於目標 FPS。
+profile-input-analog-scroll-enabled = 用類比轉盤捲動
+settings-entry-description-analog-scroll-enabled = 開啟時，選曲與結果清單依類比轉盤的轉動量捲動。關閉時，把轉動當作方向鍵按下。遊玩中不受影響。
+settings-screenshot-sound = 截圖音效
+settings-info-screenshot-sound = 截圖時播放聲音（預設關閉）。聲音為系統音效集中的 screenshot.wav（也可用 .ogg 等），沒有該檔案則不播放。
+settings-screenshot-sound-volume = 截圖音效音量
+settings-info-screenshot-sound-volume = 截圖音效的音量（0～100）。會乘以主音量與系統 SE 音量。

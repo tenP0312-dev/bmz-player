@@ -87,7 +87,13 @@ impl WinitApp {
 
     fn current_frame_pacing_state(&self) -> FramePacingState {
         let configured_limit = if self.ui.focused {
-            self.boot.app_config.video.target_fps
+            let preparing =
+                self.play.pending_decide.is_some() || self.play.pending_play_start.is_some();
+            loading_frame_limit(
+                self.boot.app_config.video.target_fps,
+                self.boot.app_config.video.prepare_fps,
+                preparing,
+            )
         } else {
             self.boot.app_config.video.frame_limit_in_background
         };
@@ -1496,5 +1502,30 @@ mod select_scene_timer_tests {
         assert!(should_arm_select_scene_timers(true, false, Some(RenderSurfaceStatus::Rendered)));
         assert!(!should_arm_select_scene_timers(true, true, Some(RenderSurfaceStatus::Rendered)));
         assert!(!should_arm_select_scene_timers(false, false, Some(RenderSurfaceStatus::Rendered)));
+    }
+}
+
+/// 演奏の読み込み中だけ FPS の上限を下げる。`prepare` が 0（既定）なら目標 FPS のまま。
+/// 目標 FPS が 0（無制限）のときは `prepare` を上限にする。目標より高くはしない。
+fn loading_frame_limit(target: u32, prepare: u32, preparing: bool) -> u32 {
+    if preparing && prepare > 0 && (target == 0 || prepare < target) { prepare } else { target }
+}
+
+#[cfg(test)]
+mod loading_frame_limit_tests {
+    use super::loading_frame_limit;
+
+    #[test]
+    fn loading_limit_is_off_by_default_and_never_raises_the_target() {
+        // 既定（0）は読み込み中も変えない。
+        assert_eq!(loading_frame_limit(240, 0, true), 240);
+        assert_eq!(loading_frame_limit(0, 0, true), 0);
+        // 読み込み中だけ下げる。
+        assert_eq!(loading_frame_limit(240, 30, true), 30);
+        assert_eq!(loading_frame_limit(240, 30, false), 240);
+        // 無制限の目標は、読み込み中の上限で抑える。
+        assert_eq!(loading_frame_limit(0, 30, true), 30);
+        // 目標より高い値では上げない。
+        assert_eq!(loading_frame_limit(60, 120, true), 60);
     }
 }

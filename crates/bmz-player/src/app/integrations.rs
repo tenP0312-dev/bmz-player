@@ -353,6 +353,25 @@ impl WinitApp {
         }
     }
 
+    /// システムSEの音量に `gain`（0.0〜1.0）を掛けて鳴らす。
+    pub(super) fn play_system_sound_scaled(
+        &self,
+        sound_type: crate::system_sound::SoundType,
+        gain: f32,
+    ) {
+        if let Some(manager) = &self.audio.system_sound {
+            manager.play_with_master_gain(
+                sound_type,
+                system_sound_volume_from_mix(
+                    &self.boot.profile_config.audio_mix,
+                    manager.is_bgm(sound_type),
+                ) * gain.clamp(0.0, 1.0),
+                1.0,
+            );
+            self.start_audio_output_stream();
+        }
+    }
+
     pub(super) fn result_skin_audio_volumes(&self) -> (f32, f32) {
         let mix = &self.boot.profile_config.audio_mix;
         let master = crate::config::play::volume_unit_to_f32(mix.master_volume);

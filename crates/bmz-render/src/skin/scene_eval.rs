@@ -4,9 +4,12 @@
 //! 時間・instance・変形・色は Arena oraja の `SceneClock` / `SceneEvaluator` と同じ式で、
 //! 行列は列優先（`m[col * 4 + row]`）の 4x4 float です。
 //!
-//! 段階3の範囲: メッシュ、`affine2` / `affine3` / `trs`、`colorTrack`、normal / add、
-//! 時間・instance・depth、root の写し。`focal` のカメラ・`clipRectTrack`・normal / add 以外の合成・
-//! HSL を使う leaf は、まだ描かずに飛ばす（段階4で追加する）。
+//! メッシュ、`affine2` / `affine3` / `trs`、`colorTrack`（HSL を含む）、全 7 種の合成、`orthographic` /
+//! `focal` のカメラ、`clipRectTrack`（入れ子を含む）、時間・instance・depth、root の写しに対応する。
+//!
+//! マスクは、投影した矩形が全て軸に平行なら scissor（`PushClip`）、そうでなければ三角形を CPU で
+//! 凸四角形に切り取る。Arena oraja の stencil と同じ「hard mask」の結果になり、stencil 用の
+//! render target を追加しなくてよい。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -91,6 +94,12 @@ fn floor_to_i64(value: f64) -> i64 {
     }
 }
 
+/// `focal` のカメラの後ろ（または焦点距離が 0 以下）にある図形を落とす閾値。
+const CAMERA_EPSILON: f32 = 0.0001;
+/// 投影したマスクの矩形が軸に平行と見なす誤差（skin の pixel）。
+const AXIS_EPSILON: f32 = 0.01;
+const DEFAULT_CAMERA: [f32; 4] = [0.0, 0.0, -1.0, 1.0];
+
 #[derive(Clone, Copy)]
 struct Level {
     world: Mat,
@@ -98,10 +107,56 @@ struct Level {
     add: [f32; 4],
     hsl: [f32; 3],
     focal: bool,
+    /// 中心 xyz と焦点距離。
+    camera: [f32; 4],
+    /// `Batcher::masks` のうち、この level で有効な数。
     masks: usize,
 }
 
-/// 評価結果を、同じ texture / blend ごとの連続した三角形リストにまとめる。
+/// `clipRectTrack` が作る hard mask。矩形は `world` の局所座標で、camera の投影を通す。
+#[derive(Clone, Copy)]
+struct Mask {
+    world: Mat,
+    rect: [f32; 4],
+    focal: bool,
+    camera: [f32; 4],
+}
+
+/// 画面（skin の pixel）上の頂点。`w` は clip-space W（遠近の UV 補間に使う）。
+#[derive(Clone, Copy)]
+struct ClipVertex {
+    x: f32,
+    y: f32,
+    w: f32,
+    u: f32,
+    v: f32,
+}
+
+/// 投影した点。`focal` は `w = (z - cz) / f`、画面座標は `(cx*w + x - cx) / w`。
+/// カメラの後ろ（`z - cz <= 0.0001`）や焦点距離が 0 以下では `None`。
+fn project(point: [f32; 3], focal: bool, camera: [f32; 4]) -> Option<(f32, f32, f32)> {
+    if !focal {
+        return Some((point[0], point[1], 1.0));
+    }
+    let denominator = point[2] - camera[2];
+    if denominator <= CAMERA_EPSILON || camera[3] <= 0.0 {
+        return None;
+    }
+    let w = denominator / camera[3];
+    let x = camera[0] * w + point[0] - camera[0];
+    let y = camera[1] * w + point[1] - camera[1];
+    Some((x / w, y / w, w))
+}
+
+fn transform_point(matrix: &Mat, x: f32, y: f32, z: f32) -> [f32; 3] {
+    [
+        matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12],
+        matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13],
+        matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14],
+    ]
+}
+
+/// 評価結果を、同じ texture / blend / マスクごとの連続した三角形リストにまとめる。
 struct Batcher<'a> {
     scene: &'a SceneDocument,
     texture_ids: &'a [Option<SkinTextureId>],
@@ -109,9 +164,16 @@ struct Batcher<'a> {
     skin_width: f32,
     skin_height: f32,
     top_left: bool,
+    /// 有効な `clipRectTrack`（入れ子の外側から順）。
+    masks: Vec<Mask>,
     items: Vec<SkinRenderItem>,
     pending: Vec<MeshVertex>,
     pending_key: Option<(SkinTextureId, ImageSampling, MeshBlend)>,
+    /// 軸に平行なマスクで開いている scissor（左・下・右・上、skin の pixel）。
+    clip: Option<[f32; 4]>,
+    scratch: Vec<ClipVertex>,
+    polygon: Vec<ClipVertex>,
+    cut: Vec<ClipVertex>,
 }
 
 impl Batcher<'_> {
@@ -127,15 +189,61 @@ impl Batcher<'_> {
         self.items.push(SkinRenderItem::Mesh { texture, sampling, blend, vertices });
     }
 
-    fn leaf(&mut self, instance: &SceneInstance, level: &Level) {
-        // 段階4で扱う機能は、描かずに飛ばす。
-        if level.focal || level.masks > 0 || level.hsl != [0.0; 3] {
+    fn set_clip(&mut self, clip: Option<[f32; 4]>) {
+        if self.clip == clip {
             return;
         }
+        self.flush();
+        if self.clip.is_some() {
+            self.items.push(SkinRenderItem::PopClip);
+        }
+        if let Some([left, bottom, right, top]) = clip {
+            self.items.push(SkinRenderItem::PushClip {
+                rect: Rect {
+                    x: left / self.skin_width,
+                    y: 1.0 - top / self.skin_height,
+                    width: (right - left) / self.skin_width,
+                    height: (top - bottom) / self.skin_height,
+                },
+            });
+        }
+        self.clip = clip;
+    }
+
+    fn finish(mut self) -> Vec<SkinRenderItem> {
+        self.set_clip(None);
+        self.flush();
+        self.items
+    }
+
+    /// 投影したマスクの矩形（skin の pixel 上の 4 隅）。カメラの後ろなら `None`。
+    fn mask_quad(&self, mask: &Mask) -> Option<[(f32, f32); 4]> {
+        let [x, y, width, height] = mask.rect;
+        let mut quad = [(0.0, 0.0); 4];
+        for (i, corner) in quad.iter_mut().enumerate() {
+            let cx = x + if i == 1 || i == 2 { width } else { 0.0 };
+            let cy = y + if i >= 2 { height } else { 0.0 };
+            let world = transform_point(&mask.world, cx, cy, 0.0);
+            let (px, py, _) = project(world, mask.focal, mask.camera)?;
+            *corner = self.to_screen(px, py);
+        }
+        Some(quad)
+    }
+
+    fn to_screen(&self, x: f32, y: f32) -> (f32, f32) {
+        let root = &self.root;
+        (root[0] * x + root[4] * y + root[12], root[1] * x + root[5] * y + root[13])
+    }
+
+    fn leaf(&mut self, instance: &SceneInstance, level: &Level) {
         let mode = match instance.blend {
             SceneBlend::Normal => MeshBlendMode::Normal,
             SceneBlend::Add => MeshBlendMode::Add,
-            _ => return,
+            SceneBlend::Subtract => MeshBlendMode::Subtract,
+            SceneBlend::Multiply => MeshBlendMode::Multiply,
+            SceneBlend::Screen => MeshBlendMode::Screen,
+            SceneBlend::Erase => MeshBlendMode::Erase,
+            SceneBlend::Invert => MeshBlendMode::Invert,
         };
         let Some(texture) = self.texture_ids.get(instance.ref_index).copied().flatten() else {
             return;
@@ -149,12 +257,6 @@ impl Batcher<'_> {
         } else {
             ImageSampling::Nearest
         };
-        let key = (texture, sampling, blend);
-        if self.pending_key != Some(key) {
-            self.flush();
-            self.pending_key = Some(key);
-        }
-        let model = multiply(&self.root, &level.world);
         let uv_rect = [
             instance.uv_rect.first().copied().unwrap_or(0.0),
             instance.uv_rect.get(1).copied().unwrap_or(0.0),
@@ -172,24 +274,153 @@ impl Batcher<'_> {
                     Indices::Unit,
                 ),
             };
-        let count = indices.len();
-        self.pending.reserve(count);
-        for position in 0..count {
+        if level.focal && level.camera[3] <= 0.0 {
+            return;
+        }
+        // 頂点を投影する。1 つでもカメラの後ろにあれば、この図形は描かない。
+        self.scratch.clear();
+        for position in 0..indices.len() {
             let vertex = indices.get(position);
             let (Some(p), Some(uv)) =
                 (positions.get(vertex * 3..vertex * 3 + 3), uvs.get(vertex * 2..vertex * 2 + 2))
             else {
                 continue;
             };
-            let x = model[0] * p[0] + model[4] * p[1] + model[8] * p[2] + model[12];
-            let y = model[1] * p[0] + model[5] * p[1] + model[9] * p[2] + model[13];
-            self.pending.push(MeshVertex {
-                // skin の pixel（bottom-left origin）を、正規化した canvas（top-origin）へ。
-                position: [x / self.skin_width, 1.0 - y / self.skin_height, 0.0, 1.0],
-                uv: [u0 + uv[0] * du, v0 + uv[1] * dv],
-                mul: level.mul,
-                add: level.add,
-            });
+            let world = transform_point(&level.world, p[0], p[1], p[2]);
+            let Some((x, y, w)) = project(world, level.focal, level.camera) else {
+                return;
+            };
+            let (x, y) = self.to_screen(x, y);
+            self.scratch.push(ClipVertex { x, y, w, u: u0 + uv[0] * du, v: v0 + uv[1] * dv });
+        }
+        // マスク: 軸に平行なら scissor、そうでなければ三角形をマスクの四角形で切り取る。
+        let mut clip = None;
+        let mut quads = [[(0.0, 0.0); 4]; MAX_MASKS];
+        let mask_count = level.masks.min(MAX_MASKS);
+        if mask_count > 0 {
+            let mut aligned = true;
+            for (index, mask) in self.masks[..mask_count].iter().enumerate() {
+                let Some(quad) = self.mask_quad(mask) else {
+                    return;
+                };
+                aligned &= is_axis_aligned(&quad);
+                quads[index] = quad;
+            }
+            if aligned {
+                let mut rect = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+                for quad in &quads[..mask_count] {
+                    rect[0] = rect[0].max(quad[0].0.min(quad[2].0));
+                    rect[1] = rect[1].max(quad[0].1.min(quad[2].1));
+                    rect[2] = rect[2].min(quad[0].0.max(quad[2].0));
+                    rect[3] = rect[3].min(quad[0].1.max(quad[2].1));
+                }
+                if !(rect[2] > rect[0] && rect[3] > rect[1]) {
+                    return;
+                }
+                clip = Some(rect);
+            }
+        }
+        self.set_clip(clip);
+        let key = (texture, sampling, blend);
+        if self.pending_key != Some(key) {
+            self.flush();
+            self.pending_key = Some(key);
+        }
+        let clip_by_quads = mask_count > 0 && clip.is_none();
+        let scratch = std::mem::take(&mut self.scratch);
+        for triangle in scratch.chunks_exact(3) {
+            if clip_by_quads {
+                self.polygon.clear();
+                self.polygon.extend_from_slice(triangle);
+                for quad in &quads[..mask_count] {
+                    clip_polygon(&mut self.polygon, &mut self.cut, quad);
+                    if self.polygon.is_empty() {
+                        break;
+                    }
+                }
+                for k in 1..self.polygon.len().saturating_sub(1) {
+                    for vertex in [self.polygon[0], self.polygon[k], self.polygon[k + 1]] {
+                        self.push_vertex(vertex, level);
+                    }
+                }
+            } else {
+                for vertex in triangle {
+                    self.push_vertex(*vertex, level);
+                }
+            }
+        }
+        self.scratch = scratch;
+    }
+
+    fn push_vertex(&mut self, vertex: ClipVertex, level: &Level) {
+        self.pending.push(MeshVertex {
+            // skin の pixel（bottom-left origin）を、正規化した canvas（top-origin）へ。
+            position: [
+                vertex.x / self.skin_width,
+                1.0 - vertex.y / self.skin_height,
+                0.0,
+                vertex.w,
+            ],
+            uv: [vertex.u, vertex.v],
+            mul: level.mul,
+            add: level.add,
+            hsl: level.hsl,
+        });
+    }
+}
+
+fn is_axis_aligned(quad: &[(f32, f32); 4]) -> bool {
+    let close = |a: f32, b: f32| (a - b).abs() <= AXIS_EPSILON;
+    close(quad[0].0, quad[3].0)
+        && close(quad[1].0, quad[2].0)
+        && close(quad[0].1, quad[1].1)
+        && close(quad[3].1, quad[2].1)
+}
+
+/// 凸四角形 `quad` の内側だけを残す（Sutherland–Hodgman）。辺で切るときは、画面上の位置を線形に、
+/// UV と W は `1/w` と `uv/w` を線形に補間して、遠近補間と同じ結果になるようにする。
+fn clip_polygon(polygon: &mut Vec<ClipVertex>, cut: &mut Vec<ClipVertex>, quad: &[(f32, f32); 4]) {
+    let area: f32 = (0..4)
+        .map(|i| {
+            let (a, b) = (quad[i], quad[(i + 1) % 4]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum();
+    if area.abs() < 1e-6 {
+        polygon.clear();
+        return;
+    }
+    let orientation = area.signum();
+    for edge in 0..4 {
+        let (a, b) = (quad[edge], quad[(edge + 1) % 4]);
+        let distance = |vertex: &ClipVertex| {
+            orientation * ((b.0 - a.0) * (vertex.y - a.1) - (b.1 - a.1) * (vertex.x - a.0))
+        };
+        cut.clear();
+        for i in 0..polygon.len() {
+            let (current, next) = (polygon[i], polygon[(i + 1) % polygon.len()]);
+            let (dc, dn) = (distance(&current), distance(&next));
+            if dc >= 0.0 {
+                cut.push(current);
+            }
+            if (dc >= 0.0) != (dn >= 0.0) {
+                let t = dc / (dc - dn);
+                let (iw0, iw1) = (1.0 / current.w, 1.0 / next.w);
+                let iw = iw0 + (iw1 - iw0) * t;
+                let uw = current.u * iw0 + (next.u * iw1 - current.u * iw0) * t;
+                let vw = current.v * iw0 + (next.v * iw1 - current.v * iw0) * t;
+                cut.push(ClipVertex {
+                    x: current.x + (next.x - current.x) * t,
+                    y: current.y + (next.y - current.y) * t,
+                    w: 1.0 / iw,
+                    u: uw / iw,
+                    v: vw / iw,
+                });
+            }
+        }
+        std::mem::swap(polygon, cut);
+        if polygon.is_empty() {
+            return;
         }
     }
 }
@@ -220,6 +451,8 @@ thread_local! {
     static SOURCE_KEY: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
+const MAX_MASKS: usize = 8;
+
 /// Scene を `tick` で評価して描画 item を作る。
 ///
 /// `sources` は scene の texture（`scene_texture_source_id`）を引くための、読み込み済みの source。
@@ -249,9 +482,14 @@ pub(in crate::skin) fn scene_render_items(
         skin_width: skin_size.0.max(1.0),
         skin_height: skin_size.1.max(1.0),
         top_left,
+        masks: Vec::with_capacity(loaded.stats.max_mask_depth),
         items: Vec::new(),
         pending: Vec::new(),
         pending_key: None,
+        clip: None,
+        scratch: Vec::new(),
+        polygon: Vec::new(),
+        cut: Vec::new(),
     };
     let root = Level {
         world: IDENTITY,
@@ -259,11 +497,11 @@ pub(in crate::skin) fn scene_render_items(
         add: [0.0; 4],
         hsl: [0.0; 3],
         focal: false,
+        camera: DEFAULT_CAMERA,
         masks: 0,
     };
     evaluate_clip(scene, scene.root_clip_index, tick, &root, &mut batcher);
-    batcher.flush();
-    batcher.items
+    batcher.finish()
 }
 
 fn evaluate_clip(
@@ -289,6 +527,7 @@ fn evaluate_clip(
             add: [0.0; 4],
             hsl: [0.0; 3],
             focal: parent.focal,
+            camera: parent.camera,
             masks: parent.masks,
         };
         for i in 0..4 {
@@ -303,21 +542,63 @@ fn evaluate_clip(
             && !camera.keys.is_empty()
         {
             level.focal = camera.projection == SceneProjection::Focal;
+            level.camera = sample_camera(camera, tick);
         }
-        if instance.clip_rect_track.as_ref().is_some_and(|track| !track.keys.is_empty()) {
+        let mask_depth = batcher.masks.len();
+        if let Some(track) = &instance.clip_rect_track
+            && !track.keys.is_empty()
+        {
+            // 深さの上限（8）は検証で保証している。
+            batcher.masks.push(Mask {
+                world: level.world,
+                rect: sample_rect(track, tick),
+                focal: level.focal,
+                camera: level.camera,
+            });
             level.masks += 1;
         }
         if instance.kind == SceneInstanceKind::Clip {
-            let Some(child) = scene.clips.get(instance.ref_index) else {
-                continue;
-            };
-            let child_tick =
-                child_tick(scene, instance, tick, child.duration, child.frames_per_second);
-            evaluate_clip(scene, instance.ref_index, child_tick, &level, batcher);
+            if let Some(child) = scene.clips.get(instance.ref_index) {
+                let tick =
+                    child_tick(scene, instance, tick, child.duration, child.frames_per_second);
+                evaluate_clip(scene, instance.ref_index, tick, &level, batcher);
+            }
         } else {
             batcher.leaf(instance, &level);
         }
+        batcher.masks.truncate(mask_depth);
     }
+}
+
+/// カメラ track を `tick` で標本化する（中心 xyz と焦点距離）。
+fn sample_camera(track: &SceneCameraTrack, tick: i64) -> [f32; 4] {
+    let at = |key: &SceneCameraKey| {
+        let center = array(&key.center, [0.0, 0.0, -1.0]);
+        [center[0], center[1], center[2], key.focal_length.unwrap_or(1.0)]
+    };
+    let Some(index) = find_key(&track.keys, tick, |key| key.t) else {
+        return DEFAULT_CAMERA;
+    };
+    let key = &track.keys[index];
+    if index + 1 >= track.keys.len() || track.interpolation == SceneInterpolation::Step {
+        return at(key);
+    }
+    let next = &track.keys[index + 1];
+    lerp_into(at(key), at(next), key_rate(key.t, next.t, tick))
+}
+
+/// `clipRectTrack` を `tick` で標本化する（局所座標の `[x, y, width, height]`）。
+fn sample_rect(track: &SceneRectTrack, tick: i64) -> [f32; 4] {
+    let at = |key: &SceneRectKey| array(&key.rect, [0.0; 4]);
+    let Some(index) = find_key(&track.keys, tick, |key| key.t) else {
+        return [0.0; 4];
+    };
+    let key = &track.keys[index];
+    if index + 1 >= track.keys.len() || track.interpolation == SceneInterpolation::Step {
+        return at(key);
+    }
+    let next = &track.keys[index + 1];
+    lerp_into(at(key), at(next), key_rate(key.t, next.t, tick))
 }
 
 fn child_tick(
@@ -751,18 +1032,201 @@ mod tests {
     }
 
     #[test]
-    fn premultiplied_textures_and_unsupported_features_are_handled() {
+    fn premultiplied_textures_and_transparent_instances_are_handled() {
         let value = base(json!([
             {"id": "pre", "ref": "p"},
             {"id": "screen", "ref": "t", "blend": "screen"},
-            {"id": "focal", "ref": "t", "cameraTrack": {"projection": "focal", "keys": [{"t": 0, "center": [0,0,-1], "focalLength": 1}]}},
-            {"id": "masked", "ref": "t", "clipRectTrack": {"keys": [{"t": 0, "rect": [0,0,5,5]}]}},
             {"id": "transparent", "ref": "t", "colorTrack": {"keys": [{"t": 0, "mul": [1,1,1,0]}]}}
         ]));
         let items = eval(value, 0);
-        assert_eq!(items.len(), 1);
-        let SkinRenderItem::Mesh { blend, .. } = &items[0] else { panic!() };
-        assert!(blend.premultiplied);
+        assert_eq!(items.len(), 2);
+        let modes: Vec<_> = items
+            .iter()
+            .map(|item| match item {
+                SkinRenderItem::Mesh { blend, .. } => (blend.mode, blend.premultiplied),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(modes, [(MeshBlendMode::Normal, true), (MeshBlendMode::Screen, false)]);
+    }
+
+    #[test]
+    fn every_blend_mode_is_mapped() {
+        for (name, mode) in [
+            ("normal", MeshBlendMode::Normal),
+            ("add", MeshBlendMode::Add),
+            ("subtract", MeshBlendMode::Subtract),
+            ("multiply", MeshBlendMode::Multiply),
+            ("screen", MeshBlendMode::Screen),
+            ("erase", MeshBlendMode::Erase),
+            ("invert", MeshBlendMode::Invert),
+        ] {
+            let items = eval(base(json!([{"id": "a", "ref": "t", "blend": name}])), 0);
+            let [SkinRenderItem::Mesh { blend, .. }] = items.as_slice() else { panic!("{name}") };
+            assert_eq!(blend.mode, mode, "{name}");
+        }
+    }
+
+    #[test]
+    fn hsl_shifts_accumulate_from_parent_to_child() {
+        let value = base(json!([
+            {"id": "parent", "kind": "clip", "ref": "child",
+             "colorTrack": {"keys": [{"t": 0, "hsl": [0.25, 0.0, 0.0]}]}},
+        ]));
+        let mut value = value;
+        value["clips"][1]["instances"][0]["colorTrack"] =
+            json!({"keys": [{"t": 0, "hsl": [0.25, 0.1, -0.2]}]});
+        let items = eval(value, 0);
+        let v = vertices(&items);
+        assert!((v[0].hsl[0] - 0.5).abs() < 1e-6 && (v[0].hsl[1] - 0.1).abs() < 1e-6);
+        assert!((v[0].hsl[2] + 0.2).abs() < 1e-6);
+    }
+
+    /// canvas 100x50（top-left）の `(0,0)`..`(10,10)` の quad を z = 1 に置き、カメラを通す。
+    fn focal_scene(center: [f32; 3], focal: f32, z: f32) -> Value {
+        base(json!([{
+            "id": "m", "kind": "mesh", "ref": "t", "mesh": "quad",
+            "transformTrack": {"kind": "affine3", "keys": [
+                {"t": 0, "value": [1,0,0,0, 0,1,0,0, 0,0,1,z]}]},
+            "cameraTrack": {"projection": "focal", "keys": [
+                {"t": 0, "center": center, "focalLength": focal}]}
+        }]))
+    }
+
+    #[test]
+    fn focal_projection_divides_by_w_and_keeps_w_for_perspective_uv() {
+        // z = 1、カメラ中心 (50, 25, -1)、f = 1: w = (1 - -1) / 1 = 2。
+        // 画面座標 = (cx*w + x - cx) / w = (50*2 + x - 50) / 2。中心 (50, 25) は動かず、縮尺は 1/2。
+        let items = eval(focal_scene([50.0, 25.0, -1.0], 1.0, 1.0), 0);
+        let v = vertices(&items);
+        assert_eq!(v.len(), 6);
+        // 頂点 1 = (10, 0): canvas x = (50*2 + 10 - 50) / 2 = 30、y = (25*2 + 0 - 25) / 2 = 12.5。
+        // root（x2、origin top-left で y 反転、destination (10, 20)）→ skin x = 10 + 2 * 30 = 70。
+        assert!((v[1].position[0] * 1000.0 - 70.0).abs() < 1e-3, "{:?}", v[1].position);
+        // y: canvas y 12.5 は skin y = 20 + 100 - 2 * 12.5 = 95（bottom-origin）→ 正規化 1 - 95 / 500。
+        assert!((v[1].position[1] - (1.0 - 95.0 / 500.0)).abs() < 1e-5, "{:?}", v[1].position);
+        assert!((v[1].position[3] - 2.0).abs() < 1e-6);
+        // orthographic（w = 1）との違い: 同じ点が遠いほど中心へ寄る。
+        let near = vertices(&eval(focal_scene([50.0, 25.0, -1.0], 1.0, -0.5), 0));
+        assert!(near[1].position[3] < v[1].position[3]);
+    }
+
+    #[test]
+    fn figures_behind_the_camera_are_not_drawn() {
+        // z - cz <= 0.0001（カメラと同じ面、後ろ）は図形ごと描かない。
+        assert!(eval(focal_scene([50.0, 25.0, 1.0], 1.0, 1.0), 0).is_empty());
+        assert!(eval(focal_scene([50.0, 25.0, 2.0], 1.0, 1.0), 0).is_empty());
+        // 焦点距離が 0 以下も描かない（検証でも拒否される）。
+        let mut value = focal_scene([50.0, 25.0, -1.0], 1.0, 1.0);
+        value["clips"][0]["instances"][0]["cameraTrack"]["keys"][0]["focalLength"] = json!(-1.0);
+        let document: SceneDocument = serde_json::from_value(value).unwrap();
+        assert!(bmz_skin::validate_scene(document, |p| Ok((p.into(), p.to_string()))).is_err());
+    }
+
+    fn masked(rect: Value, extra: Value) -> Value {
+        let mut value = base(json!([{
+            "id": "outer", "kind": "clip", "ref": "child",
+            "clipRectTrack": {"keys": [{"t": 0, "rect": rect}]}
+        }]));
+        // child の c1 は (0..10, 0..10) の quad を 0..100 まで動かす。ここでは動かさない。
+        value["clips"][1]["instances"][0]["transformTrack"] =
+            json!({"kind": "affine2", "keys": [{"t": 0, "value": [10,0,0,10,0,0]}]});
+        if let Value::Object(extra) = extra {
+            value["clips"][0]["instances"][0].as_object_mut().unwrap().extend(extra);
+        }
+        value
+    }
+
+    #[test]
+    fn axis_aligned_masks_become_a_scissor() {
+        // canvas の矩形 (5, 2, 20, 4) = skin では x 20..60、y（bottom-origin）… 検証は正規化値で行う。
+        let items = eval(masked(json!([5, 0, 3, 100]), json!({})), 0);
+        let [
+            SkinRenderItem::PushClip { rect },
+            SkinRenderItem::Mesh { vertices, .. },
+            SkinRenderItem::PopClip,
+        ] = items.as_slice()
+        else {
+            panic!("{items:?}")
+        };
+        // canvas x 5..8 → skin x = 10 + 2 * 5 .. 10 + 2 * 8 = 20..26。
+        assert!((rect.x - 20.0 / 1000.0).abs() < 1e-5 && (rect.width - 6.0 / 1000.0).abs() < 1e-5);
+        // scissor なので、頂点は切らずにそのまま。
+        assert_eq!(vertices.len(), 6);
+    }
+
+    #[test]
+    fn nested_masks_intersect_and_an_empty_intersection_hides_the_leaf() {
+        let mut value = masked(json!([0, 0, 50, 50]), json!({}));
+        // child の内側にもう 1 つ mask。c1 は x10 に拡大しているので、局所の 0.6..2.0 が canvas の x 6..20。
+        value["clips"][1]["instances"][0]["clipRectTrack"] =
+            json!({"keys": [{"t": 0, "rect": [0.6, 0, 1.4, 5]}]});
+        let items = eval(value.clone(), 0);
+        let SkinRenderItem::PushClip { rect } = &items[0] else { panic!("{items:?}") };
+        // 外側は canvas x 0..50、内側は 6..20 → 6..20 → skin x 22..50。
+        assert!((rect.x - 22.0 / 1000.0).abs() < 1e-5 && (rect.width - 28.0 / 1000.0).abs() < 1e-5);
+        // 重ならない mask は何も描かない。
+        value["clips"][1]["instances"][0]["clipRectTrack"] =
+            json!({"keys": [{"t": 0, "rect": [6.0, 0, 1.0, 5]}]});
+        value["clips"][0]["instances"][0]["clipRectTrack"] =
+            json!({"keys": [{"t": 0, "rect": [0, 0, 50, 50]}]});
+        assert!(eval(value, 0).is_empty());
+    }
+
+    #[test]
+    fn rotated_masks_cut_the_triangles_geometrically() {
+        // mask の rect (0..10) を 45 度回し、中心 (5, 5) の菱形（半径 5 * sqrt(2)）にする。
+        // child の quad は回さない 10x10 の正方形で、その 4 隅が菱形で切り落とされる。
+        let (sin, cos) = std::f32::consts::FRAC_PI_4.sin_cos();
+        let radius = 5.0 * std::f32::consts::SQRT_2;
+        let mut value = masked(json!([0, 0, 10, 10]), json!({}));
+        value["clips"][0]["instances"][0]["transformTrack"] = json!({"kind": "affine2", "keys": [
+            {"t": 0, "value": [cos, sin, -sin, cos, 5.0, 5.0 - radius]}]});
+        // 回した mask の中では child の quad も回るので、child 側は逆回転して 10x10 に戻す。
+        value["clips"][1]["instances"][0]["transformTrack"] = json!({"kind": "affine2", "keys": [
+            {"t": 0, "value": [10.0 * cos, -10.0 * sin, 10.0 * sin, 10.0 * cos, 0, 0]}]});
+        let items = eval(value, 0);
+        // 回転した mask は scissor にできないので、PushClip は出ない。
+        assert!(items.iter().all(|item| matches!(item, SkinRenderItem::Mesh { .. })), "{items:?}");
+        let v = vertices(&items);
+        assert!(!v.is_empty() && v.len().is_multiple_of(3));
+        for vertex in &v {
+            let (x, y) = (vertex.position[0] * 1000.0, (1.0 - vertex.position[1]) * 500.0);
+            // skin の座標を canvas へ戻す: x = (skin x - 10) / 2、y = (120 - skin y) / 2。
+            let (cx, cy) = ((x - 10.0) / 2.0, (120.0 - y) / 2.0);
+            // 親の回転・移動を戻した座標が、菱形 |dx| + |dy| <= radius の中にある。
+            assert!((cx - 5.0).abs() + (cy - 5.0).abs() <= radius + 0.01, "{cx} {cy}");
+        }
+        // 4 隅が切り落とされる（八角形）ので、元の 2 三角形（6 頂点）より増える。
+        assert!(v.len() > 6, "{}", v.len());
+    }
+
+    #[test]
+    fn clipping_an_edge_interpolates_uv_and_w_perspective_correctly() {
+        let a = ClipVertex { x: 0.0, y: 0.0, w: 1.0, u: 0.0, v: 0.0 };
+        let b = ClipVertex { x: 10.0, y: 0.0, w: 2.0, u: 1.0, v: 0.0 };
+        let c = ClipVertex { x: 0.0, y: 10.0, w: 1.0, u: 0.0, v: 1.0 };
+        let mut polygon = vec![a, b, c];
+        let mut cut = Vec::new();
+        // x <= 5 の半平面（四角形 (-1,-1)..(5,11)）で切る。
+        clip_polygon(
+            &mut polygon,
+            &mut cut,
+            &[(-1.0, -1.0), (5.0, -1.0), (5.0, 11.0), (-1.0, 11.0)],
+        );
+        let on_cut = polygon.iter().find(|v| (v.x - 5.0).abs() < 1e-4 && v.y.abs() < 1e-4).unwrap();
+        // 画面上の中点 s = 0.5: 1/w = 0.75、u/w = 0.25 → u = 0.25 / 0.75 = 1/3、w = 4/3。
+        // 線形補間（u = 0.5）にはならない。
+        assert!((on_cut.u - 1.0 / 3.0).abs() < 1e-5, "{}", on_cut.u);
+        assert!((on_cut.w - 4.0 / 3.0).abs() < 1e-5, "{}", on_cut.w);
+        // 辺の外へ全て出た図形は空になる。
+        let mut polygon = vec![a, b, c];
+        clip_polygon(
+            &mut polygon,
+            &mut cut,
+            &[(20.0, 20.0), (30.0, 20.0), (30.0, 30.0), (20.0, 30.0)],
+        );
+        assert!(polygon.is_empty());
     }
 
     #[test]

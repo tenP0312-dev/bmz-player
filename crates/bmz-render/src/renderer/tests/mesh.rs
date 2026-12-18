@@ -2,7 +2,7 @@ use super::*;
 use crate::plan::{MeshBlend, MeshBlendMode, MeshVertex};
 
 fn vertex(x: f32, y: f32, uv: [f32; 2], mul: [f32; 4], add: [f32; 4]) -> MeshVertex {
-    MeshVertex { position: [x, y, 0.0, 1.0], uv, mul, add }
+    MeshVertex { position: [x, y, 0.0, 1.0], uv, mul, add, hsl: [0.0; 3] }
 }
 
 /// 正規化 canvas の矩形を 2 つの三角形にしたリスト。
@@ -184,4 +184,103 @@ fn mesh_gpu_unpremultiplies_premultiplied_textures_before_the_color_math() {
     );
     // 赤 255 を alpha 0.5 で青へ重ねる（premultiplied のまま足すので、二重に暗くならない）。
     assert!(close(pixel(&rgba, 50, 30), [128, 0, 128, 255]), "{:?}", pixel(&rgba, 50, 30));
+}
+
+#[test]
+#[ignore = "requires an offscreen GPU adapter"]
+fn mesh_gpu_every_blend_mode_matches_the_arena_blend_functions() {
+    let mut renderer = Renderer::default();
+    renderer.attach_offscreen(SurfaceSize { width: 100, height: 100 }).unwrap();
+    // 1x1 のオレンジ (255, 128, 0)。mul の alpha 0.5 で、背景（青）へ重ねる。
+    renderer.upsert_rgba_texture_ref(TextureId(902), 1, 1, &[255, 128, 0, 255]).unwrap();
+    let clear = Color::rgb(0.0, 0.0, 1.0);
+    let half = [1.0, 1.0, 1.0, 0.5];
+    // src = (1, 0.5, 0)、a = 0.5、dst = (0, 0, 1)。
+    for (mode, expected) in [
+        // src * a + dst * (1 - a)
+        (MeshBlendMode::Normal, [128, 64, 128]),
+        // src * a + dst
+        (MeshBlendMode::Add, [128, 64, 255]),
+        // dst - src * a
+        (MeshBlendMode::Subtract, [0, 0, 255]),
+        // (src * a) * dst + dst * (1 - a)
+        (MeshBlendMode::Multiply, [0, 0, 128]),
+        // (src * a) + dst * (1 - src)
+        (MeshBlendMode::Screen, [128, 64, 255]),
+        // dst * (1 - a)
+        (MeshBlendMode::Erase, [0, 0, 128]),
+        // alpha を色にして、src * (1 - dst) + dst * (1 - src)
+        (MeshBlendMode::Invert, [128, 128, 128]),
+    ] {
+        let rgba = render(
+            &mut renderer,
+            clear,
+            vec![mesh_command(902, mode, false, quad(HALF, half, [0.0; 4]))],
+        );
+        let actual = pixel(&rgba, 50, 50);
+        assert!(
+            close([actual[0], actual[1], actual[2], 0], [expected[0], expected[1], expected[2], 0]),
+            "{mode:?}: {actual:?} != {expected:?}"
+        );
+        assert_eq!(pixel(&rgba, 5, 5)[..3], [0, 0, 255], "{mode:?} outside");
+    }
+}
+
+#[test]
+#[ignore = "requires an offscreen GPU adapter"]
+fn mesh_gpu_applies_the_hsl_shift_before_mul_and_add() {
+    let mut renderer = Renderer::default();
+    renderer.attach_offscreen(SurfaceSize { width: 100, height: 100 }).unwrap();
+    renderer.upsert_rgba_texture_ref(TextureId(903), 1, 1, &[255, 0, 0, 255]).unwrap();
+    let clear = Color::rgb(0.0, 0.0, 0.0);
+    let with_hsl = |hsl: [f32; 3]| {
+        let mut vertices = quad(HALF, [1.0; 4], [0.0; 4]);
+        vertices.iter_mut().for_each(|vertex| vertex.hsl = hsl);
+        vec![mesh_command(903, MeshBlendMode::Normal, false, vertices)]
+    };
+    // 色相を 1/3 回すと、赤は緑になる。
+    let rgba = render(&mut renderer, clear, with_hsl([1.0 / 3.0, 0.0, 0.0]));
+    assert!(close(pixel(&rgba, 50, 50), [0, 255, 0, 255]), "{:?}", pixel(&rgba, 50, 50));
+    // 明るさを +0.25 すると、赤 (l = 0.5) は (255, 128, 128) になる。
+    let rgba = render(&mut renderer, clear, with_hsl([0.0, 0.0, 0.25]));
+    assert!(close(pixel(&rgba, 50, 50), [255, 128, 128, 255]), "{:?}", pixel(&rgba, 50, 50));
+    // 彩度を 0 まで下げると灰色になる。
+    let rgba = render(&mut renderer, clear, with_hsl([0.0, -1.0, 0.0]));
+    assert!(close(pixel(&rgba, 50, 50), [128, 128, 128, 255]), "{:?}", pixel(&rgba, 50, 50));
+    // 0 のときは元の色のまま。
+    let rgba = render(&mut renderer, clear, with_hsl([0.0; 3]));
+    assert!(close(pixel(&rgba, 50, 50), [255, 0, 0, 255]), "{:?}", pixel(&rgba, 50, 50));
+}
+
+#[test]
+#[ignore = "requires an offscreen GPU adapter"]
+fn mesh_gpu_interpolates_uv_perspective_correctly_from_w() {
+    let mut renderer = Renderer::default();
+    renderer.attach_offscreen(SurfaceSize { width: 100, height: 100 }).unwrap();
+    // 4x1: 赤 / 緑 / 青 / 黄。
+    let texels: Vec<u8> =
+        [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255]].concat();
+    renderer.upsert_rgba_texture_ref(TextureId(904), 4, 1, &texels).unwrap();
+    // 左の辺は w = 1、右の辺は w = 2。画面の中央では u = 1/3 付近（緑）で、線形補間なら 1/2 付近（青）。
+    let v = |x: f32, y: f32, u: f32, w: f32| MeshVertex {
+        position: [x, y, 0.0, w],
+        uv: [u, 0.5],
+        mul: [1.0; 4],
+        add: [0.0; 4],
+        hsl: [0.0; 3],
+    };
+    let vertices = vec![
+        v(0.25, 0.25, 0.0, 1.0),
+        v(0.75, 0.25, 1.0, 2.0),
+        v(0.75, 0.75, 1.0, 2.0),
+        v(0.25, 0.25, 0.0, 1.0),
+        v(0.75, 0.75, 1.0, 2.0),
+        v(0.25, 0.75, 0.0, 1.0),
+    ];
+    let rgba = render(
+        &mut renderer,
+        Color::rgb(0.0, 0.0, 0.0),
+        vec![mesh_command(904, MeshBlendMode::Normal, false, vertices)],
+    );
+    assert!(close(pixel(&rgba, 50, 50), [0, 255, 0, 255]), "{:?}", pixel(&rgba, 50, 50));
 }

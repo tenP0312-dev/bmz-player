@@ -168,6 +168,15 @@ impl EguiLayer {
         tracing::info!("egui settings scene opened from mode select");
     }
 
+    /// モード選択のノンストップミックスから、編集画面を全画面の専用画面として開く。
+    /// 設定の専用画面と同じ入れ物で、最初に出すページが編集画面。閉じる操作も同じ。
+    pub fn open_nonstop_editor_scene(&mut self) {
+        self.open_bmz_menu();
+        self.fullscreen_menu = true;
+        SettingsNavigation::select(&self.ctx, SettingsPage::NonstopEditor);
+        tracing::info!("egui nonstop editor scene opened from mode select");
+    }
+
     /// 全画面の設定画面として出しているか。
     pub fn is_settings_scene(&self) -> bool {
         self.visible && self.fullscreen_menu

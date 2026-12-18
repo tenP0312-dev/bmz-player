@@ -73,6 +73,8 @@ If the play skin has a hand camera part, the skin decides where the camera appea
 
 Open **Tools → Nonstop Mix** in the BMZ menu to build a set: songs in order, plus how they join. Saved sets can be played from Nonstop Mix on the mode select screen. Sets cannot be edited during play.
 
+You can also start from mode select. Choose Nonstop Mix, then "Create a new set" to open the editor full screen (closing it returns to the list, where the new or edited set appears), or "Create automatically" to build a set with auto-generate using your last conditions (the defaults the first time), save it, and open its details. Open a saved set's details to find "Edit", "Duplicate" and "Delete" (Delete asks you to choose it twice). The editor is mainly for the mouse, but the controller alone can do the list operations and "Create automatically", and then play the result.
+
 1. Press "New set", search for songs at the lower left, and add them with "＋". The key mode of the first song becomes the set's key mode.
 2. Select a song and choose the range to use. Left-click the bar to set the start and right-click to set the end. "Snap to bar lines" moves your click to the nearest bar. The top of the bar shows how many sounds play, the bottom shows note density, and the lines along the bottom edge are long notes.
 3. Select a join between two songs and choose its type, volume curve and overlap length. With "Blend", click the graph of the overlap to choose where the notes you play switch to the next song. You cannot pick a spot in the middle of a long note (the red area).

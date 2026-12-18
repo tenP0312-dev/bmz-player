@@ -140,6 +140,8 @@ pub(super) struct PlayRuntimeState {
     pub(super) nonstop_autoplay: bool,
     /// 遊んでいるのが、編集画面の試聴・試奏（切り出したセット）か。記録は保存せず、終わると編集画面へ戻る。
     pub(super) nonstop_trial: bool,
+    /// 試聴・試奏を、モード選択の編集の専用画面から始めた。終わったらその画面へ戻る。
+    pub(super) nonstop_trial_from_front: bool,
     pub(super) last_play_snapshot: Option<RenderSnapshot>,
     /// Boxed: it carries a full `RenderSnapshot` only during the decide screen,
     /// and `WinitApp` must stay below the stack-size bound.

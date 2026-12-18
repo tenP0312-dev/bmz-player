@@ -31,7 +31,9 @@ impl WinitApp {
         if self.play.last_started_chart_id == Some(super::play_flow_nonstop::NONSTOP_CHART_ID) {
             if self.play.nonstop_trial {
                 // 編集画面の試聴・試奏のあとは、編集画面（編集中の内容はそのまま）へ戻る。
-                if let Some(egui) = self.ui.egui.as_mut() {
+                if std::mem::take(&mut self.play.nonstop_trial_from_front) {
+                    self.return_to_nonstop_editor_scene();
+                } else if let Some(egui) = self.ui.egui.as_mut() {
                     egui.open_nonstop_editor();
                 }
             } else {

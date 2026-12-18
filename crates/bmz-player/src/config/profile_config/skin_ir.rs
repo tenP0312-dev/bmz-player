@@ -850,6 +850,8 @@ impl ProfileConfig {
                 additional_rules: Vec::new(),
                 judge_plugin: None,
                 active_judge_plugin: None,
+                main_judge_plugin: None,
+                ir_judge_rule: None,
                 plugin_gauge_kinds: BTreeMap::new(),
                 ln_mode_policy: LnPolicySetting::AutoLn,
                 key_mode_conversion: KeyModeConversionConfig::Off,

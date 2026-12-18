@@ -45,7 +45,72 @@ pub(in crate::ui::profile_panel) fn build_play_rule_rows(
             }
         }
     });
+    build_main_plugin_rows(ui, app_paths, profile, text);
     build_additional_plugin_rows(ui, app_paths, profile, text);
+}
+
+/// 通常モードの主判定にする判定プラグインと、そのとき IR に送る裏の判定（Issue #205）。
+fn build_main_plugin_rows(
+    ui: &mut egui::Ui,
+    app_paths: &AppPaths,
+    profile: &mut ProfileConfig,
+    text: Localizer,
+) {
+    let dir = crate::judge_plugins::judges_dir(app_paths);
+    let mut ids: Vec<String> =
+        crate::judge_plugins::list_plugin_files(&dir).into_iter().map(|f| f.id).collect();
+    if let Some(id) = profile.play.main_judge_plugin.as_deref()
+        && !ids.iter().any(|seen| seen == id)
+    {
+        ids.push(id.to_owned());
+    }
+    if ids.is_empty() {
+        return;
+    }
+    let off = tr!(text, "profile-play-main-judge-plugin-off");
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr!(text, "profile-play-main-judge-plugin"))
+            .info(tr!(text, "profile-play-main-judge-plugin"), "settings-info-main-judge-plugin");
+        egui::ComboBox::new("profile_main_judge_plugin", "")
+            .selected_text(profile.play.main_judge_plugin.as_deref().unwrap_or(&off))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut profile.play.main_judge_plugin, None, off.as_str());
+                for id in &ids {
+                    ui.selectable_value(&mut profile.play.main_judge_plugin, Some(id.clone()), id);
+                }
+            });
+    });
+    if profile.play.main_judge_plugin.is_none() {
+        return;
+    }
+    // IR に送る裏の判定は、採点に入れた内蔵ルールのうち IR に送れるものから 1 つ選ぶ。
+    let candidates: Vec<RuleMode> = profile
+        .play
+        .plugin_main_builtin_rules()
+        .filter(|mode| bmz_gameplay::judge_id::JudgeId::Builtin(*mode).ir_eligible())
+        .collect();
+    if profile.play.ir_judge_rule.is_some_and(|rule| !candidates.contains(&rule)) {
+        profile.play.ir_judge_rule = None;
+    }
+    let none = tr!(text, "profile-play-ir-judge-none");
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr!(text, "profile-play-ir-judge"))
+            .info(tr!(text, "profile-play-ir-judge"), "settings-info-ir-judge");
+        egui::ComboBox::new("profile_ir_judge_rule", "")
+            .selected_text(
+                profile.play.ir_judge_rule.map_or(none.clone(), |rule| rule.display_name().into()),
+            )
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut profile.play.ir_judge_rule, None, none.as_str());
+                for rule in candidates {
+                    ui.selectable_value(
+                        &mut profile.play.ir_judge_rule,
+                        Some(rule),
+                        rule.display_name(),
+                    );
+                }
+            });
+    });
 }
 
 /// 「採点するルール」の判定プラグイン。`data/judges/` にあるものを選ぶ。

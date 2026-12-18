@@ -288,9 +288,29 @@ pub(crate) fn build_game_session_reusing_chart_index(
     let primary = profile.play.rule_mode;
     if let Some(rule) = options.judge_plugin.clone() {
         // 判定プラグイン：内蔵ルールで組み立ててから、窓・ゲージ・採点を表で差し替える。
-        let mut session =
-            build_rule_session(chart, profile, options, input_backend, reusable_index, primary);
+        let mut session = build_rule_session(
+            chart,
+            profile,
+            options.clone(),
+            input_backend,
+            reusable_index,
+            primary,
+        );
         session.install_plugin_rule(rule);
+        // 通常モードの主判定プラグイン（Issue #205）：「採点するルール」の内蔵ルールを裏で採点する。
+        // 主判定のプラグインが画面・音・プレイ終了を決める。判定プラグインの追加ルールは使わない。
+        if options.compare_rules
+            && options.session_mode == SessionMode::Normal
+            && !options.autoplay
+            && !profile.play.auto_play
+            && options.replay_player.is_none()
+            && options.battle_opponent.is_none()
+            && !options.viewer_replay_seek
+        {
+            for rule in profile.play.plugin_main_builtin_rules() {
+                push_builtin_comparison(&mut session, profile, &options, rule);
+            }
+        }
         return session;
     }
     let compare = options.compare_rules

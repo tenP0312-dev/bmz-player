@@ -877,3 +877,26 @@ fn judge_plugin_replaces_windows_gauge_and_score_in_the_built_session() {
     assert!(session.judge.plugin().is_none());
     assert!(session.score.point_table.is_none());
 }
+
+#[test]
+fn plugin_main_judge_scores_checked_builtin_rules_behind_it() {
+    let mut profile = ProfileConfig::new_default("default", "Default", 1);
+    profile.play.rule_mode = RuleMode::Dx;
+    profile.play.additional_rules = vec![RuleMode::Beatoraja.into(), RuleMode::Lr2Oraja.into()];
+    let options = PlaySessionOptions {
+        judge_plugin: Some(crate::judge_plugins::test_support::fixed_window_rule()),
+        compare_rules: true,
+        ..Default::default()
+    };
+    let session = build_game_session(Arc::new(chart()), &profile, options.clone());
+    // 画面に出る主判定はプラグイン。裏の採点は内蔵ルールで、主ルールと同じ名前でも除かない。
+    assert_eq!(session.judge.plugin().map(|rule| rule.id()), Some("fixed-window"));
+    let rules: Vec<_> = session.comparisons.iter().map(|c| c.session.rule_mode).collect();
+    assert_eq!(rules, vec![RuleMode::Beatoraja, RuleMode::Lr2Oraja]);
+    assert!(session.comparisons.iter().all(|c| c.session.judge.plugin().is_none()));
+
+    // 「採点するルール」が空なら、裏の採点は無い。
+    profile.play.additional_rules.clear();
+    let session = build_game_session(Arc::new(chart()), &profile, options);
+    assert!(session.comparisons.is_empty());
+}

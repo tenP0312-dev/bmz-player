@@ -216,6 +216,7 @@ impl WinitApp {
             JudgeChoice, judges_dir, load_plugin_rule, resolve_judge_choice,
         };
         options.judge_plugin = None;
+        options.compare_with_plugin_main = false;
         options.additional_plugins.clear();
         let manual_single_play = options.course_gauge_override.is_none()
             && options.session_mode == SessionMode::Normal
@@ -228,6 +229,37 @@ impl WinitApp {
         let dir = judges_dir(&self.boot.app_paths);
         let (name, message_id, error) =
             match resolve_judge_choice(&self.boot.profile_config.play, &dir) {
+                JudgeChoice::Builtin(_)
+                    if self.boot.profile_config.play.main_plugin_id().is_some() =>
+                {
+                    // 通常モードの主判定プラグイン（Issue #205）。読み込めないときは、プレイを始めない。
+                    let id = self.boot.profile_config.play.main_plugin_id().unwrap_or_default();
+                    let id = id.to_owned();
+                    let loaded = crate::judge_plugins::list_plugin_files(&dir)
+                        .into_iter()
+                        .find(|f| f.id == id)
+                        .ok_or_else(|| format!("{id}: missing"))
+                        .and_then(|file| load_plugin_rule(&file));
+                    match loaded {
+                        Ok(rule) => {
+                            crate::judge_plugins::apply_saved_gauge_kind(
+                                &rule,
+                                &self.boot.profile_config.play,
+                            );
+                            options.judge_plugin = Some(rule);
+                            options.compare_with_plugin_main = true;
+                            return true;
+                        }
+                        Err(error) => {
+                            let message_id = if error.ends_with(": missing") {
+                                "toast-judge-plugin-missing"
+                            } else {
+                                "toast-judge-plugin-error"
+                            };
+                            (id, message_id, error)
+                        }
+                    }
+                }
                 JudgeChoice::Builtin(_) => {
                     // 内蔵ルールが主ルールのときは、「採点するルール」の判定プラグインも読み込む。
                     // 読み込めないものは枠だけ残し、その追加ルールだけ止める（プレイは始める）。

@@ -242,6 +242,9 @@ pub struct PlayStartOptions {
     pub judge_plugin: Option<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>,
     /// 「採点するルール」に入れた判定プラグイン（読み込み済み）。単曲の手動プレイだけで使う。
     pub additional_plugins: Vec<super::play_session::AdditionalPluginSlot>,
+    /// 通常モードで主判定にプラグインを選んでいる（`judge_plugin` がそのプラグイン）。
+    /// 「採点するルール」の内蔵ルールを裏で採点する（Issue #205）。プラグインモードでは偽。
+    pub compare_with_plugin_main: bool,
     pub session_mode: SessionMode,
     pub autoplay: bool,
     pub key_mode_conversion: KeyModeConversionConfig,
@@ -434,8 +437,10 @@ pub fn play_session_options_from_start(
         start_options.judge_plugin.clone().filter(|_| manual_single_play || plugin_replay);
     PlaySessionOptions {
         read_archive_assets: start_options.read_archive_assets,
-        // プラグインのプレイでは、内蔵ルールを裏で同時に採点しない（Issue #26）。
-        compare_rules: manual_single_play && judge_plugin.is_none(),
+        // プラグインモードでは、内蔵ルールを裏で同時に採点しない（Issue #26）。
+        // 通常モードの主判定プラグインは、「採点するルール」の内蔵ルールを裏で採点する（Issue #205）。
+        compare_rules: manual_single_play
+            && (judge_plugin.is_none() || start_options.compare_with_plugin_main),
         additional_plugins: if manual_single_play && judge_plugin.is_none() {
             start_options.additional_plugins.clone()
         } else {
@@ -1277,6 +1282,17 @@ mod tests {
         // 内蔵ルールの同時採点は使わない。記録は、プラグインごとの記録先に保存する。
         assert!(!manual.compare_rules);
         assert!(!manual.score_save_disabled);
+        // 通常モードの主判定プラグインは、内蔵ルールを裏で採点する。
+        let main = options(PlayStartOptions { compare_with_plugin_main: true, ..with_plugin() });
+        assert!(main.judge_plugin.is_some() && main.compare_rules);
+        assert!(main.additional_plugins.is_empty());
+        // 手動の単曲でなければ、プラグインも裏の採点も使わない。
+        let auto = options(PlayStartOptions {
+            autoplay: true,
+            compare_with_plugin_main: true,
+            ..with_plugin()
+        });
+        assert!(auto.judge_plugin.is_none() && !auto.compare_rules);
 
         for rejected in [
             PlayStartOptions { autoplay: true, ..with_plugin() },

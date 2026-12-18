@@ -212,6 +212,15 @@ pub struct PlayDefaultsConfig {
     /// （`rule_mode`）で遊ぶ。
     #[serde(skip)]
     pub active_judge_plugin: Option<String>,
+    /// 通常モードで画面に出る主判定にする判定プラグインの id（`data/judges/<id>.wasm`。Issue #205）。
+    /// `None` なら主判定は内蔵ルール（`rule_mode`）。プラグインモード（`active_judge_plugin`）とは別で、
+    /// こちらは「採点するルール」の内蔵ルールを裏で採点する。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_judge_plugin: Option<String>,
+    /// 主判定がプラグインのとき、IR に送る裏の判定（beatoraja か LR2oraja。Issue #205）。
+    /// 「採点するルール」に入れた内蔵ルールのうち 1 つ。`None` なら IR には送らない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ir_judge_rule: Option<RuleMode>,
     /// 判定プラグインごとに最後に選んだゲージの種類の id（プラグインが宣言した一覧の中から。Issue #145）。
     /// 一覧に無い id（プラグインの更新で消えたなど）は使わず、既定の種類で遊ぶ。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -466,6 +475,29 @@ impl PlayDefaultsConfig {
             self.additional_rules.push(current);
         }
         self.rule_mode = next;
+    }
+
+    /// 通常モードで主判定にするプラグイン。プラグインモード中は使わない（`active_judge_plugin` が先）。
+    pub fn main_plugin_id(&self) -> Option<&str> {
+        if self.active_judge_plugin.is_some() { None } else { self.main_judge_plugin.as_deref() }
+    }
+
+    /// 主判定がプラグインのときに、裏で採点する内蔵ルール（「採点するルール」の内蔵ルール。
+    /// 主ルールと同じでも除かない。`RuleMode::ALL` の順）。
+    pub fn plugin_main_builtin_rules(&self) -> impl Iterator<Item = RuleMode> + '_ {
+        RuleMode::ALL
+            .into_iter()
+            .filter(|mode| self.additional_rules.contains(&AdditionalRule::Builtin(*mode)))
+    }
+
+    /// IR に送る裏の判定。主判定がプラグインで、そのルールが採点に入っていて、IR に送れるときだけ。
+    pub fn ir_judge_rule_in_effect(&self) -> Option<RuleMode> {
+        use bmz_gameplay::judge_id::JudgeId;
+        self.main_plugin_id()?;
+        let rule = self.ir_judge_rule?;
+        (JudgeId::Builtin(rule).ir_eligible()
+            && self.additional_rules.contains(&AdditionalRule::Builtin(rule)))
+        .then_some(rule)
     }
 
     /// 追加ルールの内蔵ルール（主ルールと同じものは除く。`RuleMode::ALL` の順）。
@@ -1738,12 +1770,16 @@ impl PlayDefaultsConfig {
             pre_start_e3_quick_retry,
             judge_plugin,
             active_judge_plugin: _,
+            main_judge_plugin,
+            ir_judge_rule,
             plugin_gauge_kinds,
             ready_first_notes,
             one_bass_input,
         } = self;
         *rule_mode == other.rule_mode
             && *additional_rules == other.additional_rules
+            && *main_judge_plugin == other.main_judge_plugin
+            && *ir_judge_rule == other.ir_judge_rule
             && *ln_mode_policy == other.ln_mode_policy
             && *key_mode_conversion == other.key_mode_conversion
             && *seven_to_nine_pattern == other.seven_to_nine_pattern

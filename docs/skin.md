@@ -1782,6 +1782,25 @@ runtime callbackで評価します。スキン開発・beatoraja比較では
 `imageset[]`の`value`関数（画像の番号を返す）は、数字の`value`と同じruntime callbackで毎フレーム評価します。
 どちらも実行時エラーはlog-onceで、callbackの安全値（timerはOFF、valueは先頭の画像）に戻ります。
 
+### Skin Scene v1（Arena oraja互換）
+
+JSON / Luaの`scenes`配列で`.scene.json`を参照し、destinationの順番どおりに1個の通常オブジェクトとして描きます。
+形式の仕様はArena orajaの`docs/SKIN_SCENE_FORMAT.md`で、BMZは同じ動きに合わせた独自の実装です（beatoraja本家にはありません）。
+
+- 参照: `scenes[]`の`id` / `path` / `timer`（IDまたはLua関数）/ `cycle`（ms。0ならdocumentの`duration`）/ `playbackRate`（既定1.0）/ `loop`（既定true）。
+  JSONの数値`scene`（画面の表示時間）とは別のフィールドです。
+- 読み込み: `path`は`SkinPathContext`の許可範囲の、スキンからの相対パスだけです。textureの`path`は`.scene.json`と同じフォルダー以下に限り、
+  `..`・絶対パス・許可範囲外へ出るsymlinkは読み込みエラーです。ファイルは64 MiBまでです。
+- 検証: 未知のフィールド・未知の`formatVersion`・NaN/Infinity・不正な参照（texture / mesh / clip / instance id）・clipの循環・
+  範囲外のindex・不正な時刻はエラーです。上限はtexture 512、mesh 2048、clip 1024、instance 16384（展開後のleafも16384）、
+  key 1,000,000、1 meshあたり65532頂点・196596 index、clipの入れ子64、`clipRectTrack`の入れ子8です。
+- 正規化: keyは時刻の昇順にし、同じ時刻は後のkeyが勝ちます。省略した値は前のkeyから継承します（最初のkeyは恒等・白・加算0）。
+  instanceは`depth`の昇順、同値は記載順です。quaternionは正規化します。
+- 失敗: Sceneを読み込めない、または`id`が他のresource（image等）や別のSceneと重複するときは、そのSceneを使うdestinationだけを取り除き、
+  同名の画像などへfallbackしません。警告はログに出ます（`skin scene`）。他の部品は描き続けます。
+- 実装の位置: schemaは`bmz-skin-document`（`scene.rs`）、読み込みと検証は`bmz-skin`（`scene.rs`）、描画評価は`bmz-render`です。
+  decode結果は`SkinDocument.loaded_scenes`（`id`をキーとする検証済みScene）に入り、serdeの対象外です。
+
 beatorajaの`LuaSkinLoader`は関数・数値・文字列以外の`draw`をnullとして読むため、
 `draw = false`のようなbooleanは条件になりません。BMZも条件を付けず、常に描画します。
 ModernChicの`draw = not CUSTOM.OP.isMainBpm`はこれに依存し、現在のBPMを常に表示します。

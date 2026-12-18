@@ -23,7 +23,9 @@ mod lr2;
 pub use lr2::*;
 mod qwilight_layout;
 mod runtime;
+mod scene;
 pub use qwilight_layout::*;
+pub use scene::*;
 #[cfg(test)]
 mod tests;
 

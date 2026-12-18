@@ -3633,3 +3633,122 @@ fn additional_rule_plugin_that_failed_or_was_interrupted_is_not_recorded() {
     assert_eq!(score.recent_history(10, 0).unwrap().len(), 1);
     assert!(finished.summary.ir_queued_jobs > 0);
 }
+
+mod nonstop_ir {
+    use bmz_core::lane::KeyMode;
+    use bmz_nonstop::plan::{MixPlan, MixTrack};
+    use bmz_nonstop::{IrRecipe, MixRecord};
+
+    use super::*;
+    use crate::ir::nonstop_mix::test_server::{fake_server, reply};
+    use crate::ir::nonstop_mix::{NonstopIrAuth, NonstopIrClient};
+    use crate::nonstop_ir::{ClientFactory, NotSent, PlayFacts, ScoreSendStatus};
+
+    fn sha(n: u8) -> String {
+        format!("{n:02x}").repeat(32)
+    }
+
+    fn linked_plan() -> MixPlan {
+        let mut plan = MixPlan::new("x", KeyMode::K7);
+        plan.tracks.push(MixTrack::new(sha(1)));
+        IrRecipe::from_plan(&plan)
+            .unwrap()
+            .to_plan("ir-a", Some(("abc", 1)), false, 1, |_| None)
+            .unwrap()
+    }
+
+    fn record() -> MixRecord {
+        let tally = bmz_nonstop::breakdown::TrackTally {
+            notes: 10,
+            pgreat: 8,
+            great: 2,
+            ..Default::default()
+        };
+        MixRecord {
+            format_version: bmz_nonstop::record::RECORD_FORMAT_VERSION,
+            identity: "0".repeat(64),
+            set_id: "ir-a".into(),
+            set_name: "x".into(),
+            played_at: 1,
+            ex_score: tally.ex_score(),
+            max_ex_score: 20,
+            max_combo: 10,
+            clear: "Normal".into(),
+            clear_rank: 5,
+            gauge: "Normal".into(),
+            gauge_value: 90.0,
+            options: String::new(),
+            total: tally,
+            tracks: vec![tally],
+        }
+    }
+
+    const OK: PlayFacts = PlayFacts {
+        completed: true,
+        autoplay: false,
+        replay: false,
+        assist_allows_score: true,
+        judge_ir_eligible: true,
+    };
+
+    fn factory(base: &str) -> ClientFactory {
+        let base = base.to_string();
+        Arc::new(move || {
+            Ok(NonstopIrClient::with_options(&base, "1.2.3", Duration::from_secs(3))?
+                .with_auth(NonstopIrAuth::new("1", "tok").unwrap()))
+        })
+    }
+
+    #[test]
+    fn a_plain_nonstop_set_never_touches_the_network() {
+        let plain = MixPlan::new("x", KeyMode::K7);
+        // 偽のサーバーを置かない。送ろうとすれば接続に失敗して状況が `Failed` になる。
+        let cell = nonstop_ir_send(&plain, &record(), OK, factory("http://127.0.0.1:1"));
+        assert!(cell.is_none());
+    }
+
+    #[test]
+    fn plays_that_must_not_be_sent_keep_only_the_reason() {
+        let factory = factory("http://127.0.0.1:1");
+        let plan = linked_plan();
+        for (facts, reason) in [
+            (PlayFacts { completed: false, ..OK }, NotSent::Incomplete),
+            (PlayFacts { autoplay: true, ..OK }, NotSent::Autoplay),
+            (PlayFacts { replay: true, ..OK }, NotSent::Replay),
+            (PlayFacts { assist_allows_score: false, ..OK }, NotSent::Assist),
+            (PlayFacts { judge_ir_eligible: false, ..OK }, NotSent::JudgeNotEligible),
+        ] {
+            let cell = nonstop_ir_send(&plan, &record(), facts, factory.clone()).unwrap();
+            assert_eq!(cell.get(), ScoreSendStatus::NotSent(reason));
+        }
+        let mut edited = plan;
+        edited.tracks[0].in_ms = 5;
+        let cell = nonstop_ir_send(&edited, &record(), OK, factory).unwrap();
+        assert_eq!(cell.get(), ScoreSendStatus::NotSent(NotSent::ContentChanged));
+    }
+
+    #[test]
+    fn a_finished_play_sends_once_and_a_network_failure_does_not_touch_the_record() {
+        let (base, seen) = fake_server(vec![
+            reply(r#"{"ok":true,"rank":1,"best_ex_score":18}"#),
+            reply(r#"{"ok":true,"scores":[]}"#),
+        ]);
+        let cell = nonstop_ir_send(&linked_plan(), &record(), OK, factory(&base)).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while cell.get() == ScoreSendStatus::Pending {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(cell.get(), ScoreSendStatus::Sent { .. }));
+        assert_eq!(seen.recv().unwrap().body["action"], "submit_score");
+
+        let down =
+            nonstop_ir_send(&linked_plan(), &record(), OK, factory("http://127.0.0.1:1")).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while down.get() == ScoreSendStatus::Pending {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(down.get(), ScoreSendStatus::Failed(_)));
+    }
+}

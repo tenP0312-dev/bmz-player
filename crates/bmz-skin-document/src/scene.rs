@@ -48,6 +48,13 @@ pub struct LoadedScene {
     pub stats: SceneStats,
     /// `document.textures` と同じ順の、解決済みの実ファイルパス。
     pub texture_paths: Vec<std::path::PathBuf>,
+    /// `document.textures` と同じ順の、スキンからの相対パス（source として読み込むときの `path`）。
+    pub texture_requests: Vec<String>,
+}
+
+/// Scene の texture を、通常の `source` として読み込むときの id。画像の id とは衝突しない。
+pub fn scene_texture_source_id(scene_id: &str, texture_index: usize) -> String {
+    format!("bmz:scene:{scene_id}:{texture_index}")
 }
 
 /// 検証時に求める、展開後の上限値。
@@ -79,6 +86,9 @@ pub struct SceneDocument {
     pub clips: Vec<SceneClip>,
     #[serde(default)]
     pub root_clip: String,
+    /// `root_clip` の `clips` 上の位置。検証時に設定する（`.scene.json` には書けない）。
+    #[serde(skip)]
+    pub root_clip_index: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -233,6 +243,12 @@ pub struct SceneInstance {
     pub reference: String,
     #[serde(default)]
     pub mesh: Option<String>,
+    /// `reference` の位置（clip なら `clips`、texture / mesh なら `textures`）。検証時に設定する。
+    #[serde(skip)]
+    pub ref_index: usize,
+    /// `mesh` の `meshes` 上の位置。検証時に設定する。
+    #[serde(skip)]
+    pub mesh_index: Option<usize>,
     #[serde(default)]
     pub start: i64,
     /// 省略時は clip の duration。

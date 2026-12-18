@@ -305,6 +305,15 @@ pub(super) trait SkinDocumentRenderInternal {
         state: &SkinDrawState,
     ) -> Option<Option<Vec<SkinRenderItem>>>;
 
+    fn scene_destination_items(
+        &self,
+        destination: &SkinDestinationDef,
+        scene: &LoadedScene,
+        frame: ResolvedSkinFrame,
+        state: &SkinDrawState,
+        sources: &HashMap<String, SkinDocumentTexture>,
+    ) -> Option<Vec<SkinRenderItem>>;
+
     fn resolve_imageset_destination_items(
         &self,
         objects: Option<&DestinationObjectIndices>,

@@ -118,6 +118,8 @@ mod property_names;
 mod result;
 #[path = "tests/runtime.rs"]
 mod runtime;
+#[path = "tests/scene.rs"]
+mod scene;
 #[path = "tests/select.rs"]
 mod select;
 #[path = "tests/timing_visualizer.rs"]

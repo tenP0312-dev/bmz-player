@@ -1798,6 +1798,20 @@ JSON / Luaの`scenes`配列で`.scene.json`を参照し、destinationの順番�
   instanceは`depth`の昇順、同値は記載順です。quaternionは正規化します。
 - 失敗: Sceneを読み込めない、または`id`が他のresource（image等）や別のSceneと重複するときは、そのSceneを使うdestinationだけを取り除き、
   同名の画像などへfallbackしません。警告はログに出ます（`skin scene`）。他の部品は描き続けます。
+- 描画（段階3）: destinationの順番どおりに1個の通常オブジェクトとして描きます。destinationのtimer・`op`・`draw`・clip・offsetは通常どおりで、
+  矩形・色・alpha・回転（中心まわり、反時計回りが正）がrootになります。destinationの`blend`は使いません（blendはinstanceごと）。
+  - 時間: `tick = floor((now - timer) * playbackRate * ticksPerSecond / 1e6)`。`loop=true`は`cycle`で割った余り、`loop=false`は`0..=cycle`に収めます。
+    `timer`が0・省略ならスキン（画面）の開始から進み、OFFなら描きません。時計は経過ミリ秒（`SkinDrawState.elapsed_ms`）なので、tickは1 ms単位で進みます。
+    描画命令が0個のフレームは描きません。
+  - instance: `start <= tick < end`（半開区間）、`depth`の昇順で同じ値は記載順です。子clipは`startOffset` / `playbackRate` / `loop` / `frameTrack`で時間を決めます。
+  - 変形: `affine2` / `affine3` / `trs`（quaternionのslerpとpivot）、補間は`step` / `linear`で、`world = parentWorld * local`です。
+    canvasをdestinationの矩形へ写し、`origin`が`top-left`のときはY軸を1回だけ反転します。
+  - 色: `clamp(texel * mul + add)`。親子は`worldMul = childMul * parentMul`、`worldAdd = childAdd * parentMul + parentAdd`です。
+    `premultipliedAlpha`のtextureは元に戻してから計算し、乗算済みアルファで出力します。mulのalphaとaddのalphaがともに0以下なら、そのinstanceと子を描きません。
+  - 合成: `normal`（`SRC_ALPHA`、乗算済みなら`ONE`、`ONE_MINUS_SRC_ALPHA`）と`add`（`ONE`加算）です。
+  - textureは通常の`source`としてスキンの画像と同じ経路で読み込みます（id `bmz:scene:{scene id}:{index}`）。`filter`はnearest / linear、`wrapX` / `wrapY`の`repeat`は未対応（端の画素を伸ばします）です。
+  - 未対応（段階4で追加）: `focal`カメラ・`clipRectTrack`・`normal` / `add`以外の合成（subtract / multiply / screen / erase / invert）・HSLのシフト。
+    これらを使うinstanceは、いまは描かずに飛ばします。
 - 実装の位置: schemaは`bmz-skin-document`（`scene.rs`）、読み込みと検証は`bmz-skin`（`scene.rs`）、描画評価は`bmz-render`です。
   decode結果は`SkinDocument.loaded_scenes`（`id`をキーとする検証済みScene）に入り、serdeの対象外です。
 

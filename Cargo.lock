@@ -831,6 +831,7 @@ dependencies = [
  "bmz-core",
  "bmz-font",
  "bmz-gameplay",
+ "bmz-skin",
  "bmz-skin-assets",
  "bmz-skin-document",
  "bmz-song-resource",

@@ -402,6 +402,28 @@ pub(super) fn apply_all_offset_to_render_item(
             color,
             blend,
         },
+        SkinRenderItem::Mesh { texture, sampling, blend, vertices } => SkinRenderItem::Mesh {
+            texture,
+            sampling,
+            blend,
+            vertices: vertices
+                .iter()
+                .map(|vertex| {
+                    let point = apply_all_offset_to_point(
+                        Point { x: vertex.position[0], y: vertex.position[1] },
+                        scale_x,
+                        scale_y,
+                        translate_x,
+                        translate_y,
+                    );
+                    crate::plan::MeshVertex {
+                        position: [point.x, point.y, vertex.position[2], vertex.position[3]],
+                        ..*vertex
+                    }
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        },
         SkinRenderItem::RectBatch { rects, cache } => SkinRenderItem::RectBatch {
             rects: rects
                 .iter()

@@ -213,6 +213,7 @@ impl WgpuRenderer {
             create_image_pipeline(&device, config.format, &layout, &layer, BlendMode::LayerMask);
         let image_composite_pipelines =
             (0..=12).map(|mode| image(BlendMode::Composite(mode))).collect();
+        let mesh_pipelines = create_mesh_pipelines(&device, config.format, &layout);
         let upscale_pipeline = create_image_quad_pipeline(
             &device,
             config.format,
@@ -285,6 +286,10 @@ impl WgpuRenderer {
             next_offscreen_rect_batch_texture_id: OFFSCREEN_RECT_BATCH_TEXTURE_BASE,
             image_buffer: None,
             image_buffer_capacity: 0,
+            mesh_pipelines,
+            mesh_buffer: None,
+            mesh_buffer_capacity: 0,
+            mesh_bind_group_scratch: Vec::new(),
             text_pipelines,
             text_bind_group_layout,
             text_sampler,

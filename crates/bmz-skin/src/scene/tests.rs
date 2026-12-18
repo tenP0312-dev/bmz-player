@@ -24,7 +24,7 @@ fn base_scene() -> Value {
 
 fn validate(value: Value) -> Result<LoadedScene> {
     let document = parse_scene_json(value.to_string().as_bytes())?;
-    validate_scene(document, |path| Ok(PathBuf::from(path)))
+    validate_scene(document, |path| Ok((PathBuf::from(path), path.to_string())))
 }
 
 fn error_of(value: Value) -> String {
@@ -264,6 +264,7 @@ fn failed_scenes_disable_only_their_destinations() {
     assert_eq!(document.loaded_scenes.keys().collect::<Vec<_>>(), ["ok"]);
     let loaded = &document.loaded_scenes["ok"];
     assert!(loaded.texture_paths[0].ends_with("scene/tex.png"));
+    assert_eq!(loaded.texture_requests, ["scene/tex.png"]);
     for expected in [
         "escape",
         "unknown",

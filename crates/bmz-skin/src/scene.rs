@@ -39,7 +39,7 @@ pub fn parse_scene_json(bytes: &[u8]) -> Result<SceneDocument> {
 /// Scene を検証して正規化する。`resolve_texture` は texture の `path` を実ファイルへ解決する。
 pub fn validate_scene(
     mut document: SceneDocument,
-    mut resolve_texture: impl FnMut(&str) -> Result<PathBuf>,
+    mut resolve_texture: impl FnMut(&str) -> Result<(PathBuf, String)>,
 ) -> Result<LoadedScene> {
     ensure!(
         document.format_version == 1,
@@ -65,14 +65,15 @@ pub fn validate_scene(
 
     let mut texture_ids = HashMap::with_capacity(document.textures.len());
     let mut texture_paths = Vec::with_capacity(document.textures.len());
+    let mut texture_requests = Vec::with_capacity(document.textures.len());
     for (index, texture) in document.textures.iter().enumerate() {
         let field = format!("textures[{index}]");
         require_id(&texture.id, &mut texture_ids, index, &field)?;
         ensure!(!texture.path.trim().is_empty(), "{field}.path: is required");
-        texture_paths.push(
-            resolve_texture(&texture.path)
-                .with_context(|| format!("{field}.path: {}", texture.path))?,
-        );
+        let (path, request) = resolve_texture(&texture.path)
+            .with_context(|| format!("{field}.path: {}", texture.path))?;
+        texture_paths.push(path);
+        texture_requests.push(request);
     }
 
     let mut mesh_ids = HashMap::with_capacity(document.meshes.len());
@@ -112,10 +113,9 @@ pub fn validate_scene(
     for (index, clip) in document.clips.iter().enumerate() {
         require_id(&clip.id, &mut clip_ids, index, &format!("clips[{index}]"))?;
     }
-    ensure!(
-        clip_ids.contains_key(document.root_clip.as_str()),
-        "rootClip: does not reference a clip"
-    );
+    document.root_clip_index = *clip_ids
+        .get(document.root_clip.as_str())
+        .ok_or_else(|| anyhow!("rootClip: does not reference a clip"))?;
 
     let scene_duration = document.duration;
     let mut instance_ids: HashSet<String> = HashSet::new();
@@ -140,28 +140,20 @@ pub fn validate_scene(
                 !instance.id.trim().is_empty() && instance_ids.insert(instance.id.clone()),
                 "{field}.id: must be globally unique and non-empty"
             );
-            match instance.kind {
-                SceneInstanceKind::Clip => {
-                    ensure!(
-                        clip_ids.contains_key(instance.reference.as_str()),
-                        "{field}.ref: references an unknown id: {}",
-                        instance.reference
-                    );
-                }
-                SceneInstanceKind::Texture | SceneInstanceKind::Mesh => {
-                    ensure!(
-                        texture_ids.contains_key(instance.reference.as_str()),
-                        "{field}.ref: references an unknown id: {}",
-                        instance.reference
-                    );
-                }
-            }
-            if let Some(mesh) = &instance.mesh {
-                ensure!(
-                    mesh_ids.contains_key(mesh.as_str()),
-                    "{field}.mesh: references an unknown id: {mesh}"
-                );
-            }
+            let target = match instance.kind {
+                SceneInstanceKind::Clip => &clip_ids,
+                SceneInstanceKind::Texture | SceneInstanceKind::Mesh => &texture_ids,
+            };
+            instance.ref_index = *target.get(instance.reference.as_str()).ok_or_else(|| {
+                anyhow!("{field}.ref: references an unknown id: {}", instance.reference)
+            })?;
+            instance.mesh_index =
+                match &instance.mesh {
+                    Some(mesh) => Some(*mesh_ids.get(mesh.as_str()).ok_or_else(|| {
+                        anyhow!("{field}.mesh: references an unknown id: {mesh}")
+                    })?),
+                    None => None,
+                };
             ensure!(
                 instance.kind != SceneInstanceKind::Mesh || instance.mesh.is_some(),
                 "{field}.mesh: is required for a mesh instance"
@@ -213,7 +205,7 @@ pub fn validate_scene(
             && stats.max_mask_depth <= MAX_MASK_DEPTH,
         "rootClip: expanded scene exceeds a runtime limit"
     );
-    Ok(LoadedScene { document: Arc::new(document), stats, texture_paths })
+    Ok(LoadedScene { document: Arc::new(document), stats, texture_paths, texture_requests })
 }
 
 fn require_id(id: &str, ids: &mut HashMap<String, usize>, index: usize, field: &str) -> Result<()> {
@@ -621,7 +613,8 @@ fn load_scene_file(path: &str, path_context: &SkinPathContext) -> Result<LoadedS
     let base = parent_request(path);
     validate_scene(document, |texture| {
         let request = join_inside(&base, texture)?;
-        path_context.resolve_asset(&request)
+        let path = path_context.resolve_asset(&request)?;
+        Ok((path, request))
     })
 }
 

@@ -116,6 +116,9 @@ macro_rules! skin_document_render_core_resolve_methods {
             let clip = frame.take_clip(self.w, self.h);
             let mut is_cursor = false;
             let items = (|| {
+                if let Some(scene) = self.loaded_scenes.get(destination.id.as_str()) {
+                    return self.scene_destination_items(destination, scene, frame, state, sources);
+                }
                 if let Some(panel) =
                     indexed_destination_object(&self.panel, objects.map(|o| o.panel), |item| {
                         item.id == destination.id
@@ -723,6 +726,58 @@ macro_rules! skin_document_render_core_resolve_methods {
                 Some(source_size),
                 true,
             )]))
+        }
+
+        /// Skin Scene（`scenes[]`）を、destination の位置に 1 個の通常オブジェクトとして描く。
+        fn scene_destination_items(
+            &self,
+            destination: &SkinDestinationDef,
+            scene: &LoadedScene,
+            frame: ResolvedSkinFrame,
+            state: &SkinDrawState,
+            sources: &HashMap<String, SkinDocumentTexture>,
+        ) -> Option<Vec<SkinRenderItem>> {
+            let definition =
+                self.scenes.iter().find(|definition| definition.id == destination.id)?;
+            // timer が OFF の scene は描かない（destination の timer とは別に scene 自身の timer）。
+            let timer_ms = if definition.timer_expr.is_empty() && definition.timer.unwrap_or(0) == 0
+            {
+                state.elapsed_ms
+            } else {
+                object_timer_elapsed_ms(definition.timer, &definition.timer_expr, state)?
+            };
+            let tick = scene_tick(
+                &scene.document,
+                i64::from(timer_ms) * 1_000,
+                SceneClockParams {
+                    cycle_ms: definition.cycle,
+                    playback_rate: definition.playback_rate,
+                    looping: definition.loop_playback,
+                },
+            );
+            let object = SceneObjectFrame {
+                x: frame.x as f32,
+                y: frame.y as f32,
+                width: frame.w as f32,
+                height: frame.h as f32,
+                angle_deg: frame.angle as f32,
+                color: [
+                    frame.r as f32 / 255.0,
+                    frame.g as f32 / 255.0,
+                    frame.b as f32 / 255.0,
+                    frame.destination_alpha(),
+                ],
+            };
+            let items = scene_render_items(
+                &destination.id,
+                scene,
+                tick,
+                &object,
+                (self.w as f32, self.h as f32),
+                sources,
+            );
+            // 描画命令が 0 個のフレームは描かない。
+            (!items.is_empty()).then_some(items)
         }
 
         fn resolve_imageset_destination_items(

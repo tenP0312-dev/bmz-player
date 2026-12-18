@@ -148,6 +148,8 @@ pub(super) enum DrawStep {
     Image { texture: TextureId, blend: BlendMode, sampling: ImageSampling, range: Range<usize> },
     /// text instance buffer 内のバイト範囲。atlas テクスチャは全 text で共有する。
     Text { blend: BlendMode, range: Range<usize> },
+    /// Skin Scene の三角形リスト（mesh vertex buffer 内のバイト範囲）。
+    Mesh { texture: TextureId, sampling: ImageSampling, blend: MeshBlend, range: Range<usize> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,6 +222,7 @@ impl ScissorRect {
 pub(super) struct PlanGeometry {
     pub(super) rects: Vec<u8>,
     pub(super) images: Vec<u8>,
+    pub(super) meshes: Vec<u8>,
     pub(super) steps: Vec<DrawStep>,
     pub(super) output_steps: Vec<DrawStep>,
 }
@@ -229,6 +232,7 @@ pub(super) struct DrawStepStats {
     pub(super) steps: usize,
     pub(super) rect_steps: usize,
     pub(super) image_steps: usize,
+    pub(super) mesh_steps: usize,
     pub(super) text_steps: usize,
     pub(super) rect_instances: usize,
     pub(super) image_instances: usize,
@@ -251,6 +255,9 @@ impl PlanGeometry {
                 }
                 DrawStep::Image { .. } => {
                     stats.image_steps += 1;
+                }
+                DrawStep::Mesh { .. } => {
+                    stats.mesh_steps += 1;
                 }
                 DrawStep::Text { range, .. } => {
                     stats.text_steps += 1;
@@ -279,6 +286,9 @@ pub(super) struct PlanGeometryDrawResources<'pass> {
     pub(super) image_composite_pipelines: &'pass [wgpu::RenderPipeline],
     pub(super) image_bind_groups: &'pass [wgpu::BindGroup],
     pub(super) image_buffer: Option<&'pass wgpu::Buffer>,
+    pub(super) mesh_pipelines: &'pass [wgpu::RenderPipeline],
+    pub(super) mesh_bind_groups: &'pass [wgpu::BindGroup],
+    pub(super) mesh_buffer: Option<&'pass wgpu::Buffer>,
     pub(super) text_pipelines: &'pass TextPipelines,
     pub(super) text_bind_group: Option<&'pass wgpu::BindGroup>,
     pub(super) text_buffer: Option<&'pass wgpu::Buffer>,
@@ -290,6 +300,7 @@ pub(super) fn draw_plan_geometry<'pass>(
     resources: PlanGeometryDrawResources<'pass>,
 ) {
     let mut image_step_index = 0_usize;
+    let mut mesh_step_index = 0_usize;
     let mut visible = true;
     for step in steps {
         match step {
@@ -347,6 +358,24 @@ pub(super) fn draw_plan_geometry<'pass>(
                 pass.set_bind_group(0, bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(range.start as u64..range.end as u64));
                 pass.draw(0..6, 0..instance_count);
+            }
+            DrawStep::Mesh { blend, range, .. } => {
+                let bind_group = &resources.mesh_bind_groups[mesh_step_index];
+                mesh_step_index += 1;
+                if !visible {
+                    continue;
+                }
+                let Some(buffer) = resources.mesh_buffer else {
+                    continue;
+                };
+                let vertex_count = (range.len() / MESH_VERTEX_BYTES) as u32;
+                if vertex_count == 0 {
+                    continue;
+                }
+                pass.set_pipeline(&resources.mesh_pipelines[mesh_pipeline_index(*blend)]);
+                pass.set_bind_group(0, bind_group, &[]);
+                pass.set_vertex_buffer(0, buffer.slice(range.start as u64..range.end as u64));
+                pass.draw(0..vertex_count, 0..1);
             }
             DrawStep::Text { blend, range } => {
                 if !visible {
@@ -423,12 +452,14 @@ pub(super) fn encode_plan_geometry_into(
     let command_count = commands.len();
     geometry.rects.clear();
     geometry.images.clear();
+    geometry.meshes.clear();
     geometry.steps.clear();
     geometry.rects.reserve(command_count.saturating_mul(RECT_INSTANCE_BYTES));
     geometry.images.reserve(command_count.saturating_mul(IMAGE_INSTANCE_BYTES));
     geometry.steps.reserve(command_count);
     let rects = &mut geometry.rects;
     let images = &mut geometry.images;
+    let meshes = &mut geometry.meshes;
     let steps = &mut geometry.steps;
     let image_rotation_aspect = if surface_size.height == 0 {
         1.0
@@ -643,6 +674,13 @@ pub(super) fn encode_plan_geometry_into(
                 );
                 push_or_extend_image(steps, *texture, *blend, sampling, start..images.len());
             }
+            DrawCommand::Mesh { texture, sampling, blend, vertices } => {
+                let start = meshes.len();
+                encode_mesh_vertices(meshes, vertices, canvas_viewport);
+                if meshes.len() > start {
+                    push_or_extend_mesh(steps, *texture, *sampling, *blend, start..meshes.len());
+                }
+            }
             DrawCommand::Text { blend, .. } => {
                 let quad_count =
                     text_frame.command_quad_counts.get(text_command_index).copied().unwrap_or(0);
@@ -677,6 +715,73 @@ pub(super) fn encode_plan_geometry_into(
             }
         }
     }
+}
+
+/// Appends whole triangles whose vertices are all finite. `position` is mapped through the
+/// canvas viewport; `w` stays untouched so the GPU keeps perspective-correct interpolation.
+pub(super) fn encode_mesh_vertices(
+    bytes: &mut Vec<u8>,
+    vertices: &[MeshVertex],
+    canvas_viewport: CanvasViewport,
+) {
+    let viewport = canvas_viewport.transform_rect(Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });
+    for triangle in vertices.chunks_exact(3) {
+        let finite = triangle.iter().all(|vertex| {
+            vertex
+                .position
+                .iter()
+                .chain(&vertex.uv)
+                .chain(&vertex.mul)
+                .chain(&vertex.add)
+                .all(|v| v.is_finite())
+                && vertex.position[3] > 0.0
+        });
+        if !finite {
+            continue;
+        }
+        for vertex in triangle {
+            bytes.extend_from_slice(bytemuck::bytes_of(&[
+                viewport.x + vertex.position[0] * viewport.width,
+                viewport.y + vertex.position[1] * viewport.height,
+                0.0,
+                vertex.position[3],
+                vertex.uv[0],
+                vertex.uv[1],
+                vertex.mul[0],
+                vertex.mul[1],
+                vertex.mul[2],
+                vertex.mul[3],
+                vertex.add[0],
+                vertex.add[1],
+                vertex.add[2],
+                vertex.add[3],
+            ]));
+        }
+    }
+}
+
+fn push_or_extend_mesh(
+    steps: &mut Vec<DrawStep>,
+    texture: TextureId,
+    sampling: ImageSampling,
+    blend: MeshBlend,
+    range: Range<usize>,
+) {
+    if let Some(DrawStep::Mesh {
+        texture: last_texture,
+        sampling: last_sampling,
+        blend: last_blend,
+        range: last_range,
+    }) = steps.last_mut()
+        && *last_texture == texture
+        && *last_sampling == sampling
+        && *last_blend == blend
+        && last_range.end == range.start
+    {
+        last_range.end = range.end;
+        return;
+    }
+    steps.push(DrawStep::Mesh { texture, sampling, blend, range });
 }
 
 pub(super) fn visible_rect(rect: Rect) -> bool {

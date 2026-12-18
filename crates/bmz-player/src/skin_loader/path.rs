@@ -285,17 +285,26 @@ pub(super) fn required_skin_source_ids(document: &SkinDocument) -> HashSet<&str>
     }
     // Scene の texture（`register_scene_texture_sources` が追加した source）は、
     // Scene を使う destination があるときだけ読み込む。
-    for scene_id in document.loaded_scenes.keys() {
-        if destination_ids.contains(scene_id.as_str()) {
-            let prefix = bmz_render::skin::scene_texture_source_id(scene_id, 0);
-            let prefix = prefix.trim_end_matches('0');
-            required.extend(
-                document
-                    .source
-                    .iter()
-                    .map(|source| source.id.as_str())
-                    .filter(|id| id.starts_with(prefix)),
-            );
+    if !document.loaded_scenes.is_empty() {
+        let scene_sources: std::collections::HashMap<&str, &str> = document
+            .source
+            .iter()
+            .filter_map(|source| {
+                source
+                    .id
+                    .strip_prefix(bmz_render::skin::SCENE_TEXTURE_SOURCE_PREFIX)
+                    .map(|request| (request, source.id.as_str()))
+            })
+            .collect();
+        for (scene_id, scene) in &document.loaded_scenes {
+            if destination_ids.contains(scene_id.as_str()) {
+                required.extend(
+                    scene
+                        .texture_requests
+                        .iter()
+                        .filter_map(|request| scene_sources.get(request.as_str()).copied()),
+                );
+            }
         }
     }
     for imageset in &document.imageset {

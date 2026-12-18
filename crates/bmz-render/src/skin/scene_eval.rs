@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use super::*;
-use crate::plan::{ImageSampling, MeshBlend, MeshBlendMode, MeshVertex};
+use crate::plan::{ImageSampling, MeshBlend, MeshBlendMode, MeshVertex, MeshVertices};
 
 type Mat = [f32; 16];
 
@@ -166,27 +166,75 @@ struct Batcher<'a> {
     top_left: bool,
     /// 有効な `clipRectTrack`（入れ子の外側から順）。
     masks: Vec<Mask>,
-    items: Vec<SkinRenderItem>,
+    /// 評価した全頂点（1 つのバッファを、描画の単位（run）ごとの範囲で共有する）。
     pending: Vec<MeshVertex>,
     pending_key: Option<(SkinTextureId, ImageSampling, MeshBlend)>,
+    /// 現在の run の先頭（`pending` の位置）。
+    run_start: usize,
+    runs: Vec<Run>,
     /// 軸に平行なマスクで開いている scissor（左・下・右・上、skin の pixel）。
     clip: Option<[f32; 4]>,
     scratch: Vec<ClipVertex>,
     polygon: Vec<ClipVertex>,
     cut: Vec<ClipVertex>,
+    /// 前のフレームの頂点バッファ（plan が解放されたら使い回す）。
+    pool: Vec<Arc<MeshVertices>>,
+}
+
+/// 描画の順序どおりに並べた、三角形の run と scissor の出し入れ。
+#[derive(Clone)]
+enum Run {
+    Mesh { key: (SkinTextureId, ImageSampling, MeshBlend), range: std::ops::Range<usize> },
+    PushClip(Rect),
+    PopClip,
+}
+
+/// 評価で使う作業用の領域。スレッドごとに持ち、フレームをまたいで容量を使い回す。
+#[derive(Default)]
+struct SceneScratch {
+    runs: Vec<Run>,
+    texture_ids: Vec<Option<SkinTextureId>>,
+    masks: Vec<Mask>,
+    pending: Vec<MeshVertex>,
+    scratch: Vec<ClipVertex>,
+    polygon: Vec<ClipVertex>,
+    cut: Vec<ClipVertex>,
+    pool: Vec<Arc<MeshVertices>>,
+}
+
+/// 頂点バッファのプールの上限。1 フレームに出す Scene の item 数と、plan が保持する世代数の積を見込む。
+const MAX_POOLED_BUFFERS: usize = 512;
+
+/// `vertices` を、解放済みのバッファがあればそこへ、なければ新しいバッファへ入れる。
+fn pooled_vertices(
+    pool: &mut Vec<Arc<MeshVertices>>,
+    vertices: &[MeshVertex],
+) -> Arc<MeshVertices> {
+    for entry in pool.iter_mut() {
+        if let Some(buffer) = Arc::get_mut(entry) {
+            buffer.0.clear();
+            buffer.0.extend_from_slice(vertices);
+            return Arc::clone(entry);
+        }
+    }
+    let buffer = Arc::new(MeshVertices(vertices.to_vec()));
+    if pool.len() < MAX_POOLED_BUFFERS {
+        pool.push(Arc::clone(&buffer));
+    }
+    buffer
 }
 
 impl Batcher<'_> {
+    /// いまの run を閉じる。
     fn flush(&mut self) {
-        let Some((texture, sampling, blend)) = self.pending_key.take() else {
+        let Some(key) = self.pending_key.take() else {
             return;
         };
-        if self.pending.is_empty() {
-            return;
+        let end = self.pending.len();
+        if end > self.run_start {
+            self.runs.push(Run::Mesh { key, range: self.run_start..end });
         }
-        let vertices: Arc<[MeshVertex]> = Arc::from(self.pending.as_slice());
-        self.pending.clear();
-        self.items.push(SkinRenderItem::Mesh { texture, sampling, blend, vertices });
+        self.run_start = end;
     }
 
     fn set_clip(&mut self, clip: Option<[f32; 4]>) {
@@ -195,17 +243,15 @@ impl Batcher<'_> {
         }
         self.flush();
         if self.clip.is_some() {
-            self.items.push(SkinRenderItem::PopClip);
+            self.runs.push(Run::PopClip);
         }
         if let Some([left, bottom, right, top]) = clip {
-            self.items.push(SkinRenderItem::PushClip {
-                rect: Rect {
-                    x: left / self.skin_width,
-                    y: 1.0 - top / self.skin_height,
-                    width: (right - left) / self.skin_width,
-                    height: (top - bottom) / self.skin_height,
-                },
-            });
+            self.runs.push(Run::PushClip(Rect {
+                x: left / self.skin_width,
+                y: 1.0 - top / self.skin_height,
+                width: (right - left) / self.skin_width,
+                height: (top - bottom) / self.skin_height,
+            }));
         }
         self.clip = clip;
     }
@@ -213,7 +259,38 @@ impl Batcher<'_> {
     fn finish(mut self) -> Vec<SkinRenderItem> {
         self.set_clip(None);
         self.flush();
-        self.items
+        let mut items = Vec::new();
+        if !self.runs.is_empty() {
+            // 全 run が 1 つのバッファを共有する。確保は item の配列の 1 回だけ。
+            let vertices = pooled_vertices(&mut self.pool, &self.pending);
+            items.reserve_exact(self.runs.len());
+            items.extend(self.runs.drain(..).map(|run| match run {
+                Run::Mesh { key: (texture, sampling, blend), range } => SkinRenderItem::Mesh {
+                    texture,
+                    sampling,
+                    blend,
+                    vertices: Arc::clone(&vertices),
+                    range,
+                },
+                Run::PushClip(rect) => SkinRenderItem::PushClip { rect },
+                Run::PopClip => SkinRenderItem::PopClip,
+            }));
+        }
+        let scratch = SceneScratch {
+            runs: std::mem::take(&mut self.runs),
+            texture_ids: Vec::new(),
+            masks: std::mem::take(&mut self.masks),
+            pending: std::mem::take(&mut self.pending),
+            scratch: std::mem::take(&mut self.scratch),
+            polygon: std::mem::take(&mut self.polygon),
+            cut: std::mem::take(&mut self.cut),
+            pool: std::mem::take(&mut self.pool),
+        };
+        SCRATCH.with_borrow_mut(|slot| {
+            let texture_ids = std::mem::take(&mut slot.texture_ids);
+            *slot = SceneScratch { texture_ids, ..scratch };
+        });
+        items
     }
 
     /// 投影したマスクの矩形（skin の pixel 上の 4 隅）。カメラの後ろなら `None`。
@@ -449,6 +526,7 @@ impl Indices<'_> {
 thread_local! {
     /// scene texture の source id を、毎フレーム確保せずに作るための作業用文字列。
     static SOURCE_KEY: RefCell<String> = const { RefCell::new(String::new()) };
+    static SCRATCH: RefCell<SceneScratch> = RefCell::new(SceneScratch::default());
 }
 
 const MAX_MASKS: usize = 8;
@@ -457,7 +535,6 @@ const MAX_MASKS: usize = 8;
 ///
 /// `sources` は scene の texture（`scene_texture_source_id`）を引くための、読み込み済みの source。
 pub(in crate::skin) fn scene_render_items(
-    scene_id: &str,
     loaded: &LoadedScene,
     tick: i64,
     frame: &SceneObjectFrame,
@@ -465,16 +542,21 @@ pub(in crate::skin) fn scene_render_items(
     sources: &HashMap<String, SkinDocumentTexture>,
 ) -> Vec<SkinRenderItem> {
     let scene = &*loaded.document;
-    let texture_ids: Vec<Option<SkinTextureId>> = (0..scene.textures.len())
-        .map(|index| {
-            SOURCE_KEY.with_borrow_mut(|key| {
-                key.clear();
-                let _ = write!(key, "bmz:scene:{scene_id}:{index}");
-                sources.get(key.as_str()).map(|source| source.texture)
-            })
+    // 作業用の領域を取り出す（評価中に同じスレッドから再入しても、空の領域で動く）。
+    let mut taken = SCRATCH.with_borrow_mut(std::mem::take);
+    let mut texture_ids = std::mem::take(&mut taken.texture_ids);
+    texture_ids.clear();
+    texture_ids.extend(loaded.texture_requests.iter().map(|request| {
+        SOURCE_KEY.with_borrow_mut(|key| {
+            key.clear();
+            let _ = write!(key, "{SCENE_TEXTURE_SOURCE_PREFIX}{request}");
+            sources.get(key.as_str()).map(|source| source.texture)
         })
-        .collect();
+    }));
     let top_left = scene.canvas.origin == SceneOrigin::TopLeft;
+    taken.masks.clear();
+    taken.pending.clear();
+    taken.runs.clear();
     let mut batcher = Batcher {
         scene,
         texture_ids: &texture_ids,
@@ -482,14 +564,16 @@ pub(in crate::skin) fn scene_render_items(
         skin_width: skin_size.0.max(1.0),
         skin_height: skin_size.1.max(1.0),
         top_left,
-        masks: Vec::with_capacity(loaded.stats.max_mask_depth),
-        items: Vec::new(),
-        pending: Vec::new(),
+        masks: taken.masks,
+        pending: taken.pending,
         pending_key: None,
+        run_start: 0,
+        runs: taken.runs,
         clip: None,
-        scratch: Vec::new(),
-        polygon: Vec::new(),
-        cut: Vec::new(),
+        scratch: taken.scratch,
+        polygon: taken.polygon,
+        cut: taken.cut,
+        pool: taken.pool,
     };
     let root = Level {
         world: IDENTITY,
@@ -501,7 +585,9 @@ pub(in crate::skin) fn scene_render_items(
         masks: 0,
     };
     evaluate_clip(scene, scene.root_clip_index, tick, &root, &mut batcher);
-    batcher.finish()
+    let items = batcher.finish();
+    SCRATCH.with_borrow_mut(|slot| slot.texture_ids = texture_ids);
+    items
 }
 
 fn evaluate_clip(
@@ -884,7 +970,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, _)| {
-                let id = format!("bmz:scene:s:{index}");
+                let id = format!("{SCENE_TEXTURE_SOURCE_PREFIX}{}", ["t.png", "p.png"][index]);
                 (
                     id.clone(),
                     SkinDocumentTexture {
@@ -913,14 +999,14 @@ mod tests {
         items
             .iter()
             .flat_map(|item| match item {
-                SkinRenderItem::Mesh { vertices, .. } => vertices.to_vec(),
+                SkinRenderItem::Mesh { vertices, range, .. } => vertices.run(range).to_vec(),
                 other => panic!("unexpected item {other:?}"),
             })
             .collect()
     }
 
     fn eval(value: Value, tick: i64) -> Vec<SkinRenderItem> {
-        scene_render_items("s", &scene(value), tick, &frame(), (1000.0, 500.0), &sources())
+        scene_render_items(&scene(value), tick, &frame(), (1000.0, 500.0), &sources())
     }
 
     #[test]
@@ -1013,7 +1099,8 @@ mod tests {
         ]));
         let items = eval(value, 250);
         // child clip の c1: 親の tick 250 → child tick 250、x が 50 進む。親の y 移動 10 と色が掛かる。
-        let SkinRenderItem::Mesh { blend, vertices: normal, .. } = &items[0] else { panic!() };
+        let SkinRenderItem::Mesh { blend, vertices: all, range, .. } = &items[0] else { panic!() };
+        let normal = all.run(range);
         assert_eq!(blend.mode, MeshBlendMode::Normal);
         assert!((normal[0].mul[0] - 0.5).abs() < 1e-6 && (normal[0].mul[3] - 0.5).abs() < 1e-6);
         assert!((normal[0].add[2] - 0.1).abs() < 1e-6);
@@ -1022,7 +1109,8 @@ mod tests {
         // x: 10 + (50 * 2) = 110, y: 120 - 10 * 2 = 100。
         assert!((x - 110.0).abs() < 1e-3 && (y - 100.0).abs() < 1e-3, "{x} {y}");
         // 2 つ目は add 合成の mesh。TRS（25% 進んだ translation / scale）で、add は親の mul を掛けない。
-        let SkinRenderItem::Mesh { blend, vertices: mesh, .. } = &items[1] else { panic!() };
+        let SkinRenderItem::Mesh { blend, vertices: all, range, .. } = &items[1] else { panic!() };
+        let mesh = all.run(range);
         assert_eq!(blend.mode, MeshBlendMode::Add);
         assert!(!blend.premultiplied);
         assert!((mesh[0].add[0] - 0.1).abs() < 1e-6);
@@ -1143,7 +1231,7 @@ mod tests {
         let items = eval(masked(json!([5, 0, 3, 100]), json!({})), 0);
         let [
             SkinRenderItem::PushClip { rect },
-            SkinRenderItem::Mesh { vertices, .. },
+            SkinRenderItem::Mesh { range, .. },
             SkinRenderItem::PopClip,
         ] = items.as_slice()
         else {
@@ -1152,7 +1240,7 @@ mod tests {
         // canvas x 5..8 → skin x = 10 + 2 * 5 .. 10 + 2 * 8 = 20..26。
         assert!((rect.x - 20.0 / 1000.0).abs() < 1e-5 && (rect.width - 6.0 / 1000.0).abs() < 1e-5);
         // scissor なので、頂点は切らずにそのまま。
-        assert_eq!(vertices.len(), 6);
+        assert_eq!(range.len(), 6);
     }
 
     #[test]
@@ -1232,7 +1320,6 @@ mod tests {
     #[test]
     fn nothing_is_drawn_without_a_loaded_texture() {
         let items = scene_render_items(
-            "s",
             &scene(base(json!([{"id": "a", "ref": "t"}]))),
             0,
             &frame(),
@@ -1269,5 +1356,141 @@ mod tests {
         // 逆符号の同じ回転へは動かない。
         let same = slerp(identity, [0.0, 0.0, 0.0, -1.0], 0.5);
         assert!((same[3].abs() - 1.0).abs() < 1e-5);
+    }
+
+    // ---- 性能 ----
+
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    /// 数えている間だけ、このスレッドの確保回数を数える allocator（他のテストのスレッドは数えない）。
+    struct CountingAllocator;
+
+    thread_local! {
+        static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    // SAFETY: すべて `System` に委ね、数えるだけ。thread-local は const 初期化で確保しない。
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let _ = ALLOCATIONS.try_with(|count| {
+                if let Some(value) = count.get() {
+                    count.set(Some(value + 1));
+                }
+            });
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(pointer, layout) }
+        }
+
+        unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            let _ = ALLOCATIONS.try_with(|count| {
+                if let Some(value) = count.get() {
+                    count.set(Some(value + 1));
+                }
+            });
+            unsafe { System.realloc(pointer, layout, new_size) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    fn count_allocations<R>(run: impl FnOnce() -> R) -> (R, usize) {
+        ALLOCATIONS.with(|count| count.set(Some(0)));
+        let result = run();
+        let count = ALLOCATIONS.with(|count| count.replace(None)).unwrap_or(0);
+        (result, count)
+    }
+
+    /// 全 instance が同じ tick で有効な、`leaves` 個の leaf を持つ Scene。
+    /// 各 leaf に 2 key の変形と色の track を付ける。
+    fn crowded_scene(leaves: usize, keys: usize) -> Value {
+        let track = |step: i64| -> Vec<Value> {
+            (0..keys)
+                .map(|k| json!({"t": k as i64 * step, "value": [1, 0, 0, 1, k as f32, k as f32 * 0.5]}))
+                .collect()
+        };
+        let color: Vec<Value> = (0..keys)
+            .map(|k| json!({"t": k as i64 * 10, "mul": [1, 1, 1, 0.5 + 0.01 * (k % 10) as f32]}))
+            .collect();
+        let instances: Vec<Value> = (0..leaves)
+            .map(|i| {
+                json!({
+                    "id": format!("leaf{i}"), "ref": if i % 2 == 0 { "t" } else { "p" },
+                    "depth": (i % 7) as i32,
+                    "blend": if i % 5 == 0 { "add" } else { "normal" },
+                    "transformTrack": {"kind": "affine2", "keys": track(10)},
+                    "colorTrack": {"keys": color}
+                })
+            })
+            .collect();
+        let mut value = base(json!([]));
+        value["duration"] = json!(100_000);
+        value["clips"][0]["instances"] = Value::Array(instances);
+        value
+    }
+
+    #[test]
+    fn evaluation_allocations_do_not_grow_with_the_instance_count() {
+        let measure = |leaves: usize| {
+            let loaded = scene(crowded_scene(leaves, 2));
+            let sources = sources();
+            let frame = frame();
+            // 1 回目で作業用の領域と頂点バッファが育つ。2 回目以降は使い回す。
+            for tick in [100, 200] {
+                drop(scene_render_items(&loaded, tick, &frame, (1000.0, 500.0), &sources));
+            }
+            let (items, count) = count_allocations(|| {
+                scene_render_items(&loaded, 300, &frame, (1000.0, 500.0), &sources)
+            });
+            assert!(!items.is_empty());
+            let drawn: usize = items
+                .iter()
+                .map(|item| match item {
+                    SkinRenderItem::Mesh { range, .. } => range.len(),
+                    _ => 0,
+                })
+                .sum();
+            assert_eq!(drawn, leaves * 6);
+            count
+        };
+        let small = measure(60);
+        let large = measure(6000);
+        // item の配列（と、その伸長）だけで、instance の数には依存しない。
+        assert_eq!(small, large, "60 instances: {small}, 6000 instances: {large}");
+        assert!(large <= 8, "{large}");
+    }
+
+    /// 約 11 MB・instance 6,000 個の Scene の読み込みと評価の時間を表示する（`--ignored --nocapture`）。
+    #[test]
+    #[ignore = "prints timings; run with --release --ignored --nocapture"]
+    fn large_scene_timings() {
+        use std::time::Instant;
+        let json = crowded_scene(6000, 20).to_string();
+        println!("scene json: {:.1} MB", json.len() as f64 / 1_048_576.0);
+        let started = Instant::now();
+        let document = bmz_skin::parse_scene_json(json.as_bytes()).unwrap();
+        println!("parse: {:?}", started.elapsed());
+        let started = Instant::now();
+        let loaded =
+            bmz_skin::validate_scene(document, |path| Ok((path.into(), path.to_string()))).unwrap();
+        println!("validate: {:?}", started.elapsed());
+        println!("stats: {:?}", loaded.stats);
+        let sources = sources();
+        let frame = frame();
+        for _ in 0..3 {
+            drop(scene_render_items(&loaded, 50, &frame, (1000.0, 500.0), &sources));
+        }
+        let frames = 200;
+        let started = Instant::now();
+        for i in 0..frames {
+            let items =
+                scene_render_items(&loaded, 10 + i % 100, &frame, (1000.0, 500.0), &sources);
+            std::hint::black_box(&items);
+        }
+        println!("evaluate: {:?} per frame", started.elapsed() / frames as u32);
     }
 }

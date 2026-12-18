@@ -117,7 +117,7 @@ macro_rules! skin_document_render_core_resolve_methods {
             let mut is_cursor = false;
             let items = (|| {
                 if let Some(scene) = self.loaded_scenes.get(destination.id.as_str()) {
-                    return self.scene_destination_items(destination, scene, frame, state, sources);
+                    return self.scene_destination_items(scene, frame, state, sources);
                 }
                 if let Some(panel) =
                     indexed_destination_object(&self.panel, objects.map(|o| o.panel), |item| {
@@ -731,14 +731,12 @@ macro_rules! skin_document_render_core_resolve_methods {
         /// Skin Scene（`scenes[]`）を、destination の位置に 1 個の通常オブジェクトとして描く。
         fn scene_destination_items(
             &self,
-            destination: &SkinDestinationDef,
             scene: &LoadedScene,
             frame: ResolvedSkinFrame,
             state: &SkinDrawState,
             sources: &HashMap<String, SkinDocumentTexture>,
         ) -> Option<Vec<SkinRenderItem>> {
-            let definition =
-                self.scenes.iter().find(|definition| definition.id == destination.id)?;
+            let definition = &scene.definition;
             // timer が OFF の scene は描かない（destination の timer とは別に scene 自身の timer）。
             let timer_ms = if definition.timer_expr.is_empty() && definition.timer.unwrap_or(0) == 0
             {
@@ -768,14 +766,8 @@ macro_rules! skin_document_render_core_resolve_methods {
                     frame.destination_alpha(),
                 ],
             };
-            let items = scene_render_items(
-                &destination.id,
-                scene,
-                tick,
-                &object,
-                (self.w as f32, self.h as f32),
-                sources,
-            );
+            let items =
+                scene_render_items(scene, tick, &object, (self.w as f32, self.h as f32), sources);
             // 描画命令が 0 個のフレームは描かない。
             (!items.is_empty()).then_some(items)
         }

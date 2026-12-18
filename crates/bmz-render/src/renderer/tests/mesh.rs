@@ -29,7 +29,8 @@ fn mesh_command(
         texture: TextureId(texture),
         sampling: crate::plan::ImageSampling::Nearest,
         blend: MeshBlend { mode, premultiplied },
-        vertices: vertices.into(),
+        range: 0..vertices.len(),
+        vertices: Arc::new(vertices.into()),
     }
 }
 

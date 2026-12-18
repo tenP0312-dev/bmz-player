@@ -205,7 +205,13 @@ pub fn validate_scene(
             && stats.max_mask_depth <= MAX_MASK_DEPTH,
         "rootClip: expanded scene exceeds a runtime limit"
     );
-    Ok(LoadedScene { document: Arc::new(document), stats, texture_paths, texture_requests })
+    Ok(LoadedScene {
+        document: Arc::new(document),
+        stats,
+        texture_paths,
+        definition: Default::default(),
+        texture_requests,
+    })
 }
 
 fn require_id(id: &str, ids: &mut HashMap<String, usize>, index: usize, field: &str) -> Result<()> {
@@ -554,12 +560,24 @@ pub fn load_skin_scenes(
         }
     }
     let mut loaded = BTreeMap::new();
+    // 同じファイルを参照する Scene（実スキンでは 100 件ほどが 40 ファイルほどを共有する）は、
+    // 1 回だけ読み込んで検証し、結果（`Arc` の document）を共有する。失敗も共有する。
+    let mut files: HashMap<&str, std::result::Result<LoadedScene, String>> = HashMap::new();
     for (id, index) in &accepted {
         let definition = &document.scenes[*index];
-        let result = definition_valid(definition)
-            .and_then(|()| load_scene_file(&definition.path, path_context));
+        let result = definition_valid(definition).and_then(|()| {
+            files
+                .entry(definition.path.as_str())
+                .or_insert_with(|| {
+                    load_scene_file(&definition.path, path_context)
+                        .map_err(|error| format!("{error:#}"))
+                })
+                .clone()
+                .map_err(|error| anyhow!(error))
+        });
         match result {
-            Ok(scene) => {
+            Ok(mut scene) => {
+                scene.definition = definition.clone();
                 loaded.insert(id.clone(), scene);
             }
             Err(error) => {

@@ -578,21 +578,19 @@ pub fn is_lr2_skin_path(path: &Path) -> bool {
 }
 
 /// Scene の texture を通常の source として登録し、画像と同じ経路で読み込み・アップロードする。
+/// 同じファイルを使う Scene・texture は 1 つの source を共有する。
 fn register_scene_texture_sources(document: &mut SkinDocument) {
-    let sources: Vec<bmz_render::skin::SkinSourceDef> = document
-        .loaded_scenes
-        .iter()
-        .flat_map(|(scene_id, scene)| {
-            scene.texture_requests.iter().enumerate().map(move |(index, request)| {
-                bmz_render::skin::SkinSourceDef {
-                    bottom_alpha: false,
-                    play_once: false,
-                    lr2_color_key: None,
-                    corner_color_key: false,
-                    id: bmz_render::skin::scene_texture_source_id(scene_id, index),
-                    path: request.clone(),
-                }
-            })
+    let requests: std::collections::BTreeSet<&String> =
+        document.loaded_scenes.values().flat_map(|scene| scene.texture_requests.iter()).collect();
+    let sources: Vec<bmz_render::skin::SkinSourceDef> = requests
+        .into_iter()
+        .map(|request| bmz_render::skin::SkinSourceDef {
+            bottom_alpha: false,
+            play_once: false,
+            lr2_color_key: None,
+            corner_color_key: false,
+            id: bmz_render::skin::scene_texture_source_id(request),
+            path: request.clone(),
         })
         .collect();
     document.source.extend(sources);

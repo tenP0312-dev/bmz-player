@@ -549,6 +549,12 @@ impl Default for PlaySessionOptions {
 /// ALL-SCR, 7K to 6K and 7K to 9K share one jack-avoidance threshold.
 pub const DEFAULT_H_RANDOM_THRESHOLD_MS: u32 = 125;
 
+/// プロファイルの `h_random_threshold_bpm` を、間隔の閾値（ms）へ換算する。
+/// 0 は閾値なし（0 ms）。既定の 120 BPM は [`DEFAULT_H_RANDOM_THRESHOLD_MS`]（125 ms）になる。
+pub const fn h_random_threshold_ms_for_bpm(bpm: u32) -> u32 {
+    if bpm == 0 { 0 } else { 15_000_u32.div_ceil(bpm) }
+}
+
 /// H-RANDOM/ALL-SCR threshold for replays without a recorded value. Older BMZ
 /// releases used 100 ms there, so the arrange must keep it to reproduce them.
 pub(crate) const LEGACY_H_RANDOM_THRESHOLD_MS: u32 = 100;

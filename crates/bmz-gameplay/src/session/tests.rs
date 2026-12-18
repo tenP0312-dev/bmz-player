@@ -262,6 +262,7 @@ fn session_with_autoplay_chart(chart: Arc<PlayableChart>) -> GameSession {
         hide_misslayer_on_good: false,
         play_keysound_on_miss: false,
         result_wait_end_time: None,
+        end_play_at_last_note: false,
         bga_stretch: 1,
         show_ln_tail_cap: false,
         show_hidden_notes: false,

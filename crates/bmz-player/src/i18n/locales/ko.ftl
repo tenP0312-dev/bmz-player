@@ -2344,3 +2344,7 @@ settings-screenshot-sound = 촬영 소리
 settings-info-screenshot-sound = 스크린샷을 찍을 때 소리를 냅니다(기본값: 끔). 소리는 시스템 사운드 세트의 screenshot.wav(.ogg 등도 가능)이며, 없으면 울리지 않습니다.
 settings-screenshot-sound-volume = 촬영 소리 볼륨
 settings-info-screenshot-sound-volume = 촬영 소리의 볼륨입니다(0~100). 마스터 볼륨과 시스템 SE 볼륨에 곱해집니다.
+profile-play-h-random-threshold = H-RANDOM 임계값
+settings-entry-description-h-random-threshold = H-RANDOM, ALL-SCR, 7K 건반 수 변환에서 같은 레인에 이어져도 되는 간격을 정하는 BPM입니다. 간격은 ceil(15000 / BPM) ms입니다. 기본값은 120 BPM(125 ms)이며 0은 제한 없음입니다. 리플레이는 기록된 값을 사용합니다.
+profile-play-end-play-at-last-note = 마지막 노트에서 종료
+settings-entry-description-end-play-at-last-note = 모든 노트의 판정이 끝나면 플레이를 마칩니다. 남은 BGM과 BGA는 기다리지 않습니다. 채점, 저장되는 점수, IR 전송은 바뀌지 않습니다. 프랙티스에서는 사용하지 않습니다.

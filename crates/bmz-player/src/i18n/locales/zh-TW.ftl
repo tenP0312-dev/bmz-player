@@ -2345,3 +2345,7 @@ settings-screenshot-sound = 截圖音效
 settings-info-screenshot-sound = 截圖時播放聲音（預設關閉）。聲音為系統音效集中的 screenshot.wav（也可用 .ogg 等），沒有該檔案則不播放。
 settings-screenshot-sound-volume = 截圖音效音量
 settings-info-screenshot-sound-volume = 截圖音效的音量（0～100）。會乘以主音量與系統 SE 音量。
+profile-play-h-random-threshold = H-RANDOM 閾值
+settings-entry-description-h-random-threshold = 決定 H-RANDOM、ALL-SCR 與 7K 鍵數轉換中同一軌道音符最小間隔的 BPM。間隔為 ceil(15000 / BPM) ms。預設 120 BPM（125 ms），0 表示不限制。回放使用記錄時的值。
+profile-play-end-play-at-last-note = 在最後一個音符結束
+settings-entry-description-end-play-at-last-note = 所有音符判定完成後立即結束遊玩，不等待剩餘的 BGM 與 BGA。判分、儲存的成績與 IR 提交不變。練習模式不使用。

@@ -75,6 +75,18 @@ fn optional_play_behaviors_reach_session_without_changing_score_chart_or_practic
 }
 
 #[test]
+fn end_play_at_last_note_follows_the_profile_and_skips_practice() {
+    let mut profile = ProfileConfig::new_default("default", "Default", 0);
+    assert!(
+        !build_game_session(Arc::new(chart()), &profile, Default::default()).end_play_at_last_note
+    );
+    profile.play.end_play_at_last_note = true;
+    assert!(
+        build_game_session(Arc::new(chart()), &profile, Default::default()).end_play_at_last_note
+    );
+}
+
+#[test]
 fn result_wait_uses_bgm_and_hidden_notes_and_handles_empty_chart() {
     let mut profile = ProfileConfig::new_default("default", "Default", 0);
     profile.play.wait_all_notes_result = true;

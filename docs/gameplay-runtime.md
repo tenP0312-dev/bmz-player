@@ -526,6 +526,13 @@ PCM長は延長に使いません。`chart.end_time`、結果確定の`result_is
 Practiceは設定の対象外で、Replay / Autoplay / Courseは通常終了時に適用します。
 手動終了と途中FAILEDでは待機せず、上記のFAILED音声停止を行います。
 
+`play.end_play_at_last_note`（「最後のノーツで終える」）も既定OFFです。ONでは、全ノーツの採点が
+確定した時点（`natural_result_settled`と同じ条件）で`should_finish`が真になり、BGM・BGAの残りと
+5秒の余白を待たずに`Finished`へ進みます。採点を閉じる時点・スコア・replay・IR送信は変わりません
+（`wait_all_notes_result`がONでも、こちらを優先します）。BGMはRESULTのdrainingへ引き継ぎますが、
+未予約のBGMは鳴りません。Practiceは対象外で、AUTOPLAY / REPLAY / Courseは通常終了に適用します。
+手動終了と途中FAILEDは従来どおりです。
+
 `play.play_keysound_on_miss`も既定OFFです。ONでは見逃し処理から発音対象だけを
 `KeySoundEvent`として出し、既存schedulerのキー音音量・正規化・多重定義・同一音の
 再発音規則を使います。音はPOOR確定時刻で予約し、判定オフセットを再適用しません。

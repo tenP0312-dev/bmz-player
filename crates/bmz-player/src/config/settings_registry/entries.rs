@@ -683,6 +683,27 @@ define_settings! {
         },
         format: |profile| format_bool_on_off(profile.play.play_keysound_on_miss),
     }
+    EndPlayAtLastNote(bool) {
+        value: [field play.end_play_at_last_note],
+        adjust: |profile, _delta| {
+            profile.play.end_play_at_last_note = !profile.play.end_play_at_last_note;
+            true
+        },
+        format: |profile| format_bool_on_off(profile.play.end_play_at_last_note),
+    }
+    HRandomThresholdBpm(u32) {
+        value: [field play.h_random_threshold_bpm],
+        adjust: |profile, delta| adjust_u32(
+            &mut profile.play.h_random_threshold_bpm,
+            delta,
+            0,
+            crate::config::profile_config::H_RANDOM_THRESHOLD_BPM_MAX,
+        ),
+        format: |profile| match profile.play.h_random_threshold_bpm {
+            0 => "OFF".to_string(),
+            bpm => format!("{bpm} BPM"),
+        },
+    }
     NoteRetention(bool) {
         value: [field play.note_retention],
         adjust: |profile, _delta| {

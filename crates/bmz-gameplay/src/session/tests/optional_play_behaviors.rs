@@ -47,6 +47,26 @@ fn result_wait_extends_normal_completion_but_not_result_settlement() {
 }
 
 #[test]
+fn end_play_at_last_note_finishes_when_scoring_settles_without_changing_the_result() {
+    let mut session = session_with_autoplay(chart_with_keysound());
+    session.judge.process_input(&session.chart, human_press(TimeUs(0)));
+    // BGM の残りを待たせる設定。通常は 13_000_000 超まで終わらない。
+    session.result_wait_end_time = Some(TimeUs(8_000_000));
+    assert!(result_is_settled(&session, TimeUs(200_001)));
+    assert!(!should_finish(&session, TimeUs(200_001)));
+
+    // OFF（既定）の挙動は変わらない。
+    assert!(!should_finish(&session, TimeUs(5_000_001)));
+    assert!(should_finish(&session, TimeUs(13_000_001)));
+
+    // ON: 採点が確定した時点で終える。確定の判断は OFF と同じ条件。
+    session.end_play_at_last_note = true;
+    assert!(!should_finish(&session, TimeUs(0)), "scoring has not settled yet");
+    assert!(should_finish(&session, TimeUs(200_001)));
+    assert_eq!(session.chart.end_time, TimeUs(0));
+}
+
+#[test]
 fn miss_keysound_does_not_escape_display_only_or_viewer_seek_boundaries() {
     for seek in [false, true] {
         let mut session = session_with_autoplay(chart_with_keysound());

@@ -147,6 +147,14 @@ pub(in crate::ui::profile_panel) fn build_profile_judge_section(
             tr!(text, "profile-judge-auto-adjust"),
             SettingsEntryId::VisualOffsetAutoAdjust,
         );
+        ui.checkbox(
+            &mut profile.judge.visual_offset_auto_adjust_restore,
+            tr!(text, "profile-judge-auto-adjust-restore"),
+        )
+        .info_entry(
+            tr!(text, "profile-judge-auto-adjust-restore"),
+            SettingsEntryId::VisualOffsetAutoAdjustRestore,
+        );
         egui::ComboBox::new("profile_judge_algorithm", tr!(text, "profile-judge-algorithm"))
             .selected_text(judge_algorithm_label(profile.judge.judge_algorithm))
             .show_ui(ui, |ui| {

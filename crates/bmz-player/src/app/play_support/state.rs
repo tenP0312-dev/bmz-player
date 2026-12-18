@@ -544,8 +544,16 @@ pub(in crate::app) fn sync_play_realtime_profile_settings(
                 &profile,
                 chart_normalization_gain,
             );
+            // 「自動調整値を戻す」がONの間、自動調整で動いた値はプロファイルに無い。
+            // 設定の再同期で、そのプレイ中の調整値を元へ戻さない。
+            let adjusted_visual_offset_us = (profile.judge.visual_offset_auto_adjust_restore
+                && session.input_offset_auto_adjust.is_some())
+            .then_some(session.offsets.visual_offset_us);
             session.offsets =
                 crate::config::play::play_offsets_from_profile_for_mode(&profile, key_mode);
+            if let Some(visual_offset_us) = adjusted_visual_offset_us {
+                session.offsets.visual_offset_us = visual_offset_us;
+            }
             session.input_offset_auto_adjust_enabled = profile.judge.visual_offset_auto_adjust;
             session.guide_se_enabled = profile.play.guide_se;
             session.show_hidden_notes = profile.play.show_hidden_notes;

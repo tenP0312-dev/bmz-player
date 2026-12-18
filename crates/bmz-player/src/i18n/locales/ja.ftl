@@ -2335,3 +2335,5 @@ result-nonstop-ir-judge = IR に送れない判定（DX MODE・判定プラグ�
 result-nonstop-ir-inconsistent = 結果の内訳が合わないため送りません。
 result-nonstop-ir-ranking = BMS-IR のランキング
 result-nonstop-ir-ranking-empty = ランキングを取得できませんでした。
+profile-judge-auto-adjust-restore = 判定自動調整値を曲終了後に戻す
+settings-entry-description-visual-offset-auto-adjust-restore = 自動調整が ON のプレイで動いた値を保存せず、曲が終わったあとに始める前の値へ戻します。プレイ中の調整は従来どおり効きます。OFF は、調整した値を残します（既定）。

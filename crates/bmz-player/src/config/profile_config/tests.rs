@@ -1503,3 +1503,18 @@ fn hispeed_change_ratio_profile_round_trips() {
     assert_eq!(normalize_hispeed_change_ratio(100.0), HISPEED_CHANGE_RATIO_MAX);
     assert_eq!(normalize_hispeed_change_ratio(f32::INFINITY), 0.25);
 }
+
+#[test]
+fn visual_offset_auto_adjust_restore_defaults_off_and_roundtrips() {
+    let mut profile = ProfileConfig::new_default("default", "Player", 0);
+    assert!(!profile.judge.visual_offset_auto_adjust_restore);
+    let mut value = toml::Value::try_from(&profile).unwrap();
+    let judge = value.get_mut("judge").unwrap().as_table_mut().unwrap();
+    assert!(judge.remove("visual_offset_auto_adjust_restore").is_some());
+    let decoded: ProfileConfig = value.try_into().unwrap();
+    assert!(!decoded.judge.visual_offset_auto_adjust_restore);
+
+    profile.judge.visual_offset_auto_adjust_restore = true;
+    let decoded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+    assert!(decoded.judge.visual_offset_auto_adjust_restore);
+}

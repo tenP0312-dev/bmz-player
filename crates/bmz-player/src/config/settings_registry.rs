@@ -44,6 +44,7 @@ impl SettingsEntryId {
         Self::InputOffsetMs,
         Self::VisualOffsetMs,
         Self::VisualOffsetAutoAdjust,
+        Self::VisualOffsetAutoAdjustRestore,
         Self::JudgeAlgorithm,
         Self::FastSlowDisplayScope,
         Self::FastSlowDisplayThresholdMs,
@@ -237,6 +238,7 @@ impl SettingsEntryId {
             Self::InputOffsetMs => "INPUT OFFSET",
             Self::VisualOffsetMs => "VISUAL OFFSET",
             Self::VisualOffsetAutoAdjust => "AUTO ADJUST",
+            Self::VisualOffsetAutoAdjustRestore => "AUTO ADJUST RESTORE",
             Self::JudgeAlgorithm => "JUDGE ALGO",
             Self::FastSlowDisplayScope => "FAST/SLOW MODE",
             Self::FastSlowDisplayThresholdMs => "FAST/SLOW LIMIT",
@@ -389,6 +391,9 @@ impl SettingsEntryId {
             Self::InputOffsetMs => "settings-entry-description-input-offset",
             Self::VisualOffsetMs => "settings-entry-description-visual-offset",
             Self::VisualOffsetAutoAdjust => "settings-entry-description-visual-offset-auto-adjust",
+            Self::VisualOffsetAutoAdjustRestore => {
+                "settings-entry-description-visual-offset-auto-adjust-restore"
+            }
             Self::JudgeAlgorithm => "settings-entry-description-judge-algorithm",
             Self::FastSlowDisplayScope => "settings-entry-description-fast-slow-display-scope",
             Self::FastSlowDisplayThresholdMs => {

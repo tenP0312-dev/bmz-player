@@ -183,6 +183,17 @@ define_settings! {
             format_bool_on_off(profile.judge.visual_offset_auto_adjust)
         },
     }
+    VisualOffsetAutoAdjustRestore(bool) {
+        value: [field judge.visual_offset_auto_adjust_restore],
+        adjust: |profile, _delta| {
+            profile.judge.visual_offset_auto_adjust_restore =
+                !profile.judge.visual_offset_auto_adjust_restore;
+            true
+        },
+        format: |profile| {
+            format_bool_on_off(profile.judge.visual_offset_auto_adjust_restore)
+        },
+    }
     JudgeAlgorithm(JudgeAlgorithmConfig) {
         value: [field judge.judge_algorithm],
         adjust: |profile, delta| {

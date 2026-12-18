@@ -51,6 +51,8 @@ Press **0** during play to turn on automatic timing adjustment.
 Play a few songs with it on, and the visual offset (below) is adjusted little by little to match your timing.
 When it feels right, press **0** again to turn it off.
 
+Turn on **Restore auto-adjusted value after play** in Settings → **Play** to keep the adjusted value from being saved: the offset goes back to what it was before the song (off by default).
+
 ### Visual offset
 
 This shifts when notes appear to reach the judgement line, relative to the sound.

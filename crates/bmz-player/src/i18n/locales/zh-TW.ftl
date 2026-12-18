@@ -2335,3 +2335,5 @@ result-nonstop-ir-judge = 使用了無法傳送到 IR 的判定（DX MODE、判�
 result-nonstop-ir-inconsistent = 成績明細不一致，因此不傳送。
 result-nonstop-ir-ranking = BMS-IR 排名
 result-nonstop-ir-ranking-empty = 無法取得排名。
+profile-judge-auto-adjust-restore = 曲目結束後還原自動調整的值
+settings-entry-description-visual-offset-auto-adjust-restore = 自動調整開啟時，遊玩中被調整的值不會儲存，曲目結束後還原為開始前的值。遊玩中的調整照常生效。關閉則保留調整後的值（預設）。

@@ -2346,3 +2346,5 @@ result-nonstop-ir-judge = Not sent: this judge (DX MODE or a judge plugin) canno
 result-nonstop-ir-inconsistent = Not sent: the result breakdown does not add up.
 result-nonstop-ir-ranking = BMS-IR ranking
 result-nonstop-ir-ranking-empty = The ranking could not be loaded.
+profile-judge-auto-adjust-restore = Restore auto-adjusted value after play
+settings-entry-description-visual-offset-auto-adjust-restore = When auto adjust is on, the value it changes during a play is not saved: the offset goes back to what it was before the play. The adjustment still works during the play. Off keeps the adjusted value (default).

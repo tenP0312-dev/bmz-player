@@ -2334,3 +2334,5 @@ result-nonstop-ir-judge = IR로 보낼 수 없는 판정(DX MODE·판정 플러�
 result-nonstop-ir-inconsistent = 결과 내역이 맞지 않아 보내지 않습니다.
 result-nonstop-ir-ranking = BMS-IR 랭킹
 result-nonstop-ir-ranking-empty = 랭킹을 가져오지 못했습니다.
+profile-judge-auto-adjust-restore = 판정 자동 조정값을 곡 종료 후 되돌리기
+settings-entry-description-visual-offset-auto-adjust-restore = 자동 조정이 켜진 플레이에서 바뀐 값을 저장하지 않고, 곡이 끝나면 시작 전 값으로 되돌립니다. 플레이 중의 조정은 그대로 작동합니다. 끄면 조정한 값을 남깁니다(기본값).

@@ -34,11 +34,95 @@ impl WinitApp {
         None
     }
 
+    /// 選曲画面で偶数鍵（戻る）の長押しを数えてよい状態か。
+    /// Viewer・設定フォルダ・検索・各メニュー・キー設定の入力待ちの間は数えない。
+    fn select_back_hold_eligible(&self) -> bool {
+        matches!(self.view_state(), AppViewState::Select)
+            && self.select.select_option_panel == 0
+            && !self.viewer_mode
+            && !self.viewer_waiting
+            && self.jobs.profile_change.is_none()
+            && !in_settings_stack(&self.select.folder_stack)
+            && self.select.key_config_edit.is_none()
+            && self.select.settings_edit.is_none()
+            && !self.select.search.is_active()
+            && !self.ui.quick_menu.is_open()
+            && !self.ui.egui.as_ref().is_some_and(|egui| egui.is_menu_visible())
+    }
+
+    /// 短押しの「戻る」。フォルダ・コース作成・IR対戦の中は1つ戻り、ルートではモード選択へ戻る。
+    fn select_back_short_press(&mut self) {
+        if !self.select.folder_stack.is_empty()
+            || self.select.course_builder.is_some()
+            || self.select.ir_battle.active
+        {
+            self.apply_select_action(SelectAction::ExitFolder, None);
+        } else {
+            self.select.mode_select_requested = true;
+        }
+    }
+
+    /// 選曲画面の偶数鍵（戻る。E2は含まない）。押し続けるとモード選択へ戻り、
+    /// 押し切る前に離したときは短押しの「戻る」。処理したら true。
+    pub(super) fn route_select_back_hold(&mut self, input: &ResolvedInput) -> bool {
+        let control = input.scene();
+        if !control.is_back()
+            || control.is_e2()
+            || !(input.is_keyboard() || input.is_button_input())
+        {
+            return false;
+        }
+        let Some(source) = input.source() else {
+            return false;
+        };
+        if !input.pressed() {
+            return match self.select.select_back_hold.release_is_short_press(source) {
+                Some(short) => {
+                    if short {
+                        self.select_back_short_press();
+                    }
+                    true
+                }
+                None => false,
+            };
+        }
+        if !self.select_back_hold_eligible() {
+            return false;
+        }
+        if self.select.select_back_hold.is_active() || input.repeat() {
+            return true;
+        }
+        if self.boot.profile_config.select.exit_hold_ms == 0 {
+            self.select_back_short_press();
+        } else {
+            self.select.select_back_hold.press(source.clone(), Instant::now());
+        }
+        true
+    }
+
+    /// 毎フレーム: 偶数鍵を押し切ったらモード選択へ戻る要求を出す。
+    /// 数えられない状態になったら、数えていた長押しを捨てる。
+    pub(super) fn tick_select_back_hold(&mut self) {
+        if !self.select.select_back_hold.is_active() {
+            return;
+        }
+        if !self.select_back_hold_eligible() {
+            self.select.select_back_hold.clear();
+            return;
+        }
+        let hold = Duration::from_millis(u64::from(self.boot.profile_config.select.exit_hold_ms));
+        if self.select.select_back_hold.poll_due(Instant::now(), hold) {
+            tracing::info!("mode select requested by holding an even key on select");
+            self.select.mode_select_requested = true;
+        }
+    }
+
     pub(super) fn select_exit_hold_snapshot(&self) -> ExitHoldSnapshot {
         ExitHoldSnapshot {
             elapsed_ms: self
                 .select
                 .select_exit_hold_started_at
+                .or_else(|| self.select.select_back_hold.progress_started_at())
                 .map(|started| started.elapsed().as_millis().min(i32::MAX as u128) as i32),
             duration_ms: self.boot.profile_config.select.exit_hold_ms.min(i32::MAX as u32) as i32,
         }

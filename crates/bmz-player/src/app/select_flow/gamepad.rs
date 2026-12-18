@@ -649,6 +649,9 @@ impl WinitApp {
             self.request_manual_screenshot();
             return;
         }
+        if self.route_select_back_hold(input) {
+            return;
+        }
         if self.route_practice_lane_control(input) {
             return;
         }

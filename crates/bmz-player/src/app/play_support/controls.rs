@@ -93,6 +93,41 @@ pub(in crate::app) fn select_exit_hold_due_after(
     started_at.is_some_and(|started| now.saturating_duration_since(started) >= duration)
 }
 
+#[cfg(test)]
+mod back_key_hold_tests {
+    use super::*;
+
+    #[test]
+    fn short_release_is_a_back_and_a_full_hold_fires_once_without_a_back() {
+        let t0 = Instant::now();
+        let hold = Duration::from_millis(1000);
+        let mut h = BackKeyHold::<u8>::default();
+        h.press(2, t0);
+        assert!(!h.poll_due(t0 + Duration::from_millis(999), hold));
+        assert_eq!(h.release_is_short_press(&2), Some(true));
+        assert!(!h.is_active());
+
+        h.press(4, t0);
+        assert!(h.poll_due(t0 + hold, hold));
+        assert!(!h.poll_due(t0 + hold * 2, hold), "fires only once");
+        assert_eq!(h.progress_started_at(), None);
+        assert_eq!(h.release_is_short_press(&4), Some(false));
+    }
+
+    #[test]
+    fn only_the_first_key_counts_and_other_releases_are_ignored() {
+        let t0 = Instant::now();
+        let mut h = BackKeyHold::<u8>::default();
+        h.press(2, t0);
+        h.press(4, t0 + Duration::from_millis(10));
+        assert_eq!(h.release_is_short_press(&4), None);
+        assert_eq!(h.progress_started_at(), Some(t0));
+        h.clear();
+        assert!(!h.is_active());
+        assert_eq!(h.release_is_short_press(&2), None);
+    }
+}
+
 /// 選曲画面で ESC を押したときの動作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum SelectEscapePress {
@@ -113,6 +148,65 @@ pub(in crate::app) fn select_escape_press(editing: bool, folder_depth: usize) ->
         SelectEscapePress::ExitFolder
     } else {
         SelectEscapePress::ArmExitHold
+    }
+}
+
+/// 選曲画面で偶数鍵（戻る）を押し続けている状態。
+/// 押し切るとモード選択へ戻り、押し切る前に離したときは短押しの「戻る」。
+#[derive(Debug, Clone)]
+pub(in crate::app) struct BackKeyHold<K> {
+    held: Option<(K, Instant)>,
+    fired: bool,
+}
+
+impl<K> Default for BackKeyHold<K> {
+    fn default() -> Self {
+        Self { held: None, fired: false }
+    }
+}
+
+impl<K: PartialEq> BackKeyHold<K> {
+    pub(in crate::app) fn is_active(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// 押し始める。すでに数えている間は、ほかの鍵は無視する。
+    pub(in crate::app) fn press(&mut self, key: K, now: Instant) {
+        if self.held.is_none() {
+            self.held = Some((key, now));
+            self.fired = false;
+        }
+    }
+
+    /// 数えている鍵を離した。短押し（押し切る前）なら true。別の鍵なら false。
+    pub(in crate::app) fn release_is_short_press(&mut self, key: &K) -> Option<bool> {
+        if self.held.as_ref().is_some_and(|(held, _)| held == key) {
+            self.held = None;
+            Some(!std::mem::take(&mut self.fired))
+        } else {
+            None
+        }
+    }
+
+    /// 押し切ったら一度だけ true。
+    pub(in crate::app) fn poll_due(&mut self, now: Instant, hold: Duration) -> bool {
+        match self.held {
+            Some((_, started)) if !self.fired && now.saturating_duration_since(started) >= hold => {
+                self.fired = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 進捗表示のための開始時刻。押していない・押し切った後は `None`。
+    pub(in crate::app) fn progress_started_at(&self) -> Option<Instant> {
+        self.held.as_ref().filter(|_| !self.fired).map(|(_, started)| *started)
+    }
+
+    pub(in crate::app) fn clear(&mut self) {
+        self.held = None;
+        self.fired = false;
     }
 }
 

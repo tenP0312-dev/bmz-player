@@ -545,6 +545,35 @@ mod tests {
     }
 
     #[test]
+    fn ir_judge_rule_needs_a_plugin_main_judge_and_a_scored_eligible_rule() {
+        let mut play = ProfileConfig::new_default("p", "P", 0).play;
+        play.additional_rules = vec![RuleMode::Beatoraja.into(), RuleMode::Dx.into()];
+        play.ir_judge_rule = Some(RuleMode::Beatoraja);
+        // 主判定が内蔵ルールのままなら、裏の判定は無い。
+        assert_eq!(play.ir_judge_rule_in_effect(), None);
+
+        play.main_judge_plugin = Some("osu".into());
+        assert_eq!(play.main_plugin_id(), Some("osu"));
+        assert_eq!(play.ir_judge_rule_in_effect(), Some(RuleMode::Beatoraja));
+        assert_eq!(
+            play.plugin_main_builtin_rules().collect::<Vec<_>>(),
+            vec![RuleMode::Beatoraja, RuleMode::Dx]
+        );
+
+        // DX は IR に送れない。採点に入っていないルールも選べない。
+        play.ir_judge_rule = Some(RuleMode::Dx);
+        assert_eq!(play.ir_judge_rule_in_effect(), None);
+        play.ir_judge_rule = Some(RuleMode::Lr2Oraja);
+        assert_eq!(play.ir_judge_rule_in_effect(), None);
+
+        // プラグインモードの間は、通常モードの主判定プラグインを使わない。
+        play.ir_judge_rule = Some(RuleMode::Beatoraja);
+        play.enter_plugin_mode("other".into());
+        assert_eq!(play.main_plugin_id(), None);
+        assert_eq!(play.ir_judge_rule_in_effect(), None);
+    }
+
+    #[test]
     fn selection_round_trips_and_keeps_builtin_rule() {
         let mut play = ProfileConfig::new_default("p", "P", 0).play;
         play.rule_mode = RuleMode::Lr2Oraja;

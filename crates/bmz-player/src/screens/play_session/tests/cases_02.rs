@@ -640,6 +640,23 @@ fn fresh_play_options_record_the_beatoraja_h_random_default() {
 }
 
 #[test]
+fn h_random_threshold_setting_converts_bpm_and_keeps_the_default() {
+    // 既定のプロファイル設定は、従来の固定値（125 ms）と同じ閾値になる。
+    let profile = ProfileConfig::new_default("default", "Default", 0);
+    assert_eq!(profile.play.h_random_threshold_bpm, 120);
+    assert_eq!(
+        h_random_threshold_ms_for_bpm(profile.play.h_random_threshold_bpm),
+        DEFAULT_H_RANDOM_THRESHOLD_MS
+    );
+    // `ceil(15000 / BPM)`。0 は閾値なし。
+    assert_eq!(h_random_threshold_ms_for_bpm(0), 0);
+    assert_eq!(h_random_threshold_ms_for_bpm(150), 100);
+    assert_eq!(h_random_threshold_ms_for_bpm(100), 150);
+    assert_eq!(h_random_threshold_ms_for_bpm(7), 2_143);
+    assert_eq!(h_random_threshold_ms_for_bpm(1_000), 15);
+}
+
+#[test]
 fn splitmix64_matches_known_seed_zero_outputs() {
     let mut rng = SplitMix64::new(0);
 

@@ -861,6 +861,7 @@ fn build_rule_session(
         hide_misslayer_on_good: profile.play.hide_misslayer_on_good,
         play_keysound_on_miss: profile.play.play_keysound_on_miss,
         result_wait_end_time,
+        end_play_at_last_note: profile.play.end_play_at_last_note && !session_mode.is_practice(),
         bga_stretch: bga_stretch_from_profile(profile),
         show_ln_tail_cap: profile.play.show_ln_tail_cap,
         show_hidden_notes: profile.play.show_hidden_notes,

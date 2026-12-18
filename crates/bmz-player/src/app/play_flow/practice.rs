@@ -629,7 +629,9 @@ impl WinitApp {
                 self.boot.profile_config.play.s_random_correction,
             ),
             h_random_threshold_ms: Some(
-                crate::screens::play_session::DEFAULT_H_RANDOM_THRESHOLD_MS,
+                crate::screens::play_session::h_random_threshold_ms_for_bpm(
+                    self.boot.profile_config.play.h_random_threshold_bpm,
+                ),
             ),
             battle_target,
             ..Default::default()
@@ -964,7 +966,9 @@ impl WinitApp {
                 self.boot.profile_config.play.s_random_correction,
             ),
             h_random_threshold_ms: Some(
-                crate::screens::play_session::DEFAULT_H_RANDOM_THRESHOLD_MS,
+                crate::screens::play_session::h_random_threshold_ms_for_bpm(
+                    self.boot.profile_config.play.h_random_threshold_bpm,
+                ),
             ),
             battle_target,
             ..Default::default()

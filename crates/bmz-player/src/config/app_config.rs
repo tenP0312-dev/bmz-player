@@ -267,6 +267,9 @@ pub struct VideoConfig {
     /// 目標 FPS。0 はフレームペーサーによる待機を行わず、無制限を意味する。
     pub target_fps: u32,
     pub frame_limit_in_background: u32,
+    /// 演奏の読み込み中（決定画面）の FPS 上限。0 は使わない（既定。目標 FPS のまま）。
+    #[serde(default)]
+    pub prepare_fps: u32,
     pub renderer: RendererBackend,
 }
 
@@ -279,6 +282,9 @@ pub struct MusicSelectConfig {
     pub scroll_duration_low_ms: u32,
     #[serde(default = "default_scroll_duration_high_ms")]
     pub scroll_duration_high_ms: u32,
+    /// 検索結果の最大件数。0 は無制限（既定）。
+    #[serde(default)]
+    pub max_search_results: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,6 +293,12 @@ pub struct ScreenshotConfig {
     pub dir: String,
     #[serde(default = "default_true")]
     pub copy_to_clipboard: bool,
+    /// 撮影したときに音を鳴らす（既定はOFF）。音は `screenshot` のシステムSE。
+    #[serde(default)]
+    pub sound: bool,
+    /// 撮影音の音量（0〜100）。システムSEの音量に掛ける。
+    #[serde(default = "default_screenshot_sound_volume")]
+    pub sound_volume: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -470,7 +482,12 @@ fn default_obs_record_stop_wait_ms() -> u64 {
 
 impl Default for ScreenshotConfig {
     fn default() -> Self {
-        Self { dir: default_screenshot_dir(), copy_to_clipboard: true }
+        Self {
+            dir: default_screenshot_dir(),
+            copy_to_clipboard: true,
+            sound: false,
+            sound_volume: default_screenshot_sound_volume(),
+        }
     }
 }
 
@@ -484,8 +501,13 @@ impl Default for MusicSelectConfig {
             experimental_detail_options: false,
             scroll_duration_low_ms: default_scroll_duration_low_ms(),
             scroll_duration_high_ms: default_scroll_duration_high_ms(),
+            max_search_results: 0,
         }
     }
+}
+
+pub fn default_screenshot_sound_volume() -> u32 {
+    50
 }
 
 pub fn default_scroll_duration_low_ms() -> u32 {
@@ -994,6 +1016,7 @@ impl Default for AppConfig {
                 frame_latency_mode: FrameLatencyModeConfig::Auto,
                 target_fps: 240,
                 frame_limit_in_background: 60,
+                prepare_fps: 0,
                 renderer: RendererBackend::Auto,
             },
             screenshot: ScreenshotConfig::default(),

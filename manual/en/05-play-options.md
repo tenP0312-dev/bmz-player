@@ -59,6 +59,10 @@ Arrangements change which lanes the notes fall in, so you can practice the same 
 
 Arrangements that move notes one by one, such as S-RANDOM, can change a chart a lot from its original shape.
 
+Use **H-RANDOM threshold** in Settings → **Play** to change how far apart notes must be before H-RANDOM and ALL-SCR allow them in the same lane (default: 120 BPM = 125 ms; a smaller value avoids longer gaps). If you leave it alone, arrangements are the same as before.
+
+Turn on **End at last note** in Settings → **Play** to finish the play and go to the result as soon as every note is judged (off by default). It does not wait for the rest of the BGM. Your score and IR submission do not change.
+
 ## Hi-speed
 
 Hi-speed is how fast notes fall. Faster notes are spread farther apart and easier to read, but you have less time to react.

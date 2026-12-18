@@ -2335,5 +2335,19 @@ result-nonstop-ir-judge = IR に送れない判定（DX MODE・判定プラグ�
 result-nonstop-ir-inconsistent = 結果の内訳が合わないため送りません。
 result-nonstop-ir-ranking = BMS-IR のランキング
 result-nonstop-ir-ranking-empty = ランキングを取得できませんでした。
+settings-select-max-search-results = 検索結果の最大件数（0 = 無制限）
+settings-entry-description-select-max-search-results = 検索で出す曲の数の上限です。0 は無制限です。検索そのものは変えず、一覧を切るだけです。
+settings-video-prepare-fps = 読み込み中の FPS（0 = 使わない）
+settings-entry-description-video-prepare-fps = 決定画面で曲を読み込んでいる間の FPS を下げて、読み込みに CPU を回します。0 は目標 FPS のままです。目標 FPS より高くはしません。
+profile-input-analog-scroll-enabled = アナログ皿でスクロール
+settings-entry-description-analog-scroll-enabled = ON は、選曲とリザルトの一覧をアナログ皿の回転量でスクロールします。OFF は、回転を方向ボタンの押下として扱います。プレイ中は変わりません。
+settings-screenshot-sound = 撮影音
+settings-info-screenshot-sound = スクリーンショットを撮ったときに音を鳴らします（既定は OFF）。音はシステム音のセットにある screenshot.wav（.ogg なども可）で、無いときは鳴りません。
+settings-screenshot-sound-volume = 撮影音の音量
+settings-info-screenshot-sound-volume = 撮影音の音量です（0〜100）。マスター音量とシステム SE の音量に掛けます。
+profile-play-h-random-threshold = H-RANDOM しきい値
+settings-entry-description-h-random-threshold = H-RANDOM・ALL-SCR・7K の鍵盤数変換で、同じレーンに続けてよい間隔を決める BPM です。間隔は ceil(15000 / BPM) ms です。既定は 120 BPM（125 ms）で、0 は制限なしです。リプレイは記録時の値を使います。
+profile-play-end-play-at-last-note = 最後のノーツで終える
+settings-entry-description-end-play-at-last-note = 全ノーツの判定が終わった時点で演奏を終えます。残りの BGM・BGA は待ちません。採点・保存されるスコア・IR への送信は変わりません。プラクティスでは使いません。
 profile-judge-auto-adjust-restore = 判定自動調整値を曲終了後に戻す
 settings-entry-description-visual-offset-auto-adjust-restore = 自動調整が ON のプレイで動いた値を保存せず、曲が終わったあとに始める前の値へ戻します。プレイ中の調整は従来どおり効きます。OFF は、調整した値を残します（既定）。

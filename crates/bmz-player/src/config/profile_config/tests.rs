@@ -1505,6 +1505,41 @@ fn hispeed_change_ratio_profile_round_trips() {
 }
 
 #[test]
+fn analog_scroll_defaults_on_and_roundtrips() {
+    let mut profile = ProfileConfig::new_default("default", "Player", 0);
+    assert!(profile.input.analog_scroll, "ON keeps the previous behavior");
+    let mut value = toml::Value::try_from(&profile).unwrap();
+    let input = value.get_mut("input").unwrap().as_table_mut().unwrap();
+    assert!(input.remove("analog_scroll").is_some());
+    let decoded: ProfileConfig = value.try_into().unwrap();
+    assert!(decoded.input.analog_scroll);
+
+    profile.input.analog_scroll = false;
+    let decoded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+    assert!(!decoded.input.analog_scroll);
+}
+
+#[test]
+fn h_random_threshold_and_end_at_last_note_default_to_the_previous_behavior() {
+    let mut profile = ProfileConfig::new_default("default", "Player", 0);
+    assert_eq!(profile.play.h_random_threshold_bpm, 120, "120 BPM is the fixed 125 ms");
+    assert!(!profile.play.end_play_at_last_note);
+    let mut value = toml::Value::try_from(&profile).unwrap();
+    let play = value.get_mut("play").unwrap().as_table_mut().unwrap();
+    assert!(play.remove("h_random_threshold_bpm").is_some());
+    assert!(play.remove("end_play_at_last_note").is_some());
+    let decoded: ProfileConfig = value.try_into().unwrap();
+    assert_eq!(decoded.play.h_random_threshold_bpm, 120);
+    assert!(!decoded.play.end_play_at_last_note);
+
+    profile.play.h_random_threshold_bpm = 150;
+    profile.play.end_play_at_last_note = true;
+    let decoded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+    assert_eq!(decoded.play.h_random_threshold_bpm, 150);
+    assert!(decoded.play.end_play_at_last_note);
+}
+
+#[test]
 fn visual_offset_auto_adjust_restore_defaults_off_and_roundtrips() {
     let mut profile = ProfileConfig::new_default("default", "Player", 0);
     assert!(!profile.judge.visual_offset_auto_adjust_restore);

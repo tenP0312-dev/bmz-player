@@ -299,6 +299,7 @@ BATTLE専用ランキングを持たないためclient側で除外します。BM
 
 H-RANDOM / ALL-SCRの鍵盤は、同じレーンの直前ノーツから閾値以内の間隔にならないよう配置します。
 閾値はbeatorajaの既定`hranThresholdBPM = 120`を`ceil(15000 / BPM)`で換算した125msです。
+プロファイルの`play.h_random_threshold_bpm`（既定120）で変えられ、新しいプレイは換算後のmsを記録します（[settings.md](settings.md#h-randomのしきい値)）。
 境界と等しい間隔も避けます。7K→6K変換のスクラッチ・KEY4の移動先、7K→8K変換のスクラッチの移動先と、
 7K→9K変換のスクラッチ振り分けも同じ閾値を使います。
 

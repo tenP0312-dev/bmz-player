@@ -297,6 +297,9 @@ pub(in crate::ui::profile_panel) fn build_profile_analog_scratch_section(
             SettingsEntryId::AnalogTicksPerScroll.label(),
             SettingsEntryId::AnalogTicksPerScroll,
         );
+        let label = tr!(text, "profile-input-analog-scroll-enabled");
+        ui.checkbox(&mut profile.input.analog_scroll, &label)
+            .info_entry(&label, SettingsEntryId::AnalogScrollEnabled);
     });
 }
 

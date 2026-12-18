@@ -883,6 +883,8 @@ impl ProfileConfig {
                 wait_all_notes_result: false,
                 hide_misslayer_on_good: false,
                 play_keysound_on_miss: false,
+                h_random_threshold_bpm: default_h_random_threshold_bpm(),
+                end_play_at_last_note: false,
                 play_exit_hold_ms: default_play_exit_hold_ms(),
                 show_ln_tail_cap: false,
                 playback_seek_controls: false,

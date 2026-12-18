@@ -1323,7 +1323,10 @@ fn update_opponent_full_combo_timer(session: &mut GameSession, judgements: &[Jud
 }
 
 pub fn should_finish(session: &GameSession, audio_now: TimeUs) -> bool {
-    session.judge.is_exhausted(&session.chart) && playback_deadline_passed(session, audio_now)
+    session.judge.is_exhausted(&session.chart)
+        && (playback_deadline_passed(session, audio_now)
+            // 「最後のノーツで終える」: 採点が確定した時点で、BGM・BGA の残りを待たずに終える。
+            || (session.end_play_at_last_note && natural_result_settled(session, audio_now)))
 }
 
 fn playback_deadline_passed(session: &GameSession, audio_now: TimeUs) -> bool {

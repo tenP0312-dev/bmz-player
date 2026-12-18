@@ -24,6 +24,7 @@ pub enum SettingsToggle {
     HttpEnabled,
     HttpKeepArchive,
     ScreenshotClipboard,
+    ScreenshotSound,
     LogFile,
     SkipTitle,
     UpdatesEnabled,
@@ -51,6 +52,7 @@ impl SettingsToggle {
             Self::HttpEnabled => "settings-downloads-http-enable",
             Self::HttpKeepArchive => "settings-downloads-keep-archive",
             Self::ScreenshotClipboard => "settings-screenshot-copy-clipboard",
+            Self::ScreenshotSound => "settings-screenshot-sound",
             Self::LogFile => "settings-logging-file",
             Self::SkipTitle => "settings-skip-title",
             Self::UpdatesEnabled => "settings-updates-notifications",
@@ -65,6 +67,7 @@ impl SettingsToggle {
     fn help_key(self) -> &'static str {
         match self {
             Self::HttpKeepArchive => "settings-downloads-keep-archive-help",
+            Self::ScreenshotSound => "settings-info-screenshot-sound",
             Self::LogFile => "settings-logging-help",
             Self::SkipTitle => "settings-skip-title-help",
             Self::UpdatesEnabled => "settings-info-updates-notifications",
@@ -84,6 +87,7 @@ impl SettingsToggle {
             Self::HttpEnabled => app.downloads.http_enabled,
             Self::HttpKeepArchive => app.downloads.http_keep_archive,
             Self::ScreenshotClipboard => app.screenshot.copy_to_clipboard,
+            Self::ScreenshotSound => app.screenshot.sound,
             Self::LogFile => app.logging.file_logging,
             Self::SkipTitle => app.skip_title,
             Self::UpdatesEnabled => app.updates.enabled,
@@ -104,6 +108,7 @@ impl SettingsToggle {
             Self::HttpEnabled => app.downloads.http_enabled = value,
             Self::HttpKeepArchive => app.downloads.http_keep_archive = value,
             Self::ScreenshotClipboard => app.screenshot.copy_to_clipboard = value,
+            Self::ScreenshotSound => app.screenshot.sound = value,
             Self::LogFile => app.logging.file_logging = value,
             Self::SkipTitle => app.skip_title = value,
             Self::UpdatesEnabled => app.updates.enabled = value,
@@ -175,6 +180,12 @@ pub fn apply_choice_to_config(
             let source = app.tables.sources.get_mut(index)?;
             let value = on?;
             (source.enabled != value).then(|| source.enabled = value)?;
+            Some(ChangedConfig::App)
+        }
+        SettingsChoiceTarget::ScreenshotSoundVolume => {
+            let volume: u32 = key.parse().ok().filter(|volume| *volume <= 100)?;
+            (app.screenshot.sound_volume != volume)
+                .then(|| app.screenshot.sound_volume = volume)?;
             Some(ChangedConfig::App)
         }
         SettingsChoiceTarget::LogLevel => {
@@ -523,6 +534,28 @@ fn ir_register_rows(text: Localizer, register: &IrRegisterExtras) -> Vec<SelectI
     ]
 }
 
+/// 撮影音の音量。0〜100 を 10 刻みで並べ、設定ファイルの値が刻みに無いときはその値も並べる。
+fn screenshot_volume_row(text: Localizer, app: &AppConfig) -> SelectItem {
+    let current_volume = app.screenshot.sound_volume.min(100);
+    let mut volumes: Vec<u32> = (0..=10).map(|step| step * 10).collect();
+    if !volumes.contains(&current_volume) {
+        volumes.push(current_volume);
+        volumes.sort_unstable();
+    }
+    let choices = volumes
+        .iter()
+        .map(|volume| SettingsChoice::new(volume.to_string(), volume.to_string()))
+        .collect();
+    let current = volumes.iter().position(|volume| *volume == current_volume).unwrap_or_default();
+    choice_row(
+        SettingsChoiceTarget::ScreenshotSoundVolume,
+        text.text("settings-screenshot-sound-volume"),
+        text.text("settings-info-screenshot-sound-volume"),
+        choices,
+        current,
+    )
+}
+
 pub fn system_folder_items(
     locale: AppLocale,
     app: &AppConfig,
@@ -542,6 +575,8 @@ pub fn system_folder_items(
         ),
         toggle_row(text, SettingsToggle::LogFile, app, profile),
         toggle_row(text, SettingsToggle::ScreenshotClipboard, app, profile),
+        toggle_row(text, SettingsToggle::ScreenshotSound, app, profile),
+        screenshot_volume_row(text, app),
         toggle_row(text, SettingsToggle::SkipTitle, app, profile),
         toggle_row(text, SettingsToggle::UpdatesEnabled, app, profile),
         toggle_row(text, SettingsToggle::UpdatesOnStartup, app, profile),
@@ -557,6 +592,58 @@ mod tests {
 
     fn configs() -> (AppConfig, ProfileConfig) {
         (AppConfig::default(), ProfileConfig::new_default("default", "Default", 0))
+    }
+
+    #[test]
+    fn screenshot_sound_rows_write_the_app_config() {
+        let (mut app, mut profile) = configs();
+        assert!(!app.screenshot.sound);
+        assert_eq!(
+            apply_choice_to_config(
+                &mut app,
+                &mut profile,
+                SettingsChoiceTarget::Toggle(SettingsToggle::ScreenshotSound),
+                "on",
+            ),
+            Some(ChangedConfig::App)
+        );
+        assert!(app.screenshot.sound);
+        assert_eq!(
+            apply_choice_to_config(
+                &mut app,
+                &mut profile,
+                SettingsChoiceTarget::ScreenshotSoundVolume,
+                "80",
+            ),
+            Some(ChangedConfig::App)
+        );
+        assert_eq!(app.screenshot.sound_volume, 80);
+        // 同じ値・範囲外・数字でない値は何も変えない。
+        for key in ["80", "101", "loud"] {
+            assert_eq!(
+                apply_choice_to_config(
+                    &mut app,
+                    &mut profile,
+                    SettingsChoiceTarget::ScreenshotSoundVolume,
+                    key,
+                ),
+                None
+            );
+        }
+        assert_eq!(app.screenshot.sound_volume, 80);
+    }
+
+    #[test]
+    fn screenshot_volume_row_keeps_an_unlisted_saved_value() {
+        let (mut app, _) = configs();
+        app.screenshot.sound_volume = 55;
+        let SelectItem::SettingsChoice(row) =
+            screenshot_volume_row(Localizer::new(AppLocale::En), &app)
+        else {
+            panic!("expected a choice row");
+        };
+        assert_eq!(row.choices[row.current].key, "55");
+        assert_eq!(row.choices.len(), 12);
     }
 
     fn choices(items: &[SelectItem]) -> Vec<&SettingsChoiceRow> {

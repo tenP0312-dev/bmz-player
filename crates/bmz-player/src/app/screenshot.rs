@@ -57,6 +57,10 @@ impl WinitApp {
         // Both the app-side request and renderer request suppress this toast
         // while the frame to be captured is being built.
         self.show_play_toast(message);
+        if self.boot.app_config.screenshot.sound {
+            let gain = self.boot.app_config.screenshot.sound_volume.min(100) as f32 / 100.0;
+            self.play_system_sound_scaled(crate::system_sound::SoundType::Screenshot, gain);
+        }
         self.notify_obs_save_recording(crate::obs::ObsRecordingSaveReason::OnScreenshot);
     }
 

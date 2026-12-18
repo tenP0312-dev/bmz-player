@@ -1544,7 +1544,12 @@ impl super::WinitApp {
     }
 
     /// 現在の画面・プレイセッション・機器割り当てで物理入力を解決する。
-    pub(super) fn resolve_control_event(&self, event: ControlInputEvent) -> ResolvedInput {
+    pub(super) fn resolve_control_event(&self, mut event: ControlInputEvent) -> ResolvedInput {
+        // 「アナログ皿でスクロール」がOFFのときは、選曲・リザルトでアナログ皿の合成押下を
+        // 通常のボタンとして扱う（回転量でのスクロールはしない）。プレイ中は変えない。
+        if !self.boot.profile_config.input.analog_scroll && self.play.active_play.is_none() {
+            event.synthesized_analog_axis = false;
+        }
         resolve_input(
             &self.select.select_keys,
             self.play.play_option_input.as_ref(),

@@ -114,6 +114,7 @@ impl WinitApp {
             | SettingsChoiceTarget::SongRootRecursive(_)
             | SettingsChoiceTarget::TableEnabled(_)
             | SettingsChoiceTarget::LogLevel
+            | SettingsChoiceTarget::ScreenshotSoundVolume
             | SettingsChoiceTarget::IrSendPolicy
             | SettingsChoiceTarget::Judge => self.apply_config_choice(target, &choice.key),
         }

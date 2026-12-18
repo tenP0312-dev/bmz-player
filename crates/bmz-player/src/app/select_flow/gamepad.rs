@@ -352,10 +352,13 @@ impl WinitApp {
         if self.apply_play_analog_option_ticks(tick.play_scroll) {
             return;
         }
-        if self.accumulate_result_ir_analog_ticks(tick.scene_scroll) {
+        // 「アナログ皿でスクロール」がOFFなら、選曲・リザルトの回転量スクロールは使わない。
+        let scene_scroll =
+            tick.scene_scroll.filter(|_| self.boot.profile_config.input.analog_scroll);
+        if self.accumulate_result_ir_analog_ticks(scene_scroll) {
             return;
         }
-        if let Some(delta) = tick.scene_scroll {
+        if let Some(delta) = scene_scroll {
             self.accumulate_select_analog_ticks(
                 delta,
                 scratch_tick_at(*timestamp, monotonic_observation()),

@@ -2334,3 +2334,13 @@ result-nonstop-ir-judge = IR로 보낼 수 없는 판정(DX MODE·판정 플러�
 result-nonstop-ir-inconsistent = 결과 내역이 맞지 않아 보내지 않습니다.
 result-nonstop-ir-ranking = BMS-IR 랭킹
 result-nonstop-ir-ranking-empty = 랭킹을 가져오지 못했습니다.
+settings-select-max-search-results = 검색 결과 최대 개수(0 = 제한 없음)
+settings-entry-description-select-max-search-results = 검색으로 표시할 곡 수의 상한입니다. 0은 제한 없음입니다. 검색 자체는 바꾸지 않고 목록만 자릅니다.
+settings-video-prepare-fps = 로딩 중 FPS(0 = 사용 안 함)
+settings-entry-description-video-prepare-fps = 결정 화면에서 곡을 불러오는 동안 FPS를 낮춰 로딩에 CPU를 돌립니다. 0이면 목표 FPS 그대로입니다. 목표 FPS보다 높이지는 않습니다.
+profile-input-analog-scroll-enabled = 아날로그 턴테이블로 스크롤
+settings-entry-description-analog-scroll-enabled = 켜면 선곡·결과 목록을 아날로그 턴테이블의 회전량으로 스크롤합니다. 끄면 회전을 방향 버튼 입력으로 처리합니다. 플레이 중에는 바뀌지 않습니다.
+settings-screenshot-sound = 촬영 소리
+settings-info-screenshot-sound = 스크린샷을 찍을 때 소리를 냅니다(기본값: 끔). 소리는 시스템 사운드 세트의 screenshot.wav(.ogg 등도 가능)이며, 없으면 울리지 않습니다.
+settings-screenshot-sound-volume = 촬영 소리 볼륨
+settings-info-screenshot-sound-volume = 촬영 소리의 볼륨입니다(0~100). 마스터 볼륨과 시스템 SE 볼륨에 곱해집니다.

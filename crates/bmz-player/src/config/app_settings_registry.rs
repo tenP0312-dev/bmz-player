@@ -27,6 +27,7 @@ pub enum AppSettingsEntryId {
     VideoFrameLatencyMode,
     VideoTargetFps,
     VideoBackgroundFps,
+    VideoPrepareFps,
     VideoRenderer,
     InputKeyboardBackend,
     InputGamepadBackend,
@@ -35,6 +36,7 @@ pub enum AppSettingsEntryId {
     SelectExperimentalDetailOptions,
     SelectScrollDurationLow,
     SelectScrollDurationHigh,
+    SelectMaxSearchResults,
     MidiEnabled,
     MidiPort,
     MidiChannel,
@@ -69,6 +71,7 @@ impl AppSettingsEntryId {
         Self::VideoFrameLatencyMode,
         Self::VideoTargetFps,
         Self::VideoBackgroundFps,
+        Self::VideoPrepareFps,
         Self::VideoRenderer,
         Self::InputKeyboardBackend,
         Self::InputGamepadBackend,
@@ -80,6 +83,7 @@ impl AppSettingsEntryId {
         Self::SelectExperimentalDetailOptions,
         Self::SelectScrollDurationLow,
         Self::SelectScrollDurationHigh,
+        Self::SelectMaxSearchResults,
     ];
 
     pub const MIDI_ENTRIES: &'static [Self] =
@@ -95,6 +99,7 @@ impl AppSettingsEntryId {
         Self::VideoFrameLatencyMode,
         Self::VideoTargetFps,
         Self::VideoBackgroundFps,
+        Self::VideoPrepareFps,
         Self::VideoRenderer,
     ];
 
@@ -114,6 +119,7 @@ impl AppSettingsEntryId {
         Self::SelectExperimentalDetailOptions,
         Self::SelectScrollDurationLow,
         Self::SelectScrollDurationHigh,
+        Self::SelectMaxSearchResults,
     ];
 
     pub const fn section(self) -> AppSettingsSection {
@@ -135,6 +141,7 @@ impl AppSettingsEntryId {
             | Self::VideoFrameLatencyMode
             | Self::VideoTargetFps
             | Self::VideoBackgroundFps
+            | Self::VideoPrepareFps
             | Self::VideoRenderer => AppSettingsSection::Video,
             Self::InputKeyboardBackend
             | Self::InputGamepadBackend
@@ -145,7 +152,8 @@ impl AppSettingsEntryId {
             | Self::MidiChannel => AppSettingsSection::Input,
             Self::SelectExperimentalDetailOptions
             | Self::SelectScrollDurationLow
-            | Self::SelectScrollDurationHigh => AppSettingsSection::Select,
+            | Self::SelectScrollDurationHigh
+            | Self::SelectMaxSearchResults => AppSettingsSection::Select,
         }
     }
 
@@ -176,6 +184,7 @@ impl AppSettingsEntryId {
             Self::VideoFrameLatencyMode => "FRAME LATENCY",
             Self::VideoTargetFps => "TARGET FPS",
             Self::VideoBackgroundFps => "BACKGROUND FPS",
+            Self::VideoPrepareFps => "LOADING FPS",
             Self::VideoRenderer => "RENDERER",
             Self::InputKeyboardBackend => "KEYBOARD BACKEND",
             Self::InputGamepadBackend => "CONTROLLER BACKEND",
@@ -184,6 +193,7 @@ impl AppSettingsEntryId {
             Self::SelectExperimentalDetailOptions => "DETAIL OPTIONS (EXPERIMENTAL)",
             Self::SelectScrollDurationLow => "SCROLL FIRST",
             Self::SelectScrollDurationHigh => "SCROLL REPEAT",
+            Self::SelectMaxSearchResults => "MAX SEARCH RESULTS",
             Self::MidiEnabled => "MIDI INPUT",
             Self::MidiPort => "MIDI PORT",
             Self::MidiChannel => "MIDI CHANNEL",
@@ -208,6 +218,7 @@ impl AppSettingsEntryId {
             Self::VideoFrameLatencyMode => "settings-entry-description-video-frame-latency",
             Self::VideoTargetFps => "settings-entry-description-video-target-fps",
             Self::VideoBackgroundFps => "settings-entry-description-video-background-fps",
+            Self::VideoPrepareFps => "settings-entry-description-video-prepare-fps",
             Self::VideoRenderer => "settings-entry-description-video-renderer",
             Self::InputKeyboardBackend => "settings-entry-description-input-keyboard-backend",
             Self::InputGamepadBackend => "settings-entry-description-input-gamepad-backend",
@@ -218,6 +229,7 @@ impl AppSettingsEntryId {
             }
             Self::SelectScrollDurationLow => "settings-entry-description-select-scroll-first",
             Self::SelectScrollDurationHigh => "settings-entry-description-select-scroll-repeat",
+            Self::SelectMaxSearchResults => "settings-entry-description-select-max-search-results",
             Self::MidiEnabled => "settings-midi-help",
             Self::MidiPort => "settings-midi-port-help",
             Self::MidiChannel => "settings-midi-channel-help",
@@ -296,6 +308,10 @@ pub fn format_app_settings_value(
         AppSettingsEntryId::VideoBackgroundFps => {
             format!("{} FPS", config.video.frame_limit_in_background)
         }
+        AppSettingsEntryId::VideoPrepareFps => match config.video.prepare_fps {
+            0 => "OFF".to_string(),
+            fps => format!("{fps} FPS"),
+        },
         AppSettingsEntryId::VideoRenderer => renderer_label(&config.video.renderer, text),
         AppSettingsEntryId::InputKeyboardBackend => {
             keyboard_backend_label(&config.input.backend, text)
@@ -314,6 +330,10 @@ pub fn format_app_settings_value(
         AppSettingsEntryId::SelectScrollDurationHigh => {
             format!("{} ms", config.select.scroll_duration_high_ms)
         }
+        AppSettingsEntryId::SelectMaxSearchResults => match config.select.max_search_results {
+            0 => "OFF".to_string(),
+            limit => limit.to_string(),
+        },
         AppSettingsEntryId::MidiEnabled => {
             if config.input.midi.enabled {
                 "ON".into()
@@ -448,6 +468,11 @@ pub fn adjust_app_settings_value(
             config.video.frame_limit_in_background =
                 adjust_bounded(config.video.frame_limit_in_background, direction, 1, 1, 120);
         }
+        // 0 は使わない。
+        AppSettingsEntryId::VideoPrepareFps => {
+            config.video.prepare_fps =
+                adjust_bounded(config.video.prepare_fps, direction, 5, 0, 120);
+        }
         AppSettingsEntryId::VideoRenderer => {
             if let AppSettingsChoices::Renderers(values) = choices {
                 cycle_value(&mut config.video.renderer, values, direction);
@@ -480,6 +505,11 @@ pub fn adjust_app_settings_value(
         AppSettingsEntryId::SelectScrollDurationHigh => {
             config.select.scroll_duration_high_ms =
                 adjust_bounded(config.select.scroll_duration_high_ms, direction, 10, 1, 1000);
+        }
+        // 0 は無制限。
+        AppSettingsEntryId::SelectMaxSearchResults => {
+            config.select.max_search_results =
+                adjust_bounded(config.select.max_search_results, direction, 10, 0, 1000);
         }
         AppSettingsEntryId::MidiEnabled => config.input.midi.enabled = !config.input.midi.enabled,
         // Live port choices are supplied by the window thread.
@@ -695,6 +725,40 @@ mod tests {
             &AppSettingsChoices::None,
             -1,
         ));
+    }
+
+    #[test]
+    fn max_search_results_and_loading_fps_step_from_off() {
+        let mut config = AppConfig::default();
+        let none = AppSettingsChoices::None;
+        for (entry, off) in [
+            (AppSettingsEntryId::SelectMaxSearchResults, "OFF"),
+            (AppSettingsEntryId::VideoPrepareFps, "OFF"),
+        ] {
+            assert_eq!(format_app_settings_value(&config, entry, AppLocale::En), off);
+        }
+        assert!(adjust_app_settings_value(
+            &mut config,
+            AppSettingsEntryId::SelectMaxSearchResults,
+            &none,
+            1
+        ));
+        assert_eq!(config.select.max_search_results, 10);
+        assert!(adjust_app_settings_value(
+            &mut config,
+            AppSettingsEntryId::VideoPrepareFps,
+            &none,
+            1
+        ));
+        assert_eq!(config.video.prepare_fps, 5);
+        config.select.max_search_results = 1000;
+        adjust_app_settings_value(
+            &mut config,
+            AppSettingsEntryId::SelectMaxSearchResults,
+            &none,
+            1,
+        );
+        assert_eq!(config.select.max_search_results, 1000, "clamped at the top");
     }
 
     #[test]

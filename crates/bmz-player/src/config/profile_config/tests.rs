@@ -1503,3 +1503,18 @@ fn hispeed_change_ratio_profile_round_trips() {
     assert_eq!(normalize_hispeed_change_ratio(100.0), HISPEED_CHANGE_RATIO_MAX);
     assert_eq!(normalize_hispeed_change_ratio(f32::INFINITY), 0.25);
 }
+
+#[test]
+fn analog_scroll_defaults_on_and_roundtrips() {
+    let mut profile = ProfileConfig::new_default("default", "Player", 0);
+    assert!(profile.input.analog_scroll, "ON keeps the previous behavior");
+    let mut value = toml::Value::try_from(&profile).unwrap();
+    let input = value.get_mut("input").unwrap().as_table_mut().unwrap();
+    assert!(input.remove("analog_scroll").is_some());
+    let decoded: ProfileConfig = value.try_into().unwrap();
+    assert!(decoded.input.analog_scroll);
+
+    profile.input.analog_scroll = false;
+    let decoded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+    assert!(!decoded.input.analog_scroll);
+}

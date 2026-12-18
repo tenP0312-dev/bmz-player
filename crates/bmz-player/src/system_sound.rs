@@ -50,6 +50,8 @@ pub enum SoundType {
     Decide,
     /// 地雷ノーツを踏んだときの固定 SE (beatoraja の `defaultsound/landmine.wav` 相当)。
     Landmine,
+    /// スクリーンショットを撮ったときの音。設定「撮影音」がONのときだけ鳴らす。
+    Screenshot,
     /// サウンドセット内の優先RESULT音源。通常名は単発SE、`.loop`はループBGM。
     /// 補完用clear/fail SEとは選択・停止の役割を分ける。
     ResultBgmClear,
@@ -74,7 +76,7 @@ pub enum SoundType {
 }
 
 impl SoundType {
-    pub const ALL: [SoundType; 41] = [
+    pub const ALL: [SoundType; 42] = [
         SoundType::Scratch,
         SoundType::FolderOpen,
         SoundType::FolderClose,
@@ -98,6 +100,7 @@ impl SoundType {
         SoundType::Select,
         SoundType::Decide,
         SoundType::Landmine,
+        SoundType::Screenshot,
         SoundType::ResultBgmClear,
         SoundType::ResultBgmFail,
         SoundType::ResultBgmA,
@@ -176,6 +179,7 @@ impl SoundType {
             SoundType::Select => "select.wav",
             SoundType::Decide => "decide.wav",
             SoundType::Landmine => "landmine.wav",
+            SoundType::Screenshot => "screenshot.wav",
             SoundType::ResultBgmClear => "clear.wav",
             SoundType::ResultBgmFail => "fail.wav",
             SoundType::ResultBgmA => "a.wav",

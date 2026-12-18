@@ -225,6 +225,7 @@ COURSE RESULTの互換SE補完として使う場合は、同じ通常名でも�
 | `guide-pg` / `guide-gr` / `guide-gd` / `guide-bd` | PGREAT / GREAT / GOOD / BADのGUIDE SE |
 | `guide-pr` / `guide-ms` | 空打ちPOOR / 見逃しMISSのGUIDE SE |
 | `landmine` | 譜面に地雷音源がない場合のシステム地雷音 |
+| `screenshot` | スクリーンショットを撮ったときの音。設定「撮影音」がONのときだけ鳴らす（音量は「撮影音の音量」×システムSE） |
 
 既存BGMの`select` / `decide`はサウンドセット、既定音源の順で探索し、SEセットからは補完しません。
 動画出力のPlay音声でも子・親のSE上書きと補完を使います。

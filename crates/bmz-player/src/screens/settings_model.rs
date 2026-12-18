@@ -279,6 +279,7 @@ pub enum SettingsChoiceTarget {
     SongRootRecursive(usize),
     TableEnabled(usize),
     LogLevel,
+    ScreenshotSoundVolume,
     IrSendPolicy,
     /// 判定：内蔵 3 ルールと `data/judges/` のプラグイン。
     Judge,

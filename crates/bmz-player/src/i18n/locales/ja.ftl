@@ -2335,3 +2335,13 @@ result-nonstop-ir-judge = IR に送れない判定（DX MODE・判定プラグ�
 result-nonstop-ir-inconsistent = 結果の内訳が合わないため送りません。
 result-nonstop-ir-ranking = BMS-IR のランキング
 result-nonstop-ir-ranking-empty = ランキングを取得できませんでした。
+settings-select-max-search-results = 検索結果の最大件数（0 = 無制限）
+settings-entry-description-select-max-search-results = 検索で出す曲の数の上限です。0 は無制限です。検索そのものは変えず、一覧を切るだけです。
+settings-video-prepare-fps = 読み込み中の FPS（0 = 使わない）
+settings-entry-description-video-prepare-fps = 決定画面で曲を読み込んでいる間の FPS を下げて、読み込みに CPU を回します。0 は目標 FPS のままです。目標 FPS より高くはしません。
+profile-input-analog-scroll-enabled = アナログ皿でスクロール
+settings-entry-description-analog-scroll-enabled = ON は、選曲とリザルトの一覧をアナログ皿の回転量でスクロールします。OFF は、回転を方向ボタンの押下として扱います。プレイ中は変わりません。
+settings-screenshot-sound = 撮影音
+settings-info-screenshot-sound = スクリーンショットを撮ったときに音を鳴らします（既定は OFF）。音はシステム音のセットにある screenshot.wav（.ogg なども可）で、無いときは鳴りません。
+settings-screenshot-sound-volume = 撮影音の音量
+settings-info-screenshot-sound-volume = 撮影音の音量です（0〜100）。マスター音量とシステム SE の音量に掛けます。

@@ -3854,3 +3854,22 @@ fn plugin_main_without_an_ir_backing_rule_sends_nothing() {
     assert!(network.pending_ir_score_jobs(1_700_000_900, 10).unwrap().is_empty());
     assert_eq!(finished.summary.ir_queued_jobs, 0);
 }
+
+/// アシスト使用のプレイは、裏の判定も通常のプレイと同じく、点数を更新せず IR にも送らない。
+#[test]
+fn ir_backing_rule_follows_the_assist_rules_of_a_normal_play() {
+    use bmz_gameplay::rule::RuleMode;
+    let paths = profile_paths(&make_temp_dir("ir-backing-assist"));
+    let mut score = open_score_db();
+    let mut network = open_network_db();
+    let mut primary = plugin_main_session(RuleMode::Beatoraja, true);
+    primary.assist.level = bmz_gameplay::session::AssistLevel::Assist;
+    let key = score_key(&primary);
+    let finished =
+        finish_with_all_providers(&mut score, &mut network, &paths, &primary, 1_700_000_820);
+    assert!(network.pending_ir_score_jobs(1_700_000_900, 10).unwrap().is_empty());
+    assert_eq!(finished.summary.ir_queued_jobs, 0);
+    // 通常のプレイと同じ扱い：数値のベストは更新しない。
+    let best = score.best_scores_for_charts(&[key.with_rule_mode(RuleMode::Beatoraja)]).unwrap();
+    assert!(best.iter().all(|b| !b.numeric_score_available));
+}

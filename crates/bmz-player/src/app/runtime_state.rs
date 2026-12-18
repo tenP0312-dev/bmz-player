@@ -105,6 +105,9 @@ pub(super) struct SelectRuntimeState {
     pub(super) select_exit_requested: bool,
     /// 長押し時間0のEscapeで、選曲からモード選択へ戻る要求。
     pub(super) mode_select_requested: bool,
+    /// 選曲画面で偶数鍵（戻る）を押し続けている入力元と開始時刻。
+    /// 長押しでモード選択へ戻り、離したとき短押しなら「1つ戻る」。
+    pub(super) select_back_hold: super::BackKeyHold<super::input_resolve::InputSource>,
     /// モード選択の「コース・段位」から入った選曲。一覧のルートがコース・段位だけになり、
     /// 曲フォルダ・検索・設定などへは出ない。「通常プレイ」では false。
     pub(super) course_only: bool,

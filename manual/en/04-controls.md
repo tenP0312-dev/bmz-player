@@ -64,7 +64,7 @@ Arena connects to BMS-IR Arena and goes to song select. If you are not logged in
 - **Settings**: open the full-screen settings screen. It has the same contents as the BMZ Menu. Use the Back button at the top left, Escape, or E4 to return to mode select.
 - **Quit**: asks for confirmation. Choose "Quit" to close BMZ Player.
 
-To go back to mode select from song select, tap E4 and choose "Back to mode select" in the quick menu, or hold Esc at the top level.
+To go back to mode select from song select, tap E4 and choose "Back to mode select" in the quick menu, or hold Esc at the top level. Holding KEY2, KEY4 or KEY6 also goes back (same hold time as Esc, with a progress indicator). A short press and release still goes back one level, and at the top level it goes back to mode select. With the hold time set to 0, it goes back as soon as you press. Holds are not counted while searching, while a menu is open, or while waiting for a key assignment.
 To start at song select without the title and mode select, turn on **Skip the title and mode select** in Settings → **System**.
 
 ## Song select

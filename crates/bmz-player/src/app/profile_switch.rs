@@ -499,6 +499,7 @@ impl WinitApp {
         self.select.select_exit_hold_started_at = None;
         self.select.select_exit_requested = false;
         self.select.mode_select_requested = false;
+        self.select.select_back_hold.clear();
         self.select.slider_drag = SkinSliderDrag::Idle;
         self.select.ir_battle.hold_started_at = None;
         self.select.ir_battle.hold_control = None;

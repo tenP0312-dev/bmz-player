@@ -1224,6 +1224,7 @@ impl EguiLayer {
                             .filter(|_| play_result.is_none_or(|play| play.comparison().is_none())),
                         play_result
                             .and_then(|play| play.displayed_summary().judge_plugin.as_deref()),
+                        play_result.and_then(|play| play.ir_backing.as_ref()),
                         result_started_at,
                         text,
                     );

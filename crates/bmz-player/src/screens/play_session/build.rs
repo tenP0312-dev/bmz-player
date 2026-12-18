@@ -307,8 +307,12 @@ pub(crate) fn build_game_session_reusing_chart_index(
             && options.battle_opponent.is_none()
             && !options.viewer_replay_seek
         {
+            let ir_rule = profile.play.ir_judge_rule_in_effect();
             for rule in profile.play.plugin_main_builtin_rules() {
                 push_builtin_comparison(&mut session, profile, &options, rule);
+                if let Some(comparison) = session.comparisons.last_mut() {
+                    comparison.ir_backing = Some(rule) == ir_rule;
+                }
             }
         }
         return session;

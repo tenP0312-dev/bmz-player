@@ -443,6 +443,9 @@ pub struct RuleComparison {
     pub plugin_failure: Option<String>,
     /// 判定プラグインの追加ルールのときの、そのプラグインの id（読み込めなかったときも持つ）。
     pub plugin_id: Option<String>,
+    /// 主判定が判定プラグインのとき、この内蔵ルールの成績を IR に送る（Issue #205）。
+    /// プレイを組み立てる側が、設定の「IR に送る裏の判定」と一致する追加ルールにだけ立てる。
+    pub ir_backing: bool,
     pub(super) inputs: Vec<crate::replay::TimedInput>,
 }
 
@@ -459,6 +462,7 @@ impl RuleComparison {
             interrupted: false,
             plugin_failure: None,
             plugin_id,
+            ir_backing: false,
         }
     }
 

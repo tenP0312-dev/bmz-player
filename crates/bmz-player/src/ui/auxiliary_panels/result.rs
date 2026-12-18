@@ -38,6 +38,7 @@ impl ResultPanelState {
         details: ResultPanelDetails<'_>,
         ir: Option<&mut ResultIrState>,
         judge_plugin: Option<&str>,
+        ir_backing: Option<&crate::screens::play_finish::IrBackingResult>,
         started_at: Instant,
         text: Localizer,
     ) {
@@ -103,8 +104,12 @@ impl ResultPanelState {
                                 // ノンストップミックスは通常の IR には送らない。BMS-IR のセットは別に送る。
                                 build_nonstop_ir_content(ui, mix, text);
                             } else if judge_plugin.is_some() {
-                                // 判定プラグインのプレイは IR に送らない（Issue #26）。
+                                // 判定プラグインの成績は IR に送らない（Issue #26）。送るのは、選んだ裏の判定
+                                // （内蔵ルール）の成績だけ（Issue #205）。
                                 ui.label(tr!(text, "result-ir-judge-plugin-not-sent"));
+                                if let Some(backing) = ir_backing {
+                                    build_ir_backing_content(ui, backing, text);
+                                }
                             } else if let Some(ir) = ir {
                                 build_result_ir_content(ui, ir, text);
                             } else {
@@ -117,6 +122,26 @@ impl ResultPanelState {
             // The right-hand window can overlap BMZ Menu on smaller screens.
             ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
         }
+    }
+}
+
+/// 主判定がプラグインのとき、IR に送る裏の判定（内蔵ルール）の採点と送信の状況。
+fn build_ir_backing_content(
+    ui: &mut egui::Ui,
+    backing: &crate::screens::play_finish::IrBackingResult,
+    text: Localizer,
+) {
+    let rule = backing.rule.display_name();
+    let line = if !backing.scored {
+        tr!(text, "result-ir-backing-incomplete", "rule" => rule)
+    } else if backing.queued_jobs > 0 {
+        tr!(text, "result-ir-backing-sent", "rule" => rule)
+    } else {
+        tr!(text, "result-ir-backing-not-queued", "rule" => rule)
+    };
+    ui.label(line);
+    if let Some(error) = &backing.last_error {
+        ui.label(tr!(text, "result-ir-backing-error", "error" => error.as_str()));
     }
 }
 

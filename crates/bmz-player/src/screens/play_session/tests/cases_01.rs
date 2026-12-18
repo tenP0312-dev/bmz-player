@@ -895,6 +895,21 @@ fn plugin_main_judge_scores_checked_builtin_rules_behind_it() {
     assert_eq!(rules, vec![RuleMode::Beatoraja, RuleMode::Lr2Oraja]);
     assert!(session.comparisons.iter().all(|c| c.session.judge.plugin().is_none()));
 
+    // IR に送る裏の判定は、主判定がプラグインで、そのルールを採点に入れているときだけ印が付く。
+    assert!(session.comparisons.iter().all(|c| !c.ir_backing));
+    profile.play.main_judge_plugin = Some("fixed-window".into());
+    profile.play.ir_judge_rule = Some(RuleMode::Lr2Oraja);
+    let session = build_game_session(Arc::new(chart()), &profile, options.clone());
+    let marked: Vec<_> =
+        session.comparisons.iter().map(|c| (c.session.rule_mode, c.ir_backing)).collect();
+    assert_eq!(marked, vec![(RuleMode::Beatoraja, false), (RuleMode::Lr2Oraja, true)]);
+    // DX は IR に送れないので、選んでいても印は付かない。
+    profile.play.additional_rules.push(RuleMode::Dx.into());
+    profile.play.ir_judge_rule = Some(RuleMode::Dx);
+    let session = build_game_session(Arc::new(chart()), &profile, options.clone());
+    assert!(session.comparisons.iter().all(|c| !c.ir_backing));
+    profile.play.additional_rules = vec![RuleMode::Beatoraja.into(), RuleMode::Lr2Oraja.into()];
+
     // 「採点するルール」が空なら、裏の採点は無い。
     profile.play.additional_rules.clear();
     let session = build_game_session(Arc::new(chart()), &profile, options);

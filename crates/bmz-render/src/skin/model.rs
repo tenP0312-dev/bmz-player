@@ -456,4 +456,11 @@ pub enum SkinRenderItem {
         rects: Arc<[RectCommand]>,
         cache: Option<RectBatchCache>,
     },
+    /// Skin Scene の三角形リスト（3 頂点で 1 三角形）。座標は正規化した canvas（top-origin）。
+    Mesh {
+        texture: SkinTextureId,
+        sampling: crate::plan::ImageSampling,
+        blend: crate::plan::MeshBlend,
+        vertices: Arc<[crate::plan::MeshVertex]>,
+    },
 }

@@ -133,6 +133,13 @@ pub enum DrawCommand {
         caret: Option<TextCaret>,
         post_scale: Point,
     },
+    /// A Skin Scene triangle list (3 vertices per triangle) sharing one texture and blend.
+    Mesh {
+        texture: TextureId,
+        sampling: ImageSampling,
+        blend: MeshBlend,
+        vertices: Arc<[MeshVertex]>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -148,6 +155,34 @@ pub struct RectBatchCacheKey(pub u64);
 pub struct RectCommand {
     pub rect: Rect,
     pub color: Color,
+}
+
+/// One vertex of a Skin Scene triangle list. `position` is `[x, y, 0, w]`: `x` / `y` are
+/// normalized canvas coordinates (top-origin, after the perspective divide) and `w` is the
+/// clip-space W (1 for an orthographic projection) so the GPU interpolates UVs perspective-correctly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeshVertex {
+    pub position: [f32; 4],
+    pub uv: [f32; 2],
+    /// Color multiplier (RGBA, straight alpha).
+    pub mul: [f32; 4],
+    /// Color addend (RGBA), applied after `mul`.
+    pub add: [f32; 4],
+}
+
+/// Blend modes of a Skin Scene instance (Arena oraja `BlendMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MeshBlendMode {
+    Normal,
+    Add,
+}
+
+/// Blend of a Skin Scene triangle list. A premultiplied-alpha texture is un-premultiplied
+/// before the color math and written back premultiplied (source factor `ONE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MeshBlend {
+    pub mode: MeshBlendMode,
+    pub premultiplied: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -268,6 +268,7 @@ pub(super) fn apply_draw_command_alpha(commands: &mut [DrawCommand], alpha: f32)
                     rect.color.a *= alpha;
                 }
             }
+            DrawCommand::Mesh { .. } => {}
             DrawCommand::Text { style, caret, .. } => {
                 style.color.a *= alpha;
                 if let Some(outline) = &mut style.outline {
@@ -318,7 +319,7 @@ pub(super) fn apply_draw_command_alpha_offset(commands: &mut [DrawCommand], alph
                     rect.color.a = (rect.color.a + alpha_delta).clamp(0.0, 1.0);
                 }
             }
-            DrawCommand::Text { .. } => {}
+            DrawCommand::Text { .. } | DrawCommand::Mesh { .. } => {}
         }
     }
 }

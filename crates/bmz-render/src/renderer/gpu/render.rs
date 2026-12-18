@@ -145,6 +145,12 @@ impl WgpuRenderer {
         {
             self.queue.write_buffer(buffer, 0, &geometry.images);
         }
+        self.ensure_mesh_buffer(geometry.meshes.len());
+        if let Some(buffer) = &self.mesh_buffer
+            && !geometry.meshes.is_empty()
+        {
+            self.queue.write_buffer(buffer, 0, &geometry.meshes);
+        }
         let text_instance_upload_start = Instant::now();
         self.upload_text_instances(&text_frame);
         timings.text_instance_upload_us = text_instance_upload_start.elapsed().as_micros();
@@ -243,6 +249,15 @@ impl WgpuRenderer {
                     .push(self.image_bind_group(*texture, *sampling == ImageSampling::Linear));
             }
         }
+        let mut mesh_bind_groups = std::mem::take(&mut self.mesh_bind_group_scratch);
+        mesh_bind_groups.clear();
+        mesh_bind_groups.reserve(geometry_stats.mesh_steps);
+        for step in &geometry.steps {
+            if let DrawStep::Mesh { texture, sampling, .. } = step {
+                mesh_bind_groups
+                    .push(self.image_bind_group(*texture, *sampling == ImageSampling::Linear));
+            }
+        }
         let text_bind_group = self.text_bind_group();
         timings.bind_us = bind_start.elapsed().as_micros();
         let internal_target = internal_render_size.map(|size| {
@@ -275,6 +290,9 @@ impl WgpuRenderer {
             image_invert_pipeline: &self.image_invert_pipeline,
             image_bind_groups: &image_bind_groups,
             image_buffer: self.image_buffer.as_ref(),
+            mesh_pipelines: &self.mesh_pipelines,
+            mesh_bind_groups: &mesh_bind_groups,
+            mesh_buffer: self.mesh_buffer.as_ref(),
             text_pipelines: &self.text_pipelines,
             text_bind_group: text_bind_group.as_ref(),
             text_buffer: self.text_buffer.as_ref(),
@@ -396,6 +414,7 @@ impl WgpuRenderer {
             self.enqueue_screenshot_readback(request, capture);
         }
         self.image_bind_group_scratch = image_bind_groups;
+        self.mesh_bind_group_scratch = mesh_bind_groups;
         self.geometry_scratch = geometry;
         let present_start = Instant::now();
         if self.check_device_loss()? {

@@ -1078,6 +1078,14 @@ define_settings! {
             format!("{} ticks", profile.input.analog_ticks_per_scroll)
         },
     }
+    AnalogScrollEnabled(bool) {
+        value: [field input.analog_scroll],
+        adjust: |profile, _delta| {
+            profile.input.analog_scroll = !profile.input.analog_scroll;
+            true
+        },
+        format: |profile| format_bool_on_off(profile.input.analog_scroll),
+    }
     LaneCoverStep(u32) {
         value: [field input.lane_cover_step],
         adjust: |profile, delta| adjust_u32(

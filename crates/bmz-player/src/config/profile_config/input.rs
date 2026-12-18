@@ -57,6 +57,10 @@ pub struct ProfileInputConfig {
     /// 選曲画面でアナログスクラッチ何 tick ごとにカーソルを 1 つ動かすか (beatoraja の analogTicksPerScroll)。
     #[serde(default = "default_analog_ticks_per_scroll")]
     pub analog_ticks_per_scroll: u32,
+    /// 選曲・リザルトでアナログ皿の回転量でスクロールするか（beatoraja の analogScroll）。
+    /// OFF のときは、アナログ皿の回転を方向ボタンの押下として扱う。既定は ON。
+    #[serde(default = "default_analog_scroll")]
+    pub analog_scroll: bool,
     /// プレイ中のレーンカバー操作キー (↑↓) を1回押したときの変化量。1/1000 単位。
     #[serde(default = "default_lane_cover_step")]
     pub lane_cover_step: u32,
@@ -103,6 +107,7 @@ impl ProfileInputConfig {
             gamepad1,
             gamepad2,
             analog_ticks_per_scroll,
+            analog_scroll,
             lane_cover_step,
             lane_cover_hold_delay_ms,
             lane_cover_hold_step,
@@ -118,6 +123,7 @@ impl ProfileInputConfig {
             && gamepad1.persisted_eq(&other.gamepad1)
             && gamepad2.persisted_eq(&other.gamepad2)
             && *analog_ticks_per_scroll == other.analog_ticks_per_scroll
+            && *analog_scroll == other.analog_scroll
             && *lane_cover_step == other.lane_cover_step
             && *lane_cover_hold_delay_ms == other.lane_cover_hold_delay_ms
             && *lane_cover_hold_step == other.lane_cover_hold_step
@@ -193,6 +199,10 @@ impl Default for GamepadScratchConfig {
 }
 
 fn default_true() -> bool {
+    true
+}
+
+fn default_analog_scroll() -> bool {
     true
 }
 

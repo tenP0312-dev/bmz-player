@@ -345,6 +345,16 @@ pub fn append_skin_render_item(commands: &mut Vec<DrawCommand>, item: &SkinRende
                 *sampling,
             );
         }
+        SkinRenderItem::Mesh { texture, sampling, blend, vertices } => {
+            if !vertices.is_empty() {
+                commands.push(DrawCommand::Mesh {
+                    texture: TextureId(texture.0),
+                    sampling: *sampling,
+                    blend: *blend,
+                    vertices: Arc::clone(vertices),
+                });
+            }
+        }
         SkinRenderItem::RotatedImage {
             texture,
             rect,

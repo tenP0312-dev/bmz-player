@@ -43,4 +43,5 @@ windows = { workspace = true, features = ["Win32_Graphics_Direct3D12"] }
 arboard.workspace = true
 
 [dev-dependencies]
+bmz-skin = { path = "../bmz-skin" }
 tempfile = "3"

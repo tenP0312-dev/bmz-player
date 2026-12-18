@@ -31,6 +31,21 @@ impl WgpuRenderer {
         self.image_buffer_capacity = capacity;
     }
 
+    pub(in crate::renderer) fn ensure_mesh_buffer(&mut self, used_bytes: usize) {
+        if used_bytes == 0 || used_bytes <= self.mesh_buffer_capacity {
+            return;
+        }
+
+        let capacity = used_bytes.next_power_of_two();
+        self.mesh_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bmz-render scene mesh vertex buffer"),
+            size: capacity as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
+        self.mesh_buffer_capacity = capacity;
+    }
+
     pub(in crate::renderer) fn offscreen_rect_batch_texture(
         &mut self,
         rects: &[RectCommand],

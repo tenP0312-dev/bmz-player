@@ -168,6 +168,7 @@ impl SettingsEntryId {
         Self::AnalogScratchThreshold2P,
         Self::AnalogScratchRotationScale2P,
         Self::AnalogTicksPerScroll,
+        Self::AnalogScrollEnabled,
         Self::LaneCoverStep,
         Self::LaneCoverHoldDelayMs,
         Self::LaneCoverHoldStep,
@@ -332,6 +333,7 @@ impl SettingsEntryId {
             Self::AnalogScratchThreshold2P => "2P ANALOG STOP",
             Self::AnalogScratchRotationScale2P => "2P ANALOG ROTATION SCALE",
             Self::AnalogTicksPerScroll => "ANALOG SCROLL",
+            Self::AnalogScrollEnabled => "ANALOG SCROLL SWITCH",
             Self::LaneCoverStep => "LANE COVER STEP",
             Self::LaneCoverHoldDelayMs => "LANE COVER HOLD DELAY",
             Self::LaneCoverHoldStep => "LANE COVER HOLD STEP",
@@ -493,6 +495,7 @@ impl SettingsEntryId {
                 "settings-entry-description-analog-rotation-scale"
             }
             Self::AnalogTicksPerScroll => "settings-entry-description-analog-ticks-per-scroll",
+            Self::AnalogScrollEnabled => "settings-entry-description-analog-scroll-enabled",
             Self::LaneCoverStep => "settings-entry-description-lane-cover-step",
             Self::LaneCoverHoldDelayMs => "settings-entry-description-lane-cover-hold-delay-ms",
             Self::LaneCoverHoldStep => "settings-entry-description-lane-cover-hold-step",

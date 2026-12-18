@@ -390,6 +390,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::AnalogScratchThreshold2P, SettingsHeading::AnalogScratch, true),
     profile(SettingsEntryId::AnalogScratchRotationScale2P, SettingsHeading::AnalogScratch, true),
     profile(SettingsEntryId::AnalogTicksPerScroll, SettingsHeading::AnalogScratch, true),
+    profile(SettingsEntryId::AnalogScrollEnabled, SettingsHeading::AnalogScratch, true),
     profile(SettingsEntryId::LaneCoverStep, SettingsHeading::LaneCoverControl, true),
     profile(SettingsEntryId::LaneCoverHoldDelayMs, SettingsHeading::LaneCoverControl, true),
     profile(SettingsEntryId::LaneCoverHoldStep, SettingsHeading::LaneCoverControl, true),
@@ -430,6 +431,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     app(AppSettingsEntryId::VideoFrameLatencyMode, SettingsHeading::Rendering, true),
     app(AppSettingsEntryId::VideoTargetFps, SettingsHeading::Rendering, true),
     app(AppSettingsEntryId::VideoBackgroundFps, SettingsHeading::Rendering, true),
+    app(AppSettingsEntryId::VideoPrepareFps, SettingsHeading::Rendering, true),
     app(AppSettingsEntryId::VideoRenderer, SettingsHeading::Rendering, true),
     app(AppSettingsEntryId::InputKeyboardEnabled, SettingsHeading::InputDevices, true),
     app(AppSettingsEntryId::InputAcceptUnfocused, SettingsHeading::InputDevices, true),
@@ -441,6 +443,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     app(AppSettingsEntryId::SelectExperimentalDetailOptions, SettingsHeading::SelectBehavior, true),
     app(AppSettingsEntryId::SelectScrollDurationLow, SettingsHeading::SelectBehavior, true),
     app(AppSettingsEntryId::SelectScrollDurationHigh, SettingsHeading::SelectBehavior, true),
+    app(AppSettingsEntryId::SelectMaxSearchResults, SettingsHeading::SelectBehavior, true),
 ];
 
 /// フォルダだけにあり、BMZ メニューのウィジェットが無い項目（意図した差）。

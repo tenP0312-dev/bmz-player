@@ -61,6 +61,7 @@ mod tests {
             gamepad1: GamepadScratchConfig::default(),
             gamepad2: GamepadScratchConfig::default(),
             analog_ticks_per_scroll: 3,
+            analog_scroll: true,
             lane_cover_step: crate::config::profile_config::default_lane_cover_step(),
             lane_cover_hold_delay_ms:
                 crate::config::profile_config::default_lane_cover_hold_delay_ms(),
@@ -106,6 +107,7 @@ mod tests {
             gamepad1: GamepadScratchConfig::default(),
             gamepad2: GamepadScratchConfig::default(),
             analog_ticks_per_scroll: 3,
+            analog_scroll: true,
             lane_cover_step: crate::config::profile_config::default_lane_cover_step(),
             lane_cover_hold_delay_ms:
                 crate::config::profile_config::default_lane_cover_hold_delay_ms(),
@@ -293,6 +295,7 @@ mod tests {
             gamepad1: GamepadScratchConfig::default(),
             gamepad2: GamepadScratchConfig::default(),
             analog_ticks_per_scroll: 3,
+            analog_scroll: true,
             lane_cover_step: crate::config::profile_config::default_lane_cover_step(),
             lane_cover_hold_delay_ms:
                 crate::config::profile_config::default_lane_cover_hold_delay_ms(),

@@ -97,18 +97,10 @@ fn every_catalog_entry_is_on_at_least_one_surface() {
 }
 
 /// Entries that differ from each other (1P / 2P, a slot, a condition) must not share one description.
-/// The groups below are the ones still sharing a text; remove a group when it is split (Issue #209).
+/// `STILL_SHARED` lists the keys allowed to be shared on purpose (Issue #209).
 #[test]
 fn description_keys_are_not_shared_between_different_entries() {
-    const STILL_SHARED: [&str; 7] = [
-        "settings-entry-description-assist-key-judge-rate",
-        "settings-entry-description-assist-scratch-judge-rate",
-        "settings-entry-description-hispeed-direction",
-        "settings-entry-description-analog-scratch",
-        "settings-entry-description-analog-scratch-sensitivity",
-        "settings-entry-description-analog-scratch-threshold",
-        "settings-entry-description-analog-rotation-scale",
-    ];
+    const STILL_SHARED: [&str; 0] = [];
     let mut owners: std::collections::HashMap<&str, Vec<CatalogId>> =
         std::collections::HashMap::new();
     for entry in CATALOG {

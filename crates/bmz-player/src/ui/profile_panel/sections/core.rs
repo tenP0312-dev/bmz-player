@@ -247,34 +247,43 @@ pub(in crate::ui::profile_panel) fn build_profile_analog_scratch_section(
     let profile = &mut *section.profile;
     let text = section.text;
     SettingsSection::for_heading(SettingsHeading::AnalogScratch, text).show(ui, |ui| {
-        for (label, config) in [
-            (tr!(text, "settings-input-controller-1p"), &mut profile.input.gamepad1),
-            (tr!(text, "settings-input-controller-2p"), &mut profile.input.gamepad2),
+        for (label, config, ids) in [
+            (
+                tr!(text, "settings-input-controller-1p"),
+                &mut profile.input.gamepad1,
+                [
+                    SettingsEntryId::AnalogScratch1P,
+                    SettingsEntryId::AnalogScratchSensitivity1P,
+                    SettingsEntryId::AnalogScratchThreshold1P,
+                    SettingsEntryId::AnalogScratchRotationScale1P,
+                ],
+            ),
+            (
+                tr!(text, "settings-input-controller-2p"),
+                &mut profile.input.gamepad2,
+                [
+                    SettingsEntryId::AnalogScratch2P,
+                    SettingsEntryId::AnalogScratchSensitivity2P,
+                    SettingsEntryId::AnalogScratchThreshold2P,
+                    SettingsEntryId::AnalogScratchRotationScale2P,
+                ],
+            ),
         ] {
             ui.label(label);
             ui.checkbox(&mut config.analog_scratch, tr!(text, "profile-input-analog-scratch"))
-                .info_entry(
-                    tr!(text, "profile-input-analog-scratch"),
-                    SettingsEntryId::AnalogScratch1P,
-                );
+                .info_entry(tr!(text, "profile-input-analog-scratch"), ids[0]);
             ui.add_enabled(
                 config.analog_scratch,
                 egui::Slider::new(&mut config.analog_scratch_sensitivity, 0.1..=5.0)
                     .text(tr!(text, "profile-input-analog-sensitivity")),
             )
-            .info_entry(
-                tr!(text, "profile-input-analog-sensitivity"),
-                SettingsEntryId::AnalogScratchSensitivity1P,
-            );
+            .info_entry(tr!(text, "profile-input-analog-sensitivity"), ids[1]);
             ui.add_enabled(
                 config.analog_scratch,
                 egui::Slider::new(&mut config.analog_scratch_threshold, 1..=1000)
                     .text(tr!(text, "profile-input-analog-stop-threshold")),
             )
-            .info_entry(
-                tr!(text, "profile-input-analog-stop-threshold"),
-                SettingsEntryId::AnalogScratchThreshold1P,
-            );
+            .info_entry(tr!(text, "profile-input-analog-stop-threshold"), ids[2]);
             ui.add_enabled(
                 config.analog_scratch,
                 egui::Slider::new(&mut config.analog_scratch_rotation_scale, 0.01..=10.0)
@@ -282,10 +291,7 @@ pub(in crate::ui::profile_panel) fn build_profile_analog_scratch_section(
                     .fixed_decimals(2)
                     .text(tr!(text, "profile-input-analog-rotation-scale")),
             )
-            .info_entry(
-                tr!(text, "profile-input-analog-rotation-scale"),
-                SettingsEntryId::AnalogScratchRotationScale1P,
-            );
+            .info_entry(tr!(text, "profile-input-analog-rotation-scale"), ids[3]);
             ui.separator();
         }
         ui.add(

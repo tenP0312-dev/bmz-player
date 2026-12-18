@@ -451,6 +451,7 @@ impl WinitApp {
                 nonstop_set: None,
                 nonstop_autoplay: false,
                 nonstop_trial: false,
+                nonstop_trial_from_front: false,
                 last_play_snapshot: None,
                 pending_decide: None,
                 pending_play_start: None,

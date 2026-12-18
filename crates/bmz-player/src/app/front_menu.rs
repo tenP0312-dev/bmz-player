@@ -20,6 +20,16 @@ use super::quick_menu::{
 use super::system_button::{SystemButtonScreen, SystemInput, classify_system_input};
 use super::*;
 
+/// 編集の専用画面の開き方。
+enum NonstopEditorEntry {
+    /// 空のセットを新しく作る。
+    New,
+    /// おまかせ生成で作って、保存する。
+    Auto,
+    /// 保存したセットを開く（保存名）。
+    Edit(String),
+}
+
 /// いま出している画面。選曲以降へ進んだら `None`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FrontStage {
@@ -37,21 +47,48 @@ pub(super) enum FrontStage {
     IrDetail,
     /// 「設定」の専用画面。中身は egui の BMZ メニュー（全画面）で、ここでは戻り先だけ持つ。
     Settings,
+    /// ノンストップミックスの編集の専用画面。設定の専用画面と同じ全画面の入れ物で、
+    /// 編集画面（`nonstop_editor`）を開く。閉じるとセットの一覧へ戻る。
+    NonstopEditor,
 }
 
 impl FrontStage {
     /// カーソルで項目を選ぶ一覧の画面か。
     const fn is_list(self) -> bool {
-        !matches!(self, Self::Title | Self::Settings)
+        !matches!(self, Self::Title | Self::Settings | Self::NonstopEditor)
     }
 }
 
 /// 一覧に1度に出す行数。これを超えるときは、カーソルに合わせて窓をずらす。
 const LIST_WINDOW: usize = 7;
-/// セットの詳細の先頭にある操作の行（プレイ・オートで通し再生）。曲の行はその後ろ。
-const NONSTOP_DETAIL_ACTIONS: usize = 2;
-/// セットの一覧の先頭にある「IR のセット」の行数。
+/// セットの詳細の先頭にある操作の行（`NonstopAction` の数）。曲の行はその後ろ。
+const NONSTOP_DETAIL_ACTIONS: usize = NonstopAction::ALL.len();
+/// セットの一覧の先頭にある行。「IR のセット」「新しく作る」「おまかせで作る」の順。
 const NONSTOP_IR_ROWS: usize = 1;
+const NONSTOP_TOP_ROWS: usize = 3;
+/// 「新しく作る」の行の番号。
+const NONSTOP_ROW_CREATE: usize = 1;
+/// 「おまかせで作る」の行の番号。
+const NONSTOP_ROW_AUTO_CREATE: usize = 2;
+
+/// セットの詳細の操作の行。並びはそのまま行の番号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NonstopAction {
+    Play,
+    Auto,
+    Edit,
+    Duplicate,
+    Delete,
+}
+
+impl NonstopAction {
+    pub(super) const ALL: [Self; 5] =
+        [Self::Play, Self::Auto, Self::Edit, Self::Duplicate, Self::Delete];
+
+    pub(super) fn at(index: usize) -> Option<Self> {
+        Self::ALL.get(index).copied()
+    }
+}
 use super::front_menu_ir::{IR_DETAIL_ACTIONS, RANKING_ROWS, RankingState};
 
 /// モード選択に並べる項目。
@@ -150,6 +187,15 @@ pub(super) enum FrontCommand {
     RunNonstop {
         set: usize,
         auto: bool,
+    },
+    /// セットの一覧の「新しく作る」。空のセットを編集画面で開く。
+    CreateNonstopSet,
+    /// セットの一覧の「おまかせで作る」。おまかせ生成で作って保存し、詳細を開く。
+    AutoCreateNonstopSet,
+    /// セットの詳細の「編集」「複製」「削除」。
+    ManageNonstop {
+        set: usize,
+        action: NonstopAction,
     },
     /// セットの一覧の先頭の「IR のセット」を決定した。
     OpenIrSets,
@@ -254,6 +300,8 @@ pub(super) struct FrontMenuRuntime {
     nonstop_sets: Vec<crate::nonstop_menu::NonstopSetEntry>,
     /// セットの詳細で開いているセット（`nonstop_sets` の何番目か）。
     nonstop_open: usize,
+    /// 詳細の「削除」を1度決定した（もう一度決定で削除する。動かす・戻ると取り消す）。
+    delete_armed: bool,
     /// アリーナに接続中か。接続中はノンストップミックスを遊べない。
     arena_open: bool,
     /// BMS-IR のセット（一覧・詳細・取り込み）。
@@ -279,6 +327,7 @@ impl FrontMenuRuntime {
             plugin_ids: Vec::new(),
             nonstop_sets: Vec::new(),
             nonstop_open: 0,
+            delete_armed: false,
             arena_open: false,
             ir: Default::default(),
             scroll: 0,
@@ -360,9 +409,17 @@ impl FrontMenuRuntime {
         }
     }
 
-    /// セットの詳細で、プレイ・オートで通し再生の行が選べるか（遊べないセットは選べない）。
-    fn nonstop_actions_available(&self) -> bool {
-        !self.arena_open && self.open_nonstop_set().is_some_and(|set| set.playable())
+    /// セットの詳細で、操作の行が選べるか。プレイ・オートは遊べるセットだけ、編集・複製は読めたセットだけ。
+    /// 削除は、読めないセットでもできる。
+    fn nonstop_action_available(&self, action: NonstopAction) -> bool {
+        let Some(set) = self.open_nonstop_set() else {
+            return false;
+        };
+        match action {
+            NonstopAction::Play | NonstopAction::Auto => !self.arena_open && set.playable(),
+            NonstopAction::Edit | NonstopAction::Duplicate => set.plan.is_some(),
+            NonstopAction::Delete => true,
+        }
     }
 
     /// カーソルを動かす一覧の項目数。
@@ -370,7 +427,7 @@ impl FrontMenuRuntime {
         match self.stage {
             Some(FrontStage::PluginSelect) => self.plugin_ids.len(),
             // 先頭は「IR のセット」。保存済みのセットはその次から。
-            Some(FrontStage::NonstopSelect) => self.nonstop_sets.len() + NONSTOP_IR_ROWS,
+            Some(FrontStage::NonstopSelect) => self.nonstop_sets.len() + NONSTOP_TOP_ROWS,
             Some(FrontStage::NonstopDetail) => {
                 NONSTOP_DETAIL_ACTIONS + self.open_nonstop_set().map_or(0, |set| set.songs.len())
             }
@@ -387,14 +444,14 @@ impl FrontMenuRuntime {
                 FrontMode::ALL.get(index).is_some_and(|mode| self.is_available(*mode))
             }
             Some(FrontStage::PluginSelect) => index < self.plugin_ids.len(),
-            Some(FrontStage::NonstopSelect) => index < self.nonstop_sets.len() + NONSTOP_IR_ROWS,
+            Some(FrontStage::NonstopSelect) => index < self.nonstop_sets.len() + NONSTOP_TOP_ROWS,
             Some(FrontStage::IrSets) => index < self.ir.rows().len(),
             Some(FrontStage::IrDetail) => {
                 index < IR_DETAIL_ACTIONS && self.ir_actions_available(index)
             }
-            // 詳細は、プレイ・オートの行だけ選べる。曲の行は見るだけ。
+            // 詳細は、操作の行だけ選べる。曲の行は見るだけ。
             Some(FrontStage::NonstopDetail) => {
-                index < NONSTOP_DETAIL_ACTIONS && self.nonstop_actions_available()
+                NonstopAction::at(index).is_some_and(|action| self.nonstop_action_available(action))
             }
             _ => false,
         }
@@ -421,9 +478,10 @@ impl FrontMenuRuntime {
     /// セットを選ぶ画面を出す。`last` が見つかればそこへカーソルを置く。
     pub(super) fn show_nonstop_select(&mut self, last: Option<&str>) {
         self.stage = Some(FrontStage::NonstopSelect);
+        self.delete_armed = false;
         self.cursor = last
             .and_then(|id| self.nonstop_sets.iter().position(|set| set.id == id))
-            .map_or(0, |index| index + NONSTOP_IR_ROWS);
+            .map_or(0, |index| index + NONSTOP_TOP_ROWS);
         self.scroll = 0;
         self.sync_scroll();
         self.notice = None;
@@ -431,11 +489,12 @@ impl FrontMenuRuntime {
         self.restart_timers();
     }
 
-    /// セットの詳細を出す。遊べるセットはプレイの行に、遊べないセットは先頭の行にカーソルを置く。
+    /// セットの詳細を出す。遊べるセットはプレイの行に、遊べないセットは選べる最初の操作の行にカーソルを置く。
     pub(super) fn show_nonstop_detail(&mut self, set: usize) {
         self.nonstop_open = set;
         self.stage = Some(FrontStage::NonstopDetail);
-        self.cursor = 0;
+        self.delete_armed = false;
+        self.cursor = (0..NONSTOP_DETAIL_ACTIONS).find(|i| self.selectable(*i)).unwrap_or(0);
         self.scroll = 0;
         self.notice = None;
         self.analog.reset();
@@ -532,6 +591,14 @@ impl FrontMenuRuntime {
         self.analog.reset();
     }
 
+    /// ノンストップミックスの編集の専用画面へ入る。閉じれば `show_nonstop_select` で一覧へ戻る。
+    pub(super) fn show_nonstop_editor(&mut self) {
+        self.stage = Some(FrontStage::NonstopEditor);
+        self.notice = None;
+        self.delete_armed = false;
+        self.analog.reset();
+    }
+
     /// 設定の専用画面からモード選択へ戻る。カーソルは「設定」に置く。
     pub(super) fn close_settings(&mut self) {
         self.show_mode_select();
@@ -563,6 +630,7 @@ impl FrontMenuRuntime {
         }
         let before = self.cursor;
         self.notice = None;
+        self.delete_armed = false;
         let direction = steps.signum();
         let count = self.item_count() as i32;
         if count == 0 {
@@ -639,11 +707,7 @@ impl FrontMenuRuntime {
             Some(FrontStage::NonstopSelect) => match input {
                 FrontInput::Up => self.moved(-1),
                 FrontInput::Down => self.moved(1),
-                FrontInput::Confirm if self.cursor < NONSTOP_IR_ROWS => FrontCommand::OpenIrSets,
-                FrontInput::Confirm if self.cursor - NONSTOP_IR_ROWS < self.nonstop_sets.len() => {
-                    FrontCommand::OpenNonstopSet(self.cursor - NONSTOP_IR_ROWS)
-                }
-                FrontInput::Confirm => FrontCommand::None,
+                FrontInput::Confirm => self.nonstop_row_command(self.cursor),
                 FrontInput::Back => {
                     // モード選択へ戻る。カーソルは「ノンストップミックス」に置く。
                     self.show_mode_select();
@@ -661,13 +725,14 @@ impl FrontMenuRuntime {
                 }
                 _ => FrontCommand::None,
             },
+            // 編集の専用画面は egui が描く。閉じる操作は egui 側（`sync_front_nonstop_editor`）で受ける。
+            Some(FrontStage::NonstopEditor) => FrontCommand::None,
             Some(FrontStage::NonstopDetail) => match input {
                 FrontInput::Up => self.moved(-1),
                 FrontInput::Down => self.moved(1),
-                FrontInput::Confirm if self.selectable(self.cursor) => {
-                    FrontCommand::RunNonstop { set: self.nonstop_open, auto: self.cursor == 1 }
-                }
-                FrontInput::Confirm => FrontCommand::None,
+                FrontInput::Confirm => self.nonstop_detail_command(self.cursor),
+                // 削除を決定したあとの「戻る」は、取り消すだけ（詳細に留まる）。
+                FrontInput::Back if std::mem::take(&mut self.delete_armed) => FrontCommand::Moved,
                 FrontInput::Back => {
                     // セットの一覧へ戻る。カーソルは開いていたセットに置く。
                     let last = self.open_nonstop_set().map(|set| set.id.clone());
@@ -711,7 +776,7 @@ impl FrontMenuRuntime {
         match self.stage {
             None => FrontCommand::None,
             Some(FrontStage::Title) => self.handle(FrontInput::Confirm),
-            Some(FrontStage::Settings) => FrontCommand::None,
+            Some(FrontStage::Settings | FrontStage::NonstopEditor) => FrontCommand::None,
             Some(FrontStage::ModeSelect) => {
                 let Some(mode) = FrontMode::ALL.get(index).copied() else {
                     return FrontCommand::None;
@@ -731,15 +796,11 @@ impl FrontMenuRuntime {
             }
             Some(FrontStage::NonstopSelect) => {
                 let index = self.scroll + index;
-                if index >= self.nonstop_sets.len() + NONSTOP_IR_ROWS {
+                if index >= self.nonstop_sets.len() + NONSTOP_TOP_ROWS {
                     return FrontCommand::None;
                 }
                 self.cursor = index;
-                if index < NONSTOP_IR_ROWS {
-                    FrontCommand::OpenIrSets
-                } else {
-                    FrontCommand::OpenNonstopSet(index - NONSTOP_IR_ROWS)
-                }
+                self.nonstop_row_command(index)
             }
             Some(FrontStage::IrSets) => {
                 let index = self.scroll + index;
@@ -763,7 +824,7 @@ impl FrontMenuRuntime {
                     return FrontCommand::None;
                 }
                 self.cursor = index;
-                FrontCommand::RunNonstop { set: self.nonstop_open, auto: index == 1 }
+                self.nonstop_detail_command(index)
             }
         }
     }
@@ -807,10 +868,54 @@ impl FrontMenuRuntime {
             if self.cursor != index {
                 self.cursor_moved_at = Some(Instant::now());
                 self.decided_at = None;
+                self.delete_armed = false;
             }
             self.cursor = index;
             self.sync_scroll();
         }
+    }
+
+    /// セットの一覧の `index` 行を決定したときの動き。
+    fn nonstop_row_command(&self, index: usize) -> FrontCommand {
+        if index < NONSTOP_IR_ROWS {
+            FrontCommand::OpenIrSets
+        } else if index == NONSTOP_ROW_CREATE {
+            FrontCommand::CreateNonstopSet
+        } else if index == NONSTOP_ROW_AUTO_CREATE {
+            FrontCommand::AutoCreateNonstopSet
+        } else if index - NONSTOP_TOP_ROWS < self.nonstop_sets.len() {
+            FrontCommand::OpenNonstopSet(index - NONSTOP_TOP_ROWS)
+        } else {
+            FrontCommand::None
+        }
+    }
+
+    /// セットの詳細の `index` 行を決定したときの動き。削除は2回目の決定で実行する。
+    fn nonstop_detail_command(&mut self, index: usize) -> FrontCommand {
+        let Some(action) = NonstopAction::at(index).filter(|_| self.selectable(index)) else {
+            return FrontCommand::None;
+        };
+        let set = self.nonstop_open;
+        match action {
+            NonstopAction::Play => FrontCommand::RunNonstop { set, auto: false },
+            NonstopAction::Auto => FrontCommand::RunNonstop { set, auto: true },
+            NonstopAction::Delete if !self.delete_armed => {
+                self.delete_armed = true;
+                FrontCommand::Moved
+            }
+            NonstopAction::Delete => {
+                self.delete_armed = false;
+                FrontCommand::ManageNonstop { set, action }
+            }
+            NonstopAction::Edit | NonstopAction::Duplicate => {
+                FrontCommand::ManageNonstop { set, action }
+            }
+        }
+    }
+
+    /// 削除の確認待ちか（詳細の「削除」の行に、もう一度決定する案内を出す）。
+    pub(super) fn delete_armed(&self) -> bool {
+        self.delete_armed
     }
 
     fn moved(&mut self, steps: i32) -> FrontCommand {
@@ -854,7 +959,8 @@ impl WinitApp {
             | FrontStage::NonstopDetail
             | FrontStage::IrSets
             | FrontStage::IrDetail
-            | FrontStage::Settings => None,
+            | FrontStage::Settings
+            | FrontStage::NonstopEditor => None,
         }
     }
 
@@ -916,8 +1022,8 @@ impl WinitApp {
 
     fn front_panel_data(&self) -> Option<crate::front_menu_ui::FrontMenuPanel> {
         let stage = self.front.stage()?;
-        if stage == FrontStage::Settings {
-            // 設定の画面は egui の BMZ メニュー（全画面）が描くので、一覧は出さない。
+        if matches!(stage, FrontStage::Settings | FrontStage::NonstopEditor) {
+            // 設定・編集の画面は egui の BMZ メニュー（全画面）が描くので、一覧は出さない。
             return None;
         }
         let text = Localizer::new(self.boot.profile_config.ui.locale());
@@ -944,12 +1050,18 @@ impl WinitApp {
             FrontStage::NonstopSelect => {
                 heading = text.text("front-nonstop-title");
                 let window = self.front.window();
-                let mut all = vec![crate::front_menu_ui::FrontMenuPanelItem {
-                    label: text.text("front-nonstop-ir"),
-                    description: text.text("front-nonstop-ir-description"),
-                    available: true,
-                    status: None,
-                }];
+                let top =
+                    |label: &str, description: &str| crate::front_menu_ui::FrontMenuPanelItem {
+                        label: text.text(label),
+                        description: text.text(description),
+                        available: true,
+                        status: None,
+                    };
+                let mut all = vec![
+                    top("front-nonstop-ir", "front-nonstop-ir-description"),
+                    top("front-nonstop-create", "front-nonstop-create-description"),
+                    top("front-nonstop-auto-create", "front-nonstop-auto-create-description"),
+                ];
                 all.extend(
                     self.front.nonstop_sets().iter().map(|set| nonstop_set_item(&text, set)),
                 );
@@ -999,7 +1111,9 @@ impl WinitApp {
                     notice = notice.or_else(|| nonstop_detail_notice(&text, set));
                 }
                 let items = (window.clone())
-                    .filter_map(|row| set.map(|set| nonstop_detail_item(&text, set, row)))
+                    .filter_map(|row| {
+                        set.map(|set| nonstop_detail_item(&text, &self.front, set, row))
+                    })
                     .collect();
                 (items, self.front.cursor().saturating_sub(window.start))
             }
@@ -1072,6 +1186,15 @@ impl WinitApp {
         };
         let command = self.front.skin_event(event);
         self.run_front_command(command);
+    }
+
+    /// モード選択から開いた編集画面の試聴・試奏のあと、同じ専用画面へ戻る（編集中の内容はそのまま）。
+    pub(super) fn return_to_nonstop_editor_scene(&mut self) {
+        self.return_to_mode_select();
+        self.front.show_nonstop_editor();
+        if let Some(egui) = self.ui.egui.as_mut() {
+            egui.open_nonstop_editor_scene();
+        }
     }
 
     /// ノンストップミックスのあと、セットの一覧へ戻る。
@@ -1163,6 +1286,18 @@ impl WinitApp {
             FrontCommand::RunNonstop { set, auto } => {
                 self.front.mark_decided();
                 self.run_nonstop_set(set, auto);
+            }
+            FrontCommand::CreateNonstopSet => {
+                self.front.mark_decided();
+                self.enter_nonstop_editor(NonstopEditorEntry::New);
+            }
+            FrontCommand::AutoCreateNonstopSet => {
+                self.front.mark_decided();
+                self.enter_nonstop_editor(NonstopEditorEntry::Auto);
+            }
+            FrontCommand::ManageNonstop { set, action } => {
+                self.front.mark_decided();
+                self.manage_nonstop_set(set, action);
             }
             FrontCommand::OpenIrSets => {
                 self.front.mark_decided();
@@ -1388,6 +1523,131 @@ impl WinitApp {
         self.play_system_sound(crate::system_sound::SoundType::FolderClose);
     }
 
+    /// 編集の専用画面を開く。開けないとき（保存したセットを読めないなど）は理由を出して一覧に留まる。
+    fn enter_nonstop_editor(&mut self, entry: NonstopEditorEntry) {
+        use crate::nonstop_editor::host::now_ms;
+        use crate::nonstop_editor::session::Page;
+        if self.ui.egui.is_none() {
+            return;
+        }
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        let (paths, library) = (&self.boot.profile_paths, &self.boot.library_db);
+        let host = &mut self.ui.nonstop_editor;
+        // 保存名が重ならないよう、先に一覧を読んでおく。
+        host.session.prepare_for_scene();
+        host.pump(paths, library);
+        let now = now_ms();
+        match &entry {
+            NonstopEditorEntry::New => {
+                host.session.new_set(&text.text("nonstop-editor-new-name"), now);
+            }
+            NonstopEditorEntry::Auto => {
+                // 同じ瞬間の連続で同じ案にならないよう、時刻を種にする。
+                let seed = u64::try_from(now).unwrap_or_default();
+                host.session.begin_quick_create(&text.text("nonstop-editor-new-name"), now, seed);
+            }
+            NonstopEditorEntry::Edit(id) => {
+                host.session.open(id);
+                host.pump(paths, library);
+            }
+        }
+        if host.session.page() != Page::Edit {
+            host.session.clear_status();
+            self.front.set_notice("front-nonstop-edit-failed");
+            return;
+        }
+        self.front.show_nonstop_editor();
+        if let Some(egui) = self.ui.egui.as_mut() {
+            egui.open_nonstop_editor_scene();
+        }
+        self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
+    }
+
+    /// セットの詳細の「編集」「複製」「削除」。
+    fn manage_nonstop_set(&mut self, set: usize, action: NonstopAction) {
+        let Some(entry) = self.front.nonstop_sets().get(set) else {
+            return;
+        };
+        let (id, name) = (entry.id.clone(), entry.name.clone());
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        match action {
+            NonstopAction::Edit => self.enter_nonstop_editor(NonstopEditorEntry::Edit(id)),
+            NonstopAction::Duplicate => {
+                let mut args = FluentArgs::new();
+                args.set("name", if name.is_empty() { id.as_str() } else { name.as_str() });
+                let copy_name = text.format("nonstop-editor-copy-name", &args);
+                let result = crate::nonstop_editor::host::duplicate(
+                    &self.boot.profile_paths,
+                    &id,
+                    &copy_name,
+                );
+                self.refresh_front_nonstop();
+                match result {
+                    Ok(new_id) => {
+                        self.front.show_nonstop_select(Some(&new_id));
+                        self.front.set_notice("front-nonstop-duplicated");
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, id, "failed to duplicate a nonstop mix set");
+                        self.front.set_notice("front-nonstop-manage-failed");
+                    }
+                }
+                self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
+            }
+            NonstopAction::Delete => {
+                let result = crate::nonstop_editor::host::delete_set(&self.boot.profile_paths, &id);
+                self.refresh_front_nonstop();
+                self.front.show_nonstop_select(None);
+                match result {
+                    Ok(()) => self.front.set_notice("front-nonstop-deleted"),
+                    Err(error) => {
+                        tracing::warn!(%error, id, "failed to delete a nonstop mix set");
+                        self.front.set_notice("front-nonstop-manage-failed");
+                    }
+                }
+                self.play_system_sound(crate::system_sound::SoundType::FolderClose);
+            }
+            NonstopAction::Play | NonstopAction::Auto => {}
+        }
+    }
+
+    /// 編集の専用画面が閉じられていたら（戻るボタン・Escape・F1・E2・E4、編集画面の「戻る」、
+    /// 「おまかせで作る」の保存）、セットの一覧（作ったセットがあればその詳細）へ戻る。
+    /// 毎フレーム egui の描画のあとに呼ぶ。
+    pub(super) fn sync_front_nonstop_editor(&mut self) {
+        use crate::nonstop_editor::session::Page;
+        if self.front.stage() != Some(FrontStage::NonstopEditor) {
+            return;
+        }
+        let scene_open = self.ui.egui.as_ref().is_some_and(|egui| egui.is_settings_scene());
+        let session = &mut self.ui.nonstop_editor.session;
+        let saved = session.take_quick_saved();
+        if saved.is_none() && scene_open && session.page() == Page::Edit {
+            return;
+        }
+        let last = saved.clone().or_else(|| session.plan().map(|plan| plan.id.clone()));
+        if saved.is_some() {
+            session.discard_and_close();
+        } else {
+            session.leave_keeping_draft();
+        }
+        if let Some(egui) = self.ui.egui.as_mut() {
+            egui.close_menu();
+        }
+        self.refresh_front_nonstop();
+        let created =
+            saved.and_then(|id| self.front.nonstop_sets().iter().position(|s| s.id == id));
+        match created {
+            // 「おまかせで作る」で保存できた。そのまま詳細で、プレイ・編集ができる。
+            Some(index) => {
+                self.front.show_nonstop_detail(index);
+                self.front.set_notice("front-nonstop-auto-created");
+            }
+            None => self.front.show_nonstop_select(last.as_deref()),
+        }
+        self.play_system_sound(crate::system_sound::SoundType::FolderClose);
+    }
+
     /// モード選択の偶数鍵（黒鍵）の長押し終了が働く状態か。
     /// 時間が0のときは、長押しでは終了しない（短押しの「戻る」だけ）。
     fn black_key_exit_enabled(&self) -> bool {
@@ -1517,7 +1777,7 @@ impl WinitApp {
         if self.ui.egui.as_ref().is_some_and(|egui| egui.is_menu_visible()) {
             // 設定の専用画面は、鍵盤・皿で項目は選べない（マウスとキーボード）。戻るだけ受ける。
             // キー設定の入力待ち中は、押したボタンを割り当てるので戻らない。
-            if self.front.stage() == Some(FrontStage::Settings)
+            if matches!(self.front.stage(), Some(FrontStage::Settings | FrontStage::NonstopEditor))
                 && self.ui.egui.as_ref().is_some_and(|egui| !egui.key_config_listening())
                 && quick_menu_input_for(classify_system_input(input.scene()))
                     == Some(QuickMenuInput::Close)
@@ -1745,40 +2005,71 @@ fn ir_detail_notice(text: &Localizer, front: &FrontMenuRuntime) -> Option<String
     })
 }
 
-/// セットの詳細の1行。0行目がプレイ、1行目がオートで通し再生、2行目からが曲。
+/// セットの詳細の1行。操作の行（`NonstopAction` の並び）の後ろが曲。
 fn nonstop_detail_item(
     text: &Localizer,
+    front: &FrontMenuRuntime,
     set: &crate::nonstop_menu::NonstopSetEntry,
     row: usize,
 ) -> crate::front_menu_ui::FrontMenuPanelItem {
-    let playable = set.playable();
     let blocked = set.problems.first().map(|problem| nonstop_problem_text(text, problem));
-    match row {
-        0 => {
+    let readable = set.plan.is_some();
+    let unreadable = || (!readable).then(|| text.text("front-nonstop-edit-unreadable"));
+    let Some(action) = NonstopAction::at(row) else {
+        let song = set.songs.get(row - NONSTOP_DETAIL_ACTIONS);
+        return crate::front_menu_ui::FrontMenuPanelItem {
+            label: song.map_or_else(String::new, |song| song.title.clone()),
+            description: song.map_or_else(String::new, |song| song.artist.clone()),
+            available: false,
+            status: song
+                .is_some_and(|song| !song.present)
+                .then(|| text.text("front-nonstop-song-missing")),
+        };
+    };
+    match action {
+        NonstopAction::Play => {
             let mut args = FluentArgs::new();
             args.set("name", set.name.as_str());
             crate::front_menu_ui::FrontMenuPanelItem {
                 label: text.format("front-nonstop-play", &args),
                 description: nonstop_summary_text(text, set),
-                available: playable,
+                available: front.nonstop_action_available(action),
                 status: blocked,
             }
         }
-        1 => crate::front_menu_ui::FrontMenuPanelItem {
+        NonstopAction::Auto => crate::front_menu_ui::FrontMenuPanelItem {
             label: text.text("front-nonstop-auto"),
             description: text.text("front-nonstop-auto-description"),
-            available: playable,
+            available: front.nonstop_action_available(action),
             status: blocked,
         },
-        _ => {
-            let song = set.songs.get(row - NONSTOP_DETAIL_ACTIONS);
+        NonstopAction::Edit => crate::front_menu_ui::FrontMenuPanelItem {
+            label: text.text("front-nonstop-edit"),
+            description: text.text("front-nonstop-edit-description"),
+            available: readable,
+            status: unreadable(),
+        },
+        NonstopAction::Duplicate => crate::front_menu_ui::FrontMenuPanelItem {
+            label: text.text("front-nonstop-duplicate"),
+            description: text.text("front-nonstop-duplicate-description"),
+            available: readable,
+            status: unreadable(),
+        },
+        NonstopAction::Delete => {
+            let armed = front.delete_armed();
             crate::front_menu_ui::FrontMenuPanelItem {
-                label: song.map_or_else(String::new, |song| song.title.clone()),
-                description: song.map_or_else(String::new, |song| song.artist.clone()),
-                available: false,
-                status: song
-                    .is_some_and(|song| !song.present)
-                    .then(|| text.text("front-nonstop-song-missing")),
+                label: text.text(if armed {
+                    "front-nonstop-delete-confirm"
+                } else {
+                    "front-nonstop-delete"
+                }),
+                description: text.text(if armed {
+                    "front-nonstop-delete-confirm-description"
+                } else {
+                    "front-nonstop-delete-description"
+                }),
+                available: true,
+                status: None,
             }
         }
     }
@@ -1927,6 +2218,152 @@ mod tests {
         assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
         assert_eq!(front.stage(), Some(FrontStage::ModeSelect));
         assert_eq!(front.cursor(), settings);
+    }
+
+    fn nonstop_set(
+        id: &str,
+        playable: bool,
+        readable: bool,
+    ) -> crate::nonstop_menu::NonstopSetEntry {
+        crate::nonstop_menu::NonstopSetEntry {
+            id: id.to_string(),
+            name: id.to_string(),
+            plan: readable.then(|| {
+                std::sync::Arc::new(bmz_nonstop::MixPlan::new(id, bmz_core::lane::KeyMode::K7))
+            }),
+            songs: Vec::new(),
+            duration_ms: None,
+            problems: if playable {
+                Vec::new()
+            } else {
+                vec![crate::nonstop_menu::NonstopProblem::MissingSongs(1)]
+            },
+            best: None,
+            judge: None,
+        }
+    }
+
+    fn nonstop_list(sets: Vec<crate::nonstop_menu::NonstopSetEntry>) -> FrontMenuRuntime {
+        let mut front = mode_select();
+        front.set_nonstop_sets(sets, false);
+        front.show_nonstop_select(None);
+        front
+    }
+
+    #[test]
+    fn the_nonstop_list_starts_with_ir_create_and_auto_create_rows() {
+        let mut front = nonstop_list(vec![nonstop_set("a", true, true)]);
+        assert_eq!(front.item_count(), NONSTOP_TOP_ROWS + 1);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenIrSets);
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::CreateNonstopSet);
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::AutoCreateNonstopSet);
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenNonstopSet(0));
+        // クリックも同じ（窓の先頭からの行）。
+        assert_eq!(front.click(1), FrontCommand::CreateNonstopSet);
+        assert_eq!(front.click(2), FrontCommand::AutoCreateNonstopSet);
+        assert_eq!(front.click(3), FrontCommand::OpenNonstopSet(0));
+        assert_eq!(front.click(4), FrontCommand::None);
+        // セットが1つも無くても、作る行へ入れる。
+        let mut empty = nonstop_list(Vec::new());
+        assert_eq!(empty.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(empty.handle(FrontInput::Confirm), FrontCommand::CreateNonstopSet);
+        // 戻ってきたときは、開いていたセットにカーソルが乗る。
+        let mut front = mode_select();
+        front.set_nonstop_sets(
+            vec![nonstop_set("a", true, true), nonstop_set("b", true, true)],
+            false,
+        );
+        front.show_nonstop_select(Some("b"));
+        assert_eq!(front.cursor(), NONSTOP_TOP_ROWS + 1);
+    }
+
+    #[test]
+    fn the_detail_offers_play_edit_duplicate_and_delete_by_what_the_set_allows() {
+        let mut front = nonstop_list(vec![
+            nonstop_set("ok", true, true),
+            nonstop_set("missing", false, true),
+            nonstop_set("broken", false, false),
+        ]);
+        let set = |index| FrontCommand::ManageNonstop { set: index, action: NonstopAction::Edit };
+        // 遊べるセット: 先頭がプレイ。
+        front.show_nonstop_detail(0);
+        assert_eq!(front.cursor(), 0);
+        assert_eq!(
+            front.handle(FrontInput::Confirm),
+            FrontCommand::RunNonstop { set: 0, auto: false }
+        );
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(
+            front.handle(FrontInput::Confirm),
+            FrontCommand::RunNonstop { set: 0, auto: true }
+        );
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(front.handle(FrontInput::Confirm), set(0));
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        assert_eq!(
+            front.handle(FrontInput::Confirm),
+            FrontCommand::ManageNonstop { set: 0, action: NonstopAction::Duplicate }
+        );
+        // 曲が足りないセット: 遊べないが、編集・複製・削除はできる。カーソルは編集から。
+        front.show_nonstop_detail(1);
+        assert_eq!(front.cursor(), 2);
+        assert_eq!(front.handle(FrontInput::Confirm), set(1));
+        assert!(!front.selectable(0) && !front.selectable(1) && front.selectable(3));
+        // 読めないセット: 削除だけ。
+        front.show_nonstop_detail(2);
+        assert_eq!(front.cursor(), 4);
+        assert!(!front.selectable(2) && !front.selectable(3) && front.selectable(4));
+        assert_eq!(front.click(2), FrontCommand::None);
+    }
+
+    #[test]
+    fn delete_needs_a_second_confirm_and_moving_or_going_back_cancels_it() {
+        let mut front = nonstop_list(vec![nonstop_set("a", true, true)]);
+        let delete = FrontCommand::ManageNonstop { set: 0, action: NonstopAction::Delete };
+        front.show_nonstop_detail(0);
+        while front.cursor() != 4 {
+            front.handle(FrontInput::Down);
+        }
+        // 1回目は確認待ちになるだけ。
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::Moved);
+        assert!(front.delete_armed());
+        // 戻るは取り消すだけで、詳細に留まる。
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::Moved);
+        assert!(!front.delete_armed());
+        assert_eq!(front.stage(), Some(FrontStage::NonstopDetail));
+        // 動かしても取り消される。
+        front.handle(FrontInput::Confirm);
+        assert!(front.delete_armed());
+        front.handle(FrontInput::Up);
+        assert!(!front.delete_armed());
+        front.handle(FrontInput::Down);
+        // 2回目の決定で削除する。
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::Moved);
+        assert_eq!(front.handle(FrontInput::Confirm), delete);
+        assert!(!front.delete_armed());
+        // 取り消したあとの「戻る」は一覧へ戻る。
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
+        assert_eq!(front.stage(), Some(FrontStage::NonstopSelect));
+    }
+
+    #[test]
+    fn the_nonstop_editor_is_its_own_stage_that_ignores_list_input() {
+        let mut front = nonstop_list(vec![nonstop_set("a", true, true)]);
+        front.show_nonstop_editor();
+        assert_eq!(front.stage(), Some(FrontStage::NonstopEditor));
+        assert!(front.is_active());
+        assert_eq!(front.handle(FrontInput::Down), FrontCommand::None);
+        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::None);
+        assert_eq!(front.handle(FrontInput::Back), FrontCommand::None);
+        assert_eq!(front.click(0), FrontCommand::None);
+        assert!(!front.move_cursor(1));
+        // 閉じたら、編集したセットにカーソルを置いて一覧へ戻る。
+        front.show_nonstop_select(Some("a"));
+        assert_eq!(front.stage(), Some(FrontStage::NonstopSelect));
+        assert_eq!(front.cursor(), NONSTOP_TOP_ROWS);
     }
 
     #[test]
@@ -2211,7 +2648,7 @@ mod tests {
         assert!(front.is_available(FrontMode::Nonstop));
         assert_eq!(front.click(nonstop_index()), FrontCommand::Run(FrontMode::Nonstop));
         front.show_nonstop_select(None);
-        assert_eq!(front.item_count(), 1);
+        assert_eq!(front.item_count(), NONSTOP_TOP_ROWS);
         assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenIrSets);
 
         let front = mode_select_with_sets(vec![nonstop_entry("a", 2, vec![])], true);
@@ -2230,10 +2667,11 @@ mod tests {
             false,
         );
         front.show_nonstop_select(None);
-        // 先頭は「IR のセット」。保存済みのセットはその次から
+        // 先頭は「IR のセット」「新しく作る」「おまかせで作る」。保存済みのセットはその次から
         assert_eq!(front.cursor(), 0);
-        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
-        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        for _ in 0..NONSTOP_TOP_ROWS + 1 {
+            assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        }
         assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenNonstopSet(1));
         front.show_nonstop_detail(1);
         // 先頭の行（プレイ）にカーソルがある。皿で オートの行へ動かして決定する
@@ -2248,13 +2686,18 @@ mod tests {
             front.handle(FrontInput::Confirm),
             FrontCommand::RunNonstop { set: 1, auto: true }
         );
-        // 曲の行は見るだけ。2行しか選べないので、さらに下へ動かすと先頭へ戻る
+        // 曲の行は見るだけ。操作の5行（編集・複製・削除を含む）だけ選べるので、
+        // 最後の行から下へ動かすと先頭へ戻る
+        for expected in 2..NONSTOP_DETAIL_ACTIONS {
+            assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+            assert_eq!(front.cursor(), expected);
+        }
         assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
         assert_eq!(front.cursor(), 0);
         // 戻ると一覧の同じセットへ、さらに戻るとモード選択のノンストップへ
         assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
         assert_eq!(front.stage(), Some(FrontStage::NonstopSelect));
-        assert_eq!(front.cursor(), 2);
+        assert_eq!(front.cursor(), NONSTOP_TOP_ROWS + 1);
         assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
         assert_eq!(front.stage(), Some(FrontStage::ModeSelect));
         assert_eq!(front.cursor(), nonstop_index());
@@ -2268,13 +2711,19 @@ mod tests {
             false,
         );
         front.show_nonstop_select(None);
-        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        for _ in 0..NONSTOP_TOP_ROWS {
+            assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
+        }
         assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::OpenNonstopSet(0));
         front.show_nonstop_detail(0);
-        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::None);
+        // プレイ・オートは始められない。読めるセットなので、編集・複製・削除は選べる
+        assert_eq!(front.cursor(), 2);
         assert_eq!(front.click(0), FrontCommand::None);
         assert_eq!(front.click(1), FrontCommand::None);
-        assert_eq!(front.handle(FrontInput::Down), FrontCommand::None);
+        assert_eq!(
+            front.click(2),
+            FrontCommand::ManageNonstop { set: 0, action: NonstopAction::Edit }
+        );
         // 理由を読んだら戻れる
         assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
     }
@@ -2291,15 +2740,15 @@ mod tests {
         let window = front.window();
         assert_eq!(window.len(), LIST_WINDOW);
         assert!(window.contains(&front.cursor()));
-        // 窓の中の番号でクリックしても、一覧の番号のセットを開く（先頭の1行は「IR のセット」）
+        // 窓の中の番号でクリックしても、一覧の番号のセットを開く（先頭の3行は「IR のセット」など）
         let first = window.start;
-        assert_eq!(front.click(2), FrontCommand::OpenNonstopSet(first + 2 - 1));
+        assert_eq!(front.click(4), FrontCommand::OpenNonstopSet(first + 4 - NONSTOP_TOP_ROWS));
         // 末尾へ回り込んでも窓は一覧の中に収まる
         front.show_nonstop_select(Some("s19"));
         let window = front.window();
-        assert_eq!(window.end, 21);
-        assert!(window.contains(&20));
-        assert_eq!(front.cursor(), 20);
+        assert_eq!(window.end, 20 + NONSTOP_TOP_ROWS);
+        assert!(window.contains(&(19 + NONSTOP_TOP_ROWS)));
+        assert_eq!(front.cursor(), 19 + NONSTOP_TOP_ROWS);
     }
 
     #[test]

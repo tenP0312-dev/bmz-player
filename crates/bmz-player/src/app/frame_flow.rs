@@ -957,6 +957,7 @@ impl WinitApp {
         self.reconcile_rian_table_identity();
         self.apply_front_menu_output(output.front_menu);
         self.sync_front_settings();
+        self.sync_front_nonstop_editor();
         if profile_before.experimental_detail_options
             != self.boot.app_config.select.experimental_detail_options
         {

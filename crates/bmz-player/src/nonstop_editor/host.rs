@@ -227,16 +227,12 @@ impl NonstopEditorHost {
                     self.session.on_failed(error.to_string());
                 }
             },
-            Request::Delete { id } => {
-                let result = store::delete_plan(&sets_dir, &id)
-                    .and_then(|_| draft::delete_draft(&drafts_dir, &id));
-                match result {
-                    Ok(_) => self.session.on_deleted(),
-                    Err(error) => self.session.on_failed(error.to_string()),
-                }
-            }
+            Request::Delete { id } => match delete_set(paths, &id) {
+                Ok(()) => self.session.on_deleted(),
+                Err(message) => self.session.on_failed(message),
+            },
             Request::Duplicate { id, name } => match duplicate(paths, &id, &name) {
-                Ok(()) => self.session.on_duplicated(),
+                Ok(_) => self.session.on_duplicated(),
                 Err(message) => self.session.on_failed(message),
             },
             Request::WriteDraft { plan } => {
@@ -346,12 +342,22 @@ fn list_rows(paths: &ProfilePaths) -> Vec<SetRow> {
     rows
 }
 
-fn duplicate(paths: &ProfilePaths, id: &str, name: &str) -> Result<(), String> {
+/// 保存したセットと、その下書きを消す。モード選択の「削除」も使う。
+pub fn delete_set(paths: &ProfilePaths, id: &str) -> Result<(), String> {
+    store::delete_plan(&paths.nonstop_mix_sets_dir(), id)
+        .and_then(|_| draft::delete_draft(&paths.nonstop_mix_drafts_dir(), id))
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// 保存したセットを複製して、新しい保存名を返す。モード選択の「複製」も使う。
+pub fn duplicate(paths: &ProfilePaths, id: &str, name: &str) -> Result<String, String> {
     let plan = read_saved(paths, id)?.ok_or_else(|| format!("set {id} does not exist"))?;
     let existing: Vec<String> = list_rows(paths).into_iter().map(|row| row.id).collect();
     let new_id = manage::unique_set_id(&existing, &format!("{id}-copy"), "mix");
     let copy = manage::duplicate_plan(&plan, &new_id, name, now_ms());
-    store::write_plan(&paths.nonstop_mix_sets_dir(), &copy).map(|_| ()).map_err(|e| e.to_string())
+    store::write_plan(&paths.nonstop_mix_sets_dir(), &copy).map_err(|e| e.to_string())?;
+    Ok(new_id)
 }
 
 #[cfg(test)]
@@ -359,6 +365,7 @@ mod tests {
     use bmz_chart::import::{BmsRandomSource, import_bms_chart_with_random_source};
 
     use super::*;
+    use crate::nonstop_editor::generate::AutoScope;
     use crate::nonstop_editor::session::{Page, Status};
     use crate::storage::common::hash_to_hex;
     use crate::storage::library_db::ChartImportRecord;
@@ -627,6 +634,94 @@ mod tests {
         assert_eq!(host.session.plan().unwrap().origin, "auto");
         host.session.undo(t);
         assert!(host.session.plan().unwrap().tracks.is_empty(), "元に戻せる");
+    }
+
+    #[test]
+    fn quick_create_generates_applies_and_saves_without_touching_the_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = profile_paths(&dir.path().join("profile"));
+        let (mut db, db_path) = library(dir.path());
+        register(&mut db, dir.path(), "SongA", "13");
+        let mut host = NonstopEditorHost::new(db_path, || {});
+        // 前回の条件（範囲を決めたおまかせ）が残っていても、全部おまかせで作る。
+        host.session.auto_settings_mut().scope = AutoScope::JoinsOnly;
+        host.session.auto_settings_mut().minutes = 1;
+        host.session.auto_settings_mut().key_mode = bmz_core::lane::KeyMode::K5;
+        host.session.begin_quick_create("New mix", 10, 3);
+        assert!(host.session.quick_active());
+        assert_eq!(host.session.page(), Page::Edit);
+        let mut t = 0.0;
+        let mut saved = None;
+        for _ in 0..400 {
+            t += 0.1;
+            host.session.tick(t);
+            host.pump(&paths, &db);
+            saved = host.session.take_quick_saved();
+            if saved.is_some() || !host.session.quick_active() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let id = saved.expect("quick create saved a set");
+        assert!(!host.session.quick_active());
+        let stored =
+            store::read_plan(&store::set_file_path(&paths.nonstop_mix_sets_dir(), &id).unwrap())
+                .unwrap();
+        assert_eq!(stored.tracks.len(), 1);
+        assert_eq!(stored.origin, "auto");
+        assert!(!host.session.is_dirty(), "saved");
+        // 受け取りは一度だけ。
+        assert_eq!(host.session.take_quick_saved(), None);
+    }
+
+    #[test]
+    fn quick_create_stops_and_explains_when_nothing_can_be_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = profile_paths(&dir.path().join("profile"));
+        let (db, db_path) = library(dir.path());
+        let mut host = NonstopEditorHost::new(db_path, || {});
+        host.session.begin_quick_create("New mix", 10, 3);
+        let mut t = 0.0;
+        for _ in 0..400 {
+            t += 0.1;
+            host.session.tick(t);
+            host.pump(&paths, &db);
+            if !host.session.quick_active() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(!host.session.quick_active());
+        assert!(host.session.auto().message().is_some(), "the reason is shown on the page");
+        assert_eq!(host.session.page(), Page::Edit, "the editor stays open to adjust by hand");
+        assert_eq!(host.session.take_quick_saved(), None);
+        assert!(store::list_plans(&paths.nonstop_mix_sets_dir()).unwrap_or_default().is_empty());
+    }
+
+    #[test]
+    fn leaving_keeps_unsaved_edits_as_a_draft_and_the_set_manage_helpers_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = profile_paths(&dir.path().join("profile"));
+        let (db, db_path) = library(dir.path());
+        let mut host = NonstopEditorHost::new(db_path, || {});
+        host.session.new_set("Mine", 100);
+        host.session.save(100);
+        host.pump(&paths, &db);
+        assert!(host.session.edit(1.0, |editor| editor.set_name("Renamed")));
+        assert!(host.session.is_dirty());
+        host.session.prepare_for_scene();
+        host.pump(&paths, &db);
+        assert_eq!(host.session.page(), Page::List);
+        let drafts = draft::list_drafts(&paths.nonstop_mix_drafts_dir()).unwrap();
+        assert_eq!(drafts.len(), 1, "the unsaved edit stays as a draft");
+
+        // 複製は新しい保存名を返し、削除は下書きも消す。
+        let copy = duplicate(&paths, "mix", "Mine (copy)").unwrap();
+        assert_ne!(copy, "mix");
+        assert!(store::set_file_path(&paths.nonstop_mix_sets_dir(), &copy).unwrap().exists());
+        delete_set(&paths, "mix").unwrap();
+        assert!(draft::list_drafts(&paths.nonstop_mix_drafts_dir()).unwrap().is_empty());
+        assert!(!store::set_file_path(&paths.nonstop_mix_sets_dir(), "mix").unwrap().exists());
     }
 
     #[test]

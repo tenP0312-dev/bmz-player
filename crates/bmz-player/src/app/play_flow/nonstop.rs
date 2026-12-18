@@ -51,6 +51,12 @@ impl WinitApp {
         if let Some(egui) = self.ui.egui.as_mut() {
             egui.close_menu();
         }
+        // モード選択の編集の専用画面から始めたときは、画面の状態を離し、終わったらそこへ戻る。
+        // 編集中の内容（`nonstop_editor` の状態）はそのまま残す。
+        self.play.nonstop_trial_from_front = self.front.stage() == Some(FrontStage::NonstopEditor);
+        if self.play.nonstop_trial_from_front {
+            self.front.leave();
+        }
         tracing::info!(autoplay, tracks = plan.tracks.len(), "starting a nonstop mix trial");
         self.start_nonstop_mix(Arc::new(plan), autoplay);
     }

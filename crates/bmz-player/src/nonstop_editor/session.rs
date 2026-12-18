@@ -120,6 +120,18 @@ pub enum Request {
     },
 }
 
+/// 「おまかせで作る」（モード選択から、条件を聞かずに作って保存する）の進み具合。
+/// 編集画面を開いたまま、条件は今の設定（初めてなら既定）のまま、案を作る → 適用 → 保存と進める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuickCreate {
+    /// 案を頼む前。ワーカーが空くのを待つ。
+    Generate { seed: u64 },
+    /// 案を待っている。
+    Waiting,
+    /// 保存を頼んだ。
+    Saving,
+}
+
 /// 試聴・試奏の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrialKind {
@@ -214,6 +226,11 @@ pub struct NonstopEditorSession {
     ir: IrUi,
     autosave: AutosaveClock,
     outbox: Vec<Request>,
+    quick: Option<QuickCreate>,
+    /// 「おまかせで作る」の時刻（保存・適用に使う）。
+    quick_now_ms: i64,
+    /// 「おまかせで作る」で保存できたセットの保存名。アプリが受け取るまで持つ。
+    quick_saved: Option<String>,
 }
 
 impl Default for NonstopEditorSession {
@@ -248,6 +265,9 @@ impl NonstopEditorSession {
             ir: IrUi::default(),
             autosave: AutosaveClock::new(AUTOSAVE_QUIET_MS, AUTOSAVE_MAX_WAIT_MS),
             outbox: Vec::new(),
+            quick: None,
+            quick_now_ms: 0,
+            quick_saved: None,
         }
     }
 
@@ -581,6 +601,7 @@ impl NonstopEditorSession {
             }
         }
         self.tick_auto(now_s);
+        self.tick_quick(now_s);
         let now_ms = (now_s.max(0.0) * 1000.0) as u64;
         if self.autosave.due(now_ms) {
             self.autosave.written();
@@ -598,7 +619,8 @@ impl NonstopEditorSession {
 
     /// 画面を一定間隔で更新し続ける必要があるか（解析・下書き・検索の待ち）。
     pub fn needs_repaint(&self) -> bool {
-        self.ir.is_busy()
+        self.quick.is_some()
+            || self.ir.is_busy()
             || self.analyzing()
             || self.autosave.is_pending()
             || self.search.pending
@@ -606,7 +628,90 @@ impl NonstopEditorSession {
             || self.auto.counting()
     }
 
+    // ---- おまかせで作る（モード選択から） ----
+
+    /// 空のセットを作り、条件は今の設定のまま「全部おまかせ」で案を作って保存する流れを始める。
+    /// 画面は編集画面のおまかせ生成のページで、進み具合・失敗の理由はそこに出る。
+    /// 失敗したとき（曲が足りないなど）は、そのまま編集画面に留まる。
+    pub fn begin_quick_create(&mut self, name: &str, now_ms: i64, seed: u64) {
+        self.new_set(name, now_ms);
+        self.auto.settings.scope = AutoScope::Everything;
+        self.auto.message = None;
+        self.auto.result = None;
+        self.selection = Selection::Auto;
+        self.quick = Some(QuickCreate::Generate { seed });
+        self.quick_now_ms = now_ms;
+        self.quick_saved = None;
+    }
+
+    /// 「おまかせで作る」の途中か。
+    pub fn quick_active(&self) -> bool {
+        self.quick.is_some()
+    }
+
+    /// 「おまかせで作る」で保存できたセットの保存名を、一度だけ返す。
+    pub fn take_quick_saved(&mut self) -> Option<String> {
+        self.quick_saved.take()
+    }
+
+    fn tick_quick(&mut self, now_s: f64) {
+        match self.quick {
+            Some(QuickCreate::Generate { seed }) => {
+                if self.auto.busy() {
+                    return;
+                }
+                self.quick =
+                    if self.auto_generate(seed) { Some(QuickCreate::Waiting) } else { None };
+            }
+            Some(QuickCreate::Waiting) => {
+                if self.auto.result.is_some() {
+                    let now_ms = self.quick_now_ms;
+                    if self.auto_apply(now_s, now_ms) {
+                        self.save(now_ms);
+                        self.quick = Some(QuickCreate::Saving);
+                    } else {
+                        self.quick = None;
+                    }
+                } else if !self.auto.generating() {
+                    // 失敗した・止められた。理由は `auto.message` にある。
+                    self.quick = None;
+                }
+            }
+            Some(QuickCreate::Saving) | None => {}
+        }
+    }
+
     // ---- 開く・閉じる ----
+
+    /// モード選択から編集画面を開く前に、前の編集の状態を片づける。
+    /// 未保存の変更は下書きに残し（一覧から続きを開ける）、IR の一覧のページは閉じる。
+    pub fn prepare_for_scene(&mut self) {
+        self.leave_keeping_draft();
+        self.page = Page::List;
+        self.status = None;
+    }
+
+    /// 編集をやめて一覧へ戻る。未保存の変更は、確認なしで下書きに書いて残す
+    /// （保存したセットは書き換えない。次に開くと「下書きから続ける」を出す）。
+    pub fn leave_keeping_draft(&mut self) {
+        self.auto_cancel();
+        self.quick = None;
+        self.quick_saved = None;
+        if let Some(editor) = &self.editor
+            && editor.is_dirty()
+        {
+            self.outbox.push(Request::WriteDraft { plan: editor.plan().clone() });
+        }
+        self.editor = None;
+        self.draft_offer = None;
+        self.draft_written = false;
+        self.close_after_save = false;
+        self.confirm = None;
+        self.page = Page::List;
+        self.analysis = Analysis::default();
+        self.auto.result = None;
+        self.refresh_list();
+    }
 
     /// 新しいセットを作って開く。
     pub fn new_set(&mut self, name: &str, now_ms: i64) {
@@ -736,6 +841,10 @@ impl NonstopEditorSession {
             self.outbox.push(Request::DeleteDraft { id: editor.plan().id.clone() });
         }
         self.status = Some(Status::Saved);
+        if self.quick == Some(QuickCreate::Saving) {
+            self.quick = None;
+            self.quick_saved = self.plan().map(|plan| plan.id.clone());
+        }
         if self.close_after_save {
             self.close_now();
         } else {
@@ -745,6 +854,7 @@ impl NonstopEditorSession {
 
     pub fn on_failed(&mut self, message: String) {
         self.close_after_save = false;
+        self.quick = None;
         self.status = Some(Status::Failed(message));
     }
 

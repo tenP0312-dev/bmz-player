@@ -414,7 +414,12 @@ pub(in crate::ui::profile_panel) fn build_profile_replay_section(
             .response
             .info_entry(
                 tr!(text, "profile-replay-slot", "number" => index + 1),
-                SettingsEntryId::ReplaySlot1Rule,
+                [
+                    SettingsEntryId::ReplaySlot1Rule,
+                    SettingsEntryId::ReplaySlot2Rule,
+                    SettingsEntryId::ReplaySlot3Rule,
+                    SettingsEntryId::ReplaySlot4Rule,
+                ][index.min(3)],
             );
         }
     });

@@ -2366,3 +2366,5 @@ profile-play-h-random-threshold = H-RANDOM 임계값
 settings-entry-description-h-random-threshold = H-RANDOM, ALL-SCR, 7K 건반 수 변환에서 같은 레인에 이어져도 되는 간격을 정하는 BPM입니다. 간격은 ceil(15000 / BPM) ms입니다. 기본값은 120 BPM(125 ms)이며 0은 제한 없음입니다. 리플레이는 기록된 값을 사용합니다.
 profile-play-end-play-at-last-note = 마지막 노트에서 종료
 settings-entry-description-end-play-at-last-note = 모든 노트의 판정이 끝나면 플레이를 마칩니다. 남은 BGM과 BGA는 기다리지 않습니다. 채점, 저장되는 점수, IR 전송은 바뀌지 않습니다. 프랙티스에서는 사용하지 않습니다.
+profile-judge-auto-adjust-restore = 판정 자동 조정값을 곡 종료 후 되돌리기
+settings-entry-description-visual-offset-auto-adjust-restore = 자동 조정이 켜진 플레이에서 바뀐 값을 저장하지 않고, 곡이 끝나면 시작 전 값으로 되돌립니다. 플레이 중의 조정은 그대로 작동합니다. 끄면 조정한 값을 남깁니다(기본값).

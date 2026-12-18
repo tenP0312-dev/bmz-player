@@ -48,6 +48,23 @@ fn active_play_visual_offset_sync_preserves_auto_adjusted_value() {
     assert_eq!(profile.judge.visual_offset_us, 1_000);
 }
 
+#[test]
+fn restore_setting_keeps_the_profile_offset_from_the_auto_adjusted_value() {
+    let mut profile = ProfileConfig::new_default("default", "Default", 1);
+    assert!(!profile.judge.visual_offset_auto_adjust_restore, "OFF keeps the previous behavior");
+    profile.judge.visual_offset_us = 3_000;
+    profile.judge.visual_offset_auto_adjust_restore = true;
+
+    // 自動調整でプレイ中の値が動いても、プロファイルは始める前の値のまま。
+    sync_active_play_visual_offset_to_profile(&mut profile, 9_000, true);
+    assert_eq!(profile.judge.visual_offset_us, 3_000);
+
+    // OFF に戻すと、従来どおり調整後の値を書く。
+    profile.judge.visual_offset_auto_adjust_restore = false;
+    sync_active_play_visual_offset_to_profile(&mut profile, 9_000, true);
+    assert_eq!(profile.judge.visual_offset_us, 9_000);
+}
+
 fn adjust_visual_offset_ms_for_test(profile: &mut ProfileConfig, key_mode: KeyMode, delta: i32) {
     profile.activate_play_mode(key_mode);
     assert!(crate::config::settings_registry::adjust_settings_value(

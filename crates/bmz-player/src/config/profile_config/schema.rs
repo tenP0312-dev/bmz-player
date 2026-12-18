@@ -1276,6 +1276,10 @@ pub struct JudgeConfig {
     pub visual_offset_us: i64,
     #[serde(default)]
     pub visual_offset_auto_adjust: bool,
+    /// 自動調整で動いた値を、曲が終わったあとに元へ戻す（`profile.toml` へ書かない）。既定 OFF。
+    /// 自動調整が ON で始まったプレイだけが対象で、そのプレイ中の調整は従来どおり効く。
+    #[serde(default)]
+    pub visual_offset_auto_adjust_restore: bool,
     pub judge_algorithm: JudgeAlgorithmConfig,
     /// PGREATのFAST/SLOWを表示する最小誤差(ms)。0なら早い・遅い打鍵をすべて表示。
     #[serde(default)]

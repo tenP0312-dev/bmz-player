@@ -1538,3 +1538,18 @@ fn h_random_threshold_and_end_at_last_note_default_to_the_previous_behavior() {
     assert_eq!(decoded.play.h_random_threshold_bpm, 150);
     assert!(decoded.play.end_play_at_last_note);
 }
+
+#[test]
+fn visual_offset_auto_adjust_restore_defaults_off_and_roundtrips() {
+    let mut profile = ProfileConfig::new_default("default", "Player", 0);
+    assert!(!profile.judge.visual_offset_auto_adjust_restore);
+    let mut value = toml::Value::try_from(&profile).unwrap();
+    let judge = value.get_mut("judge").unwrap().as_table_mut().unwrap();
+    assert!(judge.remove("visual_offset_auto_adjust_restore").is_some());
+    let decoded: ProfileConfig = value.try_into().unwrap();
+    assert!(!decoded.judge.visual_offset_auto_adjust_restore);
+
+    profile.judge.visual_offset_auto_adjust_restore = true;
+    let decoded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+    assert!(decoded.judge.visual_offset_auto_adjust_restore);
+}

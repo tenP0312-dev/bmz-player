@@ -152,7 +152,10 @@ pub(in crate::app) fn sync_active_play_visual_offset_to_profile(
     visual_offset_us: i64,
     auto_adjust_active: bool,
 ) {
-    if !auto_adjust_active || profile.judge.visual_offset_us == visual_offset_us {
+    // 「自動調整値を戻す」がONなら、自動調整で動いた値はプロファイルへ書かない。
+    // 曲の終了後、プロファイルには始める前の値が残る（プレイ中の調整は従来どおり効く）。
+    let restore = profile.judge.visual_offset_auto_adjust_restore;
+    if !auto_adjust_active || restore || profile.judge.visual_offset_us == visual_offset_us {
         return;
     }
     profile.judge.visual_offset_us = visual_offset_us;

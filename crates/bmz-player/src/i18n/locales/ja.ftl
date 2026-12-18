@@ -2367,3 +2367,5 @@ profile-play-h-random-threshold = H-RANDOM しきい値
 settings-entry-description-h-random-threshold = H-RANDOM・ALL-SCR・7K の鍵盤数変換で、同じレーンに続けてよい間隔を決める BPM です。間隔は ceil(15000 / BPM) ms です。既定は 120 BPM（125 ms）で、0 は制限なしです。リプレイは記録時の値を使います。
 profile-play-end-play-at-last-note = 最後のノーツで終える
 settings-entry-description-end-play-at-last-note = 全ノーツの判定が終わった時点で演奏を終えます。残りの BGM・BGA は待ちません。採点・保存されるスコア・IR への送信は変わりません。プラクティスでは使いません。
+profile-judge-auto-adjust-restore = 判定自動調整値を曲終了後に戻す
+settings-entry-description-visual-offset-auto-adjust-restore = 自動調整が ON のプレイで動いた値を保存せず、曲が終わったあとに始める前の値へ戻します。プレイ中の調整は従来どおり効きます。OFF は、調整した値を残します（既定）。

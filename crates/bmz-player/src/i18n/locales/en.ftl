@@ -2378,3 +2378,5 @@ profile-play-h-random-threshold = H-RANDOM threshold
 settings-entry-description-h-random-threshold = BPM that sets how close two notes in the same lane may be in H-RANDOM, ALL-SCR and 7K key conversions: the gap is ceil(15000 / BPM) ms. 120 BPM (125 ms) is the default; 0 turns the limit off. Replays keep the value they were recorded with.
 profile-play-end-play-at-last-note = End at last note
 settings-entry-description-end-play-at-last-note = Ends the play as soon as every note is judged, without waiting for the rest of the BGM or BGA. Scoring, saved scores and IR submission do not change. Not used in practice.
+profile-judge-auto-adjust-restore = Restore auto-adjusted value after play
+settings-entry-description-visual-offset-auto-adjust-restore = When auto adjust is on, the value it changes during a play is not saved: the offset goes back to what it was before the play. The adjustment still works during the play. Off keeps the adjusted value (default).

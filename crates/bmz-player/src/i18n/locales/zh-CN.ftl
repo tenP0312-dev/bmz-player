@@ -2366,3 +2366,5 @@ profile-play-h-random-threshold = H-RANDOM 阈值
 settings-entry-description-h-random-threshold = 决定 H-RANDOM、ALL-SCR 和 7K 键数转换中同一轨道音符最小间隔的 BPM。间隔为 ceil(15000 / BPM) ms。默认 120 BPM（125 ms），0 表示不限制。回放使用记录时的值。
 profile-play-end-play-at-last-note = 在最后一个音符结束
 settings-entry-description-end-play-at-last-note = 所有音符判定完成后立即结束游玩，不等待剩余的 BGM 和 BGA。判分、保存的成绩和 IR 提交不变。练习模式不使用。
+profile-judge-auto-adjust-restore = 曲目结束后恢复自动调整的值
+settings-entry-description-visual-offset-auto-adjust-restore = 自动调整开启时，游玩中被调整的值不会保存，曲目结束后恢复为开始前的值。游玩中的调整照常生效。关闭则保留调整后的值（默认）。

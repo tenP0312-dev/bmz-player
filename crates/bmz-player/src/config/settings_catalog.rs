@@ -273,6 +273,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::InputOffsetMs, SettingsHeading::Judge, true),
     profile(SettingsEntryId::VisualOffsetMs, SettingsHeading::Judge, true),
     profile(SettingsEntryId::VisualOffsetAutoAdjust, SettingsHeading::Judge, true),
+    profile(SettingsEntryId::VisualOffsetAutoAdjustRestore, SettingsHeading::Judge, true),
     profile(SettingsEntryId::FastSlowDisplayScope, SettingsHeading::Judge, true),
     profile(SettingsEntryId::FastSlowDisplayThresholdMs, SettingsHeading::Judge, true),
     profile(SettingsEntryId::Gauge, SettingsHeading::Gauge, true),

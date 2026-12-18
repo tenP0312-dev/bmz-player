@@ -494,6 +494,7 @@ pub(in crate::skin_loader) fn load_skin_document_uncached_with_path_context(
     for warning in bmz_skin::load_skin_scenes(&mut document, context) {
         tracing::warn!(path = %skin_path.display(), warning = %warning.message, "skin scene");
     }
+    register_scene_texture_sources(&mut document);
     for (name, selected) in files {
         resolved_files.insert(name.clone(), selected.clone());
     }
@@ -574,4 +575,25 @@ pub fn is_lr2_skin_path(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("lr2skin"))
+}
+
+/// Scene の texture を通常の source として登録し、画像と同じ経路で読み込み・アップロードする。
+fn register_scene_texture_sources(document: &mut SkinDocument) {
+    let sources: Vec<bmz_render::skin::SkinSourceDef> = document
+        .loaded_scenes
+        .iter()
+        .flat_map(|(scene_id, scene)| {
+            scene.texture_requests.iter().enumerate().map(move |(index, request)| {
+                bmz_render::skin::SkinSourceDef {
+                    bottom_alpha: false,
+                    play_once: false,
+                    lr2_color_key: None,
+                    corner_color_key: false,
+                    id: bmz_render::skin::scene_texture_source_id(scene_id, index),
+                    path: request.clone(),
+                }
+            })
+        })
+        .collect();
+    document.source.extend(sources);
 }

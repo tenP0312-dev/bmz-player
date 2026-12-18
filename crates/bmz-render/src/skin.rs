@@ -53,6 +53,9 @@ mod pm_chara;
 #[path = "skin/qwilight_animation.rs"]
 mod qwilight_animation;
 mod runtime;
+#[path = "skin/scene_eval.rs"]
+mod scene_eval;
+use scene_eval::{SceneClockParams, SceneObjectFrame, scene_render_items, scene_tick};
 mod select_state;
 #[path = "skin/state_values/bpm_change.rs"]
 mod state_value_bpm_change;

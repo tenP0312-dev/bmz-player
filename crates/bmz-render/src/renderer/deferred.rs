@@ -218,7 +218,9 @@ impl DeferredDecoder {
 fn collect_textures(commands: &[DrawCommand], ids: &mut Vec<TextureId>) {
     for command in commands {
         match command {
-            DrawCommand::Image { texture, .. } | DrawCommand::RotatedImage { texture, .. } => {
+            DrawCommand::Image { texture, .. }
+            | DrawCommand::RotatedImage { texture, .. }
+            | DrawCommand::Mesh { texture, .. } => {
                 if !ids.contains(texture) {
                     ids.push(*texture);
                 }
@@ -232,9 +234,9 @@ fn collect_textures(commands: &[DrawCommand], ids: &mut Vec<TextureId>) {
 /// An unavailable texture would otherwise draw the white fallback texture.
 fn drop_textures(commands: &mut Vec<DrawCommand>, ids: &HashSet<TextureId>) {
     commands.retain_mut(|command| match command {
-        DrawCommand::Image { texture, .. } | DrawCommand::RotatedImage { texture, .. } => {
-            !ids.contains(texture)
-        }
+        DrawCommand::Image { texture, .. }
+        | DrawCommand::RotatedImage { texture, .. }
+        | DrawCommand::Mesh { texture, .. } => !ids.contains(texture),
         DrawCommand::Ambient { layers, .. } => {
             drop_textures(layers, ids);
             true

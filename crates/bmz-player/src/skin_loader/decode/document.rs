@@ -490,6 +490,10 @@ pub(in crate::skin_loader) fn load_skin_document_uncached_with_path_context(
                 (document, None, BTreeMap::new(), SkinLoadDependencies::default())
             }
         };
+    // Skin Scene（Arena oraja 互換）。失敗した Scene はその destination だけを無効にする。
+    for warning in bmz_skin::load_skin_scenes(&mut document, context) {
+        tracing::warn!(path = %skin_path.display(), warning = %warning.message, "skin scene");
+    }
     for (name, selected) in files {
         resolved_files.insert(name.clone(), selected.clone());
     }

@@ -6,6 +6,7 @@
 
 mod auto;
 mod graphs;
+mod ir;
 mod text;
 
 use bmz_nonstop::review::Focus;
@@ -61,8 +62,10 @@ pub(super) fn build_nonstop_editor_page(
     match session.page() {
         Page::List => build_list(ui, session, text),
         Page::Edit => build_edit(ui, session, now, text),
+        Page::Browse => ir::build_browse(ui, session, text),
     }
     build_dialogs(ui.ctx(), session, text);
+    ir::build_ir_dialogs(ui.ctx(), session, text);
 }
 
 fn build_status(ui: &mut egui::Ui, session: &mut NonstopEditorSession, text: Localizer) {
@@ -86,6 +89,9 @@ fn build_list(ui: &mut egui::Ui, session: &mut NonstopEditorSession, text: Local
         }
         if ui.button(text.text("nonstop-editor-import-recipe")).clicked() {
             session.open_recipe_dialog();
+        }
+        if ui.button(text.text("nonstop-editor-ir-browse")).clicked() {
+            session.open_browse();
         }
     });
     ui.add_space(6.0);
@@ -627,6 +633,7 @@ fn build_settings(
             ui.weak(args1(text, "nonstop-editor-set-many", "count", songs));
         }
     });
+    ir::build_ir_section(ui, session, text);
 }
 
 fn build_track(

@@ -119,6 +119,12 @@ pub struct SkinDocument {
     pub image: Vec<SkinImageDef>,
     #[serde(default)]
     pub imageset: Vec<SkinImageSetDef>,
+    /// Arena oraja Skin Scene v1。`id` は destination から参照する。
+    #[serde(default)]
+    pub scenes: Vec<SkinSceneDef>,
+    /// `scenes` のうち読み込みと検証に成功したもの（id をキーとする）。decode 後に設定する。
+    #[serde(skip)]
+    pub loaded_scenes: std::collections::BTreeMap<String, LoadedScene>,
     #[serde(default)]
     pub value: Vec<SkinValueDef>,
     /// beatoraja `floatvalue`: decimal numbers drawn with a digit image.

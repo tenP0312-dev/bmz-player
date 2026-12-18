@@ -174,7 +174,7 @@ oraja の `MainStateAccessor.java` などが Lua に出している 88 個の名
 | # | 差 | 影響 | 難しさ | BMZ の設計とぶつかるところ | 根拠 |
 |---|---|---|---|---|---|
 | A-1 | 譜面傾向のレーダー（`radargraph`、数値 1330〜1335） | 小（同梱スキンもまだ使っていない） | 中 | 番号の範囲が BMZ の独自の番号と重ならないか確認が要る（BMZ の option 1330〜1335 とは種類が違う） | oraja：`SkinRadarGraph.java`、`SkinProperty.java`、`doc/BMSIR_ARENA.md` 0.4.14.22 |
-| A-2 | Skin Scene v1（`scenes`、`camera`、3D の変形・マスク） | 小 | 大 | 描画の作りがまったく違う。BMZ の Ambient 等の独自拡張と重なる | oraja：`skin/scene/`、`docs/SKIN_SCENE_FORMAT.md`。`docs/BMZ_MIGRATION_SURVEY.md` の S3 |
+| A-2 | Skin Scene v1（`scenes`、`camera`、3D の変形・マスク） | **大**（実スキンの IIDX34 が枠・ゲージ・ビーム等の主要な描画を Scene に頼る。当初の「小」は誤り。#189 で段階的に対応中） | 大 | 描画の作りがまったく違う。BMZ の Ambient 等の独自拡張と重なる | oraja：`skin/scene/`、`docs/SKIN_SCENE_FORMAT.md`。`docs/BMZ_MIGRATION_SURVEY.md` の S3 |
 | A-3 | 文字の縦グラデーション：Arena は `gradientTopColor` / `gradientBottomColor`、BMZ は `colorTop` / `colorBottom` / `gradientAngle` | 小 | 小 | **同じ機能で項目名が違う**。どちらかに寄せるか、両方を受けるかを決める必要がある | oraja：`docs/SKIN_TEXT_GRADIENT.md`。BMZ：`docs/skin.md`「Text Gradient」 |
 | A-4 | Arena の Lua 関数：`play_hispeed_margin`、`start_here_preview_*`、`bmsir_judge_timing_restore_*`、`play_key_fast/slow`、`play_scratch_fast/slow` | 小（Arena 同梱スキンだけ） | 小〜中 | 機能自体（Start Here プレビュー等）が BMZ に無い | oraja：`skin/lua/MainStateAccessor.java` |
 | A-5 | Arena の option 2900（判定タイミング復元） | 小 | 小 | 同上 | oraja：`SkinProperty.java` |

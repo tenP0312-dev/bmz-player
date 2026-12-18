@@ -133,12 +133,14 @@ pub enum DrawCommand {
         caret: Option<TextCaret>,
         post_scale: Point,
     },
-    /// A Skin Scene triangle list (3 vertices per triangle) sharing one texture and blend.
+    /// A run of a Skin Scene triangle list (3 vertices per triangle) sharing one texture and blend.
+    /// `range` selects the run inside the scene's shared `vertices`.
     Mesh {
         texture: TextureId,
         sampling: ImageSampling,
         blend: MeshBlend,
-        vertices: Arc<[MeshVertex]>,
+        vertices: Arc<MeshVertices>,
+        range: std::ops::Range<usize>,
     },
 }
 
@@ -170,6 +172,32 @@ pub struct MeshVertex {
     pub add: [f32; 4],
     /// Hue / saturation / lightness shift, applied to the texel before `mul` and `add`.
     pub hsl: [f32; 3],
+}
+
+/// A Skin Scene triangle list. The `Vec` lets the evaluator recycle the allocation once the
+/// previous frame's plan has been dropped (`Arc::get_mut` succeeds again).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MeshVertices(pub Vec<MeshVertex>);
+
+impl std::ops::Deref for MeshVertices {
+    type Target = [MeshVertex];
+
+    fn deref(&self) -> &[MeshVertex] {
+        &self.0
+    }
+}
+
+impl MeshVertices {
+    /// `range` の頂点。範囲外は空。
+    pub fn run(&self, range: &std::ops::Range<usize>) -> &[MeshVertex] {
+        self.0.get(range.clone()).unwrap_or(&[])
+    }
+}
+
+impl From<Vec<MeshVertex>> for MeshVertices {
+    fn from(vertices: Vec<MeshVertex>) -> Self {
+        Self(vertices)
+    }
 }
 
 /// Blend modes of a Skin Scene instance (Arena oraja `BlendMode`).

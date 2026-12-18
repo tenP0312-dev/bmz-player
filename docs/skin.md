@@ -1817,7 +1817,11 @@ JSON / Luaの`scenes`配列で`.scene.json`を参照し、destinationの順番�
   - マスク（`clipRectTrack`）: 投影した矩形同士の重なりだけを描くhard maskです。入れ子は深さ8まで。全てのマスクが軸に平行なら、重なりの矩形でscissor（`PushClip`）にします。
     軸に平行でない（回転・遠近）ときは、stencilを使わず、三角形をマスクの凸四角形でCPUで切り取ります（辺で切るUVとWも遠近を考慮して補間）。結果はstencilと同じhard maskです。
     scissorの端は、Arena orajaのように窓のpixelへ切り上げ・切り下げするのではなく、BMZの他のclipと同じ丸めです。
-  - textureは通常の`source`としてスキンの画像と同じ経路で読み込みます（id `bmz:scene:{scene id}:{index}`）。`filter`はnearest / linear、`wrapX` / `wrapY`の`repeat`は未対応（端の画素を伸ばします）です。
+  - textureは通常の`source`としてスキンの画像と同じ経路で読み込みます（id `bmz:scene-texture:{スキンからの相対パス}`）。同じ画像を使うSceneとtextureは1つのsourceを共有し、画像は1回だけ読み込んでアップロードします。`filter`はnearest / linear、`wrapX` / `wrapY`の`repeat`は未対応（端の画素を伸ばします）です。
+- 性能: 同じ`.scene.json`を参照する`scenes[]`は1回だけ読み込んで検証します。評価は作業用の領域と頂点バッファをフレームをまたいで使い回し、
+  1つのSceneの全instanceが1つの頂点バッファを共有します（描画状態が切り替わっても確保は増えません）。
+  約9.5 MB・instance 6,000個（各20 key）のSceneで、releaseで読み込み約0.2秒、全instanceが有効な最悪の評価が1フレームあたり約2.3 msです
+  （[計測](../notes/2026/2026-12-18-skin-scene.md)）。
 - 実装の位置: schemaは`bmz-skin-document`（`scene.rs`）、読み込みと検証は`bmz-skin`（`scene.rs`）、描画評価は`bmz-render`です。
   decode結果は`SkinDocument.loaded_scenes`（`id`をキーとする検証済みScene）に入り、serdeの対象外です。
 

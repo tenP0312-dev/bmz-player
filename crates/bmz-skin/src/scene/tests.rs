@@ -280,3 +280,43 @@ fn failed_scenes_disable_only_their_destinations() {
         );
     }
 }
+
+#[test]
+fn scenes_that_share_a_file_are_loaded_once() {
+    let dir = crate::tests::TestDir::created("bmz-skin-scenes-shared");
+    std::fs::write(dir.join("skin.json"), "{}").unwrap();
+    std::fs::write(dir.join("tex.png"), b"png").unwrap();
+    std::fs::write(dir.join("shared.scene.json"), base_scene().to_string()).unwrap();
+    let mut broken = base_scene();
+    broken["rootClip"] = json!("missing");
+    std::fs::write(dir.join("broken.scene.json"), broken.to_string()).unwrap();
+    let context = SkinPathContext::for_entry(&dir.join("skin.json")).unwrap();
+    let mut document = skin_document(
+        json!([
+            {"id": "a", "path": "shared.scene.json", "cycle": 100},
+            {"id": "b", "path": "shared.scene.json", "cycle": 200, "playbackRate": 2.0},
+            {"id": "x", "path": "broken.scene.json"},
+            {"id": "y", "path": "broken.scene.json"},
+        ]),
+        json!([
+            {"id": "a", "dst": [{"x": 0, "y": 0, "w": 1, "h": 1}]},
+            {"id": "b", "dst": [{"x": 0, "y": 0, "w": 1, "h": 1}]},
+            {"id": "x", "dst": [{"x": 0, "y": 0, "w": 1, "h": 1}]},
+        ]),
+        json!({}),
+    );
+    // Scene の定義（cycle など）は id ごとに別で、parse 済みの document だけを共有する。
+    let warnings = load_skin_scenes(&mut document, &context);
+    let a = &document.loaded_scenes["a"];
+    let b = &document.loaded_scenes["b"];
+    assert!(Arc::ptr_eq(&a.document, &b.document));
+    assert_eq!(
+        (a.definition.cycle, b.definition.cycle, b.definition.playback_rate),
+        (100, 200, 2.0)
+    );
+    assert_eq!(a.definition.id, "a");
+    assert_eq!(b.definition.id, "b");
+    // 壊れたファイルは、参照する全ての Scene が失敗する（警告は Scene ごと）。
+    assert_eq!(document.loaded_scenes.len(), 2);
+    assert_eq!(warnings.iter().filter(|w| w.message.contains("rootClip")).count(), 2);
+}

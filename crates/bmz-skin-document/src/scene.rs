@@ -33,6 +33,20 @@ pub struct SkinSceneDef {
     pub loop_playback: bool,
 }
 
+impl Default for SkinSceneDef {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            path: String::new(),
+            timer: None,
+            timer_expr: String::new(),
+            cycle: 0,
+            playback_rate: default_playback_rate(),
+            loop_playback: default_true_value(),
+        }
+    }
+}
+
 fn default_playback_rate() -> f32 {
     1.0
 }
@@ -48,14 +62,21 @@ pub struct LoadedScene {
     pub stats: SceneStats,
     /// `document.textures` と同じ順の、解決済みの実ファイルパス。
     pub texture_paths: Vec<std::path::PathBuf>,
+    /// この Scene を参照する `scenes[]` の定義（描画のたびに `scenes` を探さずに済むよう持つ）。
+    /// `validate_scene` は既定値を入れ、`load_skin_scenes` が実際の定義へ置き換える。
+    pub definition: SkinSceneDef,
     /// `document.textures` と同じ順の、スキンからの相対パス（source として読み込むときの `path`）。
     pub texture_requests: Vec<String>,
 }
 
-/// Scene の texture を、通常の `source` として読み込むときの id。画像の id とは衝突しない。
-pub fn scene_texture_source_id(scene_id: &str, texture_index: usize) -> String {
-    format!("bmz:scene:{scene_id}:{texture_index}")
+/// Scene の texture を、通常の `source` として読み込むときの id。ファイルのパス（スキンからの相対）で決まるので、
+/// 同じ画像を使う複数の Scene（と texture）は 1 つの source を共有し、画像は 1 回だけ読み込まれる。
+pub fn scene_texture_source_id(request: &str) -> String {
+    format!("{SCENE_TEXTURE_SOURCE_PREFIX}{request}")
 }
+
+/// `scene_texture_source_id` の接頭辞。
+pub const SCENE_TEXTURE_SOURCE_PREFIX: &str = "bmz:scene-texture:";
 
 /// 検証時に求める、展開後の上限値。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

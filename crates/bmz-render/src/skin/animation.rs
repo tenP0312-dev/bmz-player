@@ -402,11 +402,10 @@ pub(super) fn apply_all_offset_to_render_item(
             color,
             blend,
         },
-        SkinRenderItem::Mesh { texture, sampling, blend, vertices } => SkinRenderItem::Mesh {
-            texture,
-            sampling,
-            blend,
-            vertices: vertices
+        SkinRenderItem::Mesh { texture, sampling, blend, vertices, range } => {
+            // 共有バッファのうちこの item の分だけを、新しいバッファへ移す。
+            let moved: Vec<_> = vertices
+                .run(&range)
                 .iter()
                 .map(|vertex| {
                     let point = apply_all_offset_to_point(
@@ -421,9 +420,16 @@ pub(super) fn apply_all_offset_to_render_item(
                         ..*vertex
                     }
                 })
-                .collect::<Vec<_>>()
-                .into(),
-        },
+                .collect();
+            let range = 0..moved.len();
+            SkinRenderItem::Mesh {
+                texture,
+                sampling,
+                blend,
+                vertices: Arc::new(crate::plan::MeshVertices(moved)),
+                range,
+            }
+        }
         SkinRenderItem::RectBatch { rects, cache } => SkinRenderItem::RectBatch {
             rects: rects
                 .iter()

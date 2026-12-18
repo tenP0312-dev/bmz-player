@@ -674,9 +674,9 @@ pub(super) fn encode_plan_geometry_into(
                 );
                 push_or_extend_image(steps, *texture, *blend, sampling, start..images.len());
             }
-            DrawCommand::Mesh { texture, sampling, blend, vertices } => {
+            DrawCommand::Mesh { texture, sampling, blend, vertices, range } => {
                 let start = meshes.len();
-                encode_mesh_vertices(meshes, vertices, canvas_viewport);
+                encode_mesh_vertices(meshes, vertices.run(range), canvas_viewport);
                 if meshes.len() > start {
                     push_or_extend_mesh(steps, *texture, *sampling, *blend, start..meshes.len());
                 }

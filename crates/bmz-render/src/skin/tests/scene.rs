@@ -22,15 +22,17 @@ fn scene_document(scene_timer: i32) -> SkinDocument {
     .unwrap();
     let loaded =
         bmz_skin::validate_scene(scene, |path| Ok((path.into(), path.to_string()))).unwrap();
+    let mut loaded = loaded;
+    loaded.definition = document.scenes[0].clone();
     document.loaded_scenes.insert("s".to_owned(), loaded);
     document
 }
 
 fn scene_sources() -> HashMap<String, SkinDocumentTexture> {
     HashMap::from([(
-        "bmz:scene:s:0".to_owned(),
+        "bmz:scene-texture:t.png".to_owned(),
         SkinDocumentTexture {
-            source_id: "bmz:scene:s:0".to_owned(),
+            source_id: "bmz:scene-texture:t.png".to_owned(),
             texture: SkinTextureId(77),
             source_size: SkinImageSize { width: 8.0, height: 8.0 },
         },
@@ -38,10 +40,10 @@ fn scene_sources() -> HashMap<String, SkinDocumentTexture> {
 }
 
 fn mesh_x_range(items: &[SkinRenderItem]) -> (f32, f32) {
-    let SkinRenderItem::Mesh { vertices, .. } = &items[0] else {
+    let SkinRenderItem::Mesh { vertices, range, .. } = &items[0] else {
         panic!("expected a mesh: {items:?}")
     };
-    let xs = vertices.iter().map(|v| v.position[0]);
+    let xs = vertices.run(range).iter().map(|v| v.position[0]);
     (xs.clone().fold(f32::MAX, f32::min), xs.fold(f32::MIN, f32::max))
 }
 
@@ -57,10 +59,10 @@ fn a_scene_destination_draws_one_mesh_object_at_the_destination_rect() {
 
     let mut commands = Vec::new();
     append_skin_render_items(&mut commands, &items);
-    let [crate::plan::DrawCommand::Mesh { texture, vertices, .. }] = commands.as_slice() else {
+    let [crate::plan::DrawCommand::Mesh { texture, range, .. }] = commands.as_slice() else {
         panic!("expected one mesh command: {commands:?}");
     };
-    assert_eq!((texture.0, vertices.len()), (77, 6));
+    assert_eq!((texture.0, range.len()), (77, 6));
 }
 
 #[test]

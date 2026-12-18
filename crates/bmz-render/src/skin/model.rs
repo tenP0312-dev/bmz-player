@@ -461,6 +461,8 @@ pub enum SkinRenderItem {
         texture: SkinTextureId,
         sampling: crate::plan::ImageSampling,
         blend: crate::plan::MeshBlend,
-        vertices: Arc<[crate::plan::MeshVertex]>,
+        vertices: Arc<crate::plan::MeshVertices>,
+        /// `vertices` のうち、この item の頂点（同じ scene の item が 1 つのバッファを共有する）。
+        range: std::ops::Range<usize>,
     },
 }

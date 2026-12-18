@@ -307,7 +307,6 @@ pub(super) trait SkinDocumentRenderInternal {
 
     fn scene_destination_items(
         &self,
-        destination: &SkinDestinationDef,
         scene: &LoadedScene,
         frame: ResolvedSkinFrame,
         state: &SkinDrawState,

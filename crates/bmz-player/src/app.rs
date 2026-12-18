@@ -195,6 +195,7 @@ use bmz_render::skin::{
 mod app_support;
 mod arena_flow;
 mod front_menu;
+mod front_menu_ir;
 mod startup_diagnostics;
 mod system_button;
 use startup_diagnostics::StartupPhase;

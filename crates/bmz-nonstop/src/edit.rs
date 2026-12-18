@@ -11,8 +11,8 @@
 use bmz_core::lane::KeyMode;
 
 use crate::plan::{
-    Curve, DEFAULT_BLEND_MS, DEFAULT_FADE_MS, GAIN_DB_MAX, GAIN_DB_MIN, JudgeRule, MAX_OVERLAP_MS,
-    MAX_TRACKS, MixPlan, MixTrack, MixTransition, TOTAL_SCALE_MAX, TransitionType,
+    Curve, DEFAULT_BLEND_MS, DEFAULT_FADE_MS, GAIN_DB_MAX, GAIN_DB_MIN, IrLink, JudgeRule,
+    MAX_OVERLAP_MS, MAX_TRACKS, MixPlan, MixTrack, MixTransition, TOTAL_SCALE_MAX, TransitionType,
 };
 
 /// 元に戻せる回数の上限。
@@ -120,6 +120,13 @@ impl MixEditor {
         self.saved = self.plan.clone();
     }
 
+    /// BMS-IR との結び付きを変える（公開した・公開をやめた後）。編集ではないので、履歴にも
+    /// 「未保存」にも数えない。
+    pub fn set_ir_link(&mut self, link: Option<IrLink>) {
+        self.plan.ir = link.clone();
+        self.saved.ir = link;
+    }
+
     /// 次の操作を、直前の操作とまとめない（ドラッグの終わり）。
     pub fn break_merge(&mut self) {
         self.last_merge = None;
@@ -129,6 +136,10 @@ impl MixEditor {
         let Some(previous) = self.undo.pop() else {
             return false;
         };
+        let link = self.plan.ir.clone();
+        let mut previous = previous;
+        // BMS-IR との結び付きは編集ではないので、元に戻しても外れない。
+        previous.ir = link;
         let current = std::mem::replace(&mut self.plan, previous);
         self.redo.push(current);
         self.last_merge = None;
@@ -139,6 +150,9 @@ impl MixEditor {
         let Some(next) = self.redo.pop() else {
             return false;
         };
+        let link = self.plan.ir.clone();
+        let mut next = next;
+        next.ir = link;
         let current = std::mem::replace(&mut self.plan, next);
         self.undo.push(current);
         self.last_merge = None;
@@ -523,6 +537,8 @@ pub(crate) fn content_differs(a: &MixPlan, b: &MixPlan) -> bool {
     let mut b = b.clone();
     a.updated_at = 0;
     b.updated_at = 0;
+    a.ir = None;
+    b.ir = None;
     a.created_at = 0;
     b.created_at = 0;
     a.normalize_transitions();
@@ -551,6 +567,30 @@ mod tests {
 
     fn titles(editor: &MixEditor) -> Vec<String> {
         editor.plan().tracks.iter().map(|t| t.title.clone()).collect()
+    }
+
+    #[test]
+    fn the_ir_link_is_not_an_edit_and_survives_undo_and_redo() {
+        let mut e = editor(2);
+        e.mark_saved();
+        let link = IrLink { id: "abc".into(), revision: 1, identity: "f".repeat(64), own: true };
+        e.set_ir_link(Some(link.clone()));
+        // 履歴にも「未保存」にも数えない
+        assert!(!e.is_dirty());
+        e.set_total_scale(2.0).unwrap();
+        assert!(e.is_dirty());
+        // 元に戻しても、やり直しても、結び付きは外れない
+        assert!(e.undo());
+        assert_eq!(e.plan().ir.as_ref(), Some(&link));
+        assert!(e.redo());
+        assert_eq!(e.plan().ir.as_ref(), Some(&link));
+        assert!(e.undo());
+        assert!(!e.is_dirty());
+        // 外したあとに元へ戻しても、結び付きは戻らない
+        e.set_total_scale(3.0).unwrap();
+        e.set_ir_link(None);
+        assert!(e.undo());
+        assert!(e.plan().ir.is_none());
     }
 
     #[test]

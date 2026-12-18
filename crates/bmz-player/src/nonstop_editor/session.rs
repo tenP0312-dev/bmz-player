@@ -20,6 +20,7 @@ use bmz_nonstop::{
 use super::analysis::{AnalysisResult, TrackAnalysis};
 use super::auto::{self, AutoMessage, AutoResult, AutoState};
 use super::generate::{AutoScope, AutoSettings, JobKind, JobResult, Output};
+use super::ir::{BrowseRow, IrNotice, IrRequest, IrUi};
 
 /// 操作が止まってから解析を頼むまでの待ち（秒）。
 pub const ANALYSIS_DEBOUNCE_S: f64 = 0.3;
@@ -31,6 +32,8 @@ pub const AUTOSAVE_MAX_WAIT_MS: u64 = 10_000;
 pub enum Page {
     List,
     Edit,
+    /// BMS-IR のセットを探して取り込む。
+    Browse,
 }
 
 /// 右の詳細に出す項目。
@@ -108,6 +111,8 @@ pub enum Request {
     },
     /// 動いている生成を止める。
     CancelAuto,
+    /// BMS-IR への問い合わせ・取り込み。
+    Ir(IrRequest),
     /// 切り出したセットを、通しプレイと同じ経路で始める（記録は保存しない）。
     StartTrial {
         plan: MixPlan,
@@ -206,6 +211,7 @@ pub struct NonstopEditorSession {
     alternates: Vec<ChartCandidate>,
     analysis: Analysis,
     auto: AutoState,
+    ir: IrUi,
     autosave: AutosaveClock,
     outbox: Vec<Request>,
 }
@@ -239,6 +245,7 @@ impl NonstopEditorSession {
             alternates: Vec::new(),
             analysis: Analysis::default(),
             auto: AutoState::default(),
+            ir: IrUi::default(),
             autosave: AutosaveClock::new(AUTOSAVE_QUIET_MS, AUTOSAVE_MAX_WAIT_MS),
             outbox: Vec::new(),
         }
@@ -367,6 +374,114 @@ impl NonstopEditorSession {
         self.rows.iter().map(|row| row.id.clone()).collect()
     }
 
+    // ---- BMS-IR ----
+
+    pub fn ir(&self) -> &IrUi {
+        &self.ir
+    }
+
+    pub fn ir_mut(&mut self) -> &mut IrUi {
+        &mut self.ir
+    }
+
+    /// 「IR で探す」を開く。初めてなら新着の一覧を頼む。
+    pub fn open_browse(&mut self) {
+        self.page = Page::Browse;
+        self.status = None;
+        if self.ir.needs_first_load() {
+            let request = self.ir.begin_browse(0);
+            self.outbox.push(Request::Ir(request));
+        }
+    }
+
+    pub fn close_browse(&mut self) {
+        self.page = Page::List;
+        self.ir.clear_notice();
+    }
+
+    /// 検索・並べ替え・ページ送り。`page` は 0 始まり。
+    pub fn ir_browse(&mut self, page: u32) {
+        let request = self.ir.begin_browse(page);
+        self.outbox.push(Request::Ir(request));
+    }
+
+    pub fn ir_import(&mut self, id: &str) {
+        if let Some(request) = self.ir.begin_import(id) {
+            self.outbox.push(Request::Ir(request));
+        }
+    }
+
+    /// 開いているセットを BMS-IR へ公開する（自分のセットなら新しい版）。
+    /// 保存していない変更があるときは、先に保存するよう促して送らない。
+    pub fn ir_publish(&mut self) {
+        let Some(editor) = self.editor.as_ref() else {
+            return;
+        };
+        if editor.is_dirty() || !self.saved_on_disk {
+            self.ir.set_notice(IrNotice::SaveFirst);
+            return;
+        }
+        let plan = editor.plan().clone();
+        let duration = plan.layout(&self.chart_ends()).total_ms();
+        match self.ir.begin_publish(&plan, duration) {
+            Ok(request) => self.outbox.push(Request::Ir(request)),
+            Err(notice) => self.ir.set_notice(notice),
+        }
+    }
+
+    pub fn ir_unpublish(&mut self) {
+        let Some(link) = self.plan().and_then(|p| p.ir.clone()).filter(|l| l.own) else {
+            return;
+        };
+        if let Some(request) = self.ir.begin_unpublish(&link.id) {
+            self.outbox.push(Request::Ir(request));
+        }
+    }
+
+    pub fn on_ir_listed(&mut self, generation: u64, total: u64, rows: Vec<BrowseRow>) {
+        self.ir.on_listed(generation, total, rows);
+    }
+
+    pub fn on_ir_failed(&mut self, error: crate::ir::nonstop_mix::NonstopIrError) {
+        self.ir.on_failed(error);
+    }
+
+    pub fn on_ir_imported(
+        &mut self,
+        outcome: &crate::nonstop_ir::ImportOutcome,
+        ir_id: &str,
+        revision: u32,
+    ) {
+        self.ir.on_imported(outcome);
+        self.ir.mark_imported(ir_id, revision);
+        self.refresh_list();
+    }
+
+    /// 公開できた。結び付きをセットへ入れて保存する（保存した内容と同じなので「未保存」にはならない）。
+    pub fn on_ir_published(
+        &mut self,
+        published: &crate::ir::nonstop_mix::Published,
+        identity: String,
+        now_ms: i64,
+    ) {
+        let link = self.ir.on_published(published, identity);
+        if let Some(editor) = self.editor.as_mut() {
+            editor.set_ir_link(Some(link));
+            editor.stamp(now_ms);
+            self.outbox.push(Request::Save { plan: editor.plan().clone() });
+        }
+    }
+
+    /// 公開をやめた。セットは BMS-IR との結び付きを外して残す。
+    pub fn on_ir_unpublished(&mut self, now_ms: i64) {
+        self.ir.on_unpublished();
+        if let Some(editor) = self.editor.as_mut() {
+            editor.set_ir_link(None);
+            editor.stamp(now_ms);
+            self.outbox.push(Request::Save { plan: editor.plan().clone() });
+        }
+    }
+
     // ---- 解析の結果 ----
 
     /// 解析の結果が、いまのセットの内容と合っているか。
@@ -483,7 +598,8 @@ impl NonstopEditorSession {
 
     /// 画面を一定間隔で更新し続ける必要があるか（解析・下書き・検索の待ち）。
     pub fn needs_repaint(&self) -> bool {
-        self.analyzing()
+        self.ir.is_busy()
+            || self.analyzing()
             || self.autosave.is_pending()
             || self.search.pending
             || self.auto.busy()

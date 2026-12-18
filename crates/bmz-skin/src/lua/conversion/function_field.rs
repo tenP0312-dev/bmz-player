@@ -650,7 +650,7 @@ fn infer_timer_field(
         insert_number(object, "timer", timer_id);
         return Ok(true);
     }
-    // A destination, and an image / value / floatvalue object that
+    // A destination, and an image / value / floatvalue / scene object that
     // owns its own timer, both take a start time in microseconds from the
     // runtime VM (beatoraja `TimerProperty`).
     if path.contains(".destination[") || is_object_timer_path(path) {
@@ -665,10 +665,10 @@ fn infer_timer_field(
     Ok(false)
 }
 
-/// `$.image[N]` / `$.value[N]` / `$.floatvalue[N]`: objects whose own `timer`
+/// `$.image[N]` / `$.value[N]` / `$.floatvalue[N]` / `$.scenes[N]`: objects whose own `timer`
 /// drives their animation, rather than a destination.
 fn is_object_timer_path(path: &str) -> bool {
-    ["$.image[", "$.value[", "$.floatvalue["].into_iter().any(|prefix| {
+    ["$.image[", "$.value[", "$.floatvalue[", "$.scenes["].into_iter().any(|prefix| {
         path.strip_prefix(prefix)
             .and_then(|rest| rest.strip_suffix(']'))
             .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))

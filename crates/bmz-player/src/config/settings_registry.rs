@@ -446,12 +446,14 @@ impl SettingsEntryId {
             Self::AssistExtraNoteDepth => "settings-entry-description-assist-extra-note-depth",
             Self::AssistExtraNoteScratch => "settings-entry-description-assist-extra-note-scratch",
             Self::AssistExtraNoteType => "settings-entry-description-assist-extra-note-type",
-            Self::AssistKeyPgreatRate | Self::AssistKeyGreatRate | Self::AssistKeyGoodRate => {
-                "settings-entry-description-assist-key-judge-rate"
+            Self::AssistKeyPgreatRate => "settings-entry-description-assist-key-pgreat-rate",
+            Self::AssistKeyGreatRate => "settings-entry-description-assist-key-great-rate",
+            Self::AssistKeyGoodRate => "settings-entry-description-assist-key-good-rate",
+            Self::AssistScratchPgreatRate => {
+                "settings-entry-description-assist-scratch-pgreat-rate"
             }
-            Self::AssistScratchPgreatRate
-            | Self::AssistScratchGreatRate
-            | Self::AssistScratchGoodRate => "settings-entry-description-assist-scratch-judge-rate",
+            Self::AssistScratchGreatRate => "settings-entry-description-assist-scratch-great-rate",
+            Self::AssistScratchGoodRate => "settings-entry-description-assist-scratch-good-rate",
             Self::AssistLongNoteMarginRate => {
                 "settings-entry-description-assist-long-note-margin-rate"
             }
@@ -488,17 +490,25 @@ impl SettingsEntryId {
             Self::HispeedTransitionMs => "settings-entry-description-hispeed-transition",
             Self::InvertE2KeyGreenNumber => "settings-entry-description-invert-e2-key-green-number",
             Self::SelectInputMode => "settings-entry-description-select-input-mode",
-            Self::AnalogScratch1P | Self::AnalogScratch2P => {
-                "settings-entry-description-analog-scratch"
+            Self::AnalogScratch1P => "settings-entry-description-analog-scratch-1p",
+            Self::AnalogScratch2P => "settings-entry-description-analog-scratch-2p",
+            Self::AnalogScratchSensitivity1P => {
+                "settings-entry-description-analog-scratch-sensitivity-1p"
             }
-            Self::AnalogScratchSensitivity1P | Self::AnalogScratchSensitivity2P => {
-                "settings-entry-description-analog-scratch-sensitivity"
+            Self::AnalogScratchSensitivity2P => {
+                "settings-entry-description-analog-scratch-sensitivity-2p"
             }
-            Self::AnalogScratchThreshold1P | Self::AnalogScratchThreshold2P => {
-                "settings-entry-description-analog-scratch-threshold"
+            Self::AnalogScratchThreshold1P => {
+                "settings-entry-description-analog-scratch-threshold-1p"
             }
-            Self::AnalogScratchRotationScale1P | Self::AnalogScratchRotationScale2P => {
-                "settings-entry-description-analog-rotation-scale"
+            Self::AnalogScratchThreshold2P => {
+                "settings-entry-description-analog-scratch-threshold-2p"
+            }
+            Self::AnalogScratchRotationScale1P => {
+                "settings-entry-description-analog-rotation-scale-1p"
+            }
+            Self::AnalogScratchRotationScale2P => {
+                "settings-entry-description-analog-rotation-scale-2p"
             }
             Self::AnalogTicksPerScroll => "settings-entry-description-analog-ticks-per-scroll",
             Self::AnalogScrollEnabled => "settings-entry-description-analog-scroll-enabled",
@@ -510,14 +520,14 @@ impl SettingsEntryId {
             Self::ControllerReleaseBounceMs => {
                 "settings-entry-description-controller-release-bounce"
             }
-            Self::Hispeed8Key1
-            | Self::Hispeed8Key2
-            | Self::Hispeed8Key3
-            | Self::Hispeed8Key4
-            | Self::Hispeed8Key5
-            | Self::Hispeed8Key6
-            | Self::Hispeed8Key7
-            | Self::Hispeed8Key8 => "settings-entry-description-hispeed-direction",
+            Self::Hispeed8Key1 => "settings-entry-description-hispeed-direction-key-1",
+            Self::Hispeed8Key2 => "settings-entry-description-hispeed-direction-key-2",
+            Self::Hispeed8Key3 => "settings-entry-description-hispeed-direction-key-3",
+            Self::Hispeed8Key4 => "settings-entry-description-hispeed-direction-key-4",
+            Self::Hispeed8Key5 => "settings-entry-description-hispeed-direction-key-5",
+            Self::Hispeed8Key6 => "settings-entry-description-hispeed-direction-key-6",
+            Self::Hispeed8Key7 => "settings-entry-description-hispeed-direction-key-7",
+            Self::Hispeed8Key8 => "settings-entry-description-hispeed-direction-key-8",
             Self::DifficultyTableLevelDisplay => {
                 "settings-entry-description-difficulty-table-level-display"
             }

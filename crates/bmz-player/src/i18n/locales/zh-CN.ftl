@@ -2239,3 +2239,7 @@ toast-result-export-video-queued = Added the video to the export queue
 toast-result-export-video-failed = Could not queue the video
 toast-result-export-video-unsupported = Videos can be saved only from a normal play result (not autoplay, replay or course)
 toast-result-export-video-slots-full = All 4 replay slots hold other replays. Save this play to a slot first (the number keys), then try again
+profile-play-h-random-threshold = H-RANDOM 阈值
+settings-entry-description-h-random-threshold = 决定 H-RANDOM、ALL-SCR 和 7K 键数转换中同一轨道音符最小间隔的 BPM。间隔为 ceil(15000 / BPM) ms。默认 120 BPM（125 ms），0 表示不限制。回放使用记录时的值。
+profile-play-end-play-at-last-note = 在最后一个音符结束
+settings-entry-description-end-play-at-last-note = 所有音符判定完成后立即结束游玩，不等待剩余的 BGM 和 BGA。判分、保存的成绩和 IR 提交不变。练习模式不使用。

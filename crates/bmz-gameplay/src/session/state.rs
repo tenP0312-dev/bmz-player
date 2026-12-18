@@ -380,6 +380,9 @@ pub struct GameSession {
     /// Optional chart-event deadline before the usual result margin. This is
     /// independent of scoring/chart length and of decoded PCM durations.
     pub result_wait_end_time: Option<TimeUs>,
+    /// 全ノーツの採点が確定した時点で演奏を終える。BGM・BGA の残りを待たない。
+    /// 採点を閉じる時点は変わらない（[`natural_result_settled`] と同じ条件）。
+    pub end_play_at_last_note: bool,
     pub bga_stretch: i32,
     /// LN モードでも終端 (tail) キャップを描画するか。既定 OFF (beatoraja 準拠)。
     pub show_ln_tail_cap: bool,

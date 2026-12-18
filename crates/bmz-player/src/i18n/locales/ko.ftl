@@ -2239,3 +2239,7 @@ toast-result-export-video-queued = Added the video to the export queue
 toast-result-export-video-failed = Could not queue the video
 toast-result-export-video-unsupported = Videos can be saved only from a normal play result (not autoplay, replay or course)
 toast-result-export-video-slots-full = All 4 replay slots hold other replays. Save this play to a slot first (the number keys), then try again
+profile-play-h-random-threshold = H-RANDOM 임계값
+settings-entry-description-h-random-threshold = H-RANDOM, ALL-SCR, 7K 건반 수 변환에서 같은 레인에 이어져도 되는 간격을 정하는 BPM입니다. 간격은 ceil(15000 / BPM) ms입니다. 기본값은 120 BPM(125 ms)이며 0은 제한 없음입니다. 리플레이는 기록된 값을 사용합니다.
+profile-play-end-play-at-last-note = 마지막 노트에서 종료
+settings-entry-description-end-play-at-last-note = 모든 노트의 판정이 끝나면 플레이를 마칩니다. 남은 BGM과 BGA는 기다리지 않습니다. 채점, 저장되는 점수, IR 전송은 바뀌지 않습니다. 프랙티스에서는 사용하지 않습니다.

@@ -2240,3 +2240,7 @@ toast-result-export-video-queued = 動画出力のキューに追加しました
 toast-result-export-video-failed = 動画を出力キューに追加できませんでした
 toast-result-export-video-unsupported = 動画を保存できるのは、通常プレイのリザルトだけです（オート・リプレイ・コースは対象外）
 toast-result-export-video-slots-full = リプレイスロットが4つとも別のリプレイで埋まっています。先にこのプレイを保存するスロットを選んでから、もう一度操作してください
+profile-play-h-random-threshold = H-RANDOM しきい値
+settings-entry-description-h-random-threshold = H-RANDOM・ALL-SCR・7K の鍵盤数変換で、同じレーンに続けてよい間隔を決める BPM です。間隔は ceil(15000 / BPM) ms です。既定は 120 BPM（125 ms）で、0 は制限なしです。リプレイは記録時の値を使います。
+profile-play-end-play-at-last-note = 最後のノーツで終える
+settings-entry-description-end-play-at-last-note = 全ノーツの判定が終わった時点で演奏を終えます。残りの BGM・BGA は待ちません。採点・保存されるスコア・IR への送信は変わりません。プラクティスでは使いません。

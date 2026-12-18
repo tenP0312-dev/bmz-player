@@ -1503,3 +1503,23 @@ fn hispeed_change_ratio_profile_round_trips() {
     assert_eq!(normalize_hispeed_change_ratio(100.0), HISPEED_CHANGE_RATIO_MAX);
     assert_eq!(normalize_hispeed_change_ratio(f32::INFINITY), 0.25);
 }
+
+#[test]
+fn h_random_threshold_and_end_at_last_note_default_to_the_previous_behavior() {
+    let mut profile = ProfileConfig::new_default("default", "Player", 0);
+    assert_eq!(profile.play.h_random_threshold_bpm, 120, "120 BPM is the fixed 125 ms");
+    assert!(!profile.play.end_play_at_last_note);
+    let mut value = toml::Value::try_from(&profile).unwrap();
+    let play = value.get_mut("play").unwrap().as_table_mut().unwrap();
+    assert!(play.remove("h_random_threshold_bpm").is_some());
+    assert!(play.remove("end_play_at_last_note").is_some());
+    let decoded: ProfileConfig = value.try_into().unwrap();
+    assert_eq!(decoded.play.h_random_threshold_bpm, 120);
+    assert!(!decoded.play.end_play_at_last_note);
+
+    profile.play.h_random_threshold_bpm = 150;
+    profile.play.end_play_at_last_note = true;
+    let decoded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+    assert_eq!(decoded.play.h_random_threshold_bpm, 150);
+    assert!(decoded.play.end_play_at_last_note);
+}

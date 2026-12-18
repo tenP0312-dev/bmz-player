@@ -305,6 +305,15 @@ pub struct PlayDefaultsConfig {
     pub hide_misslayer_on_good: bool,
     #[serde(default)]
     pub play_keysound_on_miss: bool,
+    /// H-RANDOM / ALL-SCR / 7K→6K・8K・9K 変換が、同じレーンの連打を避ける BPM の基準
+    /// （beatoraja の `hranThresholdBPM`）。間隔の閾値は `ceil(15000 / BPM)` ms。
+    /// 0 は閾値なし。既定 120（= 125 ms、従来の固定値）。新しいプレイは換算した ms を replay へ記録する。
+    #[serde(default = "default_h_random_threshold_bpm")]
+    pub h_random_threshold_bpm: u32,
+    /// 全ノーツの判定が確定した時点で演奏を終える。残りの BGM・BGA を待たない。既定 OFF。
+    /// 採点は従来と同じ時点で閉じ、スコア・replay・IR 送信は変わらない。Practice は対象外。
+    #[serde(default)]
+    pub end_play_at_last_note: bool,
     /// E1+E2 長押し強制終了までの時間(ms)。beatoraja 既定 1000ms。
     #[serde(default = "default_play_exit_hold_ms")]
     pub play_exit_hold_ms: u32,
@@ -730,6 +739,12 @@ pub fn default_bga_expand() -> BgaExpandConfig {
 
 pub fn default_misslayer_duration_ms() -> u32 {
     500
+}
+
+pub const H_RANDOM_THRESHOLD_BPM_MAX: u32 = 1000;
+
+pub fn default_h_random_threshold_bpm() -> u32 {
+    120
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1709,6 +1724,8 @@ impl PlayDefaultsConfig {
             wait_all_notes_result,
             hide_misslayer_on_good,
             play_keysound_on_miss,
+            h_random_threshold_bpm,
+            end_play_at_last_note,
             play_exit_hold_ms,
             show_ln_tail_cap,
             show_hidden_notes,
@@ -1753,6 +1770,8 @@ impl PlayDefaultsConfig {
             && *wait_all_notes_result == other.wait_all_notes_result
             && *hide_misslayer_on_good == other.hide_misslayer_on_good
             && *play_keysound_on_miss == other.play_keysound_on_miss
+            && *h_random_threshold_bpm == other.h_random_threshold_bpm
+            && *end_play_at_last_note == other.end_play_at_last_note
             && *play_exit_hold_ms == other.play_exit_hold_ms
             && *show_ln_tail_cap == other.show_ln_tail_cap
             && *show_hidden_notes == other.show_hidden_notes

@@ -315,6 +315,18 @@ pub(in crate::ui::profile_panel) fn build_profile_layout_section(
             tr!(text, "profile-play-s-random-correction"),
             SettingsEntryId::SRandomCorrection,
         );
+        ui.add(
+            egui::Slider::new(
+                &mut profile.play.h_random_threshold_bpm,
+                0..=crate::config::profile_config::H_RANDOM_THRESHOLD_BPM_MAX,
+            )
+            .suffix(" BPM")
+            .text(tr!(text, "profile-play-h-random-threshold")),
+        )
+        .info_entry(
+            tr!(text, "profile-play-h-random-threshold"),
+            SettingsEntryId::HRandomThresholdBpm,
+        );
         let previous_conversion = profile.play.key_mode_conversion;
         egui::ComboBox::new(
             "profile_key_mode_conversion",
@@ -640,6 +652,12 @@ pub(in crate::ui::profile_panel) fn build_profile_in_play_section(
                 ui.checkbox(&mut profile.play.play_keysound_on_miss, &label)
                     .info_entry(&label, SettingsEntryId::PlayKeysoundOnMiss);
                 setting_help(ui, text, &label, "settings-entry-description-play-keysound-on-miss");
+            });
+            ui.horizontal_wrapped(|ui| {
+                let label = tr!(text, "profile-play-end-play-at-last-note");
+                ui.checkbox(&mut profile.play.end_play_at_last_note, &label)
+                    .info_entry(&label, SettingsEntryId::EndPlayAtLastNote);
+                setting_help(ui, text, &label, "settings-entry-description-end-play-at-last-note");
             });
             ui.add(
                 egui::Slider::new(&mut profile.play.misslayer_duration_ms, 0..=5000)

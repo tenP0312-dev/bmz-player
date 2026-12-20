@@ -57,7 +57,11 @@ fn song_scan_completion_toast(
 ) -> Option<String> {
     let summary = &report.summary;
     let mut messages = Vec::new();
-    if let Some(error) = cleanup_error {
+    if summary.cancelled {
+        let mut args = FluentArgs::new();
+        args.set("count", i64::from(summary.imported));
+        messages.push(text.format("library-scan-cancelled", &args));
+    } else if let Some(error) = cleanup_error {
         messages.push(song_scan_error_message(error, text));
     } else if matches!(scope, SongScanScope::Library | SongScanScope::Paths) {
         let mut encrypted = report.discovery_issues.iter().filter(|issue| issue.encrypted_zip);
@@ -167,6 +171,13 @@ impl WinitApp {
         tracing::debug!("select reload: no applicable target in current context");
     }
 
+    /// Stops the running song scan without confirmation. Charts already imported stay.
+    pub(in crate::app) fn cancel_song_scan(&mut self) {
+        if self.jobs.song_scan.cancel() {
+            tracing::info!("song scan cancel requested");
+        }
+    }
+
     pub(in crate::app) fn spawn_song_scan_request(&mut self, request: SongScanRequest) {
         self.spawn_song_scan(request.roots, request.force, request.label);
     }
@@ -229,10 +240,11 @@ impl WinitApp {
         let library_db_path = self.boot.app_paths.library_db.clone();
         let scan_config = self.boot.app_config.scan.clone();
         // The startup rescan waits outside Select, so it never competes with Play.
+        // Every scan can be cancelled.
         let pause = if scope == SongScanScope::Startup {
             crate::storage::scan::ScanPause::new()
         } else {
-            crate::storage::scan::ScanPause::default()
+            crate::storage::scan::ScanPause::cancel_only()
         };
         pause.set_paused(!self.select_maintenance_allowed());
         self.jobs.song_scan.pause = pause.clone();
@@ -329,7 +341,10 @@ impl WinitApp {
                 let mut report = result.report;
                 let mut roots_reconciled = false;
                 let mut cleanup_error = None;
-                if let Some(roots) = &pending.library_roots {
+                // A cancelled scan did not see every root, so it must not drop registrations.
+                if let Some(roots) =
+                    pending.library_roots.as_ref().filter(|_| !report.summary.cancelled)
+                {
                     let current = crate::songs_cmd::configured_library_roots(
                         &self.boot.app_config,
                         &self.boot.app_paths,
@@ -362,7 +377,15 @@ impl WinitApp {
                     removed_files = report.summary.removed_files,
                     "obsolete song registrations removed"
                 );
-                if report.discovery_issues.is_empty() {
+                if report.summary.cancelled {
+                    tracing::info!(
+                        imported = report.summary.imported,
+                        skipped = report.summary.skipped,
+                        failed = report.summary.failed,
+                        total_ms = report.timing.total_ms,
+                        "song scan cancelled"
+                    );
+                } else if report.discovery_issues.is_empty() {
                     tracing::info!(
                         imported = report.summary.imported,
                         skipped = report.summary.skipped,

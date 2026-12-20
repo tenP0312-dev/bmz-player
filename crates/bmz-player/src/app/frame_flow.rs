@@ -1057,6 +1057,9 @@ impl WinitApp {
         if output.cancel_song_import {
             self.cancel_beatoraja_song_import();
         }
+        if output.cancel_song_scan {
+            self.cancel_song_scan();
+        }
         if output.save_profile_config {
             let result = self.save_profile_config_now();
             if let Some(egui) = self.ui.egui.as_mut() {

@@ -6,12 +6,13 @@ use rayon::prelude::*;
 
 use crate::song_archive::ArchiveControl;
 
-/// Holds a background scan while the app is outside Select.
+/// Holds a background scan while the app is outside Select, and cancels it on request.
 ///
 /// A scan stops only where it holds no SQLite write transaction. Rayon workers never
 /// wait on the pause: work not yet started is handed back, and an archive read in
-/// progress is cancelled and repeated after the scan resumes. Without a handle
-/// ([`ScanPause::default`]) a scan never pauses.
+/// progress is cancelled and repeated after the scan resumes. A cancel is final:
+/// the scan returns what it has committed and does no further work. Without a handle
+/// ([`ScanPause::default`]) a scan never pauses and cannot be cancelled.
 #[derive(Clone, Default)]
 pub struct ScanPause {
     state: Option<Arc<PauseState>>,
@@ -22,26 +23,60 @@ struct PauseState {
     flag: Arc<AtomicBool>,
     /// Counts pauses, so an interruption is recognized after a quick resume too.
     epoch: AtomicU64,
+    /// Whether [`ScanPause::set_paused`] has any effect. A cancel-only handle ignores it.
+    pausable: bool,
+    cancelled: AtomicBool,
     paused: Mutex<bool>,
     resumed: Condvar,
 }
 
 impl ScanPause {
     pub fn new() -> Self {
+        Self::with_pausable(true)
+    }
+
+    /// A handle that can only cancel; the scan never waits on it.
+    pub fn cancel_only() -> Self {
+        Self::with_pausable(false)
+    }
+
+    fn with_pausable(pausable: bool) -> Self {
         Self {
             state: Some(Arc::new(PauseState {
                 flag: Arc::new(AtomicBool::new(false)),
                 epoch: AtomicU64::new(0),
+                pausable,
+                cancelled: AtomicBool::new(false),
                 paused: Mutex::new(false),
                 resumed: Condvar::new(),
             })),
         }
     }
 
+    /// Stops the scan at its next safe point. Archive reads in progress give up at once
+    /// and a scan waiting on a pause wakes. Cannot be undone for this handle.
+    pub fn cancel(&self) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        state.cancelled.store(true, Ordering::SeqCst);
+        // Archive readers watch this flag.
+        state.flag.store(true, Ordering::SeqCst);
+        let _guard = state.paused.lock().unwrap_or_else(|error| error.into_inner());
+        state.resumed.notify_all();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.state.as_ref().is_some_and(|state| state.cancelled.load(Ordering::SeqCst))
+    }
+
     pub fn set_paused(&self, paused: bool) {
         let Some(state) = &self.state else {
             return;
         };
+        if !state.pausable || state.cancelled.load(Ordering::SeqCst) {
+            return;
+        }
         let mut current = state.paused.lock().unwrap_or_else(|error| error.into_inner());
         if *current == paused {
             return;
@@ -67,12 +102,12 @@ impl ScanPause {
             return;
         };
         let mut paused = state.paused.lock().unwrap_or_else(|error| error.into_inner());
-        if !*paused {
+        if !*paused || self.is_cancelled() {
             return;
         }
         let started = Instant::now();
         tracing::info!("song scan paused outside Select");
-        while *paused {
+        while *paused && !self.is_cancelled() {
             paused = state.resumed.wait(paused).unwrap_or_else(|error| error.into_inner());
         }
         tracing::info!(paused_ms = started.elapsed().as_millis(), "song scan resumed");
@@ -85,6 +120,10 @@ impl ScanPause {
     /// Whether work begun at `epoch` may have been cut short by a pause.
     pub(super) fn interrupted_since(&self, epoch: u64) -> bool {
         self.is_paused() || self.epoch() != epoch
+    }
+
+    fn cancelled_error() -> anyhow::Error {
+        anyhow::anyhow!("song scan cancelled")
     }
 
     /// Archive reads give up as soon as the scan pauses.
@@ -103,8 +142,12 @@ impl ScanPause {
         let control = self.archive_control();
         loop {
             self.wait();
+            if self.is_cancelled() {
+                return Err(Self::cancelled_error());
+            }
             let epoch = self.epoch();
             match operation(&control) {
+                Err(_) if self.is_cancelled() => return Err(Self::cancelled_error()),
                 Err(_) if self.interrupted_since(epoch) => continue,
                 result => return result,
             }
@@ -113,12 +156,13 @@ impl ScanPause {
 
     /// Maps `items` in parallel and returns the results in order. `work` returns
     /// `None` when a pause interrupted it; such items, and items not started while
-    /// paused, run again after this thread waits for the scan to resume.
+    /// paused, run again after this thread waits for the scan to resume. After a cancel
+    /// the items that did not complete stay `None`.
     pub(super) fn par_map<T: Sync, R: Send>(
         &self,
         items: &[T],
         work: impl Fn(&T) -> Option<R> + Sync,
-    ) -> Vec<R> {
+    ) -> Vec<Option<R>> {
         let mut results: Vec<Option<R>> = items.iter().map(|_| None).collect();
         let mut pending: Vec<usize> = (0..items.len()).collect();
         loop {
@@ -136,12 +180,12 @@ impl ScanPause {
                     None => pending.push(index),
                 }
             }
-            if pending.is_empty() {
+            if pending.is_empty() || self.is_cancelled() {
                 break;
             }
             self.wait();
         }
-        results.into_iter().map(|result| result.expect("every item completed")).collect()
+        results
     }
 }
 
@@ -206,6 +250,7 @@ mod tests {
         });
         drop(paused_tx);
         resumer.join().unwrap();
+        let results: Vec<_> = results.into_iter().map(|result| result.unwrap()).collect();
         assert_eq!(results, items.iter().map(|item| item * 2).collect::<Vec<_>>());
         assert!(calls.load(Ordering::SeqCst) > items.len());
     }
@@ -233,5 +278,46 @@ mod tests {
         // A real failure is not repeated.
         let failed: anyhow::Result<()> = pause.retry_archive(|_| anyhow::bail!("broken"));
         assert!(failed.is_err());
+    }
+
+    #[test]
+    fn cancel_wakes_a_waiting_scan_and_is_final() {
+        let pause = ScanPause::new();
+        pause.set_paused(true);
+        let worker = {
+            let pause = pause.clone();
+            std::thread::spawn(move || pause.wait())
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!worker.is_finished());
+        pause.cancel();
+        worker.join().unwrap();
+        assert!(pause.is_cancelled());
+        // Resuming does not undo a cancel.
+        pause.set_paused(false);
+        assert!(pause.is_cancelled());
+        let failed: anyhow::Result<()> = pause.retry_archive(|_| Ok(()));
+        assert!(failed.is_err());
+    }
+
+    #[test]
+    fn cancel_only_handle_never_pauses_but_cancels_archive_reads() {
+        let pause = ScanPause::cancel_only();
+        pause.set_paused(true);
+        assert!(!pause.is_paused());
+        assert!(pause.archive_control().check().is_ok());
+        pause.cancel();
+        assert!(pause.archive_control().check().is_err());
+        assert!(!ScanPause::default().is_cancelled());
+    }
+
+    #[test]
+    fn par_map_stops_after_a_cancel_and_returns_completed_items() {
+        let pause = ScanPause::new();
+        let items: Vec<usize> = (0..32).collect();
+        pause.cancel();
+        let results = pause.par_map(&items, |&item| Some(item));
+        assert_eq!(results.len(), items.len());
+        assert!(results.iter().all(Option::is_none));
     }
 }

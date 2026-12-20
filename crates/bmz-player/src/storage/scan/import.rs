@@ -101,6 +101,9 @@ fn scan_song_roots_inner(
     let root_count = enabled_roots.len();
     let mut discovered_roots = Vec::with_capacity(root_count);
     let mut files_total = 0_u32;
+    // Set once the user cancels. The scan then writes nothing more and prunes nothing:
+    // what earlier batches committed stays, and the next scan skips it as unchanged.
+    let mut cancelled = false;
 
     // Discovery runs across every root before fingerprinting/importing so the
     // progress denominator can grow in real time without resetting per root.
@@ -125,6 +128,11 @@ fn scan_song_roots_inner(
             });
         let discovery_ms = discovery_start.elapsed().as_millis();
         report.timing.discovery_ms += discovery_ms;
+        if pause.is_cancelled() {
+            // A partial listing proves nothing, so it is dropped.
+            cancelled = true;
+            break;
+        }
         match discovery.backend {
             ScanDiscoveryBackend::Native => {
                 report.summary.native_discovery_roots =
@@ -222,6 +230,10 @@ fn scan_song_roots_inner(
 
     let mut progress_done = 0_u32;
     for root in &discovered_roots {
+        if cancelled || pause.is_cancelled() {
+            cancelled = true;
+            break;
+        }
         let mut discovery_complete = root.discovery_complete;
         if !root.root_readable {
             protected_roots.push(PathEntry {
@@ -350,6 +362,11 @@ fn scan_song_roots_inner(
                     report.timing.parse_ms += archive.timing.parse_ms;
                     report.failures.extend(archive.failures);
                 }
+                // The cancelled archive's transaction was rolled back.
+                Err(_) if pause.is_cancelled() => {
+                    cancelled = true;
+                    break;
+                }
                 Err(error) => {
                     discovery_complete = false;
                     failed_archives.insert(container.clone());
@@ -367,6 +384,9 @@ fn scan_song_roots_inner(
         }
 
         report.timing.archive_ms += archive_start.elapsed().as_millis();
+        if cancelled {
+            break;
+        }
         let new_total = to_import.len();
         bulk.consider(db, new_total)?;
         tracing::info!(
@@ -442,7 +462,7 @@ fn scan_song_roots_inner(
                 // A pause hands charts not yet read back to this thread, which waits
                 // here instead of blocking rayon workers. Only charts in progress finish.
                 let mut pending: Vec<&FileTodo> = to_import.iter().collect();
-                while !pending.is_empty() {
+                while !pending.is_empty() && !pause.is_cancelled() {
                     let deferred = std::sync::Mutex::new(Vec::new());
                     // A closed receiver means the writer failed; stop parsing.
                     let sent =
@@ -485,6 +505,11 @@ fn scan_song_roots_inner(
                 }
                 let waited = wait_started.elapsed();
                 batch_wait_time += waited;
+                // Charts read but not yet written are dropped; no transaction is open.
+                if pause.is_cancelled() {
+                    cancelled = true;
+                    break;
+                }
                 let now = std::time::Instant::now();
                 if now.duration_since(last_log) >= log_interval || batch_idx == 0 {
                     last_log = now;
@@ -615,6 +640,10 @@ fn scan_song_roots_inner(
         report.timing.analysis_worker_ms += analysis_time.as_millis();
         report.timing.encode_worker_ms += encode_time.as_millis();
         report.timing.parse_ms += parse_ms;
+        if cancelled || pause.is_cancelled() {
+            cancelled = true;
+            break;
+        }
         // Discovery already enumerated every song directory. Persist the shared
         // folder flag even when every chart was skipped as unchanged.
         if !failed_archives.is_empty() {
@@ -673,6 +702,19 @@ fn scan_song_roots_inner(
 
     // Prune and later scans need the indexes back before the scan reports done.
     bulk.finish(db)?;
+    if cancelled || pause.is_cancelled() {
+        report.summary.cancelled = true;
+        report.timing.batch_wait_ms = batch_wait_time.as_millis();
+        report.timing.commit_ms = commit_time.as_millis();
+        report.timing.total_ms = total_start.elapsed().as_millis();
+        tracing::info!(
+            imported = report.summary.imported,
+            skipped = report.summary.skipped,
+            failed = report.summary.failed,
+            "song scan cancelled; committed charts are kept"
+        );
+        return Ok(report);
+    }
     on_progress(ScanProgress { phase: ScanPhase::Finishing, ..checking(files_total) });
     let prune_start = Instant::now();
     let mut validated = Vec::new();

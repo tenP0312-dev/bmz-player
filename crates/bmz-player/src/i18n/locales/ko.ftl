@@ -209,7 +209,6 @@ common-move-down = 아래로
 common-move-up = 위로
 common-no-title = (제목 없음)
 common-path = 경로
-common-reload = 다시 불러오기
 common-unspecified = (지정 안 함)
 
 menu-title = BMZ 메뉴
@@ -538,6 +537,7 @@ settings-song-recursive = 하위 폴더도 스캔
 settings-song-disable-ir = IR 통신 비활성화
 settings-song-disable-ir-help = 이 폴더의 채보에 대해 점수 및 리플레이 전송, 랭킹 조회 등 IR 통신을 차단합니다. 로컬 점수와 리플레이는 저장되며 이미 전송한 데이터는 유지됩니다.
 settings-song-folders-empty = 등록된 곡 폴더가 없습니다.
+settings-song-root-rescan = 다시 스캔
 settings-song-path-required = 경로를 입력하거나 폴더를 선택하세요.
 settings-library-rescan = 라이브러리 다시 스캔
 settings-song-scan-help = 추가한 폴더는 자동으로 읽어 들입니다. 곡을 늘렸을 때는 '라이브러리 다시 스캔'을 누르세요.

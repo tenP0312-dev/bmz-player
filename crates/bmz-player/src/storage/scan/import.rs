@@ -67,6 +67,7 @@ fn scan_song_roots_inner(
     mut on_progress: impl FnMut(ScanProgress),
     bulk: &mut BulkIndexScan,
 ) -> Result<ScanReport> {
+    super::pool::configure(scan.threads);
     struct DiscoveredRoot {
         root_path: PathBuf,
         root_id: i64,
@@ -465,7 +466,7 @@ fn scan_song_roots_inner(
                 while !pending.is_empty() && !pause.is_cancelled() {
                     let deferred = std::sync::Mutex::new(Vec::new());
                     // A closed receiver means the writer failed; stop parsing.
-                    let sent =
+                    let sent = super::pool::install(|| {
                         pending.par_iter().try_for_each_with(parsed_tx.clone(), |tx, &todo| {
                             if pause.is_paused() {
                                 deferred
@@ -475,7 +476,8 @@ fn scan_song_roots_inner(
                                 return Ok(());
                             }
                             tx.send(import_one(todo)).map_err(drop)
-                        });
+                        })
+                    });
                     pending = deferred.into_inner().unwrap_or_else(|error| error.into_inner());
                     if sent.is_err() {
                         break;

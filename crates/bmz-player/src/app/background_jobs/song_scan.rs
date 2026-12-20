@@ -283,6 +283,9 @@ impl WinitApp {
             Instant::now(),
             || {
                 thread::Builder::new().name("song-scan".to_string()).spawn(move || {
+                    // Below the window, gameplay and audio threads; the parse pool it
+                    // starts inherits this (Issue #219).
+                    crate::storage::scan::pool::lower_current_thread_priority();
                     let result = (|| -> Result<SongScanResult> {
                         migrate_library_db(&library_db_path)?;
                         let mut library_db = LibraryDatabase::open(&library_db_path)?;

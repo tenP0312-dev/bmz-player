@@ -166,13 +166,15 @@ impl ScanPause {
         let mut results: Vec<Option<R>> = items.iter().map(|_| None).collect();
         let mut pending: Vec<usize> = (0..items.len()).collect();
         loop {
-            let done: Vec<(usize, Option<R>)> = pending
-                .par_iter()
-                .map(|&index| {
-                    let result = if self.is_paused() { None } else { work(&items[index]) };
-                    (index, result)
-                })
-                .collect();
+            let done: Vec<(usize, Option<R>)> = super::pool::install(|| {
+                pending
+                    .par_iter()
+                    .map(|&index| {
+                        let result = if self.is_paused() { None } else { work(&items[index]) };
+                        (index, result)
+                    })
+                    .collect()
+            });
             pending.clear();
             for (index, result) in done {
                 match result {

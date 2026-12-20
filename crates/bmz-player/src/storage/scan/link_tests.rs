@@ -18,6 +18,7 @@ fn config(follow_symlinks: bool) -> ScanConfig {
         bulk_index_rebuild: true,
         skip_playing_check: true,
         refresh_provisional_in_background: true,
+        threads: 0,
     }
 }
 

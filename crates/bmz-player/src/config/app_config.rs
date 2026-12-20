@@ -146,6 +146,11 @@ pub struct ScanConfig {
     /// BMZ の解析で置き換える。`false` なら、遊んだ譜面と `songs refresh-provisional` だけ。
     #[serde(default = "default_true")]
     pub refresh_provisional_in_background: bool,
+    /// スキャンが使うスレッド数（探索と譜面の解析）。0 は自動で、論理コア数の半分（最低 1）。
+    /// スキャンは専用のスレッドプールで、低い優先度で動く。プレイ中の重さを避けるため、
+    /// 全コアを使わない（Issue #219）。大きくすると取り込みは速くなるが、操作が重くなりうる。
+    #[serde(default)]
+    pub threads: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -994,6 +999,7 @@ impl Default for AppConfig {
                 bulk_index_rebuild: true,
                 skip_playing_check: true,
                 refresh_provisional_in_background: true,
+                threads: 0,
             },
             audio: AudioConfig {
                 backend: AudioBackend::Auto,

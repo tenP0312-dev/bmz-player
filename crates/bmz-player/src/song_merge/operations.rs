@@ -222,6 +222,7 @@ fn scan_folder_with_depth(
         bulk_index_rebuild: false,
         skip_playing_check: false,
         refresh_provisional_in_background: true,
+        threads: 0,
     };
     let report = scan_song_roots(db, &roots, &scan, now, true)?;
     ensure!(

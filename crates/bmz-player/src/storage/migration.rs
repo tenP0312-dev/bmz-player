@@ -650,6 +650,7 @@ mod tests {
             // 診断（`Playing*` の警告）を読む再取り込みのテストなので、確認を省かない。
             skip_playing_check: false,
             refresh_provisional_in_background: false,
+            threads: 0,
         };
         let scan = |db: &mut LibraryDatabase| {
             crate::storage::scan::scan_song_roots(db, &roots, &config, 1_700_000_045, false)
@@ -801,6 +802,7 @@ mod tests {
             // 診断（`Playing*` の警告）を読む再取り込みのテストなので、確認を省かない。
             skip_playing_check: false,
             refresh_provisional_in_background: false,
+            threads: 0,
         };
         let scan = |db: &mut LibraryDatabase| {
             crate::storage::scan::scan_song_roots(db, &roots, &config, 1_700_000_046, false)

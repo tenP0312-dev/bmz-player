@@ -1,5 +1,6 @@
 //! カメラ一覧の取得と、保存したカメラの照合。
 
+#[cfg(not(target_os = "macos"))]
 use std::ffi::CStr;
 
 /// 列挙で得たカメラ1台。

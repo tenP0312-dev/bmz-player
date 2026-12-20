@@ -50,6 +50,14 @@ impl WinitApp {
             && !self.ui.egui.as_ref().is_some_and(|egui| egui.is_menu_visible())
     }
 
+    /// 数えている偶数鍵が物理的に離されていれば捨てる。捨てたら true。
+    fn discard_released_select_back_hold(&mut self) -> bool {
+        let input = &self.input;
+        self.select
+            .select_back_hold
+            .discard_if_released(|source| input.source_held(source.device, &source.control))
+    }
+
     /// 短押しの「戻る」。フォルダ・コース作成・IR対戦の中は1つ戻り、ルートではモード選択へ戻る。
     fn select_back_short_press(&mut self) {
         if !self.select.folder_stack.is_empty()
@@ -89,6 +97,9 @@ impl WinitApp {
         if !self.select_back_hold_eligible() {
             return false;
         }
+        // 数えている鍵の Release を取りこぼした（選曲リスト読込中の入力やbounce経路で
+        // 捨てられた等）なら、古い開始時刻を引き継がず今回の押下から数え直す。
+        self.discard_released_select_back_hold();
         if self.select.select_back_hold.is_active() || input.repeat() {
             return true;
         }
@@ -108,6 +119,11 @@ impl WinitApp {
         }
         if !self.select_back_hold_eligible() {
             self.select.select_back_hold.clear();
+            return;
+        }
+        // 物理状態を正とする。数えている鍵がもう押されていないなら、Release を
+        // 受け取れなかったものとして捨てる（押し切り扱いにしない）。
+        if self.discard_released_select_back_hold() {
             return;
         }
         let hold = Duration::from_millis(u64::from(self.boot.profile_config.select.exit_hold_ms));

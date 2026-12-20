@@ -60,17 +60,33 @@ fn open(
 ) -> Result<Box<dyn FrameSource>, String> {
     bmz_ffmpeg::ensure_init()?;
     // 開くたびに列挙し直し、保存したカメラを探す（接続順や番号の変化に追従する）。
-    let devices = device::list_devices()?;
-    let device = device::resolve_device(&devices, &settings.device_name, &settings.device_id)
-        .map_err(|error| match error {
-            ResolveError::NotFound => {
-                format!("保存したカメラ「{}」が見つかりません", settings.device_name)
-            }
-            ResolveError::Ambiguous => {
-                format!("同じ名前のカメラが複数あり、「{}」を区別できません", settings.device_name)
-            }
-        })?;
-    let name_is_unique = devices.iter().filter(|d| d.name == device.name).count() == 1;
+    // 列挙に失敗しても、保存した名前（と固有ID）があればそのカメラを直接開く。
+    let (device, name_is_unique) = match device::list_devices() {
+        Ok(devices) => {
+            let device =
+                device::resolve_device(&devices, &settings.device_name, &settings.device_id)
+                    .map_err(|error| match error {
+                        ResolveError::NotFound => {
+                            format!("保存したカメラ「{}」が見つかりません", settings.device_name)
+                        }
+                        ResolveError::Ambiguous => {
+                            format!(
+                                "同じ名前のカメラが複数あり、「{}」を区別できません",
+                                settings.device_name
+                            )
+                        }
+                    })?
+                    .clone();
+            let unique = devices.iter().filter(|d| d.name == device.name).count() == 1;
+            (device, unique)
+        }
+        Err(list_error) => {
+            let device = device::device_from_saved(&settings.device_name, &settings.device_id)
+                .ok_or(list_error.clone())?;
+            tracing::warn!("カメラを列挙できないため、保存した名前で直接開きます: {list_error}");
+            (device, true)
+        }
+    };
     let path = CString::new(device.open_path(name_is_unique)).map_err(|e| e.to_string())?;
     let Some(ffmpeg::Format::Input(format)) = device::find_input_format() else {
         return Err("カメラ入力に対応していません".to_string());

@@ -82,6 +82,8 @@ Current use sites:
 - `crates/bmz-video` decodes video BGA frames through FFmpeg.
 - `crates/bmz-camera` captures the hand camera through libavdevice (avfoundation on macOS, dshow on Windows, v4l2 on Linux) and converts frames with libswscale. See [hand-camera.md](hand-camera.md).
 
+On macOS the camera list is read with `objc2-av-foundation` / `objc2-foundation` / `objc2` (MIT or Apache-2.0 or Zlib, the same crate family already used by `bmz-audio`); they link only against the system AVFoundation framework and ship no third-party code.
+
 libavdevice is part of the same FFmpeg source tree and follows the same license as the other FFmpeg libraries. The macOS and Linux release builds enable only the input device they need (`avfoundation` / `v4l2`), with no output devices and no external libraries, so the license of the resulting build does not change. The Windows vcpkg build already includes libavdevice with its default features. Record the `libavdevice` version in the same provenance files as the other FFmpeg libraries.
 
 FFmpeg itself is normally licensed under `LGPL-2.1-or-later`, but optional GPL components make the resulting FFmpeg build GPL. Optional nonfree components can make a build non-redistributable. The official FFmpeg legal page is the source of truth:

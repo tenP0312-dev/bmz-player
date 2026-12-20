@@ -7,10 +7,10 @@ use std::ffi::CStr;
 pub struct CameraDevice {
     /// 表示名（OSが返すカメラ名）。
     pub name: String,
-    /// 取れれば固有ID（Windows は DirectShow の Alternative name、Linux は `/dev/videoN`）。
-    /// macOS の FFmpeg は固有IDを出さないため `None`。
+    /// 取れれば固有ID（Windows は DirectShow の Alternative name、Linux は `/dev/videoN`、
+    /// macOS は AVFoundation の `uniqueID`）。
     pub id: Option<String>,
-    /// avdevice が返したデバイス識別子そのもの（macOS は番号、他は id と同じ）。
+    /// avdevice に渡せる識別子（macOS は AVFoundation の列挙順の番号、他は id と同じ）。
     pub(crate) raw: String,
 }
 
@@ -55,10 +55,50 @@ impl CameraDevice {
         if cfg!(target_os = "windows") {
             let target = if name_is_unique { &self.name } else { &self.raw };
             format!("video={target}")
+        } else if cfg!(target_os = "macos") {
+            macos_open_path(&self.name, &self.raw, name_is_unique)
         } else {
             self.raw.clone()
         }
     }
+}
+
+/// avfoundation の入力指定は `映像:音声` で、数字だけなら番号、それ以外は名前として照合される。
+/// 名前が一つだけで `:` を含まないときは名前で開き、そうでなければ番号で開く。
+pub(crate) fn macos_open_path(name: &str, index: &str, name_is_unique: bool) -> String {
+    if name_is_unique && !name.contains(':') && name.parse::<u32>().is_err() {
+        name.to_string()
+    } else {
+        index.to_string()
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+/// macOS の AVFoundation の列挙結果1台から `CameraDevice` を作る。
+pub(crate) fn make_native_device(index: usize, name: String, unique_id: String) -> CameraDevice {
+    let id = if unique_id.is_empty() { None } else { Some(unique_id) };
+    CameraDevice { name, id, raw: index.to_string() }
+}
+
+/// 列挙に失敗したとき、保存した名前（と固有ID）から直接開くための `CameraDevice`。
+/// 一覧にないカメラを開くだけで、別のカメラへ置き換えることはしない。
+pub(crate) fn device_from_saved(name: &str, id: &str) -> Option<CameraDevice> {
+    if name.is_empty() {
+        return None;
+    }
+    let raw = if cfg!(any(target_os = "macos", target_os = "windows")) {
+        // macOS は名前で開く。Windows は固有IDがあればそれ、なければ名前。
+        if cfg!(target_os = "windows") && !id.is_empty() { id } else { name }
+    } else if id.is_empty() {
+        return None;
+    } else {
+        id
+    };
+    Some(CameraDevice {
+        name: name.to_string(),
+        id: if id.is_empty() { None } else { Some(id.to_string()) },
+        raw: raw.to_string(),
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -75,6 +115,15 @@ pub(crate) fn find_input_format() -> Option<ffmpeg_next::Format> {
 
 /// OSに接続されたカメラを列挙する。デバイスにアクセスするため、描画スレッドでは呼ばない。
 pub fn list_devices() -> Result<Vec<CameraDevice>, String> {
+    // FFmpeg の avfoundation は列挙 API を持たない（-38）ため、macOS は AVFoundation で列挙する。
+    #[cfg(target_os = "macos")]
+    return crate::macos::list_native();
+    #[cfg(not(target_os = "macos"))]
+    list_devices_ffmpeg()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn list_devices_ffmpeg() -> Result<Vec<CameraDevice>, String> {
     bmz_ffmpeg::ensure_init()?;
     let Some(ffmpeg_next::Format::Input(input)) = find_input_format() else {
         return Err(format!("このFFmpegは {INDEV_NAME} に対応していません"));
@@ -118,6 +167,7 @@ pub fn list_devices() -> Result<Vec<CameraDevice>, String> {
     Ok(devices)
 }
 
+#[cfg(not(target_os = "macos"))]
 unsafe fn is_video(info: &ffmpeg_next::ffi::AVDeviceInfo) -> bool {
     if info.media_types.is_null() || info.nb_media_types <= 0 {
         return true;
@@ -128,14 +178,11 @@ unsafe fn is_video(info: &ffmpeg_next::ffi::AVDeviceInfo) -> bool {
     types.contains(&ffmpeg_next::ffi::AVMediaType::AVMEDIA_TYPE_VIDEO)
 }
 
-/// OSごとの識別子の意味に合わせて `CameraDevice` を作る。画面キャプチャ等は除く。
+#[cfg(not(target_os = "macos"))]
+/// avdevice の列挙結果（macOS 以外）から `CameraDevice` を作る。
 pub(crate) fn make_device(raw: String, description: String) -> Option<CameraDevice> {
     let name = if description.is_empty() { raw.clone() } else { description };
-    if cfg!(target_os = "macos") && name.starts_with("Capture screen") {
-        return None;
-    }
-    let id = if cfg!(target_os = "macos") { None } else { Some(raw.clone()) };
-    Some(CameraDevice { name, id, raw })
+    Some(CameraDevice { id: Some(raw.clone()), name, raw })
 }
 
 #[cfg(target_os = "linux")]
@@ -150,7 +197,7 @@ fn fallback_devices() -> Option<Vec<CameraDevice>> {
     Some(paths.into_iter().filter_map(|path| make_device(path.clone(), path)).collect())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn fallback_devices() -> Option<Vec<CameraDevice>> {
     None
 }
@@ -190,6 +237,32 @@ mod tests {
         let devices = [device("Cam", Some("a")), device("Cam", Some("b"))];
         assert_eq!(resolve_device(&devices, "Cam", ""), Err(ResolveError::Ambiguous));
         assert_eq!(resolve_device(&devices, "Cam", "gone"), Err(ResolveError::NotFound));
+    }
+
+    #[test]
+    fn macos_open_path_prefers_unique_plain_name() {
+        assert_eq!(macos_open_path("FaceTime HD Camera", "1", true), "FaceTime HD Camera");
+        assert_eq!(macos_open_path("FaceTime HD Camera", "1", false), "1");
+        assert_eq!(macos_open_path("Cam: A", "2", true), "2");
+        assert_eq!(macos_open_path("0", "2", true), "2");
+    }
+
+    #[test]
+    fn native_device_keeps_index_and_unique_id() {
+        let d = make_native_device(1, "Cam".into(), "uid-1".into());
+        assert_eq!((d.name.as_str(), d.id.as_deref(), d.raw.as_str()), ("Cam", Some("uid-1"), "1"));
+        assert_eq!(make_native_device(0, "Cam".into(), String::new()).id, None);
+    }
+
+    #[test]
+    fn saved_device_can_be_opened_without_listing() {
+        assert!(device_from_saved("", "x").is_none());
+        let d = device_from_saved("Cam", "").map(|d| (d.name, d.id));
+        if cfg!(any(target_os = "macos", target_os = "windows")) {
+            assert_eq!(d, Some(("Cam".to_string(), None)));
+        } else {
+            assert_eq!(d, None);
+        }
     }
 
     #[test]

@@ -92,40 +92,45 @@ fn open(
         return Err("カメラ入力に対応していません".to_string());
     };
 
-    let mut options = ffmpeg::Dictionary::new();
-    options.set("video_size", &format!("{}x{}", settings.width, settings.height));
-    options.set("framerate", &settings.fps.to_string());
-
     let interrupt = Arc::new(Interrupt {
         stop: stop.clone(),
         base: Instant::now(),
         deadline_ms: AtomicU64::new(0),
     });
-    interrupt.arm(timings.stall_timeout);
-
-    // SAFETY: コンテキストは `avformat_open_input` が所有権を引き継ぎ、失敗時は解放される。
-    // 割り込み状態は `Source` が入力より長く保持する。
-    let input = unsafe {
-        let mut ps = ffmpeg::ffi::avformat_alloc_context();
-        if ps.is_null() {
-            return Err("avformat_alloc_context に失敗しました".to_string());
+    // 開く条件を順に試す。macOS 以外は1回だけ（指定どおりの大きさと FPS）。
+    let attempts = open_attempts(settings, cfg!(target_os = "macos"));
+    let mut last_error = String::new();
+    let mut opened = None;
+    for (index, attempt) in attempts.iter().enumerate() {
+        interrupt.arm(timings.stall_timeout);
+        match open_input(&path, &format, attempt, &interrupt) {
+            Ok(input) => {
+                if index > 0 {
+                    tracing::info!(?attempt, "指定と異なる条件でカメラを開きました");
+                }
+                opened = Some(input);
+                break;
+            }
+            Err(error) => {
+                last_error = error;
+                if stop.is_stopped() {
+                    break;
+                }
+            }
         }
-        (*ps).interrupt_callback = ffmpeg::ffi::AVIOInterruptCB {
-            callback: Some(interrupt_callback),
-            opaque: Arc::as_ptr(&interrupt) as *mut c_void,
-        };
-        let mut raw_options = options.disown();
-        let result = ffmpeg::ffi::avformat_open_input(
-            &mut ps,
-            path.as_ptr(),
-            format.as_ptr(),
-            &mut raw_options,
-        );
-        ffmpeg::Dictionary::own(raw_options);
-        if result < 0 {
-            return Err(format!("カメラを開けません: {}", ffmpeg::Error::from(result)));
-        }
-        ffmpeg::format::context::Input::wrap(ps)
+    }
+    let Some(input) = opened else {
+        return Err(if attempts.len() > 1 {
+            format!(
+                "{last_error}（{}x{}・{}fps を含む {} 通りの条件で試しました）",
+                settings.width,
+                settings.height,
+                settings.fps,
+                attempts.len()
+            )
+        } else {
+            last_error
+        });
     };
 
     let stream = input
@@ -144,6 +149,106 @@ fn open(
         interrupt,
         stall_timeout: timings.stall_timeout,
     }))
+}
+
+/// カメラを開く1回分の条件。`None` はオプションを渡さない（デバイスの既定に任せる）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OpenAttempt {
+    pub size: Option<(u32, u32)>,
+    pub fps: Option<u32>,
+    pub pixel_format: Option<&'static str>,
+}
+
+/// macOS の avfoundation が受け付ける、デバイス側の形式。`pixel_format` を省くと
+/// FFmpeg が既定の yuv420p を要求し、デバイスが対応しないため開けない。
+const MACOS_PIXEL_FORMATS: [&str; 2] = ["uyvy422", "nv12"];
+
+/// macOS で、指定が通らなかったときに寄せる大きさ（デバイスの一般的な対応モード）。
+const MACOS_FALLBACK_SIZES: [(u32, u32); 7] =
+    [(640, 360), (640, 480), (1280, 720), (1920, 1080), (1024, 576), (960, 540), (1280, 960)];
+
+/// 試す順の開く条件を作る。純粋関数。
+///
+/// macOS 以外は指定どおり1回だけ。macOS は、指定の大きさ・FPS（形式は uyvy422、だめなら nv12）で試し、
+/// 次に指定へ近い一般的な大きさ、最後にデバイスの既定の大きさ・FPS で開く。
+pub(crate) fn open_attempts(settings: &CaptureSettings, macos: bool) -> Vec<OpenAttempt> {
+    let requested = (settings.width, settings.height);
+    let fps = Some(settings.fps);
+    if !macos {
+        return vec![OpenAttempt { size: Some(requested), fps, pixel_format: None }];
+    }
+    let mut attempts: Vec<OpenAttempt> = MACOS_PIXEL_FORMATS
+        .iter()
+        .map(|format| OpenAttempt { size: Some(requested), fps, pixel_format: Some(format) })
+        .collect();
+    let mut nearby: Vec<(u32, u32)> =
+        MACOS_FALLBACK_SIZES.iter().copied().filter(|size| *size != requested).collect();
+    nearby.sort_by_key(|&(w, h)| size_distance(requested, (w, h)));
+    for size in nearby.into_iter().take(3) {
+        attempts.push(OpenAttempt {
+            size: Some(size),
+            fps,
+            pixel_format: Some(MACOS_PIXEL_FORMATS[0]),
+        });
+    }
+    attempts.push(OpenAttempt {
+        size: None,
+        fps: None,
+        pixel_format: Some(MACOS_PIXEL_FORMATS[0]),
+    });
+    attempts.push(OpenAttempt { size: None, fps: None, pixel_format: None });
+    attempts
+}
+
+/// 大きさの近さ。画素数の比（対数）と、縦横比の差の合計。
+fn size_distance(requested: (u32, u32), candidate: (u32, u32)) -> u64 {
+    let area = |(w, h): (u32, u32)| (w as f64 * h as f64).max(1.0);
+    let aspect = |(w, h): (u32, u32)| w as f64 / (h as f64).max(1.0);
+    let area_gap = (area(requested) / area(candidate)).ln().abs();
+    let aspect_gap = (aspect(requested) - aspect(candidate)).abs();
+    ((area_gap + aspect_gap) * 1_000_000.0) as u64
+}
+
+fn open_input(
+    path: &CString,
+    format: &ffmpeg::format::Input,
+    attempt: &OpenAttempt,
+    interrupt: &Arc<Interrupt>,
+) -> Result<ffmpeg::format::context::Input, String> {
+    let mut options = ffmpeg::Dictionary::new();
+    if let Some((width, height)) = attempt.size {
+        options.set("video_size", &format!("{width}x{height}"));
+    }
+    if let Some(fps) = attempt.fps {
+        options.set("framerate", &fps.to_string());
+    }
+    if let Some(pixel_format) = attempt.pixel_format {
+        options.set("pixel_format", pixel_format);
+    }
+    // SAFETY: コンテキストは `avformat_open_input` が所有権を引き継ぎ、失敗時は解放される。
+    // 割り込み状態は呼び出し側が入力より長く保持する。
+    unsafe {
+        let mut ps = ffmpeg::ffi::avformat_alloc_context();
+        if ps.is_null() {
+            return Err("avformat_alloc_context に失敗しました".to_string());
+        }
+        (*ps).interrupt_callback = ffmpeg::ffi::AVIOInterruptCB {
+            callback: Some(interrupt_callback),
+            opaque: Arc::as_ptr(interrupt) as *mut c_void,
+        };
+        let mut raw_options = options.disown();
+        let result = ffmpeg::ffi::avformat_open_input(
+            &mut ps,
+            path.as_ptr(),
+            format.as_ptr(),
+            &mut raw_options,
+        );
+        ffmpeg::Dictionary::own(raw_options);
+        if result < 0 {
+            return Err(format!("カメラを開けません: {}", ffmpeg::Error::from(result)));
+        }
+        Ok(ffmpeg::format::context::Input::wrap(ps))
+    }
 }
 
 impl FrameSource for Source {
@@ -211,6 +316,48 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn settings(width: u32, height: u32, fps: u32) -> CaptureSettings {
+        CaptureSettings { device_name: "Cam".into(), device_id: String::new(), width, height, fps }
+    }
+
+    #[test]
+    fn non_macos_opens_once_with_the_requested_mode() {
+        assert_eq!(
+            open_attempts(&settings(640, 480, 30), false),
+            vec![OpenAttempt { size: Some((640, 480)), fps: Some(30), pixel_format: None }]
+        );
+    }
+
+    #[test]
+    fn macos_never_leaves_pixel_format_to_the_yuv420p_default_first() {
+        let attempts = open_attempts(&settings(640, 480, 30), true);
+        assert_eq!(attempts[0].size, Some((640, 480)));
+        assert_eq!(attempts[0].fps, Some(30));
+        assert_eq!(attempts[0].pixel_format, Some("uyvy422"));
+        assert_eq!(attempts[1].pixel_format, Some("nv12"));
+        assert!(attempts.iter().take(attempts.len() - 1).all(|a| a.pixel_format.is_some()));
+    }
+
+    #[test]
+    fn macos_falls_back_to_near_sizes_then_device_default() {
+        let attempts = open_attempts(&settings(320, 240, 30), true);
+        let sizes: Vec<_> = attempts.iter().filter_map(|a| a.size).collect();
+        assert_eq!(&sizes[..2], &[(320, 240), (320, 240)]);
+        // 4:3 に近い 640x480 が、16:9 の 640x360 より先に試される。
+        assert_eq!(sizes[2], (640, 480));
+        let last = attempts.last().unwrap();
+        assert_eq!((last.size, last.fps, last.pixel_format), (None, None, None));
+        // 指定の大きさは、フォールバックで重ねて試さない。
+        assert_eq!(sizes.iter().filter(|s| **s == (320, 240)).count(), 2);
+    }
+
+    #[test]
+    fn macos_fallback_prefers_closer_16_9() {
+        let attempts = open_attempts(&settings(1280, 720, 60), true);
+        let sizes: Vec<_> = attempts.iter().filter_map(|a| a.size).collect();
+        assert_eq!(sizes[2], (1024, 576));
+    }
 
     /// カメラが無い環境でも、開けないだけで落ちない。
     #[test]

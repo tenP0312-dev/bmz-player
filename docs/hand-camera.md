@@ -29,7 +29,7 @@ ffmpeg-nextの`device`機能（libavdevice）をプロセス内で使います�
 
 | OS | 入力デバイス | 固有ID |
 |---|---|---|
-| macOS | avfoundation | なし（名前だけで照合） |
+| macOS | avfoundation（列挙はAVFoundation） | AVFoundationの`uniqueID` |
 | Windows | dshow（DirectShow） | Alternative name |
 | Linux | v4l2 | `/dev/videoN` |
 
@@ -63,6 +63,10 @@ FFmpeg子プロセス（`ffmpeg -f avfoundation ... -f rawvideo`）にしなか�
     （マニュアルと設定の説明にも書いています）。タイトル・モード選択では開かないので、起動直後はランプが点きません。
   - 描画されない画面では、映像の変換（RGBA）だけがCPUで動きます。負荷が気になるときはFPSを下げてください。
 - カメラ一覧は、設定画面の「カメラ一覧を更新」を押したときだけ別スレッドで列挙します。
+  - macOSだけ、FFmpegのavfoundation入力が列挙API（`avdevice_list_input_sources`）を持たず -38（Function not implemented）を返すため、
+    ネイティブのAVFoundation（`AVCaptureDevice`、`objc2-av-foundation`）で列挙します。キャプチャは他のOSと同じくFFmpegで開き、
+    名前が一つだけで`:`を含まないときは名前、そうでなければ列挙順の番号で指定します。
+  - 列挙に失敗しても、保存した名前（Windows・Linuxは固有ID）があれば、一覧に頼らずそのカメラを直接開きます。
 - 選んだカメラは名前（取れれば固有ID）で保存し、**開くたびに列挙し直して**探します。
   - 固有IDが一致すればそのカメラを使います。
   - 一致しなければ名前で探し、名前が一つだけならそれを使います（USBポートが変わってIDが変わっても追従します）。

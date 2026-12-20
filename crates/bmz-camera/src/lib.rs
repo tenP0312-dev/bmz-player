@@ -10,6 +10,8 @@
 
 pub mod capture;
 pub mod device;
+#[cfg(target_os = "macos")]
+mod macos;
 pub mod recorder;
 mod source;
 

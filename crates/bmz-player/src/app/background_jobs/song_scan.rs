@@ -239,13 +239,10 @@ impl WinitApp {
         };
         let library_db_path = self.boot.app_paths.library_db.clone();
         let scan_config = self.boot.app_config.scan.clone();
-        // The startup rescan waits outside Select, so it never competes with Play.
-        // Every scan can be cancelled.
-        let pause = if scope == SongScanScope::Startup {
-            crate::storage::scan::ScanPause::new()
-        } else {
-            crate::storage::scan::ScanPause::cancel_only()
-        };
+        // Every scan waits outside Select, so none of them competes with Decide / Play
+        // for CPU, the library.db write lock or the disk (Issue #219). Every scan can
+        // also be cancelled.
+        let pause = crate::storage::scan::ScanPause::new();
         pause.set_paused(!self.select_maintenance_allowed());
         self.jobs.song_scan.pause = pause.clone();
         let (tx, rx) = mpsc::channel();

@@ -39,6 +39,9 @@ pub struct ScanSummary {
     pub document_flags_updated: usize,
     /// The scan dropped the search indexes and rebuilt them (bulk import).
     pub bulk_index_used: bool,
+    /// The user cancelled the scan. `imported` counts what was committed before it
+    /// stopped; nothing was pruned and the roots were not marked as scanned.
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -197,6 +197,11 @@ impl WinitApp {
                 self.play_system_sound(crate::system_sound::SoundType::OptionChange);
                 return;
             }
+            SettingsActionKind::LibraryScanCancel => {
+                self.cancel_song_scan();
+                self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+                return;
+            }
             SettingsActionKind::FetchEnabledTables => {
                 let urls: Vec<String> = enabled_table_urls(&self.boot.app_config);
                 self.spawn_table_fetches(urls, "settings folder table fetch".to_string());
@@ -436,6 +441,7 @@ pub(super) fn apply_gamepad_assignment_action(
         // Handled in `run_settings_action`.
         SettingsActionKind::LibraryRescan
         | SettingsActionKind::LibraryReparseAll
+        | SettingsActionKind::LibraryScanCancel
         | SettingsActionKind::FetchEnabledTables
         | SettingsActionKind::OpenDataMigration
         | SettingsActionKind::ProfileCreate

@@ -17,6 +17,8 @@ pub(super) struct SettingsPanelActions {
     pub(super) cancel_replay_import: bool,
     pub(super) song_import_request: Option<SongImportRequest>,
     pub(super) cancel_song_import: bool,
+    /// 実行中の曲スキャンを中止する要求。
+    pub(super) cancel_song_scan: bool,
     /// 音声出力(cpal ストリーム)を現在の設定で開き直す要求。
     pub(super) apply_audio: bool,
 }

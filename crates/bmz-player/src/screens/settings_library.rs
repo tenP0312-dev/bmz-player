@@ -279,6 +279,9 @@ fn action_row(text: Localizer, kind: SettingsActionKind) -> SelectItem {
         SettingsActionKind::LibraryReparseAll => {
             ("settings-library-reparse-all", "settings-library-reparse-all-help")
         }
+        SettingsActionKind::LibraryScanCancel => {
+            ("settings-song-scan-cancel", "settings-song-scan-cancel-help")
+        }
         SettingsActionKind::FetchEnabledTables => {
             ("settings-tables-fetch-enabled", "settings-tables-help")
         }
@@ -362,6 +365,7 @@ pub fn song_folder_items(
     ));
     items.push(action_row(text, SettingsActionKind::LibraryRescan));
     items.push(action_row(text, SettingsActionKind::LibraryReparseAll));
+    items.push(action_row(text, SettingsActionKind::LibraryScanCancel));
     items
 }
 

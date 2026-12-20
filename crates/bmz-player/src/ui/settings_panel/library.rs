@@ -11,6 +11,7 @@ pub(super) struct LibrarySettingsActions<'a> {
     pub(super) cancel_replay_import: &'a mut bool,
     pub(super) song_import_request: &'a mut Option<SongImportRequest>,
     pub(super) cancel_song_import: &'a mut bool,
+    pub(super) cancel_song_scan: &'a mut bool,
 }
 
 pub(super) fn build_library_settings_sections(
@@ -32,6 +33,7 @@ pub(super) fn build_library_settings_sections(
         cancel_replay_import,
         song_import_request,
         cancel_song_import,
+        cancel_song_scan,
     } = actions;
     SettingsSection::new(SettingsPage::Select, tr!(text, "settings-song-folders"))
         .info(tr!(text, "settings-song-folders"), "settings-info-song-folders")
@@ -199,6 +201,10 @@ pub(super) fn build_library_settings_sections(
                 ui.horizontal_wrapped(|ui| {
                     ui.spinner();
                     ui.label(status);
+                    // Stops at once; charts already read stay and a rescan continues from there.
+                    if ui.button(tr!(text, "settings-song-scan-cancel")).clicked() {
+                        *cancel_song_scan = true;
+                    }
                 });
             }
             ui.label(tr!(text, "settings-song-scan-help"));

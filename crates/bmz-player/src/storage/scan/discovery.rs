@@ -164,7 +164,7 @@ fn discover_chart_files_native(
         discovered_count: 0,
     };
     let mut units = vec![DirectoryUnit { path: root.to_path_buf(), canonical: root_canonical }];
-    while !units.is_empty() {
+    while !units.is_empty() && !pause.is_cancelled() {
         let mut linked_dirs = walk.read_trees(units, &mut discovery, &mut on_discovered);
         linked_dirs.sort_by(|a, b| link_order(&a.link, &b.link));
         units = Vec::new();
@@ -190,6 +190,10 @@ fn discover_chart_files_native(
             walk.trees.insert(link.target.clone());
             units.push(DirectoryUnit { path: link.link, canonical: Some(link.target) });
         }
+    }
+    if pause.is_cancelled() {
+        discovery.complete = false;
+        return discovery;
     }
     walk.adopt_linked_files(&mut discovery, &mut on_discovered);
     discovery
@@ -251,6 +255,11 @@ impl DiscoveryWalk<'_> {
                 let pause = self.pause;
                 let listings = pause.par_map(chunk, |unit| self.list_directory(unit));
                 for (unit, listing) in chunk.iter().zip(listings) {
+                    // Only a cancel leaves a directory unread.
+                    let Some(listing) = listing else {
+                        discovery.complete = false;
+                        continue;
+                    };
                     if unit.path == self.root && listing.readable {
                         discovery.root_readable = true;
                     }
@@ -267,6 +276,10 @@ impl DiscoveryWalk<'_> {
                     self.linked_files.extend(listing.linked_files);
                     self.regular_files.extend(listing.regular_files);
                 }
+            }
+            if self.pause.is_cancelled() {
+                discovery.complete = false;
+                break;
             }
             level = next_level;
         }

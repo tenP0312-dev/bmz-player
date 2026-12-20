@@ -301,7 +301,7 @@ bmz-player songs import-beatoraja ~/beatoraja --dry-run --map /Volumes/BMS/songs
 - 書く表と順番は普通の取り込みと同じです：`chart_files` → `charts` → `chart_file_links` →
   `chart_analysis`（`songinfo.db`に行があるときだけ）。500件ずつ1トランザクションで書きます。
   行数が多く、DBがほぼ空のときは、スキャンと同じ`BulkIndexScan`で検索用インデックスを外し、最後に作り直します。
-- 仮の印は`charts.import_version = -1`（`chart_analysis.analysis_version`も-1）です。今の版（15）より小さい値です。
+- 仮の印は`charts.import_version = -1`（`chart_analysis.analysis_version`も-1）です。今の版（13）より小さい値です。
   **普通のスキャン（`songs load`・起動時・設定からの更新）は、仮の行を読み直しません。**
   大きさ・更新時刻が同じ仮の行はskipします。ファイルが変わった仮の行は、今までどおり解析して本登録にします。
   強制スキャン（`songs reload`）は全部読み直します。migrationは足していません。
@@ -314,7 +314,7 @@ bmz-player songs import-beatoraja ~/beatoraja --dry-run --map /Volumes/BMS/songs
      `config.toml`の`[scan] refresh_provisional_in_background = false`で止められます（既定は`true`）。
   3. **`songs refresh-provisional [--limit N]`。** 画面を出さず、仮の行だけを置き換えます。曲フォルダは走査しません。
 - 「次のスキャンで必ず読み直す」印は、仮の-1と別に`import_version = -2`です（文字コードの上書きを変えたとき、
-  および読み直しのmigration：`#LNMODE`・BASE62・BMSONの音）。こちらは普通のスキャンが読み直します。
+  および読み直しのmigration：`#LNMODE`・BASE62・BMSONの音・BMSONの`l`/`c`省略（migration 50、失敗したBMSONのみ））。こちらは普通のスキャンが読み直します。
   migrationで読み直させるときは-1ではなく-2を書きます（-1は仮登録の印で、普通のスキャンが読み直しません）。
   parseに失敗した`chart_files.failed_import_version`も同じで、再試行させるmigrationは-2を書きます。
 - 同じパスの登録が既にあるときは上書きしません（本登録の行を仮で潰さない）。成功した行の警告は書きません。

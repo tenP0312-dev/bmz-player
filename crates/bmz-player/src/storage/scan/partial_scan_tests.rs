@@ -9,9 +9,7 @@ use rusqlite::Connection;
 
 use super::*;
 use crate::storage::common::configure_connection;
-use crate::storage::library_db::{
-    CHART_IMPORT_VERSION, LibraryDatabase, PruneRequest, library_path_key,
-};
+use crate::storage::library_db::{LibraryDatabase, PruneRequest, library_path_key};
 use crate::storage::migration::{LIBRARY_MIGRATIONS, run_migrations};
 
 fn config() -> ScanConfig {
@@ -58,15 +56,10 @@ fn rescans_reuse_second_precision_and_development_fingerprints() {
     write("Alpha", 1_700_000_000, 100_000_000);
     assert_eq!(scan(&mut library).imported, 1);
     let fingerprint = library.chart_file_fingerprint(&path).unwrap().unwrap();
-    assert_eq!(
-        (fingerprint.import_version, fingerprint.modified_at),
-        (CHART_IMPORT_VERSION, 1_700_000_000)
-    );
+    assert_eq!((fingerprint.import_version, fingerprint.modified_at), (13, 1_700_000_000));
 
     write("Bravo", 1_700_000_000, 900_000_000);
     assert_eq!(scan(&mut library).skipped, 1);
-    // A development build's version 14 stored nanosecond timestamps. Its fingerprint still
-    // matches the file, but it predates the BMSON `l` / `c` fix, so the chart is imported again.
     library
         .conn()
         .execute_batch(
@@ -74,12 +67,6 @@ fn rescans_reuse_second_precision_and_development_fingerprints() {
              UPDATE chart_files SET modified_at = 1700000000100000000;",
         )
         .unwrap();
-    assert_eq!(scan(&mut library).imported, 1);
-    let fingerprint = library.chart_file_fingerprint(&path).unwrap().unwrap();
-    assert_eq!(
-        (fingerprint.import_version, fingerprint.modified_at),
-        (CHART_IMPORT_VERSION, 1_700_000_000)
-    );
     assert_eq!(scan(&mut library).skipped, 1);
     write("Bravo", 1_700_000_001, 0);
     assert_eq!(scan(&mut library).imported, 1);
@@ -386,7 +373,8 @@ fn partial_and_full_scans_reuse_unchanged_loose_and_archived_files() {
     let mut db = db();
     let roots = [entry(base.path(), true)];
     configure_and_scan(&mut db, &roots);
-    // An unchanged archive scanned by the current importer is reused.
+    // An unchanged archive scanned by the development importer has the same metadata.
+    db.conn().execute("UPDATE song_archive_scans SET import_version = 14", []).unwrap();
     let report = partial_scan(&mut db, entry(&child, true), 2);
     assert_eq!((report.summary.imported, report.summary.skipped), (0, 2));
 

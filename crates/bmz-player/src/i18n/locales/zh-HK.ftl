@@ -210,7 +210,6 @@ common-move-down = 下移
 common-move-up = 上移
 common-no-title = （無標題）
 common-path = 路徑
-common-reload = 重新載入
 common-unspecified = （未指定）
 
 menu-title = BMZ 選單
@@ -539,6 +538,7 @@ settings-song-recursive = 遞迴掃描
 settings-song-disable-ir = 停用 IR 通訊
 settings-song-disable-ir-help = 停止此資料夾內譜面的 IR 通訊，包括上載成績和重播、查詢排名。本機成績和重播照常儲存，已上載的資料會保留。
 settings-song-folders-empty = 尚未登錄歌曲資料夾。
+settings-song-root-rescan = 重新掃描
 settings-song-path-required = 請輸入路徑或選擇資料夾。
 settings-library-rescan = 重新掃描曲庫
 settings-song-scan-help = 加入的資料夾會自動讀取。增加歌曲後，請按「重新掃描曲庫」。

@@ -209,7 +209,6 @@ common-move-down = Move down
 common-move-up = Move up
 common-no-title = (No title)
 common-path = Path
-common-reload = Reload
 common-unspecified = (Unspecified)
 
 menu-title = BMZ Menu
@@ -538,6 +537,7 @@ settings-song-recursive = Recursive scan
 settings-song-disable-ir = Disable IR communication
 settings-song-disable-ir-help = Blocks IR activity for charts in this folder, including score and replay uploads and ranking lookups. Local scores and replays are still saved. Previously uploaded data is retained.
 settings-song-folders-empty = No song folders are registered.
+settings-song-root-rescan = Rescan
 settings-song-path-required = Enter a path or choose a folder.
 settings-library-rescan = Rescan library
 settings-song-scan-help = Added folders are loaded automatically. After adding songs, press Rescan library.

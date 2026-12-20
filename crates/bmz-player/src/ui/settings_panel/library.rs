@@ -67,7 +67,10 @@ pub(super) fn build_library_settings_sections(
                                         if ui
                                             .add_enabled(
                                                 root.enabled,
-                                                egui::Button::new(tr!(text, "common-reload")),
+                                                egui::Button::new(tr!(
+                                                    text,
+                                                    "settings-song-root-rescan"
+                                                )),
                                             )
                                             .clicked()
                                         {

@@ -209,7 +209,6 @@ common-move-down = 下移
 common-move-up = 上移
 common-no-title = （无标题）
 common-path = 路径
-common-reload = 重新加载
 common-unspecified = （未指定）
 
 menu-title = BMZ 菜单
@@ -538,6 +537,7 @@ settings-song-recursive = 递归扫描
 settings-song-disable-ir = 禁用 IR 通信
 settings-song-disable-ir-help = 禁止此文件夹内谱面的 IR 通信，包括上传成绩和回放、查询排名。本地成绩和回放照常保存，已上传的数据会保留。
 settings-song-folders-empty = 尚未添加歌曲文件夹。
+settings-song-root-rescan = 重新扫描
 settings-song-path-required = 请输入路径或选择文件夹。
 settings-library-rescan = 重新扫描曲库
 settings-song-scan-help = 添加的文件夹会自动读取。增加歌曲后，请按“重新扫描曲库”。

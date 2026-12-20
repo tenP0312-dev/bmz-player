@@ -209,7 +209,6 @@ common-move-down = 下へ
 common-move-up = 上へ
 common-no-title = （タイトルなし）
 common-path = パス
-common-reload = 再読込
 common-unspecified = （未指定）
 
 menu-title = BMZ メニュー
@@ -538,6 +537,7 @@ settings-song-recursive = 再帰スキャン
 settings-song-disable-ir = IR通信を無効化
 settings-song-disable-ir-help = 配下の譜面のスコア・リプレイ送信とランキング取得などを停止します。ローカルのスコアとリプレイは保存されます。送信済みのデータは削除されません。
 settings-song-folders-empty = 登録された曲フォルダはありません。
+settings-song-root-rescan = 再スキャン
 settings-song-path-required = パスを入力するかフォルダを選択してください。
 settings-library-rescan = ライブラリを再スキャン
 settings-song-scan-help = 追加したフォルダは自動で読み込まれます。曲を増やしたときは「ライブラリを再スキャン」を押してください。

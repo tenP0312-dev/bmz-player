@@ -314,7 +314,7 @@ bmz-player songs import-beatoraja ~/beatoraja --dry-run --map /Volumes/BMS/songs
      `config.toml`の`[scan] refresh_provisional_in_background = false`で止められます（既定は`true`）。
   3. **`songs refresh-provisional [--limit N]`。** 画面を出さず、仮の行だけを置き換えます。曲フォルダは走査しません。
 - 「次のスキャンで必ず読み直す」印は、仮の-1と別に`import_version = -2`です（文字コードの上書きを変えたとき、
-  および読み直しのmigration：`#LNMODE`・BASE62・BMSONの音）。こちらは普通のスキャンが読み直します。
+  および読み直しのmigration：`#LNMODE`・BASE62・BMSONの音・BMSONの`l`/`c`省略（migration 50、失敗したBMSONのみ））。こちらは普通のスキャンが読み直します。
   migrationで読み直させるときは-1ではなく-2を書きます（-1は仮登録の印で、普通のスキャンが読み直しません）。
   parseに失敗した`chart_files.failed_import_version`も同じで、再試行させるmigrationは-2を書きます。
 - 同じパスの登録が既にあるときは上書きしません（本登録の行を仮で潰さない）。成功した行の警告は書きません。

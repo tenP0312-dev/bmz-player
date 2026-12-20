@@ -7,6 +7,7 @@ pub(super) const LNMODE_REIMPORT_VERSION: i32 = 45;
 pub(super) const BASE62_REIMPORT_VERSION: i32 = 46;
 pub(super) const BMSON_SOUND_REIMPORT_VERSION: i32 = 47;
 pub(super) const KEYBOARD_BMSON_REIMPORT_VERSION: i32 = 48;
+pub(super) const BMSON_OMITTED_LN_FIELDS_REIMPORT_VERSION: i32 = 50;
 
 // Only charts that exhausted the two-digit BMS WAV ID space lost BMSON sounds.
 // -2 は `REIMPORT_REQUIRED_VERSION`（次のスキャンで必ず読み直す印）。-1 は beatoraja 由来の
@@ -1082,5 +1083,13 @@ pub const LIBRARY_MIGRATIONS: &[Migration] = &[
         // Early 24K/48K builds advanced straight from 46 to 48.
         version: 49,
         statements: &[RETRY_BMSON_SOUND_IMPORT],
+    },
+    Migration {
+        // Issue #216: BMSON notes that omit `l` / `c` failed to parse. Retry only the failed
+        // BMSON files (-2 = `REIMPORT_REQUIRED_VERSION`); charts that imported are unaffected.
+        version: BMSON_OMITTED_LN_FIELDS_REIMPORT_VERSION,
+        statements: &["UPDATE chart_files SET failed_import_version = -2
+                       WHERE parse_status = 'Failed' AND LOWER(path) LIKE '%.bmson'
+                         AND failed_import_version NOT IN (-1, -2);"],
     },
 ];

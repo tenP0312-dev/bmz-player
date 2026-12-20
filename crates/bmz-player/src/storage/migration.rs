@@ -737,6 +737,31 @@ mod tests {
     }
 
     #[test]
+    fn omitted_ln_fields_migration_retries_only_failed_bmson_files() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let before = LIBRARY_MIGRATIONS
+            .partition_point(|m| m.version < library::BMSON_OMITTED_LN_FIELDS_REIMPORT_VERSION);
+        run_migrations(&mut conn, &LIBRARY_MIGRATIONS[..before]).unwrap();
+        for (path, status) in [
+            ("a.bmson", "Failed"),
+            ("set.zip!/x/b.BMSON", "Failed"),
+            ("ok.bmson", "Parsed"),
+            ("other.bms", "Failed"),
+        ] {
+            conn.execute("INSERT INTO chart_files (path, file_size, modified_at, md5, sha256, scanned_at, parse_status, failed_import_version) VALUES (?1, 100, 123, '', '', 1, ?2, 13)", (path,status)).unwrap();
+        }
+        run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
+        let versions: Vec<i32> = conn
+            .prepare("SELECT failed_import_version FROM chart_files ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(versions, [-2, -2, 13, 13]);
+    }
+
+    #[test]
     fn base62_migration_reimports_only_charts_with_base_warnings() {
         use crate::config::app_config::{PathEntry, ScanConfig};
         use crate::storage::library_db::{CHART_IMPORT_VERSION, LibraryDatabase};

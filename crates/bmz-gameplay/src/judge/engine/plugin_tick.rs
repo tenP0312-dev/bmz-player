@@ -145,7 +145,12 @@ impl JudgeEngine {
             let response = match rule.call(&event) {
                 Ok(response) => response,
                 Err(error) => {
-                    self.plugin_failure.get_or_insert_with(|| error.to_string());
+                    super::plugin::record_failure(
+                        &mut self.plugin_failure,
+                        rule.id(),
+                        "tick",
+                        error,
+                    );
                     return outcome;
                 }
             };
@@ -223,7 +228,12 @@ impl JudgeEngine {
         let response = match rule.call(&event) {
             Ok(response) => response,
             Err(error) => {
-                self.plugin_failure.get_or_insert_with(|| error.to_string());
+                super::plugin::record_failure(
+                    &mut self.plugin_failure,
+                    rule.id(),
+                    "hcn_repress",
+                    error,
+                );
                 return Some(JudgeOutcome::default());
             }
         };

@@ -535,6 +535,7 @@ impl WinitApp {
             }),
             jobs: AppJobs {
                 config_saver: config_saver::ConfigSaver::new(),
+                library_writer: library_writer::LibraryWriter::new(),
                 profile_change: None,
                 ir_sync: None,
                 ir_manual: ir_manual_handle,

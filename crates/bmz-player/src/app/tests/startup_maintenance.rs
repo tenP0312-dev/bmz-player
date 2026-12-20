@@ -35,7 +35,16 @@ fn finish_unchanged_scan(app: &mut WinitApp, roots: &[PathEntry]) {
         download_dirs: Vec::new(),
     });
     tx.send(Ok(SongScanResult { report: Default::default(), downloaded: Vec::new() })).unwrap();
-    app.poll_pending_song_scan();
+    // Removing obsolete registrations runs on the library writer.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        app.poll_pending_song_scan();
+        if app.jobs.song_scan.pending.is_none() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "scan did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 #[test]
@@ -74,6 +83,10 @@ fn startup_scan_refreshes_removed_root_even_when_no_charts_changed() {
     app.boot.app_config.songs.roots.clear();
     app.save_app_config_now().unwrap();
     app.publish_song_scope().unwrap();
+    while app.jobs.library_writer.has_pending_publish() {
+        app.poll_library_writes();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     finish_unchanged_scan(&mut app, &roots);
     wait_for_select_list(&mut app);
     assert!(!contains_root(&app));

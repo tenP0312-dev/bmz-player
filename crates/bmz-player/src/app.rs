@@ -218,6 +218,7 @@ mod course_flow_start;
 #[path = "app/course_metrics_state.rs"]
 mod course_metrics_state;
 mod difficulty_table_memberships;
+mod library_writer;
 pub(crate) use difficulty_table_memberships::{
     ChartTableHashes, load_memberships as load_difficulty_table_memberships,
 };

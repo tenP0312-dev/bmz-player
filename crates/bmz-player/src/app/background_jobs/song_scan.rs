@@ -135,11 +135,26 @@ impl SongScanRuntime {
 }
 
 impl WinitApp {
-    pub(in crate::app) fn publish_song_scope(&self) -> Result<()> {
-        self.boot.library_db.set_configured_song_roots(&crate::songs_cmd::configured_library_roots(
-            &self.boot.app_config,
-            &self.boot.app_paths,
-        ))
+    /// Hands the configured song roots to the library writer, so a scan holding the
+    /// SQLite write lock never stalls the window thread. The result is picked up in
+    /// `poll_library_writes`; a failure is logged there.
+    pub(in crate::app) fn publish_song_scope(&mut self) -> Result<()> {
+        let roots =
+            crate::songs_cmd::configured_library_roots(&self.boot.app_config, &self.boot.app_paths);
+        let result = self.jobs.library_writer.submit(&self.boot.app_paths.library_db, move |db| {
+            db.set_configured_song_roots(&roots)
+        });
+        self.jobs.library_writer.track_publish(result);
+        Ok(())
+    }
+
+    /// Picks up finished library writes. A published scope changes what Select shows.
+    pub(in crate::app) fn poll_library_writes(&mut self) {
+        let (succeeded, failed) = self.jobs.library_writer.take_finished_publishes();
+        if succeeded + failed != 0 {
+            self.invalidate_select_folder_summaries();
+            self.reload_select_items();
+        }
     }
 
     fn song_scan_error(&mut self, error: &anyhow::Error) {
@@ -202,9 +217,7 @@ impl WinitApp {
         let library_roots = match scope {
             SongScanScope::Paths | SongScanScope::Downloads => None,
             SongScanScope::Library => {
-                if let Err(error) =
-                    self.save_app_config_now().and_then(|()| self.publish_song_scope())
-                {
+                if let Err(error) = self.save_app_config_now() {
                     self.song_scan_error(&error);
                     return;
                 }
@@ -251,13 +264,12 @@ impl WinitApp {
             .collect();
         let download_ids = downloads.iter().map(|(id, _)| *id).collect();
         let download_dirs = downloads.iter().map(|(_, result)| result.scan_path.clone()).collect();
-        // Publish roots only after the FIFO admits this scan, never while an
-        // earlier scan owns the SQLite writer on its background thread.
-        if !downloads.is_empty()
-            && let Err(error) = self.publish_song_scope()
-        {
-            tracing::error!(%error, "failed to publish downloaded song roots");
-        }
+        // Roots are published on the scan thread, after the FIFO admits this scan and
+        // before it reads the scope: never while an earlier scan owns the SQLite writer,
+        // and never on the window thread.
+        let publish_roots = (scope == SongScanScope::Library || !downloads.is_empty()).then(|| {
+            crate::songs_cmd::configured_library_roots(&self.boot.app_config, &self.boot.app_paths)
+        });
         let pending = PendingSongScan {
             finished: rx,
             progress: Arc::downgrade(&worker_progress),
@@ -277,6 +289,9 @@ impl WinitApp {
                     let result = (|| -> Result<SongScanResult> {
                         migrate_library_db(&library_db_path)?;
                         let mut library_db = LibraryDatabase::open(&library_db_path)?;
+                        if let Some(roots) = &publish_roots {
+                            library_db.set_configured_song_roots(roots)?;
+                        }
                         let report = scan_songs_with_pause(
                             &mut library_db,
                             &roots,
@@ -320,43 +335,127 @@ impl WinitApp {
     }
 
     pub(in crate::app) fn poll_pending_song_scan(&mut self) {
+        // The removal of obsolete registrations runs on the library writer: it waits for
+        // the write lock and walks every chart file, which must not stall a frame.
+        if let Some(finishing) = self.jobs.song_scan.finishing.take() {
+            let removed = match finishing.reconcile.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.jobs.song_scan.finishing = Some(finishing);
+                    return;
+                }
+                Ok(removed) => removed,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Err(anyhow::anyhow!("library write worker stopped"))
+                }
+            };
+            if let Some(pending) = self.jobs.song_scan.pending.take() {
+                self.finish_song_scan(pending, finishing.result, Some(removed));
+            }
+            return;
+        }
         let Some(pending) = self.jobs.song_scan.pending.take() else {
             return;
         };
         let mut keep_pending = true;
         match pending.finished.try_recv() {
             Ok(Ok(result)) => {
+                let Some(roots) = &pending.library_roots else {
+                    self.finish_song_scan(pending, result, None);
+                    return;
+                };
+                let current = crate::songs_cmd::configured_library_roots(
+                    &self.boot.app_config,
+                    &self.boot.app_paths,
+                );
+                // Read back what queued saves have written, not an older file.
+                self.jobs.config_saver.flush();
+                let saved = (|| -> Result<Vec<PathEntry>> {
+                    let saved =
+                        crate::config::load::load_app_config(&self.boot.app_paths.config_toml)?;
+                    let saved =
+                        crate::songs_cmd::configured_library_roots(&saved, &self.boot.app_paths);
+                    anyhow::ensure!(
+                        same_song_scan_roots(roots, &current)
+                            && same_song_scan_roots(roots, &saved),
+                        "song roots changed during scan; rescan again to remove obsolete registrations"
+                    );
+                    Ok(saved)
+                })();
+                match saved {
+                    Ok(saved) => {
+                        let reconcile = self
+                            .jobs
+                            .library_writer
+                            .submit(&self.boot.app_paths.library_db, move |db| {
+                                db.reconcile_configured_song_roots(&saved)
+                            });
+                        self.jobs.song_scan.finishing =
+                            Some(FinishingSongScan { result, reconcile });
+                        self.jobs.song_scan.pending = Some(pending);
+                    }
+                    Err(error) => self.finish_song_scan(pending, result, Some(Err(error))),
+                }
+                return;
+            }
+            Ok(Err(error)) => {
+                let mut ids = pending.download_ids.clone();
+                for dir in &pending.download_dirs {
+                    ids.extend(crate::song_download::attach_download_registrations(
+                        &mut self.jobs.download_registrations,
+                        dir,
+                    ));
+                }
+                for id in &ids {
+                    self.jobs.chart_downloads.finish_scan(*id, &[], Some(&format!("{error:#}")));
+                }
+                self.song_scan_error(&error);
+                keep_pending = false;
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                let mut ids = pending.download_ids.clone();
+                for dir in &pending.download_dirs {
+                    ids.extend(crate::song_download::attach_download_registrations(
+                        &mut self.jobs.download_registrations,
+                        dir,
+                    ));
+                }
+                for id in &ids {
+                    self.jobs.chart_downloads.finish_scan(
+                        *id,
+                        &[],
+                        Some("scan worker disconnected"),
+                    );
+                }
+                self.song_scan_error(&anyhow::anyhow!("song scan worker disconnected"));
+                keep_pending = false;
+            }
+        }
+        if keep_pending {
+            self.jobs.song_scan.pending = Some(pending);
+        }
+    }
+
+    /// Reports a finished scan. `removed` is the outcome of removing obsolete
+    /// registrations, or `None` for a scan that does not own the library roots.
+    fn finish_song_scan(
+        &mut self,
+        pending: PendingSongScan,
+        result: SongScanResult,
+        removed: Option<Result<usize>>,
+    ) {
+        {
+            {
                 let mut report = result.report;
                 let mut roots_reconciled = false;
                 let mut cleanup_error = None;
-                if let Some(roots) = &pending.library_roots {
-                    let current = crate::songs_cmd::configured_library_roots(
-                        &self.boot.app_config,
-                        &self.boot.app_paths,
-                    );
-                    // Read back what queued saves have written, not an older file.
-                    self.jobs.config_saver.flush();
-                    let cleanup = (|| -> Result<usize> {
-                        let saved =
-                            crate::config::load::load_app_config(&self.boot.app_paths.config_toml)?;
-                        let saved = crate::songs_cmd::configured_library_roots(
-                            &saved,
-                            &self.boot.app_paths,
-                        );
-                        anyhow::ensure!(
-                            same_song_scan_roots(roots, &current)
-                                && same_song_scan_roots(roots, &saved),
-                            "song roots changed during scan; rescan again to remove obsolete registrations"
-                        );
-                        self.boot.library_db.reconcile_configured_song_roots(&saved)
-                    })();
-                    match cleanup {
-                        Ok(removed) => {
-                            report.summary.removed_files += removed;
-                            roots_reconciled = true;
-                        }
-                        Err(error) => cleanup_error = Some(error),
+                match removed {
+                    Some(Ok(removed)) => {
+                        report.summary.removed_files += removed;
+                        roots_reconciled = true;
                     }
+                    Some(Err(error)) => cleanup_error = Some(error),
+                    None => {}
                 }
                 tracing::info!(
                     removed_files = report.summary.removed_files,
@@ -449,44 +548,7 @@ impl WinitApp {
                 ) {
                     self.show_left_overlay_toast(message);
                 }
-                keep_pending = false;
             }
-            Ok(Err(error)) => {
-                let mut ids = pending.download_ids.clone();
-                for dir in &pending.download_dirs {
-                    ids.extend(crate::song_download::attach_download_registrations(
-                        &mut self.jobs.download_registrations,
-                        dir,
-                    ));
-                }
-                for id in &ids {
-                    self.jobs.chart_downloads.finish_scan(*id, &[], Some(&format!("{error:#}")));
-                }
-                self.song_scan_error(&error);
-                keep_pending = false;
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => {
-                let mut ids = pending.download_ids.clone();
-                for dir in &pending.download_dirs {
-                    ids.extend(crate::song_download::attach_download_registrations(
-                        &mut self.jobs.download_registrations,
-                        dir,
-                    ));
-                }
-                for id in &ids {
-                    self.jobs.chart_downloads.finish_scan(
-                        *id,
-                        &[],
-                        Some("scan worker disconnected"),
-                    );
-                }
-                self.song_scan_error(&anyhow::anyhow!("song scan worker disconnected"));
-                keep_pending = false;
-            }
-        }
-        if keep_pending {
-            self.jobs.song_scan.pending = Some(pending);
         }
     }
 }

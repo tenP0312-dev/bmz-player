@@ -317,6 +317,8 @@ pub(super) struct ResultIrScrollRuntime {
 
 pub(super) struct AppJobs {
     pub(super) config_saver: config_saver::ConfigSaver,
+    /// `library.db` writes that must not wait for a scan's write lock on the window thread.
+    pub(super) library_writer: library_writer::LibraryWriter,
     pub(super) profile_change: Option<profile_switch::PendingProfileChange>,
     pub(super) ir_sync: Option<IrSyncWorker>,
     /// 設定画面から起動する手動IR操作（一括送信・取得・キュー再送）。
@@ -498,6 +500,14 @@ pub(super) struct SongScanRuntime {
     pub(super) retry_at: Option<Instant>,
     /// Holds the running startup rescan outside Select. Other scans get an inert handle.
     pub(super) pause: crate::storage::scan::ScanPause,
+    /// A finished scan waiting for its obsolete registrations to be removed on the
+    /// library writer. `pending` stays set meanwhile, so no other scan starts.
+    pub(super) finishing: Option<FinishingSongScan>,
+}
+
+pub(super) struct FinishingSongScan {
+    pub(super) result: SongScanResult,
+    pub(super) reconcile: Receiver<Result<usize>>,
 }
 
 impl SongScanRuntime {

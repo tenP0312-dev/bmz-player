@@ -133,6 +133,26 @@ pub fn select_score_source(
     }
 }
 
+/// プレイ中・プレイ開始前の自己ベストやターゲットを読む先。内蔵ルールのプレイなら `None`
+/// （内蔵ルールの `score.db` と、渡した鍵のまま）。判定プラグインのプレイなら、そのプラグイン
+/// （と使うゲージの種類）の記録先と、区分が一定（beatoraja。記録の保存と同じ）の鍵。
+/// 内蔵ルールの記録に代わりに読むことはしない（別の判定ルールの成績が混ざるため）。
+pub fn play_score_source(
+    profile_paths: &crate::paths::ProfilePaths,
+    plugin: Option<&bmz_gameplay::plugin_rule::PluginRule>,
+    key: crate::storage::score_db::ScoreKey,
+) -> Result<Option<(PathBuf, crate::storage::score_db::ScoreKey)>> {
+    let Some(rule) = plugin else {
+        return Ok(None);
+    };
+    let path = crate::storage::judge_plugin_records::plugin_score_db_for_view(
+        profile_paths,
+        rule.id(),
+        rule.selected_gauge_kind().map(|kind| kind.id),
+    )?;
+    Ok(Some((path, key.with_rule_mode(RuleMode::Beatoraja))))
+}
+
 /// プラグインが宣言したゲージの種類（`id` の一覧と既定の `id`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DeclaredGaugeKinds {
@@ -488,6 +508,80 @@ mod tests {
         let db = crate::storage::score_db::ScoreDatabase::open_read_only(&plugin.score_db).unwrap();
         assert!(db.recent_history(10, 0).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #229: IIDX などのプラグインの成績が、内蔵ルール（LR2oraja など）のプレイの
+    /// 自己ベスト・ターゲットに出ない（逆も同じ）。プレイ中の読み先を決める `play_score_source`。
+    #[test]
+    fn play_reads_only_the_records_of_the_rule_in_use() {
+        use crate::storage::score_db::{ScoreDatabase, ScoreKey, fixture_score_record};
+        use bmz_core::clear::ClearType;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::paths::ProfilePaths {
+            root_dir: dir.path().to_path_buf(),
+            profile_toml: dir.path().join("profile.toml"),
+            collection_db: dir.path().join("collection.db"),
+            score_db: dir.path().join("score.db"),
+            network_db: dir.path().join("network.db"),
+            replay_dir: dir.path().join("replay"),
+        };
+        let chart = [9; 32];
+        let key_of = |rule| {
+            ScoreKey::new(chart, crate::ln_policy::LnScorePolicy::ForceLn).with_rule_mode(rule)
+        };
+        let rule = test_support::fixed_window_rule();
+
+        // 内蔵ルールの `score.db`：LR2oraja の自己ベスト 1000。
+        crate::storage::migration::migrate_score_db(&paths.score_db).unwrap();
+        let mut builtin = ScoreDatabase::open(&paths.score_db).unwrap();
+        let mut lr2 = fixture_score_record(1000, ClearType::Hard);
+        lr2.chart_sha256 = chart;
+        lr2.rule_mode = RuleMode::Lr2Oraja.as_str().into();
+        builtin.insert_score(&lr2).unwrap();
+
+        // プラグインの記録先：同じ譜面で 1800。区分は beatoraja で一定。
+        let meta = crate::storage::judge_plugin_records::PluginRecordMeta::from_rule(&rule);
+        let mut store =
+            crate::storage::judge_plugin_records::open_plugin_record_store(&paths, &meta, 1)
+                .unwrap();
+        let mut iidx = fixture_score_record(1800, ClearType::Normal);
+        iidx.chart_sha256 = chart;
+        iidx.rule_mode = RuleMode::Beatoraja.as_str().into();
+        store.db.insert_score(&iidx).unwrap();
+        drop(store);
+
+        let best_ex = |source: Option<(PathBuf, ScoreKey)>, key: ScoreKey| {
+            let (path, key) = source.unwrap_or((paths.score_db.clone(), key));
+            ScoreDatabase::open_read_only(&path).unwrap().best_ex_score(key).unwrap()
+        };
+
+        // LR2oraja のプレイ：プラグインの 1800 は見えない。
+        let key = key_of(RuleMode::Lr2Oraja);
+        let source = play_score_source(&paths, None, key).unwrap();
+        assert!(source.is_none(), "a built-in rule keeps reading score.db");
+        assert_eq!(best_ex(source, key), Some(1000));
+
+        // プラグインのプレイ：プロファイルが LR2oraja でも、プラグインの記録だけを見る。
+        let source = play_score_source(&paths, Some(&rule), key).unwrap();
+        let (path, plugin_key) = source.clone().unwrap();
+        assert_eq!(path, dir.path().join("judges/fixed-window/score.db"));
+        assert_eq!(plugin_key.rule_mode, RuleMode::Beatoraja);
+        assert_eq!(best_ex(source, key), Some(1800));
+
+        // 内蔵ルールの記録が無い曲でも、プラグインのプレイは内蔵ルールの記録へ落ちない。
+        let other = ScoreKey::new([1; 32], crate::ln_policy::LnScorePolicy::ForceLn)
+            .with_rule_mode(RuleMode::Lr2Oraja);
+        builtin
+            .insert_score(&{
+                let mut r = fixture_score_record(500, ClearType::Easy);
+                r.chart_sha256 = [1; 32];
+                r.rule_mode = RuleMode::Beatoraja.as_str().into();
+                r
+            })
+            .unwrap();
+        let source = play_score_source(&paths, Some(&rule), other).unwrap();
+        assert_eq!(best_ex(source, other), None);
     }
 
     #[test]

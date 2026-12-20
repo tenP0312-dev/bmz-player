@@ -665,14 +665,16 @@ fn infer_timer_field(
     Ok(false)
 }
 
-/// `$.image[N]` / `$.value[N]` / `$.floatvalue[N]` / `$.scenes[N]`: objects whose own `timer`
+/// `$.image[N]` / `$.value[N]` / `$.floatvalue[N]` / `$.graph[N]` / `$.slider[N]` / `$.scenes[N]`: objects whose own `timer`
 /// drives their animation, rather than a destination.
 fn is_object_timer_path(path: &str) -> bool {
-    ["$.image[", "$.value[", "$.floatvalue[", "$.scenes["].into_iter().any(|prefix| {
-        path.strip_prefix(prefix)
-            .and_then(|rest| rest.strip_suffix(']'))
-            .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
-    })
+    ["$.image[", "$.value[", "$.floatvalue[", "$.graph[", "$.slider[", "$.scenes["].into_iter().any(
+        |prefix| {
+            path.strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(']'))
+                .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+        },
+    )
 }
 
 /// `$.destination[N]` itself, not a nested `dst` frame.

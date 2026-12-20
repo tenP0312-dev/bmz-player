@@ -71,6 +71,9 @@ pub struct SkinGraphDef {
     pub divy: i32,
     #[serde(default)]
     pub timer: Option<i32>,
+    /// Lua `timer = function()` (runtime callback expression). Takes precedence over `timer`.
+    #[serde(default)]
+    pub timer_expr: String,
     #[serde(default)]
     pub cycle: i32,
     #[serde(default = "default_graph_angle")]

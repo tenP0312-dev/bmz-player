@@ -102,3 +102,49 @@ fn scene_timer_functions_and_fields_survive_lua_conversion() {
     assert!(scene.timer.is_some() || scene.timer_expr.starts_with("bmz:lua_timer_callback:"));
     assert_eq!(loaded.document.scenes[1].timer, Some(41));
 }
+
+#[test]
+fn graph_and_slider_timer_functions_become_runtime_callbacks() {
+    let root = unique_test_dir("bmz-skin-lua-graph-slider-timers");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("play7.luaskin"),
+        r#"
+local count = 0
+return {
+    type = 0,
+    graph = {
+        { id = "bar", src = 1, x = 0, y = 0, w = 10, h = 10, divx = 2, cycle = 100, type = 111,
+          timer = function() count = count + 1; return 1000000 end },
+    },
+    slider = {
+        { id = "knob", src = 1, x = 0, y = 0, w = 10, h = 10, divx = 2, cycle = 100, angle = 0,
+          range = 10, type = 1,
+          timer = function() count = count + 1; return 2000000 end },
+    },
+    destination = {
+        { id = "bar", dst = {{ x = 0, y = 0, w = 10, h = 10 }} },
+        { id = "knob", dst = {{ x = 0, y = 0, w = 10, h = 10 }} },
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let loaded = load_lua_skin(
+        &root.join("play7.luaskin"),
+        SkinKind::Play,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+    )
+    .unwrap();
+
+    let messages = loaded.warnings.iter().map(|w| w.message.as_str()).collect::<Vec<_>>();
+    assert!(messages.iter().all(|m| !m.contains("unsupported field")), "{messages:?}");
+    let graph = &loaded.document.graph[0];
+    assert!(graph.timer.is_none());
+    assert!(graph.timer_expr.starts_with("bmz:lua_timer_callback:"), "{}", graph.timer_expr);
+    let slider = &loaded.document.slider[0];
+    assert!(slider.timer.is_none());
+    assert!(slider.timer_expr.starts_with("bmz:lua_timer_callback:"), "{}", slider.timer_expr);
+}

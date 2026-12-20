@@ -56,7 +56,10 @@ macro_rules! skin_document_render_graph_image_methods {
             let divx = slider.divx.max(1).min(source_rect_width);
             let divy = slider.divy.max(1).min(source_rect_height);
             let frame_count = i64::from(divx) * i64::from(divy);
-            let source_elapsed_ms = skin_timer_elapsed_ms(slider.timer, state).unwrap_or(0).max(0);
+            let source_elapsed_ms =
+                object_timer_elapsed_ms(slider.timer, &slider.timer_expr, state)
+                    .unwrap_or(0)
+                    .max(0);
             let source_frame = skin_source_image_animation_frame_index(
                 frame_count,
                 slider.cycle,
@@ -212,10 +215,13 @@ macro_rules! skin_document_render_graph_image_methods {
             let divy = graph.divy.max(1);
             let cell_w = graph_w / divx;
             let cell_h = graph_h / divy;
-            let source_elapsed_ms =
-                skin_timer_elapsed_ms(graph.timer.filter(|timer| *timer > 0), state)
-                    .unwrap_or(0)
-                    .max(0);
+            let source_elapsed_ms = object_timer_elapsed_ms(
+                graph.timer.filter(|timer| *timer > 0),
+                &graph.timer_expr,
+                state,
+            )
+            .unwrap_or(0)
+            .max(0);
             let source_frame = skin_source_image_animation_frame_index(
                 i64::from(divx) * i64::from(divy),
                 graph.cycle,

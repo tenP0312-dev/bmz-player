@@ -1,8 +1,8 @@
 //! avdevice（avfoundation / dshow / v4l2）で実際にカメラを開く。
 
 use std::ffi::{CString, c_int, c_void};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ffmpeg::format::Pixel;
@@ -98,7 +98,15 @@ fn open(
         deadline_ms: AtomicU64::new(0),
     });
     // 開く条件を順に試す。macOS 以外は1回だけ（指定どおりの大きさと FPS）。
-    let attempts = open_attempts(settings, cfg!(target_os = "macos"));
+    let mut attempts = open_attempts(settings, cfg!(target_os = "macos"));
+    // 前回成功した条件を最初に試す。対応しない条件を毎回試すと、avfoundation が
+    // 対応モード一覧を大量にログへ出すため。
+    let memo_key =
+        (path.to_string_lossy().into_owned(), settings.width, settings.height, settings.fps);
+    if let Some(known) = remembered_attempt(&memo_key) {
+        attempts.retain(|a| *a != known);
+        attempts.insert(0, known);
+    }
     let mut last_error = String::new();
     let mut opened = None;
     for (index, attempt) in attempts.iter().enumerate() {
@@ -108,6 +116,7 @@ fn open(
                 if index > 0 {
                     tracing::info!(?attempt, "指定と異なる条件でカメラを開きました");
                 }
+                remember_attempt(memo_key.clone(), attempt.clone());
                 opened = Some(input);
                 break;
             }
@@ -149,6 +158,23 @@ fn open(
         interrupt,
         stall_timeout: timings.stall_timeout,
     }))
+}
+
+type AttemptKey = (String, u32, u32, u32);
+
+/// 開けた条件の記憶（プロセス内）。開き直しで失敗する条件を再び試さないために使う。
+static OPENED_ATTEMPTS: Mutex<Vec<(AttemptKey, OpenAttempt)>> = Mutex::new(Vec::new());
+
+fn remembered_attempt(key: &AttemptKey) -> Option<OpenAttempt> {
+    let list = OPENED_ATTEMPTS.lock().ok()?;
+    list.iter().find(|(k, _)| k == key).map(|(_, a)| a.clone())
+}
+
+fn remember_attempt(key: AttemptKey, attempt: OpenAttempt) {
+    if let Ok(mut list) = OPENED_ATTEMPTS.lock() {
+        list.retain(|(k, _)| *k != key);
+        list.push((key, attempt));
+    }
 }
 
 /// カメラを開く1回分の条件。`None` はオプションを渡さない（デバイスの既定に任せる）。
@@ -256,11 +282,13 @@ impl FrameSource for Source {
         self.interrupt.arm(self.stall_timeout);
         let mut packet = ffmpeg::Packet::empty();
         loop {
-            match packet.read(&mut self.input) {
-                Ok(()) => {}
-                Err(ffmpeg::Error::Eof) => return Err("カメラの映像が終了しました".to_string()),
-                Err(error) => return Err(format!("カメラから読み取れません: {error}")),
-            }
+            let interrupt = &self.interrupt;
+            let input = &mut self.input;
+            read_retrying_eagain(
+                || packet.read(input),
+                || interrupt.should_abort(),
+                std::thread::sleep,
+            )?;
             if packet.stream() != self.stream_index {
                 continue;
             }
@@ -272,6 +300,35 @@ impl FrameSource for Source {
                 return self.convert(&decoded).map(Some);
             }
             return Ok(None);
+        }
+    }
+}
+
+/// EAGAIN のときに読み直すまでの待ち。ビジーループにしない。
+const EAGAIN_RETRY_WAIT: Duration = Duration::from_millis(2);
+
+fn is_eagain(error: &ffmpeg::Error) -> bool {
+    matches!(error, ffmpeg::Error::Other { errno } if *errno == libc::EAGAIN)
+}
+
+/// 1パケット読む。avfoundation はフレーム未到着だと EAGAIN を返すため、
+/// 中断・タイムアウト（`should_abort`）になるまで短く待って読み直す。
+fn read_retrying_eagain(
+    mut read: impl FnMut() -> Result<(), ffmpeg::Error>,
+    should_abort: impl Fn() -> bool,
+    wait: impl Fn(Duration),
+) -> Result<(), String> {
+    loop {
+        match read() {
+            Ok(()) => return Ok(()),
+            Err(ffmpeg::Error::Eof) => return Err("カメラの映像が終了しました".to_string()),
+            Err(error) if is_eagain(&error) => {
+                if should_abort() {
+                    return Err("カメラからフレームが届きません（タイムアウト）".to_string());
+                }
+                wait(EAGAIN_RETRY_WAIT);
+            }
+            Err(error) => return Err(format!("カメラから読み取れません: {error}")),
         }
     }
 }
@@ -357,6 +414,57 @@ mod tests {
         let attempts = open_attempts(&settings(1280, 720, 60), true);
         let sizes: Vec<_> = attempts.iter().filter_map(|a| a.size).collect();
         assert_eq!(sizes[2], (1024, 576));
+    }
+
+    #[test]
+    fn eagain_is_retried_until_a_packet_arrives() {
+        let mut calls = 0;
+        let waits = std::cell::Cell::new(0);
+        let result = read_retrying_eagain(
+            || {
+                calls += 1;
+                if calls < 4 { Err(ffmpeg::Error::Other { errno: libc::EAGAIN }) } else { Ok(()) }
+            },
+            || false,
+            |d| {
+                assert_eq!(d, EAGAIN_RETRY_WAIT);
+                waits.set(waits.get() + 1);
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(waits.get(), 3);
+    }
+
+    #[test]
+    fn eagain_stops_at_timeout_or_interrupt() {
+        let result = read_retrying_eagain(
+            || Err(ffmpeg::Error::Other { errno: libc::EAGAIN }),
+            || true,
+            |_| {},
+        );
+        assert!(result.unwrap_err().contains("タイムアウト"));
+    }
+
+    #[test]
+    fn other_read_errors_stay_fatal() {
+        let result = read_retrying_eagain(|| Err(ffmpeg::Error::Eof), || false, |_| {});
+        assert!(result.unwrap_err().contains("終了"));
+        let result = read_retrying_eagain(
+            || Err(ffmpeg::Error::Other { errno: libc::EIO }),
+            || false,
+            |_| {},
+        );
+        assert!(result.unwrap_err().contains("読み取れません"));
+    }
+
+    #[test]
+    fn remembered_attempt_round_trips() {
+        let key = ("dev".to_string(), 1, 2, 3);
+        assert_eq!(remembered_attempt(&key), None);
+        let attempt =
+            OpenAttempt { size: Some((640, 480)), fps: Some(60), pixel_format: Some("uyvy422") };
+        remember_attempt(key.clone(), attempt.clone());
+        assert_eq!(remembered_attempt(&key), Some(attempt));
     }
 
     /// カメラが無い環境でも、開けないだけで落ちない。

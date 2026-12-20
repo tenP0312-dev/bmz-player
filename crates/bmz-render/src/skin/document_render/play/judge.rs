@@ -128,17 +128,16 @@ macro_rules! skin_document_render_play_judge_public_methods {
             }
             let image = self.image.iter().find(|image| image.id == image_destination.id)?;
             let source = resolve_document_source(sources, &image.src)?;
-            let uv = if image_destination.lr2_timing {
-                skin_image_texture_region_for_destination(
-                    image,
-                    image_destination,
-                    source.source_size,
-                    state,
-                    skin_image_pixel_rect(image),
-                )
-            } else {
-                skin_image_texture_region(image, source.source_size, image_elapsed_ms)
-            };
+            // beatoraja `SkinSourceImage` advances `cycle` from the image's own timer, or
+            // from the scene clock when it has none. The judge timer only positions the
+            // destination, so consecutive judgements must not restart the frame animation.
+            let uv = skin_image_texture_region_for_destination(
+                image,
+                image_destination,
+                source.source_size,
+                state,
+                skin_image_pixel_rect(image),
+            );
             let mut items = Vec::new();
             if let Some(uv) = uv {
                 let (rect, uv) = stretch_skin_image_geometry(
@@ -183,18 +182,17 @@ macro_rules! skin_document_render_play_judge_public_methods {
                 } else {
                     SignedNumberRender::Unsigned
                 };
-                let source_elapsed = if number_destination.lr2_timing {
-                    self.value
-                        .iter()
-                        .find(|value| value.id == number_destination.id)
-                        .and_then(|value| {
-                            object_timer_elapsed_ms(value.timer, &value.timer_expr, state)
-                        })
-                        .unwrap_or(0)
-                        .max(0)
-                } else {
-                    number_elapsed_ms.unwrap_or(elapsed_ms)
-                };
+                // Digit `cycle` follows the value's own timer or the scene clock, as in
+                // beatoraja `SkinNumber`; the judge timer only moves the destination.
+                let source_elapsed = self
+                    .value
+                    .iter()
+                    .find(|value| value.id == number_destination.id)
+                    .and_then(|value| {
+                        object_timer_elapsed_ms(value.timer, &value.timer_expr, state)
+                    })
+                    .unwrap_or(0)
+                    .max(0);
                 let mut digits = self.value_number_render_items(
                     &number_destination.id,
                     combo as i64,
@@ -234,8 +232,12 @@ macro_rules! skin_document_render_play_judge_methods {
             let judge_image_index = judge_image_index(judge)?;
             let judge_def = self.judge.first()?;
             let region = judge_def.index.clamp(0, MAX_JUDGE_REGIONS as i32 - 1) as usize;
-            let mut state =
-                SkinDrawState { skin_offsets: *skin_offsets, ..SkinDrawState::default() };
+            // Fixture clock: the judgement starts with the scene, so scene time equals its age.
+            let mut state = SkinDrawState {
+                skin_offsets: *skin_offsets,
+                elapsed_ms,
+                ..SkinDrawState::default()
+            };
             state.judge_ms[region] = Some(elapsed_ms);
             state.judge_index[region] = Some(judge_image_index);
             state.judge_combo[region] = combo;

@@ -653,6 +653,7 @@ fn graph_fill_dimensions_scales_lua_chart_graph_by_dst_multiplier() {
         divx: 1,
         divy: 1,
         timer: None,
+        timer_expr: String::new(),
         cycle: 0,
         angle: 0,
         graph_type: 0,

@@ -380,3 +380,63 @@ fn skin_document_renders_judge_destination_insert() {
                 ..
             } if approx_eq(x, 0.23) && approx_eq(y, 0.55)));
 }
+
+fn judge_flicker_document() -> (SkinDocument, HashMap<String, SkinDocumentTexture>) {
+    let document: SkinDocument = serde_json::from_str(
+        r#"
+        {
+            "type": 0,
+            "w": 100,
+            "h": 100,
+            "source": [{ "id": 1, "path": "judge.png" }],
+            "image": [
+                { "id": "judge-pg", "src": 1, "x": 0, "y": 0, "w": 100, "h": 10, "divx": 2, "cycle": 100 }
+            ],
+            "judge": [{
+                "id": "judge",
+                "images": [
+                    { "id": "judge-pg", "timer": 46,
+                      "dst": [{ "time": 0, "x": 10, "y": 10, "w": 20, "h": 10 }, { "time": 500 }] }
+                ]
+            }]
+        }
+        "#,
+    )
+    .unwrap();
+    let sources = HashMap::from([(
+        "1".to_string(),
+        SkinDocumentTexture {
+            source_id: "1".to_string(),
+            texture: SkinTextureId(42),
+            source_size: SkinImageSize { width: 100.0, height: 100.0 },
+        },
+    )]);
+    (document, sources)
+}
+
+fn judge_flicker_uv_x(scene_ms: i32, judge_ms: i32) -> f32 {
+    let (document, sources) = judge_flicker_document();
+    let mut state = SkinDrawState { elapsed_ms: scene_ms, ..SkinDrawState::default() };
+    state.judge_ms[0] = Some(judge_ms);
+    state.judge_index[0] = Some(0);
+    let items = document
+        .judge_render_items_for_def(&document.judge[0], 0, 0, judge_ms, &sources, &state)
+        .unwrap();
+    match items[0] {
+        SkinRenderItem::Image { uv, .. } => uv.x,
+        _ => panic!("expected an image"),
+    }
+}
+
+/// beatoraja `SkinSourceImage` selects the `cycle` frame from the scene clock (the image has no
+/// own timer), so a fresh PGREAT every few milliseconds must not pin the flicker to frame 0.
+#[test]
+fn judge_image_cycle_follows_the_scene_clock_not_the_judge_timer() {
+    // The judge timer restarted just now (10 ms) while the scene clock sits in the second half
+    // of the 100 ms cycle: the second frame is shown.
+    assert!(approx_eq(judge_flicker_uv_x(60, 10), 0.5));
+    // Same judge age, scene clock in the first half: the first frame.
+    assert!(approx_eq(judge_flicker_uv_x(10, 10), 0.0));
+    // A different judge age with the same scene clock gives the same frame.
+    assert!(approx_eq(judge_flicker_uv_x(60, 40), 0.5));
+}

@@ -379,6 +379,9 @@ fn normalize_note_ln_type_fields(
             let Some(map) = note.as_object_mut() else {
                 continue;
             };
+            // bms-rs requires `l` and `c`; beatoraja treats a missing one as 0 / false.
+            map.entry("l").or_insert_with(|| serde_json::Value::from(0));
+            map.entry("c").or_insert_with(|| serde_json::Value::Bool(false));
             let Some(value) = map.get("t").cloned() else {
                 continue;
             };
@@ -610,6 +613,37 @@ mod tests {
         let PreparedBmson { text: sanitized, .. } = prepare_bmson_text(json).unwrap();
         let bmson = parse_bmson(&sanitized).bmson.unwrap();
         assert_eq!(bmson.sound_channels[0].notes[0].t, Some(LnMode::Cn));
+    }
+
+    #[test]
+    fn bmson_notes_without_l_and_c_import_like_explicit_defaults() {
+        let head = r#"{"version":"1.0.0","info":{"title":"t","artist":"a","genre":"g","level":1,"init_bpm":120,"resolution":240,"mode_hint":"beat-7k"},"sound_channels":[{"name":"key.wav","notes":["#;
+        let tail = "]}]}";
+        let omitted =
+            format!(r#"{head}{{"x":1,"y":0}},{{"x":2,"y":240}},{{"x":3,"y":480,"l":240}}{tail}"#);
+        let explicit = format!(
+            r#"{head}{{"x":1,"y":0,"l":0,"c":false}},{{"x":2,"y":240,"l":0,"c":false}},{{"x":3,"y":480,"l":240,"c":false}}{tail}"#
+        );
+        let a = import_bmson_text(&omitted).expect("omitted l/c must import");
+        let b = import_bmson_text(&explicit).unwrap();
+        assert!(a.objects.len() >= 3);
+        assert_eq!(a.objects.len(), b.objects.len());
+        assert_eq!(format!("{:?}", a.objects), format!("{:?}", b.objects));
+    }
+
+    #[test]
+    fn bmson_identity_hashes_original_bytes_when_l_and_c_are_omitted() {
+        let text = r#"{"version":"1.0.0","info":{"title":"t","artist":"a","genre":"g","level":1,"init_bpm":120,"resolution":240,"mode_hint":"beat-7k"},"sound_channels":[{"name":"key.wav","notes":[{"x":1,"y":0}]}]}"#;
+        let result = crate::import::import_chart_bytes_with_random_source(
+            Path::new("omitted.bmson"),
+            text.as_bytes(),
+            crate::import::BmsRandomSource::Seed(None),
+            false,
+        )
+        .expect("import");
+        let expected = compute_chart_identity(text.as_bytes());
+        assert_eq!(result.chart.identity.file_sha256, expected.file_sha256);
+        assert_eq!(result.chart.identity.file_md5, expected.file_md5);
     }
 
     #[test]

@@ -301,7 +301,7 @@ bmz-player songs import-beatoraja ~/beatoraja --dry-run --map /Volumes/BMS/songs
 - 書く表と順番は普通の取り込みと同じです：`chart_files` → `charts` → `chart_file_links` →
   `chart_analysis`（`songinfo.db`に行があるときだけ）。500件ずつ1トランザクションで書きます。
   行数が多く、DBがほぼ空のときは、スキャンと同じ`BulkIndexScan`で検索用インデックスを外し、最後に作り直します。
-- 仮の印は`charts.import_version = -1`（`chart_analysis.analysis_version`も-1）です。今の版（13）より小さい値です。
+- 仮の印は`charts.import_version = -1`（`chart_analysis.analysis_version`も-1）です。今の版（15）より小さい値です。
   **普通のスキャン（`songs load`・起動時・設定からの更新）は、仮の行を読み直しません。**
   大きさ・更新時刻が同じ仮の行はskipします。ファイルが変わった仮の行は、今までどおり解析して本登録にします。
   強制スキャン（`songs reload`）は全部読み直します。migrationは足していません。

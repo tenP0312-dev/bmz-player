@@ -199,7 +199,13 @@ fn advance_session_frame_inner<const DEVICE_INPUT: bool>(
         }
         let finish_clock =
             if session.scoring_closed_at.is_some() { times.audio_now } else { score_now };
-        if session.state == PlayState::Playing && playback_deadline_passed(session, finish_clock) {
+        // 「最後のノーツで終える」は採点が確定済み（全ノーツ消化済み）のときだけ早める。
+        // 未消化ノーツが残る BPM 反映の FAILED 経路は、従来どおり期限だけで判断する。
+        let end_at_last_note =
+            session.end_play_at_last_note && session.natural_result_settled_at.is_some();
+        if session.state == PlayState::Playing
+            && (end_at_last_note || playback_deadline_passed(session, finish_clock))
+        {
             if session.judge.is_exhausted(&session.chart) {
                 session.state = PlayState::Finished;
             } else if session.timing_map.bpm_reflection_at(times.audio_now).is_some() {

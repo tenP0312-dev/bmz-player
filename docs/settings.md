@@ -456,9 +456,11 @@ EXTRA NOTE DEPTHは、BGMから配置できるノーツのうち曲全体で何�
 | 項目 | ONにしたときの動作 |
 | --- | --- |
 | RESULT WAIT / BGM・BGAの最終配置までリザルトを待機 | 通常の終了を、最後のノート・BGM・通常のBGAレイヤーの配置から、譜面の時刻で5秒後まで延ばします。PCMファイルの再生の完了を検出する設定ではありません |
+| END AT LAST NOTE / 最後のノーツで終える | 全ノーツの採点が確定した時点で、BGM・BGAの残りと5秒の余白を待たずにリザルトへ進みます。RESULT WAITがONでもこちらを優先します。採点・スコア・IRは変わりません |
 | MISSLAYER GOOD CLEAR / GOOD以上でミスレイヤーを解除 | PGREAT・GREAT・GOODでミスBGAをすぐ解除します。次のBAD・POORで再び表示します |
 | MISS KEYSOUND / 見逃しPOOR時にキー音を再生 | 打鍵せずに見逃した通常のノート・LNの始点と、離さずに見逃したCN / HCNの終点のキー音を、POORが確定したときに再生します |
 
+- END AT LAST NOTEは、通常プレイ・Autoplay・Replay・コースに適用し、プラクティスでは使いません。内蔵ルールと判定プラグインのどちらでも、プレイ中の更新が同じ終了条件で判定します。
 - RESULT WAITは、通常プレイ・Autoplay・Replay・コースに適用します。
 - プラクティスの区間の終了、Escなどの手動での終了、途中でのFAILEDでは、待機を延ばしません。ミスBGAだけの配置や、使われていない音声の定義でも延ばしません。
 - MISS KEYSOUNDは、空POORや早く離したことによるPOORでは追加で鳴らしません。CN / HCNの始点の見逃しによる2つのPOORでは、始点の音だけを鳴らします。

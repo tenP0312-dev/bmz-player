@@ -66,6 +66,25 @@ fn end_play_at_last_note_finishes_when_scoring_settles_without_changing_the_resu
     assert_eq!(session.chart.end_time, TimeUs(0));
 }
 
+/// 実際の更新経路（`advance_session_frame`）が「最後のノーツで終える」を使うこと。
+/// `should_finish` だけを見るテストでは、更新経路が設定を無視していても通ってしまう。
+#[test]
+fn end_play_at_last_note_finishes_in_the_frame_advance_path() {
+    for enabled in [false, true] {
+        let mut session = session_with_autoplay(chart_with_keysound());
+        session.judge.process_input(&session.chart, human_press(TimeUs(0)));
+        session.result_wait_end_time = Some(TimeUs(8_000_000));
+        session.end_play_at_last_note = enabled;
+        session.state = PlayState::Playing;
+        session.audio_clock.start_output_frame = 0;
+        session.audio_clock.running = true;
+        // 5 秒の余白より十分前だが、判定窓の受付は終わっている時刻。
+        session.audio_clock.current_frame.store(1_000 * 48, std::sync::atomic::Ordering::Relaxed);
+        advance_session_frame(&mut session, &mut TestAudio::default());
+        assert_eq!(session.state == PlayState::Finished, enabled, "enabled={enabled}");
+    }
+}
+
 #[test]
 fn miss_keysound_does_not_escape_display_only_or_viewer_seek_boundaries() {
     for seek in [false, true] {

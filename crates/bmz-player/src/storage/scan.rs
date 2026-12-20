@@ -172,6 +172,8 @@ mod link_tests;
 #[cfg(test)]
 mod partial_scan_tests;
 mod pause;
+#[cfg(test)]
+mod stall_bench;
 
 pub use discovery::{ChartFileEntry, discover_chart_files};
 pub(crate) use discovery::{

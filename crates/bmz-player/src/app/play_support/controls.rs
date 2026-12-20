@@ -115,6 +115,28 @@ mod back_key_hold_tests {
     }
 
     #[test]
+    fn a_missed_release_does_not_carry_its_start_time_into_the_next_press() {
+        let t0 = Instant::now();
+        let hold = Duration::from_millis(1000);
+        let mut h = BackKeyHold::<u8>::default();
+        h.press(2, t0);
+        // 離した事実だけが物理状態に残り、Release は届かなかった。
+        assert!(h.discard_if_released(|_| false));
+        assert!(!h.is_active());
+        // 2秒後に押し直しても、押し切り扱いにならず、そこから1秒数える。
+        let t1 = t0 + Duration::from_secs(2);
+        h.press(4, t1);
+        assert!(!h.poll_due(t1, hold));
+        assert!(!h.poll_due(t1 + Duration::from_millis(999), hold));
+        assert!(h.poll_due(t1 + hold, hold));
+        // 押している間は捨てない。
+        h.clear();
+        h.press(2, t0);
+        assert!(!h.discard_if_released(|_| true));
+        assert!(h.is_active());
+    }
+
+    #[test]
     fn only_the_first_key_counts_and_other_releases_are_ignored() {
         let t0 = Instant::now();
         let mut h = BackKeyHold::<u8>::default();
@@ -168,6 +190,17 @@ impl<K> Default for BackKeyHold<K> {
 impl<K: PartialEq> BackKeyHold<K> {
     pub(in crate::app) fn is_active(&self) -> bool {
         self.held.is_some()
+    }
+
+    /// 数えている鍵が物理的に離されているなら、Release を取りこぼしたものとして捨てる。
+    /// 古い開始時刻のまま次の押下が押し切り扱いになるのを防ぐ。捨てたら true。
+    pub(in crate::app) fn discard_if_released(&mut self, is_held: impl Fn(&K) -> bool) -> bool {
+        if self.held.as_ref().is_some_and(|(key, _)| !is_held(key)) {
+            self.clear();
+            true
+        } else {
+            false
+        }
     }
 
     /// 押し始める。すでに数えている間は、ほかの鍵は無視する。

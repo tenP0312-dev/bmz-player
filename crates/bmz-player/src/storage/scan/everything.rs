@@ -217,6 +217,10 @@ fn add_archive_entries(
     let mut previous_position = 0;
     // Limit concurrent reads and merge in query order, including errors and loose charts.
     for batch in archive_paths.chunks(ARCHIVE_BATCH_SIZE) {
+        if pause.is_cancelled() {
+            discovery.complete = false;
+            break;
+        }
         // A pause cancels the reads and repeats them after the scan resumes.
         let results = pause.par_map(batch, |(_, path)| {
             let epoch = pause.epoch();
@@ -228,6 +232,11 @@ fn add_archive_entries(
         for ((position, path), result) in batch.iter().zip(results) {
             discovery.entries.extend(loose.by_ref().take(position - previous_position));
             previous_position = *position;
+            // Only a cancel leaves an archive unread.
+            let Some(result) = result else {
+                discovery.complete = false;
+                continue;
+            };
             match result {
                 Ok((charts, generation)) => {
                     discovery.entries.extend(charts);

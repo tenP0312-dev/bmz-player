@@ -53,6 +53,8 @@ Choose a folder for your BMS files and register it in BMZ Player.
 The added folder is loaded automatically, and its songs appear on the song select screen.
 When you add more songs later, select the folder on the song select screen and press **F5**,
 or press **Rescan library** in Settings → Songs & Data.
+If you start loading a large folder by mistake, press **Cancel scan**, shown while it loads, to stop at once.
+Songs already loaded are kept, and the next rescan continues with the rest.
 
 ### Where to find songs
 

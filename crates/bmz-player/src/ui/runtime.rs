@@ -836,6 +836,7 @@ impl EguiLayer {
         let mut cancel_replay_import = false;
         let mut song_import_request = None;
         let mut cancel_song_import = false;
+        let mut cancel_song_scan = false;
         let mut apply_audio_output = false;
         let mut check_for_update = false;
         let mut update_dialog_action = None;
@@ -865,6 +866,21 @@ impl EguiLayer {
                     .show(ui.ctx(), |ui| {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {
                             ui.label(tr!(text, "latency-test-no-save"));
+                        });
+                    });
+            }
+            // Next to the scan progress shown at the top left of Select.
+            if info.scene == "Select" && song_scan_status.is_some_and(|status| !status.is_empty()) {
+                egui::Area::new(egui::Id::new("song_scan_cancel"))
+                    .anchor(egui::Align2::LEFT_TOP, egui::vec2(12.0, 36.0))
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                if ui.button(tr!(text, "settings-song-scan-cancel")).clicked() {
+                                    cancel_song_scan = true;
+                                }
+                            });
                         });
                     });
             }
@@ -1096,6 +1112,7 @@ impl EguiLayer {
                             cancel_replay_import = settings_actions.cancel_replay_import;
                             song_import_request = settings_actions.song_import_request;
                             cancel_song_import = settings_actions.cancel_song_import;
+                            cancel_song_scan |= settings_actions.cancel_song_scan;
                             // アプリ設定のセクションの後に並べるプロファイル設定
                             // （入力デバイスの後の入力、データ移行の後の IR、映像の後の言語と UI）。
                             let late_actions = build_profile_settings_panel_late(
@@ -1275,6 +1292,7 @@ impl EguiLayer {
             cancel_replay_import,
             song_import_request,
             cancel_song_import,
+            cancel_song_scan,
             apply_audio_output,
             check_for_update,
             update_dialog_action,

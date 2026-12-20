@@ -426,6 +426,8 @@ pub struct EguiOutput {
     /// beatoraja の曲 DB の確認（dry-run）・取り込みの要求。
     pub song_import_request: Option<SongImportRequest>,
     pub cancel_song_import: bool,
+    /// 実行中の曲スキャンの中止要求。
+    pub cancel_song_scan: bool,
     /// 現在の設定で音声出力(cpal ストリーム)を開き直す要求。
     pub apply_audio_output: bool,
     pub check_for_update: bool,

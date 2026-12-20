@@ -1050,3 +1050,97 @@ fn scan_paused_repeatedly_still_imports_and_prunes_everything_once() {
         scan_song_roots_with_pause(&mut db, &roots, &config(), 2, false, &pause, |_| {}).unwrap();
     assert_eq!((again.summary.skipped, again.summary.removed_files), (604, 2));
 }
+
+fn chart_row_count(db: &LibraryDatabase) -> i64 {
+    db.conn().query_row("SELECT COUNT(*) FROM chart_files", [], |row| row.get(0)).unwrap()
+}
+
+#[test]
+fn cancelling_after_a_batch_keeps_it_and_a_rescan_continues_from_there() {
+    let songs = temp();
+    let total = super::import::IMPORT_BATCH_SIZE * 2 + 44;
+    for index in 0..total {
+        chart(&songs.path().join(format!("song{}/{index}.bms", index % 40)), &format!("C{index}"));
+    }
+    let mut db = db();
+    let roots = [entry(songs.path(), true)];
+    let pause = ScanPause::cancel_only();
+    // Cancel as soon as the first batch is reported: no transaction is open then.
+    let report = scan_song_roots_with_pause(&mut db, &roots, &config(), 1, false, &pause, |p| {
+        if p.phase == ScanPhase::Checking && p.done > 0 {
+            pause.cancel();
+        }
+    })
+    .unwrap();
+    assert!(report.summary.cancelled);
+    let imported = report.summary.imported as usize;
+    assert!(
+        imported >= super::import::IMPORT_BATCH_SIZE && imported < total,
+        "imported {imported}"
+    );
+    // Exactly what was reported imported is committed; no half-written batch.
+    assert_eq!(chart_row_count(&db), imported as i64);
+    assert_consistent(&db);
+    let integrity: String =
+        db.conn().query_row("PRAGMA integrity_check", [], |row| row.get(0)).unwrap();
+    assert_eq!(integrity, "ok");
+
+    // The next scan reuses the committed charts and reads only the rest.
+    let again = scan_song_roots(&mut db, &roots, &config(), 2, false).unwrap();
+    assert!(!again.summary.cancelled);
+    assert_eq!(again.summary.skipped as usize, imported);
+    assert_eq!(again.summary.imported as usize, total - imported);
+    assert_eq!(chart_row_count(&db), total as i64);
+    assert_consistent(&db);
+}
+
+#[test]
+fn cancelling_during_discovery_writes_no_charts_and_prunes_nothing() {
+    let songs = temp();
+    chart(&songs.path().join("song/a.bms"), "Kept");
+    let mut db = db();
+    let roots = [entry(songs.path(), true)];
+    assert_eq!(scan_song_roots(&mut db, &roots, &config(), 1, false).unwrap().summary.imported, 1);
+
+    // A chart that vanished must stay registered: a cancelled scan proves nothing absent.
+    std::fs::remove_file(songs.path().join("song/a.bms")).unwrap();
+    chart(&songs.path().join("song/b.bms"), "New");
+    let pause = ScanPause::cancel_only();
+    pause.cancel();
+    let report =
+        scan_song_roots_with_pause(&mut db, &roots, &config(), 2, false, &pause, |_| {}).unwrap();
+    assert!(report.summary.cancelled);
+    assert_eq!((report.summary.imported, report.summary.removed_files), (0, 0));
+    assert_eq!(chart_row_count(&db), 1);
+    assert_consistent(&db);
+
+    let again = scan_song_roots(&mut db, &roots, &config(), 3, false).unwrap();
+    assert_eq!((again.summary.imported, again.summary.removed_files), (1, 1));
+    assert_consistent(&db);
+}
+
+#[test]
+fn cancelling_a_scan_with_archives_leaves_no_partial_archive() {
+    let songs = temp();
+    for index in 0..6 {
+        let text = chart_text(&format!("Z{index}"));
+        write_zip(&songs.path().join(format!("packs/{index}.zip")), &[("song/z.bms", &text)]);
+    }
+    let mut db = db();
+    let roots = [entry(songs.path(), true)];
+    let pause = ScanPause::cancel_only();
+    let report = scan_song_roots_with_pause(&mut db, &roots, &config(), 1, false, &pause, |p| {
+        if p.phase == ScanPhase::Checking && p.done > 0 {
+            pause.cancel();
+        }
+    })
+    .unwrap();
+    assert!(report.summary.cancelled || report.summary.imported == 6);
+    assert_eq!(report.summary.failed, 0);
+    assert_consistent(&db);
+
+    let again = scan_song_roots(&mut db, &roots, &config(), 2, false).unwrap();
+    assert_eq!(chart_row_count(&db), 6);
+    assert_eq!(again.summary.failed, 0);
+    assert_consistent(&db);
+}

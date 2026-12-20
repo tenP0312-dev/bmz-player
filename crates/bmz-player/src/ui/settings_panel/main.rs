@@ -22,6 +22,7 @@ pub(in crate::ui) fn build_settings_panel(
     let mut cancel_replay_import = false;
     let mut song_import_request = None;
     let mut cancel_song_import = false;
+    let mut cancel_song_scan = false;
     let mut apply_audio = false;
     let unrestricted = editable;
     let editable = editable || SettingsNavigation::load(ui.ctx()).page.editable_during_play();
@@ -50,6 +51,7 @@ pub(in crate::ui) fn build_settings_panel(
                 cancel_replay_import: &mut cancel_replay_import,
                 song_import_request: &mut song_import_request,
                 cancel_song_import: &mut cancel_song_import,
+                cancel_song_scan: &mut cancel_song_scan,
             },
         );
         build_audio_video_settings_sections(
@@ -87,6 +89,7 @@ pub(in crate::ui) fn build_settings_panel(
         cancel_replay_import,
         song_import_request,
         cancel_song_import,
+        cancel_song_scan,
         apply_audio,
     }
 }

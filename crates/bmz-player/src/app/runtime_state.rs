@@ -516,6 +516,16 @@ impl SongScanRuntime {
         Some(*progress.lock().unwrap())
     }
 
+    /// Cancels the running scan. Queued scans still run afterwards. Returns whether a
+    /// scan was running.
+    pub(super) fn cancel(&self) -> bool {
+        if self.pending.is_none() {
+            return false;
+        }
+        self.pause.cancel();
+        true
+    }
+
     pub(super) fn take_ready(&mut self, now: Instant) -> Option<QueuedSongScan> {
         if self.pending.is_some() || self.retry_at.is_some_and(|at| now < at) {
             return None;

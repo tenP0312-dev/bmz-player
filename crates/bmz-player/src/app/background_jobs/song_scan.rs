@@ -57,7 +57,11 @@ fn song_scan_completion_toast(
 ) -> Option<String> {
     let summary = &report.summary;
     let mut messages = Vec::new();
-    if let Some(error) = cleanup_error {
+    if summary.cancelled {
+        let mut args = FluentArgs::new();
+        args.set("count", i64::from(summary.imported));
+        messages.push(text.format("library-scan-cancelled", &args));
+    } else if let Some(error) = cleanup_error {
         messages.push(song_scan_error_message(error, text));
     } else if matches!(scope, SongScanScope::Library | SongScanScope::Paths) {
         let mut encrypted = report.discovery_issues.iter().filter(|issue| issue.encrypted_zip);
@@ -182,6 +186,13 @@ impl WinitApp {
         tracing::debug!("select reload: no applicable target in current context");
     }
 
+    /// Stops the running song scan without confirmation. Charts already imported stay.
+    pub(in crate::app) fn cancel_song_scan(&mut self) {
+        if self.jobs.song_scan.cancel() {
+            tracing::info!("song scan cancel requested");
+        }
+    }
+
     pub(in crate::app) fn spawn_song_scan_request(&mut self, request: SongScanRequest) {
         self.spawn_song_scan(request.roots, request.force, request.label);
     }
@@ -241,12 +252,10 @@ impl WinitApp {
         };
         let library_db_path = self.boot.app_paths.library_db.clone();
         let scan_config = self.boot.app_config.scan.clone();
-        // The startup rescan waits outside Select, so it never competes with Play.
-        let pause = if scope == SongScanScope::Startup {
-            crate::storage::scan::ScanPause::new()
-        } else {
-            crate::storage::scan::ScanPause::default()
-        };
+        // Every scan waits outside Select, so none of them competes with Decide / Play
+        // for CPU, the library.db write lock or the disk (Issue #219). Every scan can
+        // also be cancelled.
+        let pause = crate::storage::scan::ScanPause::new();
         pause.set_paused(!self.select_maintenance_allowed());
         self.jobs.song_scan.pause = pause.clone();
         let (tx, rx) = mpsc::channel();
@@ -359,7 +368,10 @@ impl WinitApp {
         let mut keep_pending = true;
         match pending.finished.try_recv() {
             Ok(Ok(result)) => {
-                let Some(roots) = &pending.library_roots else {
+                // A cancelled scan did not see every root, so it must not drop registrations.
+                let Some(roots) =
+                    pending.library_roots.as_ref().filter(|_| !result.report.summary.cancelled)
+                else {
                     self.finish_song_scan(pending, result, None);
                     return;
                 };
@@ -461,7 +473,15 @@ impl WinitApp {
                     removed_files = report.summary.removed_files,
                     "obsolete song registrations removed"
                 );
-                if report.discovery_issues.is_empty() {
+                if report.summary.cancelled {
+                    tracing::info!(
+                        imported = report.summary.imported,
+                        skipped = report.summary.skipped,
+                        failed = report.summary.failed,
+                        total_ms = report.timing.total_ms,
+                        "song scan cancelled"
+                    );
+                } else if report.discovery_issues.is_empty() {
                     tracing::info!(
                         imported = report.summary.imported,
                         skipped = report.summary.skipped,

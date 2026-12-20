@@ -323,6 +323,8 @@ pub enum SettingsActionKind {
     LibraryRescan,
     /// Re-parse every chart.
     LibraryReparseAll,
+    /// Stop the running song scan. Does nothing while no scan runs.
+    LibraryScanCancel,
     /// Fetch every enabled difficulty table.
     FetchEnabledTables,
     /// Open the BMZ menu's data migration page.

@@ -69,10 +69,9 @@ impl JudgeEngine {
         self.plugin_failure.is_none() && self.plugin.as_ref().is_some_and(|p| p.wants(kind))
     }
 
-    fn fail_plugin(&mut self, error: impl std::fmt::Display) {
-        if self.plugin_failure.is_none() {
-            self.plugin_failure = Some(error.to_string());
-        }
+    fn fail_plugin(&mut self, event: &'static str, error: impl std::fmt::Display) {
+        let id = self.plugin.as_ref().map_or("", |rule| rule.id());
+        record_failure(&mut self.plugin_failure, id, event, error);
     }
 
     /// 生の入力（鍵盤・皿）を RawInput としてプラグインに渡し、押下・離しの辺を受け取る。
@@ -98,13 +97,13 @@ impl JudgeEngine {
             Ok(response) => {
                 let latest = rule.latest_edge_us(input.time.0);
                 if response.edges.iter().any(|edge| edge.time_us > latest) {
-                    self.fail_plugin("an input edge is later than the raw input");
+                    self.fail_plugin("raw_input", "an input edge is later than the raw input");
                     return None;
                 }
                 Some(response.edges)
             }
             Err(error) => {
-                self.fail_plugin(error);
+                self.fail_plugin("raw_input", error);
                 None
             }
         }
@@ -159,12 +158,12 @@ impl JudgeEngine {
         let response = match rule.call(&event) {
             Ok(response) => response,
             Err(error) => {
-                self.fail_plugin(error);
+                self.fail_plugin("deadline", error);
                 return outcome;
             }
         };
         if response.edges.iter().any(|edge| edge.time_us > deadline) {
-            self.fail_plugin("an input edge is later than the deadline");
+            self.fail_plugin("deadline", "an input edge is later than the deadline");
             return outcome;
         }
         for edge in response.edges {
@@ -262,7 +261,7 @@ impl JudgeEngine {
         let response = match rule.call(&event) {
             Ok(response) => response,
             Err(error) => {
-                self.fail_plugin(error);
+                self.fail_plugin("press", error);
                 return PluginPress::Nothing;
             }
         };
@@ -285,6 +284,26 @@ impl JudgeEngine {
             None if verdict.judge == Judge::EmptyPoor => PluginPress::EmptyPoor { overrides },
             None => PluginPress::Nothing,
         }
+    }
+}
+
+/// プラグインの最初の失敗を記録する。以降、そのプレイの入力は判定されない（本体は落ちず、プレイが止まる）。
+///
+/// 失敗の理由は画面に出ないので、ログに残す（入力が抜けたように見える原因を、実機のログから追えるように）。
+pub(super) fn record_failure(
+    failure: &mut Option<String>,
+    plugin_id: &str,
+    event: &'static str,
+    error: impl std::fmt::Display,
+) {
+    if failure.is_none() {
+        tracing::warn!(
+            plugin = plugin_id,
+            event,
+            %error,
+            "judge plugin failed; the play is stopped and later inputs are not judged"
+        );
+        *failure = Some(error.to_string());
     }
 }
 
@@ -324,7 +343,7 @@ pub(super) fn miss_judge(
             (judge, overrides_of(&response), response.skip_tail)
         }
         Err(error) => {
-            failure.get_or_insert_with(|| error.to_string());
+            record_failure(failure, rule.id(), "miss", error);
             plain
         }
     }
@@ -397,7 +416,7 @@ pub(super) fn release_judge(
             (judge, overrides_of(&response))
         }
         Err(error) => {
-            failure.get_or_insert_with(|| error.to_string());
+            record_failure(failure, rule.id(), "release", error);
             plain
         }
     }
@@ -430,7 +449,7 @@ pub(super) fn long_end_judge(
             (judge, overrides_of(&response))
         }
         Err(error) => {
-            failure.get_or_insert_with(|| error.to_string());
+            record_failure(failure, rule.id(), "long_end", error);
             plain
         }
     }
@@ -486,7 +505,7 @@ pub(super) fn mine_gauge_delta(
     match rule.call(&event) {
         Ok(response) => response.gauge_delta.map(|delta| (delta, response.gauge_basis)),
         Err(error) => {
-            failure.get_or_insert_with(|| error.to_string());
+            record_failure(failure, rule.id(), "mine", error);
             None
         }
     }

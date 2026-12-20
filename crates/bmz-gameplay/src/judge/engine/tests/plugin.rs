@@ -1007,3 +1007,191 @@ fn an_unheld_ticking_start_is_not_scored_twice() {
     let events = engine.process_input(&chart, press(Lane::Key1, 1_000_000)).events;
     assert!(events[0].affects_score && events[0].advances_score);
 }
+
+fn plugin_and_built_in_engines() -> (JudgeEngine, JudgeEngine) {
+    let rule = load_wat(FIXED_WINDOW_WAT).unwrap();
+    // 内蔵ルールにも、プラグインと同じ窓を入れて、入力の扱いだけを比べる。
+    let mut built_in = JudgeEngine::new(windows());
+    built_in.set_window_set(rule.windows());
+    built_in.bad_judge_vanish = true;
+    let mut plugin = JudgeEngine::new(windows());
+    plugin.install_plugin(rule.clone());
+    plugin.set_window_set(rule.windows());
+    (built_in, plugin)
+}
+
+/// 同じ入力の列を内蔵ルールとプラグインに渡し、判定の列（判定・ノーツ・時刻）を返す。
+fn run_input_train(
+    engine: &mut JudgeEngine,
+    chart: &PlayableChart,
+    train: &[(bool, i64)],
+    end: i64,
+) -> Vec<(Judge, Option<u32>, i64)> {
+    let mut events = Vec::new();
+    for &(is_press, time) in train {
+        let input = if is_press {
+            press(Lane::Key1, time)
+        } else {
+            release_lane_at(Lane::Key1, TimeUs(time))
+        };
+        events.extend(engine.process_input(chart, input).events);
+    }
+    events.extend(engine.process_misses(chart, TimeUs(end)).events);
+    assert_eq!(engine.plugin_failure(), None);
+    events.into_iter().map(|e| (e.judge, e.note_id.map(|n| n.0), e.time.0)).collect()
+}
+
+/// 同じ窓・同じ入力の列なら、プラグインの経路（候補を渡して答えを受ける）でも、
+/// 押下が内蔵ルールより多く落ちない（Issue #223）。
+#[test]
+fn plugin_does_not_drop_presses_a_built_in_rule_judges() {
+    let mut chart = chart_with_two_taps(TimeUs(1_000_000), TimeUs(1_040_000));
+    let mut third = chart.lane_notes[Lane::Key1.index()][1].clone();
+    third.id = NoteId(3);
+    third.time = TimeUs(1_080_000);
+    chart.lane_notes[Lane::Key1.index()].push(third);
+    chart.total_notes = 3;
+    let trains: [(&str, &[(bool, i64)]); 5] = [
+        // 同じレーンで詰まった 3 つのノーツを、押して離しながら叩く。
+        (
+            "dense",
+            &[
+                (true, 1_000_000),
+                (false, 1_010_000),
+                (true, 1_040_000),
+                (false, 1_050_000),
+                (true, 1_080_000),
+            ],
+        ),
+        // 同じ時刻の押下が続けて届く（同じフレームの複数入力）。
+        ("same time", &[(true, 1_000_000), (true, 1_000_000), (true, 1_000_000)]),
+        // 早押しの BAD のあとに、ちょうどの押下。
+        ("early then on time", &[(true, 880_000), (true, 1_000_000)]),
+        // 離してすぐ（数 ms）押し直す。
+        ("quick repress", &[(true, 1_000_000), (false, 1_001_000), (true, 1_003_000)]),
+        // 窓の外の空押しのあとに、ちょうどの押下。
+        ("empty press first", &[(true, 400_000), (true, 1_000_000)]),
+    ];
+    for (name, train) in trains {
+        let (mut built_in, mut plugin) = plugin_and_built_in_engines();
+        let expected = run_input_train(&mut built_in, &chart, train, 1_500_000);
+        let actual = run_input_train(&mut plugin, &chart, train, 1_500_000);
+        assert_eq!(actual, expected, "{name}");
+    }
+}
+
+/// RawInput を受け、frame の時間（60fps）で、押下・離しの辺を刻みの終わりへ遅らせるプラグイン。
+/// `delay_release` が偽のときは、離しだけを出来事の時刻のまま返す。
+fn raw_frame_wat(delay_release: bool) -> String {
+    let release_time = if delay_release { "(local.get $f)" } else { "(i64.load (i32.const 1032))" };
+    let wat = FIXED_WINDOW_WAT
+        .replace(
+            "(call $w (i32.const 2) (i32.const 20))",
+            // callback_mask に RawInput を足し、time_mode = 1（60 / 1 fps）にする。
+            "(call $w (i32.const 2) (i32.const 22)) (call $w (i32.const 3) (i32.const 1)) (call $w (i32.const 4) (i32.const 60)) (call $w (i32.const 5) (i32.const 1))",
+        )
+        .replace("(local $bestabs i32)", "(local $f i64) (local $bestabs i32)")
+        .replace(
+            "(if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+            &format!(
+                "(if (i32.eq (local.get $kind) (i32.const 1)) (then
+      (local.set $f (i64.div_s (i64.mul (i64.add (i64.div_s (i64.mul (i64.load (i32.const 1032)) (i64.const 60)) (i64.const 1000000)) (i64.const 1)) (i64.const 1000000)) (i64.const 60)))
+      (i32.store (i32.const 2096) (i32.const 1))
+      (i32.store (i32.const 2112) (i32.load (i32.const 1028)))
+      (i32.store (i32.const 2116) (i32.load (i32.const 1048)))
+      (i64.store (i32.const 2120)
+        (select (local.get $f) {release_time} (i32.eqz (i32.load (i32.const 1048)))))
+      (return (i32.const 0))))
+    (if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))"
+            ),
+        );
+    assert_ne!(wat, FIXED_WINDOW_WAT);
+    wat
+}
+
+/// frame の時間で刻みの終わりへ遅らせた辺は、入力を受けた時点では判定せず、時刻に達したときに
+/// 落とさず順に判定する。待っている間も、gameplay スレッドの起床は辺の時刻に合わせる。
+#[test]
+fn delayed_raw_input_edges_are_judged_once_their_time_comes() {
+    for delay_release in [true, false] {
+        let rule = load_wat(&raw_frame_wat(delay_release)).unwrap();
+        let mut engine = JudgeEngine::new(windows());
+        engine.install_plugin(rule.clone());
+        engine.set_window_set(rule.windows());
+        let chart = chart_with_two_taps(TimeUs(1_000_000), TimeUs(1_100_000));
+        // 60fps の刻みの終わり（次の刻みの境目）。
+        let boundary = TimeUs(1_016_666);
+
+        assert!(engine.process_input(&chart, press(Lane::Key1, 1_000_000)).events.is_empty());
+        assert!(
+            engine
+                .process_input(&chart, release_lane_at(Lane::Key1, TimeUs(1_004_000)))
+                .events
+                .is_empty()
+        );
+        assert_eq!(engine.plugin_deadline(), Some(boundary), "{delay_release}");
+        // 刻みの終わりの前には、まだ処理しない。
+        assert!(engine.process_misses(&chart, TimeUs(1_010_000)).events.is_empty());
+        let events = engine.process_misses(&chart, TimeUs(1_020_000)).events;
+        assert_eq!(events.len(), 1, "{delay_release}");
+        assert_eq!((events[0].judge, events[0].note_id), (Judge::PGreat, Some(NoteId(1))));
+        assert_eq!(engine.plugin_deadline(), None);
+
+        // 2 つ目のノーツも同じ。
+        engine.process_input(&chart, press(Lane::Key1, 1_100_000));
+        let events = engine.process_misses(&chart, TimeUs(1_120_000)).events;
+        assert_eq!((events[0].judge, events[0].note_id), (Judge::PGreat, Some(NoteId(2))));
+        assert_eq!(engine.plugin_failure(), None);
+    }
+}
+
+#[derive(Clone, Default)]
+struct LogCapture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogCapture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogCapture {
+    type Writer = LogCapture;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// プラグインが失敗すると、以降の入力は判定されない。失敗は画面に出ないので、理由をログに 1 回だけ残す
+/// （入力が抜けたように見える原因を、実機のログから追えるようにする。Issue #223）。
+#[test]
+fn plugin_failure_is_logged_once_with_its_reason() {
+    let looping = FIXED_WINDOW_WAT.replace(
+        "(if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+        "(if (i32.eq (local.get $kind) (i32.const 2)) (then (loop $l (br $l))))\n    (if (i32.ne (local.get $kind) (i32.const 2)) (then (return (i32.const 0))))",
+    );
+    let rule = load_wat(&looping).unwrap();
+    let mut engine = JudgeEngine::new(windows());
+    engine.install_plugin(rule.clone());
+    engine.set_window_set(rule.windows());
+    let chart = chart_with_two_taps(TimeUs(1_000_000), TimeUs(1_100_000));
+
+    let capture = LogCapture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        assert!(engine.process_input(&chart, press(Lane::Key1, 1_000_000)).events.is_empty());
+        // 失敗のあとの入力は、プラグインを呼ばずに捨てられる。ログは増えない。
+        assert!(engine.process_input(&chart, press(Lane::Key1, 1_100_000)).events.is_empty());
+    });
+    assert!(engine.plugin_failure().is_some());
+    let log = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(log.matches("judge plugin failed").count(), 1, "{log}");
+    assert!(log.contains("press") && log.contains("fixed-window"), "{log}");
+}

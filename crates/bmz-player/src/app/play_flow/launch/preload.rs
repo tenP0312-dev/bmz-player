@@ -152,14 +152,19 @@ impl WinitApp {
         self.invalidate_difficulty_table_memberships();
         self.select.replay_slot_cache.replace(None);
         *self.select.lr2_select_cache.get_mut() = Default::default();
-        refresh_select_chart_rows_from_db(
-            &mut self.select.select_items,
-            updated_chart,
-            &self.boot.library_db,
-            &self.boot.score_db,
-            self.boot.profile_config.play.ln_mode_policy,
-            self.boot.profile_config.play.rule_mode,
-        );
+        // 成績は、選んでいる判定の記録先（プラグインモードならプラグインの記録）から読み直す。
+        let mut items = std::mem::take(&mut self.select.select_items);
+        self.with_select_score_db(|score_db, rule_mode| {
+            refresh_select_chart_rows_from_db(
+                &mut items,
+                updated_chart,
+                &self.boot.library_db,
+                score_db,
+                self.boot.profile_config.play.ln_mode_policy,
+                rule_mode,
+            );
+        });
+        self.select.select_items = items;
         self.reload_select_items();
     }
 
@@ -805,16 +810,19 @@ impl WinitApp {
         }
         let clear = self.play_skin_chart(chart_id).and_then(|chart| {
             let key = self.play_skin_score_key_for_chart(&chart, options);
-            match self.boot.score_db.best_scores_for_charts(&[key]) {
-                Ok(scores) => scores
-                    .into_iter()
-                    .next()
-                    .and_then(|best| ClearType::from_label(&best.clear_type)),
-                Err(error) => {
-                    tracing::warn!(chart_id, %error, "failed to load best clear for LR2 play skin");
-                    None
+            self.with_play_score_db(options.judge_plugin.as_ref(), key, |db, key| {
+                match db.best_scores_for_charts(&[key]) {
+                    Ok(scores) => scores
+                        .into_iter()
+                        .next()
+                        .and_then(|best| ClearType::from_label(&best.clear_type)),
+                    Err(error) => {
+                        tracing::warn!(chart_id, %error, "failed to load best clear for LR2 play skin");
+                        None
+                    }
                 }
-            }
+            })
+            .flatten()
         });
         apply_lr2_best_clear_load_options(runtime_state, clear);
     }
@@ -859,13 +867,16 @@ impl WinitApp {
         options: &PlayStartOptions,
     ) -> Option<u32> {
         let score_key = self.play_skin_score_key_for_chart(chart, options);
-        match self.boot.score_db.best_ex_score(score_key) {
-            Ok(score) => score,
-            Err(error) => {
-                tracing::warn!(chart_id = chart.chart_id, %error, "failed to load best score for play skin");
-                None
+        self.with_play_score_db(options.judge_plugin.as_ref(), score_key, |db, key| {
+            match db.best_ex_score(key) {
+                Ok(score) => score,
+                Err(error) => {
+                    tracing::warn!(chart_id = chart.chart_id, %error, "failed to load best score for play skin");
+                    None
+                }
             }
-        }
+        })
+        .flatten()
     }
 
     fn play_skin_score_key_for_chart(
@@ -874,6 +885,9 @@ impl WinitApp {
         options: &PlayStartOptions,
     ) -> ScoreKey {
         let (ln_policy_setting, rule_mode) = self.effective_ln_policy_and_rule();
+        // 判定プラグインのプレイの記録は、プロファイルの内蔵ルールによらず区分が一定（beatoraja）。
+        let rule_mode =
+            if options.judge_plugin.is_some() { RuleMode::Beatoraja } else { rule_mode };
         let source_key_mode = KeyMode::from_str_opt(&chart.mode).unwrap_or_default();
         play_skin_score_key(
             chart.sha256,

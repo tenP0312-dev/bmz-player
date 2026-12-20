@@ -290,7 +290,12 @@ impl WinitApp {
         // active sessionのinstall前からref 150とFIRST_PLAYを正しいScoreKeyで
         // 評価できるよう、選曲行の集約値を今回のプレイ条件の値で置き換える。
         let previous_best = score_key
-            .and_then(|key| self.boot.score_db.best_scores_for_charts(&[key]).ok())
+            .and_then(|key| {
+                self.with_play_score_db(options.judge_plugin.as_ref(), key, |db, key| {
+                    db.best_scores_for_charts(&[key]).ok()
+                })
+                .flatten()
+            })
             .and_then(|mut rows| rows.pop());
         let previous_best_ex_score = previous_best.as_ref().map(|best| best.ex_score);
         snapshot.skin_attempt.best_score_options = previous_best.and_then(|best| best.play_options);

@@ -698,6 +698,10 @@ impl WinitApp {
             return;
         }
 
+        // 同じフォルダの難易度ランプ・クリアオプション履歴は、読んだ記録先（判定ルール）のものを
+        // 譜面・フォルダごとに覚えている。判定ルールやプラグインが変わったら、別の記録の値を
+        // 見せないよう捨てる。
+        *self.select.lr2_select_cache.get_mut() = Default::default();
         let score_source = crate::judge_plugins::select_score_source(
             &self.boot.app_paths,
             &self.boot.profile_paths,

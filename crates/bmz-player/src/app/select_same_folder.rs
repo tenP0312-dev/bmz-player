@@ -91,6 +91,41 @@ impl WinitApp {
         cache.as_ref().map(|(_, db)| f(db, source.rule_mode))
     }
 
+    /// プレイ中・プレイ開始前の自己ベストやターゲットを読む DB と、その DB での鍵で `f` を呼ぶ。
+    /// 判定プラグインで遊ぶときは、そのプラグイン（と使うゲージの種類）の記録先と、区分が一定の
+    /// （beatoraja）鍵を使う。内蔵ルールの `score.db` は読まない（別のルールの成績が混ざるため）。
+    /// プラグインの記録先を開けないときは、内蔵ルールへ代わりに読まず `None` を返す。
+    pub(super) fn with_play_score_db<R>(
+        &self,
+        plugin: Option<&std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>,
+        key: crate::storage::score_db::ScoreKey,
+        f: impl FnOnce(
+            &crate::storage::score_db::ScoreDatabase,
+            crate::storage::score_db::ScoreKey,
+        ) -> R,
+    ) -> Option<R> {
+        let source = crate::judge_plugins::play_score_source(
+            &self.boot.profile_paths,
+            plugin.map(|rule| rule.as_ref()),
+            key,
+        )
+        .inspect_err(
+            |error| tracing::warn!(%error, "judge plugin records are unavailable for play"),
+        )
+        .ok()?;
+        let Some((path, key)) = source else {
+            return Some(f(&self.boot.score_db, key));
+        };
+        let mut cache = self.select.plugin_view_db.borrow_mut();
+        if cache.as_ref().is_none_or(|(cached, _)| *cached != path) {
+            let db = crate::storage::score_db::ScoreDatabase::open_read_only(&path)
+                .inspect_err(|error| tracing::warn!(%error, "failed to open judge plugin records"))
+                .ok()?;
+            *cache = Some((path, db));
+        }
+        cache.as_ref().map(|(_, db)| f(db, key))
+    }
+
     pub(super) fn selected_same_folder_difficulties(
         &self,
     ) -> Option<[SelectSameFolderDifficulty; 5]> {

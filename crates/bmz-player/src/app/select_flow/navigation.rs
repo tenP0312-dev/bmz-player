@@ -1183,6 +1183,12 @@ impl WinitApp {
     pub(in crate::app) fn open_delete_score_dialog_for_selected(&mut self) {
         let locale = self.boot.profile_config.ui.locale();
         let text = Localizer::new(locale);
+        // プラグインモードの一覧は、プラグインの記録を表示している。削除は内蔵ルールの
+        // `score.db` が対象なので、表示と違う記録を消さないよう、ここでは行わない。
+        if self.boot.profile_config.play.active_judge_plugin.is_some() {
+            self.show_left_overlay_toast(text.text("toast-delete-score-failed"));
+            return;
+        }
         let Some(row) = self.selected_chart_row().cloned() else {
             self.show_left_overlay_toast(text.text("toast-delete-score-chart-required"));
             return;

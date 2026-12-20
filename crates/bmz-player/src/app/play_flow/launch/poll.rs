@@ -549,11 +549,12 @@ impl WinitApp {
                     (
                         preloaded.preloaded.score_key,
                         preloaded.session_options.target,
-                        self.boot
-                            .score_db
-                            .best_ex_score(preloaded.preloaded.score_key)
-                            .ok()
-                            .flatten(),
+                        self.with_play_score_db(
+                            preloaded.session_options.judge_plugin.as_ref(),
+                            preloaded.preloaded.score_key,
+                            |db, key| db.best_ex_score(key).ok().flatten(),
+                        )
+                        .flatten(),
                         preloaded.preloaded.chart.metadata.kaleid.clone(),
                         preloaded.preloaded.chart.identity.file_md5,
                         preloaded

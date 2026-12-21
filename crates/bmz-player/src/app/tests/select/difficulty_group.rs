@@ -326,3 +326,56 @@ fn separate_button_cycle_ignores_folders_without_a_path_and_non_charts() {
     ];
     assert_eq!(next_difficulty_chart_index(&items, 0), None);
 }
+
+fn two_songs() -> Vec<SelectItem> {
+    vec![
+        SelectItem::Chart(row(1, "first", "7K", "NORMAL", 5)),
+        SelectItem::Chart(row(2, "first", "7K", "HYPER", 9)),
+        SelectItem::Chart(row(3, "second", "7K", "BEGINNER", 2)),
+        SelectItem::Chart(row(4, "second", "7K", "ANOTHER", 11)),
+        SelectItem::Chart(row(5, "single", "7K", "HYPER", 7)),
+    ]
+}
+
+#[test]
+fn switching_the_stage_redisplays_every_grouped_song_at_that_stage() {
+    let mut items = two_songs();
+    group_select_difficulties(&mut items, 2, None);
+    assert_eq!(items.iter().map(chart_id).collect::<Vec<_>>(), [1, 3, 5]);
+
+    // HYPER (3): "first" has it; "second" falls back to BEGINNER (nearest lower).
+    assert!(apply_difficulty_stage_to_groups(&mut items, 3, None));
+    assert_eq!(items.iter().map(chart_id).collect::<Vec<_>>(), [2, 3, 5]);
+    // ANOTHER (4): "first" has none, so its nearest lower HYPER stays; "second" has it.
+    assert!(apply_difficulty_stage_to_groups(&mut items, 4, None));
+    assert_eq!(items.iter().map(chart_id).collect::<Vec<_>>(), [2, 4, 5]);
+    // Nothing changes when every row already shows that stage.
+    assert!(!apply_difficulty_stage_to_groups(&mut items, 4, None));
+    // The row count and order never change, so the cursor stays on the same song.
+    assert_eq!(items.len(), 3);
+}
+
+#[test]
+fn the_stage_skips_the_selected_row_and_keeps_updates_to_other_rows() {
+    let mut items = two_songs();
+    group_select_difficulties(&mut items, 2, None);
+    let SelectItem::Chart(first) = &mut items[0] else { unreachable!() };
+    first.best_score = Some(best_score_with_replay(77, ""));
+
+    assert!(apply_difficulty_stage_to_groups(&mut items, 3, Some(1)));
+    // Row 1 ("second") is skipped, so it still shows NORMAL-side BEGINNER.
+    assert_eq!(items.iter().map(chart_id).collect::<Vec<_>>(), [2, 3, 5]);
+    // Going back to NORMAL restores the chart whose update was written back.
+    assert!(apply_difficulty_stage_to_groups(&mut items, 2, None));
+    let first = chart_row(&items[0]);
+    assert_eq!(representative_id(first), 1);
+    assert!(first.best_score.is_some());
+}
+
+#[test]
+fn the_stage_leaves_ungrouped_rows_alone() {
+    let mut items = vec![SelectItem::Chart(row(1, "only", "7K", "HYPER", 7))];
+    group_select_difficulties(&mut items, 1, None);
+    assert!(!apply_difficulty_stage_to_groups(&mut items, 5, None));
+    assert_eq!(chart_id(&items[0]), 1);
+}

@@ -8,12 +8,17 @@ impl WinitApp {
 
     /// 選んでいる行がまとめた行なら、代表を `next` の譜面へ入れ替える。
     /// 選曲の一覧は組み直さず、行だけを差し替える（oraja の難易度切替と同じ動き）。
+    /// 代表の難易度が BEGINNER〜INSANE のときは、難易度段階（`select.difficulty_stage`）も更新し、
+    /// 一覧のほかのまとめた行も同じ段階の譜面へ表示し直す（oraja の `lr2DifficultyStageAppliesToEveryGroupedSong`）。
+    /// 行の位置・数は変わらないので、カーソルは今の曲のまま。
     fn replace_selected_difficulty_variant(
         &mut self,
         next: crate::screens::select_model::SelectChartRow,
     ) {
+        let selected = self.select.selected_index;
         if let Some(stage) = difficulty_stage_of(&next) {
             self.boot.profile_config.select.difficulty_stage = stage;
+            apply_difficulty_stage_to_groups(&mut self.select.select_items, stage, Some(selected));
         }
         let Some(slot) = self.select.select_items.get_mut(self.select.selected_index) else {
             return;
@@ -68,6 +73,18 @@ impl WinitApp {
         };
         if let Some(next) = difficulty_variant_for_code(row, difficulty) {
             self.replace_selected_difficulty_variant(next);
+        } else if (1..=5).contains(&difficulty) {
+            // 選んでいる行にその難易度が無い（または今の代表）。段階だけ切り替え、全行を表示し直す。
+            let selected = self.select.selected_index;
+            let skip = (difficulty_stage_of(row) == Some(difficulty)).then_some(selected);
+            self.boot.profile_config.select.difficulty_stage = difficulty;
+            if apply_difficulty_stage_to_groups(&mut self.select.select_items, difficulty, skip) {
+                self.select.selection_generation = self.select.selection_generation.wrapping_add(1);
+                self.sync_selected_play_mode();
+                self.reset_selected_replay_slot();
+                self.restart_select_bar_timer_without_scroll(Instant::now());
+                self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+            }
         }
         true
     }

@@ -170,6 +170,30 @@ pub(in crate::app) fn difficulty_variant_for_code(
     switch_variant(row, next)
 }
 
+/// 難易度段階 `stage` を、一覧のまとめた行すべてへ当てる（`skip` の行は除く）。
+/// 各行の代表は、段階に合う譜面（無ければ段階より低い中で最も近い難易度、それも無ければ最も低い難易度）へ入れ替わる。
+/// 行の位置と数は変わらないので、カーソルは今の曲のまま。入れ替えた行があれば `true`。
+pub(in crate::app) fn apply_difficulty_stage_to_groups(
+    items: &mut [SelectItem],
+    stage: u8,
+    skip: Option<usize>,
+) -> bool {
+    let mut changed = false;
+    for (index, item) in items.iter_mut().enumerate() {
+        if skip == Some(index) {
+            continue;
+        }
+        let SelectItem::Chart(row) = item else { continue };
+        let Some(group) = row.difficulty_group.as_ref() else { continue };
+        let target = stage_index(&group.variants, stage);
+        if let Some(next) = switch_variant(row, target) {
+            *row = next;
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// 代表の難易度の段階（1..=5）。BEGINNER〜INSANE の外（未設定など）は `None`。
 pub(in crate::app) fn difficulty_stage_of(row: &SelectChartRow) -> Option<u8> {
     match difficulty_order(row) {

@@ -58,15 +58,22 @@ impl WinitApp {
             .discard_if_released(|source| input.source_held(source.device, &source.control))
     }
 
-    /// 短押しの「戻る」。フォルダ・コース作成・IR対戦の中は1つ戻り、ルートではモード選択へ戻る。
+    /// 短押しの「戻る」。フォルダ・コース作成・IR対戦の中は1つ戻る。
+    /// ルートでは、長押し時間が0のときだけ（押した時点で）モード選択へ戻り、
+    /// 0より大きいときは何もしない（モード選択へ戻るのは長押しだけ）。
     fn select_back_short_press(&mut self) {
-        if !self.select.folder_stack.is_empty()
+        let in_nested = !self.select.folder_stack.is_empty()
             || self.select.course_builder.is_some()
-            || self.select.ir_battle.active
-        {
-            self.apply_select_action(SelectAction::ExitFolder, None);
-        } else {
-            self.select.mode_select_requested = true;
+            || self.select.ir_battle.active;
+        match select_back_short_press_action(
+            in_nested,
+            self.boot.profile_config.select.exit_hold_ms,
+        ) {
+            SelectBackShortPress::ExitFolder => {
+                self.apply_select_action(SelectAction::ExitFolder, None);
+            }
+            SelectBackShortPress::ModeSelect => self.select.mode_select_requested = true,
+            SelectBackShortPress::None => {}
         }
     }
 
@@ -1334,5 +1341,44 @@ mod exit_tests {
                 expected,
             );
         }
+    }
+}
+
+/// 選曲の偶数鍵の短押しが何を起こすか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectBackShortPress {
+    ExitFolder,
+    ModeSelect,
+    None,
+}
+
+fn select_back_short_press_action(in_nested: bool, exit_hold_ms: u32) -> SelectBackShortPress {
+    if in_nested {
+        SelectBackShortPress::ExitFolder
+    } else if exit_hold_ms == 0 {
+        SelectBackShortPress::ModeSelect
+    } else {
+        SelectBackShortPress::None
+    }
+}
+
+#[cfg(test)]
+mod back_short_press_tests {
+    use super::*;
+
+    #[test]
+    fn root_short_press_does_not_return_to_mode_select() {
+        assert_eq!(select_back_short_press_action(false, 500), SelectBackShortPress::None);
+    }
+
+    #[test]
+    fn nested_short_press_still_goes_back_one_level() {
+        assert_eq!(select_back_short_press_action(true, 500), SelectBackShortPress::ExitFolder);
+        assert_eq!(select_back_short_press_action(true, 0), SelectBackShortPress::ExitFolder);
+    }
+
+    #[test]
+    fn zero_hold_returns_to_mode_select_on_press_at_root() {
+        assert_eq!(select_back_short_press_action(false, 0), SelectBackShortPress::ModeSelect);
     }
 }

@@ -1704,7 +1704,7 @@ settings-downloads-keep-archive-help = 直接保存并播放 ZIP / RAR / 7z / ta
 downloads-state-validating = 正在检查压缩包
 
 profile-select-exit-hold = ESC返回模式选择的等待时间（毫秒）
-profile-select-exit-hold-help = 在选曲根目录生效。设为0时，按一次ESC即可返回模式选择。
+profile-select-exit-hold-help = 在选曲根目录生效。偶数键（KEY2/4/6）也按住此时间后返回，在根目录短按不会返回。设为0时，按一次ESC即可返回模式选择。
 profile-rivals-title = 对手
 profile-rivals-help = 勾选要比较成绩的其他个人档案。不会修改对方数据。按F5重新读取。
 profile-rivals-active = 当前对手

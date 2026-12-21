@@ -1704,7 +1704,7 @@ settings-downloads-keep-archive-help = ZIP / RAR / 7z / tar.gz / LZH 파일을 �
 downloads-state-validating = 압축 파일 확인 중
 
 profile-select-exit-hold = ESC로 모드 선택에 돌아가는 대기 시간(ms)
-profile-select-exit-hold-help = 선곡 화면의 최상위 폴더에서 적용됩니다. 0으로 설정하면 ESC를 한 번 눌러 모드 선택으로 돌아갑니다.
+profile-select-exit-hold-help = 선곡 화면의 최상위 폴더에서 적용됩니다. 짝수 키(KEY2/4/6)도 이 시간만큼 길게 누르면 돌아가며, 최상위에서 짧게 누르면 돌아가지 않습니다. 0으로 설정하면 ESC를 한 번 눌러 모드 선택으로 돌아갑니다.
 profile-rivals-title = 라이벌
 profile-rivals-help = 점수를 비교할 다른 프로필을 선택합니다. 원본 점수는 변경되지 않습니다. F5로 다시 불러옵니다.
 profile-rivals-active = 선택한 라이벌

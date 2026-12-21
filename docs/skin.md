@@ -4315,7 +4315,7 @@ Lua skinはロード結果のtableに同じキー（`bmzExitHold = { builtin = f
 | ---: | --- | --- |
 | 19070 | number / graph | 進捗です。numberは`0..100`（切り捨て）、graphの`type`では`0.0..1.0` |
 | 19071 | number | モード選択へ戻るまでの残りms。長押ししていない間は`0` |
-| 19072 | number | 必要な長押し時間（ms）。既定は1000ms、0msは単押し。 |
+| 19072 | number | 必要な長押し時間（ms）。既定は500ms、0msは単押し。 |
 | 19073 | option | Escapeを長押ししている |
 | 19074 | timer | 長押し開始からの経過ms。長押ししていない間はOFF |
 

@@ -1334,6 +1334,25 @@ for i = 1, main_state.ir_ranking_count() do
 end
 ```
 
+自分が下位でも、自分の前後を読めます。次は自分の前後3人を取る例です。
+
+```lua
+local count = main_state.ir_ranking_count()
+local me
+for i = 1, count do
+    if main_state.ir_ranking_entry(i).is_self then me = i break end
+end
+if me then
+    for i = math.max(1, me - 3), math.min(count, me + 3) do
+        local row = main_state.ir_ranking_entry(i)
+        -- row.rank, row.name, row.ex_score
+    end
+end
+```
+
+`is_self`の行は、IRに自分の記録があるときだけ一覧にあります（IRの記録は開始前のベストで、
+プレイ中のEXではありません）。
+
 渡せるのは**選曲で取得できた行だけ**です。BMZは選曲のIR取得で上位200件までを要求します
 （`fetch_ranking_with_limit`の上限）。IRがそれより多い、またはIR側が上位だけを返す場合、
 下位の行は一覧にありません。参加人数（number 20701）はIRが返した総人数を使うので、

@@ -270,11 +270,17 @@ impl JudgeEngine {
         judge_time: TimeUs,
     ) -> JudgeOutcome {
         if self.plugin_failure.is_none() && self.plugin_wants(EventKind::RawInput) {
+            // 刻みの終わりまで待たせた辺のうち、この入力の時刻までに達したものを先に処理する
+            // （時刻の順を守る。待ちの辺が、あとから届いた入力の辺より後に処理されないように）。
+            let mut outcome = JudgeOutcome::default();
+            self.drain_pending_edges(chart, input.time, None, &mut outcome);
+            if self.plugin_failure.is_some() {
+                return outcome;
+            }
             // プラグインが生の入力を押下・離しの辺に直す。辺は順に通常の入力として処理する。
             let Some(edges) = self.plugin_raw_edges(input) else {
-                return JudgeOutcome::default();
+                return outcome;
             };
-            let mut outcome = JudgeOutcome::default();
             for edge in edges {
                 let edge_input = InputEvent {
                     lane: edge.lane,

@@ -1195,3 +1195,65 @@ fn plugin_failure_is_logged_once_with_its_reason() {
     assert_eq!(log.matches("judge plugin failed").count(), 1, "{log}");
     assert!(log.contains("press") && log.contains("fixed-window"), "{log}");
 }
+
+fn raw_frame_engine(delay_release: bool) -> JudgeEngine {
+    let rule = load_wat(&raw_frame_wat(delay_release)).unwrap();
+    let mut engine = JudgeEngine::new(windows());
+    engine.install_plugin(rule.clone());
+    engine.set_window_set(rule.windows());
+    engine
+}
+
+/// 待たせた辺は、あとから届いた入力の辺より先に処理する（時刻の順）。
+/// 刻みをまたいで次の入力が先に届いても、前の刻みの終わりの辺が後回しにならない（Issue #248）。
+#[test]
+fn a_delayed_edge_is_judged_before_a_later_raw_input_is_handled() {
+    let chart = chart_with_two_taps(TimeUs(1_000_000), TimeUs(1_100_000));
+    let mut engine = raw_frame_engine(false);
+    assert!(engine.process_input(&chart, press(Lane::Key1, 1_000_000)).events.is_empty());
+    assert_eq!(engine.plugin_deadline(), Some(TimeUs(1_016_666)));
+    // 起床（process_misses）を待たずに、次の刻みの入力が届く。
+    let outcome = engine.process_input(&chart, release_lane_at(Lane::Key1, TimeUs(1_020_000)));
+    assert_eq!(engine.plugin_failure(), None);
+    assert_eq!(outcome.events.len(), 1);
+    assert_eq!(
+        (outcome.events[0].judge, outcome.events[0].note_id),
+        (Judge::PGreat, Some(NoteId(1)))
+    );
+    assert_eq!(engine.plugin_deadline(), None);
+}
+
+/// 同じ時刻の待ち辺と入力は、待ち辺が先（返された順）。
+#[test]
+fn a_delayed_edge_at_the_same_time_as_a_raw_input_goes_first() {
+    let chart = chart_with_two_taps(TimeUs(1_000_000), TimeUs(1_100_000));
+    let mut engine = raw_frame_engine(false);
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    let outcome = engine.process_input(&chart, release_lane_at(Lane::Key1, TimeUs(1_016_666)));
+    assert_eq!(outcome.events.len(), 1);
+    assert_eq!(outcome.events[0].note_id, Some(NoteId(1)));
+}
+
+/// 刻みの中のチャタリング（押下 → 数 ms で離し → 押下）。ホストは、プラグインが返した辺を
+/// そのまま順に処理する。刻みの終わりに押下を 2 回返すプラグインでは、2 つのノーツを消す
+/// （1 回にまとめるのはプラグインの責任。docs/judge-plugin-abi.md の「刻み内のチャタリング」）。
+#[test]
+fn chatter_inside_a_frame_is_run_edge_by_edge_as_the_plugin_returns_it() {
+    let chart = chart_with_two_taps(TimeUs(1_000_000), TimeUs(1_010_000));
+    // 押下 → 2ms で離し → 押下：辺は押下・離し・押下の 3 つ → 2 つのノーツが消える。
+    let mut engine = raw_frame_engine(true);
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    engine.process_input(&chart, release_lane_at(Lane::Key1, TimeUs(1_002_000)));
+    engine.process_input(&chart, press(Lane::Key1, 1_004_000));
+    let events = engine.process_misses(&chart, TimeUs(1_020_000)).events;
+    assert_eq!(engine.plugin_failure(), None);
+    let notes: Vec<_> = events.iter().map(|e| e.note_id).collect();
+    assert_eq!(notes, vec![Some(NoteId(1)), Some(NoteId(2))]);
+
+    // チャタリング除去（bounce）が押し直しを捨てたあとの入力（押下 → 離し）は、1 つだけ。
+    let mut engine = raw_frame_engine(true);
+    engine.process_input(&chart, press(Lane::Key1, 1_000_000));
+    engine.process_input(&chart, release_lane_at(Lane::Key1, TimeUs(1_002_000)));
+    let events = engine.process_misses(&chart, TimeUs(1_020_000)).events;
+    assert_eq!(events.iter().map(|e| e.note_id).collect::<Vec<_>>(), vec![Some(NoteId(1))]);
+}

@@ -117,7 +117,7 @@ impl JudgeEngine {
     }
 
     /// 時刻に達した待ち辺（`limit` があればその時刻まで）を、順に通常の入力として処理する。
-    fn drain_pending_edges(
+    pub(super) fn drain_pending_edges(
         &mut self,
         chart: &PlayableChart,
         now: TimeUs,

@@ -379,6 +379,31 @@ fn runtime_publishes_target_id_and_resolved_name_from_the_first_frame() {
 }
 
 #[test]
+fn present_latency_shifts_only_the_projected_render_time() {
+    let session = prepared(SharedInputBackend::default());
+    let audio = AudioEngineHandle::new(AudioEngine::new(1_000_000));
+    let render_config = config(&session, Arc::new(RuntimeProbe::default()));
+    let mut client = GameplayClient::new(session);
+    client.start(audio, render_config).unwrap();
+    let published = client.worker.as_ref().unwrap().latest.clone();
+    wait_until(|| published.lock().unwrap().is_some());
+
+    assert_eq!(client.present_latency_us(), 0);
+    let raw = client.poll().unwrap().render_snapshot.time;
+    client.set_present_latency_us(30_000);
+    let shifted = client.poll().unwrap().render_snapshot.time;
+    assert!(shifted.0 >= raw.0 + 30_000, "{raw:?} -> {shifted:?}");
+    // The audio clock the session judges against is untouched.
+    assert!(client.session.audio_clock.now().0 < shifted.0);
+
+    client.set_present_latency_us(i64::MAX);
+    assert_eq!(client.present_latency_us(), crate::present_latency::MAX_COMPENSATION_US);
+    client.set_present_latency_us(-5);
+    assert_eq!(client.present_latency_us(), 0);
+    client.shutdown();
+}
+
+#[test]
 fn runtime_publishes_play_options_and_mode_from_the_first_frame() {
     use bmz_core::lane::KeyMode;
     use bmz_gameplay::rule::RuleMode;

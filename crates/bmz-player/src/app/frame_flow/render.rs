@@ -167,6 +167,11 @@ impl WinitApp {
             self.skin.skin_pipeline.start_initial_result_decode();
             self.skin.skin_catalog.start();
         }
+        self.update_present_latency_compensation(
+            play_view,
+            surface_status,
+            frame_timings.map(|timings| timings.surface_us),
+        );
         self.arm_select_scene_timers_after_render(select_view, surface_status);
         self.log_pending_skin_render_probe(
             scene_kind,
@@ -196,6 +201,48 @@ impl WinitApp {
             render_us,
             frame_timings,
         )
+    }
+
+    /// Fifo で表示が遅れる分を、次フレームから描画の時刻へ足す。表示専用で、判定と音の時計は変えない。
+    /// replay・Viewer・設定 OFF・Fifo 以外では 0 に戻す。
+    fn update_present_latency_compensation(
+        &mut self,
+        play_view: bool,
+        surface_status: Option<RenderSurfaceStatus>,
+        acquire_us: Option<u128>,
+    ) {
+        let eligible = play_view
+            && self.boot.app_config.video.present_latency_compensation
+            && !self.viewer_mode
+            && !self.replay_playback_in_progress();
+        let status = self.renderer.surface_presentation_status();
+        let (Some(status), Some(acquire_us), true) = (status, acquire_us, eligible) else {
+            if self.frame.reset_present_latency()
+                && let Some(play) = &mut self.play.active_play
+            {
+                play.running.gameplay.set_present_latency_us(0);
+            }
+            return;
+        };
+        if surface_status != Some(RenderSurfaceStatus::Rendered) {
+            return;
+        }
+        let refresh_hz = self
+            .frame
+            .display_timing
+            .refresh_rate(self.window.as_deref())
+            .0
+            .filter(|rate| rate.is_valid())
+            .map(|rate| f64::from(rate.numerator) / f64::from(rate.denominator));
+        let inputs = crate::present_latency::PresentLatencyInputs {
+            vsync_queued: matches!(status.effective_mode, "Fifo" | "FifoRelaxed"),
+            frame_latency: status.maximum_frame_latency,
+            refresh_hz,
+        };
+        let compensation_us = self.frame.observe_present_latency(acquire_us, inputs);
+        if let Some(play) = &mut self.play.active_play {
+            play.running.gameplay.set_present_latency_us(compensation_us);
+        }
     }
 
     pub(super) fn uses_wayland_frame_callbacks(&self) -> bool {

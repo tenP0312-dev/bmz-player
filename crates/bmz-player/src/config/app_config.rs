@@ -275,6 +275,10 @@ pub struct VideoConfig {
     /// 演奏の読み込み中（決定画面）の FPS 上限。0 は使わない（既定。目標 FPS のまま）。
     #[serde(default)]
     pub prepare_fps: u32,
+    /// VSync ON（Fifo）で表示されるまでの遅れを推定し、譜面の描画時刻へ自動で足す。
+    /// 判定・音の時計と表示オフセットは変えない。replay と動画出力には効かない。
+    #[serde(default = "default_true")]
+    pub present_latency_compensation: bool,
     pub renderer: RendererBackend,
 }
 
@@ -1023,6 +1027,7 @@ impl Default for AppConfig {
                 target_fps: 240,
                 frame_limit_in_background: 60,
                 prepare_fps: 0,
+                present_latency_compensation: true,
                 renderer: RendererBackend::Auto,
             },
             screenshot: ScreenshotConfig::default(),

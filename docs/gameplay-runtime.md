@@ -332,6 +332,9 @@ FAST/SLOW、保存する結果・replay、キー音、順序付き`SkinRuntimeEv
 抑えます。判定用offset、保存値、FAST/SLOW、replayの時刻には影響しません。
 seek / retryは新しいgenerationなので、このvisual floorもリセットします。
 
+表示遅延の自動補正（[frame-pacing.md](frame-pacing.md)）は、`GameplayClient::poll`が`ProjectionClock`へ渡す
+時刻にだけ推定値を足します。`session.audio_clock`、判定、入力、診断用の`now`は補正前の値のままです。
+
 ## Lifecycle
 
 READY前は準備用runtimeをローカルに保持し、音声時計の開始後にworkerへ所有権を移します。

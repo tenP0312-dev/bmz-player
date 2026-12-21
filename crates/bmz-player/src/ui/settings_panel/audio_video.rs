@@ -392,6 +392,11 @@ pub(super) fn build_audio_video_settings_sections(
             tr!(text, "settings-video-prepare-fps"),
             AppSettingsEntryId::VideoPrepareFps.description_key(),
         );
+        let present_latency_label = tr!(text, "settings-video-present-latency-compensation");
+        ui.checkbox(&mut config.video.present_latency_compensation, &present_latency_label).info(
+            &present_latency_label,
+            AppSettingsEntryId::VideoPresentLatencyCompensation.description_key(),
+        );
         let available_renderer_backends = available_renderer_backends();
         if !available_renderer_backends.contains(&config.video.renderer) {
             config.video.renderer = RendererBackend::Auto;

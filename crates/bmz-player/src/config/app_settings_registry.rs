@@ -28,6 +28,7 @@ pub enum AppSettingsEntryId {
     VideoTargetFps,
     VideoBackgroundFps,
     VideoPrepareFps,
+    VideoPresentLatencyCompensation,
     VideoRenderer,
     InputKeyboardBackend,
     InputGamepadBackend,
@@ -72,6 +73,7 @@ impl AppSettingsEntryId {
         Self::VideoTargetFps,
         Self::VideoBackgroundFps,
         Self::VideoPrepareFps,
+        Self::VideoPresentLatencyCompensation,
         Self::VideoRenderer,
         Self::InputKeyboardBackend,
         Self::InputGamepadBackend,
@@ -100,6 +102,7 @@ impl AppSettingsEntryId {
         Self::VideoTargetFps,
         Self::VideoBackgroundFps,
         Self::VideoPrepareFps,
+        Self::VideoPresentLatencyCompensation,
         Self::VideoRenderer,
     ];
 
@@ -142,6 +145,7 @@ impl AppSettingsEntryId {
             | Self::VideoTargetFps
             | Self::VideoBackgroundFps
             | Self::VideoPrepareFps
+            | Self::VideoPresentLatencyCompensation
             | Self::VideoRenderer => AppSettingsSection::Video,
             Self::InputKeyboardBackend
             | Self::InputGamepadBackend
@@ -185,6 +189,7 @@ impl AppSettingsEntryId {
             Self::VideoTargetFps => "TARGET FPS",
             Self::VideoBackgroundFps => "BACKGROUND FPS",
             Self::VideoPrepareFps => "LOADING FPS",
+            Self::VideoPresentLatencyCompensation => "DISPLAY LATENCY COMP",
             Self::VideoRenderer => "RENDERER",
             Self::InputKeyboardBackend => "KEYBOARD BACKEND",
             Self::InputGamepadBackend => "CONTROLLER BACKEND",
@@ -220,6 +225,9 @@ impl AppSettingsEntryId {
             Self::VideoTargetFps => "settings-entry-description-video-target-fps",
             Self::VideoBackgroundFps => "settings-entry-description-video-background-fps",
             Self::VideoPrepareFps => "settings-entry-description-video-prepare-fps",
+            Self::VideoPresentLatencyCompensation => {
+                "settings-entry-description-video-present-latency-compensation"
+            }
             Self::VideoRenderer => "settings-entry-description-video-renderer",
             Self::InputKeyboardBackend => "settings-entry-description-input-keyboard-backend",
             Self::InputGamepadBackend => "settings-entry-description-input-gamepad-backend",
@@ -313,6 +321,9 @@ pub fn format_app_settings_value(
             0 => "OFF".to_string(),
             fps => format!("{fps} FPS"),
         },
+        AppSettingsEntryId::VideoPresentLatencyCompensation => {
+            on_off(config.video.present_latency_compensation)
+        }
         AppSettingsEntryId::VideoRenderer => renderer_label(&config.video.renderer, text),
         AppSettingsEntryId::InputKeyboardBackend => {
             keyboard_backend_label(&config.input.backend, text)
@@ -473,6 +484,9 @@ pub fn adjust_app_settings_value(
         AppSettingsEntryId::VideoPrepareFps => {
             config.video.prepare_fps =
                 adjust_bounded(config.video.prepare_fps, direction, 5, 0, 120);
+        }
+        AppSettingsEntryId::VideoPresentLatencyCompensation => {
+            config.video.present_latency_compensation = !config.video.present_latency_compensation;
         }
         AppSettingsEntryId::VideoRenderer => {
             if let AppSettingsChoices::Renderers(values) = choices {

@@ -64,6 +64,7 @@ pub mod obs;
 pub mod paths;
 mod play_presentation;
 pub mod practice_ui;
+pub mod present_latency;
 pub mod profile_cmd;
 pub mod quick_menu_ui;
 mod random_index;

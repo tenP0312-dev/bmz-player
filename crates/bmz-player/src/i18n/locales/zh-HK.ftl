@@ -2409,6 +2409,8 @@ settings-select-max-search-results = 搜尋結果最大數量（0 = 不限）
 settings-entry-description-select-max-search-results = 搜尋時顯示的歌曲數量上限。0 表示不限。搜尋本身不變，只截斷清單。
 settings-video-prepare-fps = 載入時 FPS（0 = 不使用）
 settings-entry-description-video-prepare-fps = 在決定畫面載入歌曲期間降低幀率，把 CPU 留給載入。0 表示維持目標 FPS。不會高於目標 FPS。
+settings-video-present-latency-compensation = 自動補償顯示延遲（VSync）
+settings-entry-description-video-present-latency-compensation = 在 VSync 開啟（Fifo）時估算畫面顯示的延遲，並按該量提前繪製音符。不影響判定和聲音，重播和影片匯出不受補償。開啟後請把顯示偏移調回 0 附近。
 profile-input-analog-scroll-enabled = 用類比轉盤捲動
 settings-entry-description-analog-scroll-enabled = 開啟時，選曲與結果清單依類比轉盤的轉動量捲動。關閉時，把轉動當作方向鍵按下。遊玩中不受影響。
 settings-screenshot-sound = 截圖音效

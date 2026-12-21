@@ -436,6 +436,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     app(AppSettingsEntryId::VideoTargetFps, SettingsHeading::Rendering, true),
     app(AppSettingsEntryId::VideoBackgroundFps, SettingsHeading::Rendering, true),
     app(AppSettingsEntryId::VideoPrepareFps, SettingsHeading::Rendering, true),
+    app(AppSettingsEntryId::VideoPresentLatencyCompensation, SettingsHeading::Rendering, true),
     app(AppSettingsEntryId::VideoRenderer, SettingsHeading::Rendering, true),
     app(AppSettingsEntryId::InputKeyboardEnabled, SettingsHeading::InputDevices, true),
     app(AppSettingsEntryId::InputAcceptUnfocused, SettingsHeading::InputDevices, true),

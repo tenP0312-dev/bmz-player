@@ -1010,6 +1010,18 @@ mod tests {
     }
 
     #[test]
+    fn cycle_ms_follows_cycle_duration_and_playback_rate() {
+        let mut loaded = scene(base(json!([{"id": "i", "ref": "t"}])));
+        assert_eq!(loaded.cycle_ms(), 1000);
+        loaded.definition.cycle = 600;
+        assert_eq!(loaded.cycle_ms(), 600);
+        loaded.definition.playback_rate = 2.0;
+        assert_eq!(loaded.cycle_ms(), 300);
+        loaded.definition.playback_rate = 0.0;
+        assert_eq!(loaded.cycle_ms(), 0);
+    }
+
+    #[test]
     fn clock_follows_the_spec_formula() {
         let loaded = scene(base(json!([{"id": "a", "ref": "t"}])));
         let document = &*loaded.document;

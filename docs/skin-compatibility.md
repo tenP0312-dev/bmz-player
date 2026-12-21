@@ -10,6 +10,18 @@ BMZ固有のIDや詳細な動作契約は[skin.md](skin.md)、互換修正の方
 
 ## 対応済みの主な範囲
 
+Playの終了演出（[Issue #250](https://github.com/tenP0312-dev/bmz-player/issues/250)）:
+
+- ゲージが尽きたとき（FAILED）は、timer 3の演出が終わるまでPlayを残します。待ち時間はヘッダーの`close`と、
+  timer 3で動く部品の長さのうち長い方です。長さには、`scenes[].timer`が3のSkin Scene（`cycle`、0なら
+  `duration`を`playbackRate`で割った1周）を含みます。beatorajaは`close`だけを待つため、`close`が短い
+  スキンでBMZだけ演出を最後まで出すBMZ独自の拡張です。timer 2（終了フェード）のScene付き待ちも同じ数え方です。
+  判定プラグインのプレイも同じ経路です。[テスト](../crates/bmz-player/src/app/tests/result.rs)
+- 画面全体を覆う`destination`（image・rect。x/yが0以下で、幅と高さがスキン全体以上）は、縦横比が違う
+  画面でもletterbox / pillarboxの帯まで覆います。暗転のフェードを左右・上下の帯に残さないためです。
+  画像のUVは覆う範囲に合わせて延ばすので、絵は拡大されません。画面外へはみ出す部品、全体に届かない部品、
+  回転する画像、Scene（Mesh）は対象外です。[テスト](../crates/bmz-render/src/renderer/tests/cases_02.rs)
+
 24K / 48K / 24K BATTLEはtype 16 / 17 / 18の独立した設定を使います。
 26 / 52レーンと拡張timer・判定refに対応します。[配列とID](skin.md#24k--48kのプレイスキン)を参照してください。
 [描画テスト](../crates/bmz-player/src/skin_loader/tests/keyboard.rs)ではBMZ標準3種と

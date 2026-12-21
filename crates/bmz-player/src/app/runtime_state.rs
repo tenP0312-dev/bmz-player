@@ -98,6 +98,8 @@ pub(super) struct SelectRuntimeState {
     pub(super) option_panel_started_at: Instant,
     pub(super) option_panel_off_started_at: [Option<Instant>; 6],
     pub(super) select_option_panel: u8,
+    /// 選曲のSTART / SELECT短押しの判別（割り当てが「オプション」以外のとき）。
+    pub(super) button_gestures: super::select_flow_button_action::SelectButtonGestures,
     pub(super) option_session: super::select_flow_panel_session::OptionPanelSession,
     pub(super) detail_options: super::select_flow_detail_options::DetailOptionsState,
     /// 選曲画面でESCを長押し中の開始時刻。離されたり画面を抜けると None になる。

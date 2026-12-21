@@ -75,6 +75,12 @@ pub struct SelectStateConfig {
     /// 難易度を切り替えるたびに、切り替えた先の段階へ更新する。
     #[serde(default = "default_select_difficulty_stage")]
     pub difficulty_stage: u8,
+    /// 選曲でSTART（E1）を短押ししたときの動作。長押し・同時押しは変えない。
+    #[serde(default)]
+    pub start_button_action: SelectButtonAction,
+    /// 選曲でSELECT（E2）を短押ししたときの動作。長押し・同時押しは変えない。
+    #[serde(default)]
+    pub select_button_action: SelectButtonAction,
     #[serde(default)]
     pub random_select: bool,
     #[serde(default)]
@@ -112,6 +118,19 @@ pub enum DifficultyDisplay {
     Separate,
     /// 曲フォルダ＋鍵盤モードが同じ譜面を1行にまとめ、行の上で難易度を切り替える（LR2風）。
     Grouped,
+}
+
+/// 選曲のSTART / SELECT短押しに割り当てる動作。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectButtonAction {
+    /// 押している間オプションを開く（従来の動き）。
+    #[default]
+    Option,
+    /// 同じ曲の別難易度へ切り替える。
+    Difficulty,
+    /// キー（モード）フィルターを切り替える。
+    KeyMode,
 }
 
 /// LR2-style RANDOM MIX generation constraints.
@@ -202,6 +221,8 @@ impl Default for SelectStateConfig {
             new_title_hours: default_new_title_hours(),
             difficulty_table_level_display: DifficultyTableLevelDisplay::default(),
             difficulty_display: DifficultyDisplay::default(),
+            start_button_action: SelectButtonAction::default(),
+            select_button_action: SelectButtonAction::default(),
             difficulty_stage: default_select_difficulty_stage(),
             random_select: false,
             random_select_no_play: false,

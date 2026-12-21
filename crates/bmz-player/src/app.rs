@@ -297,6 +297,8 @@ mod select_course_builder;
 mod select_distribution;
 #[path = "app/select_flow/banners.rs"]
 mod select_flow_banners;
+#[path = "app/select_flow/button_action.rs"]
+mod select_flow_button_action;
 #[path = "app/select_flow/controls.rs"]
 mod select_flow_controls;
 #[path = "app/select_flow/detail_options.rs"]

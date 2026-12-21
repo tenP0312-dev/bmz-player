@@ -39,8 +39,9 @@ use crate::config::profile_config::{
     HISPEED_CHANGE_RATIO_MIN, HISPEED_CHANGE_RATIO_UNIT, HISPEED_STEP_MAX, HispeedChangeTypeConfig,
     HispeedConfigPreset, HsFixConfig, IrConfig, IrCredentialStoreConfig, IrProviderConfig,
     IrProviderRoleConfig, IrSendPolicyConfig, JudgeAlgorithmConfig, ProfileConfig,
-    RELEASE_BOUNCE_MS_MAX, RandomOptionConfig, ReplaySlotRule, SkinConfig, SkinHistoryEntryConfig,
-    SkinOffsetConfig, TargetOptionConfig, normalize_classic_hispeed_step, normalized_ir_base_url,
+    RELEASE_BOUNCE_MS_MAX, RandomOptionConfig, ReplaySlotRule, SelectButtonAction, SkinConfig,
+    SkinHistoryEntryConfig, SkinOffsetConfig, TargetOptionConfig, normalize_classic_hispeed_step,
+    normalized_ir_base_url,
 };
 use crate::config::settings_catalog::SettingsHeading;
 use crate::config::settings_registry::SettingsEntryId;

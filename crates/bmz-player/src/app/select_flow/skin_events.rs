@@ -36,6 +36,29 @@ impl WinitApp {
         true
     }
 
+    /// 選曲のSTART / SELECT短押しの「難易度切替」。
+    /// まとめた行を選んでいるときは行の難易度を回し、別々表示のときは難易度順で同じ曲の別譜面へ移る。
+    pub(super) fn cycle_select_difficulty_by_button(&mut self) {
+        if self.select_navigation_pending() {
+            return;
+        }
+        if self.cycle_selected_difficulty_group() {
+            return;
+        }
+        let Some(index) =
+            next_difficulty_chart_index(&self.select.select_items, self.select.selected_index)
+        else {
+            return;
+        };
+        let rows = select_row_scroll_rows(
+            self.select.selected_index,
+            index,
+            self.select.select_items.len(),
+        );
+        self.move_selection_with_scroll(SelectMove::Next, rows, self.select_scroll_duration_low());
+        self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+    }
+
     /// 難易度スロット（1..=5）の指定が、選んでいるまとめた行の中の譜面を選ぶ操作として扱われたか。
     /// まとめた行ならスロットに譜面が無くても `true`（同一曲フォルダを開かない）。
     pub(super) fn select_selected_difficulty_group_slot(&mut self, difficulty: u8) -> bool {

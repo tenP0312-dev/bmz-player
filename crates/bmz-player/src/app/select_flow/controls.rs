@@ -61,10 +61,14 @@ impl WinitApp {
     /// 短押しの「戻る」。フォルダ・コース作成・IR対戦の中は1つ戻る。
     /// ルートでは、長押し時間が0のときだけ（押した時点で）モード選択へ戻り、
     /// 0より大きいときは何もしない（モード選択へ戻るのは長押しだけ）。
-    fn select_back_short_press(&mut self) {
-        let in_nested = !self.select.folder_stack.is_empty()
+    fn select_back_in_nested(&self) -> bool {
+        !self.select.folder_stack.is_empty()
             || self.select.course_builder.is_some()
-            || self.select.ir_battle.active;
+            || self.select.ir_battle.active
+    }
+
+    fn select_back_short_press(&mut self) {
+        let in_nested = self.select_back_in_nested();
         match select_back_short_press_action(
             in_nested,
             self.boot.profile_config.select.exit_hold_ms,
@@ -110,7 +114,11 @@ impl WinitApp {
         if self.select.select_back_hold.is_active() || input.repeat() {
             return true;
         }
-        if self.boot.profile_config.select.exit_hold_ms == 0 {
+        // 長押しはルートでだけ数える。フォルダ・コース作成・IR対戦の中は、押した時点で1つ戻る。
+        if !select_back_hold_counts(
+            self.select_back_in_nested(),
+            self.boot.profile_config.select.exit_hold_ms,
+        ) {
             self.select_back_short_press();
         } else {
             self.select.select_back_hold.press(source.clone(), Instant::now());
@@ -124,7 +132,7 @@ impl WinitApp {
         if !self.select.select_back_hold.is_active() {
             return;
         }
-        if !self.select_back_hold_eligible() {
+        if !self.select_back_hold_eligible() || self.select_back_in_nested() {
             self.select.select_back_hold.clear();
             return;
         }
@@ -1359,6 +1367,12 @@ enum SelectBackShortPress {
     None,
 }
 
+/// 偶数鍵の長押し（モード選択へ戻る）を数えるか。ルートで`exit_hold_ms`が0より大きいときだけ。
+/// フォルダ・コース作成・IR対戦の中は数えず（進捗も出さず）、押した時点で1つ戻る。
+fn select_back_hold_counts(in_nested: bool, exit_hold_ms: u32) -> bool {
+    !in_nested && exit_hold_ms > 0
+}
+
 fn select_back_short_press_action(in_nested: bool, exit_hold_ms: u32) -> SelectBackShortPress {
     if in_nested {
         SelectBackShortPress::ExitFolder
@@ -1382,6 +1396,14 @@ mod back_short_press_tests {
     fn nested_short_press_still_goes_back_one_level() {
         assert_eq!(select_back_short_press_action(true, 500), SelectBackShortPress::ExitFolder);
         assert_eq!(select_back_short_press_action(true, 0), SelectBackShortPress::ExitFolder);
+    }
+
+    #[test]
+    fn the_hold_is_counted_only_at_the_root() {
+        assert!(select_back_hold_counts(false, 500));
+        assert!(!select_back_hold_counts(true, 500), "folders, course builder and IR battle");
+        assert!(!select_back_hold_counts(false, 0));
+        assert!(!select_back_hold_counts(true, 0));
     }
 
     #[test]

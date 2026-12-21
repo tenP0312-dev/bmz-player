@@ -267,6 +267,28 @@ fn audio_diagnostic_marks_generated_preview_callback_pressure() {
 }
 
 #[test]
+fn clipping_only_intervals_warn_once_and_are_summarized() {
+    let mut log = ClippingLog::default();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+
+    assert!(log.record(at(0), AppSceneKind::Select, 10, 1.2));
+    assert!(!log.record(at(1), AppSceneKind::Select, 20, 1.4));
+    assert!(!log.record(at(2), AppSceneKind::Select, 30, 1.3));
+    assert_eq!(log.take_due(at(3), AppSceneKind::Select), None);
+
+    let summary = log.take_due(at(4), AppSceneKind::Play).expect("scene change");
+    assert_eq!(summary.scene, AppSceneKind::Select);
+    assert_eq!((summary.intervals, summary.clipped_samples), (2, 50));
+    assert_eq!(summary.max_peak_abs, 1.4);
+
+    assert!(!log.record(at(4), AppSceneKind::Play, 5, 2.0));
+    assert_eq!(log.take_due(at(63), AppSceneKind::Play), None);
+    assert!(log.take_due(at(64), AppSceneKind::Play).is_some());
+    assert_eq!(log.take_due(at(65), AppSceneKind::Result), None);
+}
+
+#[test]
 fn late_schedule_classification_uses_per_interval_maximum() {
     // ~2 ms threshold at 48 kHz is 96 frames.
     assert!(late_schedule_from_interval(96, 48_000));

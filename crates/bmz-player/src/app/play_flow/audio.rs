@@ -51,6 +51,16 @@ impl WinitApp {
             return;
         }
         self.audio.audio_diagnostics_last_log_at = now;
+        let scene = self.current_scene_kind();
+        if let Some(summary) = self.audio.clipping_log.take_due(now, scene) {
+            tracing::info!(
+                scene = ?summary.scene,
+                intervals = summary.intervals,
+                clipped_samples = summary.clipped_samples,
+                max_peak_abs = summary.max_peak_abs,
+                "audio output clipping summary"
+            );
+        }
 
         let snapshot = self.collect_audio_diagnostics();
         if bmz_core::latency::diagnostics_enabled() {
@@ -182,6 +192,20 @@ impl WinitApp {
             && !callback_over_budget
             && !late_schedule
         {
+            return;
+        }
+
+        // 音割れだけの区間はまとめる。取りこぼしの兆候があれば毎回 WARN を出す。
+        if suspected_cause == AudioOutputIssueCause::MixClipping
+            && timeline_catch_ups == 0
+            && !self.audio.clipping_log.record(now, scene, clipped_samples, snapshot.peak_abs)
+        {
+            tracing::debug!(
+                clipped_samples,
+                peak_abs = snapshot.peak_abs,
+                scene = ?scene,
+                "audio output clipped"
+            );
             return;
         }
 

@@ -244,3 +244,21 @@ fn installing_a_plugin_uses_the_chosen_gauge_kind() {
     assert_eq!(gauge.definition.fail_on_floor, Some(true));
     assert!((gauge.definition.death - 3.0).abs() < 1e-4);
 }
+
+/// RawInput を受けるプラグインのときだけ、入力のチャタリングを 1 回の押下にまとめる（Issue #248）。
+#[test]
+fn raw_input_plugins_merge_input_chatter_and_others_do_not() {
+    let mut session = session_with_autoplay(chart_with_keysound());
+    session.install_plugin_rule(failing_plugin());
+    assert!(!session.input_system.bounce_filter.merge_release());
+
+    const WAT: &str = include_str!("../../../../bmz-judge-plugin/tests/plugins/fixed_window.wat");
+    let raw = WAT.replace(
+        "(call $w (i32.const 2) (i32.const 20))",
+        "(call $w (i32.const 2) (i32.const 22)) (call $w (i32.const 3) (i32.const 1)) (call $w (i32.const 4) (i32.const 60)) (call $w (i32.const 5) (i32.const 1))",
+    );
+    assert_ne!(raw, WAT);
+    let mut session = session_with_autoplay(chart_with_keysound());
+    session.install_plugin_rule(load_wat(&raw).unwrap());
+    assert!(session.input_system.bounce_filter.merge_release());
+}

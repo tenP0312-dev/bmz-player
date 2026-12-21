@@ -531,6 +531,10 @@ impl GameSession {
         self.base_judge_window = windows.note;
         rule.set_total_notes(self.chart.total_notes);
         rule.set_total_judgments(total_judgments(&self.chart));
+        // RawInput を受けるプラグインへは、押下→離し→押下のチャタリングを 1 回の押下にまとめて渡す（Issue #248）。
+        self.input_system
+            .bounce_filter
+            .set_merge_release(rule.wants(bmz_judge_plugin::EventKind::RawInput));
         self.judge.install_plugin(rule.clone());
         self.judge.set_window_set(windows);
         self.gauge = rule.gauge_state();

@@ -17,6 +17,8 @@ pub(super) struct PendingSongScan {
     pub(super) progress: std::sync::Weak<Mutex<ScanProgress>>,
     pub(super) library_roots: Option<Vec<PathEntry>>,
     pub(super) scope: SongScanScope,
+    /// Enabled roots this scan visits.
+    pub(super) scanned_roots: Vec<PathBuf>,
     pub(super) download_ids: Vec<u64>,
     pub(super) download_dirs: Vec<PathBuf>,
 }

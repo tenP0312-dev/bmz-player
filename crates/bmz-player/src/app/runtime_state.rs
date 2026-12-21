@@ -506,6 +506,10 @@ pub(super) struct SongScanRuntime {
     /// A finished scan waiting for its obsolete registrations to be removed on the
     /// library writer. `pending` stays set meanwhile, so no other scan starts.
     pub(super) finishing: Option<FinishingSongScan>,
+    /// Non-recursive roots that the latest completed scan of each found empty with
+    /// unexplored subfolders. Kept in memory only, so settings never read folders
+    /// while drawing and nothing is shown before a scan.
+    pub(super) non_recursive_empty_roots: HashSet<PathBuf>,
 }
 
 pub(super) struct FinishingSongScan {
@@ -514,6 +518,22 @@ pub(super) struct FinishingSongScan {
 }
 
 impl SongScanRuntime {
+    /// Replaces what is known about the scanned roots. A cancelled scan did not see
+    /// them all, so it changes nothing.
+    pub(super) fn record_non_recursive_empty_roots(
+        &mut self,
+        scanned: &[PathBuf],
+        report: &ScanReport,
+    ) {
+        if report.summary.cancelled {
+            return;
+        }
+        for root in scanned {
+            self.non_recursive_empty_roots.remove(root);
+        }
+        self.non_recursive_empty_roots.extend(report.non_recursive_empty_roots.iter().cloned());
+    }
+
     pub(super) fn active_progress(&self) -> Option<ScanProgress> {
         let progress = self.pending.as_ref()?.progress.upgrade()?;
         Some(*progress.lock().unwrap())

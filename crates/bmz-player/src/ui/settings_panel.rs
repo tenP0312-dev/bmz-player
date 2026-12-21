@@ -41,6 +41,7 @@ pub(super) struct SettingsPanelState<'a> {
     pub(super) replay_import_progress: Option<ReplayImportProgress>,
     pub(super) song_import: &'a mut SongImportUi,
     pub(super) song_scan_status: Option<&'a str>,
+    pub(super) non_recursive_empty_roots: &'a std::collections::HashSet<std::path::PathBuf>,
     pub(super) table_fetch_status: Option<&'a str>,
     pub(super) audio_device_picker: &'a mut AudioDevicePickerState,
     pub(super) obs_scene_picker: &'a mut ObsScenePickerState,

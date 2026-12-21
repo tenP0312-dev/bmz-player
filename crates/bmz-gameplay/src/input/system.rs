@@ -71,10 +71,7 @@ impl InputSystem {
             },
         ));
         let mut diagnostics = input_collection_diagnostics(&events, ctx);
-        let events = events
-            .into_iter()
-            .filter_map(|event| self.bounce_filter.accept(event))
-            .collect::<Vec<_>>();
+        let events = self.bounce_filter.accept_batch(events, collected_ns);
         let inputs = self.translator.translate_with_origin(events, ctx);
         diagnostics.translated_events = inputs.len();
         diagnostics.dropped_events =

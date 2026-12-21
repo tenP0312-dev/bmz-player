@@ -59,6 +59,7 @@ impl EguiLayer {
             license_notice_text: None,
             update_dialog_active: false,
             delete_score_dialog_active: false,
+            ir_hint: IrConnectHint::default(),
             settings_new_root_path: String::new(),
             settings_add_root_error: String::new(),
             settings_new_table_url: String::new(),
@@ -175,6 +176,17 @@ impl EguiLayer {
         self.fullscreen_menu = true;
         SettingsNavigation::select(&self.ctx, SettingsPage::NonstopEditor);
         tracing::info!("egui nonstop editor scene opened from mode select");
+    }
+
+    pub(crate) fn ir_hint_wanted(&self, profile: &ProfileConfig) -> bool {
+        !self.visible && self.ir_hint.wanted(profile)
+    }
+
+    /// BMZ メニューの IR タブを開く（未接続の案内のボタン）。
+    fn open_ir_settings(&mut self) {
+        self.open_bmz_menu();
+        SettingsNavigation::select(&self.ctx, SettingsPage::Ir);
+        tracing::info!("egui IR settings opened from the connect hint");
     }
 
     /// 全画面の設定画面として出しているか。
@@ -631,14 +643,19 @@ impl EguiLayer {
     ) -> (bool, Option<String>) {
         let first_new_event = self.state.egui_input().events.len();
         let response = self.state.on_window_event(window, event);
-        let consumed = egui_consumed_game_input(
-            self.visible,
-            practice_overlay,
-            select_course_builder,
-            self.update_dialog_active || self.delete_score_dialog_active,
-            self.profile_manager.busy,
-            response.consumed,
-        );
+        // 案内の上のクリック・ホイールは、下の曲一覧へ渡さない。
+        let on_ir_hint =
+            matches!(event, WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. })
+                && self.ir_hint.contains(self.ctx.pointer_latest_pos());
+        let consumed = on_ir_hint
+            || egui_consumed_game_input(
+                self.visible,
+                practice_overlay,
+                select_course_builder,
+                self.update_dialog_active || self.delete_score_dialog_active,
+                self.profile_manager.busy,
+                response.consumed,
+            );
         let paste = if search_active
             && !consumed
             && !self.blocks_game_input(practice_overlay)
@@ -689,8 +706,10 @@ impl EguiLayer {
         select_course_builder: bool,
         has_update_dialog: bool,
         plugin_mode_badge: bool,
+        ir_hint: bool,
     ) -> bool {
-        self.profile_manager.busy
+        ir_hint
+            || self.profile_manager.busy
             || self.profile_operations_busy()
             || SettingsFeedback::has_pending(&self.ctx)
             || egui_frame_needs_full_state(
@@ -734,6 +753,7 @@ impl EguiLayer {
         }
         self.update_dialog_active = false;
         self.delete_score_dialog_active = false;
+        self.ir_hint.hide();
         self.reset_menu_session_caches();
         let raw_input = self.state.take_egui_input(window);
         let full_output = self.ctx.run_ui(raw_input, |_| {});
@@ -773,6 +793,7 @@ impl EguiLayer {
             quick_menu,
             front_menu,
             front_exit_hold,
+            ir_hint_allowed,
             soft_keyboard,
             mut result_ir,
             profile_root,
@@ -848,6 +869,12 @@ impl EguiLayer {
         let mut select_course_builder_action = None;
         let settings_editable = !course_stage_result && !scene_restricts_settings(info.scene);
         let fullscreen_menu = self.fullscreen_menu;
+        let show_ir_hint = ir_hint_allowed && !self.visible && self.ir_hint.wanted(profile_config);
+        if !show_ir_hint {
+            self.ir_hint.hide();
+        }
+        let ir_hint = &mut self.ir_hint;
+        let mut open_ir_settings = false;
         let visible_flag = &mut self.visible;
         let ir_login = &mut self.ir_login;
         let directory_open_status = &mut self.directory_open_status;
@@ -940,6 +967,9 @@ impl EguiLayer {
                     ui.ctx(),
                     &text.format("plugin-mode-badge", &args),
                 );
+            }
+            if show_ir_hint {
+                open_ir_settings = ir_hint.show(ui.ctx(), text);
             }
             if info.scene == "Select" || info.scene == "Result" {
                 build_arena_select_panel(ui.ctx(), arena, text, info.scene == "Result");
@@ -1263,6 +1293,9 @@ impl EguiLayer {
                 }
             }
         });
+        if open_ir_settings {
+            self.open_ir_settings();
+        }
         SettingsFeedback::changed(&self.ctx, save_app_config, save_profile_config);
         let pending = SettingsFeedback::autosave(&self.ctx, !self.visible);
         save_app_config = pending.0;

@@ -146,6 +146,8 @@ BMZ Player 可以读取 beatoraja 用的皮肤（JSON、Lua）和 LR2 用的皮�
 
 参加 IR 后，可以将成绩登记到在线排名，与其他玩家比较。是否参加由你决定。
 
+未登录 BMS-IR 时，选曲画面和结算画面的右下角会显示“连接 IR”。按下后打开 设置 → **IR**。用“×”关闭后，下次启动前不再显示。若要一直不显示，请在 设置 → **IR** 中关闭“未连接时显示提示”。
+
 1. 在 [BMZ IR](https://bmz-player.hyrorre.workers.dev/zh-CN) 中通过“注册”创建账号。
 2. 在 BMZ Player 的 设置 → **IR** 中，在 BMZ IR 一栏输入邮箱和密码，按“登录”。
 

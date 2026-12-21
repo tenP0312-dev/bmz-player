@@ -144,6 +144,8 @@ In BMZ Menu, open Library → Song folders and enable **Disable IR communication
 
 With an IR account, your scores are registered in an online ranking where you can compare them with other players. This is optional.
 
+While you are not logged in to BMS-IR, "Connect to IR" appears at the bottom right of song select and results. Press it to open Settings → **IR**. Close it with "×" to hide it until the next start. To hide it for good, turn off "Show a hint while not connected" in Settings → **IR**.
+
 1. Create an account with **Register** on [BMZ IR](https://bmz-player.hyrorre.workers.dev/en).
 2. In BMZ Player, open Settings → **IR**, enter your email and password in the BMZ IR section, and press **Log in**.
 

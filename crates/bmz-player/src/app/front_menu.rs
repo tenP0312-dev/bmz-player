@@ -102,17 +102,20 @@ pub(super) enum FrontMode {
     /// 保存済みのセットを、曲をつないで通しで遊ぶ。
     Nonstop,
     Settings,
+    /// 選曲の設定フォルダの IR（ログイン・新規登録）を開く。コントローラーだけで操作できる。
+    Ir,
     Exit,
 }
 
 impl FrontMode {
-    pub(super) const ALL: [Self; 7] = [
+    pub(super) const ALL: [Self; 8] = [
         Self::Normal,
         Self::Course,
         Self::Arena,
         Self::Plugin,
         Self::Nonstop,
         Self::Settings,
+        Self::Ir,
         Self::Exit,
     ];
 
@@ -143,6 +146,7 @@ impl FrontMode {
             Self::Plugin => "front-mode-plugin",
             Self::Nonstop => "front-mode-nonstop",
             Self::Settings => "front-mode-settings",
+            Self::Ir => "front-mode-ir",
             Self::Exit => "front-mode-exit",
         }
     }
@@ -155,6 +159,7 @@ impl FrontMode {
             Self::Plugin => "front-mode-plugin-description",
             Self::Nonstop => "front-mode-nonstop-description",
             Self::Settings => "front-mode-settings-description",
+            Self::Ir => "front-mode-ir-description",
             Self::Exit => "front-mode-exit-description",
         }
     }
@@ -925,6 +930,51 @@ impl FrontMenuRuntime {
 
 /// キーボード・コントローラーの解決済み入力を、タイトル・モード選択の操作へ変える。
 /// 鍵盤・皿の決まりはクイックメニューと同じ（皿で上下、奇数鍵で決定、偶数鍵・E2・E4で戻る）。
+/// モード選択の項目の名前と説明。IR はログインの状態を名前と説明に出す。
+fn front_mode_texts(
+    text: &Localizer,
+    mode: FrontMode,
+    ir_account: Option<&str>,
+) -> (String, String) {
+    match (mode, ir_account) {
+        (FrontMode::Ir, Some(name)) => {
+            let mut args = FluentArgs::new();
+            args.set("name", name);
+            (
+                text.text("front-mode-ir-signed-in"),
+                text.format("front-mode-ir-signed-in-description", &args),
+            )
+        }
+        _ => (text.text(mode.label_key()), text.text(mode.description_key())),
+    }
+}
+
+/// 設定フォルダの IR までの経路（設定 → IR タブ → IR）を、今の一覧の上に積む。
+fn push_ir_settings_path(
+    folder_stack: &mut Vec<String>,
+    selected_index_stack: &mut Vec<usize>,
+    selected_index: usize,
+) {
+    use crate::config::settings_catalog::SettingsTab;
+    use crate::screens::settings_model::{CONFIG_IR_PATH, CONFIG_ROOT_PATH, tab_path};
+
+    // すでに設定フォルダの中なら、その手前まで戻してから積み直す。
+    let mut back_index = selected_index;
+    if let Some(start) = folder_stack.iter().position(|path| path.starts_with(CONFIG_ROOT_PATH)) {
+        back_index = selected_index_stack.get(start).copied().unwrap_or(0);
+        folder_stack.truncate(start);
+        selected_index_stack.truncate(start);
+    }
+    // 戻ったときのカーソル（0 行目は「閉じる」「戻る」）。
+    let tab_row = 1 + SettingsTab::ALL.iter().position(|tab| *tab == SettingsTab::Ir).unwrap_or(0);
+    folder_stack.extend([
+        CONFIG_ROOT_PATH.to_string(),
+        tab_path(SettingsTab::Ir),
+        CONFIG_IR_PATH.to_string(),
+    ]);
+    selected_index_stack.extend([back_index, tab_row, 1]);
+}
+
 pub(super) fn front_input_for(
     standard: Option<StandardKey>,
     system: SystemInput,
@@ -1122,9 +1172,14 @@ impl WinitApp {
                     .iter()
                     .map(|mode| {
                         let available = self.front.is_available(*mode);
+                        let (label, description) = front_mode_texts(
+                            &text,
+                            *mode,
+                            self.boot.profile_config.ir.bms_ir_account_name(),
+                        );
                         crate::front_menu_ui::FrontMenuPanelItem {
-                            label: text.text(mode.label_key()),
-                            description: text.text(mode.description_key()),
+                            label,
+                            description,
                             available,
                             status: (!available)
                                 .then(|| text.text(self.front.unavailable_key(*mode))),
@@ -1414,6 +1469,7 @@ impl WinitApp {
                 }
                 self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
             }
+            FrontMode::Ir => self.enter_ir_settings_folder(),
             FrontMode::Exit => {
                 // 今のクイックメニューの「終了」と同じ確認を出す。
                 let context = QuickMenuContext::default();
@@ -1459,6 +1515,20 @@ impl WinitApp {
         self.request_scene_skin(SkinKind::Select);
         self.restart_select_scene_timers();
         self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
+    }
+
+    /// 通常の選曲画面へ入り、設定フォルダの IR を開く。戻る操作で設定のフォルダを順にたどり、
+    /// 元の一覧へ戻る。
+    fn enter_ir_settings_folder(&mut self) {
+        self.enter_normal_play_select();
+        push_ir_settings_path(
+            &mut self.select.folder_stack,
+            &mut self.select.selected_index_stack,
+            self.select.selected_index,
+        );
+        // 0 行目は「戻る」。最初の操作の行にカーソルを置く。
+        self.select.selected_index = 1;
+        self.reload_select_items();
     }
 
     /// コース・段位だけを並べた選曲画面へ入る。
@@ -2465,9 +2535,48 @@ mod tests {
                 FrontMode::Plugin,
                 FrontMode::Nonstop,
                 FrontMode::Settings,
+                FrontMode::Ir,
                 FrontMode::Exit
             ]
         );
+    }
+
+    #[test]
+    fn the_ir_item_shows_the_login_state() {
+        let text = Localizer::new(crate::i18n::AppLocale::En);
+        let (label, _) = front_mode_texts(&text, FrontMode::Ir, None);
+        assert_eq!(label, "IR (not connected)");
+        let (label, description) = front_mode_texts(&text, FrontMode::Ir, Some("Player"));
+        assert_eq!(label, "IR (connected)");
+        assert!(description.contains("Player"), "{description}");
+    }
+
+    #[test]
+    fn the_ir_folder_is_pushed_on_the_current_list_and_backs_out_through_settings() {
+        use crate::config::settings_catalog::SettingsTab;
+        use crate::screens::settings_model::{
+            CONFIG_IR_PATH, CONFIG_ROOT_PATH, load_settings_items, tab_path,
+        };
+
+        let mut folders = vec!["/songs".to_string()];
+        let mut indices = vec![4];
+        push_ir_settings_path(&mut folders, &mut indices, 7);
+        let ir =
+            [CONFIG_ROOT_PATH.to_string(), tab_path(SettingsTab::Ir), CONFIG_IR_PATH.to_string()];
+        assert_eq!(folders[1..], ir);
+        assert_eq!(indices, [4, 7, 7, 1]);
+        // 戻り先の行は、親の一覧の中の次のフォルダを指す。
+        for level in 1..3 {
+            let items = load_settings_items(&ir[level - 1]);
+            assert!(matches!(
+                &items[indices[level + 1]],
+                crate::screens::select_model::SelectItem::Folder { path, .. } if *path == ir[level]
+            ));
+        }
+        // 設定フォルダの中から選び直しても、積み重ならない。
+        push_ir_settings_path(&mut folders, &mut indices, 3);
+        assert_eq!(folders.len(), 4);
+        assert_eq!(indices, [4, 7, 7, 1]);
     }
 
     #[test]
@@ -2551,7 +2660,9 @@ mod tests {
             front.skin_event(Some(SKIN_EVENT_BMZ_FRONT_CONFIRM)),
             FrontCommand::Run(FrontMode::Course)
         );
-        assert_eq!(front.skin_event(Some(SKIN_EVENT_BMZ_FRONT_ITEM_BASE + 7)), FrontCommand::None);
+        // 項目の数を超える番号は何もしない。
+        let past_last = SKIN_EVENT_BMZ_FRONT_ITEM_BASE + FrontMode::ALL.len() as i32;
+        assert_eq!(front.skin_event(Some(past_last)), FrontCommand::None);
         assert_eq!(front.skin_event(None), FrontCommand::None);
         assert_eq!(front.skin_event(Some(1)), FrontCommand::None);
         assert_eq!(front.skin_event(Some(SKIN_EVENT_BMZ_FRONT_BACK)), FrontCommand::StageChanged);

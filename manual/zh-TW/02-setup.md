@@ -146,6 +146,8 @@ BMZ Player 可以讀取 beatoraja 用的面板（JSON、Lua）與 LR2 用的面�
 
 參加 IR 後，可以將成績登錄到線上排名，與其他玩家比較。是否參加由你決定。
 
+未登入 BMS-IR 時，選曲畫面與結算畫面的右下角會顯示「連線至 IR」。按下後開啟 設定 → **IR**。用「×」關閉後，下次啟動前不再顯示。若要一直不顯示，請在 設定 → **IR** 中關閉「未連線時顯示提示」。
+
 1. 在 [BMZ IR](https://bmz-player.hyrorre.workers.dev/zh-TW) 中透過「註冊」建立帳號。
 2. 在 BMZ Player 的 設定 → **IR** 中，在 BMZ IR 一欄輸入電子郵件與密碼，按「登入」。
 

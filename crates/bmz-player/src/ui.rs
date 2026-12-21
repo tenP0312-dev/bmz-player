@@ -88,6 +88,8 @@ mod auxiliary_arena;
 mod auxiliary_course;
 #[path = "ui/auxiliary_panels/debug.rs"]
 mod auxiliary_debug;
+#[path = "ui/auxiliary_panels/ir_hint.rs"]
+mod auxiliary_ir_hint;
 #[path = "ui/auxiliary_panels/notice.rs"]
 mod auxiliary_notice;
 #[path = "ui/auxiliary_panels/result.rs"]
@@ -112,6 +114,7 @@ pub mod soft_keyboard;
 
 use auxiliary_course::*;
 use auxiliary_debug::*;
+pub(crate) use auxiliary_ir_hint::IrConnectHint;
 use auxiliary_notice::*;
 use auxiliary_result::*;
 use auxiliary_result_ir::*;

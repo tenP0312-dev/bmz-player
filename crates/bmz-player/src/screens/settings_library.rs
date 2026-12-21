@@ -33,6 +33,7 @@ pub enum SettingsToggle {
     DiscordSongDetails,
     IrPrefetchGlobal,
     IrPrefetchRival,
+    IrConnectHint,
 }
 
 /// Which config file a confirmed choice changed.
@@ -61,6 +62,7 @@ impl SettingsToggle {
             Self::DiscordSongDetails => "settings-discord-song-details",
             Self::IrPrefetchGlobal => "profile-ir-prefetch-global",
             Self::IrPrefetchRival => "profile-ir-prefetch-rival",
+            Self::IrConnectHint => "profile-ir-connect-hint",
         }
     }
 
@@ -74,6 +76,7 @@ impl SettingsToggle {
             Self::UpdatesOnStartup => "settings-info-updates-on-startup",
             Self::DiscordEnabled => "settings-discord-rich-presence-help",
             Self::DiscordSongDetails => "settings-info-discord-song-details",
+            Self::IrConnectHint => "profile-ir-connect-hint-help",
             _ => "settings-folder-toggle-help",
         }
     }
@@ -96,6 +99,7 @@ impl SettingsToggle {
             Self::DiscordSongDetails => app.discord.show_song_details,
             Self::IrPrefetchGlobal => profile.ir.prefetch_global_ranking_on_score_submit,
             Self::IrPrefetchRival => profile.ir.prefetch_rival_ranking_on_score_submit,
+            Self::IrConnectHint => profile.ui.ir_connect_hint,
         }
     }
 
@@ -117,9 +121,12 @@ impl SettingsToggle {
             Self::DiscordSongDetails => app.discord.show_song_details = value,
             Self::IrPrefetchGlobal => profile.ir.prefetch_global_ranking_on_score_submit = value,
             Self::IrPrefetchRival => profile.ir.prefetch_rival_ranking_on_score_submit = value,
+            Self::IrConnectHint => profile.ui.ir_connect_hint = value,
         }
         match self {
-            Self::IrPrefetchGlobal | Self::IrPrefetchRival => ChangedConfig::Profile,
+            Self::IrPrefetchGlobal | Self::IrPrefetchRival | Self::IrConnectHint => {
+                ChangedConfig::Profile
+            }
             _ => ChangedConfig::App,
         }
     }
@@ -476,6 +483,7 @@ pub fn ir_folder_items(
     }
     items.push(toggle_row(text, SettingsToggle::IrPrefetchGlobal, app, profile));
     items.push(toggle_row(text, SettingsToggle::IrPrefetchRival, app, profile));
+    items.push(toggle_row(text, SettingsToggle::IrConnectHint, app, profile));
     items
 }
 
@@ -859,13 +867,13 @@ mod tests {
         // Only the BMS-IR slot has a send policy to edit.
         profile.ir.providers.clear();
         let extras = SettingsFolderExtras::EMPTY;
-        assert_eq!(ir_folder_items(AppLocale::En, &app, &profile, &extras).len(), 2);
+        assert_eq!(ir_folder_items(AppLocale::En, &app, &profile, &extras).len(), 3);
         profile.ir.providers.push(crate::config::profile_config::IrProviderConfig::bms_ir());
         let ir = ir_folder_items(AppLocale::En, &app, &profile, &extras);
         assert_eq!(
             ir.len(),
-            12,
-            "send policy, id, token, login, six register rows, then two prefetch toggles"
+            13,
+            "send policy, id, token, login, six register rows, two prefetch toggles, the hint"
         );
         assert_eq!(choices(&ir)[0].value_text(), "ALWAYS");
         assert_eq!(

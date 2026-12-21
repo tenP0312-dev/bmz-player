@@ -94,6 +94,8 @@ pub(in crate::ui::profile_panel) fn build_profile_ir_section(
                 &mut profile.ir.prefetch_rival_ranking_on_score_submit,
                 tr!(text, "profile-ir-prefetch-rival"),
             );
+            ui.checkbox(&mut profile.ui.ir_connect_hint, tr!(text, "profile-ir-connect-hint"))
+                .info(tr!(text, "profile-ir-connect-hint"), "profile-ir-connect-hint-help");
             let mut remove_index = None;
             let credential_store = profile.ir.credential_store;
             for (index, provider) in profile.ir.providers.iter_mut().enumerate() {

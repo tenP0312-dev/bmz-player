@@ -1336,6 +1336,11 @@ library-scan-encrypted-zip =
         [1] 암호화된 ZIP ‘{ $archive }’의 채보를 읽을 수 없습니다
        *[other] 암호화된 ZIP { $count }개(‘{ $archive }’ 등)의 채보를 읽을 수 없습니다
     }
+library-scan-non-recursive-empty =
+    { $count ->
+        [1] ‘{ $folder }’ 폴더는 ‘하위 폴더도 스캔’이 꺼져 있어 하위 폴더를 확인하지 않았습니다
+       *[other] ‘하위 폴더도 스캔’이 꺼져 있어 곡 폴더 { $count }개(‘{ $folder }’ 등)의 하위 폴더를 확인하지 않았습니다
+    }
 toast-table-fetch-updated-one = 난이도표 '{ $name }'을(를) 업데이트했습니다
 toast-table-fetch-updated = 난이도표를 업데이트했습니다({ $count }개)
 toast-table-fetch-failed-one = 난이도표 '{ $name }'을(를) 가져오지 못했습니다

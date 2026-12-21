@@ -110,6 +110,19 @@ pub(super) fn discover_chart_files_with_pause(
     discover_chart_files_native(root, recursive, scan, pause, on_discovered)
 }
 
+/// Whether `root` directly holds a folder a recursive scan would enter. Reads only
+/// the root itself and stops at the first one.
+pub(super) fn has_scannable_subfolder(root: &Path, follow_symlinks: bool) -> bool {
+    std::fs::read_dir(root).is_ok_and(|entries| {
+        entries.filter_map(Result::ok).any(|entry| {
+            !is_excluded_name(&entry.file_name())
+                && entry.file_type().is_ok_and(|kind| {
+                    kind.is_dir() || (follow_symlinks && kind.is_symlink() && entry.path().is_dir())
+                })
+        })
+    })
+}
+
 /// Directories read in parallel before their results are merged.
 const DISCOVERY_DIRECTORY_CHUNK: usize = 256;
 

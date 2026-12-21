@@ -1345,6 +1345,11 @@ library-scan-encrypted-zip =
         [1] Could not read charts from the password-protected ZIP “{ $archive }”
        *[other] Could not read charts from { $count } password-protected ZIPs, including “{ $archive }”
     }
+library-scan-non-recursive-empty =
+    { $count ->
+        [1] Folders below “{ $folder }” were not scanned because recursive scan is off
+       *[other] Recursive scan is off, so subfolders were not scanned in { $count } song folders, including “{ $folder }”
+    }
 toast-table-fetch-updated-one = Updated difficulty table "{ $name }"
 toast-table-fetch-updated = Updated { $count } difficulty tables
 toast-table-fetch-failed-one = Could not fetch difficulty table "{ $name }"

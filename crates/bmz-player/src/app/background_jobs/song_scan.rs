@@ -86,6 +86,16 @@ fn song_scan_completion_toast(
         } else {
             messages.push(text.text(song_scan_result_message(summary)));
         }
+        if let Some(first) = report.non_recursive_empty_roots.first() {
+            let mut args = FluentArgs::new();
+            args.set("count", report.non_recursive_empty_roots.len() as i64);
+            // A drive root has no file name, so it is shown as written.
+            args.set(
+                "folder",
+                first.file_name().unwrap_or(first.as_os_str()).to_string_lossy().into_owned(),
+            );
+            messages.push(text.format("library-scan-non-recursive-empty", &args));
+        }
     }
     if download_failed {
         messages.push(text.text("toast-chart-download-failed"));
@@ -651,6 +661,34 @@ mod tests {
         );
         report.discovery_issues[1].encrypted_zip = false;
         assert_eq!(toast(&report), format!("{warning}\n{}", text.text("library-scan-incomplete")));
+    }
+
+    #[test]
+    fn song_scan_toast_names_non_recursive_folders_left_unexplored() {
+        let text = Localizer::new(crate::i18n::AppLocale::Ja);
+        let mut report = ScanReport {
+            non_recursive_empty_roots: vec![PathBuf::from("songs/Pack")],
+            ..Default::default()
+        };
+        let unchanged = text.text("library-scan-unchanged");
+        let toast = |report: &ScanReport, scope| {
+            song_scan_completion_toast(report, scope, None, false, text)
+        };
+        let one =
+            format!("{unchanged}\n「Pack」は再帰スキャンが OFF のため、下のフォルダを見ていません");
+        assert_eq!(toast(&report, SongScanScope::Library), Some(one.clone()));
+        assert_eq!(toast(&report, SongScanScope::Paths), Some(one));
+        assert_eq!(toast(&report, SongScanScope::Startup), None);
+        report.non_recursive_empty_roots.push("songs/Other".into());
+        assert_eq!(
+            toast(&report, SongScanScope::Library),
+            Some(format!(
+                "{unchanged}\n再帰スキャンが OFF のため、下のフォルダを見ていません（「Pack」など 2 件）"
+            ))
+        );
+        report.summary.cancelled = true;
+        let cancelled = toast(&report, SongScanScope::Library).unwrap();
+        assert!(!cancelled.contains("Pack"), "{cancelled}");
     }
 
     #[test]

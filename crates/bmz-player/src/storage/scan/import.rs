@@ -101,6 +101,7 @@ fn scan_song_roots_inner(
     let enabled_roots: Vec<&PathEntry> = roots.iter().filter(|r| r.enabled).collect();
     let root_count = enabled_roots.len();
     let mut discovered_roots = Vec::with_capacity(root_count);
+    let mut non_recursive_empty_roots = Vec::new();
     let mut files_total = 0_u32;
     // Set once the user cancels. The scan then writes nothing more and prunes nothing:
     // what earlier batches committed stays, and the next scan skips it as unchanged.
@@ -172,6 +173,17 @@ fn scan_song_roots_inner(
             discovery_ms,
             "song root discovery complete"
         );
+
+        // Judged on the finished discovery, so every backend follows the same rule.
+        // An incomplete listing proves nothing about the number of charts.
+        if !root.recursive
+            && discovery.root_readable
+            && discovery.complete
+            && discovery.entries.is_empty()
+            && has_scannable_subfolder(root_path, scan.follow_symlinks)
+        {
+            non_recursive_empty_roots.push(root_path.to_path_buf());
+        }
 
         report.discovery_issues.extend(discovery.issues);
         discovered_roots.push(DiscoveredRoot {
@@ -717,6 +729,7 @@ fn scan_song_roots_inner(
         );
         return Ok(report);
     }
+    report.non_recursive_empty_roots = non_recursive_empty_roots;
     on_progress(ScanProgress { phase: ScanPhase::Finishing, ..checking(files_total) });
     let prune_start = Instant::now();
     let mut validated = Vec::new();

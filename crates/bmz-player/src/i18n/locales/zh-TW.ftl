@@ -1337,6 +1337,11 @@ library-scan-encrypted-zip =
         [1] 無法讀取加密 ZIP「{ $archive }」中的譜面
        *[other] 無法讀取 { $count } 個加密 ZIP（包括「{ $archive }」）中的譜面
     }
+library-scan-non-recursive-empty =
+    { $count ->
+        [1] 「{ $folder }」未開啟遞迴掃描，因此沒有查看其子資料夾
+       *[other] 有 { $count } 個歌曲資料夾（包括「{ $folder }」）未開啟遞迴掃描，因此沒有查看其子資料夾
+    }
 toast-table-fetch-updated-one = 已更新難度表「{ $name }」
 toast-table-fetch-updated = 已更新難度表（{ $count } 個）
 toast-table-fetch-failed-one = 無法取得難度表「{ $name }」

@@ -46,6 +46,7 @@ impl WinitApp {
             // 映像だけ消してゲームを続ける。ログは1回だけ。
             snapshot.hand_camera = None;
             snapshot.hand_camera_part = None;
+            snapshot.hand_camera_bga_stretch = None;
             self.hand_camera.report_upload_error(&error.to_string());
         }
     }

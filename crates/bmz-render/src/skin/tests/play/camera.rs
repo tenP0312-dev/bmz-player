@@ -175,3 +175,96 @@ fn camera_picture_changes_do_not_depend_on_other_destinations_or_bga() {
         .collect();
     assert_eq!(textures, [20000, CAMERA_TEXTURE]);
 }
+
+/// 映像1画素が画面で横・縦に何倍になっているか（キャンバス 100x100 を前提）。比が 1 から離れるほど歪んでいる。
+fn distortion(rect: Rect, uv: TextureRegion, frame_size: [u32; 2]) -> f32 {
+    let sx = rect.width / (uv.width.abs() * frame_size[0] as f32);
+    let sy = rect.height / (uv.height.abs() * frame_size[1] as f32);
+    sx / sy
+}
+
+#[test]
+fn aspect_stretches_the_picture_inside_the_frame_for_every_stretch_kind() {
+    let free = |x: f32, y: f32| HandCameraView {
+        aspect: HandCameraAspect::Free { x, y },
+        ..Default::default()
+    };
+    for stretch in 0..=10 {
+        let doc =
+            document(serde_json::json!({ "id": "cam" }), serde_json::json!({ "stretch": stretch }));
+        let (rect0, uv0, _) = image(&items(&doc, &state(HandCameraView::default())));
+        let base = distortion(rect0, uv0, [640, 480]);
+        for (x, y, ratio) in [(1.5, 1.0, 1.5), (1.0, 2.0, 0.5), (0.5, 1.0, 0.5)] {
+            let (rect, uv, _) = image(&items(&doc, &state(free(x, y))));
+            let got = distortion(rect, uv, [640, 480]) / base;
+            assert!(
+                (got - ratio).abs() < 1e-3,
+                "stretch {stretch} free({x},{y}): distortion x{got}, want x{ratio}; {rect:?} {uv:?}"
+            );
+            // 枠の外へは出ない（枠は 0.1..0.4 × 0.4..0.8）。
+            assert!(rect.x >= 0.1 - 1e-4 && rect.x + rect.width <= 0.4 + 1e-4, "{rect:?}");
+            assert!(rect.y >= 0.4 - 1e-4 && rect.y + rect.height <= 0.8 + 1e-4, "{rect:?}");
+        }
+    }
+}
+
+#[test]
+fn aspect_combines_with_zoom_crop_and_flip_in_the_skin_frame() {
+    for stretch in [0, 1, 3, 9] {
+        let doc =
+            document(serde_json::json!({ "id": "cam" }), serde_json::json!({ "stretch": stretch }));
+        let plain =
+            HandCameraView { zoom: 2.0, crop_x: 1.0, flip_horizontal: true, ..Default::default() };
+        let wide = HandCameraView { aspect: HandCameraAspect::Fixed(16.0 / 9.0), ..plain };
+        let (r0, u0, _) = image(&items(&doc, &state(plain)));
+        let (r1, u1, _) = image(&items(&doc, &state(wide)));
+        let got = distortion(r1, u1, [640, 480]) / distortion(r0, u0, [640, 480]);
+        assert!((got - 4.0 / 3.0).abs() < 1e-3, "stretch {stretch}: x{got}");
+        // 反転の向きと、映す範囲の中心は伸縮で動かない。
+        assert!(u1.width < 0.0, "stretch {stretch}: {u1:?}");
+        assert!(near(u1.x + u1.width / 2.0, u0.x + u0.width / 2.0), "stretch {stretch}");
+    }
+}
+
+/// BGA 枠表示: 焼いたテクスチャの大きさに伸縮を掛けた元の大きさと、伸縮の比をスキンへ渡す。
+fn bga_state(ratio: f32) -> SkinDrawState {
+    SkinDrawState {
+        has_bga: true,
+        bga_enabled: true,
+        bga_base: Some(SkinBgaFrame::opaque(
+            SkinTextureId(CAMERA_TEXTURE),
+            SkinImageSize { width: 640.0 * ratio, height: 480.0 },
+        )),
+        hand_camera_bga_stretch: (ratio != 1.0).then_some(ratio),
+        ..SkinDrawState::default()
+    }
+}
+
+#[test]
+fn aspect_stretches_the_picture_inside_the_bga_frame_for_every_stretch_kind() {
+    for stretch in 0..=10 {
+        let doc: SkinDocument = serde_json::from_value(serde_json::json!({
+            "type": 0, "w": 100, "h": 100,
+            "bga": { "id": "bga" },
+            "destination": [
+                { "id": "bga", "stretch": stretch,
+                  "dst": [{ "x": 10, "y": 20, "w": 30, "h": 40 }] }
+            ]
+        }))
+        .unwrap();
+        let (rect0, uv0, _) = image(&items(&doc, &bga_state(1.0)));
+        let base = distortion(rect0, uv0, [640, 480]);
+        for ratio in [1.5_f32, 0.5] {
+            let (rect, uv, _) = image(&items(&doc, &bga_state(ratio)));
+            let got = distortion(rect, uv, [640, 480]) / base;
+            assert!(
+                (got - ratio).abs() < 1e-3,
+                "bga stretch {stretch} x{ratio}: distortion x{got}; {rect:?} {uv:?}"
+            );
+            // 枠いっぱいの収め方は、広げても枠の外へは出さない（はみ出す収め方は従来どおりスキンの切り抜きに任せる）。
+            if stretch == 0 {
+                assert!(rect.x >= 0.1 - 1e-4 && rect.x + rect.width <= 0.4 + 1e-4, "{rect:?}");
+            }
+        }
+    }
+}

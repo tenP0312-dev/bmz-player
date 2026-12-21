@@ -266,10 +266,13 @@ impl SelectIrRanking {
         }
     }
 
-    /// 曲を決めて読み込んでいる間に、プレイ用のIR一覧を全件取り始める（取得済み・取得中なら何もしない）。
+    /// 曲を決めて読み込んでいる間に、プレイ用のIR一覧を全件取り始める。
+    /// `preload` はpreloadごとの通し番号で、同じ番号では1回しか要求しない（失敗しても繰り返さない）。
+    /// 番号が変わる（曲を決め直す・リトライ）たびに取り直し、記録の更新後の一覧を使う。
     ///
     /// 選曲の取得（上位200件）とは別に持ち、プレイ開始時に間に合っていれば全件、
     /// 間に合っていなければ選曲の一覧を使う。プレイ開始は待たない。プレイ中は呼ばない。
+    #[allow(clippy::too_many_arguments)]
     pub fn request_full_ranking(
         &mut self,
         ir_config: &IrConfig,
@@ -278,6 +281,7 @@ impl SelectIrRanking {
         ln_policy: LnScorePolicy,
         double_option: DoubleOptionScoreBucket,
         rule_mode: RuleMode,
+        preload: u64,
         sha256: [u8; 32],
         md5: Option<[u8; 16]>,
         bokutachi_game: Option<crate::ir::bokutachi::Game>,
@@ -294,12 +298,11 @@ impl SelectIrRanking {
         if crate::ir::bokutachi::is_provider(&provider.0) && bokutachi_game.is_none() {
             return;
         }
-        if self.full_cache.contains_key(&sha256)
-            || self.full_in_flight.as_ref().is_some_and(|flight| flight.sha256 == sha256)
-        {
+        if self.full_requested == Some((preload, sha256)) {
             return;
         }
-        // 別の曲の取得は、結果を使わないので通信ごと止める。
+        self.full_requested = Some((preload, sha256));
+        // 前のpreloadの取得は、結果を使わないので通信ごと止める。
         if let Some(flight) = self.full_in_flight.take() {
             flight.abort.abort();
         }
@@ -341,14 +344,19 @@ impl SelectIrRanking {
             if self.full_cache.len() >= 8 {
                 self.full_cache.clear();
             }
-            let ranking = match result {
-                Ok(ranking) => Some(chart_ranking_to_result_ir_ranking(&ranking)),
-                Err(error) => {
-                    tracing::debug!(%error, "full IR ranking fetch failed");
-                    None
+            match result {
+                Ok(ranking) => {
+                    self.full_cache.insert(
+                        sha256,
+                        FullRanking {
+                            ranking: chart_ranking_to_result_ir_ranking(&ranking),
+                            completed_at: Instant::now(),
+                        },
+                    );
                 }
-            };
-            self.full_cache.insert(sha256, ranking);
+                // 失敗しても前の全件一覧は残す（使うかは選曲の一覧との新しさで決まる）。
+                Err(error) => tracing::debug!(%error, "full IR ranking fetch failed"),
+            }
         }
     }
 

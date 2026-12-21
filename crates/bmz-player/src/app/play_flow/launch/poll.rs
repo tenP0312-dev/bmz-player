@@ -598,6 +598,7 @@ impl WinitApp {
                 score_key.ln_policy,
                 score_key.double_option,
                 score_key.rule_mode,
+                self.play.play_preload_generation,
                 score_key.chart_sha256,
                 Some(chart_md5),
                 bokutachi_game,

@@ -293,6 +293,12 @@ struct CachedCourseIr {
     completed_at: Instant,
 }
 
+/// 取得できた全件の一覧と、取得を終えた時刻。選曲の一覧より新しいときだけ使う。
+struct FullRanking {
+    ranking: ResultIrRanking,
+    completed_at: Instant,
+}
+
 struct FullInFlight {
     context: String,
     sha256: [u8; 32],
@@ -311,7 +317,9 @@ pub struct SelectIrRanking {
     sender: Sender<FetchResult>,
     receiver: Receiver<FetchResult>,
     /// プレイ用の全件一覧。曲を決めてからプレイ開始までに一度だけ取得する（`None` は失敗）。
-    full_cache: HashMap<[u8; 32], Option<ResultIrRanking>>,
+    full_cache: HashMap<[u8; 32], FullRanking>,
+    /// 全件を要求済みの (preload の通し番号, 譜面)。同じ preload の中では、失敗しても繰り返さない。
+    full_requested: Option<(u64, [u8; 32])>,
     /// 取得中の全件要求。世代が合う結果だけを取り込み、`abort` で通信を止められる。
     full_in_flight: Option<FullInFlight>,
     full_generation: u64,
@@ -349,6 +357,7 @@ impl Default for SelectIrRanking {
             sender,
             receiver,
             full_cache: HashMap::new(),
+            full_requested: None,
             full_in_flight: None,
             full_generation: 0,
             full_sender,
@@ -676,13 +685,17 @@ mod tests {
             .unwrap();
         select_ir.drain_full_fetches();
         assert!(select_ir.full_in_flight.is_none());
-        assert!(matches!(select_ir.full_cache.get(&sha), Some(None)));
+        assert!(select_ir.full_cache.is_empty());
         assert_eq!(rows(&select_ir), 1);
 
         // A full result replaces it: every row, the real total, the own rank.
-        select_ir
-            .full_cache
-            .insert(sha, Some(full_list(&[("A", 3000), ("B", 2900), ("C", 100)], 3, Some(3))));
+        select_ir.full_cache.insert(
+            sha,
+            FullRanking {
+                ranking: full_list(&[("A", 3000), ("B", 2900), ("C", 100)], 3, Some(3)),
+                completed_at: Instant::now(),
+            },
+        );
         let list = select_ir.play_ir_ranking_for(&ir_config(true), Some(sha)).unwrap();
         assert_eq!(list.entries.len(), 3);
         assert_eq!(list.total, 3);
@@ -730,48 +743,126 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn full_request_is_made_once_per_chart_and_never_without_ir() {
+    async fn full_request_is_made_once_per_preload_and_never_without_ir() {
         let (sha, other) = ([7u8; 32], [8u8; 32]);
         let (_temp, root) = missing_profile_root("full-request");
         let mut select_ir = SelectIrRanking::default();
-        let request = |select_ir: &mut SelectIrRanking, config: &IrConfig, sha: [u8; 32]| {
+        let request =
+            |select_ir: &mut SelectIrRanking, config: &IrConfig, preload: u64, sha: [u8; 32]| {
+                select_ir.request_full_ranking(
+                    config,
+                    &root,
+                    "ctx",
+                    LnScorePolicy::ForceLn,
+                    DoubleOptionScoreBucket::Off,
+                    RuleMode::Beatoraja,
+                    preload,
+                    sha,
+                    None,
+                    None,
+                );
+            };
+
+        // IR switched off: nothing is requested.
+        request(&mut select_ir, &ir_config(false), 1, sha);
+        assert!(select_ir.full_in_flight.is_none() && select_ir.full_generation == 0);
+
+        request(&mut select_ir, &ir_config(true), 1, sha);
+        assert_eq!(select_ir.full_in_flight.as_ref().map(|flight| flight.generation), Some(1));
+        // The same preload asks once, every frame after that is a no-op...
+        request(&mut select_ir, &ir_config(true), 1, sha);
+        assert_eq!(select_ir.full_generation, 1);
+        // ...also when the request finished and failed (b): no retry inside one preload.
+        select_ir.full_in_flight = None;
+        request(&mut select_ir, &ir_config(true), 1, sha);
+        assert!(select_ir.full_in_flight.is_none() && select_ir.full_generation == 1);
+        // A different chart supersedes it...
+        request(&mut select_ir, &ir_config(true), 2, other);
+        let flight = select_ir.full_in_flight.as_ref().unwrap();
+        assert_eq!((flight.sha256, flight.generation), (other, 2));
+
+        // The play started: the request is stopped and is not made again.
+        select_ir.cancel_full_ranking();
+        assert!(select_ir.full_in_flight.is_none());
+        request(&mut select_ir, &ir_config(true), 2, other);
+        assert!(select_ir.full_in_flight.is_none() && select_ir.full_generation == 2);
+    }
+
+    #[tokio::test]
+    async fn the_same_chart_is_fetched_again_for_every_preload() {
+        let sha = [7u8; 32];
+        let (_temp, root) = missing_profile_root("full-refetch");
+        let mut select_ir = SelectIrRanking::default();
+        let request = |select_ir: &mut SelectIrRanking, preload: u64| {
             select_ir.request_full_ranking(
-                config,
+                &ir_config(true),
                 &root,
                 "ctx",
                 LnScorePolicy::ForceLn,
                 DoubleOptionScoreBucket::Off,
                 RuleMode::Beatoraja,
+                preload,
                 sha,
                 None,
                 None,
             );
         };
+        request(&mut select_ir, 1);
+        // The first preload's result arrives.
+        select_ir
+            .full_sender
+            .send(("ctx".to_string(), sha, 1, Ok(raw_global_ranking(sha, 2, 1000, 5))))
+            .unwrap();
+        select_ir.drain_full_fetches();
+        assert!(select_ir.full_cache.contains_key(&sha));
+        // Playing the same chart again (a new preload) asks again, so the list is not stale (a).
+        request(&mut select_ir, 2);
+        assert_eq!(select_ir.full_in_flight.as_ref().map(|flight| flight.generation), Some(2));
+        // The older request, if it answers late, is dropped.
+        select_ir
+            .full_sender
+            .send(("ctx".to_string(), sha, 1, Ok(raw_global_ranking(sha, 9, 1, 9))))
+            .unwrap();
+        select_ir.drain_full_fetches();
+        assert_eq!(select_ir.full_cache[&sha].ranking.entries[0].rank, 2);
+    }
 
-        // IR switched off: nothing is requested.
-        request(&mut select_ir, &ir_config(false), sha);
-        assert!(select_ir.full_in_flight.is_none() && select_ir.full_generation == 0);
-
-        request(&mut select_ir, &ir_config(true), sha);
-        assert_eq!(select_ir.full_in_flight.as_ref().map(|flight| flight.generation), Some(1));
-        // The same chart is not requested twice while in flight...
-        request(&mut select_ir, &ir_config(true), sha);
-        assert_eq!(select_ir.full_generation, 1);
-        // ...a different chart supersedes it...
-        request(&mut select_ir, &ir_config(true), other);
-        let flight = select_ir.full_in_flight.as_ref().unwrap();
-        assert_eq!((flight.sha256, flight.generation), (other, 2));
-        // ...and a chart that already has a result is not requested again.
-        select_ir.full_in_flight = None;
-        select_ir.full_cache.insert(other, None);
-        request(&mut select_ir, &ir_config(true), other);
-        assert!(select_ir.full_in_flight.is_none() && select_ir.full_generation == 2);
-
-        // The play started: the request is stopped.
-        request(&mut select_ir, &ir_config(true), sha);
-        assert!(select_ir.full_in_flight.is_some());
-        select_ir.cancel_full_ranking();
-        assert!(select_ir.full_in_flight.is_none());
+    #[tokio::test]
+    async fn the_newer_of_the_full_and_the_select_list_is_used() {
+        let sha = [7u8; 32];
+        let mut select_ir = SelectIrRanking::default();
+        let ranking = |name: &str, rank: u32| {
+            let mut ranking = full_list(&[(name, 1000)], 1, Some(rank));
+            ranking.entries[0].rank = rank;
+            ranking
+        };
+        let first_name = |select_ir: &SelectIrRanking| {
+            select_ir.play_ir_ranking_for(&ir_config(true), Some(sha)).unwrap().entries[0]
+                .name
+                .clone()
+        };
+        // A full list from the earlier play.
+        select_ir.full_cache.insert(
+            sha,
+            FullRanking { ranking: ranking("old full", 4), completed_at: Instant::now() },
+        );
+        assert_eq!(first_name(&select_ir), "old full");
+        // The score was then updated and the Select cache refetched: that newer list wins
+        // when the new full fetch is late or failed, so the player's own row is current (a).
+        std::thread::sleep(Duration::from_millis(5));
+        select_ir.cache_result_global_ranking(&hash_to_hex(&sha), &{
+            let mut fresh = result_global_ranking(2, 1800, 5);
+            fresh.entries[0].player_name = "fresh select".to_string();
+            fresh
+        });
+        assert_eq!(first_name(&select_ir), "fresh select");
+        // A full list fetched after that is used again.
+        std::thread::sleep(Duration::from_millis(5));
+        select_ir.full_cache.insert(
+            sha,
+            FullRanking { ranking: ranking("new full", 2), completed_at: Instant::now() },
+        );
+        assert_eq!(first_name(&select_ir), "new full");
     }
 
     #[test]

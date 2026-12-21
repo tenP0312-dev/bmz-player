@@ -376,11 +376,18 @@ impl SelectIrRanking {
     ) -> Option<bmz_render::snapshot::PlayIrRanking> {
         enabled_provider(ir_config)?;
         let selected = selected?;
-        let ranking = self
-            .full_cache
-            .get(&selected)
-            .and_then(Option::as_ref)
-            .or_else(|| self.cache.get(&selected)?.global_ranking.as_ref())?;
+        // 全件と選曲の一覧のうち、取得が新しい方。同時刻なら件数の多い全件。
+        let select = self.cache.get(&selected);
+        let full = self.full_cache.get(&selected);
+        let ranking = match (full, select.and_then(|entry| entry.global_ranking.as_ref())) {
+            (Some(full), Some(chosen))
+                if select.is_some_and(|entry| entry.completed_at > full.completed_at) =>
+            {
+                chosen
+            }
+            (Some(full), _) => &full.ranking,
+            (None, chosen) => chosen?,
+        };
         Some(bmz_render::snapshot::PlayIrRanking {
             entries: ranking
                 .entries
@@ -413,6 +420,7 @@ impl SelectIrRanking {
     pub fn clear(&mut self) {
         self.cache.clear();
         self.full_cache.clear();
+        self.full_requested = None;
         self.cancel_full_ranking();
         self.in_flight = None;
         self.pending = None;

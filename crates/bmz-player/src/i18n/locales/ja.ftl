@@ -1704,7 +1704,7 @@ settings-downloads-keep-archive-help = ZIP / RAR / 7z / tar.gz / LZHをそのま
 downloads-state-validating = 書庫を確認中
 
 profile-select-exit-hold = ESCでモード選択へ戻るまでの時間（ms）
-profile-select-exit-hold-help = 選曲画面のルートで使います。0にすると、ESCを1回押すとモード選択へ戻ります。
+profile-select-exit-hold-help = 選曲画面のルートで使います。偶数鍵（KEY2/4/6）もこの時間の長押しで戻り、ルートでの短押しでは戻りません。0にすると、ESCを1回押すとモード選択へ戻ります。
 profile-rivals-title = ライバル
 profile-rivals-help = 比較したい別プロファイルにチェックを入れます。参照先のスコアは変更しません。F5で読み直せます。
 profile-rivals-active = 選択中のライバル

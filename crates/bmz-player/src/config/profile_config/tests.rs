@@ -575,10 +575,10 @@ fn select_state_roundtrips_through_toml() {
 }
 
 #[test]
-fn select_exit_duration_defaults_to_1000ms() {
-    assert_eq!(SelectStateConfig::default().exit_hold_ms, 1_000);
+fn select_exit_duration_defaults_to_500ms() {
+    assert_eq!(SelectStateConfig::default().exit_hold_ms, 500);
     let config: SelectStateConfig = toml::from_str("").unwrap();
-    assert_eq!(config.exit_hold_ms, 1_000);
+    assert_eq!(config.exit_hold_ms, 500);
 }
 
 #[test]

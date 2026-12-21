@@ -184,6 +184,9 @@ pub struct UiConfig {
     pub scale_percent: u32,
     pub show_fps: bool,
     pub confirm_on_exit: bool,
+    /// BMS-IR に未ログインのとき、選曲・リザルトで接続の案内を出す。
+    #[serde(default = "default_true")]
+    pub ir_connect_hint: bool,
 }
 
 impl UiConfig {
@@ -209,12 +212,14 @@ impl UiConfig {
     }
 
     pub(super) fn persisted_eq(&self, other: &Self) -> bool {
-        let Self { language: _, theme, scale_percent, show_fps, confirm_on_exit } = self;
+        let Self { language: _, theme, scale_percent, show_fps, confirm_on_exit, ir_connect_hint } =
+            self;
         self.locale() == other.locale()
             && *theme == other.theme
             && *scale_percent == other.scale_percent
             && *show_fps == other.show_fps
             && *confirm_on_exit == other.confirm_on_exit
+            && *ir_connect_hint == other.ir_connect_hint
     }
 }
 

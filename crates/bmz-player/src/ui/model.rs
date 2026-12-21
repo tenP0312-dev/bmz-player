@@ -370,6 +370,8 @@ pub struct EguiRunContext<'a, 'practice> {
     pub front_menu: Option<&'a crate::front_menu_ui::FrontMenuPanel>,
     /// モード選択で偶数鍵を長押ししている間の進み具合（スキン表示でも出す）。
     pub front_exit_hold: Option<&'a crate::front_menu_ui::FrontExitHoldPanel>,
+    /// 今の画面の状態で、IR 未接続の案内を出してよいか。
+    pub ir_hint_allowed: bool,
     /// 文字入力の依頼で開く画面キーボード。操作はアプリ側がパッド入力で行う。
     pub soft_keyboard: Option<&'a SoftKeyboardPanel>,
     pub result_ir: Option<&'a mut crate::screens::result_ir::ResultIrState>,
@@ -647,6 +649,8 @@ pub struct EguiLayer {
     pub(super) license_notice_text: Option<String>,
     pub(super) update_dialog_active: bool,
     pub(super) delete_score_dialog_active: bool,
+    /// IR 未接続の案内。閉じる・開くを押したら、この起動中は出さない。
+    pub(super) ir_hint: IrConnectHint,
     /// 本体設定パネル: 曲フォルダ追加用の入力欄。
     pub(super) settings_new_root_path: String,
     /// 本体設定パネル: 曲フォルダ追加の直近エラー。

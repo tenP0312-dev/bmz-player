@@ -673,6 +673,16 @@ impl Default for IrConfig {
 }
 
 impl IrConfig {
+    /// ログイン中の BMS-IR のアカウント名（表示名、無ければ ID）。未ログインは `None`。
+    pub fn bms_ir_account_name(&self) -> Option<&str> {
+        let provider = self.providers.iter().find(|p| crate::ir::bms_ir::is_bms_ir_config(p))?;
+        if provider.provider_key.is_empty() || provider.account_id.is_empty() {
+            return None;
+        }
+        let name = provider.account_display_name.trim();
+        Some(if name.is_empty() { &provider.account_id } else { name })
+    }
+
     /// BMS-IR fork: keeps exactly one provider, BMS-IR, with its fixed endpoint.
     /// BMZ IR, rianIR and custom providers found in an existing profile are dropped
     /// from the in-memory config (and from the file on the next save). Their stored
@@ -942,6 +952,7 @@ impl ProfileConfig {
                 scale_percent: 100,
                 show_fps: false,
                 confirm_on_exit: false,
+                ir_connect_hint: true,
             },
             audio_mix: AudioMixConfig {
                 normalize_chart_volume: true,

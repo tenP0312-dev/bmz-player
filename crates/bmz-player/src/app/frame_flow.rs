@@ -295,6 +295,7 @@ impl WinitApp {
         let front_menu_panel = self.front_menu_panel();
         let front_exit_hold = self.front_exit_hold_panel();
         let soft_keyboard_panel = self.soft_keyboard_panel();
+        let ir_hint_allowed = self.ir_hint_allowed();
         let mut practice_panel_ctx = practice_panel_context(
             self.play.practice_session.as_mut(),
             practice_media_ready,
@@ -353,6 +354,7 @@ impl WinitApp {
                 quick_menu: quick_menu_panel.as_ref(),
                 front_menu: front_menu_panel.as_ref(),
                 front_exit_hold: front_exit_hold.as_ref(),
+                ir_hint_allowed,
                 soft_keyboard: soft_keyboard_panel.as_ref(),
                 result_ir: result_ir_panel,
                 profile_root: &self.boot.profile_paths.root_dir,
@@ -419,6 +421,7 @@ impl WinitApp {
                     select_course_builder,
                     self.jobs.updates.has_dialog() || self.select.delete_score_dialog.is_some(),
                     self.boot.profile_config.play.active_judge_plugin.is_some(),
+                    self.ir_hint_allowed() && egui.ir_hint_wanted(&self.boot.profile_config),
                 )
             });
         if !use_idle_frame {
@@ -433,6 +436,26 @@ impl WinitApp {
         self.ui.egui = Some(egui);
         self.renderer.set_egui_frame(frame);
         true
+    }
+
+    /// IR 未接続の案内を出してよい画面か。選曲とリザルトだけで、ほかの操作の途中には出さない。
+    fn ir_hint_allowed(&self) -> bool {
+        let settled = !self.front_active()
+            && !self.ui.quick_menu.is_open()
+            && !self.ui.text_input.is_open()
+            && self.select.course_builder.is_none()
+            && self.select.delete_score_dialog.is_none()
+            && !self.jobs.updates.has_dialog();
+        settled
+            && match self.current_scene_kind() {
+                // 設定フォルダの中では、IR の行を操作しているかもしれないので出さない。
+                AppSceneKind::Select => {
+                    !crate::screens::settings_model::in_settings_stack(&self.select.folder_stack)
+                        && !self.search_text_active()
+                }
+                AppSceneKind::Result => !self.is_course_intermediate_result(),
+                _ => false,
+            }
     }
 
     fn egui_debug_info(&self, window: &Window, scene: &'static str) -> DebugInfo {

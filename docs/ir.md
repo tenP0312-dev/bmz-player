@@ -930,6 +930,7 @@ BMZ IR の管理画面で「クライアントバージョン」を開き、投�
 
 `bmz-player ir login|register|logout|status|ranking|sync|upload-local|download-scores|attest-submitted|cleanup-imported|cleanup-duplicate|rivals|device-key|replay`です。
 「BMZ メニュー → IR」からもログインできます。
+未ログインのときは、選曲・リザルトの「IR に接続する」の案内と、モード選択の「IR」からも進めます（[操作方法](controls.md#タイトルとモード選択)）。
 
 ### BMS-IRの新規登録
 

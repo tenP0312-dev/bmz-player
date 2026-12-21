@@ -196,3 +196,39 @@ LR2 の一般的な動きの知識からの整理です。LR2 の実機は未確
 - 実装は行っていません。ビルド・テストは実行していません（文書のみの変更）。
 - 運営者に決めてほしい点: (1) 案 A / B / C のどれにするか、(2) 既定を ON と OFF のどちらにするか、
   (3) 難易度表のレベルフォルダでもまとめるか（おすすめは「まとめない」）、(4) ソートで曲行が使う譜面（代表）の選び方。
+
+## 段階2 実装記録（Arena oraja の動きに合わせた版）
+
+運営者の指示で、案Bではなく Arena oraja（`tenP0312-dev/oraja`、GPLv3）の同曲まとめの**動き**に合わせて実装した。
+oraja のコードは写さず、`BarManager`（`groupDifficultyBars` / `difficultyGroupKey` / `nextDifficultyBarIndex` /
+`filterDifficultyBars`）、`SongBar`、`MusicSelectCommand`、`ContextMenuBar`、`PlayerConfig`、
+`BarManagerDifficultyGroupingTest` を読んで挙動を取り出し、BMZ の構造へ Rust で書き直した。
+
+oraja のコードから確認した動き（BMZ での対応先）:
+
+- 設定 `bmsirSelectDifficultyDisplay`（`separate` 既定 / `lr2`）→ `select.difficulty_display`（`separate` / `grouped`）。
+  `bmsirSelectDifficultyStage`（1..5、既定1）→ `select.difficulty_stage`。
+- まとめる単位は `mode + folder`。フォルダが空の譜面は、譜面ごとに1行のまま。
+- まとめる位置は、難易度フィルターの後・スコア読み込みとソートの前。
+  `preservesChildSongBars()` が `true` を返すのは `AllChartsBar`（同一曲の全譜面）だけ。
+  難易度表のレベルフォルダ・検索・コマンドフォルダなどは、まとめる対象。表のレベル・コメントは譜面ごとに持つ。
+- 代表: 段階に合う譜面 → 段階より低い中で最も近い難易度 → 最も低い難易度（先頭）。直前に選んだ譜面（sha256）が行にあれば最優先。
+  Issue のコメントは「無ければ最も高い難易度」と書くが、oraja のコードとテスト
+  （`lr2StageUsesTheNearestLowerDifficultyThenTheLowestAvailable`）は上の動き。コードに合わせた。
+- 切り替え: 並びは難易度（1..5、それ以外は後ろ）→ レベル → タイトル → sha256。末尾の次は先頭。
+  切り替えた先が1..5なら段階を更新する。まとめた行は一覧を組み直し、別々表示は同じグループの次の行へ移る。
+- 別々表示の `nextDifficultyBarIndex` は、見た目の並びではなく難易度順で同じ曲の次の行へ移る。
+
+BMZ での差分と判断:
+
+- 行の切り替えは、一覧を組み直さずに `select_items[selected_index]` を差し替える（`SelectChartRow.difficulty_group` に全譜面を持つ）。
+  スコア・お気に入り・リプレイスロット・置き換え後の譜面情報は、まとめた行の中の全譜面へ同じ更新を掛ける（`for_each_variant_mut`）。
+- 難易度のキー・ボタンは既存の「難易度フィルター」（キー0、LR2 button 10、event 309）を使い、まとめた行を選んでいるときだけ
+  行の難易度切り替えとして働く。別々表示のキーは従来どおり難易度フィルターのままで、専用の切り替えキーは足していない
+  （キーコンフィグ・既定割り当て・移行が増えるため）。別々表示の「難易度順で移動」は、既存の LR2 button 92..96・`act 92..96`
+  （`sibling_chart_index`、難易度スロット）が担う。
+- 設定UIは `difficulty_display` だけ。`difficulty_stage` は切り替えで更新する値で、画面には出さない。
+- ランダム選曲（RANDOM SELECT）の候補は、oraja と同じく行の中の全譜面。
+
+未確認: 実機（GPU・スキン描画・LR2 スキンのスロット表示）での確認は未実施。確認手順は PR 本文に記載。
+

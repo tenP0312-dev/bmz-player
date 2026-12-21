@@ -12,6 +12,8 @@ mod cases_03;
 mod cases_04;
 #[path = "select/cases_05.rs"]
 mod cases_05;
+#[path = "select/difficulty_group.rs"]
+mod difficulty_group;
 #[cfg(target_os = "linux")]
 #[path = "select/ir_battle.rs"]
 mod ir_battle;

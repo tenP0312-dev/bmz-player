@@ -248,6 +248,7 @@ pub fn load_select_items_for_course_contents(
             favorite_song: false,
             table_level: table_text.table_level.clone(),
             table_text,
+            difficulty_group: None,
         }));
     }
     Ok(items)
@@ -798,6 +799,7 @@ pub(super) fn select_chart_row_from_table_entry(
         favorite_song: false,
         table_level,
         table_text,
+        difficulty_group: None,
     }
 }
 

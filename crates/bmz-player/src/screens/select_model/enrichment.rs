@@ -135,6 +135,7 @@ fn chart_items_with_optional_table_enrichment(
             favorite_song: false,
             table_level,
             table_text: table_text.unwrap_or_default(),
+            difficulty_group: None,
         }));
     }
 

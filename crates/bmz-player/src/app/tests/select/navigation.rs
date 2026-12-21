@@ -222,6 +222,7 @@ fn load(
                 &boot.profile_paths.root_dir,
             )
             .map_err(|error| error.to_string()),
+            preferred_chart_id: None,
         },
         stack,
         &[],
@@ -249,6 +250,7 @@ fn virtual_folder_list_and_breadcrumb_share_a_definition_snapshot_until_reload()
             boot: (&boot).into(),
             collections: &mut SelectCollectionCache::default(),
             virtual_folders: &catalog,
+            preferred_chart_id: None,
         },
         &[],
         &[],
@@ -349,6 +351,7 @@ fn root_function_folders_keep_kinds_and_favorite_follows_my_best() {
                         &boot.profile_paths.root_dir,
                     )
                     .map_err(|error| error.to_string()),
+                    preferred_chart_id: None,
                 },
                 &[],
                 &[],

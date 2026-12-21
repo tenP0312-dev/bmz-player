@@ -5,7 +5,7 @@ use super::play::{
 use super::profile_config::{
     AssistLongNoteMode, AssistMineMode, AssistOptionConfig, AssistScrollMode, BgaExpandConfig,
     BgaModeConfig, BottomShiftableGaugeConfig, CLASSIC_HISPEED_STEP_MIN, CLASSIC_HISPEED_STEP_UNIT,
-    ChartReplicationModeConfig, DifficultyTableLevelDisplay, DoubleOptionConfig,
+    ChartReplicationModeConfig, DifficultyDisplay, DifficultyTableLevelDisplay, DoubleOptionConfig,
     FLOATING_HISPEED_STEP_MIN, FLOATING_HISPEED_STEP_UNIT, FastSlowDisplayScope,
     GaugeAutoShiftConfig, GaugeTypeConfig, HISPEED_CHANGE_RATIO_MAX, HISPEED_CHANGE_RATIO_MIN,
     HISPEED_CHANGE_RATIO_UNIT, HISPEED_STEP_MAX, HISPEED_TRANSITION_MS_MAX,
@@ -180,6 +180,7 @@ impl SettingsEntryId {
 
     pub const SELECT_ENTRIES: &'static [Self] = &[
         Self::DifficultyTableLevelDisplay,
+        Self::SelectDifficultyDisplay,
         Self::SelectRandomSelect,
         Self::SelectRandomNoPlay,
         Self::SelectRandomFailed,
@@ -351,6 +352,7 @@ impl SettingsEntryId {
             Self::Hispeed8Key7 => "KEY 7 HS DIRECTION",
             Self::Hispeed8Key8 => "KEY 8 HS DIRECTION",
             Self::DifficultyTableLevelDisplay => "TABLE LEVEL DISPLAY",
+            Self::SelectDifficultyDisplay => "DIFFICULTY DISPLAY",
             Self::SelectRandomSelect => "RANDOM SELECT",
             Self::SelectRandomNoPlay => "NO PLAY RANDOM SELECT",
             Self::SelectRandomFailed => "FAILED RANDOM SELECT",
@@ -531,6 +533,7 @@ impl SettingsEntryId {
             Self::DifficultyTableLevelDisplay => {
                 "settings-entry-description-difficulty-table-level-display"
             }
+            Self::SelectDifficultyDisplay => "settings-entry-description-select-difficulty-display",
             Self::SelectRandomSelect => "settings-entry-description-random-select",
             Self::SelectRandomNoPlay => "settings-entry-description-random-select-no-play",
             Self::SelectRandomFailed => "settings-entry-description-random-select-failed",

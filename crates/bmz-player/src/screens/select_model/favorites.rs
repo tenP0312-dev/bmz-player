@@ -197,6 +197,7 @@ pub(super) fn missing_favorite_chart_item(
         favorite_song: false,
         table_level: String::new(),
         table_text: DifficultyTableText::default(),
+        difficulty_group: None,
     }))
 }
 
@@ -224,6 +225,7 @@ pub(super) fn missing_favorite_song_item(
         favorite_song: true,
         table_level: String::new(),
         table_text: DifficultyTableText::default(),
+        difficulty_group: None,
     }))
 }
 

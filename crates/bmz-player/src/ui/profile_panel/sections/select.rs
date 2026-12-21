@@ -74,6 +74,26 @@ pub(in crate::ui::profile_panel) fn build_profile_select_section(
         ui.small(tr!(text, "profile-select-exit-hold-help"));
         ui.add_space(8.0);
         egui::ComboBox::new(
+            "profile_select_difficulty_display",
+            tr!(text, "profile-select-difficulty-display"),
+        )
+        .selected_text(difficulty_display_label(text, profile.select.difficulty_display))
+        .show_ui(ui, |ui| {
+            for value in [DifficultyDisplay::Separate, DifficultyDisplay::Grouped] {
+                ui.selectable_value(
+                    &mut profile.select.difficulty_display,
+                    value,
+                    difficulty_display_label(text, value),
+                );
+            }
+        })
+        .response
+        .info_entry(
+            tr!(text, "profile-select-difficulty-display"),
+            SettingsEntryId::SelectDifficultyDisplay,
+        );
+        ui.add_space(8.0);
+        egui::ComboBox::new(
             "profile_select_difficulty_table_level_display",
             tr!(text, "profile-select-difficulty-table-level-display"),
         )
@@ -121,6 +141,13 @@ fn mix_slider(
             .text(label),
     )
     .info_entry(label, id);
+}
+
+pub(in crate::ui) fn difficulty_display_label(text: Localizer, value: DifficultyDisplay) -> String {
+    match value {
+        DifficultyDisplay::Separate => text.text("profile-select-difficulty-display-separate"),
+        DifficultyDisplay::Grouped => text.text("profile-select-difficulty-display-grouped"),
+    }
 }
 
 pub(in crate::ui) fn difficulty_table_level_display_label(

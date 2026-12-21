@@ -213,6 +213,52 @@ pub struct SelectChartRow {
     pub favorite_song: bool,
     pub table_level: String,
     pub table_text: DifficultyTableText,
+    /// 同曲まとめ（難易度表示「まとめる」）の行だけが持つ、同じ曲の全譜面。
+    /// 行の中身は代表の1譜面で、難易度を切り替えると別の譜面の行へ入れ替える。
+    pub difficulty_group: Option<std::sync::Arc<DifficultyGroup>>,
+}
+
+/// 同曲まとめの行に含まれる、同じ曲（曲フォルダ＋鍵盤モード）の譜面。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DifficultyGroup {
+    /// 難易度 → レベルの順に並べた全譜面（代表の譜面を含む）。各行は `difficulty_group` を持たない。
+    pub variants: Vec<SelectChartRow>,
+    /// 代表として今表示している譜面の `variants` 内の位置。
+    pub current: usize,
+}
+
+impl SelectChartRow {
+    /// この行と、まとめた行が持つ全譜面の行を順に渡す。まとめた行の中の譜面にも更新を届けるために使う。
+    pub fn for_each_variant_mut(&mut self, mut f: impl FnMut(&mut SelectChartRow)) {
+        f(self);
+        if let Some(group) = self.difficulty_group.as_mut() {
+            for variant in &mut std::sync::Arc::make_mut(group).variants {
+                f(variant);
+            }
+        }
+    }
+
+    /// まとめていない行は自分だけ、まとめた行は中の全譜面の行（代表は自分）。
+    pub fn variant_rows(&self) -> Vec<&SelectChartRow> {
+        match &self.difficulty_group {
+            Some(group) => group
+                .variants
+                .iter()
+                .enumerate()
+                .map(|(index, variant)| if index == group.current { self } else { variant })
+                .collect(),
+            None => vec![self],
+        }
+    }
+
+    /// この行と、まとめた行が持つ全譜面の登録情報。
+    pub fn variant_charts(&self) -> impl Iterator<Item = &ChartListItem> {
+        self.chart.iter().chain(
+            self.difficulty_group
+                .iter()
+                .flat_map(|group| group.variants.iter().filter_map(|row| row.chart.as_ref())),
+        )
+    }
 }
 
 impl SelectChartRow {

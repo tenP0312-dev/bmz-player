@@ -103,10 +103,13 @@ pub fn random_select_items_from_items(
             }
             let chart_ids: Vec<_> = items
                 .iter()
-                .filter_map(|item| {
-                    let SelectItem::Chart(row) = item else {
-                        return None;
-                    };
+                .filter_map(|item| match item {
+                    SelectItem::Chart(row) => Some(row),
+                    _ => None,
+                })
+                // 同曲まとめの行は、代表だけでなく行の中の全譜面を候補にする。
+                .flat_map(|row| row.variant_rows())
+                .filter_map(|row| {
                     let chart = row.chart.as_ref()?;
                     filter.matches(row.best_score.as_ref()).then_some(chart.chart_id)
                 })

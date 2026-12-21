@@ -6,7 +6,53 @@ impl WinitApp {
         self.renderer.select_skin_document().is_some_and(|d| d.uses_owned_key_filter())
     }
 
+    /// 選んでいる行がまとめた行なら、代表を `next` の譜面へ入れ替える。
+    /// 選曲の一覧は組み直さず、行だけを差し替える（oraja の難易度切替と同じ動き）。
+    fn replace_selected_difficulty_variant(
+        &mut self,
+        next: crate::screens::select_model::SelectChartRow,
+    ) {
+        if let Some(stage) = difficulty_stage_of(&next) {
+            self.boot.profile_config.select.difficulty_stage = stage;
+        }
+        let Some(slot) = self.select.select_items.get_mut(self.select.selected_index) else {
+            return;
+        };
+        *slot = SelectItem::Chart(next);
+        self.select.selection_generation = self.select.selection_generation.wrapping_add(1);
+        self.sync_selected_play_mode();
+        self.reset_selected_replay_slot();
+        self.restart_select_bar_timer_without_scroll(Instant::now());
+        self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+    }
+
+    /// 難易度のキー・ボタンが、選んでいるまとめた行の難易度切り替えとして働いたか。
+    /// まとめていない行や、まとめた行が無い一覧では `false`（従来の難易度フィルター）。
+    fn cycle_selected_difficulty_group(&mut self) -> bool {
+        let Some(next) = self.selected_chart_row().and_then(cycle_difficulty_variant) else {
+            return false;
+        };
+        self.replace_selected_difficulty_variant(next);
+        true
+    }
+
+    /// 難易度スロット（1..=5）の指定が、選んでいるまとめた行の中の譜面を選ぶ操作として扱われたか。
+    /// まとめた行ならスロットに譜面が無くても `true`（同一曲フォルダを開かない）。
+    pub(super) fn select_selected_difficulty_group_slot(&mut self, difficulty: u8) -> bool {
+        let Some(row) = self.selected_chart_row().filter(|row| row.difficulty_group.is_some())
+        else {
+            return false;
+        };
+        if let Some(next) = difficulty_variant_for_code(row, difficulty) {
+            self.replace_selected_difficulty_variant(next);
+        }
+        true
+    }
+
     fn select_sibling_difficulty(&mut self, difficulty: u8) {
+        if self.select_selected_difficulty_group_slot(difficulty) {
+            return;
+        }
         let Some(chart) = self.selected_chart_row().and_then(|row| row.chart.as_ref()) else {
             return;
         };
@@ -257,6 +303,10 @@ impl WinitApp {
     }
 
     pub(super) fn cycle_select_difficulty_filter(&mut self, arg: i32) {
+        // 難易度表示が「まとめる」で、まとめた行を選んでいるときは、その行の難易度を切り替える。
+        if self.cycle_selected_difficulty_group() {
+            return;
+        }
         self.select.selection_generation = self.select.selection_generation.wrapping_add(1);
         self.select.select_difficulty_filter = if arg >= 0 {
             self.select.select_difficulty_filter.next()

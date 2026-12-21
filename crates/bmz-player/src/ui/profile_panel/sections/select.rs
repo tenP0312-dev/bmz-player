@@ -93,6 +93,24 @@ pub(in crate::ui::profile_panel) fn build_profile_select_section(
             SettingsEntryId::SelectDifficultyDisplay,
         );
         ui.add_space(8.0);
+        select_button_action_combo(
+            ui,
+            text,
+            "profile_select_start_button_action",
+            "profile-select-start-button-action",
+            SettingsEntryId::SelectStartButtonAction,
+            &mut profile.select.start_button_action,
+        );
+        select_button_action_combo(
+            ui,
+            text,
+            "profile_select_select_button_action",
+            "profile-select-select-button-action",
+            SettingsEntryId::SelectSelectButtonAction,
+            &mut profile.select.select_button_action,
+        );
+        ui.small(tr!(text, "profile-select-button-action-help"));
+        ui.add_space(8.0);
         egui::ComboBox::new(
             "profile_select_difficulty_table_level_display",
             tr!(text, "profile-select-difficulty-table-level-display"),
@@ -141,6 +159,42 @@ fn mix_slider(
             .text(label),
     )
     .info_entry(label, id);
+}
+
+fn select_button_action_combo(
+    ui: &mut egui::Ui,
+    text: Localizer,
+    id: &str,
+    label_key: &str,
+    entry: SettingsEntryId,
+    value: &mut SelectButtonAction,
+) {
+    let label = text.text(label_key);
+    egui::ComboBox::new(id, label.as_str())
+        .selected_text(select_button_action_label(text, *value))
+        .show_ui(ui, |ui| {
+            for candidate in [
+                SelectButtonAction::Option,
+                SelectButtonAction::Difficulty,
+                SelectButtonAction::KeyMode,
+            ] {
+                ui.selectable_value(value, candidate, select_button_action_label(text, candidate));
+            }
+        })
+        .response
+        .info_entry(label.as_str(), entry);
+    ui.add_space(4.0);
+}
+
+pub(in crate::ui) fn select_button_action_label(
+    text: Localizer,
+    value: SelectButtonAction,
+) -> String {
+    match value {
+        SelectButtonAction::Option => text.text("profile-select-button-action-option"),
+        SelectButtonAction::Difficulty => text.text("profile-select-button-action-difficulty"),
+        SelectButtonAction::KeyMode => text.text("profile-select-button-action-key-mode"),
+    }
 }
 
 pub(in crate::ui) fn difficulty_display_label(text: Localizer, value: DifficultyDisplay) -> String {

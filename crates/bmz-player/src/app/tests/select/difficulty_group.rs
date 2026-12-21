@@ -298,3 +298,31 @@ fn random_select_picks_from_every_variant_of_a_group() {
     let [SelectItem::Executable(row)] = random.as_slice() else { panic!("one random item") };
     assert_eq!(row.chart_ids, [1, 2, 3]);
 }
+
+#[test]
+fn separate_button_cycle_follows_difficulty_order_and_wraps() {
+    let items = vec![
+        SelectItem::Chart(row(1, "same", "7K", "HYPER", 9)),
+        SelectItem::Chart(row(2, "other", "7K", "BEGINNER", 1)),
+        SelectItem::Chart(row(3, "same", "7K", "NORMAL", 5)),
+        SelectItem::Chart(row(4, "same", "7K", "ANOTHER", 12)),
+        SelectItem::Chart(row(5, "same", "14K", "NORMAL", 5)),
+    ];
+    // NORMAL(2) -> HYPER(0) -> ANOTHER(3) -> NORMAL(2). Other folders and key modes are skipped.
+    assert_eq!(next_difficulty_chart_index(&items, 2), Some(0));
+    assert_eq!(next_difficulty_chart_index(&items, 0), Some(3));
+    assert_eq!(next_difficulty_chart_index(&items, 3), Some(2));
+    // A chart with no sibling stays put.
+    assert_eq!(next_difficulty_chart_index(&items, 1), None);
+    assert_eq!(next_difficulty_chart_index(&items, 4), None);
+    assert_eq!(next_difficulty_chart_index(&items, 99), None);
+}
+
+#[test]
+fn separate_button_cycle_ignores_folders_without_a_path_and_non_charts() {
+    let items = vec![
+        SelectItem::Chart(row(1, "", "7K", "NORMAL", 5)),
+        SelectItem::Chart(row(2, "", "7K", "HYPER", 9)),
+    ];
+    assert_eq!(next_difficulty_chart_index(&items, 0), None);
+}

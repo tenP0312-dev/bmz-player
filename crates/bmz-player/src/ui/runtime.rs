@@ -692,6 +692,7 @@ impl EguiLayer {
         practice_overlay: bool,
         select_course_builder: bool,
         has_update_dialog: bool,
+        plugin_mode_badge: bool,
     ) -> bool {
         self.profile_manager.busy
             || self.profile_operations_busy()
@@ -701,6 +702,7 @@ impl EguiLayer {
                 practice_overlay,
                 select_course_builder,
                 has_update_dialog,
+                plugin_mode_badge,
                 scene,
             )
     }
@@ -1450,9 +1452,15 @@ pub(super) fn egui_frame_needs_full_state(
     practice_overlay: bool,
     select_course_builder: bool,
     has_update_dialog: bool,
+    plugin_mode_badge: bool,
     scene: &str,
 ) -> bool {
-    visible || practice_overlay || select_course_builder || (has_update_dialog && scene == "Select")
+    // プラグインモードの表示（`build_plugin_mode_badge`）は完全な frame でしか描かれない。
+    // idle frame は UI を何も構築しないので、選曲では完全な frame を使い続ける。
+    visible
+        || practice_overlay
+        || select_course_builder
+        || ((has_update_dialog || plugin_mode_badge) && scene == "Select")
 }
 
 /// egui のデフォルトフォントは CJK グリフを含まないため、locale の地域別字形を

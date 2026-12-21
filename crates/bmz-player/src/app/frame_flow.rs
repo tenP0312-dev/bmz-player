@@ -417,6 +417,7 @@ impl WinitApp {
                     practice_overlay,
                     select_course_builder,
                     self.jobs.updates.has_dialog() || self.select.delete_score_dialog.is_some(),
+                    self.boot.profile_config.play.active_judge_plugin.is_some(),
                 )
             });
         if !use_idle_frame {

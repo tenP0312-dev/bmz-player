@@ -129,16 +129,25 @@ fn decide_and_play_restrict_settings_panels() {
 
 #[test]
 fn hidden_egui_uses_idle_frame_on_every_scene_until_an_overlay_needs_full_state() {
-    assert!(!egui_frame_needs_full_state(false, false, false, false, "Select"));
-    assert!(!egui_frame_needs_full_state(false, false, false, false, "Decide"));
-    assert!(!egui_frame_needs_full_state(false, false, false, false, "Play"));
-    assert!(!egui_frame_needs_full_state(false, false, false, false, "Result"));
-    assert!(egui_frame_needs_full_state(true, false, false, false, "Play"));
-    assert!(egui_frame_needs_full_state(false, true, false, false, "Play"));
-    assert!(egui_frame_needs_full_state(false, false, true, false, "Select"));
-    assert!(egui_frame_needs_full_state(false, false, false, true, "Select"));
-    assert!(egui_frame_needs_full_state(true, false, false, true, "Play"));
-    assert!(!egui_frame_needs_full_state(false, false, false, true, "Play"));
+    assert!(!egui_frame_needs_full_state(false, false, false, false, false, "Select"));
+    assert!(!egui_frame_needs_full_state(false, false, false, false, false, "Decide"));
+    assert!(!egui_frame_needs_full_state(false, false, false, false, false, "Play"));
+    assert!(!egui_frame_needs_full_state(false, false, false, false, false, "Result"));
+    assert!(egui_frame_needs_full_state(true, false, false, false, false, "Play"));
+    assert!(egui_frame_needs_full_state(false, true, false, false, false, "Play"));
+    assert!(egui_frame_needs_full_state(false, false, true, false, false, "Select"));
+    assert!(egui_frame_needs_full_state(false, false, false, true, false, "Select"));
+    assert!(egui_frame_needs_full_state(true, false, false, true, false, "Play"));
+    assert!(!egui_frame_needs_full_state(false, false, false, true, false, "Play"));
+}
+
+/// #227: プラグインモードの表示は完全な frame でしか描かれないので、選曲では idle frame にしない。
+#[test]
+fn plugin_mode_badge_keeps_select_on_the_full_frame() {
+    assert!(egui_frame_needs_full_state(false, false, false, false, true, "Select"));
+    assert!(!egui_frame_needs_full_state(false, false, false, false, true, "Play"));
+    assert!(!egui_frame_needs_full_state(false, false, false, false, true, "Result"));
+    assert!(!egui_frame_needs_full_state(false, false, false, false, false, "Select"));
 }
 
 #[test]

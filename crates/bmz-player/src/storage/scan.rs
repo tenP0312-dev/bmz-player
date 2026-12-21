@@ -116,6 +116,9 @@ pub struct ScanReport {
     pub timing: ScanTiming,
     pub failures: Vec<ScanFailure>,
     pub discovery_issues: Vec<ScanDiscoveryIssue>,
+    /// Non-recursive roots where the scan found no chart while subfolders it did not
+    /// enter sit directly below. Left empty when the scan was cancelled.
+    pub non_recursive_empty_roots: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -620,6 +623,102 @@ mod tests {
         assert_eq!(report.summary.files_seen, 0);
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scan_reports_non_recursive_roots_that_left_subfolders_unexplored() {
+        let base = make_temp_dir("scan-non-recursive-empty");
+        let chart = "#TITLE A\n#BPM 120\n#00011:01\n";
+        let dir = |name: &str| {
+            let path = base.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            path
+        };
+        let nested = dir("nested");
+        write_file(&dir("nested/song").join("a.bms"), chart);
+        write_file(&nested.join("readme.txt"), "document");
+        let loose = dir("loose");
+        write_file(&loose.join("a.bms"), chart);
+        dir("loose/sub");
+        let archived = dir("archived");
+        dir("archived/sub");
+        let mut zip =
+            zip::ZipWriter::new(std::fs::File::create(archived.join("pack.zip")).unwrap());
+        zip.start_file("a.bms", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(chart.as_bytes()).unwrap();
+        zip.finish().unwrap();
+        let empty = dir("empty");
+        write_file(&empty.join("readme.txt"), "document");
+        let excluded = dir("excluded");
+        dir("excluded/__MACOSX");
+        dir("excluded/.Trashes");
+        let missing = base.join("missing");
+
+        let entry = |path: &Path, recursive| PathEntry {
+            disable_ir: false,
+            path: path.to_string_lossy().into_owned(),
+            enabled: true,
+            recursive,
+        };
+        let mut roots: Vec<_> = [&nested, &loose, &archived, &empty, &excluded, &missing]
+            .into_iter()
+            .map(|path| entry(path, false))
+            .collect();
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure_connection(&conn).unwrap();
+        run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
+        let mut db = LibraryDatabase::from_connection(conn);
+
+        // The Everything setting falls back to native discovery off Windows.
+        for use_everything in [false, true] {
+            let config = ScanConfig { use_everything, ..scan_config() };
+            let report = scan_song_roots(&mut db, &roots, &config, 1, false).unwrap();
+            assert_eq!(report.non_recursive_empty_roots, std::slice::from_ref(&nested));
+        }
+
+        let pause = ScanPause::new();
+        pause.cancel();
+        let cancelled =
+            scan_song_roots_with_pause(&mut db, &roots, &scan_config(), 2, false, &pause, |_| {})
+                .unwrap();
+        assert!(cancelled.summary.cancelled);
+        assert!(cancelled.non_recursive_empty_roots.is_empty());
+
+        roots = vec![entry(&nested, true)];
+        let recursive = scan_song_roots(&mut db, &roots, &scan_config(), 3, false).unwrap();
+        assert_eq!(recursive.summary.files_seen, 1);
+        assert!(recursive.non_recursive_empty_roots.is_empty());
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_recursive_notice_counts_folder_links_only_when_they_are_followed() {
+        let base = make_temp_dir("scan-non-recursive-link");
+        let target = base.join("target");
+        let root = base.join("root");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(&target, root.join("link")).unwrap();
+        let roots = [PathEntry {
+            disable_ir: false,
+            path: root.to_string_lossy().into_owned(),
+            enabled: true,
+            recursive: false,
+        }];
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure_connection(&conn).unwrap();
+        run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
+        let mut db = LibraryDatabase::from_connection(conn);
+
+        for (follow_symlinks, expected) in [(false, 0), (true, 1)] {
+            let config = ScanConfig { follow_symlinks, ..scan_config() };
+            let report = scan_song_roots(&mut db, &roots, &config, 1, false).unwrap();
+            assert_eq!(report.non_recursive_empty_roots.len(), expected);
+        }
+
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[cfg(unix)]

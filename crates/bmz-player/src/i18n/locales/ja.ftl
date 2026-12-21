@@ -1336,6 +1336,11 @@ library-scan-encrypted-zip =
         [1] 暗号化された「{ $archive }」の譜面を読み込めませんでした
        *[other] 暗号化された ZIP { $count } 件（「{ $archive }」など）の譜面を読み込めませんでした
     }
+library-scan-non-recursive-empty =
+    { $count ->
+        [1] 「{ $folder }」は再帰スキャンが OFF のため、下のフォルダを見ていません
+       *[other] 再帰スキャンが OFF のため、下のフォルダを見ていません（「{ $folder }」など { $count } 件）
+    }
 toast-table-fetch-updated-one = 難易度表「{ $name }」を更新しました
 toast-table-fetch-updated = 難易度表を更新しました（{ $count }件）
 toast-table-fetch-failed-one = 難易度表「{ $name }」を取得できませんでした

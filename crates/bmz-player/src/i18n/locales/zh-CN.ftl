@@ -1336,6 +1336,11 @@ library-scan-encrypted-zip =
         [1] 无法读取加密 ZIP「{ $archive }」中的谱面
        *[other] 无法读取 { $count } 个加密 ZIP（包括「{ $archive }」）中的谱面
     }
+library-scan-non-recursive-empty =
+    { $count ->
+        [1] “{ $folder }”未开启递归扫描，因此没有查看其子文件夹
+       *[other] 有 { $count } 个歌曲文件夹（包括“{ $folder }”）未开启递归扫描，因此没有查看其子文件夹
+    }
 toast-table-fetch-updated-one = 已更新难度表“{ $name }”
 toast-table-fetch-updated = 已更新难度表（{ $count } 个）
 toast-table-fetch-failed-one = 无法获取难度表“{ $name }”

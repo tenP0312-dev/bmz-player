@@ -440,6 +440,45 @@ fn play_plan_draws_hand_camera_overlay_only_when_present() {
 }
 
 #[test]
+fn play_plan_overlay_follows_the_hand_camera_aspect() {
+    use crate::hand_camera::{HandCameraAspect, HandCameraOverlay, HandCameraView};
+    let rect_for = |aspect: HandCameraAspect| {
+        let snapshot = RenderSnapshot {
+            screen_size: [1280, 720],
+            hand_camera: Some(HandCameraOverlay {
+                texture_id: HAND_CAMERA_TEXTURE.0,
+                frame_size: [1280, 720],
+                x_percent: 50.0,
+                y_percent: 10.0,
+                width_percent: 22.0,
+                opacity: 1.0,
+                view: HandCameraView { aspect, ..Default::default() },
+            }),
+            ..Default::default()
+        };
+        let plan = DrawPlan::from_scene(&AppSceneSnapshot::Play(snapshot));
+        plan.commands
+            .iter()
+            .find_map(|command| match command {
+                DrawCommand::Image { texture, rect, .. } if *texture == HAND_CAMERA_TEXTURE => {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .expect("hand camera overlay is drawn")
+    };
+    let original = rect_for(HandCameraAspect::Original);
+    let wide = rect_for(HandCameraAspect::Fixed(16.0 / 9.0));
+    let four_three = rect_for(HandCameraAspect::Fixed(4.0 / 3.0));
+    let tall = rect_for(HandCameraAspect::Free { x: 1.0, y: 2.0 });
+    // 1280x720 は元から 16:9。16:9 を選んでも変わらず、4:3 では縦に伸びる。
+    assert!((wide.height - original.height).abs() < 1e-5);
+    assert!(four_three.height > original.height * 1.2, "{four_three:?} {original:?}");
+    assert!((four_three.width - original.width).abs() < 1e-5);
+    assert!((tall.height - original.height * 2.0).abs() < 1e-4, "{tall:?} {original:?}");
+}
+
+#[test]
 fn play_plan_renders_judge_area_and_processed_note_fallback() {
     let mut snapshot = RenderSnapshot {
         judge_area: true,

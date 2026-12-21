@@ -511,6 +511,52 @@ mod tests {
         }
     }
 
+    /// 設定で縦横比を変えてから、描画計画（重ね表示の矩形）に反映されるまでを通す。
+    /// 保存した設定ファイルを読み直した値でも、開き直しなしで次のフレームから変わる。
+    #[test]
+    fn changing_the_aspect_setting_reshapes_the_drawn_overlay() {
+        use crate::config::hand_camera::HandCameraAspectMode;
+        use bmz_render::plan::{DrawCommand, DrawPlan};
+        use bmz_render::scene::AppSceneSnapshot;
+        let mut runtime = streaming_runtime(Duration::from_secs(5));
+        let original = config(true, "Cam");
+        runtime.sync(&original, true);
+        wait_for_frame(&runtime);
+        let drawn = |runtime: &mut HandCameraRuntime, config: &HandCameraConfig| {
+            runtime.sync(config, true);
+            let mut snapshot = RenderSnapshot { screen_size: [1280, 720], ..Default::default() };
+            runtime.apply_to_snapshot(&mut snapshot, config, false, false, Instant::now());
+            let plan = DrawPlan::from_scene(&AppSceneSnapshot::Play(snapshot));
+            plan.commands
+                .iter()
+                .find_map(|command| match command {
+                    DrawCommand::Image { texture, rect, .. } if *texture == HAND_CAMERA_TEXTURE => {
+                        Some(*rect)
+                    }
+                    _ => None,
+                })
+                .expect("overlay is drawn")
+        };
+        let before = drawn(&mut runtime, &original);
+        for mode in [
+            HandCameraAspectMode::Ratio4x3,
+            HandCameraAspectMode::Ratio16x9,
+            HandCameraAspectMode::Free,
+        ] {
+            let mut changed = HandCameraConfig { aspect: mode, ..original.clone() };
+            changed.stretch_x_percent = 100;
+            changed.stretch_y_percent = 200;
+            // 設定ファイルへ保存して読み直した値でも同じ。
+            let saved = toml::to_string(&changed).unwrap();
+            let changed: HandCameraConfig = toml::from_str(&saved).unwrap();
+            let after = drawn(&mut runtime, &changed);
+            // 4x2（2:1）の映像。幅は設定どおりで、高さだけ伸縮後の縦横比から決まる。
+            assert!((after.width - before.width).abs() < 1e-5, "{mode:?} {after:?}");
+            assert!((after.height - before.height).abs() > 1e-3, "{mode:?} {after:?} {before:?}");
+        }
+        assert!(runtime.is_capturing());
+    }
+
     #[test]
     fn skin_part_gets_the_whole_frame_and_replaces_overlay_and_bga_frame() {
         for display in [HandCameraDisplayMode::Overlay, HandCameraDisplayMode::BgaFrame] {

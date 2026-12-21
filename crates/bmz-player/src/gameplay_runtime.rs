@@ -94,6 +94,8 @@ pub struct GameplayClient {
     latest_frame: Option<Arc<FrameOutput<RenderSnapshot>>>,
     projection: Option<Arc<PlayfieldProjection>>,
     projection_clock: ProjectionClock,
+    /// 表示されるまでの遅れの推定値（µs）。描画の時刻にだけ足し、gameplay の時計は変えない。
+    present_latency_us: i64,
     snapshot_diagnostics: Box<SnapshotDiagnostics>,
     pub result: Option<Arc<RuntimeResult>>,
 }
@@ -113,6 +115,7 @@ impl GameplayClient {
             latest_frame: None,
             projection: None,
             projection_clock: ProjectionClock::default(),
+            present_latency_us: 0,
             snapshot_diagnostics: Box::default(),
             result: None,
         }
@@ -292,6 +295,16 @@ impl GameplayClient {
         Some(frame)
     }
 
+    /// 描画の時刻へ足す present 遅延の推定値を設定する。0 で補正なし。
+    /// replay と動画出力は呼ばない（0 のまま）。
+    pub fn set_present_latency_us(&mut self, latency_us: i64) {
+        self.present_latency_us = latency_us.clamp(0, crate::present_latency::MAX_COMPENSATION_US);
+    }
+
+    pub fn present_latency_us(&self) -> i64 {
+        self.present_latency_us
+    }
+
     pub fn poll(&mut self) -> Option<FrameOutput<RenderSnapshot>> {
         let worker = self.worker.as_ref()?;
         worker.snapshot_requested.store(true, Ordering::Release);
@@ -315,7 +328,7 @@ impl GameplayClient {
         let now = self.session.audio_clock.now();
         self.projection.as_ref()?.project(
             &mut frame.render_snapshot,
-            now,
+            crate::present_latency::compensated_time(now, self.present_latency_us),
             &mut self.projection_clock,
         );
         self.snapshot_diagnostics.record(

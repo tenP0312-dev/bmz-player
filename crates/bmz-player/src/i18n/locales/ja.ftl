@@ -2401,6 +2401,8 @@ settings-select-max-search-results = 検索結果の最大件数（0 = 無制限
 settings-entry-description-select-max-search-results = 検索で出す曲の数の上限です。0 は無制限です。検索そのものは変えず、一覧を切るだけです。
 settings-video-prepare-fps = 読み込み中の FPS（0 = 使わない）
 settings-entry-description-video-prepare-fps = 決定画面で曲を読み込んでいる間の FPS を下げて、読み込みに CPU を回します。0 は目標 FPS のままです。目標 FPS より高くはしません。
+settings-video-present-latency-compensation = 表示の遅れを自動で補正（VSync）
+settings-entry-description-video-present-latency-compensation = VSync ON（Fifo）で画面に出るまでの遅れを推定し、その分だけ譜面を先へ進めて描きます。判定と音は変わらず、リプレイと動画出力には効きません。ONにしたら、表示オフセットを0付近に戻してください。
 profile-input-analog-scroll-enabled = アナログ皿でスクロール
 settings-entry-description-analog-scroll-enabled = ON は、選曲とリザルトの一覧をアナログ皿の回転量でスクロールします。OFF は、回転を方向ボタンの押下として扱います。プレイ中は変わりません。
 settings-screenshot-sound = 撮影音

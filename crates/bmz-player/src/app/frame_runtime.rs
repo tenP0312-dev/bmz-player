@@ -9,6 +9,8 @@ pub(super) mod display;
 pub(super) struct FrameRuntime {
     pub(super) display_timing: display::DisplayTimingCache,
     pub(super) last_frame_rendered: bool,
+    pub(super) present_latency: crate::present_latency::PresentLatencyEstimator,
+    present_latency_log_frames: u32,
     last_present: Option<Instant>,
     present_window: Instant,
     present_intervals: bmz_core::latency::LatencyHistogram,
@@ -26,6 +28,40 @@ pub(super) struct FrameRuntime {
     result_profiler: SceneFrameProfiler,
 }
 
+impl FrameRuntime {
+    /// 補正を止めて推定をやり直す。戻り値は、これまで 0 以外の補正が効いていたか。
+    pub(super) fn reset_present_latency(&mut self) -> bool {
+        let was_active = self.present_latency.compensation_us() != 0;
+        self.present_latency.reset();
+        self.present_latency_log_frames = 0;
+        was_active
+    }
+
+    /// 描画 1 フレーム分の待ちを推定器へ渡す。debug ログは約 2 秒ごと（60FPS 換算）に 1 回。
+    pub(super) fn observe_present_latency(
+        &mut self,
+        acquire_us: u128,
+        inputs: crate::present_latency::PresentLatencyInputs,
+    ) -> i64 {
+        let compensation_us = self.present_latency.observe(acquire_us, inputs);
+        self.present_latency_log_frames += 1;
+        if self.present_latency_log_frames >= 120 {
+            self.present_latency_log_frames = 0;
+            tracing::debug!(
+                target: "bmz_player::present_latency",
+                compensation_us,
+                target_us = self.present_latency.target_us(inputs),
+                acquire_ewma_us = self.present_latency.acquire_ewma_us(),
+                vsync_queued = inputs.vsync_queued,
+                frame_latency = inputs.frame_latency,
+                refresh_hz = inputs.refresh_hz,
+                "present latency compensation"
+            );
+        }
+        compensation_us
+    }
+}
+
 pub(super) enum FrameSchedule {
     Start,
     WaitUntil(Instant),
@@ -36,6 +72,8 @@ impl FrameRuntime {
         Self {
             display_timing: Default::default(),
             last_frame_rendered: false,
+            present_latency: Default::default(),
+            present_latency_log_frames: 0,
             last_present: None,
             present_window: now,
             present_intervals: Default::default(),

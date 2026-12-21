@@ -2412,6 +2412,8 @@ settings-select-max-search-results = Max search results (0 = no limit)
 settings-entry-description-select-max-search-results = Limits how many songs a search shows. 0 means no limit. The search itself is unchanged; only the list is cut.
 settings-video-prepare-fps = Loading FPS (0 = off)
 settings-entry-description-video-prepare-fps = Lowers the frame rate while a song is loading on the decide screen, to leave CPU for loading. 0 keeps the target FPS. It never raises a lower target FPS.
+settings-video-present-latency-compensation = Compensate display delay (VSync)
+settings-entry-description-video-present-latency-compensation = Estimates how late the picture appears on screen with VSync on (Fifo) and moves the notes ahead by that amount. It does not change judgement or sound, and replays and video export are not compensated. Turn this on and set Display offset back to about 0.
 profile-input-analog-scroll-enabled = Scroll with analog turntable
 settings-entry-description-analog-scroll-enabled = ON scrolls the select and result lists by how far the analog turntable turns. OFF treats a turn as a direction button press. Play is not affected.
 settings-screenshot-sound = Screenshot sound

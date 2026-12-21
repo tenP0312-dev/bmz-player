@@ -357,6 +357,41 @@ PMS/retention、LN/CN/HCN状態、表示offsetの変更とclock resetを検証�
 既存のruntimeテストは、描画停止の有無で判定・replay・score・audio schedulingが
 従来のsession advanceと一致することを引き続き確認します。
 
+## 表示遅延の自動補正（Issue #225 案A）
+
+譜面位置は、描画を組み立てる前に1回読んだ音声時計で決まります。画面に出るのはその後で、
+Fifo（VSync ON）では`get_current_texture`の待ちと、surfaceの`desired_maximum_frame_latency`ぶんの
+vblankが加わり、音に対して一定量の映像遅れとして見えます（調査は[2026-12-20の記録](../notes/2026/2026-12-20-mac-frame-pacing.md)、
+M1 Mac・60Hz・Fifo・latency Autoでは表示オフセットの自動調整が+40msに落ち着きました）。
+設定「表示の遅れを自動で補正（VSync）」（`[video] present_latency_compensation`、既定ON）がONのとき、
+この遅れの推定値を描画の時刻にだけ足します。
+
+- 推定値 = 直近の`get_current_texture`待ち（`RenderFrameTimings::surface_us`）の移動平均
+  ＋ `desired_maximum_frame_latency` × vblank間隔。
+  移動平均は新しい値の重み1/16で、1回の待ちは50msで頭打ちにします。補正量の上限は80msです。
+- 効くのは実効のpresent modeがFifo / FifoRelaxedのときだけです。Immediate・Mailboxでは0です
+  （待ちが小さく、遅れが一定でないため）。
+- 表示Hzは`DisplayTimingCache`の値（macOSはCoreGraphics、Windowsは取得値）を使います。
+  取得できないとき（Linuxなど）はvblankの項を足さず、測れた待ちだけを補正します。
+  足りない側に倒すのは、多すぎると譜面が早く見えるためです。
+- 補正量は1フレームあたり0.2msまでしか動かさず、プレイ開始時は0から立ち上がります。
+  描画時刻は`ProjectionClock`で単調化されるため、補正量が減っても映像は戻りません。
+- 補正は`GameplayClient::poll`が読んだ時刻に足します。判定・音・入力・scoreの時計、
+  保存するreplay、表示オフセット（`visual_offset_us`）の値は変わりません。
+  chart時刻とlane時刻の両方に同じ量が足されるため、レーン外のスキン時刻も揃って進みます。
+- replay再生・Viewer・設定OFF・Play以外の画面では0に戻し、推定もやり直します。
+  動画出力（offscreen）は経路が別で、補正を持ちません。
+- ログは`bmz_player::present_latency=debug`で約120フレームごとに、`compensation_us`（適用値）、
+  `target_us`、`acquire_ewma_us`、`refresh_hz`、`frame_latency`、`vsync_queued`を出します。
+
+既存の表示オフセット（`judge.visual_offset_us`）は補正とは別に足されます。
+すでに+40msなどへ合わせている場合は、この設定をONにしたあと**表示オフセットを0付近に戻して**ください。
+そのまま使うと二重に早く見えます。表示オフセットの自動調整（ON時）は、補正後の残りのずれを拾います。
+
+実機確認はMacでしかできません。手順はPR #225案Aの説明にあります。
+Linuxの自動テストは、推定値の計算・平滑化・上限・Immediateでの0・Hz未取得、
+`GameplayClient`が描画時刻にだけ足す経路を確かめます。
+
 ## 回帰テスト
 
 SCROLLがすべて有限の正倍率なら、区間積分の逆変換でノーツ・LN・小節線等の可視候補を

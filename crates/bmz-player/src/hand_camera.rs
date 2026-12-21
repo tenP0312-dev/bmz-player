@@ -208,6 +208,7 @@ pub fn place_in_snapshot(
                 width as f32 * ratio,
                 height as f32,
             ));
+            snapshot.hand_camera_bga_stretch = Some(ratio);
             snapshot.bga_layer = None;
             snapshot.bga_layer2 = None;
             snapshot.bga_poor = None;
@@ -495,6 +496,10 @@ mod tests {
         // 4x2 の映像を 16:9 へ伸ばす。高さは同じで、スキンへ渡す元の幅だけ変わる。
         assert_eq!(base.height, plain_base.height);
         assert!((base.width / base.height - 16.0 / 9.0).abs() < 1e-4, "{base:?}");
+        // BGA 枠表示では、枠いっぱいに伸ばすスキンでも伸縮が効くよう、伸縮の比も渡る（4x2 → 16:9 で 16/9 ÷ 2）。
+        let stretch = next.hand_camera_bga_stretch.expect("bga stretch");
+        assert!((stretch - 16.0 / 9.0 / 2.0).abs() < 1e-4, "{stretch}");
+        assert_eq!(plain.hand_camera_bga_stretch, Some(1.0));
         // 重ね表示とスキンの部品には、同じ縦横比が表示の調整として渡る。
         for (display, skin_part) in
             [(HandCameraDisplayMode::Overlay, false), (HandCameraDisplayMode::BgaFrame, true)]

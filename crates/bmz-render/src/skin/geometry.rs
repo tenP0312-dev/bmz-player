@@ -117,6 +117,31 @@ pub(super) fn multiply_bga_tints(destination: Color, bga: SkinBgaFrame) -> Color
     )
 }
 
+/// 枠いっぱいに伸ばした映像（stretch 0）の中で、映像を横へ `ratio` 倍に伸縮する。
+/// 広げた分は枠で切り落とし（uv を詰める）、狭めた分は枠の左右が空く。
+pub(super) fn stretch_width_inside_frame(
+    frame: Rect,
+    placed: Rect,
+    uv: TextureRegion,
+    ratio: f32,
+) -> (Rect, TextureRegion) {
+    if ratio == 1.0 || !ratio.is_finite() || ratio <= 0.0 || placed.width <= 0.0 {
+        return (placed, uv);
+    }
+    let width = placed.width * ratio;
+    let x = placed.x + (placed.width - width) / 2.0;
+    let x0 = x.max(frame.x);
+    let x1 = (x + width).min(frame.x + frame.width);
+    if x1 - x0 <= f32::EPSILON {
+        return (placed, uv);
+    }
+    let u_per = uv.width / width;
+    (
+        Rect { x: x0, width: x1 - x0, ..placed },
+        TextureRegion { x: uv.x + (x0 - x) * u_per, width: (x1 - x0) * u_per, ..uv },
+    )
+}
+
 pub(super) fn bga_image_item(
     bga: SkinBgaFrame,
     stretch: i32,

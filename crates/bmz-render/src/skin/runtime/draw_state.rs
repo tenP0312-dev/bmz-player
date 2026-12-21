@@ -293,6 +293,8 @@ pub struct SkinDrawState {
     pub bga_stretch: i32,
     /// スキンの `camera` 部品へ渡す手元カメラの映像（映らない間は `None`）。
     pub hand_camera: Option<crate::hand_camera::HandCameraPart>,
+    /// BGA 枠に手元カメラを映している間の映像の伸縮（横 / 縦）。
+    pub hand_camera_bga_stretch: Option<f32>,
     /// 判定領域別の最後の判定タイミングずれ ms (VALUE_JUDGE_1P/2P/3P_DURATION=525/526/527 に使用)。
     /// 符号は 押下時刻 - note時刻 (FAST=負)。Noneなら非表示。
     pub judge_timing_ms: [Option<i32>; MAX_JUDGE_REGIONS],
@@ -736,6 +738,7 @@ impl Default for SkinDrawState {
             bga_poor: None,
             bga_stretch: 1,
             hand_camera: None,
+            hand_camera_bga_stretch: None,
             judge_timing_ms: [None; MAX_JUDGE_REGIONS],
             best_ex_score: None,
             projected_best_ex_score: None,

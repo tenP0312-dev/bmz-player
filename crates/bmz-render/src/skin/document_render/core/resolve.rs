@@ -602,7 +602,7 @@ macro_rules! skin_document_render_core_resolve_methods {
                     linear_filter,
                 ));
             } else if let Some(bga) = state.bga_base {
-                items.push(bga_image_item(
+                let mut item = bga_image_item(
                     bga,
                     stretch,
                     rect,
@@ -611,7 +611,16 @@ macro_rules! skin_document_render_core_resolve_methods {
                     self.w,
                     self.h,
                     linear_filter,
-                ));
+                );
+                // 手元カメラの映像の伸縮。枠いっぱいの収め方は元の大きさを使わないので、枠の中の横幅の伸縮として足す。
+                if stretch <= 0
+                    && bga.texture == SkinTextureId(crate::plan::HAND_CAMERA_TEXTURE.0)
+                    && let Some(ratio) = state.hand_camera_bga_stretch
+                    && let SkinRenderItem::Image { rect: placed, uv, .. } = &mut item
+                {
+                    (*placed, *uv) = stretch_width_inside_frame(rect, *placed, *uv, ratio);
+                }
+                items.push(item);
             }
 
             if state.bga_poor.is_none() {
@@ -682,8 +691,14 @@ macro_rules! skin_document_render_core_resolve_methods {
             };
             // stretch が未指定なら、縦横比を保って枠の内側へ収める（Arena oraja と同じ）。
             let stretch = if destination.stretch < 0 { 1 } else { destination.stretch };
-            let (placed, mut uv) =
+            let (mut placed, mut uv) =
                 stretch_skin_image_geometry(stretch, rect, uv, source_size, self.w, self.h);
+            // 枠いっぱいに伸ばす収め方（stretch 0）は元の大きさを使わないので、映像の伸縮を
+            // 枠の中の横幅の伸縮として足す。広げた分は枠で切り落とし、狭めた分は枠の左右が空く。
+            if stretch <= 0 && stretch_ratio != 1.0 {
+                let width = placed.width * stretch_ratio;
+                placed = Rect { x: placed.x + (placed.width - width) / 2.0, width, ..placed };
+            }
             // 表示位置のずれ。枠そのものは動かさず、はみ出した所は切り落とす。
             let view = &camera.view;
             let shifted = Rect {

@@ -512,6 +512,9 @@ pub struct RenderSnapshot {
     /// スキンの `camera` 部品へ渡す手元カメラの映像。スキンが部品を置くときだけ `Some`
     /// （このとき重ね表示・BGA 枠表示は使わない）。
     pub hand_camera_part: Option<crate::hand_camera::HandCameraPart>,
+    /// BGA 枠表示で映している間の、映像の伸縮（横の伸びを縦の伸びで割った値）。
+    /// スキンが BGA を枠いっぱいに伸ばす（stretch 0）ときに、枠の中の伸縮として足す。映していなければ `None`。
+    pub hand_camera_bga_stretch: Option<f32>,
     /// Actual output PCM, 32 logarithmic frequency bands normalized to 0..1.
     pub audio_spectrum: [f32; 32],
     /// Physical output dimensions injected by Renderer before skin evaluation.

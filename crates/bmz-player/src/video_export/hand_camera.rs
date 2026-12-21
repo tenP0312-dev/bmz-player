@@ -101,6 +101,7 @@ impl HandCameraTrack {
             tracing::warn!(%error, "cannot upload the hand camera frame; exporting without it");
             snapshot.hand_camera = None;
             snapshot.hand_camera_part = None;
+            snapshot.hand_camera_bga_stretch = None;
             self.broken = true;
             return;
         }

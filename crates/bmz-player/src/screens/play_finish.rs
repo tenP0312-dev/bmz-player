@@ -102,6 +102,18 @@ pub struct FinishedPlaySession {
     pub(crate) saved_best_score: Option<Arc<crate::storage::score_db::BestScoreSummary>>,
     /// 主判定がプラグインで、IR に送る裏の判定を選んでいたときの、その採点と送信の結果（Issue #205）。
     pub ir_backing: Option<IrBackingResult>,
+    /// 主判定が判定プラグインのプレイの、プラグインの記録先（`judges/<id>/`）への保存結果。
+    /// `stored` は内蔵ルールの `score.db` 向けに空にするので、リザルトからのスロット保存・動画出力は
+    /// こちらを使う。内蔵ルールのプレイでは `None`。
+    pub plugin_record: Option<PluginPlayRecord>,
+}
+
+/// 判定プラグインのプレイを、プラグインの記録先に保存した結果。
+/// `stored` のパスは、プラグインの記録先（`judges/<plugin_id>/`）が基準。
+#[derive(Debug, Clone)]
+pub struct PluginPlayRecord {
+    pub meta: crate::storage::judge_plugin_records::PluginRecordMeta,
+    pub stored: StoredPlayResult,
 }
 
 /// IR に送る裏の判定（内蔵ルール）の結果。主判定のプラグインの成績は IR に送らず、
@@ -204,6 +216,46 @@ fn nonstop_finish(
 }
 
 impl FinishedPlaySession {
+    /// このプレイのリプレイをスロットへ保存する（リザルトの手動保存・動画出力）。判定プラグインのプレイは、
+    /// 内蔵ルールの `score.db` ではなく、プラグインの記録先（`judges/<id>/`）のスロットへ保存する。
+    /// 保存できなかった（リプレイが無い・オート）ときは `Ok(None)`。
+    pub(crate) fn save_replay_slot(
+        &mut self,
+        score_db: &mut ScoreDatabase,
+        profile_paths: &ProfilePaths,
+        slot: u8,
+    ) -> Result<Option<String>> {
+        let (ln_policy, double_option) = (self.ln_policy, self.double_option);
+        if let Some(record) = self.plugin_record.as_mut() {
+            let mut store = crate::storage::judge_plugin_records::open_plugin_record_store(
+                profile_paths,
+                &record.meta,
+                record.stored.played_at,
+            )?;
+            return crate::storage::play_result::save_replay_to_slot(
+                &mut store.db,
+                &store.paths,
+                &self.result,
+                &mut record.stored,
+                ln_policy,
+                double_option,
+                // プラグインの記録先の区分は一定（保存時と同じ）。
+                bmz_gameplay::rule::RuleMode::Beatoraja,
+                slot,
+            );
+        }
+        crate::storage::play_result::save_replay_to_slot(
+            score_db,
+            profile_paths,
+            &self.result,
+            &mut self.stored,
+            ln_policy,
+            double_option,
+            self.rule_mode,
+            slot,
+        )
+    }
+
     pub(crate) fn summaries_mut(&mut self) -> impl Iterator<Item = &mut ResultSummary> {
         std::iter::once(&mut self.summary)
             .chain(self.comparisons.iter_mut().map(|c| &mut c.summary))
@@ -1138,6 +1190,10 @@ fn finish_session_snapshot_result(
     // プラグインの記録は別の DB にある。履歴の番号やリプレイの場所は、内蔵ルールの `score.db`
     // では意味が無く、IR・選曲画面の成績に取り違えられないよう、返す値からは外す。
     let mut stored = stored;
+    let plugin_record = match (&snapshot.judge_plugin, plugin_play_stored) {
+        (Some(meta), true) => Some(PluginPlayRecord { meta: meta.clone(), stored: stored.clone() }),
+        _ => None,
+    };
     if plugin_play_stored {
         tracing::info!(
             plugin = snapshot.judge_plugin.as_ref().map(|m| m.plugin_id.as_str()),
@@ -1367,6 +1423,7 @@ fn finish_session_snapshot_result(
     };
     Ok(FinishedPlaySession {
         ir_backing,
+        plugin_record,
         comparisons,
         display_index: 0,
         conditional_reference_total: snapshot.reference_total,

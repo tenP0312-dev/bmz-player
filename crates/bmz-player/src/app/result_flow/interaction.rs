@@ -299,14 +299,9 @@ impl WinitApp {
         let Some(finished) = self.result.finished_play.as_mut() else {
             return false;
         };
-        let saved = match crate::storage::play_result::save_replay_to_slot(
+        let saved = match finished.save_replay_slot(
             &mut self.boot.score_db,
             &self.boot.profile_paths,
-            &finished.result,
-            &mut finished.stored,
-            finished.ln_policy,
-            finished.double_option,
-            finished.rule_mode,
             slot,
         ) {
             Ok(Some(path)) => {

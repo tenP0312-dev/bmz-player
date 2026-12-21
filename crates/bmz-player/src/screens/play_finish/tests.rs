@@ -1483,6 +1483,24 @@ fn judge_plugin_play_is_saved_only_in_its_own_records_and_not_sent_to_ir() {
         "replaying with the same plugin reproduces the recorded judgement"
     );
 
+    // リザルトからのスロット保存は、プラグインの記録先のスロットへ入る（内蔵ルールの `score.db` には入らない）。
+    let mut finished = finished;
+    let saved = finished
+        .save_replay_slot(&mut score_db, &paths, 1)
+        .unwrap()
+        .expect("a plugin play can be saved to a replay slot");
+    assert!(plugin_dir.join(&saved).is_file(), "the replay lives under judges/<id>/");
+    let plugin_slots = plugin_db.replay_slots_for_chart(plugin_key).unwrap();
+    assert_eq!(
+        plugin_slots[1].as_ref().map(|slot| slot.replay_path.as_str()),
+        Some(saved.as_str())
+    );
+    assert!(score_db.replay_slots_for_chart(key).unwrap().iter().all(Option::is_none));
+    assert!(
+        finished.plugin_record.as_ref().unwrap().stored.slot_paths[1].is_some(),
+        "the saved slot is remembered for the video export"
+    );
+
     std::fs::remove_dir_all(root).unwrap();
 }
 

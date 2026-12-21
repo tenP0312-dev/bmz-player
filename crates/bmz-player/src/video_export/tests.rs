@@ -332,6 +332,7 @@ impl Fixture {
             ffmpeg_mux_args: Vec::new(),
             seed: Some(42),
             hand_camera: None,
+            judge_plugin: None,
         };
         Self { root, paths, options }
     }

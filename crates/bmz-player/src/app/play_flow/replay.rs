@@ -323,26 +323,7 @@ impl WinitApp {
         &self,
         replay: &crate::storage::replay::ReplayFile,
     ) -> Result<Option<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>, String> {
-        let Some(recorded) = &replay.judge_plugin else { return Ok(None) };
-        let file = crate::storage::replay::replay_judge_plugin_file(replay)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "judge plugin is missing".to_string())?;
-        let rule = crate::judge_plugins::load_plugin_rule(&file)?;
-        if rule.rule_revision() != recorded.rule_revision {
-            return Err(format!(
-                "judge plugin '{}' has rule_revision {} but the replay was recorded with {}",
-                recorded.plugin_id,
-                rule.rule_revision(),
-                recorded.rule_revision
-            ));
-        }
-        // 記録したゲージの種類で採点する。種類が無くなったプラグインでは、結果が変わるので止める。
-        if let Some(kind) = recorded.gauge_kind {
-            rule.set_gauge_kind(Some(kind)).map_err(|error| {
-                format!("judge plugin '{}' cannot replay this record: {error}", recorded.plugin_id)
-            })?;
-        }
-        Ok(Some(rule))
+        crate::judge_plugins::load_replay_plugin_rule(replay)
     }
 
     pub(super) fn try_start_replay_for_chart(

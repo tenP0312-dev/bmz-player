@@ -62,6 +62,8 @@ struct ExportRequest {
     /// リザルトの「動画を保存」で、プレイ中に録った手元の映像。待機中も出力中も、出力が終わる
     /// （または取り消される）まで一時ファイルを持ち続け、捨てるときに消える。
     hand_camera: Option<HandCameraJob>,
+    /// 判定プラグインのプレイのスロットを出力するときの、そのプラグイン。
+    judge_plugin: Option<cli::ExportJudgePlugin>,
 }
 
 struct HandCameraJob {
@@ -264,6 +266,7 @@ impl VideoExportPanel {
             args,
             profile,
             hand_camera: None,
+            judge_plugin: None,
         };
         self.enqueue(request);
         Ok(())
@@ -284,6 +287,7 @@ impl VideoExportPanel {
             bmz_camera::RecordingFile,
             crate::config::hand_camera::HandCameraConfig,
         )>,
+        judge_plugin: Option<cli::ExportJudgePlugin>,
     ) -> Result<()> {
         ensure!((1..=4).contains(&replay_slot), "replay slot must be 1..4");
         for field in &page::FFMPEG_FIELDS {
@@ -314,6 +318,7 @@ impl VideoExportPanel {
             args,
             profile,
             hand_camera,
+            judge_plugin,
         });
         Ok(())
     }
@@ -426,6 +431,7 @@ fn run_export(
 ) -> Result<ExportStatus> {
     // 手元の録画ファイルは、この関数を抜けるまで（出力が終わるまで）`request` が持つ。
     let hand_camera = request.hand_camera.as_ref().map(|job| job.spec.clone());
+    let judge_plugin = request.judge_plugin.clone();
     let ExportRequest { chart, paths, args, profile, use_default_directory, .. } = request;
     let inspect = chart.inspect;
     let output_path = &options.output;
@@ -447,6 +453,7 @@ fn run_export(
         profile,
         workspace: workspace.as_ref().map(|dir| dir.path().to_owned()),
         hand_camera,
+        judge_plugin,
     })?;
     payload.push(b'\n');
     child
@@ -755,6 +762,7 @@ mod tests {
                 profile: request.profile,
                 workspace: None,
                 hand_camera: None,
+                judge_plugin: None,
             })
             .unwrap();
             let queued: QueuedExport = serde_json::from_slice(&payload).unwrap();
@@ -795,6 +803,7 @@ mod tests {
                     ir_table_source_prefix: None,
                 },
                 hand_camera: None,
+                judge_plugin: None,
             });
         }
         assert_eq!(
@@ -842,6 +851,7 @@ mod tests {
             &ProfileConfig::new_default("default", "Result video test", 0),
             3,
             Some((file, Default::default())),
+            None,
         )
         .unwrap();
         assert_eq!(form.pending.len(), 1);
@@ -870,10 +880,12 @@ mod tests {
             &ProfileConfig::new_default("default", "Result video test", 0),
             1,
             None,
+            None,
         )
         .unwrap();
         let request = &form.pending[0];
         assert!(request.hand_camera.is_none());
+        assert!(request.judge_plugin.is_none());
         // リプレイの出力はBATTLEと併用できないため、外す。
         assert!(!request.args.iter().any(|arg| arg == cli::VIEWER_BATTLE_ARG));
         assert!(
@@ -884,6 +896,7 @@ mod tests {
                 &data.paths,
                 &ProfileConfig::new_default("default", "Result video test", 0),
                 5,
+                None,
                 None,
             )
             .is_err()

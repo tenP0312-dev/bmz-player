@@ -115,6 +115,15 @@ pub(super) fn build_library_settings_sections(
                                 )
                                 .on_hover_text(tr!(text, "settings-song-disable-ir-help"));
                             });
+                            if let Some(request) = non_recursive_notice(
+                                ui,
+                                root,
+                                state.non_recursive_empty_roots,
+                                text,
+                            ) {
+                                song_scan_requests.push(request);
+                                *save_clicked = true;
+                            }
                         });
                     if egui::DragAndDrop::payload::<SettingsDragPayload>(ui.ctx()).is_some_and(
                         |payload| {
@@ -500,6 +509,34 @@ pub(super) fn build_library_settings_sections(
     build_song_import_section(ui, state.song_import, song_import_request, cancel_song_import, text);
 }
 
+/// Explains why the last scan found nothing in a non-recursive folder. Recursion is
+/// turned on only when the player presses the button; the returned rescan goes with it.
+fn non_recursive_notice(
+    ui: &mut egui::Ui,
+    root: &mut PathEntry,
+    empty_roots: &std::collections::HashSet<std::path::PathBuf>,
+    text: Localizer,
+) -> Option<SongScanRequest> {
+    if !root.enabled || root.recursive || !empty_roots.contains(std::path::Path::new(&root.path)) {
+        return None;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            tr!(text, "settings-song-non-recursive-empty"),
+        );
+        ui.button(tr!(text, "settings-song-enable-recursive-rescan")).clicked().then(|| {
+            root.recursive = true;
+            SongScanRequest {
+                roots: vec![root.clone()],
+                force: false,
+                label: "egui enable recursive scan".to_string(),
+            }
+        })
+    })
+    .inner
+}
+
 fn build_download_save_dir_setting(
     ui: &mut egui::Ui,
     config: &mut crate::config::app_config::ChartDownloadsConfig,
@@ -552,4 +589,73 @@ fn build_download_save_dir_setting(
         });
     }
     ui.label(tr!(text, "settings-downloads-save-dir-help"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_recursive_notice_enables_recursion_only_when_its_button_is_pressed() {
+        let text = Localizer::new(crate::i18n::AppLocale::Ja);
+        let empty_roots = std::collections::HashSet::from([std::path::PathBuf::from("Pack")]);
+        let ctx = egui::Context::default();
+        let run = |root: &mut PathEntry, events: Vec<egui::Event>| {
+            let mut request = None;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(640.0, 480.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                request = non_recursive_notice(ui, root, &empty_roots, text);
+            });
+            let texts: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(shape) => {
+                        Some((shape.galley.job.text.clone(), shape.visual_bounding_rect()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            (request, texts)
+        };
+        let root =
+            PathEntry { path: "Pack".into(), enabled: true, recursive: false, disable_ir: false };
+        for hidden in [
+            PathEntry { enabled: false, ..root.clone() },
+            PathEntry { recursive: true, ..root.clone() },
+            PathEntry { path: "Other".into(), ..root.clone() },
+        ] {
+            let (request, texts) = run(&mut hidden.clone(), Vec::new());
+            assert!(request.is_none());
+            assert!(texts.is_empty(), "{hidden:?}");
+        }
+
+        let mut shown = root;
+        let (request, texts) = run(&mut shown, Vec::new());
+        assert!(request.is_none() && !shown.recursive);
+        assert!(
+            texts.iter().any(|(label, _)| *label == text.text("settings-song-non-recursive-empty"))
+        );
+        let label = text.text("settings-song-enable-recursive-rescan");
+        let pos = texts.iter().find(|(drawn, _)| *drawn == label).unwrap().1.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        run(&mut shown, vec![egui::Event::PointerMoved(pos), button(true)]);
+        let (request, _) = run(&mut shown, vec![button(false)]);
+        let request = request.expect("button press");
+        assert!(shown.recursive);
+        assert!(request.roots[0].recursive && !request.force);
+        assert_eq!(request.roots[0].path, "Pack");
+    }
 }

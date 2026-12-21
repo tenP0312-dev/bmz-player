@@ -289,7 +289,13 @@ impl WinitApp {
         let publish_roots = (scope == SongScanScope::Library || !downloads.is_empty()).then(|| {
             crate::songs_cmd::configured_library_roots(&self.boot.app_config, &self.boot.app_paths)
         });
+        let scanned_roots = roots
+            .iter()
+            .filter(|root| root.enabled)
+            .map(|root| PathBuf::from(&root.path))
+            .collect();
         let pending = PendingSongScan {
+            scanned_roots,
             finished: rx,
             progress: Arc::downgrade(&worker_progress),
             library_roots,
@@ -547,6 +553,9 @@ impl WinitApp {
                         "song scan complete with skipped paths"
                     );
                 }
+                self.jobs
+                    .song_scan
+                    .record_non_recursive_empty_roots(&pending.scanned_roots, &report);
                 if !roots_reconciled
                     || !startup_scan_left_library_unchanged(pending.scope, &report.summary)
                 {
@@ -605,6 +614,27 @@ mod tests {
         ));
         edited.recursive = false;
         assert!(!same_song_scan_roots(&[original], &[edited]));
+    }
+
+    #[test]
+    fn completed_scans_replace_what_is_known_about_their_non_recursive_roots() {
+        let mut scans = SongScanRuntime::default();
+        let [first, second] = [PathBuf::from("First"), PathBuf::from("Second")];
+        let found = |roots: &[&PathBuf]| ScanReport {
+            non_recursive_empty_roots: roots.iter().map(|root| (*root).clone()).collect(),
+            ..Default::default()
+        };
+        scans.record_non_recursive_empty_roots(
+            &[first.clone(), second.clone()],
+            &found(&[&first, &second]),
+        );
+        let mut cancelled = found(&[]);
+        cancelled.summary.cancelled = true;
+        scans.record_non_recursive_empty_roots(std::slice::from_ref(&first), &cancelled);
+        assert_eq!(scans.non_recursive_empty_roots.len(), 2);
+        // A later scan of one root leaves the other one as it was.
+        scans.record_non_recursive_empty_roots(std::slice::from_ref(&first), &found(&[]));
+        assert_eq!(scans.non_recursive_empty_roots, HashSet::from([second]));
     }
 
     #[test]
@@ -828,6 +858,7 @@ mod tests {
     fn pending(download_ids: Vec<u64>) -> PendingSongScan {
         let (_, finished) = mpsc::channel();
         PendingSongScan {
+            scanned_roots: Vec::new(),
             finished,
             progress: std::sync::Weak::new(),
             library_roots: None,

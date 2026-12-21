@@ -27,6 +27,7 @@ fn select_app(mut boot: BootstrappedApp, event_loop: &EventLoop<AppUserEvent>) -
 fn finish_unchanged_scan(app: &mut WinitApp, roots: &[PathEntry]) {
     let (tx, finished) = mpsc::channel();
     app.jobs.song_scan.pending = Some(PendingSongScan {
+        scanned_roots: Vec::new(),
         finished,
         progress: std::sync::Weak::new(),
         library_roots: Some(roots.to_vec()),

@@ -359,6 +359,7 @@ impl WinitApp {
                 app_paths: &self.boot.app_paths,
                 difficulty_tables: &self.select.difficulty_tables,
                 song_scan_status: song_scan_status.filter(|_| system_progress_visible),
+                non_recursive_empty_roots: &self.jobs.song_scan.non_recursive_empty_roots,
                 table_fetch_status: table_fetch_status.as_deref(),
                 log_buffer: &self.ui.log_buffer,
                 update_dialog,

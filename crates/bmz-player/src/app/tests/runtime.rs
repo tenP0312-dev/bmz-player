@@ -5,6 +5,7 @@ fn download_scan_coalescing_tracks_running_and_queued_directories() {
     let mut scans = SongScanRuntime::default();
     let (_tx, rx) = mpsc::channel();
     scans.pending = Some(PendingSongScan {
+        scanned_roots: Vec::new(),
         finished: rx,
         progress: std::sync::Weak::new(),
         library_roots: None,
@@ -724,6 +725,7 @@ fn song_scan_progress_tracks_worker_until_completion_is_applied_in_select() {
     let (tx, finished) = mpsc::channel();
     let progress = Arc::new(Mutex::new(ScanProgress::default()));
     scan.pending = Some(PendingSongScan {
+        scanned_roots: Vec::new(),
         finished,
         progress: Arc::downgrade(&progress),
         library_roots: None,

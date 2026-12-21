@@ -35,13 +35,44 @@ impl WinitApp {
             self.show_left_overlay_toast(text.text("toast-result-export-video-unsupported"));
             return;
         }
+        // 判定プラグインのプレイは、同じ `.wasm` が入っていないと動画で採点できない。始める前に理由を出す。
+        if let Some(record) = &finished.plugin_record
+            && let Err(message) = crate::judge_plugins::ensure_installed_plugin_matches(
+                &crate::judge_plugins::judges_dir(&self.boot.app_paths),
+                &record.meta.plugin_id,
+                &record.meta.wasm_sha256,
+            )
+        {
+            tracing::warn!(error = %message, "judge plugin replay cannot be exported");
+            let mut args = FluentArgs::new();
+            args.set("error", message);
+            self.show_left_overlay_toast(
+                text.format("toast-judge-plugin-replay-unavailable", &args),
+            );
+            return;
+        }
         let key = crate::storage::score_db::ScoreKey::with_options(
             finished.result.chart_sha256,
             finished.ln_policy,
             finished.double_option,
             finished.rule_mode,
         );
-        let occupied = match self.boot.score_db.replay_slots_for_chart(key) {
+        // 判定プラグインのプレイは、プラグインの記録先のスロットを見る（区分は一定）。
+        let plugin = finished.plugin_record.as_ref().map(|record| record.meta.clone());
+        let slots = match &plugin {
+            Some(meta) => crate::storage::judge_plugin_records::open_plugin_record_store(
+                &self.boot.profile_paths,
+                meta,
+                finished.stored.played_at,
+            )
+            .and_then(|store| {
+                store.db.replay_slots_for_chart(
+                    key.with_rule_mode(bmz_gameplay::rule::RuleMode::Beatoraja),
+                )
+            }),
+            None => self.boot.score_db.replay_slots_for_chart(key),
+        };
+        let occupied = match slots {
             Ok(slots) => slots.each_ref().map(Option::is_some),
             Err(error) => {
                 tracing::warn!(%error, "could not read replay slots for the result video");
@@ -49,7 +80,13 @@ impl WinitApp {
                 return;
             }
         };
-        let saved_here = finished.stored.slot_paths.each_ref().map(Option::is_some);
+        let saved_here = finished
+            .plugin_record
+            .as_ref()
+            .map_or(&finished.stored, |record| &record.stored)
+            .slot_paths
+            .each_ref()
+            .map(Option::is_some);
         let Some((slot, needs_save)) = pick_export_slot(&saved_here, &occupied) else {
             // 4つとも別のリプレイで埋まっている。上書きはせず、保存するスロットを選んでもらう。
             self.show_left_overlay_toast(text.text("toast-result-export-video-slots-full"));
@@ -73,6 +110,10 @@ impl WinitApp {
             &self.boot.profile_config,
             slot as u8 + 1,
             hand_camera,
+            plugin.map(|meta| crate::cli::ExportJudgePlugin {
+                id: meta.plugin_id,
+                gauge_kind: meta.gauge_kind,
+            }),
         );
         match started {
             Ok(()) => self.show_left_overlay_toast(text.text("toast-result-export-video-queued")),

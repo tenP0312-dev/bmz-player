@@ -541,6 +541,7 @@ mod tests {
                         nonstop: None,
                         saved_best_score: None,
                         ir_backing: None,
+                        plugin_record: None,
                         bokutachi_dan_stage: None,
                     },
                 }
@@ -810,6 +811,7 @@ mod tests {
                         nonstop: None,
                         saved_best_score: None,
                         ir_backing: None,
+                        plugin_record: None,
                         bokutachi_dan_stage: None,
                     },
                 }

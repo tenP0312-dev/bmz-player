@@ -333,6 +333,7 @@ pub(super) fn debug_boot_finished_play_session() -> FinishedPlaySession {
         nonstop: None,
         saved_best_score: None,
         ir_backing: None,
+        plugin_record: None,
         bokutachi_dan_stage: None,
     }
 }

@@ -674,6 +674,11 @@ profiles/<profile_id>/
   再生用の読み込み（`load_replay_player` / `load_replay_for_chart`）は、同じプラグインがあっても止めます
   （内蔵ルールで再生することはしません）。リプレイには内蔵ルールの種類を残さないので、プラグインの下地になる
   内蔵ルール（プロファイルの `rule_mode`）は、再生のときの設定が使われます。
+- リザルトからのリプレイのスロット保存と「動画を保存」（[動画出力](video-export.md#リザルトから動画を保存)）は、
+  プラグインのプレイでは `judges/<plugin_id>/` の今のゲージの種類の記録先のスロット（区分は beatoraja で一定）へ保存します。
+  `StoredPlayResult` は内蔵ルールの `score.db` 向けに空にするので、プラグインの記録先の保存結果は
+  `FinishedPlaySession.plugin_record` に残し、保存先は `FinishedPlaySession::save_replay_slot` が選びます。
+  内蔵ルールの `score.db` のスロットは変わりません。
 - プラグインのプレイでは、選曲画面の成績の更新・結果の IR 取得・IR ジョブの作成をしません
   （`StoredPlayResult.score_history_id` は 0、`score_data_changed` は偽）。結果画面は、バッジと「IR に送りません」の表示を出します（[rule.md](rule.md#判定プラグインの選び方)）。
   選曲画面は、プラグインモードの間（モード選択の「プラグイン」に入っている間）、`judges/<plugin_id>/` の今選んでいる種類の記録先

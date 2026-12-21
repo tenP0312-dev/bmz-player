@@ -199,6 +199,7 @@ mod tests {
             },
             workspace: None,
             hand_camera: Some(spec.clone()),
+            judge_plugin: None,
         };
         let line = serde_json::to_string(&queued).unwrap();
         let back: queued::QueuedExport = serde_json::from_str(&line).unwrap();
@@ -209,5 +210,25 @@ mod tests {
         )
         .unwrap();
         assert!(old.hand_camera.is_none());
+        assert!(old.judge_plugin.is_none());
+    }
+
+    #[test]
+    fn judge_plugin_spec_survives_the_worker_request_round_trip() {
+        let queued = queued::QueuedExport {
+            profile: queued::QueuedExportProfile {
+                profile_toml: String::new(),
+                ir_table_source_prefix: None,
+            },
+            workspace: None,
+            hand_camera: None,
+            judge_plugin: Some(crate::cli::ExportJudgePlugin {
+                id: "iidx".into(),
+                gauge_kind: Some(12),
+            }),
+        };
+        let line = serde_json::to_string(&queued).unwrap();
+        let back: queued::QueuedExport = serde_json::from_str(&line).unwrap();
+        assert_eq!(back.judge_plugin, queued.judge_plugin);
     }
 }

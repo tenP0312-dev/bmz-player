@@ -198,11 +198,25 @@ pub(super) fn load_inputs_with_profile(
     }
     profile.activate_play_mode(imported.chart.metadata.key_mode);
     profile.set_cli_play(options.play_overrides.clone());
-    let scores = profile_paths
-        .score_db
-        .exists()
-        .then(|| ScoreDatabase::open_read_only(&profile_paths.score_db))
+    // 判定プラグインのスロットは、プラグインの記録先（`judges/<id>/`）のスロットと、そのリプレイ。
+    // 記録先の DB の区分は、内蔵ルールの設定によらず Beatoraja で一定。
+    let plugin_root = options
+        .judge_plugin
+        .as_ref()
+        .map(|plugin| {
+            crate::storage::judge_plugin_records::plugin_record_dir(&profile_paths, &plugin.id)
+        })
         .transpose()?;
+    let scores_path = match (&options.judge_plugin, &plugin_root) {
+        (Some(plugin), Some(root)) => {
+            crate::storage::judge_plugin_records::plugin_score_db_path(root, plugin.gauge_kind)
+        }
+        _ => profile_paths.score_db.clone(),
+    };
+    let record_root = plugin_root.as_deref().unwrap_or(&profile_paths.root_dir);
+    let scores =
+        scores_path.exists().then(|| ScoreDatabase::open_read_only(&scores_path)).transpose()?;
+    let mut judge_plugin = None;
     let replay = if let Some(slot) = options.replay_slot {
         let key = crate::storage::score_db::ScoreKey::with_options(
             imported.chart.identity.file_sha256,
@@ -214,24 +228,45 @@ pub(super) fn load_inputs_with_profile(
                 .double_option
                 .normalize_for_key_mode(imported.chart.metadata.key_mode)
                 .score_bucket(),
-            profile.play.rule_mode,
+            if plugin_root.is_some() {
+                bmz_gameplay::rule::RuleMode::Beatoraja
+            } else {
+                profile.play.rule_mode
+            },
         );
         let record = scores
             .as_ref()
             .context("profile has no score database")?
             .replay_slot(key, slot)?
             .context("replay slot is empty")?;
-        let replay_path = profile_paths.root_dir.join(&record.replay_path);
-        Some(crate::storage::replay::load_replay_for_chart_policy_and_double_option(
-            &replay_path,
-            imported.chart.identity.file_sha256,
-            record.ln_policy,
-            record.double_option,
-        )?)
+        let replay_path = record_root.join(&record.replay_path);
+        if plugin_root.is_some() {
+            let replay = crate::storage::replay::load_slot_replay_allowing_plugin(
+                &replay_path,
+                imported.chart.identity.file_sha256,
+                record.ln_policy,
+                record.double_option,
+            )?;
+            // 記録したプラグインと同じ `.wasm`・版・ゲージの種類で採点する。合わないときは止める。
+            judge_plugin = Some(
+                crate::judge_plugins::load_replay_plugin_rule(&replay)
+                    .map_err(anyhow::Error::msg)?
+                    .context("the replay was not recorded with a judge plugin")?,
+            );
+            Some(replay)
+        } else {
+            Some(crate::storage::replay::load_replay_for_chart_policy_and_double_option(
+                &replay_path,
+                imported.chart.identity.file_sha256,
+                record.ln_policy,
+                record.double_option,
+            )?)
+        }
     } else {
         None
     };
-    let play_options = play_options(options, &profile, &imported.chart, replay.as_ref(), seed)?;
+    let mut play_options = play_options(options, &profile, &imported.chart, replay.as_ref(), seed)?;
+    play_options.judge_plugin = judge_plugin;
     let prepared_chart = prepare_play_chart(&library, imported.chart_id, &play_options, false)?;
     #[cfg(windows)]
     let sound_files = if prepared_chart.archive_resources.is_none() {
@@ -239,6 +274,8 @@ pub(super) fn load_inputs_with_profile(
     } else {
         Vec::new()
     };
+    // プラグインの記録は、内蔵ルールの `score_key`（区分）と合わないので、自己ベスト・ゴーストは使わない。
+    let scores = scores.filter(|_| plugin_root.is_none());
     let best =
         scores.as_ref().map(|db| db.best_ex_score(prepared_chart.score_key)).transpose()?.flatten();
     let ghost = scores

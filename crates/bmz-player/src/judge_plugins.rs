@@ -250,6 +250,54 @@ pub fn load_plugin_rule(
         .map_err(|e| format!("{}: {e}", file.id))
 }
 
+/// 入れてあるプラグインが、記録したときと同じ `.wasm` か（動画出力を始める前の確認）。合わないときは、画面に出す理由を返す。
+pub fn ensure_installed_plugin_matches(
+    dir: &Path,
+    plugin_id: &str,
+    wasm_sha256: &str,
+) -> Result<(), String> {
+    let file = list_plugin_files(dir)
+        .into_iter()
+        .find(|file| file.id == plugin_id)
+        .ok_or_else(|| format!("judge plugin '{plugin_id}' is not installed"))?;
+    let installed = std::fs::read(&file.path)
+        .map(|bytes| wasm_sha256_hex(&bytes))
+        .map_err(|error| format!("judge plugin '{plugin_id}' cannot be read: {error}"))?;
+    if installed != wasm_sha256 {
+        return Err(format!(
+            "judge plugin '{plugin_id}' differs from the one that recorded this play"
+        ));
+    }
+    Ok(())
+}
+
+/// プラグインのリプレイを、同じプラグイン・同じ版・同じ `.wasm`、記録したゲージの種類で採点するために読み込む。
+/// 内蔵ルールのリプレイは `Ok(None)`。合わないときは、画面に出す理由を返す。
+pub fn load_replay_plugin_rule(
+    replay: &crate::storage::replay::ReplayFile,
+) -> Result<Option<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>, String> {
+    let Some(recorded) = &replay.judge_plugin else { return Ok(None) };
+    let file = crate::storage::replay::replay_judge_plugin_file(replay)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "judge plugin is missing".to_string())?;
+    let rule = load_plugin_rule(&file)?;
+    if rule.rule_revision() != recorded.rule_revision {
+        return Err(format!(
+            "judge plugin '{}' has rule_revision {} but the replay was recorded with {}",
+            recorded.plugin_id,
+            rule.rule_revision(),
+            recorded.rule_revision
+        ));
+    }
+    // 記録したゲージの種類で採点する。種類が無くなったプラグインでは、結果が変わるので止める。
+    if let Some(kind) = recorded.gauge_kind {
+        rule.set_gauge_kind(Some(kind)).map_err(|error| {
+            format!("judge plugin '{}' cannot replay this record: {error}", recorded.plugin_id)
+        })?;
+    }
+    Ok(Some(rule))
+}
+
 /// 選曲で選んだゲージの種類（プラグインごとに保存）を、読み込んだプラグインに渡す。
 /// 保存が無い・一覧に無い id（プラグインの更新で消えた）は、既定の種類のままにする。
 pub fn apply_saved_gauge_kind(

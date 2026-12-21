@@ -129,6 +129,30 @@ pub(in crate::app) fn cycle_difficulty_variant(row: &SelectChartRow) -> Option<S
     switch_variant(row, (group.current + 1) % group.variants.len())
 }
 
+/// 別々表示で、選んでいる譜面と同じ曲（鍵盤モードと曲フォルダが同じ）の、難易度順で次の譜面の行番号。
+/// 末尾の次は先頭へ戻る。同じ曲の譜面が他に無い・選んでいる行が譜面でないときは `None`。
+pub(in crate::app) fn next_difficulty_chart_index(
+    items: &[SelectItem],
+    selected: usize,
+) -> Option<usize> {
+    let SelectItem::Chart(current) = items.get(selected)? else { return None };
+    let key = group_key(current)?;
+    let mut siblings: Vec<(usize, &SelectChartRow)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| match item {
+            SelectItem::Chart(row) if group_key(row) == Some(key) => Some((index, row)),
+            _ => None,
+        })
+        .collect();
+    if siblings.len() < 2 {
+        return None;
+    }
+    siblings.sort_by(|a, b| compare_variants(a.1, b.1).then(a.0.cmp(&b.0)));
+    let position = siblings.iter().position(|(index, _)| *index == selected)?;
+    Some(siblings[(position + 1) % siblings.len()].0)
+}
+
 /// 指定の難易度（1..=5）の譜面を代表にした行。同じ難易度が複数ならレベルが高い方。
 /// その難易度の譜面が無い、またはすでに代表なら `None`。
 pub(in crate::app) fn difficulty_variant_for_code(

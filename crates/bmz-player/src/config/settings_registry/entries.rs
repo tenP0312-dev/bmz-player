@@ -1459,6 +1459,22 @@ define_settings! {
             .to_string()
         },
     }
+    SelectStartButtonAction(SelectButtonAction) {
+        value: [field select.start_button_action],
+        adjust: |profile, delta| {
+            profile.select.start_button_action = cycle_select_button_action(profile.select.start_button_action, delta);
+            true
+        },
+        format: |profile| select_button_action_text(profile.select.start_button_action).to_string(),
+    }
+    SelectSelectButtonAction(SelectButtonAction) {
+        value: [field select.select_button_action],
+        adjust: |profile, delta| {
+            profile.select.select_button_action = cycle_select_button_action(profile.select.select_button_action, delta);
+            true
+        },
+        format: |profile| select_button_action_text(profile.select.select_button_action).to_string(),
+    }
     SelectRandomSelect(bool) {
         value: [field select.random_select],
         adjust: |profile, _delta| {
@@ -1691,5 +1707,20 @@ define_settings! {
             true
         },
         format: |profile| format_bool_on_off(profile.audio_mix.auto_keysound_mine),
+    }
+}
+
+fn cycle_select_button_action(current: SelectButtonAction, delta: i32) -> SelectButtonAction {
+    const VALUES: [SelectButtonAction; 3] =
+        [SelectButtonAction::Option, SelectButtonAction::Difficulty, SelectButtonAction::KeyMode];
+    let index = VALUES.iter().position(|value| *value == current).unwrap_or(0) as i32;
+    VALUES[(index + if delta >= 0 { 1 } else { -1 }).rem_euclid(VALUES.len() as i32) as usize]
+}
+
+fn select_button_action_text(action: SelectButtonAction) -> &'static str {
+    match action {
+        SelectButtonAction::Option => "OPTION",
+        SelectButtonAction::Difficulty => "DIFFICULTY",
+        SelectButtonAction::KeyMode => "KEY MODE",
     }
 }

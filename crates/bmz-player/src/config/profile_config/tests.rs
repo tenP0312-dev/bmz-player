@@ -522,6 +522,8 @@ fn select_state_uses_defaults_for_old_profiles() {
     assert_eq!(select.new_title_hours, 24);
     assert_eq!(select.difficulty_table_level_display, DifficultyTableLevelDisplay::Table);
     assert_eq!(select.difficulty_display, DifficultyDisplay::Separate);
+    assert_eq!(select.start_button_action, SelectButtonAction::Option);
+    assert_eq!(select.select_button_action, SelectButtonAction::Option);
     assert_eq!(select.difficulty_stage, 1);
     assert!(!select.random_select);
     assert_eq!(select.random_mix, RandomMixConfig::default());
@@ -537,6 +539,8 @@ fn select_state_roundtrips_through_toml() {
         new_title_hours: 48,
         difficulty_table_level_display: DifficultyTableLevelDisplay::Chart,
         difficulty_display: DifficultyDisplay::Grouped,
+        start_button_action: SelectButtonAction::Difficulty,
+        select_button_action: SelectButtonAction::KeyMode,
         difficulty_stage: 4,
         random_select: true,
         random_select_no_play: true,
@@ -567,6 +571,8 @@ fn select_state_roundtrips_through_toml() {
     assert_eq!(parsed.new_title_hours, 48);
     assert_eq!(parsed.difficulty_table_level_display, DifficultyTableLevelDisplay::Chart);
     assert_eq!(parsed.difficulty_display, DifficultyDisplay::Grouped);
+    assert_eq!(parsed.start_button_action, SelectButtonAction::Difficulty);
+    assert_eq!(parsed.select_button_action, SelectButtonAction::KeyMode);
     assert_eq!(parsed.difficulty_stage, 4);
     assert!(parsed.random_select);
     assert_eq!(parsed.random_select_flags(), [true; 8]);

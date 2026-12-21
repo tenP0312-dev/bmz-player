@@ -283,21 +283,28 @@ impl WinitApp {
             || self.select.key_config_edit.is_some()
             || self.viewer_waiting
             || self.ui.egui.as_ref().is_some_and(|ui| ui.blocks_game_input(false));
+        let now = Instant::now();
+        // START / SELECT の短押しに別の動作を割り当てているときは、長押しが成立するまで
+        // オプションを開かない。詳細オプション（実験）は従来の押し方のまま。
+        let detail_options = !unavailable && self.detail_options_enabled();
+        let (start_held, select_held) = if detail_options {
+            self.select.button_gestures.cancel();
+            (self.input.start_held, self.input.select_held)
+        } else {
+            self.update_select_button_gestures(!unavailable, now)
+        };
         let panel = if unavailable {
             self.reset_option_session_for_modal();
             0
-        } else if self.detail_options_enabled() {
+        } else if detail_options {
             self.select.option_session.panel
         } else if self.lr2_select_active() || self.owned_key_filter_active() {
-            self.select
-                .option_session
-                .lr2_panel_for_holds(self.input.start_held, self.input.select_held)
+            self.select.option_session.lr2_panel_for_holds(start_held, select_held)
         } else {
             self.reset_option_session_for_modal();
-            select_option_panel_for_holds(self.input.start_held, self.input.select_held)
+            select_option_panel_for_holds(start_held, select_held)
         };
         let previous_panel = self.select.select_option_panel;
-        let now = Instant::now();
         let closing = if panel == 2 || !self.detail_options_available() {
             None
         } else if previous_panel == 2 {

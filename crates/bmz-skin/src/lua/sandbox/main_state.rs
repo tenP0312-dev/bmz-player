@@ -258,6 +258,19 @@ pub(super) fn create_main_state_stub(
             lua.create_table()
         })?,
     )?;
+    let probe_for_ir_ranking = probe.clone();
+    table.set(
+        "ir_ranking",
+        lua.create_function(move |lua, _limit: Option<i64>| {
+            let probe = probe_for_ir_ranking
+                .lock()
+                .map_err(|_| mlua::Error::runtime("main_state probe lock poisoned"))?;
+            if probe.inferring {
+                return Err(mlua::Error::runtime("IR ranking requires runtime evaluation"));
+            }
+            lua.create_table()
+        })?,
+    )?;
     let probe_for_offset = probe.clone();
     table.set(
         "offset",

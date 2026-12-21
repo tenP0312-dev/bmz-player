@@ -517,6 +517,26 @@ pub fn lua_act_event_id(callback_id: usize) -> Option<i32> {
     (id >= SKIN_EVENT_LUA_ACT_LAST).then_some(id)
 }
 
+/// BMZ extension (Play): IR ranking from the list fetched before the play started.
+/// Estimated rank and participant count (0 without a list).
+pub const SKIN_REF_BMZ_PLAY_IR_RANK: i32 = 20_700;
+pub const SKIN_REF_BMZ_PLAY_IR_TOTAL: i32 = 20_701;
+/// BMZ extension (Play): ghost 2 / ghost 3 targets chosen in the profile. Each block is
+/// the target's EX at the current progress, my EX minus that, and the target's final EX.
+pub const SKIN_REF_BMZ_GHOST2_EX: i32 = 20_710;
+pub const SKIN_REF_BMZ_GHOST2_DIFF: i32 = 20_711;
+pub const SKIN_REF_BMZ_GHOST2_TARGET_EX: i32 = 20_712;
+pub const SKIN_REF_BMZ_GHOST3_EX: i32 = 20_720;
+pub const SKIN_REF_BMZ_GHOST3_DIFF: i32 = 20_721;
+pub const SKIN_REF_BMZ_GHOST3_TARGET_EX: i32 = 20_722;
+/// Names of the ghost 2 / ghost 3 targets.
+pub const SKIN_TEXT_BMZ_GHOST2_NAME: i32 = 20_700;
+pub const SKIN_TEXT_BMZ_GHOST3_NAME: i32 = 20_701;
+/// The IR list is available / ghost 2 is active / ghost 3 is active.
+pub const SKIN_OPTION_BMZ_PLAY_IR_AVAILABLE: i32 = 20_700;
+pub const SKIN_OPTION_BMZ_GHOST2_ACTIVE: i32 = 20_701;
+pub const SKIN_OPTION_BMZ_GHOST3_ACTIVE: i32 = 20_702;
+
 /// BMZ skin type: title screen (before the mode select). beatoraja has no such type.
 pub const SKIN_TYPE_BMZ_TITLE: i32 = 30;
 /// BMZ skin type: mode select (normal play / course / arena / plugin / settings / exit).

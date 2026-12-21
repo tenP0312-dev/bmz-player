@@ -1552,6 +1552,41 @@ fn h_random_threshold_and_end_at_last_note_default_to_the_previous_behavior() {
 }
 
 #[test]
+fn ghost_targets_default_off_roundtrip_and_read_old_files() {
+    let mut profile = ProfileConfig::new_default("default", "Player", 0);
+    assert_eq!(profile.play.ghost2_target, GhostTargetConfig::Off);
+    assert_eq!(profile.play.ghost3_target, GhostTargetConfig::Off);
+    let mut value = toml::Value::try_from(&profile).unwrap();
+    let play = value.get_mut("play").unwrap().as_table_mut().unwrap();
+    assert!(play.remove("ghost2_target").is_some());
+    assert!(play.remove("ghost3_target").is_some());
+    let decoded: ProfileConfig = value.try_into().unwrap();
+    assert_eq!(decoded.play.ghost2_target, GhostTargetConfig::Off);
+
+    for target in [
+        GhostTargetConfig::Target,
+        GhostTargetConfig::MyBest,
+        GhostTargetConfig::Option(TargetOptionConfig::RankAaa),
+        GhostTargetConfig::Option(TargetOptionConfig::IrTop),
+        GhostTargetConfig::Option(TargetOptionConfig::RivalIndex(2)),
+    ] {
+        profile.play.ghost2_target = target;
+        profile.play.ghost3_target = GhostTargetConfig::MyBest;
+        let decoded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+        assert_eq!(decoded.play.ghost2_target, target);
+        assert_eq!(decoded.play.ghost3_target, GhostTargetConfig::MyBest);
+    }
+    // NONE and unknown text are not comparison targets.
+    let mut value = toml::Value::try_from(&profile).unwrap();
+    let play = value.get_mut("play").unwrap().as_table_mut().unwrap();
+    play.insert("ghost2_target".into(), "NONE".into());
+    play.insert("ghost3_target".into(), "garbage".into());
+    let decoded: ProfileConfig = value.try_into().unwrap();
+    assert_eq!(decoded.play.ghost2_target, GhostTargetConfig::Off);
+    assert_eq!(decoded.play.ghost3_target, GhostTargetConfig::Off);
+}
+
+#[test]
 fn visual_offset_auto_adjust_restore_defaults_off_and_roundtrips() {
     let mut profile = ProfileConfig::new_default("default", "Player", 0);
     assert!(!profile.judge.visual_offset_auto_adjust_restore);

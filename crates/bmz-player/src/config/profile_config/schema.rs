@@ -317,6 +317,11 @@ pub struct PlayDefaultsConfig {
     pub hs_fix: HsFixConfig,
     #[serde(default)]
     pub target: TargetOptionConfig,
+    /// Ghost 2 / ghost 3 targets for skins (BMZ extension). OFF by default.
+    #[serde(default)]
+    pub ghost2_target: GhostTargetConfig,
+    #[serde(default)]
+    pub ghost3_target: GhostTargetConfig,
     pub lane_effect: LaneEffectConfig,
     #[serde(default)]
     pub assist: AssistOptionConfig,
@@ -952,7 +957,7 @@ impl TargetOptionConfig {
         }
     }
 
-    fn from_persistent_str(value: &str) -> Self {
+    pub(super) fn from_persistent_str(value: &str) -> Self {
         match value {
             "None" | "NONE" | "Off" | "OFF" => Self::None,
             "RANK_A" | "A" => Self::RankA,
@@ -988,6 +993,61 @@ impl Serialize for TargetOptionConfig {
 }
 
 impl<'de> Deserialize<'de> for TargetOptionConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Ok(Self::from_persistent_str(&value))
+    }
+}
+
+/// What ghost 2 / ghost 3 compare against: off, the TARGET setting itself, the player's
+/// own best, or any of the TARGET candidates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GhostTargetConfig {
+    #[default]
+    Off,
+    /// The same target as the TARGET setting.
+    Target,
+    MyBest,
+    Option(TargetOptionConfig),
+}
+
+impl GhostTargetConfig {
+    pub fn as_persistent_str(self) -> String {
+        match self {
+            Self::Off => "OFF".to_string(),
+            Self::Target => "TARGET".to_string(),
+            Self::MyBest => "MY_BEST".to_string(),
+            Self::Option(option) => option.as_persistent_str(),
+        }
+    }
+
+    fn from_persistent_str(value: &str) -> Self {
+        match value {
+            "OFF" | "Off" | "off" | "" => Self::Off,
+            "TARGET" | "Target" => Self::Target,
+            "MY_BEST" | "MY BEST" | "MyBest" => Self::MyBest,
+            // "NONE" is not a comparison target, so it is the same as OFF.
+            other => match TargetOptionConfig::from_persistent_str(other) {
+                TargetOptionConfig::None => Self::Off,
+                option => Self::Option(option),
+            },
+        }
+    }
+}
+
+impl Serialize for GhostTargetConfig {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(&self.as_persistent_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for GhostTargetConfig {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -1792,6 +1852,8 @@ impl PlayDefaultsConfig {
             double_option,
             hs_fix,
             target,
+            ghost2_target,
+            ghost3_target,
             lane_effect,
             assist,
             guide_se,
@@ -1842,6 +1904,8 @@ impl PlayDefaultsConfig {
             && *double_option == other.double_option
             && *hs_fix == other.hs_fix
             && *target == other.target
+            && *ghost2_target == other.ghost2_target
+            && *ghost3_target == other.ghost3_target
             && *lane_effect == other.lane_effect
             && assist.persisted_eq(&other.assist)
             && *guide_se == other.guide_se

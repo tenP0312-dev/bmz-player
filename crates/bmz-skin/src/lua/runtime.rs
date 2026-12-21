@@ -222,6 +222,12 @@ pub(super) struct LuaAppTimerStart {
 /// detail mode and battle effects).
 const LUA_APP_TIMER_START_JITTER_US: i64 = 2_000;
 
+/// Most rows `main_state.ir_ranking()` returns (BMZ extension).
+const IR_RANKING_LIMIT: usize = 100;
+/// Dispatch operation of `main_state.ir_ranking()` (35 is `difficulty_tables`, 36..39 the
+/// Result API).
+const IR_RANKING_OPERATION: u8 = 40;
+
 /// How far an elapsed time may step back within one activation.
 const LUA_APP_TIMER_ELAPSED_JITTER_MS: i32 = 2;
 
@@ -1014,6 +1020,26 @@ impl LuaRuntimeStateScope {
                             }
                             Value::Table(tables)
                         }
+                        IR_RANKING_OPERATION => {
+                            // `ir_ranking(limit)`: at most 100 rows, best first.
+                            let limit = match argument {
+                                Value::Nil => IR_RANKING_LIMIT,
+                                other => {
+                                    (lua_to_float(&other).max(0.0) as usize).min(IR_RANKING_LIMIT)
+                                }
+                            };
+                            let entries = state.ir_ranking(limit);
+                            let rows = lua.create_table_with_capacity(entries.len(), 0)?;
+                            for (index, entry) in entries.into_iter().take(limit).enumerate() {
+                                let row = lua.create_table_with_capacity(0, 4)?;
+                                row.raw_set("rank", entry.rank)?;
+                                row.raw_set("name", entry.name)?;
+                                row.raw_set("ex_score", entry.ex_score)?;
+                                row.raw_set("is_self", entry.is_self)?;
+                                rows.raw_set(index + 1, row)?;
+                            }
+                            Value::Table(rows)
+                        }
                         RESULT_PANEL => {
                             Value::String(lua.create_string(match state.result_panel() {
                                 Some(1) => "ranking",
@@ -1121,6 +1147,7 @@ pub(super) fn install_runtime_main_state_dispatch(lua: &Lua) -> mlua::Result<Tab
         (33, "volume_key"),
         (34, "volume_bg"),
         (35, "difficulty_tables"),
+        (usize::from(IR_RANKING_OPERATION), "ir_ranking"),
     ]) {
         let original: Function =
             main_state.get(if field == "float" { "float_number" } else { field })?;

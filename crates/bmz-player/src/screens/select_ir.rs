@@ -574,6 +574,34 @@ mod tests {
     }
 
     #[test]
+    fn play_ir_ranking_is_the_cached_list_only() {
+        let sha = [7u8; 32];
+        let mut select_ir = SelectIrRanking::default();
+        // Nothing cached: the play gets no list, and asking never fetches.
+        assert!(select_ir.play_ir_ranking_for(&ir_config(true), Some(sha)).is_none());
+        assert!(select_ir.in_flight.is_none() && select_ir.pending.is_none());
+
+        let mut ranking = result_global_ranking(2, 1800, 5);
+        ranking.entries[0].player_name = "Alpha".to_string();
+        select_ir.cache_result_global_ranking(&hash_to_hex(&sha), &ranking);
+        select_ir.in_flight = None;
+        select_ir.pending = None;
+        let list = select_ir.play_ir_ranking_for(&ir_config(true), Some(sha)).unwrap();
+        assert_eq!(list.total, 5);
+        assert!(list.self_registered);
+        assert_eq!(list.entries.len(), 1);
+        assert_eq!(
+            (list.entries[0].rank, list.entries[0].name.as_str(), list.entries[0].ex_score),
+            (2, "Alpha", 1800)
+        );
+        assert!(list.entries[0].is_self, "the row of the player's own rank is marked");
+        // Another chart, or an IR that is switched off, has no list.
+        assert!(select_ir.play_ir_ranking_for(&ir_config(true), Some([8u8; 32])).is_none());
+        assert!(select_ir.play_ir_ranking_for(&ir_config(false), Some(sha)).is_none());
+        assert!(select_ir.in_flight.is_none() && select_ir.pending.is_none());
+    }
+
+    #[test]
     fn snapshot_keeps_provider_online_without_a_ranking_target() {
         let select_ir = SelectIrRanking::default();
         let sha = [7u8; 32];

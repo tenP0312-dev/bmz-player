@@ -186,6 +186,15 @@ pub(super) fn format_target(value: TargetOptionConfig) -> String {
     }
 }
 
+pub(super) fn format_ghost_target(value: GhostTargetConfig) -> String {
+    match value {
+        GhostTargetConfig::Off => "OFF".to_string(),
+        GhostTargetConfig::Target => "TARGET".to_string(),
+        GhostTargetConfig::MyBest => "MY BEST".to_string(),
+        GhostTargetConfig::Option(option) => format_target(option),
+    }
+}
+
 pub(super) fn format_assist(value: AssistOptionConfig) -> String {
     let labels = value
         .flags()
@@ -481,6 +490,31 @@ pub(super) fn cycle_target(current: TargetOptionConfig, forward: bool) -> Target
         TargetOptionConfig::None
     } else {
         current
+    };
+    cycle_in_slice(&VALUES, current, forward)
+}
+
+pub(super) fn cycle_ghost_target(current: GhostTargetConfig, forward: bool) -> GhostTargetConfig {
+    const VALUES: [GhostTargetConfig; 15] = [
+        GhostTargetConfig::Off,
+        GhostTargetConfig::Target,
+        GhostTargetConfig::MyBest,
+        GhostTargetConfig::Option(TargetOptionConfig::RankA),
+        GhostTargetConfig::Option(TargetOptionConfig::RankAaMinus),
+        GhostTargetConfig::Option(TargetOptionConfig::RankAa),
+        GhostTargetConfig::Option(TargetOptionConfig::RankAaaMinus),
+        GhostTargetConfig::Option(TargetOptionConfig::RankAaa),
+        GhostTargetConfig::Option(TargetOptionConfig::RankMaxMinus),
+        GhostTargetConfig::Option(TargetOptionConfig::Max),
+        GhostTargetConfig::Option(TargetOptionConfig::RankNext),
+        GhostTargetConfig::Option(TargetOptionConfig::IrTop),
+        GhostTargetConfig::Option(TargetOptionConfig::IrNext),
+        GhostTargetConfig::Option(TargetOptionConfig::RivalTop),
+        GhostTargetConfig::Option(TargetOptionConfig::RivalNext),
+    ];
+    let current = match current {
+        GhostTargetConfig::Option(TargetOptionConfig::RivalIndex(_)) => GhostTargetConfig::Off,
+        other => other,
     };
     cycle_in_slice(&VALUES, current, forward)
 }

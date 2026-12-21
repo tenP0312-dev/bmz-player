@@ -264,6 +264,7 @@ pub(in crate::skin) fn skin_number_with_window(
         116 | 156 => Some(score_rate_parts(state.ex_score, state.total_notes).1 as i64),
         104 => Some(state.combo as i64),
         107 => Some(state.gauge.floor() as i64),
+        id if is_play_ir_number(id) => play_ir_number(id, state),
         SKIN_REF_BMZ_RECENT_TIMING..=SKIN_REF_BMZ_RECENT_STDDEV_FRACTION => {
             let (mean, deviation) = recent_timing_stats(state, window)?;
             Some(match ref_id {

@@ -43,6 +43,7 @@ pub struct RuntimeRenderConfig {
     pub best_ex_score: Option<u32>,
     pub best_ghost: Option<Vec<u8>>,
     pub effective_target: Option<crate::select_options::ResolvedTarget>,
+    pub play_ir: bmz_render::snapshot::PlayIrDisplay,
     pub target: String,
     pub applied_arrange: AppliedArrange,
     pub source_ln_profile: crate::ln_policy::ChartLnProfile,
@@ -641,6 +642,7 @@ fn apply_runtime_render_config_to_snapshot(
 ) {
     crate::screens::play_loop::apply_play_arrange_to_snapshot(snapshot, &config.applied_arrange);
     snapshot.target.clone_from(&config.target);
+    config.play_ir.apply_to_snapshot(snapshot);
     snapshot.effective_target_name =
         config.effective_target.as_ref().map(|target| target.display_name().to_string());
     crate::screens::play_loop::apply_play_mode_to_snapshot(

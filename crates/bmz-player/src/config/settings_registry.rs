@@ -7,15 +7,15 @@ use super::profile_config::{
     BgaModeConfig, BottomShiftableGaugeConfig, CLASSIC_HISPEED_STEP_MIN, CLASSIC_HISPEED_STEP_UNIT,
     ChartReplicationModeConfig, DifficultyDisplay, DifficultyTableLevelDisplay, DoubleOptionConfig,
     FLOATING_HISPEED_STEP_MIN, FLOATING_HISPEED_STEP_UNIT, FastSlowDisplayScope,
-    GaugeAutoShiftConfig, GaugeTypeConfig, HISPEED_CHANGE_RATIO_MAX, HISPEED_CHANGE_RATIO_MIN,
-    HISPEED_CHANGE_RATIO_UNIT, HISPEED_STEP_MAX, HISPEED_TRANSITION_MS_MAX,
-    HispeedChangeTypeConfig, HispeedConfigPreset, HispeedDirectionConfig, HsFixConfig,
-    JudgeAlgorithmConfig, KeyModeConversionConfig, LaneConfig, PLAY_EXIT_HOLD_MAX_MS,
-    PLAY_EXIT_HOLD_MIN_MS, ProfileConfig, RELEASE_BOUNCE_MS_MAX, RandomOptionConfig,
-    ReplaySlotRule, SRandomCorrectionConfig, SelectButtonAction, SelectInputModeConfig,
-    SevenToNinePattern, SevenToNineRuleMode, SevenToNineType, SongPreviewMode, TargetOptionConfig,
-    normalize_classic_hispeed_step, normalize_floating_hispeed_step,
-    normalize_hispeed_change_ratio,
+    GaugeAutoShiftConfig, GaugeTypeConfig, GhostTargetConfig, HISPEED_CHANGE_RATIO_MAX,
+    HISPEED_CHANGE_RATIO_MIN, HISPEED_CHANGE_RATIO_UNIT, HISPEED_STEP_MAX,
+    HISPEED_TRANSITION_MS_MAX, HispeedChangeTypeConfig, HispeedConfigPreset,
+    HispeedDirectionConfig, HsFixConfig, JudgeAlgorithmConfig, KeyModeConversionConfig, LaneConfig,
+    PLAY_EXIT_HOLD_MAX_MS, PLAY_EXIT_HOLD_MIN_MS, ProfileConfig, RELEASE_BOUNCE_MS_MAX,
+    RandomOptionConfig, ReplaySlotRule, SRandomCorrectionConfig, SelectButtonAction,
+    SelectInputModeConfig, SevenToNinePattern, SevenToNineRuleMode, SevenToNineType,
+    SongPreviewMode, TargetOptionConfig, normalize_classic_hispeed_step,
+    normalize_floating_hispeed_step, normalize_hispeed_change_ratio,
 };
 use bmz_core::{freq::FreqAudioMode, lane::KeyMode};
 use bmz_gameplay::rule::RuleMode;
@@ -63,6 +63,8 @@ impl SettingsEntryId {
         Self::DoubleOption,
         Self::HsFix,
         Self::Target,
+        Self::Ghost2Target,
+        Self::Ghost3Target,
         Self::ChartReplicationMode,
         Self::BgaMode,
         Self::BgaExpand,
@@ -258,6 +260,8 @@ impl SettingsEntryId {
             Self::DoubleOption => "DP OPTION",
             Self::HsFix => "HS-FIX",
             Self::Target => "TARGET",
+            Self::Ghost2Target => "GHOST 2",
+            Self::Ghost3Target => "GHOST 3",
             Self::Assist => "ASSIST",
             Self::BgaMode => "BGA",
             Self::BgaExpand => "BGA FIT",
@@ -421,6 +425,8 @@ impl SettingsEntryId {
             Self::DoubleOption => "settings-entry-description-double-option",
             Self::HsFix => "settings-entry-description-hs-fix",
             Self::Target => "settings-entry-description-target",
+            Self::Ghost2Target => "settings-entry-description-ghost2-target",
+            Self::Ghost3Target => "settings-entry-description-ghost3-target",
             Self::Assist => "settings-entry-description-assist",
             Self::BgaMode => "settings-entry-description-bga-mode",
             Self::BgaExpand => "settings-entry-description-bga-expand",
@@ -998,6 +1004,25 @@ mod tests {
         );
         assert!(HispeedConfigPreset::Lr2.supports_classic());
         assert!(!HispeedConfigPreset::Lr2.supports_floating());
+    }
+
+    #[test]
+    fn ghost_targets_cycle_through_off_target_my_best_and_the_target_list() {
+        let mut profile = ProfileConfig::new_default("default", "Default", 0);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::Ghost2Target), "OFF");
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::Ghost2Target, 1));
+        assert_eq!(profile.play.ghost2_target, GhostTargetConfig::Target);
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::Ghost2Target, 1));
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::Ghost2Target), "MY BEST");
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::Ghost2Target, 1));
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::Ghost2Target), "RANK_A");
+        // Ghost 3 is independent of ghost 2 and wraps around backwards.
+        assert_eq!(profile.play.ghost3_target, GhostTargetConfig::Off);
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::Ghost3Target, -1));
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::Ghost3Target), "RIVAL NEXT");
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::Ghost3Target, 1));
+        assert_eq!(profile.play.ghost3_target, GhostTargetConfig::Off);
+        assert!(SettingsEntryId::PLAY_ENTRIES.contains(&SettingsEntryId::Ghost3Target));
     }
 
     #[test]

@@ -188,6 +188,26 @@ impl LuaMainState for RenderLuaMainState<'_> {
             .collect()
     }
 
+    fn ir_ranking(&self, limit: usize) -> Vec<bmz_skin::LuaIrRankingEntry<'_>> {
+        // The list exists only on Play, and only from before the play started.
+        if !self.state.play_screen {
+            return Vec::new();
+        }
+        self.state.play_ir_ranking.as_ref().map_or_else(Vec::new, |ranking| {
+            ranking
+                .entries
+                .iter()
+                .take(limit)
+                .map(|entry| bmz_skin::LuaIrRankingEntry {
+                    rank: entry.rank,
+                    name: &entry.name,
+                    ex_score: entry.ex_score,
+                    is_self: entry.is_self,
+                })
+                .collect()
+        })
+    }
+
     fn timer(&self, id: i32) -> Option<i32> {
         lua_main_state_timer(id, self.state)
     }

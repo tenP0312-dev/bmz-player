@@ -305,6 +305,10 @@ pub struct SkinDrawState {
     pub best_clear_index: Option<i64>,
     /// ターゲットスコアのexスコア (NUMBER_TARGET_SCORE=121, BARGRAPH_TARGETSCORERATE=115 に使用)。
     pub target_ex_score: Option<u32>,
+    /// プレイ開始前に取得済みのIR一覧（BMZ拡張）。
+    pub play_ir_ranking: Option<std::sync::Arc<crate::snapshot::PlayIrRanking>>,
+    /// ゴースト2 / ゴースト3の対象（BMZ拡張）。
+    pub play_ghost_targets: [Option<crate::snapshot::PlayGhostTarget>; 2],
     /// 判定タイミングオフセット設定値 ms (NUMBER_JUDGETIMING=12 に使用、beatoraja の judgetiming 設定)。
     pub judge_timing_offset_ms: i32,
     /// beatoraja IndexType.notesdisplaytimingautoadjust (number/event id 75).
@@ -737,6 +741,8 @@ impl Default for SkinDrawState {
             projected_best_ex_score: None,
             best_clear_index: None,
             target_ex_score: None,
+            play_ir_ranking: None,
+            play_ghost_targets: [None, None],
             judge_timing_offset_ms: 0,
             judge_timing_auto_adjust: false,
             select_folder_song_count: None,

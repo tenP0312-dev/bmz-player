@@ -366,6 +366,30 @@ impl SelectIrRanking {
         }
     }
 
+    /// プレイ開始前に取得済みのIR一覧。取得できていなければ None。通信はしない。
+    pub fn play_ir_ranking_for(
+        &self,
+        ir_config: &IrConfig,
+        selected: Option<[u8; 32]>,
+    ) -> Option<bmz_render::snapshot::PlayIrRanking> {
+        enabled_provider(ir_config)?;
+        let ranking = self.cache.get(&selected?)?.global_ranking.as_ref()?;
+        Some(bmz_render::snapshot::PlayIrRanking {
+            entries: ranking
+                .entries
+                .iter()
+                .map(|entry| bmz_render::snapshot::PlayIrRankingEntry {
+                    rank: entry.rank,
+                    name: entry.player_name.clone(),
+                    ex_score: entry.ex_score,
+                    is_self: ranking.self_rank == Some(entry.rank),
+                })
+                .collect(),
+            total: ranking.total.unwrap_or(ranking.entries.len() as u32),
+            self_registered: ranking.self_rank.is_some(),
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn target_ex_score_for(
         &self,

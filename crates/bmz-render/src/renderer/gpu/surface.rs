@@ -32,6 +32,18 @@ impl WgpuRenderer {
         Ok(())
     }
 
+    /// Record the newest window size without configuring. Consecutive requests
+    /// collapse to the last size, and the event loop's next
+    /// `retry_surface` applies it once before the next scene is built.
+    pub(in crate::renderer) fn request_resize(&mut self, size: SurfaceSize) {
+        if let Some(recovery) = &mut self.surface_recovery {
+            let mut desired = recovery.desired.clone();
+            desired.width = size.width;
+            desired.height = size.height;
+            recovery.request(desired, SurfaceConfigureReason::Resize);
+        }
+    }
+
     pub(in crate::renderer) fn surface_blocked_status(&self) -> Option<RenderSurfaceStatus> {
         self.surface_recovery.as_ref().and_then(SurfaceRecovery::blocked_status)
     }

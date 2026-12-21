@@ -310,17 +310,10 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 self.route_ime_event(&ime);
             }
             WindowEvent::Resized(size) => {
-                if let Err(error) = self
-                    .renderer
-                    .resize_surface(SurfaceSize { width: size.width, height: size.height })
-                {
-                    tracing::error!(
-                        width = size.width,
-                        height = size.height,
-                        error = %format_error_chain(&error),
-                        "failed to reconfigure renderer surface after resize"
-                    );
-                }
+                // 連続する Resized は最後のサイズだけを記録し、configure は
+                // 描画直前の update_surface_recovery で1回だけ行う。
+                self.renderer
+                    .request_surface_resize(SurfaceSize { width: size.width, height: size.height });
                 // 検索モード中はリサイズに合わせて IME 候補ウィンドウ位置を再計算する。
                 self.refresh_skin_screen_size();
                 self.update_search_ime_cursor_area();

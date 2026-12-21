@@ -1250,9 +1250,13 @@ course-editor-discard-confirm = 捨棄變更
 
 ## Settings navigation
 settings-tab-play = 遊玩
-settings-tab-display-audio = 顯示 · 音訊
+settings-tab-video = 畫面
+settings-tab-audio = 音訊
 settings-tab-input = 輸入
-settings-tab-songs-data = 曲目 · 資料
+settings-tab-songs = 曲目 · 難度表
+settings-tab-select = 選曲
+settings-tab-ir = IR
+settings-tab-integrations = 連動
 settings-tab-system = 系統
 settings-heading-judge = 判定
 settings-heading-gauge = 血條
@@ -1265,6 +1269,7 @@ settings-heading-volume = 音量
 settings-heading-audio-output = 音訊
 settings-heading-window = Window
 settings-heading-rendering = Rendering
+settings-heading-bga = BGA
 settings-heading-language-ui = Language & UI
 settings-heading-input-devices = 輸入裝置
 settings-heading-select-input = Song select input

@@ -9,12 +9,23 @@ pub(in crate::ui) fn build_profile_settings_panel(
 }
 
 /// プロファイル設定のセクションのうち、アプリ設定のセクションの後に並べるもの
-/// （入力・IR・言語と UI）。タブの中で、保存先ごとのセクションを機能順に並べるために分ける。
+/// （システム音・入力・IR・言語と UI）。タブの中で、保存先ごとのセクションを機能順に並べるために分ける。
 pub(in crate::ui) fn build_profile_settings_panel_late(
     ui: &mut egui::Ui,
     context: ProfileSettingsPanelContext<'_>,
 ) -> ProfileSettingsPanelActions {
     build_profile_settings_part(ui, context, true)
+}
+
+/// 映像タブの「BGA」。描画と手元カメラの間に出すため、本体設定のセクションとは別に呼ぶ。
+/// プレイ中は編集できない。
+pub(in crate::ui) fn build_profile_bga_section(
+    ui: &mut egui::Ui,
+    profile: &mut ProfileConfig,
+    unrestricted: bool,
+    text: Localizer,
+) {
+    build_profile_bga_body(ui, profile, unrestricted, text);
 }
 
 fn build_profile_settings_part(
@@ -64,6 +75,7 @@ fn build_profile_settings_part(
     };
 
     if late {
+        build_profile_system_sound_section(ui, &mut section);
         build_profile_select_input_section(ui, &mut section);
         build_profile_analog_scratch_section(ui, &mut section);
         build_profile_lane_cover_control_section(ui, &mut section);
@@ -97,7 +109,6 @@ fn build_profile_settings_part(
         build_profile_rival_section(ui, app_paths, &mut section);
         build_profile_key_config_section(ui, &mut section);
         build_profile_replay_section(ui, &mut section);
-        build_profile_system_sound_section(ui, &mut section);
     }
 
     if let Some(readonly) = readonly_profile {
@@ -123,7 +134,7 @@ mod tests {
     #[test]
     fn general_fps_checkbox_remains_editable_and_persisted_during_play() {
         let ctx = egui::Context::default();
-        SettingsNavigation::select(&ctx, SettingsPage::Audio);
+        SettingsNavigation::select(&ctx, SettingsPage::Video);
         let text = Localizer::new(AppLocale::En);
         let mut profile = ProfileConfig::new_default("test", "Test", 1);
         profile.ui.show_fps = false;

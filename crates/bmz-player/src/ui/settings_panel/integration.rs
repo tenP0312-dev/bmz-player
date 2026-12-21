@@ -76,7 +76,15 @@ pub(super) fn build_integration_settings_sections(
             });
         });
 
-    SettingsSection::new(SettingsPage::General, "Discord")
+    *obs_enabled_changed |= build_obs_settings_section(
+        ui,
+        config,
+        state.obs_scene_picker,
+        state.obs_connection_status,
+        text,
+    );
+
+    SettingsSection::new(SettingsPage::Integrations, "Discord")
         .info("Discord", "settings-info-discord")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_discord")
@@ -105,7 +113,7 @@ pub(super) fn build_integration_settings_sections(
         });
 
     #[cfg(windows)]
-    SettingsSection::new(SettingsPage::General, "oraja_helper")
+    SettingsSection::new(SettingsPage::Integrations, "oraja_helper")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_oraja_helper")
         .show(ui, |ui| {
@@ -117,15 +125,7 @@ pub(super) fn build_integration_settings_sections(
             });
         });
 
-    *obs_enabled_changed |= build_obs_settings_section(
-        ui,
-        config,
-        state.obs_scene_picker,
-        state.obs_connection_status,
-        text,
-    );
-
-    SettingsSection::new(SettingsPage::General, tr!(text, "settings-screenshot-title"))
+    SettingsSection::new(SettingsPage::Integrations, tr!(text, "settings-screenshot-title"))
         .info(tr!(text, "settings-screenshot-title"), "settings-info-screenshot")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_screenshot")

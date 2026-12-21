@@ -929,14 +929,14 @@ BMZ IR の管理画面で「クライアントバージョン」を開き、投�
 ### CLI
 
 `bmz-player ir login|register|logout|status|ranking|sync|upload-local|download-scores|attest-submitted|cleanup-imported|cleanup-duplicate|rivals|device-key|replay`です。
-「BMZ メニュー → 曲・データ → IR」からもログインできます。
+「BMZ メニュー → IR」からもログインできます。
 
 ### BMS-IRの新規登録
 
 BMS-IRのplayerを本体から登録し、そのままログインします。入れるのはWebと同じプレイヤー名とパスワードだけです。
 Webでgame tokenを発行する手順は要りません。
 
-- 入口は3つです。BMZ メニュー「曲・データ」→「IR」のBMS-IRの枠の「新しく登録」、選曲画面の設定フォルダ「IR」の登録の行、CLIの`ir register`です。設定フォルダの行は、名前・パスワード・確認を画面キーボード（`TextInputRequest`）で入れるため、コントローラーだけで操作できます。ログイン済みの間は出しません。
+- 入口は3つです。BMZ メニュー「IR」のBMS-IRの枠の「新しく登録」、選曲画面の設定フォルダ「IR」の登録の行、CLIの`ir register`です。設定フォルダの行は、名前・パスワード・確認を画面キーボード（`TextInputRequest`）で入れるため、コントローラーだけで操作できます。ログイン済みの間は出しません。
 - 流れは、規約の取得（`GET /api/bmz-player/v1/terms`、認証なし）、利用者の同意、登録（`POST /api/bmz-player/v1/register`）の順です。本体は要点（日本語UIでは`summary_ja`、それ以外は`summary`）と全文のリンクを見せ、同意した版（`version`）を`terms_version`に載せます。`https://`のリンクだけをブラウザで開きます。
 - 登録のリクエストは`player_name`、`password`、`terms_version`、`client`（`name: "BMZ"`、本体の版、`platform`）です。HTTPS以外（localhostの結合確認を除く）では送りません。接続先は`ensure_ir_origin_allowed`とBMS-IRの固定originに従い、設定では変えられません。
 - 成功すると`player_id`・`player_name`・`game_token`を受け取ります。`game_token`は応答にしか出ないため、すぐ`/api/bmz-player/v1/login`で確認し、通常のログインと同じcredential storeに保存します。確認だけが失敗しても、受け取ったトークンは保存します。保存の結果はログインと同じで、プロファイルの`[ir]`にBMS-IRの枠を有効にし、primary providerにします。ログアウトするまで、起動し直してもログインしたままです。
@@ -1089,7 +1089,7 @@ payloadと署名は次のとおりです。
 
 ### BMZ メニューからの操作
 
-「BMZ メニュー → 曲・データ → IR」の「スコアの一括操作」と「IR送信キュー」は、CLIと共通の`ir::manual`（`upload_local_batch` / `upload_local_all` / `sync_jobs` / `download_scores` / `resend_job` / `resend_failed_jobs`）で処理します。CLIは進捗の通知を出力へ変換するだけです。
+「BMZ メニュー → IR」の「スコアの一括操作」と「IR送信キュー」は、CLIと共通の`ir::manual`（`upload_local_batch` / `upload_local_all` / `sync_jobs` / `download_scores` / `resend_job` / `resend_failed_jobs`）で処理します。CLIは進捗の通知を出力へ変換するだけです。
 
 - 対象はprimary providerだけです。ローカルスコアの一括送信はBMZ IR、スコアの取得はBMZ IRとBMS-IRに対応します。未ログインやアカウントが決まっていない間は、ボタンを無効にします。
 - 「ローカルスコアを一括送信」は`ir upload-local --all`と同じ完走モードで、`include_replay`と`include_course_stages`はCLIの既定値（どちらもfalse）です。

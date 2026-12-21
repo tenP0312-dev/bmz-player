@@ -578,14 +578,25 @@ pub fn system_folder_items(
             current.unwrap_or(2),
         ),
         toggle_row(text, SettingsToggle::LogFile, app, profile),
-        toggle_row(text, SettingsToggle::ScreenshotClipboard, app, profile),
-        toggle_row(text, SettingsToggle::ScreenshotSound, app, profile),
-        screenshot_volume_row(text, app),
         toggle_row(text, SettingsToggle::SkipTitle, app, profile),
         toggle_row(text, SettingsToggle::UpdatesEnabled, app, profile),
         toggle_row(text, SettingsToggle::UpdatesOnStartup, app, profile),
+    ]
+}
+
+/// The rows of the integrations tab: Discord and screenshots.
+pub fn integration_folder_items(
+    locale: AppLocale,
+    app: &AppConfig,
+    profile: &ProfileConfig,
+) -> Vec<SelectItem> {
+    let text = Localizer::new(locale);
+    vec![
         toggle_row(text, SettingsToggle::DiscordEnabled, app, profile),
         toggle_row(text, SettingsToggle::DiscordSongDetails, app, profile),
+        toggle_row(text, SettingsToggle::ScreenshotClipboard, app, profile),
+        toggle_row(text, SettingsToggle::ScreenshotSound, app, profile),
+        screenshot_volume_row(text, app),
     ]
 }
 

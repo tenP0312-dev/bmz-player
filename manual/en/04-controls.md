@@ -27,7 +27,7 @@ Hold E1 and move the wheel to adjust the lane cover. In FLOATING mode, hold E2 a
 Click the triangle on the left of the BMZ Menu title bar to collapse or expand the menu.
 
 Assign a shortcut in Key Config → Common / Song Selection → RANDOM TRAINER to open the tool directly. No key is assigned by default.
-In Settings → **Songs & Data**, set **ESC hold time to return to mode select (ms)** to 0 to return to mode select with a single press.
+In Settings → **Song Select**, set **ESC hold time to return to mode select (ms)** to 0 to return to mode select with a single press.
 Register another profile under Rivals on the same page to compare against past scores. Press 7 to cycle rivals and F5 to reload.
 
 Screenshot filenames start with the capture date and time. Decide and Play add the song title and
@@ -38,7 +38,7 @@ Music Select adds the open folder's display name, omitted at the root.
 Empty subtitles are omitted. Invalid characters and long names are adjusted, and duplicate names get a number.
 Example: `20261105_203045_123_LEVEL12_Song_[ANOTHER]_Hard.png`.
 
-Turn on **Screenshot sound** in Settings → **System** to play a sound when you take a screenshot (off by default). Change the volume with **Screenshot sound volume**. The sound is `screenshot.wav` in the system sound set; nothing plays if it is missing.
+Turn on **Screenshot sound** in Settings → **Integrations** to play a sound when you take a screenshot (off by default). Change the volume with **Screenshot sound volume**. The sound is `screenshot.wav` in the system sound set; nothing plays if it is missing.
 
 ## Title and mode select
 

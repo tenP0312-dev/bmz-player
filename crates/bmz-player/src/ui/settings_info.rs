@@ -133,7 +133,7 @@ impl SettingsPage {
     /// 項目ごとの説明を説明欄に出すページ。
     ///
     /// 説明欄は、そのページの全項目を `info` で登録してから有効にする（右側に出す間は ⓘ を消すため）。
-    /// 設定のタブ（プレイ / 表示・音 / 入力 / 曲・データ / システム）はすべて対応している。
+    /// 設定のタブ（プレイ / 映像 / 音声 / 入力 / 曲・難易度表 / 選曲 / IR / 連携 / システム）はすべて対応している。
     pub(super) fn has_info_pane(self) -> bool {
         self.tab().is_some()
     }
@@ -400,6 +400,7 @@ mod tests {
                             text,
                         },
                     );
+                    build_profile_bga_section(ui, &mut profile, true, text);
                     build_profile_settings_panel_late(
                         ui,
                         ProfileSettingsPanelContext {

@@ -10,28 +10,45 @@
 use super::app_settings_registry::AppSettingsEntryId;
 use super::settings_registry::SettingsEntryId;
 
-/// 設定画面のタブ（案A）。
+/// 設定画面のタブ（oraja の分け方にそろえた9タブ。Issue #209）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsTab {
     Play,
-    DisplayAudio,
+    Video,
+    Audio,
     Input,
-    SongsData,
+    Songs,
+    Select,
+    Ir,
+    Integrations,
     System,
 }
 
 impl SettingsTab {
     /// BMZ メニューの左の列に並べる順。
-    pub const ALL: [Self; 5] =
-        [Self::Play, Self::DisplayAudio, Self::Input, Self::SongsData, Self::System];
+    pub const ALL: [Self; 9] = [
+        Self::Play,
+        Self::Video,
+        Self::Audio,
+        Self::Input,
+        Self::Songs,
+        Self::Select,
+        Self::Ir,
+        Self::Integrations,
+        Self::System,
+    ];
 
     /// 設定フォルダの経路などに使う短い名前。
     pub const fn key(self) -> &'static str {
         match self {
             Self::Play => "play",
-            Self::DisplayAudio => "display-audio",
+            Self::Video => "video",
+            Self::Audio => "audio",
             Self::Input => "input",
-            Self::SongsData => "songs-data",
+            Self::Songs => "songs",
+            Self::Select => "select",
+            Self::Ir => "ir",
+            Self::Integrations => "integrations",
             Self::System => "system",
         }
     }
@@ -44,9 +61,13 @@ impl SettingsTab {
     pub const fn label_key(self) -> &'static str {
         match self {
             Self::Play => "settings-tab-play",
-            Self::DisplayAudio => "settings-tab-display-audio",
+            Self::Video => "settings-tab-video",
+            Self::Audio => "settings-tab-audio",
             Self::Input => "settings-tab-input",
-            Self::SongsData => "settings-tab-songs-data",
+            Self::Songs => "settings-tab-songs",
+            Self::Select => "settings-tab-select",
+            Self::Ir => "settings-tab-ir",
+            Self::Integrations => "settings-tab-integrations",
             Self::System => "settings-tab-system",
         }
     }
@@ -85,6 +106,7 @@ pub enum SettingsHeading {
     AudioOutput,
     Window,
     Rendering,
+    Bga,
     LanguageUi,
     InputDevices,
     SelectInput,
@@ -109,6 +131,7 @@ impl SettingsHeading {
         Self::AudioOutput,
         Self::Window,
         Self::Rendering,
+        Self::Bga,
         Self::LanguageUi,
         Self::InputDevices,
         Self::SelectInput,
@@ -134,6 +157,7 @@ impl SettingsHeading {
             Self::AudioOutput => "audio-output",
             Self::Window => "window",
             Self::Rendering => "rendering",
+            Self::Bga => "bga",
             Self::LanguageUi => "language-ui",
             Self::InputDevices => "input-devices",
             Self::SelectInput => "select-input",
@@ -164,6 +188,7 @@ impl SettingsHeading {
             Self::AudioOutput => "settings-heading-audio-output",
             Self::Window => "settings-heading-window",
             Self::Rendering => "settings-heading-rendering",
+            Self::Bga => "settings-heading-bga",
             Self::LanguageUi => "settings-heading-language-ui",
             Self::InputDevices => "settings-heading-input-devices",
             Self::SelectInput => "settings-heading-select-input",
@@ -185,17 +210,14 @@ impl SettingsHeading {
             | Self::Assist
             | Self::InPlay
             | Self::Replay => SettingsTab::Play,
-            Self::Volume
-            | Self::AudioOutput
-            | Self::Window
-            | Self::Rendering
-            | Self::LanguageUi => SettingsTab::DisplayAudio,
+            Self::Window | Self::Rendering | Self::Bga | Self::LanguageUi => SettingsTab::Video,
+            Self::Volume | Self::AudioOutput => SettingsTab::Audio,
             Self::InputDevices
             | Self::SelectInput
             | Self::AnalogScratch
             | Self::LaneCoverControl
             | Self::Chatter => SettingsTab::Input,
-            Self::SelectSongs | Self::Rivals | Self::SelectBehavior => SettingsTab::SongsData,
+            Self::SelectSongs | Self::Rivals | Self::SelectBehavior => SettingsTab::Select,
         }
     }
 
@@ -295,8 +317,6 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::Ghost3Target, SettingsHeading::Layout, true),
     profile(SettingsEntryId::ChartReplicationMode, SettingsHeading::Rivals, true),
     profile(SettingsEntryId::SessionMode, SettingsHeading::Layout, true),
-    profile(SettingsEntryId::BgaMode, SettingsHeading::Layout, true),
-    profile(SettingsEntryId::BgaExpand, SettingsHeading::Layout, true),
     profile(SettingsEntryId::HispeedMode, SettingsHeading::HispeedLane, true),
     profile(SettingsEntryId::NormalHispeedLevel, SettingsHeading::HispeedLane, true),
     profile(SettingsEntryId::Hispeed, SettingsHeading::HispeedLane, true),
@@ -347,8 +367,6 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::AssistScratchGreatRate, SettingsHeading::Assist, true),
     profile(SettingsEntryId::AssistScratchGoodRate, SettingsHeading::Assist, true),
     profile(SettingsEntryId::AssistLongNoteMarginRate, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::MisslayerDurationMs, SettingsHeading::InPlay, true),
-    profile(SettingsEntryId::HideMisslayerOnGood, SettingsHeading::InPlay, true),
     profile(SettingsEntryId::WaitAllNotesResult, SettingsHeading::InPlay, true),
     profile(SettingsEntryId::PlayKeysoundOnMiss, SettingsHeading::InPlay, true),
     profile(SettingsEntryId::EndPlayAtLastNote, SettingsHeading::InPlay, true),
@@ -376,10 +394,13 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::PreviewVolume, SettingsHeading::Volume, true),
     profile(SettingsEntryId::SystemBgmVolume, SettingsHeading::Volume, true),
     profile(SettingsEntryId::SystemSeVolume, SettingsHeading::Volume, true),
-    profile(SettingsEntryId::SongPreviewMode, SettingsHeading::Volume, true),
     profile(SettingsEntryId::AutoKeysound, SettingsHeading::Volume, true),
     profile(SettingsEntryId::AutoKeysoundFallback, SettingsHeading::Volume, true),
     profile(SettingsEntryId::AutoKeysoundMine, SettingsHeading::Volume, true),
+    profile(SettingsEntryId::BgaMode, SettingsHeading::Bga, true),
+    profile(SettingsEntryId::BgaExpand, SettingsHeading::Bga, true),
+    profile(SettingsEntryId::MisslayerDurationMs, SettingsHeading::Bga, true),
+    profile(SettingsEntryId::HideMisslayerOnGood, SettingsHeading::Bga, true),
     profile(SettingsEntryId::Language, SettingsHeading::LanguageUi, true),
     profile(SettingsEntryId::ShowFps, SettingsHeading::LanguageUi, true),
     profile(SettingsEntryId::UiScale, SettingsHeading::LanguageUi, true),
@@ -392,8 +413,6 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::AnalogScratchSensitivity2P, SettingsHeading::AnalogScratch, true),
     profile(SettingsEntryId::AnalogScratchThreshold2P, SettingsHeading::AnalogScratch, true),
     profile(SettingsEntryId::AnalogScratchRotationScale2P, SettingsHeading::AnalogScratch, true),
-    profile(SettingsEntryId::AnalogTicksPerScroll, SettingsHeading::AnalogScratch, true),
-    profile(SettingsEntryId::AnalogScrollEnabled, SettingsHeading::AnalogScratch, true),
     profile(SettingsEntryId::LaneCoverStep, SettingsHeading::LaneCoverControl, true),
     profile(SettingsEntryId::LaneCoverHoldDelayMs, SettingsHeading::LaneCoverControl, true),
     profile(SettingsEntryId::LaneCoverHoldStep, SettingsHeading::LaneCoverControl, true),
@@ -420,6 +439,9 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::RandomMixMaxBpm, SettingsHeading::SelectSongs, true),
     profile(SettingsEntryId::RandomMixMinBpm, SettingsHeading::SelectSongs, true),
     profile(SettingsEntryId::RandomMixStages, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::SongPreviewMode, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::AnalogTicksPerScroll, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::AnalogScrollEnabled, SettingsHeading::SelectSongs, true),
     app(AppSettingsEntryId::AudioBackend, SettingsHeading::AudioOutput, true),
     app(AppSettingsEntryId::AudioOutputMode, SettingsHeading::AudioOutput, true),
     app(AppSettingsEntryId::AudioSampleRate, SettingsHeading::AudioOutput, true),

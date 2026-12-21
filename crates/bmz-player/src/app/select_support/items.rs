@@ -2,6 +2,8 @@ pub(in crate::app) struct SelectListContext<'a> {
     pub boot: SelectListSource<'a>,
     pub collections: &'a mut crate::screens::select_model::SelectCollectionCache,
     pub virtual_folders: &'a Result<crate::screens::select_model::VirtualFolderCatalog, String>,
+    /// 難易度表示「まとめる」で、まとめた行の代表にする譜面（直前に選んでいた譜面）。
+    pub preferred_chart_id: Option<i64>,
 }
 
 /// Only immutable settings and query connections are needed to build a list.
@@ -156,7 +158,6 @@ fn load_items_for_stack_with_startup(
         let resolved = resolve_non_empty_mode_filter(&items, mode_filter);
         apply_select_mode_filter(&mut items, resolved);
         apply_select_difficulty_filter(&mut items, difficulty_filter);
-        apply_select_sort(&mut items, sort);
         // Favorite chart and song detail loaders already attach flags for their public callers.
         let flags_loaded = stack.last().is_some_and(|p| {
             p == FAVORITE_CHART_PATH || parse_favorite_song_detail_path(p).is_some()
@@ -167,11 +168,35 @@ fn load_items_for_stack_with_startup(
         {
             tracing::error!(%error, "failed to apply collection flags to select items");
         }
+        // 同曲まとめは、行の中の譜面へお気に入りの印が付いた後・ソートの前に行う。
+        if select_groups_difficulties(boot.profile_config, stack) {
+            group_select_difficulties(
+                &mut items,
+                boot.profile_config.select.difficulty_stage,
+                context.preferred_chart_id,
+            );
+        }
+        apply_select_sort(&mut items, sort);
         let random_items = random_select_items_from_items(&items, &boot.profile_config.select);
         items.splice(0..0, random_items);
         Ok((items, resolved))
     })();
     phase.result(result)
+}
+
+/// この一覧で、同じ曲の別難易度を1行へまとめるか。
+///
+/// 難易度表示が「まとめる」のときだけ。beatoraja系の `AllChartsBar` に当たる同一曲フォルダと
+/// お気に入り曲の中身は、その曲の譜面を並べる一覧なので、まとめずに譜面ごとの行で出す。
+pub(in crate::app) fn select_groups_difficulties(
+    profile: &crate::config::profile_config::ProfileConfig,
+    stack: &[String],
+) -> bool {
+    profile.select.difficulty_display == crate::config::profile_config::DifficultyDisplay::Grouped
+        && !stack.last().is_some_and(|path| {
+            parse_same_folder_path(path).is_some()
+                || parse_favorite_song_detail_path(path).is_some()
+        })
 }
 
 /// プラグインモードの選曲は単曲だけ。コース・段位・RANDOM MIX・コース作成の行を取り除く

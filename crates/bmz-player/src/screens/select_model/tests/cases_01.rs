@@ -1171,6 +1171,7 @@ fn missing_favorite_chart_item_for_test() -> SelectItem {
         favorite_song: false,
         table_level: String::new(),
         table_text: Default::default(),
+        difficulty_group: None,
     })
 }
 

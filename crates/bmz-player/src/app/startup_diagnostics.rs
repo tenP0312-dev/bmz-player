@@ -202,6 +202,7 @@ mod tests {
             boot: boot.into(),
             collections: &mut cache,
             virtual_folders: catalog,
+            preferred_chart_id: None,
         };
         match startup {
             Some(startup) => load_items_for_stack_at_startup(

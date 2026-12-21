@@ -176,6 +176,7 @@ fn song_scan_path_from_context_reads_folder_and_chart() {
         favorite_song: false,
         table_level: String::new(),
         table_text: DifficultyTableText::default(),
+        difficulty_group: None,
     });
     assert_eq!(
         song_scan_path_from_context(&[], Some(&chart)),

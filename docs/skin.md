@@ -638,7 +638,7 @@ JSON / Luaスキンのsonglistは目印を持たず、従来どおり1か所で�
 
 | button | 設定 | LR2の順（BMZ値） |
 |---|---|---|
-| 10 / 91..96 | 難易度フィルター | 10は常に次へです。91..96は直接選択 |
+| 10 / 91..96 | 難易度フィルター | 10は常に次へです。91..96は直接選択。難易度表示が「まとめる」でまとめた行を選んでいるときは、10はその行の難易度を次へ、92..96はその行のBEGINNER〜INSANEの譜面を選びます（[選曲での操作](controls.md#同じ曲の難易度の切り替え)） |
 | 11 | キーフィルター | [キーフィルター](controls.md)を順に切り替えます |
 | 12 | ソート | LEVEL / TITLE / CLEAR / SCORE（常に次へ） |
 | 40 | ゲージ | NORMAL / HARD / DEATH(HAZARD) / EASY |
@@ -951,7 +951,7 @@ Lua / JSONの定義を読みます。フォルダ名やファイル名は判定�
 | `act 1..=3` | PLAY / ASSIST / DETAILの開閉。[選曲での操作](controls.md#kaleidbeatの選曲パネル) |
 | `act` / `event_index` 56、71、73 | BATTLE、GHOST、BGA SIZE。BATTLEにはBMZのAUTOPLAY BATTLEを使用 |
 | `event_index` 301〜307、330〜332 | 各アシスト、LANE COVER / LIFT / HIDDENの有効状態 |
-| `act 92..=96`、`number 45..=49` | 同一フォルダのBEGINNER〜INSANEへの移動と各レベル。現在の一覧に移動先がなければ関連譜面の一覧を開く |
+| `act 92..=96`、`number 45..=49` | 同一フォルダのBEGINNER〜INSANEへの移動と各レベル。現在の一覧に移動先がなければ関連譜面の一覧を開く。難易度表示が「まとめる」でまとめた行を選んでいるときは、その行の中の譜面を選ぶ（無ければ何もしない） |
 | `op 500..=519` | 難易度順に5個ずつ、なし / あり / 1譜面 / 複数譜面 |
 | `op 520 + 10 × d + k` | 難易度はd=0〜4。k=0〜7は未プレイ / FAILED / EASY / NORMAL / HARD / FULL COMBO以上 / EX-HARD / ASSIST系 |
 

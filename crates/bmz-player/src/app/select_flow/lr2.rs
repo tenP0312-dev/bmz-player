@@ -21,6 +21,9 @@ impl WinitApp {
                 return;
             }
             Lr2SelectButtonAction::DifficultyTab(index) => {
+                if index >= 1 && self.select_selected_difficulty_group_slot(index as u8) {
+                    return;
+                }
                 self.select.selection_generation = self.select.selection_generation.wrapping_add(1);
                 self.select.select_difficulty_filter = SelectDifficultyFilter::ORDER[index];
                 self.boot.profile_config.select.difficulty_filter =

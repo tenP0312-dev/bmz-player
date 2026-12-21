@@ -21,23 +21,26 @@ fn apply_saved_score_to_rows(
     );
     let best = finished.saved_best_score.as_deref();
     for item in items {
-        if let SelectItem::Chart(row) = item
-            && row.score_sha256() == Some(key.chart_sha256)
-            && row.score_key(ln_policy, rule_mode) == Some(key)
-        {
-            if let Some(chart) = &row.chart {
-                lr2_cache.score_saved(chart, best);
-            }
-            if let Some(best) = best {
-                row.best_score = Some(best.clone());
-            }
-            row.last_played_at = row.last_played_at.max(finished.summary.last_played_at);
-            for (available, saved) in
-                row.replay_slots.iter_mut().zip(finished.summary.saved_replay_slots)
+        let SelectItem::Chart(row) = item else { continue };
+        // 同曲まとめの行は、中の全譜面へも反映する（難易度を切り替えたときに古い成績を出さない）。
+        row.for_each_variant_mut(|row| {
+            if row.score_sha256() == Some(key.chart_sha256)
+                && row.score_key(ln_policy, rule_mode) == Some(key)
             {
-                *available |= saved;
+                if let Some(chart) = &row.chart {
+                    lr2_cache.score_saved(chart, best);
+                }
+                if let Some(best) = best {
+                    row.best_score = Some(best.clone());
+                }
+                row.last_played_at = row.last_played_at.max(finished.summary.last_played_at);
+                for (available, saved) in
+                    row.replay_slots.iter_mut().zip(finished.summary.saved_replay_slots)
+                {
+                    *available |= saved;
+                }
             }
-        }
+        });
     }
     true
 }

@@ -68,6 +68,13 @@ pub struct SelectStateConfig {
     /// どちらを選曲表示へ使うか。
     #[serde(default)]
     pub difficulty_table_level_display: DifficultyTableLevelDisplay,
+    /// 同じ曲の別難易度を、選曲の一覧で別々の行にするか1行へまとめるか。
+    #[serde(default)]
+    pub difficulty_display: DifficultyDisplay,
+    /// まとめた行の代表にする難易度の段階（1=BEGINNER..5=INSANE）。
+    /// 難易度を切り替えるたびに、切り替えた先の段階へ更新する。
+    #[serde(default = "default_select_difficulty_stage")]
+    pub difficulty_stage: u8,
     #[serde(default)]
     pub random_select: bool,
     #[serde(default)]
@@ -94,6 +101,17 @@ pub enum DifficultyTableLevelDisplay {
     #[default]
     Table,
     Chart,
+}
+
+/// 選曲での同じ曲の別難易度の見せ方。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DifficultyDisplay {
+    /// 譜面ごとに1行（従来の表示）。
+    #[default]
+    Separate,
+    /// 曲フォルダ＋鍵盤モードが同じ譜面を1行にまとめ、行の上で難易度を切り替える（LR2風）。
+    Grouped,
 }
 
 /// LR2-style RANDOM MIX generation constraints.
@@ -155,6 +173,10 @@ pub fn default_select_difficulty_filter() -> String {
     "ALL".to_string()
 }
 
+pub const fn default_select_difficulty_stage() -> u8 {
+    1
+}
+
 impl SelectStateConfig {
     pub fn random_select_flags(&self) -> [bool; 8] {
         [
@@ -179,6 +201,8 @@ impl Default for SelectStateConfig {
             sort: default_select_sort(),
             new_title_hours: default_new_title_hours(),
             difficulty_table_level_display: DifficultyTableLevelDisplay::default(),
+            difficulty_display: DifficultyDisplay::default(),
+            difficulty_stage: default_select_difficulty_stage(),
             random_select: false,
             random_select_no_play: false,
             random_select_failed: false,

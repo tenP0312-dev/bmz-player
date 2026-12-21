@@ -70,6 +70,7 @@ impl WinitApp {
                     boot: (&boot).into(),
                     collections: &mut collection_cache,
                     virtual_folders: &virtual_folders,
+                    preferred_chart_id: None,
                 },
                 &folder_stack,
                 &[],

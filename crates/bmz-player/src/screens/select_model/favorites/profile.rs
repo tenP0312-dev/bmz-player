@@ -42,6 +42,7 @@ fn profile_collection_flags_per_list_load() -> Result<()> {
             favorite_song: false,
             table_level: String::new(),
             table_text: DifficultyTableText::default(),
+            difficulty_group: None,
         })
     };
     let mut items: Vec<_> = charts.iter().take(1000).map(row).collect();

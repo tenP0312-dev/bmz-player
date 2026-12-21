@@ -366,6 +366,10 @@ fn load_with_cache(
                     },
                     collections: &mut collections,
                     virtual_folders: &virtual_folders,
+                    preferred_chart_id: match &request.selected_key {
+                        Some(SelectItemKey::ChartId(id)) => Some(*id),
+                        _ => None,
+                    },
                 },
                 stack,
                 &request.history,
@@ -391,9 +395,9 @@ fn load_with_cache(
         let charts: Vec<_> = prepared
             .items
             .iter()
-            .filter_map(|item| match item {
-                SelectItem::Chart(row) if !table_level => row.chart.as_ref(),
-                _ => None,
+            .flat_map(|item| match item {
+                SelectItem::Chart(row) if !table_level => row.variant_charts().collect::<Vec<_>>(),
+                _ => Vec::new(),
             })
             .collect();
         let sources = library_db.registered_chart_replacements(&charts).unwrap_or_else(|error| {
@@ -404,13 +408,17 @@ fn load_with_cache(
         let analyses =
             library_db.chart_analysis_summaries_by_chart_ids(&replacement_ids).unwrap_or_default();
         for item in &mut prepared.items {
-            if let SelectItem::Chart(row) = item
-                && let Some(chart) = &row.chart
-                && let Some(source) = sources.get(&chart.chart_id)
-            {
-                row.has_document = source.chart.has_document;
-                row.chart_analysis = analyses.get(&source.chart.chart_id).cloned();
-                row.chart = Some(source.chart.clone());
+            if let SelectItem::Chart(row) = item {
+                // 同曲まとめの行は、中の全譜面にも同じ置き換えを掛ける。
+                row.for_each_variant_mut(|row| {
+                    if let Some(chart) = &row.chart
+                        && let Some(source) = sources.get(&chart.chart_id)
+                    {
+                        row.has_document = source.chart.has_document;
+                        row.chart_analysis = analyses.get(&source.chart.chart_id).cloned();
+                        row.chart = Some(source.chart.clone());
+                    }
+                });
             }
         }
         // A refresh replaces the old cache. Prime the selected song's physical folder

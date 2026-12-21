@@ -1442,6 +1442,23 @@ define_settings! {
             .to_string()
         },
     }
+    SelectDifficultyDisplay(DifficultyDisplay) {
+        value: [field select.difficulty_display],
+        adjust: |profile, _delta| {
+            profile.select.difficulty_display = match profile.select.difficulty_display {
+                DifficultyDisplay::Separate => DifficultyDisplay::Grouped,
+                DifficultyDisplay::Grouped => DifficultyDisplay::Separate,
+            };
+            true
+        },
+        format: |profile| {
+            match profile.select.difficulty_display {
+                DifficultyDisplay::Separate => "SEPARATE",
+                DifficultyDisplay::Grouped => "GROUPED (LR2)",
+            }
+            .to_string()
+        },
+    }
     SelectRandomSelect(bool) {
         value: [field select.random_select],
         adjust: |profile, _delta| {

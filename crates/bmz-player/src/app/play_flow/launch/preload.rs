@@ -84,16 +84,17 @@ fn refresh_select_chart_rows_from_db(
         .and_then(|mut map| map.remove(&updated_chart.chart_id));
 
     for item in select_items {
-        if let SelectItem::Chart(row) = item
-            && row.chart.as_ref().is_some_and(|chart| chart.chart_id == updated_chart.chart_id)
-        {
-            row.chart = Some(updated_chart.clone());
-            row.has_document = updated_chart.has_document;
-            row.chart_analysis = chart_analysis.clone();
-            row.best_score = best_score.clone();
-            row.last_played_at = last_played_at;
-            row.replay_slots = replay_slots;
-        }
+        let SelectItem::Chart(row) = item else { continue };
+        row.for_each_variant_mut(|row| {
+            if row.chart.as_ref().is_some_and(|chart| chart.chart_id == updated_chart.chart_id) {
+                row.chart = Some(updated_chart.clone());
+                row.has_document = updated_chart.has_document;
+                row.chart_analysis = chart_analysis.clone();
+                row.best_score = best_score.clone();
+                row.last_played_at = last_played_at;
+                row.replay_slots = replay_slots;
+            }
+        });
     }
 }
 
@@ -2359,6 +2360,7 @@ mod first_play_score_key_tests {
             favorite_song: false,
             table_level: String::new(),
             table_text: Default::default(),
+            difficulty_group: None,
         })];
 
         refresh_select_chart_rows_from_db(

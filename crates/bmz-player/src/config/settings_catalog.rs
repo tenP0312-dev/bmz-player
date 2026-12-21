@@ -399,6 +399,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::KeyboardReleaseBounceMs, SettingsHeading::Chatter, true),
     profile(SettingsEntryId::ControllerReleaseBounceMs, SettingsHeading::Chatter, true),
     profile(SettingsEntryId::DifficultyTableLevelDisplay, SettingsHeading::SelectSongs, true),
+    profile(SettingsEntryId::SelectDifficultyDisplay, SettingsHeading::SelectSongs, true),
     profile(SettingsEntryId::SelectExitHoldMs, SettingsHeading::SelectSongs, true),
     profile(SettingsEntryId::SelectRandomSelect, SettingsHeading::SelectSongs, true),
     profile(SettingsEntryId::SelectRandomNoPlay, SettingsHeading::SelectSongs, true),

@@ -291,6 +291,7 @@ pub(super) fn select_chart_row(index: usize) -> SelectChartRow {
         favorite_song: false,
         table_level: String::new(),
         table_text: DifficultyTableText::default(),
+        difficulty_group: None,
     }
 }
 

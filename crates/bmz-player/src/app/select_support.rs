@@ -1,6 +1,7 @@
 use super::*;
 
 mod autoplay_folder;
+mod difficulty_group;
 mod filters;
 mod input;
 mod items;
@@ -13,6 +14,7 @@ mod scroll;
 mod snapshot;
 
 pub(super) use autoplay_folder::*;
+pub(super) use difficulty_group::*;
 pub(super) use filters::*;
 pub(super) use input::*;
 pub(super) use items::*;

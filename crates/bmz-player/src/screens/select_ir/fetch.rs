@@ -53,6 +53,22 @@ pub(super) fn spawn_fetch(
     });
 }
 
+/// プレイ用に全件を取る。読み込み（GET）だけで、IRへは何も送らない。
+pub(super) fn spawn_full_fetch(
+    query: ResultIrQuery,
+    context: String,
+    sha256: [u8; 32],
+    generation: u64,
+    sender: Sender<FullFetchResult>,
+) -> tokio::task::AbortHandle {
+    tracing::debug!(chart = %query.chart_sha256_hex, "fetching full IR ranking for play");
+    tokio::spawn(async move {
+        let result = crate::ir::ranking::fetch_full_ranking(&query).await;
+        let _ = sender.send((context, sha256, generation, result));
+    })
+    .abort_handle()
+}
+
 pub(super) fn spawn_course_fetch(
     provider: String,
     base_url: String,

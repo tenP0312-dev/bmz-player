@@ -1128,6 +1128,7 @@ payloadと署名は次のとおりです。
 - リザルト画面には、eguiのオーバーレイも表示します。
 - `TARGET: RIVAL`（`TargetOption::Rival`）は、選曲時に選んだIRライバルのベストEXを、プレイ中のゴーストとリザルトでの差分に使います。
 - `ir rivals`を実行すると、`profile.rival.entries`（`source=Ir`）へ同期します。
+- プレイ用のIR一覧は、曲を決めて読み込んでいる間（Decide / play preload）にprimary providerのランキングを全件取得します（`ir/ranking.rs`の`fetch_full_ranking`）。`GET /api/v1/charts/{sha256}/ranking`（BMS-IRは同等の読み取りAPI）を`limit=200`で`offset`を進めて続けます。サーバーが返したページの大きさと`pagination.total`に従い、本人の行が各ページに付く分は1行として数えます。上限は5000件または40リクエストです。rianIRは1回の応答に全行があり、Bokutachiは自身の上限の1回です。読み込みだけでIRへは書き込みません。プレイ開始に間に合わないときは選曲で取得した上位200件で始め、プレイ開始後は通信しません。判定プラグインのプレイでは取得しません（[スキン仕様](skin.md#playのir順位とゴースト23bmz拡張)）。
 - IRページを開く操作（既定F11）は、primary providerの`<base_url>/charts/<sha256>`、コースでは`<base_url>/courses/<course_hash>`を開きます。
 
 ### Webの表示

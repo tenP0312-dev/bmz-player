@@ -131,6 +131,118 @@ pub(crate) async fn fetch_ranking_with_limit(
     scope: IrRankingScope,
     limit: u32,
 ) -> anyhow::Result<IrRankingResult> {
+    fetch_ranking_page(query, scope, limit, 0, crate::ir::rian_ir::RIAN_IR_RANKING_LIMIT).await
+}
+
+/// The most rows asked per request. The BMZ IR server clamps `limit` to 200.
+pub(crate) const FULL_RANKING_PAGE_SIZE: u32 = 200;
+/// The most rows [`fetch_full_ranking`] collects, however many players the IR has.
+/// 25 requests at the page size. It keeps the pre-play fetch and the list bounded.
+pub(crate) const FULL_RANKING_MAX_ROWS: u32 = 5_000;
+/// The most requests [`fetch_full_ranking`] sends. Guards against a server that keeps
+/// answering `has_more` or repeats rows.
+const FULL_RANKING_MAX_PAGES: u32 = 40;
+
+/// Fetches the whole global ranking of a chart, paging while the IR reports more rows.
+///
+/// Read only (GET, or the read-only ranking POST of BMS-IR). It follows the rows the IR
+/// returns (not the requested size) so a server with a smaller page limit still works, and
+/// stops at [`FULL_RANKING_MAX_ROWS`] rows. rianIR returns every row in one response and
+/// Bokutachi caps at its own limit, so those are one request.
+pub(crate) async fn fetch_full_ranking(
+    query: &ChartRankingQuery,
+) -> anyhow::Result<IrRankingResult> {
+    let single_response = crate::ir::rian_ir::is_rian_ir_provider(&query.provider)
+        || crate::ir::bokutachi::is_provider(&query.provider);
+    let page_size = if single_response {
+        // rianIR: the response holds every row; Bokutachi clamps this to its own limit.
+        FULL_RANKING_MAX_ROWS
+    } else {
+        FULL_RANKING_PAGE_SIZE
+    };
+    collect_full_ranking(!single_response, |offset| {
+        fetch_ranking_page(query, IrRankingScope::Global, page_size, offset, FULL_RANKING_MAX_ROWS)
+    })
+    .await
+}
+
+/// Joins pages from `fetch_page(offset)` into one result. See [`fetch_full_ranking`].
+pub(crate) async fn collect_full_ranking<F, Fut>(
+    paged: bool,
+    mut fetch_page: F,
+) -> anyhow::Result<IrRankingResult>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<IrRankingResult>>,
+{
+    let mut merged = fetch_page(0).await?;
+    if !paged {
+        return Ok(merged);
+    }
+    let mut seen: std::collections::HashSet<String> =
+        merged.ranking.entries.iter().map(|entry| entry.player.id.clone()).collect();
+    let mut pages = 1;
+    let mut next_offset = next_page_offset(&merged, 0);
+    let mut more = next_offset > 0 && page_has_more(&merged, next_offset);
+    while more && pages < FULL_RANKING_MAX_PAGES && next_offset < FULL_RANKING_MAX_ROWS {
+        let page = fetch_page(next_offset).await?;
+        pages += 1;
+        let advanced = next_page_offset(&page, next_offset);
+        more = advanced > next_offset && page_has_more(&page, advanced);
+        next_offset = advanced;
+        if merged.ranking.self_summary.is_none() {
+            merged.ranking.self_summary = page.ranking.self_summary;
+        }
+        // The IR appends the player's own row to every page; keep one row per player.
+        merged
+            .ranking
+            .entries
+            .extend(page.ranking.entries.into_iter().filter(|e| seen.insert(e.player.id.clone())));
+    }
+    // Rows stay in rank order; the own row the IR appended to an early page moves to its place.
+    merged.ranking.entries.sort_by_key(|entry| entry.rank);
+    merged.ranking.entries.truncate(FULL_RANKING_MAX_ROWS as usize);
+    if let Some(pagination) = merged.ranking.pagination.as_mut() {
+        pagination.offset = 0;
+        pagination.limit = merged.ranking.entries.len() as u32;
+        pagination.has_more =
+            pagination.total.is_some_and(|total| (merged.ranking.entries.len() as u32) < total);
+    }
+    Ok(merged)
+}
+
+/// The offset after `page`, which was requested at `offset`. Uses the page size the IR
+/// applied (it may be smaller than asked); without one, the rows returned. An extra row
+/// the IR appends for the player's own record does not move the offset.
+fn next_page_offset(page: &IrRankingResult, offset: u32) -> u32 {
+    let applied = page
+        .ranking
+        .pagination
+        .map(|pagination| pagination.limit)
+        .filter(|limit| *limit > 0)
+        .unwrap_or(page.ranking.entries.len() as u32);
+    let rows = (page.ranking.entries.len() as u32).min(applied);
+    offset.saturating_add(rows)
+}
+
+/// Whether rows remain after the first `fetched` rows, by what the IR reported.
+fn page_has_more(page: &IrRankingResult, fetched: u32) -> bool {
+    match page.ranking.pagination {
+        Some(pagination) => match pagination.total {
+            Some(total) => fetched < total,
+            None => pagination.has_more,
+        },
+        None => false,
+    }
+}
+
+async fn fetch_ranking_page(
+    query: &ChartRankingQuery,
+    scope: IrRankingScope,
+    limit: u32,
+    offset: u32,
+    rian_cap: u32,
+) -> anyhow::Result<IrRankingResult> {
     let guard = super::folder_privacy::RequestPrivacy::Chart {
         profile_root: query.profile_root.clone(),
         local_score_id: query.local_score_id,
@@ -168,7 +280,7 @@ pub(crate) async fn fetch_ranking_with_limit(
                 &query.chart_sha256_hex,
                 crate::ir::rian_ir::body_for_rule_mode(query.rule_mode),
                 scope,
-                limit.min(crate::ir::rian_ir::RIAN_IR_RANKING_LIMIT),
+                limit.min(rian_cap),
                 credentials.as_ref().map(|credentials| credentials.account_id.as_str()),
             )
             .await;
@@ -188,7 +300,7 @@ pub(crate) async fn fetch_ranking_with_limit(
                     double_option: query.double_option,
                     rule_mode: query.rule_mode,
                     limit,
-                    offset: 0,
+                    offset,
                 },
                 &credentials.account_id,
                 &credentials.access_token,
@@ -213,7 +325,7 @@ pub(crate) async fn fetch_ranking_with_limit(
                 double_option: query.double_option,
                 rule_mode: query.rule_mode,
                 limit,
-                offset: 0,
+                offset,
             },
         )
         .await
@@ -244,4 +356,181 @@ fn now_unix_seconds() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod full_ranking_tests {
+    use super::*;
+    use crate::ir::types::{
+        IrRankingBody, IrRankingChartRef, IrRankingEntry, IrRankingPagination, IrRankingPlayer,
+        IrRankingScore, IrRankingSelfRef,
+    };
+    use std::cell::RefCell;
+
+    fn entry(rank: u32) -> IrRankingEntry {
+        IrRankingEntry {
+            rank,
+            scope_rank: None,
+            player: IrRankingPlayer {
+                id: format!("p{rank}"),
+                display_name: format!("player {rank}"),
+            },
+            score: IrRankingScore {
+                score_id: None,
+                clear: "Hard".to_string(),
+                ex_score: 10_000u32.saturating_sub(rank),
+                max_combo: 1,
+                min_bp: 0,
+                min_cb: 0,
+                gauge: None,
+                arrange_1p: None,
+                arrange_2p: None,
+                random_seed: None,
+                seed_scheme: None,
+                double_option: None,
+                verification: None,
+                judges: None,
+                device_type: None,
+                played_at: None,
+            },
+        }
+    }
+
+    /// A server with `total` rows that serves at most `server_max` rows per page and, like
+    /// the BMZ IR, appends the player's own row (rank `self_rank`) when it is off the page.
+    fn page(
+        total: u32,
+        offset: u32,
+        requested: u32,
+        server_max: u32,
+        self_rank: Option<u32>,
+    ) -> IrRankingResult {
+        let limit = requested.min(server_max);
+        let end = (offset + limit).min(total);
+        let mut entries: Vec<_> = (offset + 1..=end).map(entry).collect();
+        if let Some(rank) = self_rank.filter(|rank| *rank > end || *rank <= offset) {
+            entries.push(entry(rank));
+        }
+        IrRankingResult {
+            chart: IrRankingChartRef { sha256: "00".repeat(32) },
+            ranking: IrRankingBody {
+                scope: IrRankingScope::Global,
+                entries,
+                clear_rate: None,
+                self_summary: self_rank.map(|rank| IrRankingSelfRef { rank, score_id: None }),
+                pagination: Some(IrRankingPagination {
+                    limit,
+                    offset,
+                    total: Some(total),
+                    has_more: offset + limit < total,
+                }),
+            },
+        }
+    }
+
+    async fn collect(
+        total: u32,
+        server_max: u32,
+        self_rank: Option<u32>,
+    ) -> (IrRankingResult, Vec<u32>) {
+        let offsets = RefCell::new(Vec::new());
+        let result = collect_full_ranking(true, |offset| {
+            offsets.borrow_mut().push(offset);
+            let result = page(total, offset, FULL_RANKING_PAGE_SIZE, server_max, self_rank);
+            async move { Ok(result) }
+        })
+        .await
+        .unwrap();
+        (result, offsets.into_inner())
+    }
+
+    fn ranks(result: &IrRankingResult) -> Vec<u32> {
+        result.ranking.entries.iter().map(|entry| entry.rank).collect()
+    }
+
+    #[tokio::test]
+    async fn pages_until_every_row_is_collected() {
+        let (result, offsets) = collect(450, 200, None).await;
+        assert_eq!(offsets, [0, 200, 400]);
+        assert_eq!(ranks(&result), (1..=450).collect::<Vec<_>>());
+        let pagination = result.ranking.pagination.unwrap();
+        assert_eq!((pagination.total, pagination.has_more), (Some(450), false));
+    }
+
+    #[tokio::test]
+    async fn a_short_ranking_is_one_request() {
+        let (result, offsets) = collect(37, 200, None).await;
+        assert_eq!(offsets, [0]);
+        assert_eq!(result.ranking.entries.len(), 37);
+    }
+
+    #[tokio::test]
+    async fn a_smaller_server_page_limit_is_followed() {
+        let (result, offsets) = collect(250, 100, None).await;
+        assert_eq!(offsets, [0, 100, 200]);
+        assert_eq!(ranks(&result), (1..=250).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn the_appended_own_row_is_kept_once_and_does_not_shift_pages() {
+        let (result, offsets) = collect(450, 200, Some(430)).await;
+        assert_eq!(offsets, [0, 200, 400]);
+        assert_eq!(ranks(&result), (1..=450).collect::<Vec<_>>());
+        assert_eq!(result.ranking.self_summary.unwrap().rank, 430);
+        // A player ranked below the first page is on it exactly once.
+        let (low, _) = collect(450, 200, Some(449)).await;
+        assert_eq!(low.ranking.entries.iter().filter(|e| e.player.id == "p449").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn collection_stops_at_the_row_cap() {
+        let (result, offsets) = collect(FULL_RANKING_MAX_ROWS * 2, 200, None).await;
+        assert_eq!(result.ranking.entries.len(), FULL_RANKING_MAX_ROWS as usize);
+        assert_eq!(offsets.len(), (FULL_RANKING_MAX_ROWS / FULL_RANKING_PAGE_SIZE) as usize);
+        let pagination = result.ranking.pagination.unwrap();
+        assert!(pagination.has_more);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_advances_does_not_loop() {
+        // Always the same empty page that claims more rows exist.
+        let calls = RefCell::new(0);
+        let result = collect_full_ranking(true, |_| {
+            *calls.borrow_mut() += 1;
+            let mut result = page(1000, 0, 200, 200, None);
+            result.ranking.entries.clear();
+            async move { Ok(result) }
+        })
+        .await
+        .unwrap();
+        assert!(result.ranking.entries.is_empty());
+        assert_eq!(calls.into_inner(), 1);
+    }
+
+    #[tokio::test]
+    async fn unpaged_providers_make_one_request() {
+        let calls = RefCell::new(0);
+        let result = collect_full_ranking(false, |_| {
+            *calls.borrow_mut() += 1;
+            let result = page(300, 0, 100, 100, None);
+            async move { Ok(result) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls.into_inner(), 1);
+        assert_eq!(result.ranking.entries.len(), 100);
+    }
+
+    #[tokio::test]
+    async fn a_failed_page_fails_the_whole_fetch() {
+        let result = collect_full_ranking(true, |offset| async move {
+            if offset == 0 {
+                Ok(page(450, 0, 200, 200, None))
+            } else {
+                Err(anyhow::anyhow!("offline"))
+            }
+        })
+        .await;
+        assert!(result.is_err());
+    }
 }

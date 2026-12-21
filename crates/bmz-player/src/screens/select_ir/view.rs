@@ -367,13 +367,20 @@ impl SelectIrRanking {
     }
 
     /// プレイ開始前に取得済みのIR一覧。取得できていなければ None。通信はしない。
+    /// 全件の取得（[`Self::request_full_ranking`]）が済んでいればそれを、
+    /// 済んでいなければ選曲で取得した一覧（上位200件）を使う。
     pub fn play_ir_ranking_for(
         &self,
         ir_config: &IrConfig,
         selected: Option<[u8; 32]>,
     ) -> Option<bmz_render::snapshot::PlayIrRanking> {
         enabled_provider(ir_config)?;
-        let ranking = self.cache.get(&selected?)?.global_ranking.as_ref()?;
+        let selected = selected?;
+        let ranking = self
+            .full_cache
+            .get(&selected)
+            .and_then(Option::as_ref)
+            .or_else(|| self.cache.get(&selected)?.global_ranking.as_ref())?;
         Some(bmz_render::snapshot::PlayIrRanking {
             entries: ranking
                 .entries
@@ -405,6 +412,8 @@ impl SelectIrRanking {
     /// ログイン状態が変わったとき等にキャッシュを破棄する。
     pub fn clear(&mut self) {
         self.cache.clear();
+        self.full_cache.clear();
+        self.cancel_full_ranking();
         self.in_flight = None;
         self.pending = None;
         self.course_cache.clear();

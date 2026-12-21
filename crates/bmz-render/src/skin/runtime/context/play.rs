@@ -243,12 +243,21 @@ impl SkinContext {
             document
                 .all_destinations(&enabled_options)
                 .into_iter()
-                .filter(|destination| destination.timer == Some(timer))
                 .filter_map(|destination| {
-                    flatten_dst_entries(&destination.dst, &enabled_options)
-                        .into_iter()
-                        .map(|frame| frame.time.unwrap_or(0))
-                        .max()
+                    // A Skin Scene runs on its own `timer`, and lasts one cycle of its clip.
+                    let scene = document.loaded_scenes.get(destination.id.as_str());
+                    let scene_ms = scene
+                        .filter(|scene| scene.definition.timer == Some(timer))
+                        .map_or(0, |scene| scene.cycle_ms());
+                    let destination_ms = if destination.timer == Some(timer) {
+                        flatten_dst_entries(&destination.dst, &enabled_options)
+                            .into_iter()
+                            .map(|frame| frame.time.unwrap_or(0))
+                            .max()
+                    } else {
+                        None
+                    };
+                    destination_ms.into_iter().chain((scene_ms > 0).then_some(scene_ms)).max()
                 })
                 .max()
                 .unwrap_or(0)

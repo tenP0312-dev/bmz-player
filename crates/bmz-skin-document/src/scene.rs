@@ -69,6 +69,26 @@ pub struct LoadedScene {
     pub texture_requests: Vec<String>,
 }
 
+impl LoadedScene {
+    /// 1 周のミリ秒（`scenes[].cycle`、0 なら Scene の `duration`）を、`playbackRate` で割ったもの。
+    /// 時計が止まる・逆に進む定義では 0。
+    pub fn cycle_ms(&self) -> i32 {
+        let rate = f64::from(self.definition.playback_rate);
+        if !(rate.is_finite() && rate > 0.0) {
+            return 0;
+        }
+        let ticks_per_second = self.document.timebase.ticks_per_second;
+        let cycle_ms = if self.definition.cycle > 0 {
+            f64::from(self.definition.cycle)
+        } else if ticks_per_second > 0 {
+            self.document.duration as f64 * 1000.0 / ticks_per_second as f64
+        } else {
+            0.0
+        };
+        (cycle_ms / rate).ceil().clamp(0.0, f64::from(i32::MAX)) as i32
+    }
+}
+
 /// Scene の texture を、通常の `source` として読み込むときの id。ファイルのパス（スキンからの相対）で決まるので、
 /// 同じ画像を使う複数の Scene（と texture）は 1 つの source を共有し、画像は 1 回だけ読み込まれる。
 pub fn scene_texture_source_id(request: &str) -> String {

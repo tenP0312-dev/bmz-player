@@ -227,6 +227,36 @@ impl CanvasViewport {
         }
     }
 
+    /// Whether a canvas rect (normalized, before `transform_rect`) spans the whole canvas.
+    /// A fade or backdrop written to cover the screen then also has to cover the
+    /// letterbox / pillarbox bands, where oversized skin parts stay visible.
+    pub(super) fn covers_canvas(rect: Rect) -> bool {
+        const EPSILON: f32 = 1.0e-4;
+        rect.width > 0.0
+            && rect.height > 0.0
+            && rect.x <= EPSILON
+            && rect.y <= EPSILON
+            && rect.x + rect.width >= 1.0 - EPSILON
+            && rect.y + rect.height >= 1.0 - EPSILON
+    }
+
+    /// Grows a transformed rect to the whole surface. A rect already past the surface
+    /// edge keeps its extent.
+    pub(super) fn extend_to_surface(rect: Rect) -> Rect {
+        let left = rect.x.min(0.0);
+        let top = rect.y.min(0.0);
+        let right = (rect.x + rect.width).max(1.0);
+        let bottom = (rect.y + rect.height).max(1.0);
+        Rect { x: left, y: top, width: right - left, height: bottom - top }
+    }
+
+    /// [`Self::transform_rect`] for a draw that covers the whole canvas: the result also
+    /// covers the bands outside the canvas.
+    pub(super) fn transform_cover_rect(self, rect: Rect) -> Rect {
+        let transformed = self.transform_rect(rect);
+        if Self::covers_canvas(rect) { Self::extend_to_surface(transformed) } else { transformed }
+    }
+
     pub(super) fn surface_to_canvas_point(self, x: f32, y: f32) -> Option<(f32, f32)> {
         let right = self.rect.x + self.rect.width;
         let bottom = self.rect.y + self.rect.height;

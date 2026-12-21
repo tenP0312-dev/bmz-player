@@ -165,7 +165,7 @@ fn plan_geometry_applies_canvas_viewport_to_images() {
     let plan = DrawPlan {
         clear: Color::rgb(0.0, 0.0, 0.0),
         commands: vec![DrawCommand::Image {
-            rect: Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+            rect: Rect { x: 0.0, y: 0.0, width: 1.0, height: 0.9 },
             uv: UvRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
             source_size: None,
             texture: TextureId(0),
@@ -188,7 +188,91 @@ fn plan_geometry_applies_canvas_viewport_to_images() {
     assert_approx(floats[0], 0.0);
     assert_approx(floats[1], 0.21875);
     assert_approx(floats[2], 1.0);
-    assert_approx(floats[3], 0.5625);
+    assert_approx(floats[3], 0.5625 * 0.9);
+}
+
+fn pillarbox_viewport() -> (SurfaceSize, CanvasViewport) {
+    // 1920x1050 shows a 1920x1080 skin pillarboxed.
+    let surface = SurfaceSize { width: 1920, height: 1050 };
+    let viewport = CanvasViewport::from_policy(
+        surface,
+        CanvasRenderPolicy {
+            fit_mode: CanvasFitMode::Contain,
+            canvas_size: Some(CanvasSize { width: 1920, height: 1080 }),
+        },
+    );
+    assert!(viewport.rect.x > 0.0);
+    (surface, viewport)
+}
+
+fn rect_floats(plan: &DrawPlan, surface: SurfaceSize, viewport: CanvasViewport) -> Vec<f32> {
+    let geometry = encode_plan_geometry_with_rect_batch_resolver(
+        plan,
+        &TextFrame::default(),
+        surface,
+        viewport,
+        &mut |_, _| None,
+    );
+    geometry.rects.as_chunks::<4>().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect()
+}
+
+#[test]
+fn full_canvas_rect_also_covers_the_pillarbox_bands() {
+    let (surface, viewport) = pillarbox_viewport();
+    let plan = |rect| DrawPlan {
+        clear: Color::rgb(0.0, 0.0, 0.0),
+        commands: vec![DrawCommand::Rect { rect, color: Color::rgb(0.0, 0.0, 0.0) }],
+    };
+
+    let full =
+        rect_floats(&plan(Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }), surface, viewport);
+    assert_approx(full[0], 0.0);
+    assert_approx(full[1], 0.0);
+    assert_approx(full[2], 1.0);
+    assert_approx(full[3], 1.0);
+
+    // A part that only nearly covers the canvas stays inside it.
+    let part =
+        rect_floats(&plan(Rect { x: 0.0, y: 0.0, width: 0.9, height: 1.0 }), surface, viewport);
+    assert_approx(part[0], viewport.rect.x);
+    assert_approx(part[2], 0.9 * viewport.rect.width);
+
+    // A part wider than the canvas keeps its own extent.
+    let wide =
+        rect_floats(&plan(Rect { x: -0.5, y: 0.0, width: 2.0, height: 1.0 }), surface, viewport);
+    assert!(wide[0] < 0.0 && wide[0] + wide[2] > 1.0);
+}
+
+#[test]
+fn full_canvas_image_covers_the_bands_without_stretching_its_uv() {
+    let (surface, viewport) = pillarbox_viewport();
+    let plan = DrawPlan {
+        clear: Color::rgb(0.0, 0.0, 0.0),
+        commands: vec![DrawCommand::Image {
+            rect: Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+            uv: UvRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+            source_size: None,
+            texture: TextureId(0),
+            tint: Color::rgb(1.0, 1.0, 1.0),
+            blend: BlendMode::Normal,
+            sampling: crate::plan::ImageSampling::Nearest,
+        }],
+    };
+    let geometry = encode_plan_geometry_with_rect_batch_resolver(
+        &plan,
+        &TextFrame::default(),
+        surface,
+        viewport,
+        &mut |_, _| None,
+    );
+    let floats: Vec<f32> =
+        geometry.images.as_chunks::<4>().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect();
+    assert_approx(floats[0], 0.0);
+    assert_approx(floats[2], 1.0);
+    // The first four floats are the rect; the UV follows. It spans more than 0..1 by
+    // exactly the bands' share, so the picture keeps its scale.
+    let uv_width = floats[6];
+    assert_approx(uv_width, 1.0 / viewport.rect.width);
 }
 
 #[test]

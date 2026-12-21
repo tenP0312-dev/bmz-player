@@ -98,8 +98,14 @@ impl WinitApp {
         )
     }
 
+    /// How long the FAILED close animation (TIMER_FAILED = 3) is kept. beatoraja waits for the
+    /// header `close`; a skin whose close animation is longer than that declaration
+    /// would be cut off, so BMZ also waits for the timer 3 animation to finish.
     pub(super) fn play_close_duration(&self) -> Duration {
-        skin_duration_ms(self.renderer.play_skin_document().map(|d| d.close).unwrap_or(0))
+        play_close_duration_for_skin(
+            self.renderer.play_skin_document().map(|d| d.close).unwrap_or(0),
+            self.renderer.play_skin_timer_animation_duration_ms(3),
+        )
     }
 
     pub(super) fn result_input_ready(&self) -> bool {
@@ -124,6 +130,10 @@ impl WinitApp {
 /// `fadeout` 宣言だけを状態遷移の待ち時間に使う。
 pub(super) fn practice_play_fadeout_duration_for_skin(declared_ms: i32) -> Duration {
     skin_duration_ms(declared_ms.max(0))
+}
+
+pub(super) fn play_close_duration_for_skin(declared_ms: i32, timer_animation_ms: i32) -> Duration {
+    skin_duration_ms(declared_ms.max(timer_animation_ms).max(0))
 }
 
 pub(super) fn play_fadeout_duration_for_skin(

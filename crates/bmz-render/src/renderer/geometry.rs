@@ -526,7 +526,7 @@ pub(super) fn encode_plan_geometry_into(
             }
             DrawCommand::Rect { rect, color } => {
                 let start = rects.len();
-                let rect = canvas_viewport.transform_rect(*rect);
+                let rect = canvas_viewport.transform_cover_rect(*rect);
                 if !visible_rect(rect) || !visible_alpha(color.a) {
                     continue;
                 }
@@ -607,10 +607,19 @@ pub(super) fn encode_plan_geometry_into(
             }
             DrawCommand::Image { rect, uv, source_size, texture, tint, blend, sampling } => {
                 let start = images.len();
-                let rect = canvas_viewport.transform_rect(*rect);
-                if !visible_rect(rect) || !visible_alpha(tint.a) {
+                let transformed = canvas_viewport.transform_rect(*rect);
+                if !visible_rect(transformed) || !visible_alpha(tint.a) {
                     continue;
                 }
+                // A full-canvas image (a fade-to-black, a backdrop) also covers the bands
+                // outside the canvas. The UV grows with it so the image is not stretched.
+                let (rect, uv) = if CanvasViewport::covers_canvas(*rect) {
+                    let covered = CanvasViewport::extend_to_surface(transformed);
+                    (covered, extend_uv(*uv, transformed, covered))
+                } else {
+                    (transformed, *uv)
+                };
+                let uv = &uv;
                 let sampling = image_sampling_for_size(
                     *sampling,
                     *blend,
@@ -785,6 +794,17 @@ fn push_or_extend_mesh(
         return;
     }
     steps.push(DrawStep::Mesh { texture, sampling, blend, range });
+}
+
+/// The UV that keeps an image's mapping when its rect grows from `from` to `to`.
+fn extend_uv(uv: UvRect, from: Rect, to: Rect) -> UvRect {
+    let (uv_per_x, uv_per_y) = (uv.width / from.width, uv.height / from.height);
+    UvRect {
+        x: uv.x + (to.x - from.x) * uv_per_x,
+        y: uv.y + (to.y - from.y) * uv_per_y,
+        width: to.width * uv_per_x,
+        height: to.height * uv_per_y,
+    }
 }
 
 pub(super) fn visible_rect(rect: Rect) -> bool {

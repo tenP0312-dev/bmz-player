@@ -397,7 +397,8 @@ use crate::app::result_flow_ending::{
     play_ending_waits_for_exit_hold,
 };
 use crate::app::result_flow_timing::{
-    play_fadeout_duration_for_skin, practice_play_fadeout_duration_for_skin,
+    play_close_duration_for_skin, play_fadeout_duration_for_skin,
+    practice_play_fadeout_duration_for_skin,
 };
 
 #[test]
@@ -471,6 +472,16 @@ fn play_fadeout_duration_uses_skin_timer_or_black_fallback() {
     );
     assert_eq!(play_fadeout_duration_for_skin(300, 0), Duration::from_millis(300));
     assert_eq!(play_fadeout_duration_for_skin(300, 700), Duration::from_millis(700));
+}
+
+#[test]
+fn play_close_duration_waits_for_the_failed_close_animation() {
+    assert_eq!(play_close_duration_for_skin(0, 0), Duration::ZERO);
+    assert_eq!(play_close_duration_for_skin(500, 0), Duration::from_millis(500));
+    // A close animation longer than the header `close` is not cut off.
+    assert_eq!(play_close_duration_for_skin(500, 2000), Duration::from_millis(2000));
+    assert_eq!(play_close_duration_for_skin(1500, 800), Duration::from_millis(1500));
+    assert_eq!(play_close_duration_for_skin(-1, -5), Duration::ZERO);
 }
 
 #[test]

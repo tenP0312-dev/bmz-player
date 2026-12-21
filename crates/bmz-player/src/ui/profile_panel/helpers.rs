@@ -180,6 +180,39 @@ pub(in crate::ui) fn hs_fix_label(value: HsFixConfig) -> &'static str {
     }
 }
 
+pub(in crate::ui) fn ghost_target_label(value: GhostTargetConfig) -> String {
+    match value {
+        GhostTargetConfig::Off => "OFF".to_string(),
+        GhostTargetConfig::Target => "TARGET".to_string(),
+        GhostTargetConfig::MyBest => "MY BEST".to_string(),
+        GhostTargetConfig::Option(option) => target_label(option),
+    }
+}
+
+/// The values ghost 2 / ghost 3 can take: OFF, TARGET, MY BEST, then the TARGET list.
+pub(in crate::ui) fn ghost_target_candidates() -> Vec<GhostTargetConfig> {
+    let mut values =
+        vec![GhostTargetConfig::Off, GhostTargetConfig::Target, GhostTargetConfig::MyBest];
+    values.extend(
+        [
+            TargetOptionConfig::RankA,
+            TargetOptionConfig::RankAaMinus,
+            TargetOptionConfig::RankAa,
+            TargetOptionConfig::RankAaaMinus,
+            TargetOptionConfig::RankAaa,
+            TargetOptionConfig::RankMaxMinus,
+            TargetOptionConfig::Max,
+            TargetOptionConfig::RankNext,
+            TargetOptionConfig::IrTop,
+            TargetOptionConfig::IrNext,
+            TargetOptionConfig::RivalTop,
+            TargetOptionConfig::RivalNext,
+        ]
+        .map(GhostTargetConfig::Option),
+    );
+    values
+}
+
 pub(in crate::ui) fn target_label(value: TargetOptionConfig) -> String {
     match value {
         TargetOptionConfig::None => "NONE".to_string(),

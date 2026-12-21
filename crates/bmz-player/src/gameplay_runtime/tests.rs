@@ -247,6 +247,7 @@ fn config(session: &GameSession, probe: Arc<RuntimeProbe>) -> RuntimeRenderConfi
         best_ex_score: None,
         best_ghost: None,
         effective_target: None,
+        play_ir: Default::default(),
         target: String::new(),
         applied_arrange: AppliedArrange::default(),
         source_ln_profile: crate::ln_policy::ChartLnProfile::from_chart(&session.chart),
@@ -350,6 +351,41 @@ fn hispeed_animation_duration_changes_reach_the_running_worker_without_restart()
     );
     assert!((frame.render_snapshot.visible_notes[Lane::Key1.index()][0].y - 0.1).abs() < 1e-6);
     assert_eq!(client.generation, generation);
+    client.shutdown();
+}
+
+#[test]
+fn runtime_publishes_the_ir_list_and_ghost_targets_from_the_first_frame() {
+    use bmz_render::snapshot::{PlayGhostTarget, PlayIrDisplay, PlayIrRanking, PlayIrRankingEntry};
+    let session = prepared(SharedInputBackend::default());
+    let audio = AudioEngineHandle::new(AudioEngine::new(1_000_000));
+    let mut render_config = config(&session, Arc::new(RuntimeProbe::default()));
+    render_config.play_ir = PlayIrDisplay {
+        ranking: Some(Arc::new(PlayIrRanking {
+            entries: vec![PlayIrRankingEntry {
+                rank: 1,
+                name: "Alpha".to_string(),
+                ex_score: 190,
+                is_self: false,
+            }],
+            total: 1,
+            self_registered: false,
+        })),
+        ghosts: [Some(PlayGhostTarget { name: "MY BEST".to_string(), ex_score: 150 }), None],
+    };
+    let expected = render_config.play_ir.clone();
+    let mut client = GameplayClient::new(session);
+    client.start(audio, render_config).unwrap();
+
+    let initial = &client.latest_frame.as_ref().unwrap().render_snapshot;
+    assert_eq!(initial.play_ir_ranking, expected.ranking);
+    assert_eq!(initial.play_ghost_targets, expected.ghosts);
+
+    let published = client.worker.as_ref().unwrap().latest.clone();
+    wait_until(|| published.lock().unwrap().is_some());
+    let frame = client.poll().unwrap();
+    assert_eq!(frame.render_snapshot.play_ir_ranking, expected.ranking);
+    assert_eq!(frame.render_snapshot.play_ghost_targets, expected.ghosts);
     client.shutdown();
 }
 

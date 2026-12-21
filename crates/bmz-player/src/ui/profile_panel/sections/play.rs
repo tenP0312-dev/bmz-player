@@ -319,6 +319,38 @@ pub(in crate::ui::profile_panel) fn build_profile_layout_section(
             })
             .response
             .info_entry(tr!(text, "profile-play-target"), SettingsEntryId::Target);
+        for (id, label_key, entry, get, set) in [
+            (
+                "profile_ghost2",
+                "profile-play-ghost2",
+                SettingsEntryId::Ghost2Target,
+                profile.play.ghost2_target,
+                0,
+            ),
+            (
+                "profile_ghost3",
+                "profile-play-ghost3",
+                SettingsEntryId::Ghost3Target,
+                profile.play.ghost3_target,
+                1,
+            ),
+        ] {
+            let mut value = get;
+            egui::ComboBox::new(id, text.text(label_key))
+                .selected_text(ghost_target_label(value))
+                .show_ui(ui, |ui| {
+                    for candidate in ghost_target_candidates() {
+                        ui.selectable_value(&mut value, candidate, ghost_target_label(candidate));
+                    }
+                })
+                .response
+                .info_entry(text.text(label_key), entry);
+            if set == 0 {
+                profile.play.ghost2_target = value;
+            } else {
+                profile.play.ghost3_target = value;
+            }
+        }
         egui::ComboBox::from_label("BGA")
             .selected_text(bga_mode_label(profile.play.bga))
             .show_ui(ui, |ui| {

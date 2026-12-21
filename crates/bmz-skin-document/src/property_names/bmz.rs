@@ -9,17 +9,30 @@ use crate::{
     SKIN_OPTION_BMZ_DIFFICULTY_TABLES_VISIBLE, SKIN_OPTION_BMZ_FRONT_ITEM_AVAILABLE_BASE,
     SKIN_OPTION_BMZ_FRONT_ITEM_SELECTED_BASE, SKIN_OPTION_BMZ_FRONT_MODE_SELECT,
     SKIN_OPTION_BMZ_FRONT_NOTICE_VISIBLE, SKIN_OPTION_BMZ_FRONT_TITLE,
-    SKIN_OPTION_BMZ_SYSTEM_MESSAGE_VISIBLE, SKIN_REF_BMZ_FRONT_CURSOR,
-    SKIN_REF_BMZ_FRONT_ITEM_COUNT, SKIN_REF_BMZ_FRONT_STAGE, SKIN_REF_BMZ_SELECT_MODE_INDEX,
+    SKIN_OPTION_BMZ_GHOST2_ACTIVE, SKIN_OPTION_BMZ_GHOST3_ACTIVE,
+    SKIN_OPTION_BMZ_PLAY_IR_AVAILABLE, SKIN_OPTION_BMZ_SYSTEM_MESSAGE_VISIBLE,
+    SKIN_REF_BMZ_FRONT_CURSOR, SKIN_REF_BMZ_FRONT_ITEM_COUNT, SKIN_REF_BMZ_FRONT_STAGE,
+    SKIN_REF_BMZ_GHOST2_DIFF, SKIN_REF_BMZ_GHOST2_EX, SKIN_REF_BMZ_GHOST2_TARGET_EX,
+    SKIN_REF_BMZ_GHOST3_DIFF, SKIN_REF_BMZ_GHOST3_EX, SKIN_REF_BMZ_GHOST3_TARGET_EX,
+    SKIN_REF_BMZ_PLAY_IR_RANK, SKIN_REF_BMZ_PLAY_IR_TOTAL, SKIN_REF_BMZ_SELECT_MODE_INDEX,
     SKIN_TEXT_BMZ_CHART_MISS_TEXT, SKIN_TEXT_BMZ_CHART_TEXT, SKIN_TEXT_BMZ_DIFFICULTY_TABLE_1,
     SKIN_TEXT_BMZ_DIFFICULTY_TABLES_TEXT, SKIN_TEXT_BMZ_FRONT_HEADING, SKIN_TEXT_BMZ_FRONT_HINT,
     SKIN_TEXT_BMZ_FRONT_ITEM_DESCRIPTION_BASE, SKIN_TEXT_BMZ_FRONT_ITEM_LABEL_BASE,
     SKIN_TEXT_BMZ_FRONT_ITEM_STATUS_BASE, SKIN_TEXT_BMZ_FRONT_NOTICE,
-    SKIN_TEXT_BMZ_FRONT_PRESS_ANY, SKIN_TEXT_BMZ_FRONT_VERSION, SKIN_TEXT_BMZ_SYSTEM_MESSAGE,
+    SKIN_TEXT_BMZ_FRONT_PRESS_ANY, SKIN_TEXT_BMZ_FRONT_VERSION, SKIN_TEXT_BMZ_GHOST2_NAME,
+    SKIN_TEXT_BMZ_GHOST3_NAME, SKIN_TEXT_BMZ_SYSTEM_MESSAGE,
 };
 
 const INTEGER_NAMES: &[(&str, i32)] = &[
     ("bmz_select_mode_index", SKIN_REF_BMZ_SELECT_MODE_INDEX),
+    ("bmz_play_ir_rank", SKIN_REF_BMZ_PLAY_IR_RANK),
+    ("bmz_play_ir_total", SKIN_REF_BMZ_PLAY_IR_TOTAL),
+    ("bmz_ghost2_ex", SKIN_REF_BMZ_GHOST2_EX),
+    ("bmz_ghost2_diff", SKIN_REF_BMZ_GHOST2_DIFF),
+    ("bmz_ghost2_target_ex", SKIN_REF_BMZ_GHOST2_TARGET_EX),
+    ("bmz_ghost3_ex", SKIN_REF_BMZ_GHOST3_EX),
+    ("bmz_ghost3_diff", SKIN_REF_BMZ_GHOST3_DIFF),
+    ("bmz_ghost3_target_ex", SKIN_REF_BMZ_GHOST3_TARGET_EX),
     ("bmz_front_cursor", SKIN_REF_BMZ_FRONT_CURSOR),
     ("bmz_front_item_count", SKIN_REF_BMZ_FRONT_ITEM_COUNT),
     ("bmz_front_stage", SKIN_REF_BMZ_FRONT_STAGE),
@@ -86,6 +99,8 @@ const STRING_NAMES: &[(&str, i32)] = &[
     ("bmz_chart_miss_text", SKIN_TEXT_BMZ_CHART_MISS_TEXT),
     ("bmz_chart_text", SKIN_TEXT_BMZ_CHART_TEXT),
     ("bmz_system_message", SKIN_TEXT_BMZ_SYSTEM_MESSAGE),
+    ("bmz_ghost2_name", SKIN_TEXT_BMZ_GHOST2_NAME),
+    ("bmz_ghost3_name", SKIN_TEXT_BMZ_GHOST3_NAME),
     ("bmz_front_version", SKIN_TEXT_BMZ_FRONT_VERSION),
     ("bmz_front_notice", SKIN_TEXT_BMZ_FRONT_NOTICE),
     ("bmz_front_press_any", SKIN_TEXT_BMZ_FRONT_PRESS_ANY),
@@ -108,6 +123,9 @@ const BOOLEAN_NAMES: &[(&str, i32)] = &[
     ("bmz_chart_miss_text_active", SKIN_OPTION_BMZ_CHART_MISS_TEXT_ACTIVE),
     ("bmz_chart_text_visible", SKIN_OPTION_BMZ_CHART_TEXT_VISIBLE),
     ("bmz_system_message_visible", SKIN_OPTION_BMZ_SYSTEM_MESSAGE_VISIBLE),
+    ("bmz_play_ir_available", SKIN_OPTION_BMZ_PLAY_IR_AVAILABLE),
+    ("bmz_ghost2_active", SKIN_OPTION_BMZ_GHOST2_ACTIVE),
+    ("bmz_ghost3_active", SKIN_OPTION_BMZ_GHOST3_ACTIVE),
     ("bmz_difficulty_tables_visible", SKIN_OPTION_BMZ_DIFFICULTY_TABLES_VISIBLE),
     ("bmz_front_title", SKIN_OPTION_BMZ_FRONT_TITLE),
     ("bmz_front_mode_select", SKIN_OPTION_BMZ_FRONT_MODE_SELECT),
@@ -184,6 +202,28 @@ mod tests {
             resolve_property_name(PropertyFamily::Boolean, "bmz_difficulty_tables_visible"),
             Some(20_411)
         );
+    }
+
+    #[test]
+    fn resolves_play_ir_ranking_and_ghost_names() {
+        for (family, name, id) in [
+            (PropertyFamily::Integer, "bmz_play_ir_rank", 20_700),
+            (PropertyFamily::Integer, "bmz_play_ir_total", 20_701),
+            (PropertyFamily::Integer, "bmz_ghost2_ex", 20_710),
+            (PropertyFamily::Integer, "bmz_ghost2_diff", 20_711),
+            (PropertyFamily::Integer, "bmz_ghost2_target_ex", 20_712),
+            (PropertyFamily::Integer, "bmz_ghost3_ex", 20_720),
+            (PropertyFamily::Integer, "bmz_ghost3_diff", 20_721),
+            (PropertyFamily::Integer, "bmz_ghost3_target_ex", 20_722),
+            (PropertyFamily::String, "bmz_ghost2_name", 20_700),
+            (PropertyFamily::String, "bmz_ghost3_name", 20_701),
+            (PropertyFamily::Boolean, "bmz_play_ir_available", 20_700),
+            (PropertyFamily::Boolean, "bmz_ghost2_active", 20_701),
+            (PropertyFamily::Boolean, "bmz_ghost3_active", 20_702),
+        ] {
+            assert_eq!(resolve_property_name(family, name), Some(id), "{name}");
+            assert_eq!(resolve_beatoraja_property_name(family, name), None, "{name}");
+        }
     }
 
     #[test]

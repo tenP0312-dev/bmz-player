@@ -258,6 +258,45 @@ pub(super) fn create_main_state_stub(
             lua.create_table()
         })?,
     )?;
+    let probe_for_ir_ranking = probe.clone();
+    table.set(
+        "ir_ranking",
+        lua.create_function(move |lua, _limit: Option<i64>| {
+            let probe = probe_for_ir_ranking
+                .lock()
+                .map_err(|_| mlua::Error::runtime("main_state probe lock poisoned"))?;
+            if probe.inferring {
+                return Err(mlua::Error::runtime("IR ranking requires runtime evaluation"));
+            }
+            lua.create_table()
+        })?,
+    )?;
+    let probe_for_ir_count = probe.clone();
+    table.set(
+        "ir_ranking_count",
+        lua.create_function(move |_, ()| {
+            let probe = probe_for_ir_count
+                .lock()
+                .map_err(|_| mlua::Error::runtime("main_state probe lock poisoned"))?;
+            if probe.inferring {
+                return Err(mlua::Error::runtime("IR ranking requires runtime evaluation"));
+            }
+            Ok(0)
+        })?,
+    )?;
+    let probe_for_ir_entry = probe.clone();
+    table.set(
+        "ir_ranking_entry",
+        lua.create_function(move |_, _index: Option<i64>| {
+            let probe = probe_for_ir_entry
+                .lock()
+                .map_err(|_| mlua::Error::runtime("main_state probe lock poisoned"))?;
+            if probe.inferring {
+                return Err(mlua::Error::runtime("IR ranking requires runtime evaluation"));
+            }
+            Ok(Value::Nil)
+        })?,
+    )?;
     let probe_for_offset = probe.clone();
     table.set(
         "offset",

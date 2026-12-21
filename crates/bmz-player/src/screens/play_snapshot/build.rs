@@ -429,6 +429,8 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         best_ex_score,
         projected_best_ex_score,
         target_ex_score,
+        play_ir_ranking: None,
+        play_ghost_targets: [None, None],
         judge_timing_offset_ms: judge_timing_offset_ms(session),
         judge_timing_auto_adjust: session.input_offset_auto_adjust_enabled,
         main_bpm: session.chart.metadata.initial_bpm,

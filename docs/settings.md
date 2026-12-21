@@ -489,6 +489,17 @@ ONにすると、AUTO SCRATCHやBATTLE ASで自動演奏するスクラッチレ
 - 変更は次のプレイから反映します。リプレイと「同じ配置でリトライ」は、記録時の方法で配置します。
 - どの方法でもスコアの保存条件・IRのスコアの区分は変わりません。
 
+### ゴースト2 / 3
+
+「BMZ メニュー → プレイ → 配置・モード」の「GHOST 2」「GHOST 3」、または「選曲画面の 設定 → プレイ → 配置・モード」の`GHOST 2` / `GHOST 3`で、
+対応スキンのゴースト2・3がペースを比べる相手を選びます。プロファイルごとに`play.ghost2_target` / `play.ghost3_target`へ保存します。
+既定はOFFで、対応していないスキンでは何も変わりません。
+
+- 候補は OFF / TARGET（TARGET設定の対象）/ MY BEST / RANK_A・RANK_AA-・RANK_AA・RANK_AAA-・RANK_AAA・RANK_MAX-・MAX / RANK_NEXT / IR_TOP / IR_NEXT / RIVAL TOP / RIVAL NEXT です。
+- 対象は次のプレイから決まり、プレイ中は変わりません。IR / ライバルの対象は、プレイ開始前に取得済みの値だけを使います。プレイ中にIRへ通信しません。
+- 判定プラグインのプレイでは、IR / ライバル / MY BESTの対象は出しません。固定ランクとRANK_NEXTは出します。スコアを保存しないプレイ（オート・練習等）ではMY BESTを出しません。
+- 判定・スコア・リプレイ・IRの送信には関係しません。スキンへ渡す値の仕様は[PlayのIR順位とゴースト2・3](skin.md#playのir順位とゴースト23bmz拡張)です。
+
 ### H-RANDOMのしきい値
 
 「BMZ メニュー → プレイ → 配置・モード」の「H-RANDOM しきい値」、または「選曲画面の 設定 → プレイ → 配置・モード」の`H-RANDOM THRESHOLD`で、H-RANDOM / ALL-SCRが同じレーンへの連続を避ける間隔を決めます。

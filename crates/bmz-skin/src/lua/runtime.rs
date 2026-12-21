@@ -222,6 +222,13 @@ pub(super) struct LuaAppTimerStart {
 /// detail mode and battle effects).
 const LUA_APP_TIMER_START_JITTER_US: i64 = 2_000;
 
+/// Dispatch operation of `main_state.ir_ranking()` (35 is `difficulty_tables`, 36..39 the
+/// Result API).
+const IR_RANKING_OPERATION: u8 = 40;
+/// `main_state.ir_ranking_count()` and `main_state.ir_ranking_entry(i)`.
+const IR_RANKING_COUNT_OPERATION: u8 = 41;
+const IR_RANKING_ENTRY_OPERATION: u8 = 42;
+
 /// How far an elapsed time may step back within one activation.
 const LUA_APP_TIMER_ELAPSED_JITTER_MS: i32 = 2;
 
@@ -1014,6 +1021,34 @@ impl LuaRuntimeStateScope {
                             }
                             Value::Table(tables)
                         }
+                        IR_RANKING_OPERATION => {
+                            // `ir_ranking(limit)`: best first. No limit returns every row.
+                            let limit = match argument {
+                                Value::Nil => usize::MAX,
+                                other => lua_to_float(&other).max(0.0) as usize,
+                            };
+                            let entries = state.ir_ranking(limit);
+                            let rows = lua.create_table_with_capacity(entries.len(), 0)?;
+                            for (index, entry) in entries.into_iter().take(limit).enumerate() {
+                                rows.raw_set(index + 1, ir_ranking_row(lua, entry)?)?;
+                            }
+                            Value::Table(rows)
+                        }
+                        IR_RANKING_COUNT_OPERATION => {
+                            Value::Integer(state.ir_ranking_len().min(i64::MAX as usize) as i64)
+                        }
+                        IR_RANKING_ENTRY_OPERATION => {
+                            // 1-based; nil outside the list. Builds one row only.
+                            let index = lua_to_float(&argument);
+                            if index >= 1.0 {
+                                match state.ir_ranking_at(index as usize - 1) {
+                                    Some(entry) => Value::Table(ir_ranking_row(lua, entry)?),
+                                    None => Value::Nil,
+                                }
+                            } else {
+                                Value::Nil
+                            }
+                        }
                         RESULT_PANEL => {
                             Value::String(lua.create_string(match state.result_panel() {
                                 Some(1) => "ranking",
@@ -1047,6 +1082,15 @@ impl LuaRuntimeStateScope {
             Ok(run())
         })
     }
+}
+
+fn ir_ranking_row(lua: &Lua, entry: crate::LuaIrRankingEntry<'_>) -> mlua::Result<Table> {
+    let row = lua.create_table_with_capacity(0, 4)?;
+    row.raw_set("rank", entry.rank)?;
+    row.raw_set("name", entry.name)?;
+    row.raw_set("ex_score", entry.ex_score)?;
+    row.raw_set("is_self", entry.is_self)?;
+    Ok(row)
 }
 
 struct RuntimeDispatchGuard<'a> {
@@ -1121,6 +1165,9 @@ pub(super) fn install_runtime_main_state_dispatch(lua: &Lua) -> mlua::Result<Tab
         (33, "volume_key"),
         (34, "volume_bg"),
         (35, "difficulty_tables"),
+        (usize::from(IR_RANKING_OPERATION), "ir_ranking"),
+        (usize::from(IR_RANKING_COUNT_OPERATION), "ir_ranking_count"),
+        (usize::from(IR_RANKING_ENTRY_OPERATION), "ir_ranking_entry"),
     ]) {
         let original: Function =
             main_state.get(if field == "float" { "float_number" } else { field })?;

@@ -151,6 +151,16 @@ pub struct LuaDifficultyTableEntry<'a> {
     pub source_url: &'a str,
 }
 
+/// `main_state.ir_ranking()` の1行（BMZ拡張）。名前は表示用の文字列だけで、
+/// 個人を特定できる追加情報は含めない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LuaIrRankingEntry<'a> {
+    pub rank: u32,
+    pub name: &'a str,
+    pub ex_score: u32,
+    pub is_self: bool,
+}
+
 /// Lua function fields の評価方法。
 ///
 /// `Auto` は推論できる function を宣言的な skin document へ変換し、推論できない
@@ -283,6 +293,18 @@ pub trait LuaMainState {
     fn text(&self, id: i32) -> String;
     fn difficulty_tables(&self) -> Vec<LuaDifficultyTableEntry<'_>> {
         Vec::new()
+    }
+    /// Play開始前に取得済みのIR一覧の上位`limit`件（BMZ拡張）。無ければ空。
+    fn ir_ranking(&self, _limit: usize) -> Vec<LuaIrRankingEntry<'_>> {
+        Vec::new()
+    }
+    /// 一覧の件数。全件をコピーせずに引けるよう、実装側で上書きする。
+    fn ir_ranking_len(&self) -> usize {
+        self.ir_ranking(usize::MAX).len()
+    }
+    /// 0始まりのi番目の行。
+    fn ir_ranking_at(&self, index: usize) -> Option<LuaIrRankingEntry<'_>> {
+        self.ir_ranking(usize::MAX).into_iter().nth(index)
     }
     fn timer(&self, id: i32) -> Option<i32>;
     fn event_index(&self, id: i32) -> i32;

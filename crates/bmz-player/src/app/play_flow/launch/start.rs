@@ -516,6 +516,7 @@ impl WinitApp {
         mut active_play: StartedInputPlaySession,
     ) {
         let chart_sha256 = active_play.running.session.chart.identity.file_sha256;
+        active_play.running.play_ir = self.play_ir_display_for_running(&active_play.running);
         let privacy = &mut active_play.running.ir_privacy;
         if let Some(course) = &mut self.play.active_course {
             if let Some(entry) = course.ir_charts.get_mut(course.current_index) {

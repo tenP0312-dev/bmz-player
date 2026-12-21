@@ -1269,6 +1269,100 @@ JSON / Luaの `value` と `text` では直近の参照ごとに `windowLength` �
 }
 ```
 
+## PlayのIR順位とゴースト2・3（BMZ拡張）
+
+プレイ中のIR順位と、設定で選んだ対象に対するペース差をスキンへ渡します（Issue #264）。
+beatoraja / LR2 / Arena orajaにPlay用の同等のrefは無く、既存IDの意味は変えません。
+beatorajaのIR順位（number 179 / 180）はSelect / Resultだけで、Playでは値なしのままです。
+Arena orajaはプレイ中の対戦相手のEXを通常のターゲット（number 121 / 151）へ書き込む方式で、
+ゴースト2・3とは独立です。
+
+| 種類 | ID | 名前 | 内容 |
+|---|---|---|---|
+| number | 20700 | `bmz_play_ir_rank` | 現在の推定順位（1始まり）。一覧が無いときは0 |
+| number | 20701 | `bmz_play_ir_total` | 参加人数（自分を含む）。一覧が無いときは0 |
+| number | 20710 / 20720 | `bmz_ghost2_ex` / `bmz_ghost3_ex` | ゴースト2 / 3の対象の、現在の進捗でのEX |
+| number | 20711 / 20721 | `bmz_ghost2_diff` / `bmz_ghost3_diff` | ペース差。自分のEX − 対象の現在の進捗でのEX（符号付き） |
+| number | 20712 / 20722 | `bmz_ghost2_target_ex` / `bmz_ghost3_target_ex` | 対象の最終EX |
+| text | 20700 / 20701 | `bmz_ghost2_name` / `bmz_ghost3_name` | 対象の名前（`RANK AAA`、`MY BEST`、IR上の表示名等）。無いときは空文字 |
+| option | 20700 | `bmz_play_ir_available` | IRの一覧がある |
+| option | 20701 / 20702 | `bmz_ghost2_active` / `bmz_ghost3_active` | ゴースト2 / 3の対象がある |
+
+Playだけで値を持ち、Select / Decide / Resultでは値なし（非表示、option はfalse、Luaでは0）です。
+Playでも、対象や一覧が無いときのnumberは非表示ではなく0です。
+
+### 進捗とペース差
+
+進捗は`処理済みノーツ数 ÷ 譜面のノーツ数`です。number 153（ターゲットとのEX差）と同じ線形換算で、
+`現在の進捗でのEX = 最終EX × 処理済みノーツ数 ÷ 譜面のノーツ数`（整数、小数切り捨て）です。
+ペース差は`自分のEX − 現在の進捗でのEX`で、正なら対象より先行しています。
+
+### 推定順位と参加人数
+
+- 一覧はプレイ開始前に取得済みのIRランキング（選曲のnumber 92 / 93、IR TOP / IR NEXTと同じキャッシュ）です。
+  開始時に固定し、プレイ中にIRへ通信しません。書き込みもしません。取得できていないとき
+  （IR未設定、取得中、失敗、IR無効のフォルダ）は一覧が無く、numberは0、`ir_ranking()`は空です。
+- 推定順位は`1 + 現在の進捗でのEXが自分のEXより高い、自分以外の参加者の数`です。
+  各参加者の最終EXを同じ進捗へ線形換算して比べます。同点は自分が上です。
+  開始前（進捗0）は全員0なので1位です。
+- IRにある自分の記録は数えません。プレイ中の自分は現在のEXで表すためです。
+- 参加人数は`IRの総人数 − 自分の登録分 + 1`（自分を含む）です。IRに記録が無いときは総人数+1です。
+  取得済みの行数が総人数より少ない（上位だけ取得した）場合、全員に負けているときの順位は
+  「取得済みの人数 + 1」までで、それ以降は分かりません。
+- 一覧が取得できたが0人のときは、参加人数1・順位1です。
+
+### Lua: IRの一覧
+
+プレイ開始時に作った一覧を、件数で切らずに全件読めます（自分の順位が低くても、前後や下位を使えます）。
+一覧はプレイ開始時に一度だけ作って共有し、フレームごとにコピーしません。
+
+| 関数 | 内容 |
+|---|---|
+| `main_state.ir_ranking_count()` | 取得済みの行数 |
+| `main_state.ir_ranking_entry(i)` | 1始まりのi番目の行。範囲外はnil。1行だけ作るので、大きい一覧ではこちらを使ってください |
+| `main_state.ir_ranking(limit)` | 順位順の行の配列。`limit`を省くと全件。呼ぶたびに行数分の表を作ります |
+
+行は`{rank = IRの順位, name = 表示名, ex_score = 最終EX, is_self = 自分の記録か}`です。
+名前は表示用の文字列だけで、アカウントIDなど個人を特定できる情報は渡しません。
+ロード時は件数0・空の表・nilで、runtime callbackで現在の一覧を読みます（ロード時の推論には使えません）。
+Play以外の画面では空です。
+
+```lua
+for i = 1, main_state.ir_ranking_count() do
+    local row = main_state.ir_ranking_entry(i)
+    -- row.rank, row.name, row.ex_score, row.is_self
+end
+```
+
+渡せるのは**選曲で取得できた行だけ**です。BMZは選曲のIR取得で上位200件までを要求します
+（`fetch_ranking_with_limit`の上限）。IRがそれより多い、またはIR側が上位だけを返す場合、
+下位の行は一覧にありません。参加人数（number 20701）はIRが返した総人数を使うので、
+行数より大きいことがあります。
+
+### ゴースト2・3の対象
+
+profileの`play.ghost2_target` / `play.ghost3_target`（BMZメニューの`GHOST 2` / `GHOST 3`）で選びます。
+既定はOFFです。候補は次のとおりです（[設定](settings.md#ゴースト2--3)）。
+
+- OFF / TARGET（TARGET設定の対象。number 121 / 151と同じ）/ MY BEST
+- ランク（RANK_A〜RANK_MAX- / MAX）、RANK_NEXT
+- IR_TOP / IR_NEXT / RIVAL TOP / RIVAL NEXT
+
+IR / ライバルの対象は、一覧と同じく開始前に取得済みの値だけを使います。未取得、IR無効のフォルダ、
+スコアが無いとき（MY BEST等）は対象が無く、numberは0、`bmz_ghost*_active`はfalseです。
+
+### 判定プラグインのプレイ
+
+判定プラグインで採点するプレイは、そのプラグインの記録がIRに無く、IRへも送りません。
+IRの一覧のEXはBMZ内蔵ルールの記録で、プラグインのEXと比べても意味が無いため、次のとおりにします。
+
+- IRの一覧と推定順位は出しません（number 0、`ir_ranking()`は空、`bmz_play_ir_available`はfalse）
+- ゴースト2・3のIR / ライバル / MY BESTの対象は出しません
+- 固定ランクとRANK_NEXTは譜面のノーツ数だけで決まるため出します（RANK_NEXTは自己ベスト無しの0点基準）
+- TARGETの写し（`Target`）はnumber 121 / 151と同じ値のままです
+
+スコアを保存しないプレイ（オート、練習等）でも、MY BESTは通常のMY BESTターゲットと同じく出しません。
+
 ## Playのヒットエラービジュアライザー
 
 JSON / Luaの`hiterrorvisualizer`は、直近100件のPGREAT / GREAT / GOOD / BADのタイミングを
@@ -2216,6 +2310,7 @@ beatoraja（`.local/beatoraja`の最新版）とLR2oraja Endless Dream（beatora
 |---|---|
 | `option` / `number` / `float_number` / `text` | 数値IDと名前を受け付けます。[名前によるプロパティ参照](#名前によるプロパティ参照)を参照します |
 | `difficulty_tables()` | 現在の譜面が所属する難易度表の配列を返すBMZ拡張です。[BMZ Difficulty Table Refs](#bmz-difficulty-table-refs)を参照します |
+| `ir_ranking(limit)` / `ir_ranking_count()` / `ir_ranking_entry(i)` | Play開始前に取得済みのIR一覧（順位・名前・EX・自分か）を全件読むBMZ拡張です。[PlayのIR順位とゴースト2・3](#playのir順位とゴースト23bmz拡張)を参照します |
 | `offset` / `event_index` / `judge` | 数値IDだけを受け付けます |
 | `timer` / `time` / `timer_off_value` / `set_timer` | マイクロ秒です。OFF値はBMZでは`-2147483648`です（beatorajaは`Long.MIN_VALUE`） |
 | `exscore()` | number 71と同じ整数です |

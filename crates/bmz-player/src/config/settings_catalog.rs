@@ -291,6 +291,8 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::SevenToNineRuleMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::LnModePolicy, SettingsHeading::Layout, true),
     profile(SettingsEntryId::Target, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::Ghost2Target, SettingsHeading::Layout, true),
+    profile(SettingsEntryId::Ghost3Target, SettingsHeading::Layout, true),
     profile(SettingsEntryId::ChartReplicationMode, SettingsHeading::Rivals, true),
     profile(SettingsEntryId::SessionMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::BgaMode, SettingsHeading::Layout, true),

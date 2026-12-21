@@ -393,6 +393,7 @@ pub(crate) fn apply_running_play_target_to_snapshot(
     running: &RunningPlaySession,
 ) {
     snapshot.target = running.target_option.as_string();
+    running.play_ir.apply_to_snapshot(snapshot);
     crate::select_options::ResolvedTarget::apply_to_snapshot(
         running.effective_target.as_ref(),
         snapshot,

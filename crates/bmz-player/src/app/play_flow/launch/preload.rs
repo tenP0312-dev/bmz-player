@@ -900,6 +900,55 @@ impl WinitApp {
         )
     }
 
+    /// プレイ開始時に一度だけ、スキンへ渡すIR一覧とゴースト2 / 3の対象を決める。
+    /// 一覧は選曲で取得済みのものだけを使い、プレイ中にIRへ通信しない。
+    /// 判定プラグインのプレイは記録がIRに無いので、IRの一覧・IR / ライバル / 自己ベストの
+    /// 対象は出さない（固定ランクとTARGETの写しだけ）。
+    pub(in crate::app) fn play_ir_display_for_running(
+        &self,
+        running: &crate::audio::RunningPlaySession,
+    ) -> bmz_render::snapshot::PlayIrDisplay {
+        use bmz_render::snapshot::PlayIrDisplay;
+
+        if self.viewer_mode {
+            return PlayIrDisplay::default();
+        }
+        let plugin = running.session.judge_plugin.is_some();
+        let sha = running.score_key.chart_sha256;
+        let ir_config = &self.boot.profile_config.ir;
+        let ir_blocked = plugin
+            || crate::ir::provider_key::primary_provider_config(ir_config).is_some_and(
+                |provider| {
+                    !crate::ir::bokutachi::is_config(provider)
+                        && crate::ir::kaleid::select_ranking_block_reason(
+                            provider,
+                            &running.session.chart.metadata.kaleid,
+                        )
+                        .is_some()
+                },
+            );
+        let ranking = if ir_blocked {
+            None
+        } else {
+            self.select.select_ir.play_ir_ranking_for(ir_config, Some(sha))
+        };
+        let total_notes = running.session.scored_total_notes;
+        // 保存しないプレイでは、通常のMyBestターゲットと同じく自己ベストを使わない。
+        let best = if running.score_save_disabled || plugin { None } else { running.best_ex_score };
+        let profile = &self.boot.profile_config.play;
+        play_ir_display(&PlayIrInputs {
+            ranking,
+            ir_blocked,
+            ghost_targets: [profile.ghost2_target, profile.ghost3_target],
+            effective_target: running.effective_target.as_ref(),
+            best_ex_score: best,
+            total_notes,
+            resolve_ir: &|option, local_best| {
+                self.select.select_ir.resolved_target_for(ir_config, Some(sha), option, local_best)
+            },
+        })
+    }
+
     pub(super) fn resolve_play_target_from_cache(
         &self,
         chart_id: i64,

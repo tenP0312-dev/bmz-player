@@ -870,6 +870,8 @@ impl ProfileConfig {
                 double_option: DoubleOptionConfig::Off,
                 hs_fix: HsFixConfig::Off,
                 target: TargetOptionConfig::None,
+                ghost2_target: GhostTargetConfig::Off,
+                ghost3_target: GhostTargetConfig::Off,
                 lane_effect: LaneEffectConfig::Off,
                 assist: AssistOptionConfig::default(),
                 guide_se: false,

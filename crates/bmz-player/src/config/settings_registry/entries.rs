@@ -304,6 +304,20 @@ define_settings! {
             .is_some(),
         format: |profile| format_target(profile.play.target),
     }
+    Ghost2Target(GhostTargetConfig) {
+        value: [field play.ghost2_target],
+        adjust: |profile, delta| cycle_enum(delta, profile.play.ghost2_target, cycle_ghost_target)
+            .map(|next| profile.play.ghost2_target = next)
+            .is_some(),
+        format: |profile| format_ghost_target(profile.play.ghost2_target),
+    }
+    Ghost3Target(GhostTargetConfig) {
+        value: [field play.ghost3_target],
+        adjust: |profile, delta| cycle_enum(delta, profile.play.ghost3_target, cycle_ghost_target)
+            .map(|next| profile.play.ghost3_target = next)
+            .is_some(),
+        format: |profile| format_ghost_target(profile.play.ghost3_target),
+    }
     Assist(AssistOptionConfig) {
         value: [field play.assist],
         adjust: |profile, delta| cycle_enum(delta, profile.play.assist, cycle_assist)

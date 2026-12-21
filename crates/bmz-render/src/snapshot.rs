@@ -419,6 +419,92 @@ impl<T> std::ops::DerefMut for LaneArray<T> {
     }
 }
 
+/// One row of the IR list fetched before the play started (BMZ extension).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayIrRankingEntry {
+    /// The rank the IR reported.
+    pub rank: u32,
+    /// Display name only. No account id or other identifying data is passed to skins.
+    pub name: String,
+    pub ex_score: u32,
+    /// The player's own record. It is left out of the estimated rank because the play in
+    /// progress replaces it.
+    pub is_self: bool,
+}
+
+/// The IR list taken from the Select cache when the play started. Fixed for the whole play.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayIrRanking {
+    /// In IR order, best first.
+    pub entries: Vec<PlayIrRankingEntry>,
+    /// Participants the IR reported, including the player's own record when it has one.
+    pub total: u32,
+    /// The IR already holds a record of the player (maybe beyond `entries`).
+    pub self_registered: bool,
+}
+
+impl PlayIrRanking {
+    /// Other participants: the reported total minus the player's own record, never fewer
+    /// than the rows in hand.
+    fn others(&self) -> u32 {
+        let known = self.entries.iter().filter(|entry| !entry.is_self).count() as u32;
+        self.total.saturating_sub(u32::from(self.self_registered)).max(known)
+    }
+
+    /// Participants including the player.
+    pub fn participants(&self) -> u32 {
+        self.others().saturating_add(1)
+    }
+
+    /// 1 + the number of other participants whose EX at the same progress is higher.
+    /// Ties rank below the player. `past_notes` / `total_notes` is the progress. An
+    /// unknown tail beyond the fetched rows cannot be counted, so the rank stops at
+    /// "rows in hand + 1".
+    pub fn estimated_rank(&self, ex_score: u32, past_notes: u32, total_notes: u32) -> u32 {
+        let ahead = self
+            .entries
+            .iter()
+            .filter(|entry| !entry.is_self)
+            .filter(|entry| {
+                project_ex_at_progress(entry.ex_score, past_notes, total_notes) > ex_score
+            })
+            .count() as u32;
+        ahead + 1
+    }
+}
+
+/// A final EX scaled linearly to the progress `past_notes / total_notes`.
+pub fn project_ex_at_progress(final_ex: u32, past_notes: u32, total_notes: u32) -> u32 {
+    if total_notes == 0 {
+        return final_ex;
+    }
+    let past = past_notes.min(total_notes);
+    ((u64::from(final_ex) * u64::from(past)) / u64::from(total_notes)) as u32
+}
+
+/// Ghost 2 / ghost 3: the target chosen in the profile, resolved when the play started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayGhostTarget {
+    pub name: String,
+    /// The target's final EX.
+    pub ex_score: u32,
+}
+
+/// Everything a play passes to skins from the IR list and the ghost settings. Built once
+/// when the play starts and carried unchanged to every frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlayIrDisplay {
+    pub ranking: Option<std::sync::Arc<PlayIrRanking>>,
+    pub ghosts: [Option<PlayGhostTarget>; 2],
+}
+
+impl PlayIrDisplay {
+    pub fn apply_to_snapshot(&self, snapshot: &mut RenderSnapshot) {
+        snapshot.play_ir_ranking.clone_from(&self.ranking);
+        snapshot.play_ghost_targets.clone_from(&self.ghosts);
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RenderSnapshot {
     /// 手元カメラの重ね表示。映すものがなければ `None`（BGA 枠表示は `bga_base` に入る）。
@@ -562,6 +648,10 @@ pub struct RenderSnapshot {
     pub best_ex_score: Option<u32>,
     pub projected_best_ex_score: Option<u32>,
     pub target_ex_score: Option<u32>,
+    /// IR list from before the play started (BMZ extension). None without one.
+    pub play_ir_ranking: Option<std::sync::Arc<PlayIrRanking>>,
+    /// Ghost 2 / ghost 3 targets (BMZ extension).
+    pub play_ghost_targets: [Option<PlayGhostTarget>; 2],
     pub judge_timing_offset_ms: i32,
     pub judge_timing_auto_adjust: bool,
     /// beatoraja `NUMBER_MAINBPM` (92) 用の代表 BPM。

@@ -158,6 +158,66 @@ pub(super) fn classify_audio_output_issue(
     }
 }
 
+/// 音割れ (`mix_clipping`) だけの区間をまとめる。
+///
+/// 音割れは音量の条件が変わらない限り毎秒続くため、最初の 1 回だけ WARN にし、
+/// 以後は画面が変わったときと [`CLIPPING_SUMMARY_INTERVAL`] ごとに 1 行にまとめる。
+#[derive(Debug, Default)]
+pub(super) struct ClippingLog {
+    warned: bool,
+    pending: Option<ClippingSummary>,
+}
+
+pub(super) const CLIPPING_SUMMARY_INTERVAL: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ClippingSummary {
+    pub(super) scene: AppSceneKind,
+    pub(super) started_at: Instant,
+    pub(super) intervals: u64,
+    pub(super) clipped_samples: u64,
+    pub(super) max_peak_abs: f32,
+}
+
+impl ClippingLog {
+    /// 音割れだけの区間を数える。最初の 1 回だけ `true` を返し、呼び出し側が WARN を出す。
+    pub(super) fn record(
+        &mut self,
+        now: Instant,
+        scene: AppSceneKind,
+        clipped_samples: u64,
+        peak_abs: f32,
+    ) -> bool {
+        if !self.warned {
+            self.warned = true;
+            return true;
+        }
+        let summary = self.pending.get_or_insert(ClippingSummary {
+            scene,
+            started_at: now,
+            intervals: 0,
+            clipped_samples: 0,
+            max_peak_abs: 0.0,
+        });
+        summary.intervals += 1;
+        summary.clipped_samples = summary.clipped_samples.saturating_add(clipped_samples);
+        summary.max_peak_abs = summary.max_peak_abs.max(peak_abs);
+        false
+    }
+
+    /// 出す時期になったまとめを取り出す。`record` より先に呼ぶ。
+    pub(super) fn take_due(
+        &mut self,
+        now: Instant,
+        scene: AppSceneKind,
+    ) -> Option<ClippingSummary> {
+        self.pending.take_if(|summary| {
+            summary.scene != scene
+                || now.duration_since(summary.started_at) >= CLIPPING_SUMMARY_INTERVAL
+        })
+    }
+}
+
 /// Suspect late schedule from one reporting interval only.
 ///
 /// Threshold is ~2 ms (`sample_rate / 500`, at least one frame). The maximum must

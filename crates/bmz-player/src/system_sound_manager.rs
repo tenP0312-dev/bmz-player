@@ -236,6 +236,7 @@ impl SystemSoundManager {
         let mut looping_sounds = HashSet::new();
         let mut bgm_sounds = HashSet::new();
         let mut stats = SystemSoundPrepareStats::default();
+        let mut missing_sounds = Vec::new();
         let cache_path = cache_dir.map(|dir| dir.join(SYSTEM_BGM_LOUDNESS_CACHE_FILE));
         let mut cache = cache_path.as_deref().map(load_loudness_cache).unwrap_or_default();
         let mut cache_updates = Vec::new();
@@ -244,11 +245,7 @@ impl SystemSoundManager {
             let id = SoundId(SYSTEM_SOUND_BASE + i as u32);
             let candidates = &candidates_by_type[i];
             if candidates.is_empty() {
-                tracing::info!(
-                    sound_type = ?sound_type,
-                    file_name = sound_type.file_name(),
-                    "system sound file not found in selected set or default dir; skipping"
-                );
+                missing_sounds.push(sound_type.file_name());
                 continue;
             }
             let is_se = |candidate: &ResolvedSystemSound| {
@@ -331,6 +328,13 @@ impl SystemSoundManager {
             }
         }
 
+        if !missing_sounds.is_empty() {
+            tracing::info!(
+                count = missing_sounds.len(),
+                files = %missing_sounds.join(","),
+                "system sound files not found in selected set or default dir; skipping"
+            );
+        }
         if !cache_updates.is_empty()
             && let Some(path) = cache_path.as_deref()
         {

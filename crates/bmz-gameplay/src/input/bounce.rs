@@ -33,13 +33,36 @@ struct AcceptedState {
     timestamp_ns: Option<u128>,
 }
 
+/// 1 つの操作子で捨てた入力の件数と、判定に使った間隔の範囲。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct BounceStats {
+    suppressed: u64,
+    merged: u64,
+    min_elapsed_us: u64,
+    max_elapsed_us: u64,
+}
+
+impl BounceStats {
+    fn observe(&mut self, elapsed_us: u64) {
+        if self.suppressed + self.merged == 0 {
+            self.min_elapsed_us = elapsed_us;
+        }
+        self.min_elapsed_us = self.min_elapsed_us.min(elapsed_us);
+        self.max_elapsed_us = self.max_elapsed_us.max(elapsed_us);
+    }
+}
+
 /// `(DeviceId, PhysicalControl)` ごとに受理済み状態を追跡するチャタリングフィルタ。
+///
+/// 捨てた入力は 1 件ずつでは DEBUG にだけ出し、破棄するとき（プレイ終了時など）に
+/// 操作子ごとの件数と間隔を INFO の 1 行にまとめる。
 #[derive(Debug, Default)]
 pub struct InputBounceFilter {
     config: InputBounceConfig,
     accepted: HashMap<(DeviceId, PhysicalControl), AcceptedState>,
     merge_release: bool,
     pending_release: HashMap<(DeviceId, PhysicalControl), DeviceInputEvent>,
+    stats: HashMap<(DeviceId, PhysicalControl), BounceStats>,
 }
 
 impl InputBounceFilter {
@@ -49,6 +72,7 @@ impl InputBounceFilter {
             accepted: HashMap::new(),
             merge_release: false,
             pending_release: HashMap::new(),
+            stats: HashMap::new(),
         }
     }
 
@@ -118,17 +142,23 @@ impl InputBounceFilter {
             && let Some(pending) = self.pending_release.get(&key)
         {
             let pending_ns = monotonic_timestamp(&pending.timestamp).unwrap_or(now_ns);
-            if elapsed_us(Some(pending_ns), Some(now_ns)).is_some_and(|us| us <= threshold_us) {
+            if let Some(elapsed_us) = elapsed_us(Some(pending_ns), Some(now_ns))
+                && elapsed_us <= threshold_us
+            {
                 // 離しの前に押し直し：離しも押下も捨て、押している状態が続いているものにする。
                 self.pending_release.remove(&key);
                 self.accepted
                     .insert(key.clone(), AcceptedState { kind: InputKind::Press, timestamp_ns });
-                tracing::info!(
+                tracing::debug!(
                     device = ?event.device,
                     control = ?event.control,
+                    elapsed_us,
                     threshold_us,
                     "merged input bounce into a held press"
                 );
+                let stats = self.stats.entry(key).or_default();
+                stats.observe(elapsed_us);
+                stats.merged += 1;
                 return;
             }
             // 閾値を過ぎた押し直し：待たせた離しを先に出す。
@@ -194,7 +224,7 @@ impl InputBounceFilter {
                         "controller"
                     }
                 };
-                tracing::info!(
+                tracing::debug!(
                     device = ?event.device,
                     control = ?event.control,
                     device_kind,
@@ -202,12 +232,52 @@ impl InputBounceFilter {
                     threshold_us,
                     "suppressed input bounce candidate"
                 );
+                let stats = self.stats.entry(key).or_default();
+                stats.observe(elapsed_us);
+                stats.suppressed += 1;
                 return None;
             }
         }
 
         self.accepted.insert(key, AcceptedState { kind: event.kind, timestamp_ns });
         Some(event)
+    }
+
+    /// 捨てた入力の合計（抑制・合流）と、操作子ごとの内訳を 1 行の文字列にする。
+    fn summary(&self) -> Option<(u64, u64, String)> {
+        if self.stats.is_empty() {
+            return None;
+        }
+        let mut entries: Vec<_> = self.stats.iter().collect();
+        // 件数の多い順。同数はログを比べやすいように操作子の順にする。
+        entries.sort_by_cached_key(|((device, control), stats)| {
+            (std::cmp::Reverse(stats.suppressed + stats.merged), device.0, format!("{control:?}"))
+        });
+        let suppressed = entries.iter().map(|(_, stats)| stats.suppressed).sum();
+        let merged = entries.iter().map(|(_, stats)| stats.merged).sum();
+        let controls = entries
+            .iter()
+            .map(|((device, control), stats)| {
+                format!(
+                    "device={} {control:?} suppressed={} merged={} min_us={} max_us={}",
+                    device.0,
+                    stats.suppressed,
+                    stats.merged,
+                    stats.min_elapsed_us,
+                    stats.max_elapsed_us,
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        Some((suppressed, merged, controls))
+    }
+}
+
+impl Drop for InputBounceFilter {
+    fn drop(&mut self) {
+        if let Some((suppressed, merged, controls)) = self.summary() {
+            tracing::info!(suppressed, merged, %controls, "input bounce summary");
+        }
     }
 }
 
@@ -470,5 +540,30 @@ mod merge_tests {
             105_000_000,
         );
         assert_eq!(summary(&out), vec![(InputKind::Press, 100), (InputKind::Release, 102)]);
+    }
+
+    /// 捨てた件数と間隔の範囲を操作子ごとに数える。`clear` をまたいでも残る。
+    #[test]
+    fn summary_counts_dropped_inputs_per_control() {
+        let mut filter = merging();
+        assert_eq!(filter.summary(), None);
+        filter.accept_batch(
+            vec![ev(InputKind::Press, 100), ev(InputKind::Release, 102), ev(InputKind::Press, 104)],
+            105_000_000,
+        );
+        filter.set_merge_release(false);
+        filter.accept_batch(
+            vec![ev(InputKind::Press, 200), ev(InputKind::Release, 210), ev(InputKind::Press, 219)],
+            220_000_000,
+        );
+        assert_eq!(
+            filter.summary(),
+            Some((
+                1,
+                1,
+                "device=1 GamepadButton(\"Button1\") suppressed=1 merged=1 min_us=2000 max_us=9000"
+                    .to_string()
+            ))
+        );
     }
 }

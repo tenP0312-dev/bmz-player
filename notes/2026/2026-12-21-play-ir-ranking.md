@@ -50,7 +50,7 @@ BMZ 拡張の未使用範囲 `20700..20799` を使います（`20667` の次、`
 | text | 20700 / 20701 | `bmz_ghost2_name` / `bmz_ghost3_name` | 対象の名前 |
 | option | 20700 | `bmz_play_ir_available` | 一覧が取得済み |
 | option | 20701 / 20702 | `bmz_ghost2_active` / `bmz_ghost3_active` | ゴースト2/3が有効 |
-| Lua | `main_state.ir_ranking(limit)` | | `{rank, name, ex_score, is_self}` の配列（順位順、上位 `limit` 件） |
+| Lua | `main_state.ir_ranking(limit)` / `ir_ranking_count()` / `ir_ranking_entry(i)` | | `{rank, name, ex_score, is_self}`。件数で切らず全件（追記: 運営者の指示）。大きい一覧は count と i 番目で引く |
 
 Lua の関数は既存の `difficulty_tables()` と同じ形（ディスパッチ操作を1つ追加し、推論中はエラー）です。
 
@@ -98,3 +98,8 @@ IR・ライバル・MY BEST対象も無しにします。固定ランク（A〜M
 ## 8. 実機確認
 
 運営者がMacで行います。手順はPR本文に書きます。
+
+## 追記（運営者の指示）
+
+Luaの一覧は上位N件で切らず、取得済みの全件を渡す。一覧は開始時に一度だけ作って `Arc` で共有し、
+件数とi番目を引く関数を足した。選曲のIR取得は上位200件までを要求するため、それより下位の行は無い（docsに記載）。

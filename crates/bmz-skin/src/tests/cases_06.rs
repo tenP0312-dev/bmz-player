@@ -1344,6 +1344,11 @@ fn lua_ir_ranking_is_empty_on_load_and_returns_the_top_rows_in_callbacks() {
                     and first.is_self == false
                     and ir_ranking(3)[3].is_self == true
                     and #ir_ranking(1000) == 3
+                    and main_state.ir_ranking_count() == 3
+                    and main_state.ir_ranking_entry(2).name == "Bravo"
+                    and main_state.ir_ranking_entry(3).is_self == true
+                    and main_state.ir_ranking_entry(0) == nil
+                    and main_state.ir_ranking_entry(4) == nil
             end
         "#,
     );
@@ -1360,6 +1365,32 @@ fn lua_ir_ranking_is_empty_on_load_and_returns_the_top_rows_in_callbacks() {
     assert!(runtime.evaluate_draw(0, &state));
     state.ir_ranking.clear();
     assert!(!runtime.evaluate_draw(0, &state));
+    assert_eq!(runtime.failure_log_count(), 0);
+}
+
+#[test]
+fn lua_ir_ranking_is_not_cut_at_a_row_limit() {
+    let mut loaded = load_runtime_draw_fixture(
+        "bmz-skin-ir-ranking-all",
+        r#"
+            local draw = function()
+                local rows = main_state.ir_ranking()
+                return #rows == 250 and main_state.ir_ranking_count() == 250
+                    and rows[250].rank == 250
+                    and main_state.ir_ranking_entry(250).rank == 250
+                    and #main_state.ir_ranking(1000) == 250
+            end
+        "#,
+    );
+    let runtime = loaded.lua_runtime.as_mut().expect("runtime fallback");
+    let mut state = TestLuaMainState::default();
+    state.ir_ranking.extend((1..=250).map(|rank| crate::LuaIrRankingEntry {
+        rank,
+        name: "Player",
+        ex_score: 1000 - rank,
+        is_self: false,
+    }));
+    assert!(runtime.evaluate_draw(0, &state));
     assert_eq!(runtime.failure_log_count(), 0);
 }
 

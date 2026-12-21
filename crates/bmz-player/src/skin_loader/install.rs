@@ -208,6 +208,26 @@ impl LuaMainState for RenderLuaMainState<'_> {
         })
     }
 
+    fn ir_ranking_len(&self) -> usize {
+        if !self.state.play_screen {
+            return 0;
+        }
+        self.state.play_ir_ranking.as_ref().map_or(0, |ranking| ranking.entries.len())
+    }
+
+    fn ir_ranking_at(&self, index: usize) -> Option<bmz_skin::LuaIrRankingEntry<'_>> {
+        if !self.state.play_screen {
+            return None;
+        }
+        let entry = self.state.play_ir_ranking.as_ref()?.entries.get(index)?;
+        Some(bmz_skin::LuaIrRankingEntry {
+            rank: entry.rank,
+            name: &entry.name,
+            ex_score: entry.ex_score,
+            is_self: entry.is_self,
+        })
+    }
+
     fn timer(&self, id: i32) -> Option<i32> {
         lua_main_state_timer(id, self.state)
     }

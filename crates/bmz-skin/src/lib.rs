@@ -298,6 +298,14 @@ pub trait LuaMainState {
     fn ir_ranking(&self, _limit: usize) -> Vec<LuaIrRankingEntry<'_>> {
         Vec::new()
     }
+    /// 一覧の件数。全件をコピーせずに引けるよう、実装側で上書きする。
+    fn ir_ranking_len(&self) -> usize {
+        self.ir_ranking(usize::MAX).len()
+    }
+    /// 0始まりのi番目の行。
+    fn ir_ranking_at(&self, index: usize) -> Option<LuaIrRankingEntry<'_>> {
+        self.ir_ranking(usize::MAX).into_iter().nth(index)
+    }
     fn timer(&self, id: i32) -> Option<i32>;
     fn event_index(&self, id: i32) -> i32;
     fn gauge_type(&self) -> i32;

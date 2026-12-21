@@ -1311,20 +1311,33 @@ Playでも、対象や一覧が無いときのnumberは非表示ではなく0で
   「取得済みの人数 + 1」までで、それ以降は分かりません。
 - 一覧が取得できたが0人のときは、参加人数1・順位1です。
 
-### Lua: `main_state.ir_ranking(limit)`
+### Lua: IRの一覧
 
-IRの一覧を順位順に最大`limit`件（既定・上限100）返します。各行は
-`{rank = IRの順位, name = 表示名, ex_score = 最終EX, is_self = 自分の記録か}`です。
+プレイ開始時に作った一覧を、件数で切らずに全件読めます（自分の順位が低くても、前後や下位を使えます）。
+一覧はプレイ開始時に一度だけ作って共有し、フレームごとにコピーしません。
+
+| 関数 | 内容 |
+|---|---|
+| `main_state.ir_ranking_count()` | 取得済みの行数 |
+| `main_state.ir_ranking_entry(i)` | 1始まりのi番目の行。範囲外はnil。1行だけ作るので、大きい一覧ではこちらを使ってください |
+| `main_state.ir_ranking(limit)` | 順位順の行の配列。`limit`を省くと全件。呼ぶたびに行数分の表を作ります |
+
+行は`{rank = IRの順位, name = 表示名, ex_score = 最終EX, is_self = 自分の記録か}`です。
 名前は表示用の文字列だけで、アカウントIDなど個人を特定できる情報は渡しません。
-ロード時は空の表で、runtime callbackで現在の一覧を読みます（ロード時の推論には使えません）。
+ロード時は件数0・空の表・nilで、runtime callbackで現在の一覧を読みます（ロード時の推論には使えません）。
 Play以外の画面では空です。
 
 ```lua
-local rows = main_state.ir_ranking(5)
-for i, row in ipairs(rows) do
+for i = 1, main_state.ir_ranking_count() do
+    local row = main_state.ir_ranking_entry(i)
     -- row.rank, row.name, row.ex_score, row.is_self
 end
 ```
+
+渡せるのは**選曲で取得できた行だけ**です。BMZは選曲のIR取得で上位200件までを要求します
+（`fetch_ranking_with_limit`の上限）。IRがそれより多い、またはIR側が上位だけを返す場合、
+下位の行は一覧にありません。参加人数（number 20701）はIRが返した総人数を使うので、
+行数より大きいことがあります。
 
 ### ゴースト2・3の対象
 
@@ -2297,7 +2310,7 @@ beatoraja（`.local/beatoraja`の最新版）とLR2oraja Endless Dream（beatora
 |---|---|
 | `option` / `number` / `float_number` / `text` | 数値IDと名前を受け付けます。[名前によるプロパティ参照](#名前によるプロパティ参照)を参照します |
 | `difficulty_tables()` | 現在の譜面が所属する難易度表の配列を返すBMZ拡張です。[BMZ Difficulty Table Refs](#bmz-difficulty-table-refs)を参照します |
-| `ir_ranking(limit)` | Play開始前に取得済みのIR一覧（順位・名前・EX・自分か）を返すBMZ拡張です。[PlayのIR順位とゴースト2・3](#playのir順位とゴースト23bmz拡張)を参照します |
+| `ir_ranking(limit)` / `ir_ranking_count()` / `ir_ranking_entry(i)` | Play開始前に取得済みのIR一覧（順位・名前・EX・自分か）を全件読むBMZ拡張です。[PlayのIR順位とゴースト2・3](#playのir順位とゴースト23bmz拡張)を参照します |
 | `offset` / `event_index` / `judge` | 数値IDだけを受け付けます |
 | `timer` / `time` / `timer_off_value` / `set_timer` | マイクロ秒です。OFF値はBMZでは`-2147483648`です（beatorajaは`Long.MIN_VALUE`） |
 | `exscore()` | number 71と同じ整数です |

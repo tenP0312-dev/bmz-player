@@ -671,7 +671,9 @@ macro_rules! skin_document_render_core_resolve_methods {
             let base = crate::hand_camera::skin_crop_pixels(part.crop(), camera.frame_size);
             let [sx, sy, sw, sh] =
                 crate::hand_camera::skin_source_window(base, camera.frame_size, &camera.view);
-            let source_size = SkinImageSize { width: fw as f32, height: fh as f32 };
+            // 映像の伸縮は、収め方（縦横比）を決める元の大きさへ足す。切り出しの割合は変わらない。
+            let stretch_ratio = camera.view.aspect.stretch_ratio(camera.frame_size);
+            let source_size = SkinImageSize { width: fw as f32 * stretch_ratio, height: fh as f32 };
             let uv = TextureRegion {
                 x: sx as f32 / fw as f32,
                 y: sy as f32 / fh as f32,

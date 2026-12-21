@@ -200,9 +200,14 @@ pub fn place_in_snapshot(
                 return None;
             }
             // 映る間だけ BGA を置き換える。映るまでは通常の BGA のまま。
+            // 映像の伸縮はテクスチャを作り直さず、スキンへ渡す元の大きさ（収め方を決める縦横比）へ足す。
             let (width, height) = baked_size(frame, &view);
-            snapshot.bga_base =
-                Some(DisplayBgaFrame::opaque(HAND_CAMERA_TEXTURE.0, width as f32, height as f32));
+            let ratio = view.aspect.stretch_ratio([frame.width, frame.height]);
+            snapshot.bga_base = Some(DisplayBgaFrame::opaque(
+                HAND_CAMERA_TEXTURE.0,
+                width as f32 * ratio,
+                height as f32,
+            ));
             snapshot.bga_layer = None;
             snapshot.bga_layer2 = None;
             snapshot.bga_poor = None;
@@ -463,6 +468,47 @@ mod tests {
         let mut next = RenderSnapshot::default();
         let texture = runtime.apply_to_snapshot(&mut next, &zoomed, false, false, Instant::now());
         assert!(texture.is_some_and(|t| (t.width, t.height) == (2, 1)));
+    }
+
+    #[test]
+    fn aspect_applies_to_every_display_without_reopening_or_reuploading() {
+        use crate::config::hand_camera::HandCameraAspectMode;
+        use bmz_render::hand_camera::HandCameraAspect;
+        let mut runtime = streaming_runtime(Duration::from_secs(5));
+        let bga =
+            HandCameraConfig { display: HandCameraDisplayMode::BgaFrame, ..config(true, "Cam") };
+        runtime.sync(&bga, true);
+        wait_for_frame(&runtime);
+        let mut plain = RenderSnapshot::default();
+        assert!(
+            runtime.apply_to_snapshot(&mut plain, &bga, false, false, Instant::now()).is_some()
+        );
+        let plain_base = plain.bga_base.unwrap();
+        // 縦横比だけ変えても取得は開き直さず、切り出しも変わらないので上げ直さない。
+        let wide = HandCameraConfig { aspect: HandCameraAspectMode::Ratio16x9, ..bga.clone() };
+        runtime.sync(&wide, true);
+        let mut next = RenderSnapshot::default();
+        assert!(
+            runtime.apply_to_snapshot(&mut next, &wide, false, false, Instant::now()).is_none()
+        );
+        let base = next.bga_base.unwrap();
+        // 4x2 の映像を 16:9 へ伸ばす。高さは同じで、スキンへ渡す元の幅だけ変わる。
+        assert_eq!(base.height, plain_base.height);
+        assert!((base.width / base.height - 16.0 / 9.0).abs() < 1e-4, "{base:?}");
+        // 重ね表示とスキンの部品には、同じ縦横比が表示の調整として渡る。
+        for (display, skin_part) in
+            [(HandCameraDisplayMode::Overlay, false), (HandCameraDisplayMode::BgaFrame, true)]
+        {
+            let config = HandCameraConfig { display, ..wide.clone() };
+            let mut snapshot = RenderSnapshot::default();
+            runtime.apply_to_snapshot(&mut snapshot, &config, false, skin_part, Instant::now());
+            let view = if skin_part {
+                snapshot.hand_camera_part.expect("part").view
+            } else {
+                snapshot.hand_camera.expect("overlay").view
+            };
+            assert_eq!(view.aspect, HandCameraAspect::Fixed(16.0 / 9.0));
+        }
     }
 
     #[test]

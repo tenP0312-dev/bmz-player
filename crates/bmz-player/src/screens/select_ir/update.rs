@@ -242,6 +242,131 @@ impl SelectIrRanking {
         }
     }
 
+    fn chart_query(
+        provider: (String, String),
+        profile_root: &Path,
+        ln_policy: LnScorePolicy,
+        double_option: DoubleOptionScoreBucket,
+        rule_mode: RuleMode,
+        sha256: [u8; 32],
+        md5: Option<[u8; 16]>,
+        bokutachi_game: Option<crate::ir::bokutachi::Game>,
+    ) -> ResultIrQuery {
+        ResultIrQuery {
+            local_score_id: None,
+            profile_root: profile_root.to_path_buf(),
+            provider: provider.0,
+            base_url: provider.1,
+            chart_sha256_hex: hash_to_hex(&sha256),
+            chart_md5_hex: md5.as_ref().map(|md5| hash_to_hex(md5)),
+            ln_policy,
+            double_option,
+            rule_mode,
+            bokutachi_game,
+        }
+    }
+
+    /// 曲を決めて読み込んでいる間に、プレイ用のIR一覧を全件取り始める。
+    /// `preload` はpreloadごとの通し番号で、同じ番号では1回しか要求しない（失敗しても繰り返さない）。
+    /// 番号が変わる（曲を決め直す・リトライ）たびに取り直し、記録の更新後の一覧を使う。
+    ///
+    /// 選曲の取得（上位200件）とは別に持ち、プレイ開始時に間に合っていれば全件、
+    /// 間に合っていなければ選曲の一覧を使う。プレイ開始は待たない。プレイ中は呼ばない。
+    #[allow(clippy::too_many_arguments)]
+    pub fn request_full_ranking(
+        &mut self,
+        ir_config: &IrConfig,
+        profile_root: &Path,
+        context: &str,
+        ln_policy: LnScorePolicy,
+        double_option: DoubleOptionScoreBucket,
+        rule_mode: RuleMode,
+        preload: u64,
+        sha256: [u8; 32],
+        md5: Option<[u8; 16]>,
+        bokutachi_game: Option<crate::ir::bokutachi::Game>,
+    ) {
+        let context = Self::cache_context(ir_config, context, bokutachi_game);
+        if self.context != context.as_ref() {
+            self.context = context.to_string();
+            self.clear();
+        }
+        self.drain_full_fetches();
+        let Some(provider) = enabled_provider(ir_config) else {
+            return;
+        };
+        if crate::ir::bokutachi::is_provider(&provider.0) && bokutachi_game.is_none() {
+            return;
+        }
+        if self.full_requested == Some((preload, sha256)) {
+            return;
+        }
+        self.full_requested = Some((preload, sha256));
+        // 前のpreloadの取得は、結果を使わないので通信ごと止める。
+        if let Some(flight) = self.full_in_flight.take() {
+            flight.abort.abort();
+        }
+        self.full_generation += 1;
+        let generation = self.full_generation;
+        let abort = spawn_full_fetch(
+            Self::chart_query(
+                provider,
+                profile_root,
+                ln_policy,
+                double_option,
+                rule_mode,
+                sha256,
+                md5,
+                bokutachi_game,
+            ),
+            self.context.clone(),
+            sha256,
+            generation,
+            self.full_sender.clone(),
+        );
+        self.full_in_flight =
+            Some(FullInFlight { context: self.context.clone(), sha256, generation, abort });
+    }
+
+    /// 完了した全件取得を取り込む。要求の世代・譜面・条件が今の要求と違う結果は捨てる。
+    pub fn drain_full_fetches(&mut self) {
+        while let Ok((context, sha256, generation, result)) = self.full_receiver.try_recv() {
+            let is_current = self.full_in_flight.as_ref().is_some_and(|flight| {
+                flight.generation == generation
+                    && flight.sha256 == sha256
+                    && flight.context == context
+            });
+            if !is_current || context != self.context {
+                tracing::debug!("discarding stale full IR ranking fetch");
+                continue;
+            }
+            self.full_in_flight = None;
+            if self.full_cache.len() >= 8 {
+                self.full_cache.clear();
+            }
+            match result {
+                Ok(ranking) => {
+                    self.full_cache.insert(
+                        sha256,
+                        FullRanking {
+                            ranking: chart_ranking_to_result_ir_ranking(&ranking),
+                            completed_at: Instant::now(),
+                        },
+                    );
+                }
+                // 失敗しても前の全件一覧は残す（使うかは選曲の一覧との新しさで決まる）。
+                Err(error) => tracing::debug!(%error, "full IR ranking fetch failed"),
+            }
+        }
+    }
+
+    /// プレイが始まったら、取得中の全件要求を止める（プレイ中はIRへ通信しない）。
+    pub fn cancel_full_ranking(&mut self) {
+        if let Some(flight) = self.full_in_flight.take() {
+            flight.abort.abort();
+        }
+    }
+
     fn start_chart_fetch(
         &mut self,
         provider: (String, String),
@@ -256,18 +381,16 @@ impl SelectIrRanking {
         let requested_at = Instant::now();
         self.in_flight = Some((self.context.clone(), sha256, requested_at));
         spawn_fetch(
-            ResultIrQuery {
-                local_score_id: None,
-                profile_root: profile_root.to_path_buf(),
-                provider: provider.0,
-                base_url: provider.1,
-                chart_sha256_hex: hash_to_hex(&sha256),
-                chart_md5_hex: md5.as_ref().map(|md5| hash_to_hex(md5)),
+            Self::chart_query(
+                provider,
+                profile_root,
                 ln_policy,
                 double_option,
                 rule_mode,
+                sha256,
+                md5,
                 bokutachi_game,
-            },
+            ),
             self.context.clone(),
             sha256,
             requested_at,

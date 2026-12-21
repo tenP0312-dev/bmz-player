@@ -505,7 +505,7 @@ impl WinitApp {
         if self.viewer_mode {
             return;
         }
-        if self
+        let target_adopted = self
             .play
             .active_play
             .as_ref()
@@ -522,10 +522,7 @@ impl WinitApp {
                     .as_ref()
                     .and_then(|preloaded| preloaded.session_options.resolved_target.as_ref())
                     .is_some_and(ResolvedTarget::has_adopted_score)
-            })
-        {
-            return;
-        }
+            });
         let source = self
             .play
             .active_play
@@ -570,18 +567,13 @@ impl WinitApp {
         else {
             return;
         };
-        if !target.uses_ir_ranking() {
-            return;
-        }
-        if crate::ir::provider_key::primary_provider_config(&self.boot.profile_config.ir)
-            .is_some_and(|provider| {
-                !crate::ir::bokutachi::is_config(provider)
-                    && crate::ir::kaleid::select_ranking_block_reason(provider, &provenance)
-                        .is_some()
-            })
-        {
-            return;
-        }
+        let ir_blocked =
+            crate::ir::provider_key::primary_provider_config(&self.boot.profile_config.ir)
+                .is_some_and(|provider| {
+                    !crate::ir::bokutachi::is_config(provider)
+                        && crate::ir::kaleid::select_ranking_block_reason(provider, &provenance)
+                            .is_some()
+                });
         let context = select_ir_cache_context(
             self.boot.profile_config.play.ln_mode_policy,
             score_key.ln_policy,
@@ -589,6 +581,32 @@ impl WinitApp {
             score_key.rule_mode,
         );
         let bokutachi_game = self.bokutachi_select_ranking_game(key_mode);
+        // 曲を決めて読み込んでいる間（Decide / preload）だけ、プレイ用のIR一覧を全件取る。
+        // プレイ中は通信しない。判定プラグインのプレイは一覧を出さないので取らない。
+        if self.play.active_play.is_none()
+            && !ir_blocked
+            && self
+                .play
+                .preloaded_play_session
+                .as_ref()
+                .is_some_and(|preloaded| preloaded.session_options.judge_plugin.is_none())
+        {
+            self.select.select_ir.request_full_ranking(
+                &self.boot.profile_config.ir,
+                &self.boot.profile_paths.root_dir,
+                &context,
+                score_key.ln_policy,
+                score_key.double_option,
+                score_key.rule_mode,
+                self.play.play_preload_generation,
+                score_key.chart_sha256,
+                Some(chart_md5),
+                bokutachi_game,
+            );
+        }
+        if target_adopted || ir_blocked || !target.uses_ir_ranking() {
+            return;
+        }
         self.select.select_ir.update(
             &self.boot.profile_config.ir,
             &self.boot.profile_paths.root_dir,

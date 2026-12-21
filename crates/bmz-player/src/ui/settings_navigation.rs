@@ -20,18 +20,22 @@ pub(super) fn open_menu_window(ctx: &egui::Context, visible: &mut bool) {
 
 /// 左の列の選択項目（BMZ メニューのページ）。
 ///
-/// 設定の5つのタブ（[`SettingsTab`]）は、それぞれ1つの代表ページ（[`SettingsPage::tab_page`]）で
+/// 設定の9つのタブ（[`SettingsTab`]）は、それぞれ1つの代表ページ（[`SettingsPage::tab_page`]）で
 /// 表され、そのタブのセクションが1本のリストに並びます。ほかはキー設定・スキン・ライセンス・ツールで、
 /// それぞれ独立したページです。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum SettingsPage {
     General,
+    Video,
     Audio,
     InputDevices,
     KeyConfig,
     #[default]
     Play,
+    Songs,
     Select,
+    Ir,
+    Integrations,
     Skin,
     Licenses,
     Downloads,
@@ -48,9 +52,13 @@ impl SettingsPage {
     pub(super) fn tab(self) -> Option<SettingsTab> {
         Some(match self {
             Self::Play => SettingsTab::Play,
-            Self::Audio => SettingsTab::DisplayAudio,
+            Self::Video => SettingsTab::Video,
+            Self::Audio => SettingsTab::Audio,
             Self::InputDevices => SettingsTab::Input,
-            Self::Select => SettingsTab::SongsData,
+            Self::Songs => SettingsTab::Songs,
+            Self::Select => SettingsTab::Select,
+            Self::Ir => SettingsTab::Ir,
+            Self::Integrations => SettingsTab::Integrations,
             Self::General => SettingsTab::System,
             Self::KeyConfig
             | Self::Skin
@@ -69,19 +77,31 @@ impl SettingsPage {
     pub(super) const fn tab_page(tab: SettingsTab) -> Self {
         match tab {
             SettingsTab::Play => Self::Play,
-            SettingsTab::DisplayAudio => Self::Audio,
+            SettingsTab::Video => Self::Video,
+            SettingsTab::Audio => Self::Audio,
             SettingsTab::Input => Self::InputDevices,
-            SettingsTab::SongsData => Self::Select,
+            SettingsTab::Songs => Self::Songs,
+            SettingsTab::Select => Self::Select,
+            SettingsTab::Ir => Self::Ir,
+            SettingsTab::Integrations => Self::Integrations,
             SettingsTab::System => Self::General,
         }
     }
 
     /// プレイ中（Decide / Play）でも、アプリ設定を編集できるか。
     ///
-    /// タブ単位で決める。表示・音とシステムは、従来の音声・映像・一般・連携と同じく編集できる。
+    /// タブ単位で決める。映像・音声・連携・システムは、従来の音声・映像・一般・連携と同じく編集できる。
     /// システムのプロファイル管理は、セクション自身がプレイ中は無効になる。
     pub(super) fn editable_during_play(self) -> bool {
-        matches!(self, Self::Audio | Self::General | Self::RandomTrainer | Self::Debug)
+        matches!(
+            self,
+            Self::Video
+                | Self::Audio
+                | Self::Integrations
+                | Self::General
+                | Self::RandomTrainer
+                | Self::Debug
+        )
     }
 
     /// 設定ではなく、サイドバーの「ツール」欄に並べるページ。
@@ -110,11 +130,15 @@ impl SettingsPage {
     }
 
     /// 左の列の選択項目（上から順）。ライセンスは列の下に固定して別に出す。
-    pub(super) const ENTRIES: [Self; 15] = [
+    pub(super) const ENTRIES: [Self; 19] = [
         Self::Play,
+        Self::Video,
         Self::Audio,
         Self::InputDevices,
+        Self::Songs,
         Self::Select,
+        Self::Ir,
+        Self::Integrations,
         Self::General,
         Self::KeyConfig,
         Self::Skin,
@@ -1205,11 +1229,15 @@ mod tests {
         // どのページも、左の列の項目として並ぶ（タブに属さないページは独立した項目）。
         for page in [
             SettingsPage::General,
+            SettingsPage::Video,
             SettingsPage::Audio,
             SettingsPage::InputDevices,
             SettingsPage::KeyConfig,
             SettingsPage::Play,
+            SettingsPage::Songs,
             SettingsPage::Select,
+            SettingsPage::Ir,
+            SettingsPage::Integrations,
             SettingsPage::Skin,
             SettingsPage::Licenses,
         ] {
@@ -1220,21 +1248,25 @@ mod tests {
 
     #[test]
     fn editing_during_play_is_decided_per_tab() {
-        // 従来の音声・映像・一般・連携は、プレイ中も編集できる。タブでは表示・音とシステム。
+        // 従来の音声・映像・一般・連携は、プレイ中も編集できる。タブでは映像・音声・連携・システム。
         for page in [
+            SettingsPage::Video,
             SettingsPage::Audio,
+            SettingsPage::Integrations,
             SettingsPage::General,
             SettingsPage::RandomTrainer,
             SettingsPage::Debug,
         ] {
             assert!(page.editable_during_play(), "{page:?}");
         }
-        // それ以外（プレイ・入力・曲・データ・キー設定・スキン・ツール）は、プレイ中は編集できない。
+        // それ以外（プレイ・入力・曲・難易度表・選曲・IR・キー設定・スキン・ツール）は、プレイ中は編集できない。
         for page in [
             SettingsPage::Play,
             SettingsPage::InputDevices,
             SettingsPage::KeyConfig,
+            SettingsPage::Songs,
             SettingsPage::Select,
+            SettingsPage::Ir,
             SettingsPage::Skin,
             SettingsPage::Licenses,
             SettingsPage::Downloads,
@@ -1246,10 +1278,10 @@ mod tests {
         }
     }
 
-    /// 曲・データのタブに、データ移行の3機能（スコア・リプレイ・beatoraja の曲 DB）が
+    /// 曲・難易度表のタブに、データ移行の3機能（スコア・リプレイ・beatoraja の曲 DB）が
     /// プルダウンなしの見出しとして並ぶ。ほかのタブには出ない。
     #[test]
-    fn data_migration_features_are_separate_headings_of_the_songs_data_tab() {
+    fn data_migration_features_are_separate_headings_of_the_songs_tab() {
         let text = Localizer::new(AppLocale::En);
         let titles = [
             text.text("settings-score-import-title"),
@@ -1313,11 +1345,13 @@ mod tests {
             texts
         };
         // どの移行機能も、サブページの切り替え（プルダウン）なしで同時に見える。
-        let on_tab = shown(SettingsPage::Select);
+        let on_tab = shown(SettingsPage::Songs);
         for title in &titles {
             assert!(on_tab.contains(title), "{title:?} missing from {on_tab:?}");
         }
-        for page in [SettingsPage::Play, SettingsPage::Audio, SettingsPage::General] {
+        for page in
+            [SettingsPage::Play, SettingsPage::Select, SettingsPage::Ir, SettingsPage::General]
+        {
             let other = shown(page);
             assert!(titles.iter().all(|title| !other.contains(title)), "{page:?}");
         }

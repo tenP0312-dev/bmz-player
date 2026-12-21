@@ -12,7 +12,7 @@ Common problems and how to fix them. If nothing here helps, report the problem a
 
 ### The picture stutters or is not smooth
 
-In Settings → **Display & Audio**, set **Frame latency** to **Stable**, or set **Target FPS** to your monitor's refresh rate.
+In Settings → **Video**, set **Frame latency** to **Stable**, or set **Target FPS** to your monitor's refresh rate.
 Closing other apps may also help.
 
 ### A skin is not shown or looks broken
@@ -25,7 +25,7 @@ Place the skin as a whole folder, with the same structure it was distributed in.
 
 ### Songs do not appear
 
-- Check that the folder with your songs is registered in Settings → **Songs & Data**.
+- Check that the folder with your songs is registered in Settings → **Songs & Tables**.
 - After adding songs, press **F5** on the song select screen, or press **Rescan library**.
 - Check that each song is in its own folder. The chart files (such as .bms) and the audio files must be in the same folder.
 - Check that a filter is not active on the song select screen, such as **0** (difficulty) or **1** (key mode).
@@ -39,7 +39,7 @@ A chart listed in a table cannot be played unless you have it. Select a chart yo
 
 ### There is no sound
 
-1. In Settings → **Display & Audio**, check that your device is selected in **Output device**.
+1. In Settings → **Audio**, check that your device is selected in **Output device**.
 2. Press **Refresh device list**, select the device again, and press **Apply**.
 3. In **Volume** on the same page, check that the master volume and other volumes are not 0.
 
@@ -47,7 +47,7 @@ If the sound stops after you unplug and reconnect a device, pressing **Apply** m
 
 ### The sound crackles or cuts out
 
-Increase **Buffer size** in Settings → **Display & Audio**.
+Increase **Buffer size** in Settings → **Audio**.
 
 ### The sound seems delayed
 
@@ -85,9 +85,9 @@ Set **Rule** and **LN mode** in Settings → **Gameplay** back to the settings y
 
 ### Scores are not submitted to IR
 
-- Check in Settings → **Songs & Data** → **IR** that you are shown as logged in.
+- Check in Settings → **IR** that you are shown as logged in.
 - Scores played while offline are submitted automatically once you are back online.
-- To check scores that failed to send, see "IR send queue" in Settings → **Songs & Data** → **IR**, and use "Resend" to send them again.
+- To check scores that failed to send, see "IR send queue" in Settings → **IR**, and use "Resend" to send them again.
 
 ## Where logs and data are stored
 

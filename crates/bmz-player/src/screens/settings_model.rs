@@ -124,16 +124,16 @@ fn settings_path_names(path: &str, locale: AppLocale) -> Vec<String> {
             vec![text.text("settings-category-skin"), target.scene_label(text).to_string()]
         }
         Some(SettingsPath::LibrarySongs) => {
-            vec![tab(SettingsTab::SongsData), text.text("settings-song-folders")]
+            vec![tab(SettingsTab::Songs), text.text("settings-song-folders")]
         }
         Some(SettingsPath::LibraryTables) => {
-            vec![tab(SettingsTab::SongsData), text.text("settings-tables-title")]
+            vec![tab(SettingsTab::Songs), text.text("settings-tables-title")]
         }
         Some(SettingsPath::LibraryDownloads) => {
-            vec![tab(SettingsTab::SongsData), text.text("settings-downloads-title")]
+            vec![tab(SettingsTab::Songs), text.text("settings-downloads-title")]
         }
         Some(SettingsPath::Ir) => {
-            vec![tab(SettingsTab::SongsData), text.text("profile-ir-title")]
+            vec![tab(SettingsTab::Ir), text.text("profile-ir-title")]
         }
         Some(SettingsPath::KeysRoot) => vec![text.text("settings-category-keys")],
         Some(SettingsPath::KeysCommonSelect) => {
@@ -572,16 +572,24 @@ fn tab_items(
         })
         .collect();
     match tab {
-        SettingsTab::SongsData => {
-            for (path, label, scope) in [
-                (CONFIG_LIBRARY_SONGS_PATH, "settings-song-folders", SettingsScope::App),
-                (CONFIG_LIBRARY_TABLES_PATH, "settings-tables-title", SettingsScope::App),
-                (CONFIG_LIBRARY_DOWNLOADS_PATH, "settings-downloads-title", SettingsScope::App),
-                (CONFIG_IR_PATH, "profile-ir-title", SettingsScope::Profile),
+        SettingsTab::Songs => {
+            for (path, label) in [
+                (CONFIG_LIBRARY_SONGS_PATH, "settings-song-folders"),
+                (CONFIG_LIBRARY_TABLES_PATH, "settings-tables-title"),
+                (CONFIG_LIBRARY_DOWNLOADS_PATH, "settings-downloads-title"),
             ] {
-                items.push(settings_folder(path, scoped_name(text, label, scope)));
+                items.push(settings_folder(path, scoped_name(text, label, SettingsScope::App)));
             }
             items.extend(library::library_root_actions(locale));
+        }
+        SettingsTab::Ir => {
+            items.push(settings_folder(
+                CONFIG_IR_PATH,
+                scoped_name(text, "profile-ir-title", SettingsScope::Profile),
+            ));
+        }
+        SettingsTab::Integrations => {
+            items.extend(library::integration_folder_items(locale, app_config, profile_config));
         }
         SettingsTab::System => {
             items.push(settings_folder(
@@ -911,7 +919,7 @@ mod tests {
     #[test]
     fn settings_root_lists_the_catalog_tabs_then_keys_and_skin() {
         let items = load_settings_items(CONFIG_ROOT_PATH);
-        // close + 5 tabs + key bindings + skin + advanced settings
+        // close + 9 tabs + key bindings + skin + advanced settings
         assert_eq!(items.len(), 1 + SettingsTab::ALL.len() + 3);
         assert!(matches!(items.first(), Some(SelectItem::SettingsClose)));
         assert!(matches!(
@@ -931,7 +939,7 @@ mod tests {
             SelectItem::Folder { name, .. } if name == "Gameplay"
         ));
         assert!(matches!(
-            &english[6],
+            &english[10],
             SelectItem::Folder { path, .. } if path == CONFIG_KEYS_PATH
         ));
         assert_eq!(
@@ -940,7 +948,7 @@ mod tests {
         );
         assert_eq!(
             settings_breadcrumb_for_locale(&heading_path(SettingsHeading::Volume), AppLocale::En),
-            "Settings > Display & Audio > Volume"
+            "Settings > Audio > Volume"
         );
     }
 
@@ -996,18 +1004,20 @@ mod tests {
                 .collect();
             assert_eq!(headings, expected, "{tab:?}");
         }
-        let songs = load_settings_items(&tab_path(SettingsTab::SongsData));
-        for path in [
-            CONFIG_LIBRARY_SONGS_PATH,
-            CONFIG_LIBRARY_TABLES_PATH,
-            CONFIG_LIBRARY_DOWNLOADS_PATH,
-            CONFIG_IR_PATH,
-        ] {
+        let songs = load_settings_items(&tab_path(SettingsTab::Songs));
+        for path in
+            [CONFIG_LIBRARY_SONGS_PATH, CONFIG_LIBRARY_TABLES_PATH, CONFIG_LIBRARY_DOWNLOADS_PATH]
+        {
             assert!(songs.iter().any(|item| matches!(
                 item,
                 SelectItem::Folder { path: found, .. } if found == path
             )));
         }
+        let ir = load_settings_items(&tab_path(SettingsTab::Ir));
+        assert!(ir.iter().any(|item| matches!(
+            item,
+            SelectItem::Folder { path, .. } if path == CONFIG_IR_PATH
+        )));
         assert!(songs.iter().any(|item| matches!(
             item,
             SelectItem::SettingsAction(row) if row.kind == SettingsActionKind::OpenDataMigration
@@ -1199,12 +1209,86 @@ mod tests {
         }
     }
 
+    /// Every row of the tab folders (settings, lists and operations) is in exactly one tab,
+    /// exactly once, whatever the audio backend and hi-speed preset show (Issue #209).
+    #[test]
+    fn every_folder_row_appears_in_exactly_one_tab() {
+        use crate::config::profile_config::{HispeedConfigPreset, IrProviderConfig};
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let mut seen: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+        for preset in HispeedConfigPreset::ORDER {
+            for asio in [false, true] {
+                let mut app = AppConfig::default();
+                app.audio.backend = if asio { AudioBackend::Asio } else { AudioBackend::Wasapi };
+                app.audio.buffer_size_mode = AudioBufferSizeMode::Fixed;
+                let mut profile = ProfileConfig::new_default("default", "Default", 0);
+                profile.lane.set_hispeed_config(preset);
+                profile.ir.providers = vec![IrProviderConfig::bms_ir()];
+                let mut rows: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+                for tab in SettingsTab::ALL {
+                    let mut pending = vec![tab_path(tab)];
+                    while let Some(path) = pending.pop() {
+                        for item in load_settings_items_for_config(
+                            &path,
+                            AppLocale::Ja,
+                            &app,
+                            &profile,
+                            &SettingsFolderExtras::EMPTY,
+                        ) {
+                            let row = match item {
+                                SelectItem::Folder { path, .. } => {
+                                    pending.push(path);
+                                    continue;
+                                }
+                                SelectItem::Config(row) => format!("{:?}", row.entry_id),
+                                SelectItem::AppConfig(row) => format!("{:?}", row.entry_id),
+                                SelectItem::SettingsChoice(row) => format!("{:?}", row.target),
+                                SelectItem::SettingsAction(row) => format!("{:?}", row.kind),
+                                SelectItem::ApplyAudioSettings => "ApplyAudio".to_string(),
+                                _ => continue,
+                            };
+                            rows.entry(row).or_default().push(tab.key());
+                        }
+                    }
+                }
+                for (row, tabs) in rows {
+                    assert_eq!(tabs.len(), 1, "{row} is listed more than once: {tabs:?}");
+                    seen.entry(row).or_default().insert(tabs[0]);
+                }
+            }
+        }
+        for (row, tabs) in &seen {
+            assert_eq!(tabs.len(), 1, "{row} moves between tabs: {tabs:?}");
+        }
+        for entry in crate::config::settings_catalog::CATALOG.iter().filter(|entry| entry.folder) {
+            // The rule is the `Judge` choice row.
+            let row = match entry.id {
+                CatalogId::Profile(SettingsEntryId::RuleMode) => "Judge".to_string(),
+                CatalogId::Profile(id) => format!("{id:?}"),
+                CatalogId::App(id) => format!("{id:?}"),
+            };
+            let expected = BTreeSet::from([entry.tab().key()]);
+            assert_eq!(seen.get(&row), Some(&expected), "{row}");
+        }
+    }
+
     #[test]
     fn settings_volume_lists_entries() {
         let items = items_of(SettingsHeading::Volume);
-        assert_eq!(items.len(), SettingsEntryId::VOLUME_ENTRIES.len() + 1);
+        // SONG PREVIEW is a song select setting.
+        let expected: Vec<_> = SettingsEntryId::VOLUME_ENTRIES
+            .iter()
+            .copied()
+            .filter(|id| *id != SettingsEntryId::SongPreviewMode)
+            .collect();
+        assert_eq!(items.len(), expected.len() + 1);
         assert!(matches!(items.first(), Some(SelectItem::SettingsBack)));
-        assert_eq!(config_ids(&items), SettingsEntryId::VOLUME_ENTRIES);
+        assert_eq!(config_ids(&items), expected);
+        assert!(
+            config_ids(&items_of(SettingsHeading::SelectSongs))
+                .contains(&SettingsEntryId::SongPreviewMode)
+        );
     }
 
     #[test]
@@ -1554,7 +1638,16 @@ mod tests {
         ] {
             profile_ids.extend(config_ids(&items_of(heading)));
         }
-        assert_eq!(profile_ids, SettingsEntryId::INPUT_ENTRIES);
+        // The analog scroll rows are song select settings.
+        let moved = [SettingsEntryId::AnalogTicksPerScroll, SettingsEntryId::AnalogScrollEnabled];
+        let expected: Vec<_> = SettingsEntryId::INPUT_ENTRIES
+            .iter()
+            .copied()
+            .filter(|id| !moved.contains(id))
+            .collect();
+        assert_eq!(profile_ids, expected);
+        let select = config_ids(&items_of(SettingsHeading::SelectSongs));
+        assert!(moved.iter().all(|id| select.contains(id)));
         let devices = items_of(SettingsHeading::InputDevices);
         // back + app entries + 1P / 2P controller + 3 operations
         assert_eq!(devices.len(), AppSettingsEntryId::INPUT_ENTRIES.len() + 6);

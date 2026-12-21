@@ -1249,9 +1249,13 @@ course-editor-discard-confirm = 変更を破棄
 
 ## Settings navigation
 settings-tab-play = プレイ
-settings-tab-display-audio = 表示・音
+settings-tab-video = 映像
+settings-tab-audio = 音声
 settings-tab-input = 入力
-settings-tab-songs-data = 曲・データ
+settings-tab-songs = 曲・難易度表
+settings-tab-select = 選曲
+settings-tab-ir = IR
+settings-tab-integrations = 連携
 settings-tab-system = システム
 settings-heading-judge = 判定
 settings-heading-gauge = ゲージ
@@ -1264,6 +1268,7 @@ settings-heading-volume = 音量
 settings-heading-audio-output = 音声出力
 settings-heading-window = ウィンドウ
 settings-heading-rendering = 描画
+settings-heading-bga = BGA
 settings-heading-language-ui = 言語・UI
 settings-heading-input-devices = 入力デバイス
 settings-heading-select-input = 選曲の入力

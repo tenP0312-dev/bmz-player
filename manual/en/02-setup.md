@@ -39,7 +39,7 @@ A sample song is included for testing. Try selecting and playing it.
 - For 7 keys, the keys are **Z S X D C F V** and the turntable is **Left Shift / Left Ctrl**.
 - To quit, hold **Esc** at the top level of the song select screen. Inside a folder, each press of Esc closes the folder.
 
-Press **F1** to open the **BMZ Menu**. Pick an item from the list on the left to show its settings on the right. The list has five tabs (Gameplay, Display & Audio, Input, Songs & Data, and System), plus Key Config, Skins, and Tools. Each tab is a single list divided by headings. The "Application-wide" or "Per profile" label next to a heading shows where those settings are saved.
+Press **F1** to open the **BMZ Menu**. Pick an item from the list on the left to show its settings on the right. The list has nine tabs (Gameplay, Video, Audio, Input, Songs & Tables, Song Select, IR, Integrations, and System), plus Key Config, Skins, and Tools. Each tab is a single list divided by headings. The "Application-wide" or "Per profile" label next to a heading shows where those settings are saved.
 Settings are saved automatically when you change them, so there is no save button to press.
 
 ## 3. Register your song folders
@@ -48,11 +48,11 @@ Choose a folder for your BMS files and register it in BMZ Player.
 
 1. Create a folder for BMS anywhere on your computer (for example, `D:\BMS`).
 2. Put the songs you downloaded into it, one folder per song. You can group them into subfolders.
-3. Open Settings → **Songs & Data** → **Song Folders (BMS)**, press **Choose folder…**, and add the folder you created.
+3. Open Settings → **Songs & Tables** → **Song Folders (BMS)**, press **Choose folder…**, and add the folder you created.
 
 The added folder is loaded automatically, and its songs appear on the song select screen.
 When you add more songs later, select the folder on the song select screen and press **F5**,
-or press **Rescan library** in Settings → Songs & Data.
+or press **Rescan library** in Settings → Songs & Tables.
 If you start loading a large folder by mistake, press **Cancel scan**, shown while it loads, to stop at once.
 Songs already loaded are kept, and the next rescan continues with the rest.
 
@@ -71,7 +71,7 @@ A difficulty table is a community-made list of BMS charts sorted by difficulty.
 Popular difficulty tables are registered in BMZ Player from the start.
 Open the **Difficulty Tables** folder on the song select screen to see songs grouped by level.
 
-To use another table, enter its URL in Settings → **Songs & Data** → **Difficulty Tables** and add it.
+To use another table, enter its URL in Settings → **Songs & Tables** → **Difficulty Tables** and add it.
 
 Difficulty tables also show charts you do not have yet.
 Select one of them and confirm to open its download page in your browser.
@@ -103,7 +103,7 @@ If your controller does not respond, check that it is connected in Settings → 
 
 ## 6. Check the sound
 
-If there is no sound, or the sound cuts out, check the output in Settings → **Display & Audio**.
+If there is no sound, or the sound cuts out, check the output in Settings → **Audio**.
 
 1. In **Output device**, choose your speakers or headphones.
 2. Press **Apply**. Audio settings take effect only after you press Apply.
@@ -145,14 +145,14 @@ In BMZ Menu, open Library → Song folders and enable **Disable IR communication
 With an IR account, your scores are registered in an online ranking where you can compare them with other players. This is optional.
 
 1. Create an account with **Register** on [BMZ IR](https://bmz-player.hyrorre.workers.dev/en).
-2. In BMZ Player, open Settings → **Songs & Data** → **IR**, enter your email and password in the BMZ IR section, and press **Log in**.
+2. In BMZ Player, open Settings → **IR**, enter your email and password in the BMZ IR section, and press **Log in**.
 
 After you log in, your scores are submitted automatically.
 BMZ Player also supports rianIR and BMS-IR, and you can log in to them on the same page.
 
 You can also register a new BMS-IR account from the game and be logged in right away.
 
-1. Open "Register a new account" in the BMS-IR box under Settings → **Songs & Data** → **IR**. The same items are in the IR folder of the settings on the song select screen, so a controller alone is enough. Type the name and password with the on-screen keyboard.
+1. Open "Register a new account" in the BMS-IR box under Settings → **IR**. The same items are in the IR folder of the settings on the song select screen, so a controller alone is enough. Type the name and password with the on-screen keyboard.
 2. Enter a player name, a password, and the password again to confirm. The name and password are the same as for registering on the web. The password must be at least 6 characters.
 3. Press "Load the terms" and read the summary. The full terms open from the link. When you agree, check "I agree to the terms".
 4. Press "Register and log in".
@@ -181,7 +181,7 @@ To check an ineligible Bokutachi chart again, select its score in the send queue
 
 ### Uploading and downloading past scores
 
-Settings → **Songs & Data** → **IR** → "Bulk score operations" offers two actions.
+Settings → **IR** → "Bulk score operations" offers two actions.
 
 - "Upload all local scores": sends the scores stored on this PC to your Primary IR. Use it to put scores imported from LR2 or beatoraja on IR.
 - "Download scores from IR": imports your own scores stored on IR into this PC. Use it to bring scores played on another PC up to date.

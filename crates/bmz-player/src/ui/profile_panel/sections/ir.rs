@@ -12,7 +12,7 @@ pub(in crate::ui::profile_panel) fn build_profile_ir_section(
     let ir_manual = &mut *section.ir_manual;
     let profile_root = section.profile_root;
     let locale_is_ja = profile.ui.locale() == crate::i18n::AppLocale::Ja;
-    SettingsSection::new(SettingsPage::Select, tr!(text, "profile-ir-title"))
+    SettingsSection::new(SettingsPage::Ir, tr!(text, "profile-ir-title"))
         .info(tr!(text, "profile-ir-title"), "settings-info-ir")
         .scope(tr!(text, "settings-scope-profile"))
         .id_salt("profile_ir")

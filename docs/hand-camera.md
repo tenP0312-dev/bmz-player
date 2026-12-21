@@ -17,7 +17,7 @@ Issue: [#135](https://github.com/tenP0312-dev/bmz-player/issues/135)。
 | [設定](../crates/bmz-player/src/config/hand_camera.rs) | 本体共通の設定と範囲の丸め |
 | [bmz-camera `recorder`](../crates/bmz-camera/src/recorder.rs) | 一時録画の書き込みスレッド、ファイル形式、索引、残りものの片付け |
 | [bmz-player `hand_camera_recording`](../crates/bmz-player/src/hand_camera_recording.rs) | 録り始め・止め・捨てる条件の判断 |
-| [設定UI](../crates/bmz-player/src/ui/settings_panel/hand_camera.rs) | 「表示・音」タブの「手元カメラ」節 |
+| [設定UI](../crates/bmz-player/src/ui/settings_panel/hand_camera.rs) | 「映像」タブの「手元カメラ」節 |
 
 gameplayスレッドと音声には関わりません（[gameplay-runtime.md](gameplay-runtime.md)）。
 取得は専用スレッド `bmz-camera` だけが行い、window / 描画スレッドはデバイスを開かず、待たず、
@@ -190,7 +190,7 @@ ONで、カメラが有効（デバイス選択済み）のときだけ録りま
 - 配布の.appには`NSCameraUsageDescription`（用途説明）が入っています。初めてカメラを開くときにOSが許可を尋ねます。
   断った場合は、システム設定 → プライバシーとセキュリティ → カメラ でBMZ Playerを許可し、BMZ Playerを再起動してください。
 - 開発ビルド（`cargo run`などでターミナルから起動）では、**ターミナルアプリ**（Terminal.app、iTerm2、VS Codeなど）がカメラを使う主体になります。
-  1. ターミナルからBMZ Playerを起動し、設定 → 表示・音 → 手元カメラ で「カメラ一覧を更新」→ カメラを選び、有効にしてプレイ画面へ入ります。
+  1. ターミナルからBMZ Playerを起動し、設定 → 映像 → 手元カメラ で「カメラ一覧を更新」→ カメラを選び、有効にしてプレイ画面へ入ります。
   2. 許可の確認が出たら「OK」を押します。出ない、または以前に断った場合は、システム設定 → プライバシーとセキュリティ → カメラ で、使っているターミナルをオンにします。
   3. ターミナルを完全に終了して開き直し、BMZ Playerを起動し直します（許可の変更は起動中のプロセスへ反映されないことがあります）。
 - 「カメラ一覧を更新」でカメラが出ない場合も、まずこの許可を確認します。

@@ -35,7 +35,7 @@ pub(super) fn build_library_settings_sections(
         cancel_song_import,
         cancel_song_scan,
     } = actions;
-    SettingsSection::new(SettingsPage::Select, tr!(text, "settings-song-folders"))
+    SettingsSection::new(SettingsPage::Songs, tr!(text, "settings-song-folders"))
         .info(tr!(text, "settings-song-folders"), "settings-info-song-folders")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_song_folders")
@@ -211,7 +211,7 @@ pub(super) fn build_library_settings_sections(
             ui.small(tr!(text, "settings-library-reparse-all-help"));
         });
 
-    SettingsSection::new(SettingsPage::Select, tr!(text, "settings-scan-title"))
+    SettingsSection::new(SettingsPage::Songs, tr!(text, "settings-scan-title"))
         .info(tr!(text, "settings-scan-title"), "settings-song-scan-help")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_scan")
@@ -275,7 +275,7 @@ pub(super) fn build_library_settings_sections(
         );
     });
 
-    SettingsSection::new(SettingsPage::Select, tr!(text, "settings-tables-title"))
+    SettingsSection::new(SettingsPage::Songs, tr!(text, "settings-tables-title"))
         .info(tr!(text, "settings-tables-title"), "settings-info-tables")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_tables")
@@ -422,7 +422,7 @@ pub(super) fn build_library_settings_sections(
             ui.label(tr!(text, "settings-tables-help"));
         });
 
-    SettingsSection::new(SettingsPage::Select, tr!(text, "settings-downloads-title"))
+    SettingsSection::new(SettingsPage::Songs, tr!(text, "settings-downloads-title"))
         .info(tr!(text, "settings-downloads-title"), "settings-info-downloads")
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_downloads")

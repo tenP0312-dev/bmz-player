@@ -44,7 +44,6 @@ pub(super) struct SettingsPanelState<'a> {
     pub(super) table_fetch_status: Option<&'a str>,
     pub(super) audio_device_picker: &'a mut AudioDevicePickerState,
     pub(super) obs_scene_picker: &'a mut ObsScenePickerState,
-    pub(super) hand_camera_picker: &'a mut HandCameraPickerState,
     pub(super) obs_connection_status: &'a crate::obs::ObsConnectionStatus,
     pub(super) connected_gamepads: &'a [crate::input::gamepad::ConnectedGamepad],
     pub(super) active_keyboard_backend: &'static str,
@@ -283,7 +282,7 @@ mod score_import;
 mod song_import;
 
 use audio_video::{AudioVideoSectionContext, build_audio_video_settings_sections};
-pub(in crate::ui) use hand_camera::HandCameraPickerState;
+pub(in crate::ui) use hand_camera::{HandCameraPickerState, build_hand_camera_section};
 use integration::build_integration_settings_sections;
 pub(super) use labels::*;
 use library::{LibrarySettingsActions, build_library_settings_sections};

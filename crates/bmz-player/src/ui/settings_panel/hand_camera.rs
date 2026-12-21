@@ -52,7 +52,7 @@ impl HandCameraPickerState {
     }
 }
 
-pub(super) fn build_hand_camera_section(
+pub(in crate::ui) fn build_hand_camera_section(
     ui: &mut egui::Ui,
     config: &mut AppConfig,
     text: Localizer,
@@ -60,7 +60,7 @@ pub(super) fn build_hand_camera_section(
 ) {
     picker.poll();
     let camera = &mut config.hand_camera;
-    SettingsSection::new(SettingsPage::Audio, tr!(text, "settings-hand-camera-title"))
+    SettingsSection::new(SettingsPage::Video, tr!(text, "settings-hand-camera-title"))
         .scope(tr!(text, "settings-scope-app"))
         .id_salt("settings_hand_camera")
         .show(ui, |ui| {
@@ -428,7 +428,7 @@ mod tests {
         // 表示方法で出る行が変わるため、両方を描く。
         for display in [HandCameraDisplayMode::Overlay, HandCameraDisplayMode::BgaFrame] {
             let ctx = egui::Context::default();
-            SettingsNavigation::select(&ctx, SettingsPage::Audio);
+            SettingsNavigation::select(&ctx, SettingsPage::Video);
             let mut config = AppConfig::default();
             config.hand_camera.display = display;
             // 倍率の行は縦横比が「自由」のときだけ出る。

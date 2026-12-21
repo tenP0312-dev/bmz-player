@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::config::profile_config::{SelectInputModeConfig, SongPreviewMode};
+use crate::config::profile_config::SelectInputModeConfig;
 
 pub(in crate::ui::profile_panel) fn build_profile_basic_section(
     ui: &mut egui::Ui,
@@ -103,16 +103,6 @@ pub(in crate::ui::profile_panel) fn build_profile_volume_section(
             &tr!(text, "profile-volume-system-se"),
         )
         .info_entry(tr!(text, "profile-volume-system-se"), SettingsEntryId::SystemSeVolume);
-        let preview_mode = &mut profile.audio_mix.song_preview_mode;
-        egui::ComboBox::new("song_preview_mode", tr!(text, "profile-preview-mode"))
-            .selected_text(text.text(preview_mode.label_key()))
-            .show_ui(ui, |ui| {
-                for mode in SongPreviewMode::ORDER {
-                    ui.selectable_value(preview_mode, mode, text.text(mode.label_key()));
-                }
-            })
-            .response
-            .info_entry(tr!(text, "profile-preview-mode"), SettingsEntryId::SongPreviewMode);
     });
 }
 
@@ -294,18 +284,6 @@ pub(in crate::ui::profile_panel) fn build_profile_analog_scratch_section(
             .info_entry(tr!(text, "profile-input-analog-rotation-scale"), ids[3]);
             ui.separator();
         }
-        ui.add(
-            egui::Slider::new(&mut profile.input.analog_ticks_per_scroll, 1..=100)
-                .suffix(" ticks")
-                .text(SettingsEntryId::AnalogTicksPerScroll.label()),
-        )
-        .info_entry(
-            SettingsEntryId::AnalogTicksPerScroll.label(),
-            SettingsEntryId::AnalogTicksPerScroll,
-        );
-        let label = tr!(text, "profile-input-analog-scroll-enabled");
-        ui.checkbox(&mut profile.input.analog_scroll, &label)
-            .info_entry(&label, SettingsEntryId::AnalogScrollEnabled);
     });
 }
 

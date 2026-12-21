@@ -1249,9 +1249,13 @@ course-editor-discard-confirm = 버리기
 
 ## Settings navigation
 settings-tab-play = 플레이
-settings-tab-display-audio = 화면 · 소리
+settings-tab-video = 화면
+settings-tab-audio = 소리
 settings-tab-input = 입력
-settings-tab-songs-data = 곡 · 데이터
+settings-tab-songs = 곡 · 난이도표
+settings-tab-select = 곡 선택
+settings-tab-ir = IR
+settings-tab-integrations = 연동
 settings-tab-system = 시스템
 settings-heading-judge = 판정
 settings-heading-gauge = 게이지
@@ -1264,6 +1268,7 @@ settings-heading-volume = 음량
 settings-heading-audio-output = 오디오
 settings-heading-window = Window
 settings-heading-rendering = Rendering
+settings-heading-bga = BGA
 settings-heading-language-ui = Language & UI
 settings-heading-input-devices = 입력 장치
 settings-heading-select-input = Song select input

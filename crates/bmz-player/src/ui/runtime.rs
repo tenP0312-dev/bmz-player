@@ -189,14 +189,10 @@ impl EguiLayer {
         tracing::info!("egui nonstop editor opened after a trial");
     }
 
-    /// 選曲画面の設定フォルダから、BMZ メニューの「曲・データ」タブのデータ移行（スコアのインポート）を開く。
+    /// 選曲画面の設定フォルダから、BMZ メニューの「曲・難易度表」タブのデータ移行（スコアのインポート）を開く。
     pub fn open_data_migration(&mut self) {
         self.open_bmz_menu();
-        SettingsNavigation::select_section(
-            &self.ctx,
-            SettingsPage::Select,
-            "settings_score_import",
-        );
+        SettingsNavigation::select_section(&self.ctx, SettingsPage::Songs, "settings_score_import");
         tracing::info!("egui data migration opened from select");
     }
 
@@ -1089,7 +1085,6 @@ impl EguiLayer {
                                     table_fetch_status,
                                     audio_device_picker: &mut self.audio_device_picker,
                                     obs_scene_picker: &mut self.obs_scene_picker,
-                                    hand_camera_picker: &mut self.hand_camera_picker,
                                     obs_connection_status,
                                     connected_gamepads,
                                     active_keyboard_backend,
@@ -1115,6 +1110,14 @@ impl EguiLayer {
                             song_import_request = settings_actions.song_import_request;
                             cancel_song_import = settings_actions.cancel_song_import;
                             cancel_song_scan |= settings_actions.cancel_song_scan;
+                            // 映像タブは、描画の後に BGA・手元カメラ、その後に言語と UI の順。
+                            build_profile_bga_section(ui, profile_config, settings_editable, text);
+                            build_hand_camera_section(
+                                ui,
+                                app_config,
+                                text,
+                                &mut self.hand_camera_picker,
+                            );
                             // アプリ設定のセクションの後に並べるプロファイル設定
                             // （入力デバイスの後の入力、データ移行の後の IR、映像の後の言語と UI）。
                             let late_actions = build_profile_settings_panel_late(
@@ -1147,7 +1150,7 @@ impl EguiLayer {
                                 );
                             }
                             SettingsSection::new(
-                                SettingsPage::Select,
+                                SettingsPage::Ir,
                                 tr!(text, "delete-score-section-title"),
                             )
                             .scope(tr!(text, "settings-scope-profile"))
@@ -1252,7 +1255,7 @@ impl EguiLayer {
                     build_ir_confirm_modal(ctx, &profile_config.ir, &mut self.ir_manual, text);
                 }
                 let navigation = SettingsNavigation::load(ctx);
-                if !menu_expanded || navigation.page != SettingsPage::Select || !settings_editable {
+                if !menu_expanded || navigation.page != SettingsPage::Ir || !settings_editable {
                     self.ir_manual.queue_hidden();
                 }
                 if !menu_expanded || !navigation.accepts_key_capture() {

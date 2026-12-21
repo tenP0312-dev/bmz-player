@@ -1258,9 +1258,13 @@ course-editor-discard-confirm = Discard
 
 ## Settings navigation
 settings-tab-play = Gameplay
-settings-tab-display-audio = Display & Audio
+settings-tab-video = Video
+settings-tab-audio = Audio
 settings-tab-input = Input
-settings-tab-songs-data = Songs & Data
+settings-tab-songs = Songs & Tables
+settings-tab-select = Song Select
+settings-tab-ir = IR
+settings-tab-integrations = Integrations
 settings-tab-system = System
 settings-heading-judge = Timing
 settings-heading-gauge = Gauge
@@ -1273,6 +1277,7 @@ settings-heading-volume = Volume
 settings-heading-audio-output = Audio output
 settings-heading-window = Window
 settings-heading-rendering = Rendering
+settings-heading-bga = BGA
 settings-heading-language-ui = Language & UI
 settings-heading-input-devices = Input devices
 settings-heading-select-input = Song select input

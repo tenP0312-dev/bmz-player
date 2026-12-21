@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::config::profile_config::SongPreviewMode;
+
 pub(in crate::ui::profile_panel) fn build_profile_select_section(
     ui: &mut egui::Ui,
     section: &mut ProfileSectionContext<'_>,
@@ -133,6 +135,29 @@ pub(in crate::ui::profile_panel) fn build_profile_select_section(
             tr!(text, "profile-select-difficulty-table-level-display"),
             SettingsEntryId::DifficultyTableLevelDisplay,
         );
+        ui.add_space(8.0);
+        let preview_mode = &mut profile.audio_mix.song_preview_mode;
+        egui::ComboBox::new("song_preview_mode", tr!(text, "profile-preview-mode"))
+            .selected_text(text.text(preview_mode.label_key()))
+            .show_ui(ui, |ui| {
+                for mode in SongPreviewMode::ORDER {
+                    ui.selectable_value(preview_mode, mode, text.text(mode.label_key()));
+                }
+            })
+            .response
+            .info_entry(tr!(text, "profile-preview-mode"), SettingsEntryId::SongPreviewMode);
+        ui.add(
+            egui::Slider::new(&mut profile.input.analog_ticks_per_scroll, 1..=100)
+                .suffix(" ticks")
+                .text(SettingsEntryId::AnalogTicksPerScroll.label()),
+        )
+        .info_entry(
+            SettingsEntryId::AnalogTicksPerScroll.label(),
+            SettingsEntryId::AnalogTicksPerScroll,
+        );
+        let label = tr!(text, "profile-input-analog-scroll-enabled");
+        ui.checkbox(&mut profile.input.analog_scroll, &label)
+            .info_entry(&label, SettingsEntryId::AnalogScrollEnabled);
     });
 }
 

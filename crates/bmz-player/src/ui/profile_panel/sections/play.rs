@@ -351,32 +351,6 @@ pub(in crate::ui::profile_panel) fn build_profile_layout_section(
                 profile.play.ghost3_target = value;
             }
         }
-        egui::ComboBox::from_label("BGA")
-            .selected_text(bga_mode_label(profile.play.bga))
-            .show_ui(ui, |ui| {
-                for (value, label) in [
-                    (BgaModeConfig::On, "ON"),
-                    (BgaModeConfig::Auto, "AUTO"),
-                    (BgaModeConfig::Off, "OFF"),
-                ] {
-                    ui.selectable_value(&mut profile.play.bga, value, label);
-                }
-            })
-            .response
-            .info_entry("BGA", SettingsEntryId::BgaMode);
-        egui::ComboBox::new("profile_bga_expand", tr!(text, "profile-play-bga-display"))
-            .selected_text(bga_expand_label(profile.play.bga_expand))
-            .show_ui(ui, |ui| {
-                for (value, label) in [
-                    (BgaExpandConfig::KeepAspect, "KEEP ASPECT"),
-                    (BgaExpandConfig::Full, "FULL"),
-                    (BgaExpandConfig::Off, "OFF"),
-                ] {
-                    ui.selectable_value(&mut profile.play.bga_expand, value, label);
-                }
-            })
-            .response
-            .info_entry(tr!(text, "profile-play-bga-display"), SettingsEntryId::BgaExpand);
         let mut session_mode = profile.play.session_mode.unwrap_or(if profile.play.auto_play {
             SessionMode::Autoplay
         } else {
@@ -757,22 +731,6 @@ pub(in crate::ui::profile_panel) fn build_profile_in_play_section(
                 setting_help(ui, text, &label, "settings-entry-description-end-play-at-last-note");
             });
             ui.add(
-                egui::Slider::new(&mut profile.play.misslayer_duration_ms, 0..=5000)
-                    .text(tr!(text, "profile-play-miss-layer-duration")),
-            )
-            .info_entry(
-                tr!(text, "profile-play-miss-layer-duration"),
-                SettingsEntryId::MisslayerDurationMs,
-            );
-            ui.checkbox(
-                &mut profile.play.hide_misslayer_on_good,
-                tr!(text, "profile-play-hide-misslayer-on-good"),
-            )
-            .info_entry(
-                tr!(text, "profile-play-hide-misslayer-on-good"),
-                SettingsEntryId::HideMisslayerOnGood,
-            );
-            ui.add(
                 egui::Slider::new(
                     &mut profile.play.play_exit_hold_ms,
                     PLAY_EXIT_HOLD_MIN_MS..=PLAY_EXIT_HOLD_MAX_MS,
@@ -810,5 +768,60 @@ pub(in crate::ui::profile_panel) fn build_profile_in_play_section(
                 .info_entry(&label, SettingsEntryId::ShowHiddenNotes);
             setting_help(ui, text, &label, "settings-entry-description-show-hidden-notes");
         });
+    });
+}
+
+pub(in crate::ui::profile_panel) fn build_profile_bga_body(
+    ui: &mut egui::Ui,
+    profile: &mut ProfileConfig,
+    unrestricted: bool,
+    text: Localizer,
+) {
+    SettingsSection::for_heading(SettingsHeading::Bga, text).show(ui, |ui| {
+        if !unrestricted {
+            ui.disable();
+        }
+        egui::ComboBox::from_label("BGA")
+            .selected_text(bga_mode_label(profile.play.bga))
+            .show_ui(ui, |ui| {
+                for (value, label) in [
+                    (BgaModeConfig::On, "ON"),
+                    (BgaModeConfig::Auto, "AUTO"),
+                    (BgaModeConfig::Off, "OFF"),
+                ] {
+                    ui.selectable_value(&mut profile.play.bga, value, label);
+                }
+            })
+            .response
+            .info_entry("BGA", SettingsEntryId::BgaMode);
+        egui::ComboBox::new("profile_bga_expand", tr!(text, "profile-play-bga-display"))
+            .selected_text(bga_expand_label(profile.play.bga_expand))
+            .show_ui(ui, |ui| {
+                for (value, label) in [
+                    (BgaExpandConfig::KeepAspect, "KEEP ASPECT"),
+                    (BgaExpandConfig::Full, "FULL"),
+                    (BgaExpandConfig::Off, "OFF"),
+                ] {
+                    ui.selectable_value(&mut profile.play.bga_expand, value, label);
+                }
+            })
+            .response
+            .info_entry(tr!(text, "profile-play-bga-display"), SettingsEntryId::BgaExpand);
+        ui.add(
+            egui::Slider::new(&mut profile.play.misslayer_duration_ms, 0..=5000)
+                .text(tr!(text, "profile-play-miss-layer-duration")),
+        )
+        .info_entry(
+            tr!(text, "profile-play-miss-layer-duration"),
+            SettingsEntryId::MisslayerDurationMs,
+        );
+        ui.checkbox(
+            &mut profile.play.hide_misslayer_on_good,
+            tr!(text, "profile-play-hide-misslayer-on-good"),
+        )
+        .info_entry(
+            tr!(text, "profile-play-hide-misslayer-on-good"),
+            SettingsEntryId::HideMisslayerOnGood,
+        );
     });
 }

@@ -424,7 +424,7 @@ pub(super) fn build_ir_queue_section(
         ir_manual.queue_hidden();
         return;
     };
-    SettingsSection::new(SettingsPage::Select, tr!(text, "ir-queue-title"))
+    SettingsSection::new(SettingsPage::Ir, tr!(text, "ir-queue-title"))
         .info(tr!(text, "ir-queue-title"), "settings-info-ir-queue")
         .scope(tr!(text, "settings-scope-profile"))
         .id_salt("settings_ir_queue")

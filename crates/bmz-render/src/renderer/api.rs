@@ -963,6 +963,17 @@ impl Renderer {
         gpu.resize(size)
     }
 
+    /// Window resize path: only records the latest size. The surface is
+    /// configured once by `retry_surface_configuration` before the next frame,
+    /// so a burst of `Resized` events (e.g. a fullscreen transition) costs one
+    /// configure, and a size equal to the desired one costs none. Drawing is
+    /// suspended until that retry, so no frame is drawn at a stale size.
+    pub fn request_surface_resize(&mut self, size: SurfaceSize) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.request_resize(size);
+        }
+    }
+
     /// Retry only when due. Call from the event loop before building the next
     /// scene, so skin screen-size updates use the successfully applied size.
     pub fn retry_surface_configuration(&mut self, now: Instant) -> bool {

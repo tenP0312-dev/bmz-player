@@ -301,6 +301,41 @@ mod tests {
     }
 
     #[test]
+    fn burst_of_resizes_configures_once_with_the_last_size() {
+        let mut applied = config();
+        let mut recovery = SurfaceRecovery::new(&applied);
+        let now = Instant::now();
+        let mut calls = 0;
+        for height in [1050, 1080, 1112] {
+            let mut desired = recovery.desired.clone();
+            desired.height = height;
+            recovery.request(desired, SurfaceConfigureReason::Resize);
+        }
+        assert_eq!(recovery.blocked_status(), Some(RenderSurfaceStatus::Recovering));
+        assert!(recovery.retry(&mut applied, &adapter(wgpu::Backend::Metal), now, |actual| {
+            calls += 1;
+            assert_eq!(actual.height, 1112);
+            Ok(())
+        }));
+        assert_eq!((calls, applied.height), (1, 1112));
+        assert_eq!(recovery.blocked_status(), None);
+    }
+
+    #[test]
+    fn same_size_request_does_not_configure() {
+        let mut applied = config();
+        let mut recovery = SurfaceRecovery::new(&applied);
+        recovery.request(applied.clone(), SurfaceConfigureReason::Resize);
+        assert_eq!(recovery.blocked_status(), None);
+        assert!(!recovery.retry(
+            &mut applied,
+            &adapter(wgpu::Backend::Metal),
+            Instant::now(),
+            |_| { panic!("same size must not reconfigure") }
+        ));
+    }
+
+    #[test]
     fn repeated_and_changed_requests_cannot_reset_the_failure_budget() {
         let mut applied = config();
         let mut recovery = SurfaceRecovery::new(&applied);

@@ -5,9 +5,53 @@
 
 use crate::plan::{Rect, UvRect};
 
+/// 映像そのものを縦・横に伸縮して変える縦横比。切り抜き・拡大・反転とは独立で、
+/// 映像全体を一様に伸縮するので、どの順に組み合わせても同じ見た目になる。
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum HandCameraAspect {
+    /// 元の縦横比のまま。
+    #[default]
+    Original,
+    /// 映像全体を、この縦横比（幅 / 高さ）になるように伸縮する。
+    Fixed(f32),
+    /// 横・縦の倍率（1.0 が元の大きさ。0.5〜2.0）で伸縮する。
+    Free { x: f32, y: f32 },
+}
+
+impl HandCameraAspect {
+    /// 横の伸びを縦の伸びで割った値（1.0 で元のまま）。伸縮後の縦横比は
+    /// 元の縦横比にこの値を掛けたもの。映像の大きさが分からない（0）ときは 1.0。
+    pub fn stretch_ratio(self, frame_size: [u32; 2]) -> f32 {
+        let ratio = match self {
+            Self::Original => 1.0,
+            Self::Fixed(aspect) => {
+                if frame_size[0] == 0 || frame_size[1] == 0 || !aspect.is_finite() {
+                    return 1.0;
+                }
+                aspect.clamp(0.2, 5.0) * frame_size[1] as f32 / frame_size[0] as f32
+            }
+            Self::Free { x, y } => {
+                if !x.is_finite() || !y.is_finite() {
+                    return 1.0;
+                }
+                x.clamp(0.5, 2.0) / y.clamp(0.5, 2.0)
+            }
+        };
+        ratio.clamp(0.1, 10.0)
+    }
+
+    /// 伸縮後の映像全体の縦横比（幅 / 高さ）。
+    pub fn display_aspect(self, frame_size: [u32; 2]) -> f32 {
+        let [w, h] = [frame_size[0].max(1) as f32, frame_size[1].max(1) as f32];
+        w / h * self.stretch_ratio(frame_size)
+    }
+}
+
 /// 映す範囲と位置の調整値。意味は Arena oraja の HandCameraView と同じ。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HandCameraView {
+    /// 映像そのものの縦横比の変更。
+    pub aspect: HandCameraAspect,
     pub flip_horizontal: bool,
     pub flip_vertical: bool,
     /// 拡大率。1.0〜4.0（100〜400%）。
@@ -24,6 +68,7 @@ pub struct HandCameraView {
 impl Default for HandCameraView {
     fn default() -> Self {
         Self {
+            aspect: HandCameraAspect::Original,
             flip_horizontal: false,
             flip_vertical: false,
             zoom: 1.0,
@@ -142,7 +187,9 @@ pub fn overlay_frame(overlay: &HandCameraOverlay, canvas_aspect: f32) -> Option<
         return None;
     }
     let width = (overlay.width_percent / 100.0).clamp(0.02, 1.0);
-    let mut height = width * (frame_h as f32 / frame_w as f32) * canvas_aspect;
+    // 高さは、伸縮後の映像の縦横比から決める。
+    let video_aspect = overlay.view.aspect.display_aspect(overlay.frame_size);
+    let mut height = width / video_aspect * canvas_aspect;
     let mut width = width;
     if height > 1.0 {
         width /= height;
@@ -289,6 +336,49 @@ mod tests {
         o.width_percent = 100.0;
         let rect = overlay_frame(&o, 1.0).unwrap();
         assert!(rect.height <= 1.0 && rect.width <= 1.0);
+    }
+
+    #[test]
+    fn aspect_stretch_ratio_per_mode() {
+        let size = [640, 480];
+        assert!(close(HandCameraAspect::Original.stretch_ratio(size), 1.0));
+        // 4:3 の映像を 16:9 へ: 横が 4/3 倍。
+        assert!(close(HandCameraAspect::Fixed(16.0 / 9.0).stretch_ratio(size), 4.0 / 3.0));
+        assert!(close(HandCameraAspect::Fixed(4.0 / 3.0).stretch_ratio(size), 1.0));
+        assert!(close(HandCameraAspect::Fixed(16.0 / 9.0).display_aspect(size), 16.0 / 9.0));
+        assert!(close(HandCameraAspect::Free { x: 1.5, y: 0.75 }.stretch_ratio(size), 2.0));
+        // 範囲外は丸める。大きさ不明・非数でも壊れない。
+        assert!(close(HandCameraAspect::Free { x: 9.0, y: 0.1 }.stretch_ratio(size), 4.0));
+        assert!(close(HandCameraAspect::Fixed(16.0 / 9.0).stretch_ratio([0, 0]), 1.0));
+        assert!(close(HandCameraAspect::Free { x: f32::NAN, y: 1.0 }.stretch_ratio(size), 1.0));
+    }
+
+    #[test]
+    fn overlay_height_follows_the_stretched_aspect() {
+        let mut o = overlay();
+        o.view.aspect = HandCameraAspect::Fixed(16.0 / 9.0);
+        let rect = overlay_frame(&o, 16.0 / 9.0).unwrap();
+        assert!(close(rect.width, 0.22));
+        assert!(close(rect.height, 0.22 * 9.0 / 16.0 * 16.0 / 9.0));
+        // 縦だけ 2 倍に伸ばすと、高さも 2 倍。
+        o.view.aspect = HandCameraAspect::Free { x: 1.0, y: 2.0 };
+        let rect = overlay_frame(&o, 16.0 / 9.0).unwrap();
+        assert!(close(rect.height, 0.22 * 0.75 * 16.0 / 9.0 * 2.0));
+    }
+
+    #[test]
+    fn aspect_does_not_change_crop_zoom_or_flip() {
+        // 伸縮は映像全体に一様にかかるので、映す範囲（uv）は変わらない。
+        let plain =
+            HandCameraView { zoom: 2.0, crop_x: 1.0, flip_horizontal: true, ..Default::default() };
+        let stretched =
+            HandCameraView { aspect: HandCameraAspect::Free { x: 2.0, y: 0.5 }, ..plain };
+        assert_eq!(layout_in_frame(FRAME, &plain), layout_in_frame(FRAME, &stretched));
+        let size = [640, 480];
+        assert_eq!(
+            skin_source_window([0, 0, 640, 480], size, &plain),
+            skin_source_window([0, 0, 640, 480], size, &stretched)
+        );
     }
 
     #[test]

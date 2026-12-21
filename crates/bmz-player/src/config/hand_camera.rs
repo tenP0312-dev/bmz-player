@@ -10,6 +10,8 @@ pub const HEIGHT_RANGE: (u32, u32) = (120, 1080);
 pub const FPS_RANGE: (u32, u32) = (1, 60);
 pub const ZOOM_RANGE: (u32, u32) = (100, 400);
 pub const CROP_RANGE: (u32, u32) = (0, 100);
+/// 縦横比「自由」の横・縦の倍率（%）。
+pub const STRETCH_RANGE: (u32, u32) = (50, 200);
 pub const OFFSET_RANGE: (i32, i32) = (-100, 100);
 /// 重ね表示の幅（画面に対する%）。
 pub const OVERLAY_WIDTH_RANGE: (u32, u32) = (5, 100);
@@ -34,6 +36,21 @@ pub enum HandCameraDisplayMode {
     BgaFrame,
 }
 
+/// 映像そのものを縦・横に伸縮して変える縦横比。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandCameraAspectMode {
+    /// 元の縦横比のまま。
+    #[default]
+    Original,
+    /// 4:3 に伸縮する。
+    Ratio4x3,
+    /// 16:9 に伸縮する。
+    Ratio16x9,
+    /// 横・縦の倍率（`stretch_x_percent` / `stretch_y_percent`）で伸縮する。
+    Free,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HandCameraConfig {
@@ -46,6 +63,11 @@ pub struct HandCameraConfig {
     pub height: u32,
     pub fps: u32,
     pub display: HandCameraDisplayMode,
+    /// 映像そのものの縦横比。
+    pub aspect: HandCameraAspectMode,
+    /// 縦横比が「自由」のときの横・縦の倍率（%）。
+    pub stretch_x_percent: u32,
+    pub stretch_y_percent: u32,
     pub flip_horizontal: bool,
     pub flip_vertical: bool,
     /// 拡大率（%）。
@@ -81,6 +103,9 @@ impl Default for HandCameraConfig {
             height: 480,
             fps: 30,
             display: HandCameraDisplayMode::Overlay,
+            aspect: HandCameraAspectMode::Original,
+            stretch_x_percent: 100,
+            stretch_y_percent: 100,
             flip_horizontal: false,
             flip_vertical: false,
             zoom_percent: 100,
@@ -107,6 +132,8 @@ impl HandCameraConfig {
             width: clamp(self.width, WIDTH_RANGE),
             height: clamp(self.height, HEIGHT_RANGE),
             fps: clamp(self.fps, FPS_RANGE),
+            stretch_x_percent: clamp(self.stretch_x_percent, STRETCH_RANGE),
+            stretch_y_percent: clamp(self.stretch_y_percent, STRETCH_RANGE),
             zoom_percent: clamp(self.zoom_percent, ZOOM_RANGE),
             crop_x_percent: clamp(self.crop_x_percent, CROP_RANGE),
             crop_y_percent: clamp(self.crop_y_percent, CROP_RANGE),
@@ -156,7 +183,18 @@ impl HandCameraConfig {
     /// 表示の調整値。カメラを開き直さずに次のフレームから反映する。
     pub fn view(&self) -> bmz_render::hand_camera::HandCameraView {
         let config = self.normalized();
+        use bmz_render::hand_camera::HandCameraAspect;
+        let aspect = match config.aspect {
+            HandCameraAspectMode::Original => HandCameraAspect::Original,
+            HandCameraAspectMode::Ratio4x3 => HandCameraAspect::Fixed(4.0 / 3.0),
+            HandCameraAspectMode::Ratio16x9 => HandCameraAspect::Fixed(16.0 / 9.0),
+            HandCameraAspectMode::Free => HandCameraAspect::Free {
+                x: config.stretch_x_percent as f32 / 100.0,
+                y: config.stretch_y_percent as f32 / 100.0,
+            },
+        };
         bmz_render::hand_camera::HandCameraView {
+            aspect,
             flip_horizontal: config.flip_horizontal,
             flip_vertical: config.flip_vertical,
             zoom: config.zoom_percent as f32 / 100.0,
@@ -178,6 +216,39 @@ mod tests {
         assert!(!config.enabled);
         assert!(!config.wants_capture());
         assert_eq!(config.normalized(), config);
+    }
+
+    #[test]
+    fn aspect_defaults_to_original_and_old_files_still_load() {
+        use bmz_render::hand_camera::HandCameraAspect;
+        // 縦横比の項目が無い古い設定ファイル。
+        let old: HandCameraConfig = toml::from_str("enabled = true\nzoom_percent = 150\n").unwrap();
+        assert_eq!(old.aspect, HandCameraAspectMode::Original);
+        assert_eq!((old.stretch_x_percent, old.stretch_y_percent), (100, 100));
+        assert_eq!(old.view().aspect, HandCameraAspect::Original);
+        let toml = toml::to_string(&HandCameraConfig {
+            aspect: HandCameraAspectMode::Ratio16x9,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(toml.contains("aspect = \"ratio16x9\""), "{toml}");
+        let back: HandCameraConfig = toml::from_str(&toml).unwrap();
+        assert_eq!(back.aspect, HandCameraAspectMode::Ratio16x9);
+    }
+
+    #[test]
+    fn aspect_modes_and_free_stretch_map_to_the_view() {
+        use bmz_render::hand_camera::HandCameraAspect;
+        let mut config =
+            HandCameraConfig { aspect: HandCameraAspectMode::Ratio4x3, ..Default::default() };
+        assert_eq!(config.view().aspect, HandCameraAspect::Fixed(4.0 / 3.0));
+        config.aspect = HandCameraAspectMode::Free;
+        config.stretch_x_percent = 150;
+        config.stretch_y_percent = 1;
+        // 範囲外は丸める（50〜200%）。
+        assert_eq!(config.view().aspect, HandCameraAspect::Free { x: 1.5, y: 0.5 });
+        config.stretch_x_percent = 9999;
+        assert_eq!(config.normalized().stretch_x_percent, 200);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 use super::*;
 use crate::config::hand_camera::{
-    COMMON_FPS, COMMON_SIZES, CROP_RANGE, HandCameraConfig, HandCameraDisplayMode, OFFSET_RANGE,
-    OVERLAY_WIDTH_RANGE, RECORD_QUALITY_RANGE, RECORD_WIDTH_RANGE, ZOOM_RANGE,
+    COMMON_FPS, COMMON_SIZES, CROP_RANGE, HandCameraAspectMode, HandCameraConfig,
+    HandCameraDisplayMode, OFFSET_RANGE, OVERLAY_WIDTH_RANGE, RECORD_QUALITY_RANGE,
+    RECORD_WIDTH_RANGE, STRETCH_RANGE, ZOOM_RANGE,
 };
 
 /// 手元カメラ設定のデバイス選択用キャッシュ。
@@ -186,6 +187,40 @@ pub(super) fn build_hand_camera_section(
                 );
             }
 
+            egui::ComboBox::new("hand_camera_aspect", tr!(text, "settings-hand-camera-aspect"))
+                .selected_text(aspect_mode_label(camera.aspect, text))
+                .show_ui(ui, |ui| {
+                    for mode in [
+                        HandCameraAspectMode::Original,
+                        HandCameraAspectMode::Ratio4x3,
+                        HandCameraAspectMode::Ratio16x9,
+                        HandCameraAspectMode::Free,
+                    ] {
+                        ui.selectable_value(
+                            &mut camera.aspect,
+                            mode,
+                            aspect_mode_label(mode, text),
+                        );
+                    }
+                })
+                .response
+                .info(tr!(text, "settings-hand-camera-aspect"), "settings-info-hand-camera-aspect");
+            if camera.aspect == HandCameraAspectMode::Free {
+                percent_slider(
+                    ui,
+                    &mut camera.stretch_x_percent,
+                    STRETCH_RANGE.0..=STRETCH_RANGE.1,
+                    text,
+                    "settings-hand-camera-stretch-x",
+                );
+                percent_slider(
+                    ui,
+                    &mut camera.stretch_y_percent,
+                    STRETCH_RANGE.0..=STRETCH_RANGE.1,
+                    text,
+                    "settings-hand-camera-stretch-y",
+                );
+            }
             ui.checkbox(
                 &mut camera.flip_horizontal,
                 tr!(text, "settings-hand-camera-flip-horizontal"),
@@ -240,6 +275,9 @@ pub(super) fn build_hand_camera_section(
                 .clicked()
             {
                 let defaults = HandCameraConfig::default();
+                camera.aspect = defaults.aspect;
+                camera.stretch_x_percent = defaults.stretch_x_percent;
+                camera.stretch_y_percent = defaults.stretch_y_percent;
                 camera.flip_horizontal = defaults.flip_horizontal;
                 camera.flip_vertical = defaults.flip_vertical;
                 camera.zoom_percent = defaults.zoom_percent;
@@ -296,7 +334,7 @@ fn info_key_for(key: &str) -> &'static str {
 }
 
 /// 手元カメラの各行の表示名キーと説明キー。
-pub(super) const HAND_CAMERA_INFO_KEYS: [(&str, &str); 20] = [
+pub(super) const HAND_CAMERA_INFO_KEYS: [(&str, &str); 23] = [
     ("settings-hand-camera-enabled", "settings-info-hand-camera-enabled"),
     ("settings-hand-camera-device", "settings-info-hand-camera-device"),
     ("settings-hand-camera-refresh", "settings-info-hand-camera-refresh"),
@@ -307,6 +345,9 @@ pub(super) const HAND_CAMERA_INFO_KEYS: [(&str, &str); 20] = [
     ("settings-hand-camera-overlay-y", "settings-info-hand-camera-overlay-y"),
     ("settings-hand-camera-overlay-width", "settings-info-hand-camera-overlay-width"),
     ("settings-hand-camera-overlay-opacity", "settings-info-hand-camera-overlay-opacity"),
+    ("settings-hand-camera-aspect", "settings-info-hand-camera-aspect"),
+    ("settings-hand-camera-stretch-x", "settings-info-hand-camera-stretch-x"),
+    ("settings-hand-camera-stretch-y", "settings-info-hand-camera-stretch-y"),
     ("settings-hand-camera-flip-horizontal", "settings-info-hand-camera-flip-horizontal"),
     ("settings-hand-camera-flip-vertical", "settings-info-hand-camera-flip-vertical"),
     ("settings-hand-camera-zoom", "settings-info-hand-camera-zoom"),
@@ -318,6 +359,15 @@ pub(super) const HAND_CAMERA_INFO_KEYS: [(&str, &str); 20] = [
     ("settings-hand-camera-record-width", "settings-info-hand-camera-record-width"),
     ("settings-hand-camera-record-quality", "settings-info-hand-camera-record-quality"),
 ];
+
+fn aspect_mode_label(mode: HandCameraAspectMode, text: Localizer) -> String {
+    match mode {
+        HandCameraAspectMode::Original => tr!(text, "settings-hand-camera-aspect-original"),
+        HandCameraAspectMode::Ratio4x3 => tr!(text, "settings-hand-camera-aspect-4-3"),
+        HandCameraAspectMode::Ratio16x9 => tr!(text, "settings-hand-camera-aspect-16-9"),
+        HandCameraAspectMode::Free => tr!(text, "settings-hand-camera-aspect-free"),
+    }
+}
 
 fn display_mode_label(mode: HandCameraDisplayMode, text: Localizer) -> String {
     match mode {
@@ -381,6 +431,8 @@ mod tests {
             SettingsNavigation::select(&ctx, SettingsPage::Audio);
             let mut config = AppConfig::default();
             config.hand_camera.display = display;
+            // 倍率の行は縦横比が「自由」のときだけ出る。
+            config.hand_camera.aspect = HandCameraAspectMode::Free;
             let mut picker = HandCameraPickerState::default();
             let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
                 build_hand_camera_section(ui, &mut config, text, &mut picker);

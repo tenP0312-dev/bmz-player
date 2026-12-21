@@ -1,5 +1,5 @@
 use super::*;
-use crate::hand_camera::{HandCameraPart, HandCameraView};
+use crate::hand_camera::{HandCameraAspect, HandCameraPart, HandCameraView};
 
 const CAMERA_TEXTURE: u32 = 24;
 
@@ -77,6 +77,20 @@ fn default_stretch_fits_the_whole_picture_inside_the_frame() {
     assert!(near(rect.x, 0.1) && near(rect.width, 0.3));
     assert!(near(rect.height, 0.225) && near(rect.y, 0.4 + (0.4 - 0.225) / 2.0));
     assert!(near(uv.x, 0.0) && near(uv.y, 0.0) && near(uv.width, 1.0) && near(uv.height, 1.0));
+}
+
+#[test]
+fn stretched_aspect_changes_the_fit_but_not_the_picture_window() {
+    let doc = document(serde_json::json!({ "id": "cam" }), serde_json::json!({}));
+    // 4:3 の映像を 16:9 へ伸ばすと、30x40 の枠へ 16:9 で収まる。映す範囲は全体のまま。
+    let view = HandCameraView { aspect: HandCameraAspect::Fixed(16.0 / 9.0), ..Default::default() };
+    let (rect, uv, _) = image(&items(&doc, &state(view)));
+    assert!(near(rect.width, 0.3) && near(rect.height, 0.3 * 9.0 / 16.0), "{rect:?}");
+    assert!(near(uv.x, 0.0) && near(uv.y, 0.0) && near(uv.width, 1.0) && near(uv.height, 1.0));
+    // 反転・拡大と組み合わせても、範囲の計算は伸縮に影響されない。
+    let zoomed = HandCameraView { zoom: 2.0, flip_horizontal: true, ..view };
+    let (_, uv, _) = image(&items(&doc, &state(zoomed)));
+    assert!(near(uv.x, 0.75) && near(uv.width, -0.5), "{uv:?}");
 }
 
 #[test]

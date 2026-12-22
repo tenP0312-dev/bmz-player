@@ -1,3 +1,4 @@
+use super::size_fit;
 use crate::cli::{VideoCodec, VideoEncoder, VideoExportOptions};
 use anyhow::{Context, Result, bail, ensure};
 use bmz_render::renderer::{OffscreenReadback, ReadbackLayout, Renderer};
@@ -170,6 +171,13 @@ impl VideoEncoding {
         }
         if let Some(bitrate) = options.bitrate_kbps {
             command.arg("-b:v").arg(format!("{bitrate}k"));
+        } else if options.max_size_mb.is_some() && self.backend != VideoEncoder::Software {
+            // Hardware encoders default to a low rate. The size fit needs a good source.
+            let pixels_per_second = u64::from(options.width)
+                * u64::from(options.height)
+                * u64::from(options.fps.numerator)
+                / u64::from(options.fps.denominator);
+            command.arg("-b:v").arg((pixels_per_second / 5).max(1_000_000).to_string());
         } else if self.backend == VideoEncoder::Software {
             let crf = match options.codec {
                 VideoCodec::H264 => "18",
@@ -244,6 +252,11 @@ fn discover_ffmpeg(
     let (_, version) = version.output(cancelled)?;
     ensure!(status.success(), "FFmpeg encoder discovery failed");
     ensure!(encoder_listed(&encoders, "aac"), "FFmpeg AAC encoder is not available");
+    // Checked here so a missing encoder fails before the whole video is rendered.
+    ensure!(
+        options.max_size_mb.is_none() || encoder_listed(&encoders, "libx264"),
+        "--max-size needs an FFmpeg with libx264; install one (macOS: brew install ffmpeg) or specify --ffmpeg PATH"
+    );
     let version = version.lines().next().unwrap_or_default().to_owned();
     Ok((version, encoders))
 }
@@ -311,7 +324,7 @@ fn encoder_listed(encoders: &str, name: &str) -> bool {
     encoders.lines().any(|line| line.split_whitespace().nth(1) == Some(name))
 }
 
-fn mp4_mux_options(command: &mut Command, options: &VideoExportOptions) {
+pub(super) fn mp4_mux_options(command: &mut Command, options: &VideoExportOptions) {
     command.args(["-movflags", "+faststart"]).args(&options.ffmpeg_mux_args);
 }
 
@@ -746,8 +759,9 @@ impl Encoder {
         &mut self,
         options: &VideoExportOptions,
         output: &Path,
-        metadata: Option<&serde_json::Value>,
-    ) -> Result<()> {
+        metadata: Option<serde_json::Value>,
+        duration: f64,
+    ) -> Result<Option<size_fit::Fitted>> {
         // FFmpeg encoded the audio during rendering. This waits for its last frames.
         if let Some(mut audio) = self.audio.take() {
             audio.finish()?;
@@ -809,14 +823,29 @@ impl Encoder {
             "FFmpeg mux failed: {}",
             String::from_utf8_lossy(&muxed.stderr)
         );
+        let (video, fitted) = match options.max_size_mb {
+            Some(limit) => {
+                let (video, fitted) =
+                    size_fit::fit(options, limit, &video, &self.directory, duration)?;
+                (video, Some(fitted))
+            }
+            None => (video, None),
+        };
         let staged_metadata = metadata
-            .map(|metadata| -> Result<_> {
+            .map(|mut metadata| -> Result<_> {
+                if let Some(fitted) = fitted {
+                    metadata["size_fit"] = serde_json::json!({
+                        "bytes": fitted.bytes, "width": fitted.width, "height": fitted.height,
+                        "fps": fitted.fps.ffmpeg(),
+                    });
+                }
                 let staged = self.directory.join("metadata.json");
-                fs::write(&staged, serde_json::to_vec_pretty(metadata)?)?;
+                fs::write(&staged, serde_json::to_vec_pretty(&metadata)?)?;
                 Ok(staged)
             })
             .transpose()?;
-        publish_export(&video, staged_metadata.as_deref(), output, options.overwrite)
+        publish_export(&video, staged_metadata.as_deref(), output, options.overwrite)?;
+        Ok(fitted)
     }
 }
 

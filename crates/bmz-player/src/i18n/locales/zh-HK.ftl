@@ -292,6 +292,14 @@ chart-tools-encoder-auto = 自動（預設）
 chart-tools-encoder-software = 軟件（CPU）
 chart-tools-field-bitrate = 位元率
 chart-tools-bitrate-hint = 預設
+chart-tools-field-max-size = 檔案大小
+chart-tools-max-size = 令影片不超過此大小（1MB = 1,000,000 位元組）。會轉換為 H.264，需要時降低解像度、FPS 及音訊位元率。不能與位元率指定、H.265 或 AV1 同時使用。
+chart-tools-size-none = 不限制
+chart-tools-size-discord = Discord 免費版（{$mb}MB）
+chart-tools-size-discord-nitro = Discord Nitro Basic（{$mb}MB）
+chart-tools-size-custom = 以 MB 指定
+chart-tools-max-size-conflict = 檔案大小不能與位元率指定或 H.265 / AV1 同時使用。請清空位元率，並將編解碼器設為 H.264。
+chart-tools-fitting-size = 正在調整檔案大小
 chart-tools-ffmpeg-hint = PATH 內的 ffmpeg
 chart-tools-ffmpeg-options-count = FFmpeg 附加參數（已指定 { $count } 項）
 chart-tools-field-video-args = 影片編碼

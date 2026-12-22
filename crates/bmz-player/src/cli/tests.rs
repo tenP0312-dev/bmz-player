@@ -571,7 +571,7 @@ fn help_text_lists_supported_options() {
     assert!(help.contains("--window-mode"));
     assert!(help.contains("monitors list"));
     assert!(help.contains("export video <PATH> [-o <OUTPUT.mp4>]"));
-    for flag in ["--codec", "--encoder", "--bitrate", "--metadata"] {
+    for flag in ["--codec", "--encoder", "--bitrate", "--max-size", "--metadata"] {
         assert!(help.contains(flag), "export help is missing {flag}");
     }
     assert!(help.contains("replay import <PATH> [--overwrite] [--controller | --midi]"));

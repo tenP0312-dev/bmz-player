@@ -324,6 +324,7 @@ impl Fixture {
             codec: crate::cli::VideoCodec::default(),
             encoder: crate::cli::VideoEncoder::default(),
             bitrate_kbps: None,
+            max_size_mb: None,
             ffmpeg: std::env::var_os("BMZ_TEST_FFMPEG")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| "ffmpeg".into()),

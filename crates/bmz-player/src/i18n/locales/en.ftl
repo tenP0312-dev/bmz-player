@@ -291,6 +291,14 @@ chart-tools-encoder-auto = Automatic (default)
 chart-tools-encoder-software = Software (CPU)
 chart-tools-field-bitrate = Bitrate
 chart-tools-bitrate-hint = Default
+chart-tools-field-max-size = File size
+chart-tools-max-size = Keeps the video within this size (1 MB = 1,000,000 bytes). It is re-encoded to H.264, lowering resolution, FPS and audio bitrate when needed. Cannot be combined with a bitrate, H.265 or AV1.
+chart-tools-size-none = No limit
+chart-tools-size-discord = Discord Free ({$mb} MB)
+chart-tools-size-discord-nitro = Discord Nitro Basic ({$mb} MB)
+chart-tools-size-custom = Enter MB
+chart-tools-max-size-conflict = A file size cannot be combined with a bitrate, H.265 or AV1. Clear the bitrate and set the codec to H.264.
+chart-tools-fitting-size = Fitting the file size
 chart-tools-ffmpeg-hint = ffmpeg on PATH
 chart-tools-ffmpeg-options-count = Extra FFmpeg arguments ({ $count } set)
 chart-tools-field-video-args = Video encoder

@@ -521,6 +521,11 @@ pub fn lua_act_event_id(callback_id: usize) -> Option<i32> {
 /// Estimated rank and participant count (0 without a list).
 pub const SKIN_REF_BMZ_PLAY_IR_RANK: i32 = 20_700;
 pub const SKIN_REF_BMZ_PLAY_IR_TOTAL: i32 = 20_701;
+/// 0 = IR not used, 1 = loading, 2 = ready, 3 = failed.
+pub const SKIN_REF_BMZ_PLAY_IR_STATE: i32 = 20_702;
+/// 0 = none, 1 = network or timeout, 2 = sign-in needed, 3 = busy, 4 = other.
+pub const SKIN_REF_BMZ_PLAY_IR_ERROR: i32 = 20_703;
+pub const SKIN_REF_BMZ_PLAY_IR_ROWS: i32 = 20_704;
 /// BMZ extension (Play): ghost 2 / ghost 3 targets chosen in the profile. Each block is
 /// the target's EX at the current progress, my EX minus that, and the target's final EX.
 pub const SKIN_REF_BMZ_GHOST2_EX: i32 = 20_710;
@@ -532,10 +537,27 @@ pub const SKIN_REF_BMZ_GHOST3_TARGET_EX: i32 = 20_722;
 /// Names of the ghost 2 / ghost 3 targets.
 pub const SKIN_TEXT_BMZ_GHOST2_NAME: i32 = 20_700;
 pub const SKIN_TEXT_BMZ_GHOST3_NAME: i32 = 20_701;
+/// A short message while the list loads or after it failed, in the UI language.
+pub const SKIN_TEXT_BMZ_PLAY_IR_MESSAGE: i32 = 20_702;
 /// The IR list is available / ghost 2 is active / ghost 3 is active.
 pub const SKIN_OPTION_BMZ_PLAY_IR_AVAILABLE: i32 = 20_700;
 pub const SKIN_OPTION_BMZ_GHOST2_ACTIVE: i32 = 20_701;
 pub const SKIN_OPTION_BMZ_GHOST3_ACTIVE: i32 = 20_702;
+/// Exactly one of the four `STATE` options is on during Play.
+pub const SKIN_OPTION_BMZ_PLAY_IR_STATE_OFF: i32 = 20_703;
+pub const SKIN_OPTION_BMZ_PLAY_IR_STATE_LOADING: i32 = 20_704;
+pub const SKIN_OPTION_BMZ_PLAY_IR_STATE_READY: i32 = 20_705;
+pub const SKIN_OPTION_BMZ_PLAY_IR_STATE_FAILED: i32 = 20_706;
+/// The list in hand stands in while loading or after a failure.
+pub const SKIN_OPTION_BMZ_PLAY_IR_PROVISIONAL: i32 = 20_707;
+/// Fewer rows than participants.
+pub const SKIN_OPTION_BMZ_PLAY_IR_TRUNCATED: i32 = 20_708;
+/// Ready, with no record at all.
+pub const SKIN_OPTION_BMZ_PLAY_IR_EMPTY: i32 = 20_709;
+/// Started when the list became ready.
+pub const SKIN_TIMER_BMZ_PLAY_IR_READY: i32 = 20_700;
+/// Started when the fetch failed.
+pub const SKIN_TIMER_BMZ_PLAY_IR_FAILED: i32 = 20_701;
 
 /// BMZ skin type: title screen (before the mode select). beatoraja has no such type.
 pub const SKIN_TYPE_BMZ_TITLE: i32 = 30;

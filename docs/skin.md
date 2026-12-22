@@ -1288,8 +1288,75 @@ Arena orajaはプレイ中の対戦相手のEXを通常のターゲット（numb
 | option | 20700 | `bmz_play_ir_available` | IRの一覧がある |
 | option | 20701 / 20702 | `bmz_ghost2_active` / `bmz_ghost3_active` | ゴースト2 / 3の対象がある |
 
+一覧の取得状態は[取得状態](#取得状態)の値で分かります。
+
 Playだけで値を持ち、Select / Decide / Resultでは値なし（非表示、option はfalse、Luaでは0）です。
 Playでも、対象や一覧が無いときのnumberは非表示ではなく0です。
+
+### 取得状態
+
+次の4つのoptionは、Playではどれか1つだけが成り立ちます。number 20702も同じ状態を表します。
+
+| option | 名前 | number 20702 | 意味 |
+|---|---|---|---|
+| 20703 | `bmz_play_ir_state_off` | 0 | IRを使わない（未設定、IR無効のフォルダ、判定プラグイン、この譜面では使えないIR） |
+| 20704 | `bmz_play_ir_state_loading` | 1 | 取得中（プレイ開始後も続いている場合を含む） |
+| 20705 | `bmz_play_ir_state_ready` | 2 | 取得できた |
+| 20706 | `bmz_play_ir_state_failed` | 3 | 取得できなかった |
+
+次のoptionは、状態と同時に成り立ちます。
+
+| option | 名前 | 意味 |
+|---|---|---|
+| 20707 | `bmz_play_ir_provisional` | 取得中・失敗の間、手元の一覧（前回の一覧か選曲の上位200件）を仮に出している |
+| 20708 | `bmz_play_ir_truncated` | 一覧の行数が総人数より少ない |
+| 20709 | `bmz_play_ir_empty` | 取得できて、記録が0人 |
+
+| 種類 | ID | 名前 | 内容 |
+|---|---|---|---|
+| number | 20703 | `bmz_play_ir_error` | 失敗の理由。0 = なし / 1 = 通信できない・時間切れ / 2 = ログインが必要 / 3 = 混雑 / 4 = そのほか |
+| number | 20704 | `bmz_play_ir_rows` | いまの一覧の行数 |
+| text | 20702 | `bmz_play_ir_message` | 取得中・失敗の短い文（表示言語に合わせます）。ほかの状態では空文字 |
+| timer | 20700 | — | 取得できた状態になってからの時間 |
+| timer | 20701 | — | 失敗した状態になってからの時間 |
+
+- タイマーは名前では指定できません。番号を使ってください。
+- プレイ開始前に取得できた・失敗していた場合、タイマーは開始の時点（READYの直前）から数えます。
+  開始後に決まった場合は、その時点から数えます。
+- 読み込み中の画面（開始前）では一覧をまだ出さないので、IRを使う場合は取得中です。失敗が分かっていれば失敗です。
+  開始前はタイマーが動きません。IR無効のフォルダは、読み込みの途中で取得中から「使わない」に変わることがあります。
+- 20700 `bmz_play_ir_available`は、これまでどおり「一覧がある」です。仮の一覧でも成り立ちます。
+- エラーの文面、URL、IDはスキンへ渡しません。
+
+JSONスキンの例（抜粋）です。`op`には名前も書けます。
+
+```json
+{
+  "text": [{ "id": "ir_message", "font": "message_font", "size": 24, "value": "bmz_play_ir_message" }],
+  "destination": [
+    { "id": "ir_message", "op": ["bmz_play_ir_state_loading"], "dst": [{ "x": 40, "y": 600, "w": 400, "h": 24 }] },
+    { "id": "ir_message", "op": ["bmz_play_ir_state_failed"], "timer": 20701, "loop": 300,
+      "dst": [{ "time": 0, "x": 40, "y": 600, "w": 400, "h": 24, "a": 0 }, { "time": 300, "a": 255 }] },
+    { "id": "ir_rank_panel", "op": ["bmz_play_ir_available"], "dst": [{ "x": 40, "y": 560, "w": 400, "h": 32 }] },
+    { "id": "ir_provisional_mark", "op": ["bmz_play_ir_provisional"], "dst": [{ "x": 444, "y": 560, "w": 32, "h": 32 }] }
+  ]
+}
+```
+
+Luaでは、同じ値を`main_state`から番号か名前で読めます。
+
+```lua
+local function ir_label()
+    if main_state.option("bmz_play_ir_state_loading") then
+        return "IR ..."
+    elseif main_state.option("bmz_play_ir_state_failed") then
+        return "IR error " .. main_state.number("bmz_play_ir_error")
+    elseif main_state.option(20707) then -- 仮の一覧
+        return "IR (provisional)"
+    end
+    return ""
+end
+```
 
 ### 進捗とペース差
 

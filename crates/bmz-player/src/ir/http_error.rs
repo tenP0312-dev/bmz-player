@@ -17,6 +17,34 @@ impl IrDeletedScoreErrorCode {
     }
 }
 
+/// 保存済みのログイン情報が無い。
+#[derive(Debug)]
+pub(crate) struct IrSignInRequired(pub(crate) String);
+
+impl fmt::Display for IrSignInRequired {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "not signed in to IR provider '{}'; run `bmz ir login` first", self.0)
+    }
+}
+
+impl std::error::Error for IrSignInRequired {}
+
+/// 独自の文面を持つHTTPの失敗。状態コードは表示の分類にだけ使い、
+/// 送信キューが読む [`IrHttpResponseError`] とは分ける。
+#[derive(Debug)]
+pub(crate) struct IrStatusMessage {
+    pub(crate) status: StatusCode,
+    pub(crate) message: String,
+}
+
+impl fmt::Display for IrStatusMessage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for IrStatusMessage {}
+
 #[derive(Debug)]
 pub(crate) struct IrHttpResponseError {
     summary: String,

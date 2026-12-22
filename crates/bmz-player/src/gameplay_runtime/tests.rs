@@ -372,6 +372,7 @@ fn runtime_publishes_the_ir_list_and_ghost_targets_from_the_first_frame() {
             false,
         ))),
         ghosts: [Some(PlayGhostTarget { name: "MY BEST".to_string(), ex_score: 150 }), None],
+        status: Default::default(),
     };
     let expected = render_config.play_ir.clone();
     let mut client = GameplayClient::new(session);

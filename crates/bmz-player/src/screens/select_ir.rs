@@ -15,7 +15,9 @@ use bmz_render::scene::{
     ResultIrScope as SkinIrScope, ResultIrSnapshot, ResultIrState as SkinIrState,
     SelectRivalJudgeCounts, SelectRivalSnapshot,
 };
-use bmz_render::snapshot::{PlayIrRanking, PlayIrRankingEntry};
+use bmz_render::snapshot::{
+    PlayIrDisplay, PlayIrError, PlayIrRanking, PlayIrRankingEntry, PlayIrState, PlayIrStatus,
+};
 
 use crate::config::profile_config::{
     IrConfig, IrProviderConfig, ProfileConfig, RivalEntry, RivalSourceConfig,
@@ -296,6 +298,17 @@ struct CachedCourseIr {
     completed_at: Instant,
 }
 
+/// このプレイの全件取得がどこまで進んだか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullRankingStatus {
+    /// このpreloadでは要求していない（IRを使わない）か、途中で止めた。
+    NotRequested,
+    Pending(u64),
+    Ready,
+    /// `None` はIR無効のフォルダ。
+    Failed(Option<PlayIrError>),
+}
+
 /// 取得できた全件の一覧と、取得を終えた時刻。選曲の一覧より新しいときだけ使う。
 /// 行数が多いので、受信した側で一度だけ組み立てて共有する。
 struct FullRanking {
@@ -331,6 +344,8 @@ pub struct SelectIrRanking {
     full_generation: u64,
     /// クイックリトライの次の要求は、取得済みの一覧があれば取り直さない。
     full_reuse_requested: bool,
+    /// 最後の要求が失敗した譜面と、その理由。次の要求で消す。
+    full_failed: Option<([u8; 32], Option<PlayIrError>)>,
     full_sender: Sender<FullFetchResult>,
     full_receiver: Receiver<FullFetchResult>,
     /// BMS-IRが一括取得に対応するか。起動中だけ覚える。
@@ -371,6 +386,7 @@ impl Default for SelectIrRanking {
             full_in_flight: None,
             full_generation: 0,
             full_reuse_requested: false,
+            full_failed: None,
             full_sender,
             full_receiver,
             ranking_list_support: Default::default(),
@@ -396,6 +412,12 @@ impl Default for SelectIrRanking {
 mod fetch;
 mod local_rival;
 pub use local_rival::LocalRivalLoadError;
+mod play_status;
+pub(crate) use play_status::{play_ir_failure, play_ir_status};
+
+pub(crate) fn has_enabled_provider(ir_config: &IrConfig) -> bool {
+    enabled_provider(ir_config).is_some()
+}
 mod update;
 mod view;
 
@@ -404,6 +426,7 @@ use fetch::*;
 mod tests {
     use super::*;
     use crate::config::profile_config::{IrProviderRoleConfig, IrSendPolicyConfig};
+    use crate::i18n::AppLocale;
     use crate::ir::types::{
         IrCourseRankingBody, IrCourseRankingCourseRef, IrCourseRankingEntry, IrCourseRankingResult,
         IrCourseRankingScore, IrJudgePayload, IrJudgeSidePayload, IrRankingBody, IrRankingChartRef,
@@ -411,6 +434,7 @@ mod tests {
         IrRivalEntry, IrRivalProfile,
     };
     use crate::screens::result_ir::ResultIrRankingEntry;
+    use bmz_core::time::TimeUs;
 
     fn ir_config(enabled: bool) -> IrConfig {
         IrConfig {
@@ -846,18 +870,35 @@ mod tests {
     struct LatePlay {
         sha: [u8; 32],
         awaited: Option<u64>,
-        shown: Option<Arc<PlayIrRanking>>,
+        shown: PlayIrDisplay,
     }
 
     impl LatePlay {
         fn start(select_ir: &mut SelectIrRanking, preload: u64, sha: [u8; 32]) -> Self {
-            let awaited = select_ir.pending_full_ranking(preload, sha);
-            Self { sha, awaited, shown: None }
+            let mut shown = PlayIrDisplay::default();
+            let awaited = match select_ir.full_ranking_status(preload, sha) {
+                FullRankingStatus::Pending(generation) => {
+                    shown.status.state = PlayIrState::Loading;
+                    Some(generation)
+                }
+                _ => None,
+            };
+            Self { sha, awaited, shown }
         }
 
         fn poll(&mut self, select_ir: &mut SelectIrRanking) -> Option<&str> {
-            select_ir.deliver_full_ranking(self.sha, &mut self.awaited, &mut self.shown);
-            self.shown.as_ref().map(|ranking| ranking.entries[0].name.as_str())
+            select_ir.deliver_full_ranking(
+                self.sha,
+                &mut self.awaited,
+                &mut self.shown,
+                TimeUs(2_000_000),
+                AppLocale::Ja,
+            );
+            self.shown.ranking.as_ref().map(|ranking| ranking.entries[0].name.as_str())
+        }
+
+        fn state(&self) -> (PlayIrState, PlayIrError) {
+            (self.shown.status.state, self.shown.status.error)
         }
     }
 
@@ -875,6 +916,9 @@ mod tests {
         arrive(&select_ir, sha, 1, Ok("late"));
         assert_eq!(play.poll(&mut select_ir), Some("late"));
         assert_eq!(play.awaited, None);
+        assert_eq!(play.state(), (PlayIrState::Ready, PlayIrError::None));
+        assert_eq!(play.shown.status.resolved_at, Some(TimeUs(2_000_000)));
+        assert_eq!(play.shown.status.message, None);
 
         arrive(&select_ir, sha, 1, Ok("again"));
         assert_eq!(play.poll(&mut select_ir), Some("late"));
@@ -894,6 +938,23 @@ mod tests {
         arrive(&select_ir, sha, 2, Err(anyhow::anyhow!("offline")));
         assert_eq!(play.poll(&mut select_ir), None);
         assert_eq!(play.awaited, None);
+        assert_eq!(play.state(), (PlayIrState::Failed, PlayIrError::Other));
+        assert!(play.shown.status.message.is_some());
+        assert_eq!(
+            select_ir.full_ranking_status(2, sha),
+            FullRankingStatus::Failed(Some(PlayIrError::Other))
+        );
+        // A quick retry after a failure asks again instead of calling the old list ready.
+        select_ir.reuse_full_ranking_for_retry();
+        request_full(&mut select_ir, &root, 3, sha);
+        assert_eq!(select_ir.full_ranking_status(3, sha), FullRankingStatus::Pending(3));
+
+        // A disabled folder is not a failure: the play does not use the IR.
+        let mut play = LatePlay::start(&mut select_ir, 3, sha);
+        let disabled = anyhow::Error::new(crate::ir::folder_privacy::FolderIrDisabled);
+        arrive(&select_ir, sha, 3, Err(disabled));
+        play.poll(&mut select_ir);
+        assert_eq!(play.state(), (PlayIrState::Off, PlayIrError::None));
     }
 
     #[tokio::test]
@@ -909,9 +970,12 @@ mod tests {
         arrive(&select_ir, other, 2, Ok("new chart"));
         assert_eq!(play.poll(&mut select_ir), None);
         assert_eq!(play.awaited, None);
+        assert_eq!(play.state(), (PlayIrState::Failed, PlayIrError::Other));
+        // The next stage starts with its own list, ready.
+        assert_eq!(select_ir.full_ranking_status(2, other), FullRankingStatus::Ready);
         // A play whose preload made no request (judge plugin) waits for nothing.
         request_full(&mut select_ir, &root, 3, sha);
-        assert_eq!(select_ir.pending_full_ranking(4, sha), None);
+        assert_eq!(select_ir.full_ranking_status(4, sha), FullRankingStatus::NotRequested);
     }
 
     #[tokio::test]
@@ -933,7 +997,7 @@ mod tests {
         select_ir.reuse_full_ranking_for_retry();
         request_full(&mut select_ir, &root, 3, sha);
         assert!(select_ir.full_in_flight.is_none() && select_ir.full_generation == 1);
-        assert_eq!(select_ir.pending_full_ranking(3, sha), None);
+        assert_eq!(select_ir.full_ranking_status(3, sha), FullRankingStatus::Ready);
         let shown = select_ir.play_ir_ranking_for(&ir_config(true), Some(sha)).unwrap();
         assert_eq!(shown.entries[0].name, "late");
 

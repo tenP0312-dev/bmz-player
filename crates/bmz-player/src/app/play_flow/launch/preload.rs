@@ -900,6 +900,24 @@ impl WinitApp {
         )
     }
 
+    fn play_ir_kaleid_blocked(&self, kaleid: &bmz_chart::kaleid::KaleidProvenance) -> bool {
+        crate::ir::provider_key::primary_provider_config(&self.boot.profile_config.ir).is_some_and(
+            |provider| {
+                !crate::ir::bokutachi::is_config(provider)
+                    && crate::ir::kaleid::select_ranking_block_reason(provider, kaleid).is_some()
+            },
+        )
+    }
+
+    /// このプレイでIRの一覧を使わないか（未設定、またはこの譜面では使えない）。
+    pub(in crate::app) fn play_ir_unavailable(
+        &self,
+        kaleid: &bmz_chart::kaleid::KaleidProvenance,
+    ) -> bool {
+        !crate::screens::select_ir::has_enabled_provider(&self.boot.profile_config.ir)
+            || self.play_ir_kaleid_blocked(kaleid)
+    }
+
     /// プレイ開始時に一度だけ、スキンへ渡すIR一覧とゴースト2 / 3の対象を決める。
     /// 一覧は選曲で取得済みのものだけを使い、プレイ中にIRへ通信しない。
     /// 判定プラグインのプレイは記録がIRに無いので、IRの一覧・IR / ライバル / 自己ベストの
@@ -916,17 +934,8 @@ impl WinitApp {
         let plugin = running.session.judge_plugin.is_some();
         let sha = running.score_key.chart_sha256;
         let ir_config = &self.boot.profile_config.ir;
-        let ir_blocked = plugin
-            || crate::ir::provider_key::primary_provider_config(ir_config).is_some_and(
-                |provider| {
-                    !crate::ir::bokutachi::is_config(provider)
-                        && crate::ir::kaleid::select_ranking_block_reason(
-                            provider,
-                            &running.session.chart.metadata.kaleid,
-                        )
-                        .is_some()
-                },
-            );
+        let ir_blocked =
+            plugin || self.play_ir_kaleid_blocked(&running.session.chart.metadata.kaleid);
         let ranking = if ir_blocked {
             None
         } else {

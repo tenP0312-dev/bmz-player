@@ -1,7 +1,10 @@
 //! BMZ extension: IR ranking and ghost 2 / ghost 3 on the Play screen.
 
 use super::*;
-use crate::snapshot::{PlayGhostTarget, PlayIrRanking, PlayIrRankingEntry};
+use crate::snapshot::{
+    PlayGhostTarget, PlayIrError, PlayIrRanking, PlayIrRankingEntry, PlayIrState, PlayIrStatus,
+};
+use bmz_core::time::TimeUs;
 use std::sync::Arc;
 
 fn entry(rank: u32, name: &str, ex_score: u32, is_self: bool) -> PlayIrRankingEntry {
@@ -138,4 +141,80 @@ fn the_ids_do_not_overlap_beatoraja_numbers() {
     let state = play_state(90, 50);
     assert_eq!(number(179, &state), None);
     assert_eq!(number(180, &state), None);
+}
+
+/// The state options and numbers for one fetch state.
+fn status_state(
+    state: PlayIrState,
+    error: PlayIrError,
+    list: Option<Arc<PlayIrRanking>>,
+) -> SkinDrawState {
+    let mut draw = play_state(0, 0);
+    draw.play_ir_ranking = list;
+    draw.play_ir_status = PlayIrStatus { state, error, message: None, resolved_at: None };
+    draw
+}
+
+#[test]
+fn exactly_one_fetch_state_option_is_on_during_play() {
+    const STATES: [i32; 4] = [
+        SKIN_OPTION_BMZ_PLAY_IR_STATE_OFF,
+        SKIN_OPTION_BMZ_PLAY_IR_STATE_LOADING,
+        SKIN_OPTION_BMZ_PLAY_IR_STATE_READY,
+        SKIN_OPTION_BMZ_PLAY_IR_STATE_FAILED,
+    ];
+    for (index, state) in
+        [PlayIrState::Off, PlayIrState::Loading, PlayIrState::Ready, PlayIrState::Failed]
+            .into_iter()
+            .enumerate()
+    {
+        let draw = status_state(state, PlayIrError::None, None);
+        let on: Vec<bool> = STATES.iter().map(|&op| test_skin_op(op, &[], &draw)).collect();
+        assert_eq!(on, (0..4).map(|i| i == index).collect::<Vec<_>>(), "{state:?}");
+        assert_eq!(number(SKIN_REF_BMZ_PLAY_IR_STATE, &draw), Some(index as i64));
+        let off_play = SkinDrawState { play_screen: false, ..draw };
+        assert!(STATES.iter().all(|&op| !test_skin_op(op, &[], &off_play)));
+        assert_eq!(number(SKIN_REF_BMZ_PLAY_IR_STATE, &off_play), None);
+    }
+}
+
+#[test]
+fn provisional_truncated_and_empty_describe_the_list_in_hand() {
+    let flags = |draw: &SkinDrawState| {
+        [
+            SKIN_OPTION_BMZ_PLAY_IR_PROVISIONAL,
+            SKIN_OPTION_BMZ_PLAY_IR_TRUNCATED,
+            SKIN_OPTION_BMZ_PLAY_IR_EMPTY,
+        ]
+        .map(|op| test_skin_op(op, &[], draw))
+    };
+    let cut = Arc::new(PlayIrRanking::new(vec![entry(1, "Alpha", 190, false)], 10, false));
+    let none = Arc::new(PlayIrRanking::default());
+    for state in [PlayIrState::Loading, PlayIrState::Failed] {
+        let draw = status_state(state, PlayIrError::None, Some(cut.clone()));
+        assert_eq!(flags(&draw), [true, true, false]);
+        assert_eq!(number(SKIN_REF_BMZ_PLAY_IR_ROWS, &draw), Some(1));
+        assert_eq!(flags(&status_state(state, PlayIrError::None, None)), [false, false, false]);
+    }
+    let ready = status_state(PlayIrState::Ready, PlayIrError::None, Some(ranking()));
+    assert_eq!(flags(&ready), [false, false, false]);
+    let empty = status_state(PlayIrState::Ready, PlayIrError::None, Some(none));
+    assert_eq!(flags(&empty), [false, false, true]);
+    assert_eq!(number(SKIN_REF_BMZ_PLAY_IR_ROWS, &empty), Some(0));
+    let failed = status_state(PlayIrState::Failed, PlayIrError::Busy, None);
+    assert_eq!(number(SKIN_REF_BMZ_PLAY_IR_ERROR, &failed), Some(3));
+}
+
+#[test]
+fn fetch_timers_start_when_the_state_was_settled() {
+    let mut draw = status_state(PlayIrState::Ready, PlayIrError::None, Some(ranking()));
+    draw.elapsed_ms = 5_000;
+    // Still loading screen: no start time, no timer.
+    assert_eq!(lua_main_state_timer(SKIN_TIMER_BMZ_PLAY_IR_READY, &draw), None);
+    draw.play_ir_status.resolved_at = Some(TimeUs(3_000_000));
+    assert_eq!(lua_main_state_timer(SKIN_TIMER_BMZ_PLAY_IR_READY, &draw), Some(2_000));
+    assert_eq!(lua_main_state_timer(SKIN_TIMER_BMZ_PLAY_IR_FAILED, &draw), None);
+    draw.play_ir_status.state = PlayIrState::Failed;
+    assert_eq!(lua_main_state_timer(SKIN_TIMER_BMZ_PLAY_IR_READY, &draw), None);
+    assert_eq!(lua_main_state_timer(SKIN_TIMER_BMZ_PLAY_IR_FAILED, &draw), Some(2_000));
 }

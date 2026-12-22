@@ -539,18 +539,55 @@ pub struct PlayGhostTarget {
     pub ex_score: u32,
 }
 
+/// Where the play's IR list stands. The discriminants are the values of number 20702.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlayIrState {
+    /// No IR for this play.
+    #[default]
+    Off = 0,
+    Loading = 1,
+    Ready = 2,
+    Failed = 3,
+}
+
+/// Why the fetch failed. The discriminants are the values of number 20703. Nothing else of
+/// the error reaches a skin.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlayIrError {
+    #[default]
+    None = 0,
+    /// Unreachable or timed out.
+    Network = 1,
+    /// Signing in is needed.
+    Auth = 2,
+    Busy = 3,
+    Other = 4,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayIrStatus {
+    pub state: PlayIrState,
+    pub error: PlayIrError,
+    /// Built on the window thread when the state changes; frames only share it.
+    pub message: Option<std::sync::Arc<str>>,
+    /// Play scene time at which `Ready` or `Failed` began. `None` before the play starts.
+    pub resolved_at: Option<TimeUs>,
+}
+
 /// Everything a play passes to skins from the IR list and the ghost settings. Built when
-/// the play starts; only `ranking` may be replaced afterwards, once.
+/// the play starts; only `ranking` and `status` may change afterwards, once.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlayIrDisplay {
     pub ranking: Option<std::sync::Arc<PlayIrRanking>>,
     pub ghosts: [Option<PlayGhostTarget>; 2],
+    pub status: PlayIrStatus,
 }
 
 impl PlayIrDisplay {
     pub fn apply_to_snapshot(&self, snapshot: &mut RenderSnapshot) {
         snapshot.play_ir_ranking.clone_from(&self.ranking);
         snapshot.play_ghost_targets.clone_from(&self.ghosts);
+        snapshot.play_ir_status.clone_from(&self.status);
     }
 }
 
@@ -704,6 +741,7 @@ pub struct RenderSnapshot {
     pub play_ir_ranking: Option<std::sync::Arc<PlayIrRanking>>,
     /// Ghost 2 / ghost 3 targets (BMZ extension).
     pub play_ghost_targets: [Option<PlayGhostTarget>; 2],
+    pub play_ir_status: PlayIrStatus,
     pub judge_timing_offset_ms: i32,
     pub judge_timing_auto_adjust: bool,
     /// beatoraja `NUMBER_MAINBPM` (92) 用の代表 BPM。

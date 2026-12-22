@@ -1,5 +1,7 @@
 use super::*;
+use crate::screens::select_ir::{FullRankingStatus, play_ir_status};
 use bmz_gameplay::session::PlayEndRequest;
+use bmz_render::snapshot::{PlayIrError, PlayIrState, PlayIrStatus};
 
 /// プレイ中の E1〜E3 の押下状態を更新した結果。
 #[derive(Debug, Clone, Copy)]
@@ -575,6 +577,38 @@ impl WinitApp {
         self.play.decide_sound_stopped_for_chart_start = true;
     }
 
+    /// 読み込み中の画面の取得状態。一覧はまだ出さないので、IRを使うなら取得中。
+    /// 失敗が分かっていれば失敗。開始済みなら `None`。
+    fn pending_play_ir(&mut self) -> Option<PlayIrStatus> {
+        if self.play.active_play.is_some() || self.viewer_mode {
+            return None;
+        }
+        let pending = self.play.pending_play_start.as_ref()?;
+        let preloaded = self.play.preloaded_play_session.as_ref();
+        if pending.options.judge_plugin.is_some()
+            || match preloaded {
+                Some(preloaded) => {
+                    self.play_ir_unavailable(&preloaded.preloaded.chart.metadata.kaleid)
+                }
+                None => {
+                    !crate::screens::select_ir::has_enabled_provider(&self.boot.profile_config.ir)
+                }
+            }
+        {
+            return None;
+        }
+        let sha256 = preloaded.map(|preloaded| preloaded.preloaded.score_key.chart_sha256);
+        let generation = self.play.play_preload_generation;
+        let (state, error) = match sha256
+            .map(|sha256| self.select.select_ir.full_ranking_status(generation, sha256))
+        {
+            Some(FullRankingStatus::Failed(Some(error))) => (PlayIrState::Failed, error),
+            Some(FullRankingStatus::Failed(None)) => return None,
+            _ => (PlayIrState::Loading, PlayIrError::None),
+        };
+        Some(play_ir_status(state, error, None, self.boot.profile_config.ui.locale()))
+    }
+
     pub(super) fn update_pending_play_snapshot_timers(&mut self) {
         let play_elapsed_time = self.play_elapsed_time();
         let ready_elapsed_time = self.play_ready_animation_elapsed_time();
@@ -588,7 +622,13 @@ impl WinitApp {
             .or(self.play.last_started_chart_id);
         let applied_arrange =
             chart_id.and_then(|chart_id| self.play_preload_applied_arrange(chart_id));
+        // READY中はgameplayがまだ動いていないので、届いた一覧と状態はここで反映する。
+        let play_ir = self.pending_play_ir();
         if let Some(snapshot) = &mut self.play.last_play_snapshot {
+            match (&self.play.active_play, play_ir) {
+                (Some(active), _) => active.running.play_ir.apply_to_snapshot(snapshot),
+                (None, status) => snapshot.play_ir_status = status.unwrap_or_default(),
+            }
             snapshot.play_elapsed_time = play_elapsed_time;
             snapshot.ready_elapsed_time = ready_elapsed_time;
             snapshot.seamless_play_entry = seamless_play_entry;

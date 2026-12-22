@@ -521,12 +521,15 @@ impl WinitApp {
         }
         // 画面側のスレッドが毎フレーム snapshot へ入れる `Arc` を差し替えるだけ。
         // 判定スレッドには何も送らない。
-        if let Some(active) = &mut play.active_play {
+        let at = self.play_elapsed_time();
+        if let Some(active) = &mut self.play.active_play {
             let running = &mut active.running;
             self.select.select_ir.deliver_full_ranking(
                 running.score_key.chart_sha256,
                 &mut running.awaited_play_ir,
-                &mut running.play_ir.ranking,
+                &mut running.play_ir,
+                at,
+                self.boot.profile_config.ui.locale(),
             );
         }
     }

@@ -7,7 +7,7 @@ pub mod course_payload;
 pub mod credentials;
 pub mod device_key;
 pub mod download;
-mod http_error;
+pub(crate) mod http_error;
 pub use http_error::IrModerationCode;
 pub(crate) mod folder_privacy;
 pub mod kaleid;

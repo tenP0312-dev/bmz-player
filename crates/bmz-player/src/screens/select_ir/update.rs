@@ -1,4 +1,6 @@
 use super::*;
+use crate::i18n::AppLocale;
+use bmz_core::time::TimeUs;
 
 impl SelectIrRanking {
     /// 選択中のrianIRライバルだけを全曲キャッシュする。切り替え直後は
@@ -305,8 +307,9 @@ impl SelectIrRanking {
         }
         self.full_requested = Some((preload, sha256));
         let reuse = std::mem::take(&mut self.full_reuse_requested);
+        let failed = self.full_failed.take().is_some_and(|(chart, _)| chart == sha256);
         if self.full_in_flight.as_ref().is_some_and(|flight| flight.sha256 == sha256)
-            || (reuse && self.full_cache.contains_key(&sha256))
+            || (reuse && !failed && self.full_cache.contains_key(&sha256))
         {
             return;
         }
@@ -361,7 +364,10 @@ impl SelectIrRanking {
                     );
                 }
                 // 失敗しても前の全件一覧は残す（使うかは選曲の一覧との新しさで決まる）。
-                Err(error) => tracing::debug!(%error, "full IR ranking fetch failed"),
+                Err(error) => {
+                    tracing::debug!(%error, "full IR ranking fetch failed");
+                    self.full_failed = Some((sha256, play_ir_failure(&error)));
+                }
             }
         }
     }
@@ -379,25 +385,32 @@ impl SelectIrRanking {
         self.full_reuse_requested = true;
     }
 
-    /// プレイ開始時に呼ぶ。このプレイ（`preload` と譜面）の全件取得がまだ終わっていなければ、
-    /// その世代を返す。届いているぶんは先に取り込む。
-    pub fn pending_full_ranking(&mut self, preload: u64, sha256: [u8; 32]) -> Option<u64> {
+    /// このプレイ（`preload` と譜面）の全件取得の状態。届いているぶんは先に取り込む。
+    pub fn full_ranking_status(&mut self, preload: u64, sha256: [u8; 32]) -> FullRankingStatus {
         self.drain_full_fetches();
         if self.full_requested != Some((preload, sha256)) {
-            return None;
+            return FullRankingStatus::NotRequested;
         }
-        let flight = self.full_in_flight.as_ref().filter(|flight| flight.sha256 == sha256)?;
-        Some(flight.generation)
+        if let Some(flight) = self.full_in_flight.as_ref().filter(|f| f.sha256 == sha256) {
+            return FullRankingStatus::Pending(flight.generation);
+        }
+        match self.full_failed {
+            Some((chart, error)) if chart == sha256 => FullRankingStatus::Failed(error),
+            _ if self.full_cache.contains_key(&sha256) => FullRankingStatus::Ready,
+            _ => FullRankingStatus::NotRequested,
+        }
     }
 
-    /// [`Self::pending_full_ranking`] で返した世代 `awaited` の一覧が届いていたら、
-    /// `shown` を差し替える。失敗・中止・別の要求への置き換えなら `shown` はそのまま。
-    /// どちらの場合も `awaited` を空にするので、差し替えは1回だけ。通信はしない。
+    /// 開始時に取得中だった世代 `awaited` が終わっていたら、`shown` の一覧と状態を更新する。
+    /// 失敗・中止なら一覧はそのまま。`awaited` を空にするので、更新は1回だけ。通信はしない。
+    /// `at` はプレイ画面の経過時間で、スキンのタイマーの起点になる。
     pub fn deliver_full_ranking(
         &mut self,
         sha256: [u8; 32],
         awaited: &mut Option<u64>,
-        shown: &mut Option<Arc<PlayIrRanking>>,
+        shown: &mut PlayIrDisplay,
+        at: TimeUs,
+        locale: AppLocale,
     ) {
         let Some(generation) = *awaited else {
             return;
@@ -406,12 +419,23 @@ impl SelectIrRanking {
         if self.full_in_flight.as_ref().is_some_and(|flight| flight.generation == generation) {
             return;
         }
+        *awaited = None;
         if let Some(full) =
             self.full_cache.get(&sha256).filter(|full| full.generation == generation)
         {
-            *shown = Some(full.ranking.clone());
+            shown.ranking = Some(full.ranking.clone());
+            shown.status = play_ir_status(PlayIrState::Ready, PlayIrError::None, Some(at), locale);
+            return;
         }
-        *awaited = None;
+        // 別の要求に置き換わった場合は「そのほか」の失敗にする。
+        let error = match self.full_failed {
+            Some((chart, error)) if chart == sha256 => error,
+            _ => Some(PlayIrError::Other),
+        };
+        shown.status = match error {
+            Some(error) => play_ir_status(PlayIrState::Failed, error, Some(at), locale),
+            None => PlayIrStatus::default(),
+        };
     }
 
     fn start_chart_fetch(

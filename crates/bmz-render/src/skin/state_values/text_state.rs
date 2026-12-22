@@ -283,7 +283,7 @@ fn skin_text_with_window(
             .to_string(),
         SKIN_TEXT_BMZ_CHART_MISS_TEXT => state.chart_miss_text.to_string(),
         SKIN_TEXT_BMZ_SYSTEM_MESSAGE => state.system_message.to_string(),
-        SKIN_TEXT_BMZ_GHOST2_NAME | SKIN_TEXT_BMZ_GHOST3_NAME => {
+        SKIN_TEXT_BMZ_GHOST2_NAME..=SKIN_TEXT_BMZ_PLAY_IR_MESSAGE => {
             draw_state.map(|draw| play_ir_text(ref_id, draw)).unwrap_or_default()
         }
         SKIN_TEXT_BMZ_FRONT_VERSION..=SKIN_TEXT_BMZ_FRONT_ITEM_STATUS_LAST => {
@@ -519,6 +519,7 @@ pub(super) fn lua_main_state_text_values(
         SKIN_TEXT_BMZ_SYSTEM_MESSAGE,
         SKIN_TEXT_BMZ_GHOST2_NAME,
         SKIN_TEXT_BMZ_GHOST3_NAME,
+        SKIN_TEXT_BMZ_PLAY_IR_MESSAGE,
     ];
     refs.extend(120..=129);
     refs.extend(SKIN_TEXT_BMZ_DIFFICULTY_TABLES_TEXT..=SKIN_TEXT_BMZ_DIFFICULTY_TABLE_10);

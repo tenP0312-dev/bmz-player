@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::app_config::ScreenshotFormat;
 
 pub(super) fn build_integration_settings_sections(
     ui: &mut egui::Ui,
@@ -157,6 +158,15 @@ pub(super) fn build_integration_settings_sections(
                     "settings-info-screenshot-clipboard",
                 );
             });
+            egui::ComboBox::from_label(tr!(text, "settings-screenshot-format"))
+                .selected_text(config.screenshot.format.label())
+                .show_ui(ui, |ui| {
+                    for format in ScreenshotFormat::ALL {
+                        ui.selectable_value(&mut config.screenshot.format, format, format.label());
+                    }
+                })
+                .response
+                .info(tr!(text, "settings-screenshot-format"), "settings-info-screenshot-format");
             ui.checkbox(&mut config.screenshot.sound, tr!(text, "settings-screenshot-sound"))
                 .info(tr!(text, "settings-screenshot-sound"), "settings-info-screenshot-sound");
             ui.add_enabled(

@@ -46,6 +46,30 @@ fn screenshot_png_is_encoded_once_for_file_and_clipboard_use() {
 }
 
 #[test]
+fn screenshot_format_follows_the_file_extension() {
+    for name in ["a.jpg", "a.JPEG"] {
+        assert!(screenshot_path_is_jpeg(Path::new(name)), "{name}");
+    }
+    for name in ["a.png", "a", "a.jpg.png"] {
+        assert!(!screenshot_path_is_jpeg(Path::new(name)), "{name}");
+    }
+}
+
+#[test]
+fn screenshot_jpeg_drops_alpha_and_keeps_the_size() {
+    let rgba = [200, 40, 40, 0].repeat(16 * 8);
+    let jpeg = encode_screenshot_jpeg(16, 8, &rgba).unwrap();
+    assert_eq!(&jpeg[..3], b"\xff\xd8\xff");
+    let decoded =
+        image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap().into_rgb8();
+    assert_eq!(decoded.dimensions(), (16, 8));
+    let pixel = decoded.get_pixel(8, 4).0;
+    for (actual, expected) in pixel.into_iter().zip([200_u8, 40, 40]) {
+        assert!(actual.abs_diff(expected) <= 4, "{pixel:?}");
+    }
+}
+
+#[test]
 fn screenshot_dibv5_has_bottom_up_bgra_pixels() {
     let rgba = [
         1, 2, 3, 4, 5, 6, 7, 8, // top row

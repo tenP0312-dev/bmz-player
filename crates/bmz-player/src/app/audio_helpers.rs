@@ -103,7 +103,7 @@ pub(super) enum AudioOutputIssueCause {
     CommandContention,
     GeneratedPreviewCpuPressure,
     CallbackDeadlineExceeded,
-    MixClipping,
+    MixOverFullScale,
     LateSchedule,
     Unknown,
 }
@@ -116,7 +116,7 @@ impl AudioOutputIssueCause {
             Self::CommandContention => "command_contention",
             Self::GeneratedPreviewCpuPressure => "generated_preview_cpu_pressure",
             Self::CallbackDeadlineExceeded => "callback_deadline_exceeded",
-            Self::MixClipping => "mix_clipping",
+            Self::MixOverFullScale => "mix_over_full_scale",
             Self::LateSchedule => "late_schedule",
             Self::Unknown => "unknown",
         }
@@ -152,15 +152,16 @@ pub(super) fn classify_audio_output_issue(
     } else if metrics.late_schedule {
         AudioOutputIssueCause::LateSchedule
     } else if metrics.clipped_samples != 0 {
-        AudioOutputIssueCause::MixClipping
+        AudioOutputIssueCause::MixOverFullScale
     } else {
         AudioOutputIssueCause::Unknown
     }
 }
 
-/// 音割れ (`mix_clipping`) だけの区間をまとめる。
+/// 足し合わせが ±1.0 を超えた (`mix_over_full_scale`) だけの区間をまとめる。
+/// 出力はリミッターが抑えるので、超えても切り落としにはならない。
 ///
-/// 音割れは音量の条件が変わらない限り毎秒続くため、最初の 1 回だけ WARN にし、
+/// この超過は音量の条件が変わらない限り毎秒続くため、最初の 1 回だけ WARN にし、
 /// 以後は画面が変わったときと [`CLIPPING_SUMMARY_INTERVAL`] ごとに 1 行にまとめる。
 #[derive(Debug, Default)]
 pub(super) struct ClippingLog {
@@ -177,16 +178,18 @@ pub(super) struct ClippingSummary {
     pub(super) intervals: u64,
     pub(super) clipped_samples: u64,
     pub(super) max_peak_abs: f32,
+    pub(super) max_gain_reduction_db: f32,
 }
 
 impl ClippingLog {
-    /// 音割れだけの区間を数える。最初の 1 回だけ `true` を返し、呼び出し側が WARN を出す。
+    /// 超過だけの区間を数える。最初の 1 回だけ `true` を返し、呼び出し側が WARN を出す。
     pub(super) fn record(
         &mut self,
         now: Instant,
         scene: AppSceneKind,
         clipped_samples: u64,
         peak_abs: f32,
+        gain_reduction_db: f32,
     ) -> bool {
         if !self.warned {
             self.warned = true;
@@ -198,10 +201,12 @@ impl ClippingLog {
             intervals: 0,
             clipped_samples: 0,
             max_peak_abs: 0.0,
+            max_gain_reduction_db: 0.0,
         });
         summary.intervals += 1;
         summary.clipped_samples = summary.clipped_samples.saturating_add(clipped_samples);
         summary.max_peak_abs = summary.max_peak_abs.max(peak_abs);
+        summary.max_gain_reduction_db = summary.max_gain_reduction_db.max(gain_reduction_db);
         false
     }
 

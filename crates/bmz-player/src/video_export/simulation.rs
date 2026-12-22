@@ -5,6 +5,7 @@ use crate::{
 };
 use bmz_audio::{
     clock::AudioClock,
+    limiter::PeakLimiter,
     queue::{ScheduledSound, ScheduledSoundQueue},
 };
 use bmz_core::ids::SoundId;
@@ -59,6 +60,8 @@ pub struct Simulation {
     audio_cursor: u64,
     pcm: Vec<f32>,
     system_pcm: Vec<f32>,
+    /// Same final stage as live output, so the video sounds like play.
+    limiter: PeakLimiter,
     processed: bool,
     queue: ScheduledSoundQueue,
     pub exit_us: Option<i64>,
@@ -146,6 +149,7 @@ impl Simulation {
             audio_cursor: 0,
             pcm: Vec::with_capacity(PCM_BLOCK_FRAMES * 2),
             system_pcm: vec![0.0; PCM_BLOCK_FRAMES * 2],
+            limiter: PeakLimiter::new(48_000),
             processed: false,
             queue: ScheduledSoundQueue::new(),
             exit_us: None,
@@ -318,6 +322,7 @@ impl Simulation {
             *sample += *system;
         }
         pcm[2 * audible..].fill(0.0);
+        self.limiter.process_interleaved_stereo(pcm);
         self.audio_cursor = self.cursor;
         Ok(())
     }

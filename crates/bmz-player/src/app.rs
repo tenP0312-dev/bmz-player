@@ -194,6 +194,7 @@ use bmz_render::skin::{
 
 mod app_support;
 mod arena_flow;
+mod front_hold;
 mod front_menu;
 mod front_menu_ir;
 mod mouse_scratch;

@@ -446,8 +446,8 @@ use skin_pipeline::{
 use skin_video::*;
 use skin_workers::*;
 use table_fetch_runtime::{
-    PendingTableStore, RianTableFetchOutcome, RianTableFetchWorkerResult, TableFetchProgress,
-    TableFetchRuntime, TableFetchWorkerEvent, TableStoreCompletion,
+    IrTablesFollowup, PendingTableStore, RianTableFetchOutcome, RianTableFetchWorkerResult,
+    TableFetchProgress, TableFetchRuntime, TableFetchWorkerEvent, TableStoreCompletion,
     startup_difficulty_table_fetch_urls_for_boot, table_fetch_result_message,
 };
 

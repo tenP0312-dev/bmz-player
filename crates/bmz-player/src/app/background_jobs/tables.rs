@@ -1,8 +1,5 @@
 use super::*;
 
-/// IR がフォルダを作り直す時間を見込んだ待ち時間。
-const IR_SITE_SETTINGS_FOLLOWUP_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
-
 impl WinitApp {
     pub(in crate::app) fn spawn_table_fetch(&mut self, url: String) {
         self.spawn_table_fetches(vec![url], "table fetch".to_string());
@@ -229,7 +226,12 @@ impl WinitApp {
 
         let provider_name = result.identity.display_name();
         match result.result {
-            RianTableFetchOutcome::Completed(Ok(tables)) => {
+            RianTableFetchOutcome::Completed(Ok(fetched)) => {
+                // 作り直し中の印は、サイトの設定に従った取得でだけ付く。OFF に戻した後は予約しない。
+                let rebuilding =
+                    fetched.rebuilding && self.boot.profile_config.ir.follows_site_settings();
+                self.jobs.table_fetch.rian_followup.fetched(rebuilding, Instant::now());
+                let tables = fetched.tables;
                 self.jobs.table_fetch.pending_store = Some(PendingTableStore::account(
                     self.boot.app_paths.library_db.clone(),
                     result.generation,
@@ -238,6 +240,9 @@ impl WinitApp {
                 ));
             }
             RianTableFetchOutcome::Completed(Err(error)) => {
+                if self.jobs.table_fetch.rian_followup == IrTablesFollowup::Fetching {
+                    self.jobs.table_fetch.rian_followup = IrTablesFollowup::Idle;
+                }
                 // stale-while-revalidate: 既存キャッシュは消さず、そのまま選曲に残す。
                 tracing::warn!(%error, "failed to fetch rianIR tables; keeping cached tables");
                 let message =
@@ -260,8 +265,7 @@ impl WinitApp {
         if self.jobs.table_fetch.pending_rian.is_some() {
             return;
         }
-        if self.jobs.table_fetch.rian_followup_at.is_some_and(|at| Instant::now() >= at) {
-            self.jobs.table_fetch.rian_followup_at = None;
+        if self.jobs.table_fetch.rian_followup.take_due(Instant::now()) {
             self.refetch_ir_tables();
             return;
         }
@@ -298,8 +302,7 @@ impl WinitApp {
 
     /// サイトの設定を保存した後の取り直し。作り直し中なら少し後にもう1回だけ取り直す。
     pub(in crate::app) fn apply_ir_site_settings_saved(&mut self, pending: bool) {
-        self.jobs.table_fetch.rian_followup_at =
-            pending.then(|| Instant::now() + IR_SITE_SETTINGS_FOLLOWUP_DELAY);
+        self.jobs.table_fetch.rian_followup.saved(pending, Instant::now());
         self.refetch_ir_tables();
     }
 
@@ -309,6 +312,7 @@ impl WinitApp {
             let follow = self.boot.profile_config.ir.follows_site_settings();
             if follow != self.jobs.table_fetch.rian_follow_settings {
                 self.jobs.table_fetch.rian_follow_settings = follow;
+                self.jobs.table_fetch.rian_followup = Default::default();
                 if self.first_frame_startup_completed {
                     self.refetch_ir_tables();
                 }
@@ -334,7 +338,7 @@ impl WinitApp {
         self.jobs.table_fetch.rian_next_refresh_at = None;
         self.jobs.table_fetch.rian_refresh_queued = false;
         self.jobs.table_fetch.rian_refresh_manual = false;
-        self.jobs.table_fetch.rian_followup_at = None;
+        self.jobs.table_fetch.rian_followup = Default::default();
 
         if let Some(previous) = &previous {
             self.jobs.table_fetch.pending_store = Some(PendingTableStore::cleanup(

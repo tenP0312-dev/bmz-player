@@ -120,3 +120,29 @@ pub(super) fn build_skin_preview(
         ui.add(egui::Image::new(egui::load::SizedTexture::new(id, size * scale)));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::i18n::{AppLocale, text};
+
+    /// この画面が使うキーを、すべての言語のカタログで解決できる。欠けたキーは
+    /// 画面にキー名がそのまま出る。
+    #[test]
+    fn preview_messages_exist_in_every_catalog() {
+        let source = include_str!("preview.rs");
+        let keys: std::collections::BTreeSet<_> = source
+            .split('"')
+            .filter(|part| {
+                part.starts_with("skin-preview-")
+                    && !part.ends_with('-')
+                    && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+            })
+            .collect();
+        assert_eq!(keys.len(), 6, "{keys:?}");
+        for locale in AppLocale::SUPPORTED {
+            for key in &keys {
+                assert_ne!(text(locale, key), *key, "{} {key}", locale.code());
+            }
+        }
+    }
+}

@@ -11,6 +11,7 @@ impl WinitApp {
         let in_select_view = matches!(view, AppViewState::Select);
         let quit_requested = self.select.select_exit_requested;
         let back_requested = std::mem::take(&mut self.select.mode_select_requested);
+        let confirmed = std::mem::take(&mut self.select.exit_confirmed);
         let due = select_exit_due(
             &mut self.select.select_exit_requested,
             &mut self.select.select_exit_hold_started_at,
@@ -22,7 +23,11 @@ impl WinitApp {
         );
         let in_select = in_select_view && self.select.select_option_panel == 0;
         if due && quit_requested {
-            return Some(SelectExitAction::Quit);
+            return Some(if confirmed {
+                SelectExitAction::ConfirmedQuit
+            } else {
+                SelectExitAction::Quit
+            });
         }
         if due || (back_requested && in_select) {
             return Some(if self.viewer_mode || self.viewer_waiting {
@@ -1278,6 +1283,8 @@ impl WinitApp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum SelectExitAction {
     Quit,
+    /// 終了の確認で「はい」を選んだ。先に今日のリザルトを出すことがある。
+    ConfirmedQuit,
     ModeSelect,
 }
 

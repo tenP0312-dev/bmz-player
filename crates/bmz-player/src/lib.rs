@@ -33,6 +33,7 @@ pub mod cli;
 pub mod config;
 pub mod course;
 pub mod course_cmd;
+pub mod daily_result_ui;
 pub mod data_cmd;
 mod datetime;
 pub mod difficulty_table;

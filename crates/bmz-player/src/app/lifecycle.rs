@@ -232,7 +232,9 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                     inhibitor.set_focused(false);
                 }
             }
-            WindowEvent::DroppedFile(path) => self.open_dropped_file(&path),
+            WindowEvent::DroppedFile(path) if !self.daily_result_open() => {
+                self.open_dropped_file(&path)
+            }
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 if let Some(key) = stroke {
                     self.dispatch_keyboard(
@@ -267,7 +269,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 self.ui.last_cursor_action_at = Instant::now();
-                if egui_consumed {
+                if egui_consumed || self.daily_result_open() {
                     return;
                 }
                 self.route_mouse_wheel(delta);
@@ -275,6 +277,9 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
             WindowEvent::CursorMoved { position, .. } => {
                 self.ui.last_cursor_position = Some(position);
                 self.ui.last_cursor_action_at = Instant::now();
+                if self.daily_result_open() {
+                    return;
+                }
                 if !egui_consumed {
                     self.route_select_slider_drag();
                 }
@@ -288,6 +293,10 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.ui.last_cursor_action_at = Instant::now();
+                // 離した通知は、今日のリザルトの間も受ける（押したままにしない）。
+                if self.daily_result_open() && state == ElementState::Pressed {
+                    return;
+                }
                 if !egui_consumed
                     || (state == ElementState::Released && button == MouseButton::Left)
                 {
@@ -576,7 +585,19 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 self.advance_front_hold(Instant::now());
                 self.tick_select_back_hold();
                 self.tick_select_button_gestures();
-                match self.take_select_exit_action() {
+                let mut exit = self.take_select_exit_action();
+                if exit == Some(SelectExitAction::ConfirmedQuit) {
+                    exit = (!self.open_daily_result()).then_some(SelectExitAction::Quit);
+                }
+                if self.tick_daily_result() {
+                    tracing::info!("leaving from the daily result; exiting app");
+                    self.save_configs_for_exit(self.active_hispeed(), "daily result");
+                    self.flush_pending_screenshots("daily result");
+                    event_loop.exit();
+                    return;
+                }
+                match exit {
+                    Some(SelectExitAction::ConfirmedQuit) => {}
                     Some(SelectExitAction::Quit) => {
                         tracing::info!("select exit requested; exiting app");
                         self.save_configs_for_exit(self.active_hispeed(), "select exit hold");

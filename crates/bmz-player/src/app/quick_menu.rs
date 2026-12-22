@@ -205,6 +205,7 @@ impl WinitApp {
                 tracing::info!("exit requested from quick menu");
                 // ルートでEscapeを長押しした場合と同じ終了経路（選曲・オプションパネルなし）。
                 self.select.select_exit_requested = true;
+                self.select.exit_confirmed = true;
             }
             QuickMenuAction::RestoreKeyBindingDefault => self.restore_selected_key_binding(),
             QuickMenuAction::ClearKeyBinding => self.clear_selected_key_binding(),

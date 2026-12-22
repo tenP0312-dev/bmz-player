@@ -20,6 +20,7 @@ fn screenshot_uses_application_clipboard_and_keeps_png_when_copy_fails() {
         path: path.clone(),
         copy_to_clipboard: true,
         clipboard: Some(std::sync::Arc::new(ApplicationClipboard)),
+        report: None,
     };
     let result = spawn_screenshot_save_job(request, 1, 1, vec![1, 2, 3, 255])
         .unwrap()
@@ -350,4 +351,21 @@ fn play_clear_completion_waits_only_for_skins_that_opt_in() {
         false,
     );
     assert_eq!(renderer.play_skin_clear_completion_ms(), 5000);
+}
+
+#[test]
+fn a_screenshot_save_job_reports_success_and_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("file"), b"").unwrap();
+    for (path, saved) in [
+        (dir.path().join("shot.png"), true),
+        // 親がファイルなので、書き出せない。
+        (dir.path().join("file").join("shot.png"), false),
+    ] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let request =
+            ScreenshotRequest { path, copy_to_clipboard: false, clipboard: None, report: Some(tx) };
+        let _ = spawn_screenshot_save_job(request, 1, 1, vec![1, 2, 3, 255]).unwrap().handle.join();
+        assert_eq!(rx.try_recv().unwrap().is_ok(), saved);
+    }
 }

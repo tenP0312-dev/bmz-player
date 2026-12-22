@@ -440,6 +440,7 @@ impl WinitApp {
                 detail_options: Default::default(),
                 select_exit_hold_started_at: None,
                 select_exit_requested: false,
+                exit_confirmed: false,
                 mode_select_requested: false,
                 select_back_hold: Default::default(),
                 course_only: false,
@@ -639,6 +640,8 @@ impl WinitApp {
             },
             ui: UiRuntimeState {
                 egui: None,
+                daily_result: None,
+                daily_result_exit: false,
                 video_export,
                 nonstop_editor,
                 #[cfg(target_os = "linux")]

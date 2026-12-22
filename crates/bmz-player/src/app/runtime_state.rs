@@ -106,6 +106,8 @@ pub(super) struct SelectRuntimeState {
     /// 選曲画面でESCを長押し中の開始時刻。離されたり画面を抜けると None になる。
     pub(super) select_exit_hold_started_at: Option<Instant>,
     pub(super) select_exit_requested: bool,
+    /// 終了の要求が、確認で「はい」を選んだもの（今日のリザルトを出す）。
+    pub(super) exit_confirmed: bool,
     /// 長押し時間0のEscapeで、選曲からモード選択へ戻る要求。
     pub(super) mode_select_requested: bool,
     /// 選曲画面で偶数鍵（戻る）を押し続けている入力元と開始時刻。
@@ -463,6 +465,10 @@ pub(super) struct UiRuntimeState {
     /// 本体設定 / スキン設定 / デバッグ表示用の egui レイヤ。
     /// ウィンドウ生成時に初期化される。
     pub(super) egui: Option<EguiLayer>,
+    /// 終了時の「今日のリザルト」。出していなければ `None`。
+    pub(super) daily_result: Option<Box<super::daily_result::DailyResultState>>,
+    /// 今日のリザルトから「そのまま終了」を選んだ。
+    pub(super) daily_result_exit: bool,
     pub(super) video_export: Box<crate::ui::chart_tools::VideoExportPanel>,
     pub(super) nonstop_editor: Box<crate::nonstop_editor::NonstopEditorHost>,
     #[cfg(target_os = "linux")]

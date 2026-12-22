@@ -738,6 +738,9 @@ pub struct DifficultyTablesConfig {
     pub sources: Vec<DifficultyTableSource>,
     #[serde(default)]
     pub auto_fetch_on_startup: bool,
+    /// 難易度表の中で、持っていない譜面と、曲が揃っていないコースを一覧に出さない（既定は出す）。
+    #[serde(default)]
+    pub hide_missing_charts: bool,
     #[serde(default)]
     pub defaults_revision: usize,
 }
@@ -947,8 +950,12 @@ impl Default for DiscordConfig {
 
 impl Default for DifficultyTablesConfig {
     fn default() -> Self {
-        let mut config =
-            Self { sources: Vec::new(), auto_fetch_on_startup: false, defaults_revision: 0 };
+        let mut config = Self {
+            sources: Vec::new(),
+            auto_fetch_on_startup: false,
+            hide_missing_charts: false,
+            defaults_revision: 0,
+        };
         config.apply_default_sources(DEFAULT_DIFFICULTY_TABLE_SOURCES);
         config
     }

@@ -199,6 +199,16 @@ pub(in crate::app) fn select_groups_difficulties(
         })
 }
 
+/// 難易度表の中の一覧から、持っていない譜面と、曲が揃っていないコースを取り除く
+/// （`tables.hide_missing_charts`）。検索・通常のフォルダ・コースの曲一覧には使わない。
+pub(in crate::app) fn retain_owned_table_items(items: &mut Vec<SelectItem>) {
+    items.retain(|item| match item {
+        SelectItem::Chart(row) => row.in_library(),
+        SelectItem::Course(row) => row.resolved_count >= row.entry_count,
+        _ => true,
+    });
+}
+
 /// プラグインモードの選曲は単曲だけ。コース・段位・RANDOM MIX・コース作成の行を取り除く
 /// （判定プラグインは単曲の手動プレイだけで使える）。
 pub(in crate::app) fn retain_single_play_items(items: &mut Vec<SelectItem>) {
@@ -354,26 +364,34 @@ fn build_select_items_for_stack_with_startup(
                 if !active_table_sources.iter().any(|url| url == source_url) {
                     return Ok(Vec::new());
                 }
-                table_level_folder_items(
+                let mut items = table_level_folder_items(
                     boot.library_db,
                     boot.score_db,
                     source_url,
                     boot.profile_config.play.ln_mode_policy,
                     boot.profile_config.play.rule_mode,
-                )?
+                )?;
+                if boot.app_config.tables.hide_missing_charts {
+                    retain_owned_table_items(&mut items);
+                }
+                items
             }
             Some(TablePath::Level { source_url, level }) => {
                 if !active_table_sources.iter().any(|url| url == source_url) {
                     return Ok(Vec::new());
                 }
-                load_select_items_in_table_level_for_rule_mode(
+                let mut items = load_select_items_in_table_level_for_rule_mode(
                     boot.library_db,
                     boot.score_db,
                     source_url,
                     level,
                     boot.profile_config.play.ln_mode_policy,
                     boot.profile_config.play.rule_mode,
-                )?
+                )?;
+                if boot.app_config.tables.hide_missing_charts {
+                    retain_owned_table_items(&mut items);
+                }
+                items
             }
             None => Vec::new(),
         },

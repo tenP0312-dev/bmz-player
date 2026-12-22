@@ -224,6 +224,22 @@ fn stored_table_modes_filter_select_and_follow_library_changes() {
         ]
     );
 
+    // 未所持を隠す設定: レベル内は所持譜面だけ、表の直下は曲が揃わないコースを出さない。
+    // コースの曲一覧は隠さない。
+    request.app_config.tables.hide_missing_charts = true;
+    let hidden = load(&request).unwrap().prepared.unwrap();
+    assert_eq!(names(&hidden), ["NO PLAY RANDOM SELECT", "Y Owned 14K", "Z Owned 7K"]);
+    let mut table_request = level_request(&boot, &table.source_url, "1");
+    table_request.folder_stack = vec![format!("{TABLE_ROOT_PATH}{}", table.source_url)];
+    table_request.mode = SelectModeFilter::All;
+    let shown = load(&table_request).unwrap().prepared.unwrap();
+    assert!(shown.items.iter().any(|item| matches!(item, SelectItem::Course(_))));
+    table_request.app_config.tables.hide_missing_charts = true;
+    let hidden = load(&table_request).unwrap().prepared.unwrap();
+    assert!(!hidden.items.iter().any(|item| matches!(item, SelectItem::Course(_))));
+    assert!(hidden.items.iter().any(|item| matches!(item, SelectItem::Folder { .. })));
+    request.app_config.tables.hide_missing_charts = false;
+
     request.action = SelectListAction::RefreshDownloads;
     request.mode = SelectModeFilter::K7;
     let course_id = boot.library_db.list_courses().unwrap()[0].id;

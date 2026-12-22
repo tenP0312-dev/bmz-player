@@ -9,7 +9,10 @@ use std::time::Duration;
 
 use anyhow::Result;
 
+mod black_bars;
 mod retirement;
+
+pub use black_bars::{PictureArea, detect_black_bars};
 
 const CLOCKED_FRAME_PUBLISH_LEAD_US: i64 = 8_000;
 const CLOCKED_FRAME_CATCH_UP_TOLERANCE_US: i64 = 8_000;

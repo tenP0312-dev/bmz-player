@@ -81,7 +81,7 @@ pub struct Simulation {
     target_note_count: u32,
     /// `--ir-ranking` の一覧と取得状態。指定しなければ空（IRを使わない）。
     pub play_ir: bmz_render::snapshot::PlayIrDisplay,
-    bga_main_size: Option<[u32; 2]>,
+    bga_picture: crate::bga_size::BgaPicture,
 }
 
 impl Simulation {
@@ -94,7 +94,8 @@ impl Simulation {
         skin_audio: crate::skin_audio::SkinAudioRuntime,
         paths: &AppPaths,
     ) -> Result<Self> {
-        let bga_main_size = crate::bga_size::measure(&prepared.play.session.chart);
+        let bga_picture =
+            crate::bga_size::measure(&prepared.play.session.chart, prepared.play.crop_black_bars);
         let rate = prepared.play.session.audio_clock.playback_rate_percent();
         prepared.play.session.audio_clock = AudioClock::with_position(
             48_000,
@@ -172,7 +173,7 @@ impl Simulation {
             note_graphs,
             target_note_count,
             play_ir: Default::default(),
-            bga_main_size,
+            bga_picture,
         };
         let volume = result.system_volume();
         result.skin_audio.start_scene(result.system_bgm_volume(), volume);
@@ -407,7 +408,7 @@ impl Simulation {
         );
         snapshot.difficulty_tables = self.prepared.difficulty_tables.clone();
         self.play_ir.apply_to_snapshot(&mut snapshot);
-        snapshot.bga_main_size = self.bga_main_size;
+        self.bga_picture.apply_to_snapshot(&mut snapshot);
         snapshot.play_elapsed_time = TimeUs(scene_us);
         snapshot.skin_input.freq_semitones = play.applied_arrange.freq_semitones;
         snapshot.audio_spectrum = play.audio.spectrum().bands();

@@ -182,3 +182,22 @@ fn miss_poor_does_not_flash_lane() {
     with_hit.recent_judgements[0].is_miss = false;
     assert!(judgement_lane_flash_color(&with_hit, Lane::Key3).is_some());
 }
+
+#[test]
+fn fallback_bga_shows_only_the_cropped_part() {
+    use crate::snapshot::DisplayBgaFrame;
+    // 4:3 の動画に焼き込まれた 16:9 の映像。
+    let crop = crate::skin::TextureRegion { x: 0.0, y: 0.125, width: 1.0, height: 0.75 };
+    let frame = DisplayBgaFrame { crop, ..DisplayBgaFrame::opaque_video(200, 640.0, 480.0) };
+    let mut commands = Vec::new();
+    push_bga_fullscreen(&mut commands, frame, 1, BlendMode::Normal);
+    push_bga_fullscreen(&mut commands, frame, 0, BlendMode::Normal);
+    let [DrawCommand::Image { rect, uv, .. }, DrawCommand::Image { uv: cover, .. }] =
+        commands.as_slice()
+    else {
+        panic!("two images");
+    };
+    assert_eq!((rect.width, rect.height), (1.0, 0.5625));
+    assert_eq!((uv.x, uv.y, uv.width, uv.height), (0.0, 0.125, 1.0, 0.75));
+    assert_eq!((cover.y, cover.width, cover.height), (0.125, 0.5625, 0.75));
+}

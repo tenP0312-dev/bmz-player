@@ -1635,6 +1635,7 @@ pub fn build_practice_prepared_from_preloaded(
         practice_mode,
         score_save_disabled,
         playback_rate_percent,
+        crop_black_bars: profile.play.bga_crop_black_bars,
         archive_resources: preloaded.archive_resources,
         ir_source: preloaded.ir_source,
     }
@@ -1736,6 +1737,7 @@ pub fn build_prepared_play_session_from_preloaded(
         practice_mode,
         score_save_disabled,
         playback_rate_percent,
+        crop_black_bars: profile.play.bga_crop_black_bars,
         archive_resources: preloaded.archive_resources,
         ir_source: preloaded.ir_source,
     }

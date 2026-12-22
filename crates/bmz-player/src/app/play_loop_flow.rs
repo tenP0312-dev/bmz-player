@@ -628,7 +628,7 @@ impl WinitApp {
             match (&self.play.active_play, play_ir) {
                 (Some(active), _) => {
                     active.running.play_ir.apply_to_snapshot(snapshot);
-                    snapshot.bga_main_size = active.running.bga_main_size.get().copied();
+                    crate::bga_size::apply_to_snapshot(&active.running.bga_picture, snapshot);
                 }
                 (None, status) => snapshot.play_ir_status = status.unwrap_or_default(),
             }
@@ -1393,6 +1393,7 @@ impl WinitApp {
 
         let mut snapshot = refresh_play_ending_snapshot(&mut active_play.running, timers);
         crate::video_bga::resolve_snapshot_textures(&mut snapshot, &active_play.running.bga_frames);
+        crate::bga_size::apply_to_snapshot(&active_play.running.bga_picture, &mut snapshot);
         crate::animated_bga::apply_channel_textures(&mut snapshot, &channel_textures);
         snapshot.seamless_play_entry = seamless_play_entry;
         snapshot.stagefile_background = stagefile_background;
@@ -1414,5 +1415,6 @@ pub(super) fn update_play_snapshot_bga(
     crate::video_bga::update_video_bga_frames(renderer, running, now);
     let channel_textures = crate::animated_bga::update_animated_bga_frames(renderer, running, now);
     crate::video_bga::resolve_snapshot_textures(snapshot, &running.bga_frames);
+    crate::bga_size::apply_to_snapshot(&running.bga_picture, snapshot);
     crate::animated_bga::apply_channel_textures(snapshot, &channel_textures);
 }

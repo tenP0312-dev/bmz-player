@@ -1091,6 +1091,8 @@ pub struct DisplayBgaFrame {
     /// `layer.frag` (黒クロマキー) ではなく `ffmpeg.frag` を使うため、
     /// Layer/Layer2 でも動画ならクロマキーを適用しない。
     pub is_video: bool,
+    /// Part of the texture that is shown. `width` / `height` stay the full size.
+    pub crop: crate::skin::TextureRegion,
 }
 
 impl DisplayBgaFrame {
@@ -1104,6 +1106,7 @@ impl DisplayBgaFrame {
             tint_b: 1.0,
             tint_a: 1.0,
             is_video: false,
+            crop: crate::skin::TextureRegion::default(),
         }
     }
 

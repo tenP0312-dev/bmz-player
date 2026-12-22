@@ -394,7 +394,7 @@ pub(crate) fn apply_running_play_target_to_snapshot(
 ) {
     snapshot.target = running.target_option.as_string();
     running.play_ir.apply_to_snapshot(snapshot);
-    snapshot.bga_main_size = running.bga_main_size.get().copied();
+    crate::bga_size::apply_to_snapshot(&running.bga_picture, snapshot);
     crate::select_options::ResolvedTarget::apply_to_snapshot(
         running.effective_target.as_ref(),
         snapshot,

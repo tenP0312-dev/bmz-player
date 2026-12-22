@@ -1,41 +1,85 @@
 //! Size of the BGA a chart mainly shows, for skins that fit their frame to it.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bmz_chart::model::{BgaAssetId, BgaAssetKind, BgaAssetRef, BgaEventKind, PlayableChart};
+use bmz_render::skin::TextureRegion;
+use bmz_render::snapshot::RenderSnapshot;
+use bmz_video::PictureArea;
 
-/// Unset until the size is known, and forever for a chart without a readable BGA.
-pub type SharedBgaSize = Arc<OnceLock<[u32; 2]>>;
+use crate::screens::play_snapshot::bga_texture_id;
+
+/// What the play screen needs to know about the chart's BGA files.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BgaPicture {
+    /// Size of the mainly shown picture, without the bars that are cut off.
+    pub main_size: Option<[u32; 2]>,
+    /// Shown part of each video whose black bars are cut off.
+    pub crops: HashMap<BgaAssetId, TextureRegion>,
+}
+
+impl BgaPicture {
+    pub fn apply_to_snapshot(&self, snapshot: &mut RenderSnapshot) {
+        snapshot.bga_main_size = self.main_size;
+        if let Some(base) = &mut snapshot.bga_base
+            && let Some((_, crop)) =
+                self.crops.iter().find(|(id, _)| bga_texture_id(**id) == base.texture_id)
+        {
+            base.crop = *crop;
+        }
+    }
+}
+
+/// Unset until the files are read.
+pub type SharedBgaPicture = Arc<OnceLock<BgaPicture>>;
+
+pub fn apply_to_snapshot(picture: &SharedBgaPicture, snapshot: &mut RenderSnapshot) {
+    if let Some(picture) = picture.get() {
+        picture.apply_to_snapshot(snapshot);
+    }
+}
 
 /// Files opened per layer. Charts that flip through thousands of images use one size.
 const MAX_MEASURED_ASSETS: usize = 32;
+/// Videos searched for black bars. This decodes pictures, unlike the size alone.
+const MAX_SEARCHED_VIDEOS: usize = 4;
 
-/// The file headers are read on a separate thread, so the play start does not wait.
-pub fn measure_in_background(chart: Arc<PlayableChart>) -> SharedBgaSize {
-    let size = SharedBgaSize::default();
+/// The files are read on a separate thread, so the play start does not wait.
+pub fn measure_in_background(chart: Arc<PlayableChart>, crop_black_bars: bool) -> SharedBgaPicture {
+    let picture = SharedBgaPicture::default();
     if chart.bga_assets.is_empty() {
-        return size;
+        return picture;
     }
-    let result = Arc::clone(&size);
+    let result = Arc::clone(&picture);
     let spawned = std::thread::Builder::new().name("bga-size".to_string()).spawn(move || {
-        if let Some(size) = measure(&chart) {
-            let _ = result.set(size);
-        }
+        let _ = result.set(measure(&chart, crop_black_bars));
     });
     if let Err(error) = spawned {
         tracing::warn!(%error, "failed to start the BGA size thread");
     }
-    size
+    picture
 }
 
 /// The size shown for the longest time on the base layer, or on the layer above it when
 /// the base has no readable file. POOR images never count.
-pub fn measure(chart: &PlayableChart) -> Option<[u32; 2]> {
-    let size = measure_with(chart, |asset| {
-        let size = match asset.kind {
-            BgaAssetKind::Video => bmz_video::video_frame_size(&asset.path),
-            BgaAssetKind::Static => bmz_render::assets::chart_bga_image_size(&asset.path),
+pub fn measure(chart: &PlayableChart, crop_black_bars: bool) -> BgaPicture {
+    let mut crops = HashMap::new();
+    let mut searches = if crop_black_bars && !has_overlay(chart) { MAX_SEARCHED_VIDEOS } else { 0 };
+    let main_size = measure_with(chart, |asset| {
+        let video = asset.kind == BgaAssetKind::Video;
+        if video && searches > 0 {
+            searches -= 1;
+            if let Some(area) = picture_area(&asset.path) {
+                crops.insert(asset.id, texture_region(area));
+                return Some([area.width, area.height]);
+            }
+        }
+        let size = if video {
+            bmz_video::video_frame_size(&asset.path)
+        } else {
+            bmz_render::assets::chart_bga_image_size(&asset.path)
         };
         size.inspect_err(|error| {
             tracing::debug!(path = %asset.path.display(), %error, "BGA size unavailable");
@@ -43,10 +87,55 @@ pub fn measure(chart: &PlayableChart) -> Option<[u32; 2]> {
         .ok()
         .filter(|size| !size.contains(&0))
     });
-    if let Some([width, height]) = size {
-        tracing::info!(width, height, "measured the main BGA size");
+    if let Some([width, height]) = main_size {
+        tracing::info!(width, height, cropped = crops.len(), "measured the main BGA size");
     }
-    size
+    BgaPicture { main_size, crops }
+}
+
+/// Images drawn over the base are aligned to its full picture, so it must not be cut.
+fn has_overlay(chart: &PlayableChart) -> bool {
+    !chart.bga_keybound_events.is_empty()
+        || chart.bga_events.iter().any(|event| {
+            matches!(event.kind, BgaEventKind::Layer | BgaEventKind::Layer2)
+                && event.asset.is_some()
+        })
+}
+
+fn texture_region(area: PictureArea) -> TextureRegion {
+    let [width, height] = area.source_size.map(|size| size as f32);
+    TextureRegion {
+        x: area.x as f32 / width,
+        y: area.y as f32 / height,
+        width: area.width as f32 / width,
+        height: area.height as f32 / height,
+    }
+}
+
+/// Search results of this run, so a retry does not decode the video again.
+fn picture_area(path: &Path) -> Option<PictureArea> {
+    type Key = (PathBuf, Option<u64>);
+    static FOUND: Mutex<Option<HashMap<Key, Option<PictureArea>>>> = Mutex::new(None);
+    let key = (path.to_path_buf(), bmz_song_resource::file_len(path));
+    if let Some(known) = FOUND.lock().ok()?.as_ref().and_then(|found| found.get(&key)) {
+        return *known;
+    }
+    let started = std::time::Instant::now();
+    let area = match bmz_video::detect_black_bars(path) {
+        Ok(area) => area,
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "failed to search a video for black bars");
+            None
+        }
+    };
+    tracing::info!(
+        path = %path.display(),
+        ?area,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "searched a video BGA for black bars"
+    );
+    FOUND.lock().ok()?.get_or_insert_default().insert(key, area);
+    area
 }
 
 fn measure_with(
@@ -161,14 +250,41 @@ mod tests {
             asset.path = dir.path().join(&asset.path);
             image::RgbaImage::new(width, height).save(&asset.path).unwrap();
         }
-        assert_eq!(measure(&chart), Some([640, 360]));
+        assert_eq!(measure(&chart, true).main_size, Some([640, 360]));
         // Small images are padded like the displayed texture.
         chart.bga_events.truncate(1);
-        let size = measure_in_background(Arc::new(chart));
+        let size = measure_in_background(Arc::new(chart), false);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while size.get().is_none() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert_eq!(size.get(), Some(&[256, 256]));
+        assert_eq!(size.get().unwrap().main_size, Some([256, 256]));
+    }
+
+    #[test]
+    fn only_a_base_without_overlays_is_cut() {
+        assert!(!has_overlay(&chart(&[(0, Some(1), Base), (0, Some(2), Poor), (5, None, Layer)])));
+        assert!(has_overlay(&chart(&[(0, Some(1), Base), (5, Some(2), Layer)])));
+    }
+
+    #[test]
+    fn the_crop_belongs_to_the_base_video_alone() {
+        use bmz_render::snapshot::DisplayBgaFrame;
+        let area = PictureArea { x: 0, y: 60, width: 640, height: 360, source_size: [640, 480] };
+        let picture = BgaPicture {
+            main_size: Some([640, 360]),
+            crops: HashMap::from([(BgaAssetId(2), texture_region(area))]),
+        };
+        let frame =
+            |id| Some(DisplayBgaFrame::opaque_video(bga_texture_id(BgaAssetId(id)), 640.0, 480.0));
+        let mut snapshot =
+            RenderSnapshot { bga_base: frame(2), bga_poor: frame(2), ..Default::default() };
+        picture.apply_to_snapshot(&mut snapshot);
+        let crop = TextureRegion { x: 0.0, y: 0.125, width: 1.0, height: 0.75 };
+        assert_eq!(snapshot.bga_base.unwrap().crop, crop);
+        assert_eq!(snapshot.bga_poor.unwrap().crop, TextureRegion::default());
+        snapshot.bga_base = frame(3);
+        picture.apply_to_snapshot(&mut snapshot);
+        assert_eq!(snapshot.bga_base.unwrap().crop, TextureRegion::default());
     }
 }

@@ -339,6 +339,14 @@ define_settings! {
             .is_some(),
         format: |profile| format_bga_expand(profile.play.bga_expand),
     }
+    BgaCropBlackBars(bool) {
+        value: [field play.bga_crop_black_bars],
+        adjust: |profile, _delta| {
+            profile.play.bga_crop_black_bars = !profile.play.bga_crop_black_bars;
+            true
+        },
+        format: |profile| format_bool_on_off(profile.play.bga_crop_black_bars),
+    }
     SessionMode((Option<SessionMode>, bool)) {
         value: [access |profile| (profile.play.session_mode, profile.play.auto_play), |profile, value| { profile.play.session_mode = value.0; profile.play.auto_play = value.1; }],
         adjust: |profile, delta| {

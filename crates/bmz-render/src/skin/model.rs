@@ -54,6 +54,8 @@ pub struct SkinBgaFrame {
     /// 動画 BGA フレームかどうか。Layer/Layer2 でも動画ならクロマキーを適用しない
     /// (beatoraja の `ffmpeg.frag` 相当)。
     pub is_video: bool,
+    /// Part of the texture that is shown. `source_size` stays the full size.
+    pub crop: TextureRegion,
 }
 
 impl SkinBgaFrame {
@@ -66,6 +68,7 @@ impl SkinBgaFrame {
             tint_b: 1.0,
             tint_a: 1.0,
             is_video: false,
+            crop: TextureRegion::default(),
         }
     }
 }

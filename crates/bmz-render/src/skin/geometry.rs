@@ -142,7 +142,7 @@ pub(super) fn bga_image_item(
     let (rect, uv) = stretch_skin_image_geometry(
         stretch,
         rect,
-        TextureRegion::default(),
+        bga.crop,
         bga.source_size,
         canvas_width,
         canvas_height,

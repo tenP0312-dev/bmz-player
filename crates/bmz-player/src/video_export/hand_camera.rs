@@ -121,6 +121,7 @@ pub(super) fn open_track(options: &VideoExportOptions) -> Option<HandCameraTrack
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::hand_camera::HandCameraDisplayMode;
     use bmz_camera::{CameraFrame, HandcamRecorder, RecorderConfig};
     use std::time::Instant;
 
@@ -170,6 +171,34 @@ mod tests {
         assert_eq!(at(4_000_000), Some(4_000_000));
         assert_eq!(at(4_900_000), Some(4_000_000));
         assert_eq!(at(5_100_000), None);
+    }
+
+    /// その譜面時刻の出力フレームに手元が載るか（重ね表示, BGA 枠）。
+    fn placed(track: &mut HandCameraTrack, chart_us: i64) -> (bool, bool) {
+        let mut snapshot = RenderSnapshot::default();
+        track.apply(&mut snapshot, &mut Renderer::default(), chart_us);
+        (snapshot.hand_camera.is_some(), snapshot.bga_base.is_some())
+    }
+
+    #[test]
+    fn the_frame_stays_after_the_recording_ends_but_gaps_stay_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = record(dir.path(), &[0, 3_000_000]);
+        let mut track = HandCameraTrack::open(&spec(&file)).unwrap();
+        assert_eq!(placed(&mut track, 2_000_000), (false, false));
+        assert_eq!(placed(&mut track, 3_500_000), (true, false));
+        assert_eq!(placed(&mut track, 60_000_000), (true, false));
+    }
+
+    #[test]
+    fn the_bga_frame_shows_the_bga_again_after_the_recording_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = record(dir.path(), &[0]);
+        let mut spec = spec(&file);
+        spec.config.display = HandCameraDisplayMode::BgaFrame;
+        let mut track = HandCameraTrack::open(&spec).unwrap();
+        assert_eq!(placed(&mut track, 500_000), (false, true));
+        assert_eq!(placed(&mut track, 1_500_000), (false, false));
     }
 
     #[test]

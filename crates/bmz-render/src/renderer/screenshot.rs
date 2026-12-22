@@ -159,14 +159,37 @@ pub(super) fn encode_screenshot_png(width: u32, height: u32, rgba: &[u8]) -> Res
     Ok(png)
 }
 
-pub(super) fn save_screenshot_png(path: &Path, png: &[u8]) -> Result<()> {
+/// JPEG の品質（1〜100）。
+const SCREENSHOT_JPEG_QUALITY: u8 = 90;
+
+/// 保存先の拡張子が `.jpg` / `.jpeg` なら JPEG、それ以外は PNG で保存する。
+pub(super) fn screenshot_path_is_jpeg(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg")
+    })
+}
+
+pub(super) fn encode_screenshot_jpeg(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
+    // JPEG はアルファを持てないため RGB にする。
+    let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
+    for pixel in rgba.as_chunks::<4>().0 {
+        rgb.extend_from_slice(&pixel[..3]);
+    }
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, SCREENSHOT_JPEG_QUALITY)
+        .write_image(&rgb, width, height, image::ExtendedColorType::Rgb8)
+        .context("failed to encode screenshot as JPEG")?;
+    Ok(jpeg)
+}
+
+pub(super) fn save_screenshot_file(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
-    std::fs::write(path, png)
+    std::fs::write(path, bytes)
         .with_context(|| format!("failed to save screenshot {}", path.display()))
 }
 
@@ -287,21 +310,30 @@ pub(super) fn spawn_screenshot_save_job(
         .name("bmz-screenshot-save".to_string())
         .spawn(move || {
             let started = Instant::now();
-            let png = encode_screenshot_png(width, height, &rgba)?;
-            let png_encode_ms = started.elapsed().as_millis() as u64;
+            let jpeg = screenshot_path_is_jpeg(&request.path);
+            // クリップボードには、保存形式に依らず劣化しない画像を渡す。
+            let png = (!jpeg || request.copy_to_clipboard)
+                .then(|| encode_screenshot_png(width, height, &rgba))
+                .transpose()?;
+            let jpeg = jpeg.then(|| encode_screenshot_jpeg(width, height, &rgba)).transpose()?;
+            let file = jpeg.as_deref().or(png.as_deref()).context("no encoded screenshot")?;
+            let encode_ms = started.elapsed().as_millis() as u64;
             let write_started = Instant::now();
-            save_screenshot_png(&request.path, &png)?;
-            let png_write_ms = write_started.elapsed().as_millis() as u64;
+            save_screenshot_file(&request.path, file)?;
+            let write_ms = write_started.elapsed().as_millis() as u64;
             let clipboard_started = Instant::now();
-            let clipboard_result = request.copy_to_clipboard.then(|| match request.clipboard {
-                Some(clipboard) => clipboard.copy_image(width, height, &rgba, &png),
-                None => copy_screenshot_to_clipboard(width, height, &rgba, &png),
+            let clipboard_result = request.copy_to_clipboard.then(|| {
+                let png = png.as_deref().context("no PNG for the clipboard")?;
+                match request.clipboard {
+                    Some(clipboard) => clipboard.copy_image(width, height, &rgba, png),
+                    None => copy_screenshot_to_clipboard(width, height, &rgba, png),
+                }
             });
             let clipboard_ms = clipboard_started.elapsed().as_millis() as u64;
             tracing::debug!(
                 path = %request.path.display(),
-                png_encode_ms,
-                png_write_ms,
+                encode_ms,
+                write_ms,
                 clipboard_ms,
                 "screenshot save job completed"
             );

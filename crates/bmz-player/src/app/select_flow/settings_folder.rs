@@ -115,6 +115,7 @@ impl WinitApp {
             | SettingsChoiceTarget::TableEnabled(_)
             | SettingsChoiceTarget::LogLevel
             | SettingsChoiceTarget::ScreenshotSoundVolume
+            | SettingsChoiceTarget::ScreenshotFormat
             | SettingsChoiceTarget::IrSendPolicy
             | SettingsChoiceTarget::Judge => self.apply_config_choice(target, &choice.key),
         }

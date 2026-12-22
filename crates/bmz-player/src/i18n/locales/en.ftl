@@ -2054,7 +2054,8 @@ front-nonstop-problem-missing = { $count } songs are not in your library
 front-nonstop-problem-key-mode = Song { $song } has a different key mode from the set
 front-nonstop-warning-many = { $count } songs. All songs are loaded at the start, so it takes time and memory.
 plugin-mode-badge = Judge plugin: [{ $name }] (not sent to IR)
-front-mode-hint = Turntable / Up, Down: select / Odd keys, Enter, click: confirm / Even keys, Escape: back (hold an even key to quit)
+front-mode-hint = Turntable / Up, Down: select / Odd keys, Enter, click: confirm / Escape: back / Even keys: quit (hold to skip confirmation)
+front-list-hint = Turntable / Up, Down: select / Odd keys, Enter, click: confirm / Even keys, Escape: back
 front-exit-hold = Keep holding an even key to quit
 
 delete-score-section-title = Delete Local Score

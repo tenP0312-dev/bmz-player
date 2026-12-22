@@ -2043,7 +2043,8 @@ front-nonstop-problem-missing = 有{ $count }首曲目未擁有
 front-nonstop-problem-key-mode = 第{ $song }首曲目的鍵數模式與組合不同
 front-nonstop-warning-many = 共{ $count }首。開始時會讀取全部曲目的音源，需要較多時間與記憶體。
 plugin-mode-badge = 判定外掛程式：[{ $name }]（不傳送到 IR）
-front-mode-hint = 轉盤、↑↓：選擇 / 奇數鍵、Enter、點擊：確定 / 偶數鍵、Escape：返回（長按偶數鍵結束）
+front-mode-hint = 轉盤、↑↓：選擇 / 奇數鍵、Enter、點擊：確定 / Escape：返回 / 偶數鍵：結束（長按不需確認）
+front-list-hint = 轉盤、↑↓：選擇 / 奇數鍵、Enter、點擊：確定 / 偶數鍵、Escape：返回
 front-exit-hold = 持續按住偶數鍵即可結束
 
 delete-score-section-title = 刪除本地成績

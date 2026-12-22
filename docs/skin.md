@@ -2727,7 +2727,7 @@ JSON / Luaスキンで描けます。beatoraja / LR2には無い画面なので�
 | option | `bmz_front_item_N_selected` | 21019+N | 項目Nにカーソルがある（選べる項目だけ） |
 | text | `bmz_front_version` | 21000 | バージョン（例: `v0.5.5`） |
 | text | `bmz_front_notice` | 21001 | 断った理由（アリーナにログインしていない等。無ければ空） |
-| text | `bmz_front_press_any` / `bmz_front_hint` / `bmz_front_heading` | 21002 / 21003 / 21004 | 「ボタンを押してください」/ 操作の案内 / 見出し |
+| text | `bmz_front_press_any` / `bmz_front_hint` / `bmz_front_heading` | 21002 / 21003 / 21004 | 「ボタンを押してください」/ 操作の案内（偶数鍵の働きは画面で変わる） / 見出し |
 | text | `bmz_front_item_N_label` | 21009+N | 項目の名前 |
 | text | `bmz_front_item_N_description` | 21019+N | 項目の説明（1行） |
 | text | `bmz_front_item_N_status` | 21029+N | 選べない理由（「準備中」等。選べるときは空） |

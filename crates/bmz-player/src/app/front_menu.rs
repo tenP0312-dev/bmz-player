@@ -934,6 +934,15 @@ impl FrontMenuRuntime {
 
 /// キーボード・コントローラーの解決済み入力を、タイトル・モード選択の操作へ変える。
 /// 鍵盤・皿の決まりはクイックメニューと同じ（皿で上下、奇数鍵で決定、偶数鍵・E2・E4で戻る）。
+/// 画面下の操作の案内。偶数鍵は、モード選択では「終了」の確認、その先の一覧では
+/// 1つ前へ戻る。
+fn front_hint_key(stage: FrontStage) -> &'static str {
+    match stage {
+        FrontStage::Title | FrontStage::ModeSelect => "front-mode-hint",
+        _ => "front-list-hint",
+    }
+}
+
 /// モード選択の項目の名前と説明。IR はログインの状態を名前と説明に出す。
 fn front_mode_texts(
     text: &Localizer,
@@ -1218,7 +1227,7 @@ impl WinitApp {
             heading,
             items,
             cursor,
-            hint: text.text("front-mode-hint"),
+            hint: text.text(front_hint_key(stage)),
             notice,
         })
     }
@@ -2225,6 +2234,14 @@ fn nonstop_detail_notice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_past_the_mode_select_say_that_even_keys_go_back() {
+        assert_eq!(front_hint_key(FrontStage::ModeSelect), "front-mode-hint");
+        for stage in [FrontStage::PluginSelect, FrontStage::NonstopSelect, FrontStage::IrSets] {
+            assert_eq!(front_hint_key(stage), "front-list-hint");
+        }
+    }
 
     #[test]
     fn a_long_even_key_press_exits_once_and_a_short_one_is_reported_on_release() {

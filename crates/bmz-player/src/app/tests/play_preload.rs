@@ -539,3 +539,79 @@ fn nonstop_worker_loads_the_set_and_puts_the_mix_on_the_session_options() {
     let message = failed.result.err().expect("a missing song fails the load");
     assert!(message.contains("song 1 is not in the library"), "{message}");
 }
+
+#[test]
+fn preload_neither_fails_nor_waits_while_another_connection_holds_the_write_lock() {
+    let data = ProfileTestDir::new();
+    let mut boot = data.boot();
+    let path = data.paths.data_dir.join("locked.bms");
+    std::fs::write(&path, "#TITLE Locked\n#BPM 120\n#WAV01 key.wav\n#00111:01\n").unwrap();
+    std::fs::write(
+        path.with_file_name("key.wav"),
+        include_bytes!("../../../../../data/songs/sample-playable/key.wav"),
+    )
+    .unwrap();
+    let chart_id =
+        crate::storage::import::import_chart_file(&mut boot.library_db, &path, None, None, 0)
+            .unwrap()
+            .chart_id;
+    let library_db_path = boot.app_paths.library_db.clone();
+    let analysis = || boot.library_db.chart_normalization_analysis_by_chart_id(chart_id).unwrap();
+    assert!(analysis().is_none());
+    let preload = |options: PlaySessionOptions| {
+        PendingPlayPreload::spawn(
+            1,
+            chart_id,
+            options,
+            PlayPreloadSource::Import {
+                library_db_path: library_db_path.clone(),
+                viewer_library: None,
+                normalization_output_gain: 1.0,
+                verified_chart_bytes: None,
+            },
+            Arc::default(),
+            None,
+        )
+    };
+
+    let holder = rusqlite::Connection::open(&library_db_path).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    // Without a saver (no write worker) the load writes itself, waits out the busy
+    // timeout and still succeeds.
+    let direct = preload(PlaySessionOptions { sample_rate: 44_100, ..Default::default() })
+        .rx
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap()
+        .result
+        .unwrap();
+    assert!(analysis().is_none(), "the lock was still held");
+
+    let writer = crate::app::library_writer::LibraryWriter::new();
+    let options = PlaySessionOptions {
+        analysis_saver: Some(writer.analysis_saver(&library_db_path)),
+        sample_rate: 44_100,
+        ..Default::default()
+    };
+
+    // Well under the 5 s busy timeout the load used to wait before failing.
+    let loaded = preload(options.clone())
+        .rx
+        .recv_timeout(Duration::from_secs(4))
+        .expect("the preload waited for the write lock")
+        .result
+        .unwrap();
+    // The computed value is used for this play even though it is not saved yet.
+    assert_eq!(
+        loaded.preloaded.chart_normalization_gain,
+        direct.preloaded.chart_normalization_gain
+    );
+    assert!(analysis().is_none(), "the lock was still held");
+
+    // The queued save lands once the lock is released. Dropping the writer joins it,
+    // even though `options` still holds a saver.
+    holder.execute_batch("COMMIT").unwrap();
+    drop(writer);
+    assert!(analysis().is_some());
+    drop(options);
+}

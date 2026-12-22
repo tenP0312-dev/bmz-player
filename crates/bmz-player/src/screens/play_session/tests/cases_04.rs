@@ -2112,6 +2112,7 @@ fn cached_chart_normalization_uses_profile_output_gain() {
         1.0,
         false,
         false,
+        None,
     )
     .unwrap();
     let (profile_scale, _) = load_or_compute_chart_normalization_gain(
@@ -2122,6 +2123,7 @@ fn cached_chart_normalization_uses_profile_output_gain() {
         0.25,
         false,
         false,
+        None,
     )
     .unwrap();
     let peak_ceiling = 10.0f32.powf(-1.0 / 20.0);

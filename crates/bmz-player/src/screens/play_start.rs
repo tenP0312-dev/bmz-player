@@ -436,6 +436,7 @@ pub fn play_session_options_from_start(
     let judge_plugin =
         start_options.judge_plugin.clone().filter(|_| manual_single_play || plugin_replay);
     PlaySessionOptions {
+        analysis_saver: None,
         read_archive_assets: start_options.read_archive_assets,
         // プラグインモードでは、内蔵ルールを裏で同時に採点しない（Issue #26）。
         // 通常モードの主判定プラグインは、「採点するルール」の内蔵ルールを裏で採点する（Issue #205）。

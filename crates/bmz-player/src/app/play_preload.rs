@@ -246,6 +246,10 @@ impl WinitApp {
             .map(|course| (course.ln_policy_setting, course.rule_mode))
             .unwrap_or((profile.play.ln_mode_policy, profile.play.rule_mode));
         options.read_archive_assets = true;
+        // ビュワーの一時 DB はほかの書き手が無いので、読み込みの接続でそのまま書く。
+        if let PlayPreloadSource::Import { library_db_path, viewer_library: None, .. } = &source {
+            options.analysis_saver = Some(self.jobs.library_writer.analysis_saver(library_db_path));
+        }
         self.skin.skin_pipeline.bump_generation(SkinKind::Play);
         self.skin.skin_pipeline.set_pending(SkinKind::Play, false);
         self.skin.last_play_skin_signature = None;

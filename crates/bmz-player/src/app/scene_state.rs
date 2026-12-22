@@ -188,200 +188,111 @@ impl WinitApp {
                     .result_skin_document()
                     .map(|document| document.result_ir_scope_binding)
                     .unwrap_or_default();
-                AppSceneSnapshot::Result(ResultSnapshot {
-                    chart_md5: summary.chart_md5,
-                    chart_sha256: summary.chart_sha256,
-                    difficulty_tables: self.play.difficulty_table_memberships.for_result(
-                        ChartTableHashes { sha256: summary.chart_sha256, md5: summary.chart_md5 },
-                        self.play.active_course.is_some() || self.result.finished_course.is_some(),
-                    ),
-                    screen_size: [0, 0],
-                    last_played_at: summary.last_played_at,
-                    fail_measure: summary.fail_measure,
-                    lr2_progress: if self.result.lr2_result_epoch
-                        == Some(self.result.result_scene_started_at)
-                    {
-                        self.result.lr2_result_progress
-                    } else {
-                        Default::default()
-                    },
-                    operating_time_ms: 0,
-                    player_name: String::new(),
-                    effective_target_name: summary.effective_target_name.clone(),
-                    target: summary.target.as_string(),
-                    current_fps: 0,
-                    skin_input: Default::default(),
-                    skin_attempt: match self.current_result_skin_slot() {
-                        ResultSkinSlot::Normal => self
-                            .result
-                            .finished_play
-                            .as_ref()
-                            .map_or(summary.skin_attempt, |p| p.displayed_skin_attempt()),
-                        ResultSkinSlot::Course => summary.skin_attempt,
-                    },
-                    skin_offsets: skin_offset_values_from_config(
-                        match self.current_result_skin_slot() {
-                            ResultSkinSlot::Normal => &self.boot.profile_config.skin.result_offsets,
-                            ResultSkinSlot::Course => {
-                                &self.boot.profile_config.skin.course_result_offsets
-                            }
+                AppSceneSnapshot::Result(result_snapshot(
+                    summary,
+                    &self.boot.profile_config,
+                    ResultSceneState {
+                        difficulty_tables: self.play.difficulty_table_memberships.for_result(
+                            ChartTableHashes {
+                                sha256: summary.chart_sha256,
+                                md5: summary.chart_md5,
+                            },
+                            self.play.active_course.is_some()
+                                || self.result.finished_course.is_some(),
+                        ),
+                        lr2_progress: if self.result.lr2_result_epoch
+                            == Some(self.result.result_scene_started_at)
+                        {
+                            self.result.lr2_result_progress
+                        } else {
+                            Default::default()
                         },
-                    ),
-                    skin_cursor_hidden: self.skin_cursor_hidden(),
-                    mouse_position: self
-                        .renderer
-                        .result_skin_mouse_position(self.cursor_position_normalized()),
-                    hispeed_auto_adjust: self.boot.profile_config.lane.hispeed_auto_adjust,
-                    clear_type: summary.clear_type,
-                    result_failed,
-                    autoplay: self.current_result_autoplay(),
-                    arrange: summary.arrange.as_str().to_string(),
-                    arrange_2p: summary.arrange_2p.as_str().to_string(),
-                    double_option: self
-                        .result_double_option_for_slot(self.current_result_skin_slot())
-                        .as_str()
-                        .to_string(),
-                    lane_shuffle_pattern: summary.lane_shuffle_pattern.clone(),
-                    ex_score: summary.ex_score,
-                    ex_score_rate: summary.ex_score_rate(),
-                    max_combo: summary.max_combo,
-                    bp: summary.bp,
-                    cb: summary.cb,
-                    gauge_value: summary.gauge_value,
-                    gauge_type: summary.gauge_type as i32,
-                    total_notes: summary.total_notes,
-                    lane_scores: self.result_lane_scores_for_slot(self.current_result_skin_slot()),
-                    duration_ms: summary.duration_ms,
-                    note_display_duration_ms: Some(Self::configured_note_display_duration_ms(
-                        &self
-                            .boot
-                            .profile_config
-                            .play_mode_config(self.boot.profile_config.active_play_mode),
-                    )),
-                    initial_bpm: summary.initial_bpm,
-                    min_bpm: result_min_bpm(summary),
-                    max_bpm: result_max_bpm(summary),
-                    main_bpm: result_main_bpm(summary),
-                    total_gauge: summary.total_gauge,
-                    judge_rank: summary.judge_rank,
-                    note_judge_window: summary.note_judge_window,
-                    key_mode: summary.key_mode,
-                    has_long_notes: summary.has_long_notes,
-                    ln_mode_index: result_long_note_mode_index(summary.long_note_mode),
-                    rule_mode_index: crate::skin_extension::rule_mode_index(rule_mode),
-                    judge_plugin_name: summary.judge_plugin.as_deref().map(Into::into),
-                    ln_score_policy_index,
-                    result_gauge_graph_type: self.result.result_gauge_graph_type,
-                    result_panel: self.result.result_panel,
-                    result_panel_changed_at_ms: self.result.result_panel_changed_at_ms,
-                    favorite_chart: self.result.result_favorite_chart,
-                    favorite_song: self.result.result_favorite_song,
-                    judge_counts: DisplayJudgeCounts {
-                        pgreat: summary.judge_counts.pgreat,
-                        great: summary.judge_counts.great,
-                        good: summary.judge_counts.good,
-                        bad: summary.judge_counts.bad,
-                        poor: summary.judge_counts.poor,
-                        empty_poor: summary.judge_counts.empty_poor,
-                    },
-                    fast_slow_counts: FastSlowJudgeCounts {
-                        fast_pgreat: summary.fast_slow_counts.fast_pgreat,
-                        slow_pgreat: summary.fast_slow_counts.slow_pgreat,
-                        fast_great: summary.fast_slow_counts.fast_great,
-                        slow_great: summary.fast_slow_counts.slow_great,
-                        fast_good: summary.fast_slow_counts.fast_good,
-                        slow_good: summary.fast_slow_counts.slow_good,
-                        fast_bad: summary.fast_slow_counts.fast_bad,
-                        slow_bad: summary.fast_slow_counts.slow_bad,
-                        fast_poor: summary.fast_slow_counts.fast_poor,
-                        slow_poor: summary.fast_slow_counts.slow_poor,
-                        fast_empty_poor: summary.fast_slow_counts.fast_empty_poor,
-                        slow_empty_poor: summary.fast_slow_counts.slow_empty_poor,
-                    },
-                    score_save_enabled,
-                    assist_flags: self.boot.profile_config.play.assist.flags(),
-                    assist_extra_note_depth: self.boot.profile_config.play.assist.extra_note_depth,
-                    assist_mine_mode: self.boot.profile_config.play.assist.mine_mode as i64,
-                    assist_scroll_mode: self.boot.profile_config.play.assist.scroll_mode as i64,
-                    assist_long_note_mode: self.boot.profile_config.play.assist.long_note_mode
-                        as i64,
-                    auto_scratch: self.boot.profile_config.play.assist.auto_scratch,
-                    score_history_id: summary.score_history_id,
-                    replay_saved: !summary.replay_path.is_empty()
-                        || summary.saved_replay_slots.iter().any(|saved| *saved),
-                    replay_slots: summary.replay_slots,
-                    saved_replay_slots: summary.saved_replay_slots,
-                    best_ex_score: summary.best_ex_score,
-                    best_clear_type: summary.best_clear_type,
-                    target_ex_score: summary.target_ex_score,
-                    best_max_combo: summary.best_max_combo,
-                    target_max_combo: summary.target_max_combo,
-                    best_bp: summary.best_bp,
-                    target_bp: summary.target_bp,
-                    previous_best_ex_score: summary.previous_best_ex_score,
-                    previous_best_clear_type: summary.previous_best_clear_type,
-                    previous_best_max_combo: summary.previous_best_max_combo,
-                    previous_best_bp: summary.previous_best_bp,
-                    target_clear_type: summary.target_clear_type,
-                    elapsed_time: bmz_core::time::TimeUs(
-                        self.result
-                            .result_scene_started_at
-                            .elapsed()
-                            .as_micros()
-                            .min(i64::MAX as u128) as i64,
-                    ),
-                    fadeout_elapsed: self.result.result_exit.as_ref().map(|exit| {
-                        bmz_core::time::TimeUs(
-                            exit.started_at.elapsed().as_micros().min(i64::MAX as u128) as i64,
-                        )
-                    }),
-                    title: summary.title.clone(),
-                    subtitle: summary.subtitle.clone(),
-                    artist: summary.artist.clone(),
-                    subartist: summary.subartist.clone(),
-                    genre: summary.genre.clone(),
-                    difficulty_name: summary.difficulty_name.clone(),
-                    play_level: summary.play_level.clone(),
-                    table_text_primary: self.play.play_table_text_primary.clone(),
-                    table_text_secondary: self.play.play_table_text_secondary.clone(),
-                    table_text_fallback: self.play.play_table_text_fallback.clone(),
-                    stagefile_background: self.play.play_stagefile_loaded,
-                    stagefile_image_size: self.play.play_stagefile_size,
-                    course_stage: self.result_course_stage_marker(),
-                    course_titles: self
-                        .result
-                        .finished_course
-                        .as_ref()
-                        .map(|course| course.course_titles.clone())
-                        .unwrap_or_default(),
-                    battle_opponent: summary.battle_opponent.clone(),
-                    course_levels: self
-                        .result
-                        .finished_course
-                        .as_ref()
-                        .map_or([None; 10], course_stage_levels),
-                    course_result: self
-                        .result
-                        .finished_course
-                        .as_ref()
-                        .map(course_result_skin_snapshot)
-                        .unwrap_or_default(),
-                    graph: summary.graph.clone(),
-                    overlay: OverlaySnapshot::default(),
-                    ir: self
-                        .result
-                        .result_ir
-                        .as_ref()
-                        .filter(|_| {
-                            self.result
+                        skin_attempt: match self.current_result_skin_slot() {
+                            ResultSkinSlot::Normal => self
+                                .result
                                 .finished_play
                                 .as_ref()
-                                .is_none_or(|p| p.comparison().is_none())
-                        })
-                        .map(|state| state.skin_snapshot_for_binding(result_ir_scope_binding))
-                        .unwrap_or_default(),
-                    player_stats: self.select.player_stats.clone(),
-                })
+                                .map_or(summary.skin_attempt, |p| p.displayed_skin_attempt()),
+                            ResultSkinSlot::Course => summary.skin_attempt,
+                        },
+                        skin_offsets: skin_offset_values_from_config(
+                            match self.current_result_skin_slot() {
+                                ResultSkinSlot::Normal => {
+                                    &self.boot.profile_config.skin.result_offsets
+                                }
+                                ResultSkinSlot::Course => {
+                                    &self.boot.profile_config.skin.course_result_offsets
+                                }
+                            },
+                        ),
+                        skin_cursor_hidden: self.skin_cursor_hidden(),
+                        mouse_position: self
+                            .renderer
+                            .result_skin_mouse_position(self.cursor_position_normalized()),
+                        result_failed,
+                        autoplay: self.current_result_autoplay(),
+                        double_option: self
+                            .result_double_option_for_slot(self.current_result_skin_slot()),
+                        lane_scores: self
+                            .result_lane_scores_for_slot(self.current_result_skin_slot()),
+                        rule_mode,
+                        ln_score_policy_index,
+                        result_gauge_graph_type: self.result.result_gauge_graph_type,
+                        result_panel: self.result.result_panel,
+                        result_panel_changed_at_ms: self.result.result_panel_changed_at_ms,
+                        favorite_chart: self.result.result_favorite_chart,
+                        favorite_song: self.result.result_favorite_song,
+                        score_save_enabled,
+                        elapsed_time: bmz_core::time::TimeUs(
+                            self.result
+                                .result_scene_started_at
+                                .elapsed()
+                                .as_micros()
+                                .min(i64::MAX as u128) as i64,
+                        ),
+                        fadeout_elapsed: self.result.result_exit.as_ref().map(|exit| {
+                            bmz_core::time::TimeUs(
+                                exit.started_at.elapsed().as_micros().min(i64::MAX as u128) as i64,
+                            )
+                        }),
+                        table_text_primary: self.play.play_table_text_primary.clone(),
+                        table_text_secondary: self.play.play_table_text_secondary.clone(),
+                        table_text_fallback: self.play.play_table_text_fallback.clone(),
+                        stagefile_background: self.play.play_stagefile_loaded,
+                        stagefile_image_size: self.play.play_stagefile_size,
+                        course_stage: self.result_course_stage_marker(),
+                        course_titles: self
+                            .result
+                            .finished_course
+                            .as_ref()
+                            .map(|course| course.course_titles.clone())
+                            .unwrap_or_default(),
+                        course_levels: self
+                            .result
+                            .finished_course
+                            .as_ref()
+                            .map_or([None; 10], course_stage_levels),
+                        course_result: self
+                            .result
+                            .finished_course
+                            .as_ref()
+                            .map(course_result_skin_snapshot)
+                            .unwrap_or_default(),
+                        ir: self
+                            .result
+                            .result_ir
+                            .as_ref()
+                            .filter(|_| {
+                                self.result
+                                    .finished_play
+                                    .as_ref()
+                                    .is_none_or(|p| p.comparison().is_none())
+                            })
+                            .map(|state| state.skin_snapshot_for_binding(result_ir_scope_binding))
+                            .unwrap_or_default(),
+                        player_stats: self.select.player_stats.clone(),
+                    },
+                ))
             }
         };
         let mut skin_input = skin_logical_input_snapshot_from_resolved(

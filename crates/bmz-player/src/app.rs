@@ -27,8 +27,8 @@ use bmz_render::plan::{
 };
 use bmz_render::renderer::{RenderSurfaceStatus, Renderer, SkinRuntimeScene, SurfaceSize};
 use bmz_render::scene::{
-    AppSceneSnapshot, DailyPlayerStatsSnapshot, PlayerStatsSnapshot, ResultSnapshot,
-    SelectChartDistributionSecond, SelectRowSnapshot, SelectSnapshot,
+    AppSceneSnapshot, DailyPlayerStatsSnapshot, PlayerStatsSnapshot, SelectChartDistributionSecond,
+    SelectRowSnapshot, SelectSnapshot,
 };
 use bmz_render::skin::{SkinImageSize, SkinTextureId};
 use bmz_render::skin_offset::{SkinOffsetValue, SkinOffsetValues};
@@ -287,6 +287,7 @@ mod result_flow_timing;
 #[path = "app/result_flow/transition.rs"]
 mod result_flow_transition;
 mod result_runtime;
+mod result_scene;
 mod result_support;
 #[path = "app/result_support/timing.rs"]
 mod result_timing_support;
@@ -427,6 +428,11 @@ use result_runtime::{
     course_result_skin_snapshot, course_result_summary_for_skin, debug_boot_finished_play_session,
     mark_course_replay_slot_saved, result_main_bpm, result_max_bpm, result_min_bpm,
 };
+pub(crate) use result_scene::{
+    OfflineResultSkin, ResultSceneState, initial_result_panel, offline_result_skin_load_state,
+    result_snapshot,
+};
+use result_scene::{ResultLuaValues, apply_result_lua_values};
 use result_support::*;
 use result_timing_support::*;
 use rival_sync::*;
@@ -1087,6 +1093,43 @@ pub(crate) fn offline_skin_load_state(
     let selection =
         crate::skin_loader::play_skin_selection_for_session(&profile.skin, skin_key_mode, mode);
     lua_runtime_state_with_skin_offsets(runtime, selection.offsets)
+}
+
+pub(crate) fn result_entry_sounds(
+    clear: bmz_core::clear::ClearType,
+    ex_score: u32,
+    total_notes: u32,
+    has_sound: impl Fn(crate::system_sound::SoundType) -> bool,
+    is_bgm: impl Fn(crate::system_sound::SoundType) -> bool,
+) -> Vec<crate::system_sound::SoundType> {
+    audio_helpers::result_entry_sounds(clear, ex_score, total_notes, has_sound, is_bgm)
+}
+
+pub(crate) fn system_sound_volume_from_mix(
+    mix: &crate::config::profile_config::AudioMixConfig,
+    is_bgm: bool,
+) -> f32 {
+    audio_helpers::system_sound_volume_from_mix(mix, is_bgm)
+}
+
+pub(crate) fn skin_offset_values_from_config(
+    offsets: &[crate::config::profile_config::SkinOffsetConfig],
+) -> SkinOffsetValues {
+    skin_runtime_types::skin_offset_values_from_config(offsets)
+}
+
+pub(crate) fn result_failed_for_skin_ops(
+    display_clear_type: bmz_core::clear::ClearType,
+    raw_clear_type: Option<bmz_core::clear::ClearType>,
+) -> bool {
+    result_support::result_failed_for_skin_ops(display_clear_type, raw_clear_type)
+}
+
+pub(crate) fn skin_video_texture_visible_in_plan(
+    plan: &bmz_render::plan::DrawPlan,
+    texture: bmz_render::skin::SkinTextureId,
+) -> bool {
+    skin_video::skin_video_texture_visible_in_plan(plan, texture)
 }
 
 pub(crate) fn offline_skin_video_gating(

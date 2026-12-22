@@ -27,6 +27,7 @@ pub(crate) mod job;
 mod media;
 mod prepare;
 pub(crate) mod queued;
+mod result;
 mod simulation;
 mod size_fit;
 mod timing;
@@ -245,6 +246,7 @@ fn run_attempt(
     .decode_inline();
     let timing =
         media.presentation_timing(simulation::SceneTiming::from_document(&decoded.document));
+    let result_manifest = manifest.clone();
     crate::skin_loader::install_decoded_skin(&mut renderer, decoded, manifest)?;
     phases.skin = skin_started.elapsed().saturating_sub(phases.media_load);
     prepared.play.audio.spectrum().set_enabled(renderer.play_skin_document().is_some_and(
@@ -290,6 +292,7 @@ fn run_attempt(
             "lane_pattern": prepared.play.applied_arrange.pattern,
         },
         "interval": "play_skin_entry_through_exit", "sample_rate": 48000,
+        "result_us": 0,
         "physical_input_offset_us": 0,
     }));
     let timing = simulation::SceneTiming {
@@ -312,6 +315,12 @@ fn run_attempt(
         paths,
     )?;
     simulation.play_ir = play_ir;
+    let result_us = result::duration_us(options);
+    simulation.result_graph = result_us.map(|_| {
+        crate::screens::result_model::ResultGraphCollector::for_runtime(
+            &simulation.prepared.play.session.chart,
+        )
+    });
     simulation.bga_videos = media.video_durations();
     phases.setup = setup_started.elapsed();
     let started = Instant::now();
@@ -358,13 +367,44 @@ fn run_attempt(
         if last_progress.elapsed().as_secs() >= 1 {
             let seconds = scene_us as f64 / 1_000_000.0;
             let speed = seconds / started.elapsed().as_secs_f64().max(0.001);
-            let estimated = simulation.estimated_exit_us().max(1) as f64;
+            let estimated = (simulation.estimated_exit_us() + result_us.unwrap_or(0)).max(1) as f64;
             let remaining = (estimated / 1_000_000.0 - seconds).max(0.0) / speed.max(0.001);
             let progress = (100.0 * scene_us as f64 / estimated).clamp(0.0, 99.0) as u8;
             crate::stdio::stderr_line(format_args!(
                 "{frame} frames | {seconds:.2}s | {speed:.2}x | ETA {remaining:.0}s | {progress}%"
             ));
             last_progress = Instant::now();
+        }
+    }
+    if let Some(duration_us) = result_us {
+        let request = result::LoadRequest {
+            options,
+            duration_us,
+            paths,
+            manifest: result_manifest,
+            stagefile_size: media.stagefile_size,
+        };
+        match result::ResultStage::load(&simulation, &mut renderer, request) {
+            Ok(stage) => {
+                frame = stage.render(
+                    &mut simulation,
+                    &mut renderer,
+                    &mut encoder,
+                    options,
+                    output,
+                    frame,
+                )?;
+                if let Some(metadata) = metadata.as_mut() {
+                    metadata["interval"] = "play_skin_entry_through_result".into();
+                    metadata["result_us"] = duration_us.into();
+                }
+            }
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "could not load the result skin");
+                crate::stdio::stderr_line(format_args!(
+                    "Warning: result screen left out: {error:#}"
+                ));
+            }
         }
     }
     if let Some(metadata) = metadata.as_mut() {

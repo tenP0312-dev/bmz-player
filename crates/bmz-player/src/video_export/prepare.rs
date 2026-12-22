@@ -25,6 +25,8 @@ use bmz_render::snapshot::DifficultyTableMemberships;
 pub struct Prepared {
     pub play: PreparedPlaySession,
     pub difficulty_tables: DifficultyTableMemberships,
+    /// リザルトに出す難易度表の表記（primary / secondary / fallback）。
+    pub table_texts: (String, String, String),
     pub profile: ProfileConfig,
     pub best: Option<u32>,
     pub ghost: Option<Vec<u8>>,
@@ -37,6 +39,7 @@ pub(super) struct ExportInputs {
     pub chart_path: PathBuf,
     pub table_level: String,
     difficulty_tables: DifficultyTableMemberships,
+    table_texts: (String, String, String),
     pub prepared_chart: PreparedPlayChart,
     library: LibraryDatabase,
     chart_id: i64,
@@ -103,6 +106,7 @@ impl ExportInputs {
         Ok(Prepared {
             play,
             difficulty_tables: self.difficulty_tables,
+            table_texts: self.table_texts,
             profile: self.profile,
             best: self.best,
             ghost: self.ghost,
@@ -167,6 +171,7 @@ pub(super) fn load_inputs_with_profile(
         .1
         .map(|encoding| encoding.name().to_owned());
     let mut table_level = String::new();
+    let mut table_texts = (String::new(), String::new(), String::new());
     let mut difficulty_tables = DifficultyTableMemberships::EMPTY;
     let sources: Vec<_> =
         app.tables.sources.iter().filter(|s| s.enabled).map(|s| s.url.clone()).collect();
@@ -180,17 +185,21 @@ pub(super) fn load_inputs_with_profile(
                     ir_table_source_prefix.as_deref(),
                 )
                 .unwrap_or_default();
+                let table_in_name = options
+                    .output
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains("{table}"));
                 if !sources.is_empty()
-                    && options
-                        .output
-                        .file_name()
-                        .is_some_and(|name| name.to_string_lossy().contains("{table}"))
+                    && (table_in_name || super::result::duration_us(options).is_some())
                     && let Some(chart) = library.list_charts_by_ids(&[imported.chart_id])?.pop()
                 {
                     match crate::screens::select_model::difficulty_table_text_for_chart_with_active_sources(
                         &db, &chart, &sources, None, Some(&sources),
                     ) {
-                        Ok(table) => table_level = table.table_level,
+                        Ok(table) => {
+                            table_texts = table.as_tuple();
+                            table_level = table.table_level;
+                        }
                         Err(error) => tracing::warn!(%error, "could not read export chart table level"),
                     }
                 }
@@ -295,6 +304,7 @@ pub(super) fn load_inputs_with_profile(
         chart_path,
         table_level,
         difficulty_tables,
+        table_texts,
         prepared_chart,
         library,
         chart_id: imported.chart_id,
@@ -476,6 +486,7 @@ pub(super) struct DirectInputs {
     chart_path: PathBuf,
     chart_sha256: [u8; 32],
     difficulty_tables: Vec<bmz_render::snapshot::DifficultyTableMembership>,
+    table_texts: (String, String, String),
     archive_generation: Option<String>,
     encoding: Option<String>,
     sound_files: Vec<(PathBuf, SoundFileStamp)>,
@@ -496,6 +507,7 @@ impl ExportInputs {
             chart_path: self.chart_path.clone(),
             chart_sha256: self.prepared_chart.chart.identity.file_sha256,
             difficulty_tables: self.difficulty_tables.entries().to_vec(),
+            table_texts: self.table_texts.clone(),
             archive_generation: self
                 .prepared_chart
                 .archive_resources
@@ -520,6 +532,7 @@ impl DirectInputs {
             chart_path,
             chart_sha256,
             difficulty_tables,
+            table_texts,
             archive_generation,
             encoding,
             sound_files,
@@ -561,6 +574,7 @@ impl DirectInputs {
             chart_path,
             table_level: String::new(),
             difficulty_tables: DifficultyTableMemberships::new(difficulty_tables),
+            table_texts,
             prepared_chart,
             library,
             chart_id: imported.chart_id,

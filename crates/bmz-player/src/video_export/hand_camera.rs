@@ -273,6 +273,7 @@ mod tests {
             workspace: None,
             hand_camera: Some(spec.clone()),
             judge_plugin: None,
+            result_values: None,
         };
         let line = serde_json::to_string(&queued).unwrap();
         let back: queued::QueuedExport = serde_json::from_str(&line).unwrap();
@@ -299,6 +300,7 @@ mod tests {
                 id: "iidx".into(),
                 gauge_kind: Some(12),
             }),
+            result_values: None,
         };
         let line = serde_json::to_string(&queued).unwrap();
         let back: queued::QueuedExport = serde_json::from_str(&line).unwrap();

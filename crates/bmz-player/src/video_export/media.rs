@@ -17,9 +17,9 @@ pub struct Media {
     /// Decoders of videos no channel shows now, kept open for their next start.
     idle_bga: Vec<(BgaAssetId, VideoBgaDecoder)>,
     output_texture_base: u32,
-    stagefile_size: Option<bmz_render::skin::SkinImageSize>,
+    pub(super) stagefile_size: Option<bmz_render::skin::SkinImageSize>,
     backbmp: bool,
-    skin_videos: Vec<SkinVideo>,
+    skin_videos: SkinVideos,
     document: bmz_render::skin::SkinDocument,
     skin_video_options: Vec<i32>,
     animated_bga: crate::animated_bga::AnimatedBgaState,
@@ -28,6 +28,96 @@ pub struct Media {
     /// Animated STAGEFILE with live play's Loading / READY waits.
     presentation: crate::play_presentation::PresentationPlayback,
     ready_us: i64,
+}
+
+/// スキンの動画ソース。指定した時刻のフレームを待って読み込む。
+pub(super) struct SkinVideos(Vec<SkinVideo>);
+
+impl SkinVideos {
+    pub(super) fn load(decoded: &crate::skin_loader::DecodedSkin) -> Result<Self> {
+        let mut videos = Vec::new();
+        for source in decoded.sources.iter().filter(|s| s.is_video) {
+            let (active, ops) =
+                crate::app::offline_skin_video_gating(&decoded.document, &source.source_id);
+            if !active {
+                continue;
+            }
+            videos.push(SkinVideo {
+                options: crate::skin_loader::document_video_options(
+                    &decoded.document,
+                    &source.source_id,
+                ),
+                texture: TextureId(source.texture.0),
+                path: source.path.clone(),
+                period: bmz_video::video_duration_us(&source.path)?,
+                active,
+                ops,
+                origin: None,
+                cycle: 0,
+                next_loop_prefetched: false,
+                decoder: None,
+            });
+        }
+        Ok(Self(videos))
+    }
+
+    pub(super) fn textures(&self) -> impl Iterator<Item = TextureId> + '_ {
+        self.0.iter().map(|video| video.texture)
+    }
+
+    /// `visible` には番号と表示条件を渡し、表示中のソースだけを読み進める。
+    pub(super) fn update(
+        &mut self,
+        scene_us: i64,
+        renderer: &mut Renderer,
+        mut visible: impl FnMut(usize, &[Vec<i32>]) -> bool,
+    ) -> Result<()> {
+        for (index, source) in self.0.iter_mut().enumerate() {
+            if !source.active || !visible(index, &source.ops) {
+                if !source.options.play_once {
+                    source.decoder = None;
+                    source.origin = None;
+                    source.next_loop_prefetched = false;
+                }
+                continue;
+            }
+            let origin = *source.origin.get_or_insert(scene_us);
+            let elapsed = scene_us - origin;
+            let cycle = if source.options.play_once { 0 } else { elapsed / source.period };
+            if cycle == source.cycle && source.next_loop_prefetched {
+                continue;
+            }
+            let prefetched = source.next_loop_prefetched && cycle == source.cycle + 1;
+            match &mut source.decoder {
+                Some(decoder) if source.cycle != cycle && !prefetched => decoder.restart(),
+                Some(_) => {}
+                None if source.options.bottom_alpha => {
+                    source.decoder = Some(VideoBgaDecoder::open(&source.path)?)
+                }
+                None => source.decoder = Some(VideoBgaDecoder::open_for_export(&source.path)?),
+            }
+            source.cycle = cycle;
+            let decoder = source.decoder.as_mut().expect("opened");
+            let (frame, changed) =
+                decoder.frame_at_blocking_with_change(elapsed - cycle * source.period)?;
+            if let (Some(frame), true) = (frame, changed) {
+                if source.options.bottom_alpha {
+                    let mut packed = frame.clone();
+                    bmz_video::apply_bottom_alpha(packed.width, packed.height, &mut packed.pixels);
+                    upload_video(renderer, source.texture, &packed)?;
+                } else {
+                    upload_video(renderer, source.texture, frame)?;
+                }
+            }
+            source.next_loop_prefetched = !source.options.play_once && decoder.is_finished();
+            if source.next_loop_prefetched {
+                // The last picture is already on the GPU. Rewind the same worker
+                // while that picture is still visible so its bounded queue can fill.
+                decoder.restart();
+            }
+        }
+        Ok(())
+    }
 }
 
 struct MetaAnimation {
@@ -81,7 +171,7 @@ impl Media {
             catalog: HashMap::new(),
             videos: HashMap::new(),
             bga_event_starts: BgaEventStarts::new(chart),
-            skin_videos: Vec::new(),
+            skin_videos: SkinVideos::load(decoded)?,
             document: decoded.document.clone(),
             skin_video_options: decoded.document.enabled_options(),
             active_bga: std::array::from_fn(|_| None),
@@ -163,28 +253,6 @@ impl Media {
                 },
             }
         }
-        for source in decoded.sources.iter().filter(|s| s.is_video) {
-            let (active, ops) =
-                crate::app::offline_skin_video_gating(&decoded.document, &source.source_id);
-            if !active {
-                continue;
-            }
-            media.skin_videos.push(SkinVideo {
-                options: crate::skin_loader::document_video_options(
-                    &decoded.document,
-                    &source.source_id,
-                ),
-                texture: TextureId(source.texture.0),
-                path: source.path.clone(),
-                period: bmz_video::video_duration_us(&source.path)?,
-                active,
-                ops,
-                origin: None,
-                cycle: 0,
-                next_loop_prefetched: false,
-                decoder: None,
-            });
-        }
         Ok(media)
     }
 
@@ -215,58 +283,16 @@ impl Media {
         snapshot.stagefile_image_size = self.stagefile_size;
         snapshot.backbmp_background = self.backbmp;
         let mut gated_state = None;
-        for source in &mut self.skin_videos {
-            if !source.active
-                || (!source.ops.is_empty()
-                    && !source.ops.iter().any(|ops| {
-                        let state = gated_state.get_or_insert_with(|| {
-                            crate::app::offline_skin_video_state(snapshot, &self.document)
-                        });
-                        bmz_render::skin::test_skin_ops(ops, &self.skin_video_options, state)
-                    }))
-            {
-                if !source.options.play_once {
-                    source.decoder = None;
-                    source.origin = None;
-                    source.next_loop_prefetched = false;
-                }
-                continue;
-            }
-            let origin = *source.origin.get_or_insert(scene_us);
-            let elapsed = scene_us - origin;
-            let cycle = if source.options.play_once { 0 } else { elapsed / source.period };
-            if cycle == source.cycle && source.next_loop_prefetched {
-                continue;
-            }
-            let prefetched = source.next_loop_prefetched && cycle == source.cycle + 1;
-            match &mut source.decoder {
-                Some(decoder) if source.cycle != cycle && !prefetched => decoder.restart(),
-                Some(_) => {}
-                None if source.options.bottom_alpha => {
-                    source.decoder = Some(VideoBgaDecoder::open(&source.path)?)
-                }
-                None => source.decoder = Some(VideoBgaDecoder::open_for_export(&source.path)?),
-            }
-            source.cycle = cycle;
-            let decoder = source.decoder.as_mut().expect("opened");
-            let (frame, changed) =
-                decoder.frame_at_blocking_with_change(elapsed - cycle * source.period)?;
-            if let (Some(frame), true) = (frame, changed) {
-                if source.options.bottom_alpha {
-                    let mut packed = frame.clone();
-                    bmz_video::apply_bottom_alpha(packed.width, packed.height, &mut packed.pixels);
-                    upload_video(renderer, source.texture, &packed)?;
-                } else {
-                    upload_video(renderer, source.texture, frame)?;
-                }
-            }
-            source.next_loop_prefetched = !source.options.play_once && decoder.is_finished();
-            if source.next_loop_prefetched {
-                // The last picture is already on the GPU. Rewind the same worker
-                // while that picture is still visible so its bounded queue can fill.
-                decoder.restart();
-            }
-        }
+        let (document, options) = (&self.document, &self.skin_video_options);
+        self.skin_videos.update(scene_us, renderer, |_, ops| {
+            ops.is_empty()
+                || ops.iter().any(|ops| {
+                    let state = gated_state.get_or_insert_with(|| {
+                        crate::app::offline_skin_video_state(snapshot, document)
+                    });
+                    bmz_render::skin::test_skin_ops(ops, options, state)
+                })
+        })?;
         snapshot.stagefile_override =
             self.presentation.draw(renderer, scene_us, scene_us >= self.ready_us);
         let meta_elapsed_us = u64::try_from(scene_us).unwrap_or(0);

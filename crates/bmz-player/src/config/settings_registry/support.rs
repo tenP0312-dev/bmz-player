@@ -553,6 +553,12 @@ pub(super) fn cycle_hispeed_change_type(
     cycle_in_slice(&HispeedChangeTypeConfig::ORDER, current, forward)
 }
 
+pub(super) fn cycle_mouse_scratch(current: MouseScratchMode, forward: bool) -> MouseScratchMode {
+    let all = MouseScratchMode::ALL;
+    let index = all.iter().position(|mode| *mode == current).unwrap_or_default();
+    all[(index + if forward { 1 } else { all.len() - 1 }) % all.len()]
+}
+
 pub(super) fn cycle_select_input_mode(
     current: SelectInputModeConfig,
     forward: bool,

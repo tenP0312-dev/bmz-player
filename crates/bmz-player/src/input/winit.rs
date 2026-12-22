@@ -9,6 +9,18 @@ use super::shared::SharedInputBackend;
 
 pub const W_KEYBOARD_DEVICE_ID: DeviceId = DeviceId(0);
 
+/// マウスで皿の入力元。MIDI（`port << 4 | channel`）とコントローラー（16 以降・最上位ビット）に
+/// 重ならない値。
+pub const MOUSE_SCRATCH_DEVICE_ID: DeviceId = DeviceId(1);
+
+/// マウスで皿の操作名。キーボードのキー名として扱い、記録のデバイス種別はキーボードになる。
+pub fn mouse_scratch_control_name(direction: bmz_core::input::ScratchDirection) -> &'static str {
+    match direction {
+        bmz_core::input::ScratchDirection::Up => "MouseScratchUp",
+        bmz_core::input::ScratchDirection::Down => "MouseScratchDown",
+    }
+}
+
 pub fn released_shift_keys() -> Vec<PhysicalKey> {
     #[cfg(windows)]
     {

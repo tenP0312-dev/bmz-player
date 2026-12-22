@@ -65,6 +65,15 @@ pub struct ProfileInputConfig {
     /// 割り当ての無いテンキーは、数字キーと同じ操作のまま。既定は OFF。
     #[serde(default)]
     pub separate_numpad: bool,
+    /// マウスで皿を回す。効くのはプレイ中だけ。既定は OFF。
+    #[serde(default)]
+    pub mouse_scratch: MouseScratchMode,
+    /// 押し始め・折り返しに必要な移動量（論理ピクセル）。
+    #[serde(default = "default_mouse_scratch_distance")]
+    pub mouse_scratch_distance: u32,
+    /// この時間動かさなければ皿を離す。
+    #[serde(default = "default_mouse_scratch_stop_ms")]
+    pub mouse_scratch_stop_ms: u32,
     /// プレイ中のレーンカバー操作キー (↑↓) を1回押したときの変化量。1/1000 単位。
     #[serde(default = "default_lane_cover_step")]
     pub lane_cover_step: u32,
@@ -113,6 +122,9 @@ impl ProfileInputConfig {
             analog_ticks_per_scroll,
             analog_scroll,
             separate_numpad,
+            mouse_scratch,
+            mouse_scratch_distance,
+            mouse_scratch_stop_ms,
             lane_cover_step,
             lane_cover_hold_delay_ms,
             lane_cover_hold_step,
@@ -130,6 +142,9 @@ impl ProfileInputConfig {
             && *analog_ticks_per_scroll == other.analog_ticks_per_scroll
             && *analog_scroll == other.analog_scroll
             && *separate_numpad == other.separate_numpad
+            && *mouse_scratch == other.mouse_scratch
+            && *mouse_scratch_distance == other.mouse_scratch_distance
+            && *mouse_scratch_stop_ms == other.mouse_scratch_stop_ms
             && *lane_cover_step == other.lane_cover_step
             && *lane_cover_hold_delay_ms == other.lane_cover_hold_delay_ms
             && *lane_cover_hold_step == other.lane_cover_hold_step
@@ -237,6 +252,43 @@ impl ProfileInputConfig {
         keys.dedup();
         keys
     }
+}
+
+/// マウスのどの向きの移動で皿を回すか。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub enum MouseScratchMode {
+    #[default]
+    Off,
+    /// 上下の移動。上が皿の Up。
+    Vertical,
+    /// 左右の移動。右が皿の Up。
+    Horizontal,
+}
+
+impl MouseScratchMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Vertical, Self::Horizontal];
+
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::Off => "OFF",
+            Self::Vertical => "VERTICAL",
+            Self::Horizontal => "HORIZONTAL",
+        }
+    }
+}
+
+pub const MOUSE_SCRATCH_DISTANCE_MIN: u32 = 1;
+pub const MOUSE_SCRATCH_DISTANCE_MAX: u32 = 100;
+pub const MOUSE_SCRATCH_STOP_MS_MIN: u32 = 30;
+pub const MOUSE_SCRATCH_STOP_MS_MAX: u32 = 500;
+
+pub const fn default_mouse_scratch_distance() -> u32 {
+    12
+}
+
+pub const fn default_mouse_scratch_stop_ms() -> u32 {
+    150
 }
 
 fn default_analog_scroll() -> bool {

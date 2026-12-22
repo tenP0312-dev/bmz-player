@@ -1614,3 +1614,18 @@ fn separate_numpad_is_off_by_default_and_for_existing_profiles() {
     assert_eq!(numpad_digit("NumpadEnter"), None);
     assert_eq!(numpad_digit("0"), None);
 }
+
+#[test]
+fn mouse_scratch_is_off_by_default_and_for_existing_profiles() {
+    let profile = ProfileConfig::new_default("default", "Default", 0);
+    assert_eq!(profile.input.mouse_scratch, MouseScratchMode::Off);
+    let mut legacy = toml::Value::try_from(&profile).unwrap();
+    let input = legacy["input"].as_table_mut().unwrap();
+    for key in ["mouse_scratch", "mouse_scratch_distance", "mouse_scratch_stop_ms"] {
+        input.remove(key);
+    }
+    let loaded: ProfileConfig = legacy.try_into().unwrap();
+    assert_eq!(loaded.input.mouse_scratch, MouseScratchMode::Off);
+    assert_eq!(loaded.input.mouse_scratch_distance, 12);
+    assert_eq!(loaded.input.mouse_scratch_stop_ms, 150);
+}

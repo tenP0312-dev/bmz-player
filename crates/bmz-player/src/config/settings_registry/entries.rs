@@ -1119,6 +1119,35 @@ define_settings! {
         },
         format: |profile| format_bool_on_off(profile.input.separate_numpad),
     }
+    MouseScratch(MouseScratchMode) {
+        value: [field input.mouse_scratch],
+        adjust: |profile, delta| {
+            cycle_enum(delta, profile.input.mouse_scratch, cycle_mouse_scratch)
+                .map(|next| profile.input.mouse_scratch = next)
+                .is_some()
+        },
+        format: |profile| profile.input.mouse_scratch.display_label().to_string(),
+    }
+    MouseScratchDistance(u32) {
+        value: [field input.mouse_scratch_distance],
+        adjust: |profile, delta| adjust_u32(
+            &mut profile.input.mouse_scratch_distance,
+            delta,
+            MOUSE_SCRATCH_DISTANCE_MIN,
+            MOUSE_SCRATCH_DISTANCE_MAX,
+        ),
+        format: |profile| profile.input.mouse_scratch_distance.to_string(),
+    }
+    MouseScratchStopMs(u32) {
+        value: [field input.mouse_scratch_stop_ms],
+        adjust: |profile, delta| adjust_u32(
+            &mut profile.input.mouse_scratch_stop_ms,
+            delta.saturating_mul(10),
+            MOUSE_SCRATCH_STOP_MS_MIN,
+            MOUSE_SCRATCH_STOP_MS_MAX,
+        ),
+        format: |profile| format!("{} ms", profile.input.mouse_scratch_stop_ms),
+    }
     LaneCoverStep(u32) {
         value: [field input.lane_cover_step],
         adjust: |profile, delta| adjust_u32(

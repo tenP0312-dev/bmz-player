@@ -441,13 +441,24 @@ pub struct PlayIrRanking {
     pub total: u32,
     /// The IR already holds a record of the player (maybe beyond `entries`).
     pub self_registered: bool,
+    /// Final EX of every row but the player's own, highest first. Built once so that the
+    /// per-frame rank and participant numbers do not scan `entries`.
+    others_ex_desc: Vec<u32>,
 }
 
 impl PlayIrRanking {
+    /// `entries` must not be changed afterwards; the rank numbers are prepared from them.
+    pub fn new(entries: Vec<PlayIrRankingEntry>, total: u32, self_registered: bool) -> Self {
+        let mut others_ex_desc: Vec<u32> =
+            entries.iter().filter(|entry| !entry.is_self).map(|entry| entry.ex_score).collect();
+        others_ex_desc.sort_unstable_by(|left, right| right.cmp(left));
+        Self { entries, total, self_registered, others_ex_desc }
+    }
+
     /// Other participants: the reported total minus the player's own record, never fewer
     /// than the rows in hand.
     fn others(&self) -> u32 {
-        let known = self.entries.iter().filter(|entry| !entry.is_self).count() as u32;
+        let known = self.others_ex_desc.len() as u32;
         self.total.saturating_sub(u32::from(self.self_registered)).max(known)
     }
 
@@ -461,14 +472,10 @@ impl PlayIrRanking {
     /// unknown tail beyond the fetched rows cannot be counted, so the rank stops at
     /// "rows in hand + 1".
     pub fn estimated_rank(&self, ex_score: u32, past_notes: u32, total_notes: u32) -> u32 {
-        let ahead = self
-            .entries
-            .iter()
-            .filter(|entry| !entry.is_self)
-            .filter(|entry| {
-                project_ex_at_progress(entry.ex_score, past_notes, total_notes) > ex_score
-            })
-            .count() as u32;
+        // The projection never reorders scores, so the rows ahead are a prefix.
+        let ahead = self.others_ex_desc.partition_point(|&final_ex| {
+            project_ex_at_progress(final_ex, past_notes, total_notes) > ex_score
+        }) as u32;
         ahead + 1
     }
 }

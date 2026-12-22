@@ -134,6 +134,57 @@ pub(crate) async fn fetch_ranking_with_limit(
     fetch_ranking_page(query, scope, limit, 0, crate::ir::rian_ir::RIAN_IR_RANKING_LIMIT).await
 }
 
+/// Fetches the whole global ranking of a chart in one BMS-IR request, without a row
+/// limit.
+///
+/// `Ok(None)`: this IR cannot serve it (or the answer was unusable); page with
+/// [`fetch_full_ranking`]. `Err`: the IR refused in a way that more requests would not
+/// help (not signed in, rate limited, busy), so nothing else should be sent.
+pub(crate) async fn fetch_ranking_list(
+    query: &ChartRankingQuery,
+    support: &super::bms_ir::RankingListSupport,
+) -> anyhow::Result<Option<bmz_render::snapshot::PlayIrRanking>> {
+    if !crate::ir::bms_ir::is_bms_ir_provider(&query.provider) {
+        return Ok(None);
+    }
+    let guard = chart_privacy(query);
+    guard.check()?;
+    let credentials = ensure_fresh_credentials(
+        &query.profile_root,
+        &query.provider,
+        &query.base_url,
+        now_unix_seconds(),
+    )
+    .await?;
+    crate::ir::bms_ir::BmsIrClient::new(&query.base_url)?
+        .with_privacy(guard)
+        .try_ranking_list(
+            &query.chart_sha256_hex,
+            query.chart_md5_hex.as_deref(),
+            &IrRankingRequest {
+                scope: IrRankingScope::Global,
+                ln_policy: query.ln_policy.as_str().to_string(),
+                double_option: query.double_option,
+                rule_mode: query.rule_mode,
+                limit: 0,
+                offset: 0,
+            },
+            &credentials.account_id,
+            &credentials.access_token,
+            support,
+        )
+        .await
+}
+
+fn chart_privacy(query: &ChartRankingQuery) -> super::folder_privacy::RequestPrivacy {
+    super::folder_privacy::RequestPrivacy::Chart {
+        profile_root: query.profile_root.clone(),
+        local_score_id: query.local_score_id,
+        sha256: Some(query.chart_sha256_hex.clone()),
+        md5: query.chart_md5_hex.clone(),
+    }
+}
+
 /// The most rows asked per request. The BMZ IR server clamps `limit` to 200.
 pub(crate) const FULL_RANKING_PAGE_SIZE: u32 = 200;
 /// The most rows [`fetch_full_ranking`] collects, however many players the IR has.
@@ -243,12 +294,7 @@ async fn fetch_ranking_page(
     offset: u32,
     rian_cap: u32,
 ) -> anyhow::Result<IrRankingResult> {
-    let guard = super::folder_privacy::RequestPrivacy::Chart {
-        profile_root: query.profile_root.clone(),
-        local_score_id: query.local_score_id,
-        sha256: Some(query.chart_sha256_hex.clone()),
-        md5: query.chart_md5_hex.clone(),
-    };
+    let guard = chart_privacy(query);
     guard.check()?;
     if crate::ir::bokutachi::is_provider(&query.provider) {
         anyhow::ensure!(scope == IrRankingScope::Global, "{}", super::bokutachi::unsupported());

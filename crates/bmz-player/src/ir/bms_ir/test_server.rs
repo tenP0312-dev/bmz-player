@@ -34,7 +34,7 @@ pub(crate) fn spawn_server(replies: Vec<Reply>) -> (String, mpsc::Receiver<Strin
     (format!("http://{address}"), receiver)
 }
 
-fn read_request(stream: &mut TcpStream) -> String {
+pub(crate) fn read_request(stream: &mut TcpStream) -> String {
     stream.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
     let mut bytes = Vec::new();
     let mut buffer = [0_u8; 4096];

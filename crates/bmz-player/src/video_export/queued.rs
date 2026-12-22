@@ -59,7 +59,7 @@ pub fn queued_worker_entry(args: &[String]) -> Option<ExitCode> {
         let crate::cli::Command::Export(mut options) = invocation.command else { unreachable!() };
         options.hand_camera = request.hand_camera;
         options.judge_plugin = request.judge_plugin;
-        options.result_values = request.result_values;
+        options.result_values = request.result_values.map(Box::new);
         let workspace = request.workspace.context("video export needs a staging folder")?;
         run_with_snapshot(
             options,

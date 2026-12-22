@@ -145,7 +145,7 @@ pub struct VideoExportOptions {
     /// リザルトの「動画を保存」で、実際のリザルトに出ていた値。CLI の引数にはなく、
     /// キューの要求から設定する。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result_values: Option<ExportResultValues>,
+    pub result_values: Option<Box<ExportResultValues>>,
 }
 
 pub(crate) const DEFAULT_RESULT_SECONDS: u32 = 5;

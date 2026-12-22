@@ -167,7 +167,7 @@ impl ResultStage {
         if let Some(graph) = &simulation.result_graph {
             summary.graph = Arc::new(graph.snapshot_for_session(session));
         }
-        let values = options.result_values.as_ref();
+        let values = options.result_values.as_deref();
         apply_comparison(&mut summary, values, play.target_option, play.resolved_target.as_ref());
         let result = Loaded {
             lane_scores: lanes.skin_scores(),

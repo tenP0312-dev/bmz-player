@@ -2556,3 +2556,12 @@ profile-ir-site-error-busy = 서버가 혼잡합니다. 잠시 기다리세요.
 profile-ir-site-error-invalid = 허용되지 않는 값이 있습니다. 새로 고침하세요.
 profile-ir-site-error-network = 통신에 실패했습니다. 저장 중이었다면 새로 고침하여 확인하세요.
 profile-ir-site-error-server = 서버 오류가 발생했습니다({ $status }).
+
+profile-ir-notices = 라이벌에게 기록을 추월당하면 알림
+profile-ir-notices-help = 선곡 화면과 결과 화면에서 몇 분마다 BMS-IR에 확인합니다. 플레이 중에는 확인하지 않습니다.
+profile-ir-notices-unsupported = 이 IR에서는 사용할 수 없습니다.
+toast-ir-notices-title = 라이벌이 기록을 추월했습니다
+toast-ir-notices-score = { $rival } 「{ $title }」 EX 스코어 나 { $mine } · 상대 { $theirs }
+toast-ir-notices-bp = { $rival } 「{ $title }」 BP 나 { $mine } · 상대 { $theirs }
+toast-ir-notices-lamp = { $rival } 「{ $title }」 램프 나 { $mine } · 상대 { $theirs }
+toast-ir-notices-more = 그 외 { $count }건

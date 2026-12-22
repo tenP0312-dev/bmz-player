@@ -155,6 +155,21 @@ BMS-IR の「ゲーム内に出すもの」を、BMZ の「IR」の設定から�
 - 保存に成功すると表を取り直します。`pending` があるときは、30秒後にもう1回だけ取り直します。取り直しは選曲・タイトル・モード選択で行い、プレイ中は始めません。
 - 「サイトの設定に合わせる」が ON の表の取得で、`settings_applied` が `true` かつ `pending`（作り直し中の項目名の配列）が空でないときも、30秒後にもう1回だけ取り直します。それでも作り直し中なら、次の定期取得に任せます。
 
+## BMS-IRのライバルのお知らせ
+
+ライバルにスコア・BP・ランプを抜かれたことを、BMZ の中で知らせます。「IR」の設定で ON にします（`profile.toml` の `[ir] notify_rival_beats`、既定 OFF）。OFF の間は何も送りません。
+
+ON にすると、起動ごと（ログインし直したとき）に `/api/bmz-player/v1/login` を1回送り、応答の `capabilities.notices` が `true` のサーバーだけに聞きます。それ以外は、設定に「この IR では使えません」と出します。
+
+`POST /api/bmz-player/v1/notices`（HTTPS）の本文は `player_id`、`game_token`、`after`（初回は付けない）です。応答は `ok`、`notices[]`（`id`、`kind`、`created_at`、`rival{player_id,name}`、`chart{sha256,md5,title}`、`mine`、`theirs`）、`cursor`、`has_more`、`poll_after_sec` です。
+
+- `kind` は `score`（EX スコア）、`bp`、`lamp`（文字）です。知らない `kind` は読み飛ばします。
+- `cursor` は中身を解釈せず、プロファイルの `ir_notice_cursor.json` にアカウントごとに保存して、次の `after` に使います。お知らせを受け取ってから保存します。アカウントを変えると捨てます。
+- `has_more` のときは続けて聞きます（1回の確認で4回まで）。
+- 聞くのは選曲かリザルトだけで、プレイ中は通信も表示もしません。同時に1本だけで、間隔は `poll_after_sec`（無ければ240秒、180〜3600秒の範囲）です。
+- `400 invalid_cursor` は `after` を捨てて初回からにします。`401` はログインし直すまで止めます。`429` は `Retry-After` に従います。`503` などは次の回に回します。
+- 左上に、譜面名・ライバル名・種類・値を3件まで並べ、残りは「ほか N 件」にまとめます。名前と曲名は改行・制御文字を除き、長さを切ります。
+
 ## 認証と秘密情報
 
 - BMZ Playerは、email + passwordで`/api/v1/auth/login`へログインし、access tokenとrefresh tokenを受け取ります。Webは`nuxt-auth-utils`のcookie sessionを使います。OAuth / OIDCのdevice flowは使いません。

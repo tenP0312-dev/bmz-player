@@ -2557,3 +2557,12 @@ profile-ir-site-error-busy = 伺服器忙碌中。請稍候。
 profile-ir-site-error-invalid = 有不被接受的值。請重新讀取。
 profile-ir-site-error-network = 通訊失敗。如正在儲存，請重新讀取確認結果。
 profile-ir-site-error-server = 伺服器錯誤（{ $status }）。
+
+profile-ir-notices = 被勁敵超越時通知我
+profile-ir-notices-help = 在選曲與結算畫面每隔幾分鐘向 BMS-IR 查詢。遊玩中不查詢。
+profile-ir-notices-unsupported = 此 IR 不支援此功能。
+toast-ir-notices-title = 勁敵超越了你的紀錄
+toast-ir-notices-score = { $rival }《{ $title }》EX 分數 你 { $mine }・對方 { $theirs }
+toast-ir-notices-bp = { $rival }《{ $title }》BP 你 { $mine }・對方 { $theirs }
+toast-ir-notices-lamp = { $rival }《{ $title }》燈 你 { $mine }・對方 { $theirs }
+toast-ir-notices-more = 另有 { $count } 則

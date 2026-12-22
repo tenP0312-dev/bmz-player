@@ -2556,3 +2556,12 @@ profile-ir-site-error-busy = 服务器繁忙。请稍候。
 profile-ir-site-error-invalid = 有不被接受的值。请重新读取。
 profile-ir-site-error-network = 通信失败。如在保存，请重新读取确认结果。
 profile-ir-site-error-server = 服务器错误（{ $status }）。
+
+profile-ir-notices = 被劲敌超越时通知我
+profile-ir-notices-help = 在选曲和结算画面每隔几分钟向 BMS-IR 查询。游玩中不查询。
+profile-ir-notices-unsupported = 此 IR 不支持该功能。
+toast-ir-notices-title = 劲敌超越了你的记录
+toast-ir-notices-score = { $rival }《{ $title }》EX 分数 你 { $mine }・对方 { $theirs }
+toast-ir-notices-bp = { $rival }《{ $title }》BP 你 { $mine }・对方 { $theirs }
+toast-ir-notices-lamp = { $rival }《{ $title }》灯 你 { $mine }・对方 { $theirs }
+toast-ir-notices-more = 另有 { $count } 条

@@ -27,7 +27,9 @@ use super::types::{
     IrRivalsResponse, IrScoreSubmission, IrSubmitResponse,
 };
 
+pub(crate) mod capabilities;
 mod ghost;
+pub(crate) mod notices;
 mod ranking_list;
 mod register;
 pub(crate) mod site_settings;

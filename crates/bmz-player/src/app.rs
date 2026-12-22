@@ -232,6 +232,7 @@ mod input_resolve;
 mod input_runtime;
 mod integration_support;
 mod integrations;
+mod ir_notices;
 mod keyboard;
 mod maintenance;
 mod meta_image_animation;
@@ -480,6 +481,8 @@ enum AppUserEvent {
     },
     CourseLinkRepair,
     TableFetch,
+    /// BMS-IR の背景の取得が終わった。
+    IrBackground,
     RivalSync,
     IrManual,
     VideoExportFinished,

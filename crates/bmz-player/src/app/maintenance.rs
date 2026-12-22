@@ -60,6 +60,8 @@ impl WinitApp {
         // remains serialized by the existing Select maintenance gate.
         self.jobs.chart_downloads.poll(self.boot.app_config.downloads.http_parallelism as usize);
         self.sync_select_maintenance_gate();
+        // お知らせはリザルトでも扱うので、Select の門より前に置く。
+        self.tick_ir_notices();
         if !self.select_maintenance_allowed() {
             return;
         }

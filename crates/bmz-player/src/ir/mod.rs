@@ -14,6 +14,7 @@ pub mod kaleid;
 pub mod manual;
 pub mod manual_job;
 pub mod nonstop_mix;
+pub(crate) mod notice_cursor;
 pub mod payload;
 pub mod provider;
 pub mod provider_key;

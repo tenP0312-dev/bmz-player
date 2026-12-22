@@ -2557,3 +2557,12 @@ profile-ir-site-error-busy = サーバーが混み合っています。少し待
 profile-ir-site-error-invalid = 受け付けられない値があります。読み直してください。
 profile-ir-site-error-network = 通信に失敗しました。保存の場合は、読み直して反映を確認してください。
 profile-ir-site-error-server = サーバーでエラーが起きました（{ $status }）。
+
+profile-ir-notices = ライバルに抜かれたらお知らせする
+profile-ir-notices-help = 選曲とリザルトで、数分おきに BMS-IR へ確かめます。プレイ中は確かめません。
+profile-ir-notices-unsupported = この IR では使えません。
+toast-ir-notices-title = ライバルに抜かれました
+toast-ir-notices-score = { $rival }「{ $title }」EXスコア 自分 { $mine }・相手 { $theirs }
+toast-ir-notices-bp = { $rival }「{ $title }」BP 自分 { $mine }・相手 { $theirs }
+toast-ir-notices-lamp = { $rival }「{ $title }」ランプ 自分 { $mine }・相手 { $theirs }
+toast-ir-notices-more = ほか { $count } 件

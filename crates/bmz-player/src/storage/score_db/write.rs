@@ -213,6 +213,13 @@ pub(super) fn insert_score_history(
             id,
         ],
     )?;
+    // Play time is known only for plays on this machine. Imports leave it NULL.
+    if record.source_kind == ScoreSourceKind::Local {
+        conn.execute(
+            "UPDATE score_history SET playtime_seconds = ?1 WHERE id = ?2",
+            params![record.playtime_seconds, id],
+        )?;
+    }
     // Only imports carry independent source evidence. Leave ordinary histories
     // at the nullable column's default, without changing their computed BP.
     if let Some(source_min_bp) = score_record_source_min_bp(record) {

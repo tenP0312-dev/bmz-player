@@ -4,6 +4,7 @@ pub mod command;
 mod decode_limits;
 pub mod engine;
 pub mod ffmpeg_loader;
+pub mod limiter;
 pub mod loader;
 pub mod loudness;
 pub mod mixer;

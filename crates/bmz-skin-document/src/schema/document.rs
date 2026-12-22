@@ -158,6 +158,9 @@ pub struct SkinDocument {
     pub judgegraph: Vec<SkinJudgeGraphDef>,
     #[serde(default)]
     pub bpmgraph: Vec<SkinBpmGraphDef>,
+    /// Arena oraja の譜面傾向レーダー。
+    #[serde(default)]
+    pub radargraph: Vec<SkinRadarGraphDef>,
     pub note: Option<SkinNoteSetDef>,
     #[serde(default, rename = "scratchangle")]
     pub scratch_angle: Option<SkinScratchAngleDef>,
@@ -1271,6 +1274,19 @@ pub struct SkinSliderDef {
     /// FloatWriter ID, or an encoded Lua slider event callback.
     #[serde(default)]
     pub event: Option<i32>,
+}
+
+/// `radargraph[]` 要素。6 軸の値（number 1330〜1335）を塗りつぶしの六角形で描く。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SkinRadarGraphDef {
+    #[serde(default, deserialize_with = "deserialize_skin_id")]
+    pub id: String,
+    #[serde(default = "default_radargraph_color")]
+    pub color: String,
+}
+
+fn default_radargraph_color() -> String {
+    "ff0000".to_string()
 }
 
 /// beatoraja `judgegraph[]` 要素。

@@ -335,6 +335,7 @@ mod select_ir_battle_preview;
 mod select_key_bindings;
 mod select_list_loader;
 mod select_lr2_skin_settings;
+mod select_radar;
 #[path = "app/select_random_mix.rs"]
 mod select_random_mix;
 mod select_row_banners;

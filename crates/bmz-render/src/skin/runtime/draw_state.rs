@@ -114,6 +114,8 @@ pub struct SkinDrawState {
     pub ex_score: u32,
     pub total_notes: u32,
     pub lane_note_counts: [Option<u32>; LANE_COUNT],
+    /// 選曲中の譜面の傾向レーダー（number 1330〜1335 と `radargraph`）。
+    pub chart_radar: Option<crate::scene::ChartRadar>,
     pub result_lane_scores: [Option<crate::scene::ResultLaneScore>; LANE_COUNT],
     pub past_notes: u32,
     pub judge_counts: DisplayJudgeCounts,
@@ -643,6 +645,7 @@ impl Default for SkinDrawState {
             ex_score: 0,
             total_notes: 0,
             lane_note_counts: [None; LANE_COUNT],
+            chart_radar: None,
             result_lane_scores: [None; LANE_COUNT],
             past_notes: 0,
             judge_counts: DisplayJudgeCounts::default(),

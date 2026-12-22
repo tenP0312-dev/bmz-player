@@ -142,6 +142,7 @@ fn classify_destination_element(
         return SelectSettingsDestClass::DenyConfig;
     }
     if document.bpmgraph.iter().any(|graph| graph.id == destination_id)
+        || document.radargraph.iter().any(|graph| graph.id == destination_id)
         || document.judgegraph.iter().any(|graph| graph.id == destination_id)
         || document.gaugegraph.iter().any(|graph| graph.id == destination_id)
         || document.timingdistributiongraph.iter().any(|graph| graph.id == destination_id)

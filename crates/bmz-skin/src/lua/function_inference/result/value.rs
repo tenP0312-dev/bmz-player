@@ -1,21 +1,36 @@
 use super::*;
 
+/// `ref=44` selects `images[gauge_type]`, so it can only replace a function that
+/// returns the gauge type unchanged for every id. A function that also reads the
+/// gauge amount, or remaps the id, stays a runtime callback.
 pub(in crate::lua) fn infer_gauge_type_imageset_ref(
     function: &Function,
     main_state_probe: &Arc<Mutex<MainStateProbe>>,
 ) -> Option<i32> {
-    {
-        main_state_probe.lock().ok()?.begin_gauge_type_call_recording(0);
+    // beatoraja gauge ids 0..=8.
+    for gauge_type in 0..=8 {
+        main_state_probe.lock().ok()?.begin_gauge_type_recording_with_value(gauge_type);
+        let result = function.call::<Value>(()).ok();
+        let reads_only_gauge_type = {
+            let mut probe = main_state_probe.lock().ok()?;
+            let only = probe.gauge_type_calls > 0
+                && probe.number_calls.is_empty()
+                && probe.option_calls.is_empty()
+                && probe.timer_calls.is_empty()
+                && probe.event_index_calls.is_empty();
+            probe.end_recording();
+            only
+        };
+        let returns_gauge_type = match result? {
+            Value::Integer(value) => value == i64::from(gauge_type),
+            Value::Number(value) => value == f64::from(gauge_type),
+            _ => false,
+        };
+        if !reads_only_gauge_type || !returns_gauge_type {
+            return None;
+        }
     }
-    let _ = function.call::<Value>(()).ok();
-    let (gauge_calls, number_calls) = {
-        let mut probe = main_state_probe.lock().ok()?;
-        let gauge_calls = probe.gauge_type_calls;
-        let number_calls = probe.number_calls.clone();
-        probe.end_recording();
-        (gauge_calls, number_calls)
-    };
-    (gauge_calls > 0 && number_calls.is_empty()).then_some(SKIN_REF_PLAY_GAUGE_TYPE)
+    Some(SKIN_REF_PLAY_GAUGE_TYPE)
 }
 
 pub(in crate::lua) fn infer_main_state_text_ref(

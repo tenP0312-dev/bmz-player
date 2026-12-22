@@ -2333,8 +2333,8 @@ settings-hand-camera-record = 手元の映像を一時録画する（動画を�
 settings-hand-camera-record-width = 録画する映像の幅の上限
 settings-hand-camera-record-quality = 録画の画質
 settings-info-hand-camera-record = プレイ中の手元の映像を一時ファイルに録ります。リザルトで「動画を保存」を選んだときだけ動画に重ね、選ばなければ結果画面を出るときに捨てます。カメラを使うときだけ働き、通信はしません。
-settings-info-hand-camera-record-width = 録る映像の幅の上限です。これより広い映像は縮めて録ります。小さいほどディスクとCPUの負担が減ります。
-settings-info-hand-camera-record-quality = 録る映像のJPEG品質です。低いほど一時ファイルが小さくなります。
+settings-info-hand-camera-record-width = 録る映像の幅の上限です。最大の1920pxでは、カメラの映像を縮めずに録ります。これより広い映像は縮めて録ります。小さいほどディスクとCPUの負担が減ります。
+settings-info-hand-camera-record-quality = 録る映像のJPEG品質です。低いほど画質が落ち、一時ファイルが小さくなります。
 
 quick-menu-result-export-video = 動画を保存
 toast-result-export-video-queued = 動画出力のキューに追加しました

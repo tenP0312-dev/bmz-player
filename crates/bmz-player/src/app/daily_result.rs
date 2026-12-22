@@ -96,7 +96,7 @@ impl WinitApp {
             analog: AnalogStepper::default(),
             view: self.view_state(),
         }));
-        self.play_system_sound(crate::system_sound::SoundType::ResultClear);
+        self.play_system_sound(crate::system_sound::SoundType::OptionOpen);
         self.request_redraw();
         true
     }

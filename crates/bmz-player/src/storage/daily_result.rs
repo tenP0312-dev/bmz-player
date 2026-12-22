@@ -233,15 +233,28 @@ fn read_plays(source: &Source, window: &DayWindow, plays: &mut Vec<Play>) -> Res
     if !columns.contains("old_ex_score") || !columns.contains("source_kind") {
         return Ok(());
     }
-    let playtime = if columns.contains("playtime_seconds") { "playtime_seconds" } else { "NULL" };
-    let downloaded = if columns.contains("downloaded") { "AND downloaded = 0" } else { "" };
+    let has_details: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master
+         WHERE type = 'table' AND name = 'score_history_play_details')",
+        [],
+        |row| row.get(0),
+    )?;
+    let (playtime, join, downloaded) = if has_details {
+        (
+            "d.playtime_seconds",
+            "LEFT JOIN score_history_play_details AS d ON d.score_history_id = h.id",
+            "AND COALESCE(d.downloaded, 0) = 0",
+        )
+    } else {
+        ("NULL", "", "")
+    };
     let mut statement = conn.prepare(&format!(
         "SELECT chart_sha256, ln_policy, double_option, rule_mode, played_at, id, clear_type,
                 ex_score, total_notes, max_combo,
                 fast_pgreat, slow_pgreat, fast_great, slow_great, fast_good, slow_good,
                 fast_bad, slow_bad, fast_poor, slow_poor, fast_empty_poor, slow_empty_poor,
                 old_clear_type, old_ex_score, {playtime}, gauge_option
-         FROM score_history
+         FROM score_history AS h {join}
          WHERE source_kind = 'Local' AND autoplay = 0 AND played_at >= ?1 AND played_at < ?2
                {downloaded}"
     ))?;

@@ -223,20 +223,27 @@ fn reads_local_plays_from_the_profile_and_plugin_databases() {
     std::fs::create_dir_all(&plugin).unwrap();
     let insert = |path: &Path, played_at: i64, source: &str, autoplay: u8, downloaded: u8| {
         crate::storage::migration::migrate_score_db(path).unwrap();
-        Connection::open(path)
-            .unwrap()
-            .execute(
-                "INSERT INTO score_history (
+        let conn = Connection::open(path).unwrap();
+        conn.execute(
+            "INSERT INTO score_history (
                     chart_sha256, played_at, clear_type, gauge_type, gauge_value, total_notes,
                     ex_score, bp, cb, max_combo,
                     fast_pgreat, slow_pgreat, fast_great, slow_great, fast_good, slow_good,
                     fast_bad, slow_bad, fast_poor, slow_poor, fast_empty_poor, slow_empty_poor,
-                    gauge_option, replay_path, source_kind, autoplay, downloaded
+                    gauge_option, replay_path, source_kind, autoplay
                  ) VALUES (?1, ?2, 'Hard', 'Hard', 80.0, 100, 150, 0, 0, 90,
-                    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, '', '', ?3, ?4, ?5)",
-                params!["ab".repeat(32), played_at, source, autoplay, downloaded],
+                    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, '', '', ?3, ?4)",
+            params!["ab".repeat(32), played_at, source, autoplay],
+        )
+        .unwrap();
+        if downloaded != 0 {
+            conn.execute(
+                "INSERT INTO score_history_play_details (score_history_id, downloaded)
+                 VALUES (last_insert_rowid(), 1)",
+                [],
             )
             .unwrap();
+        }
     };
     let score_db = paths.score_db.clone();
     insert(&score_db, 100, "Local", 0, 0);
@@ -310,7 +317,10 @@ fn plays_store_their_time_and_downloads_are_marked() {
 
     let rows: Vec<(Option<u32>, u8)> = Connection::open(&path)
         .unwrap()
-        .prepare("SELECT playtime_seconds, downloaded FROM score_history ORDER BY id")
+        .prepare(
+            "SELECT playtime_seconds, downloaded FROM score_history_play_details
+             ORDER BY score_history_id",
+        )
         .unwrap()
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
         .unwrap()

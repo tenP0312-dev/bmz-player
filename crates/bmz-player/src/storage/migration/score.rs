@@ -1453,13 +1453,14 @@ pub const SCORE_MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 50,
-        // For the daily result shown on exit. NULL play time means unknown:
-        // earlier rows and imported histories never stored it, and it cannot be
-        // reconstructed. `downloaded` marks rows created by an IR download, which
+        // For the daily result shown on exit. A missing row or NULL play time means
+        // unknown: earlier rows and imported histories never stored it, and it cannot
+        // be reconstructed. `downloaded` marks rows created by an IR download, which
         // may carry source_kind 'Local' although they were not played here.
-        statements: &[
-            "ALTER TABLE score_history ADD COLUMN playtime_seconds INTEGER;",
-            "ALTER TABLE score_history ADD COLUMN downloaded INTEGER NOT NULL DEFAULT 0;",
-        ],
+        statements: &["CREATE TABLE IF NOT EXISTS score_history_play_details (
+            score_history_id INTEGER PRIMARY KEY REFERENCES score_history(id) ON DELETE CASCADE,
+            playtime_seconds INTEGER,
+            downloaded INTEGER NOT NULL DEFAULT 0
+        );"],
     },
 ];

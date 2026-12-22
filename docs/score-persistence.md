@@ -645,13 +645,14 @@ score.db migration 31は、履歴を持たないclear-only日時を保存する
 
 ## プレイ時間と取り込み元の印
 
-score DB v50は`score_history`へ次の列を追加します。判定プラグインの記録DBも同じです。
+score DB v50は、`score_history`の行に対応する表`score_history_play_details`を追加します（`score_history`は変えません）。
+判定プラグインの記録DBも同じです。行が無い履歴は、時間が分からず、ダウンロードではないものとして扱います。
 
-- `playtime_seconds`（NULL可）: この端末で遊んだプレイの時間（秒）。以前の履歴と取り込んだ履歴はNULL（分からない）です。推定して埋めません。
+- `playtime_seconds`（NULL可）: この端末で遊んだプレイの時間（秒）。以前の履歴と取り込んだ履歴はNULLか行なし（分からない）です。推定して埋めません。
 - `downloaded`（既定0）: IRからのダウンロードで作った履歴は1です。`source_kind`が`Local`でも、この端末のプレイとしては扱いません。
-  この列を追加する前にダウンロードした行は0のままです。
+  この表を追加する前にダウンロードした行には、印がありません。
 
-終了時の[今日のリザルト](settings.md#今日のリザルト)は、この列と`old_clear_type` / `old_ex_score`を読み取り専用で集計します。
+終了時の[今日のリザルト](settings.md#今日のリザルト)は、この表と`old_clear_type` / `old_ex_score`を読み取り専用で集計します。
 
 ## 判定プラグインの記録
 

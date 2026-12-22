@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -14,10 +15,12 @@ use bmz_render::scene::{
     ResultIrScope as SkinIrScope, ResultIrSnapshot, ResultIrState as SkinIrState,
     SelectRivalJudgeCounts, SelectRivalSnapshot,
 };
+use bmz_render::snapshot::{PlayIrRanking, PlayIrRankingEntry};
 
 use crate::config::profile_config::{
     IrConfig, IrProviderConfig, ProfileConfig, RivalEntry, RivalSourceConfig,
 };
+use crate::ir::bms_ir::RankingListSupport;
 use crate::ir::ranking::ChartRankingQuery as ResultIrQuery;
 use crate::ir::types::{IrCourseRankingResult, IrRankingResult, IrRankingScope};
 use crate::ln_policy::LnScorePolicy;
@@ -66,7 +69,7 @@ type FetchResult = (
     anyhow::Result<(IrRankingResult, Option<IrRankingResult>, Option<IrRankingResult>)>,
 );
 /// 全件取得の結果。(条件, 譜面, 要求の世代, 結果)
-type FullFetchResult = (String, [u8; 32], u64, anyhow::Result<IrRankingResult>);
+type FullFetchResult = (String, [u8; 32], u64, anyhow::Result<Arc<PlayIrRanking>>);
 type CourseFetchResult =
     (String, SelectCourseIrTarget, Instant, anyhow::Result<IrCourseRankingResult>);
 type RivalScoreKey = ([u8; 32], u8, Option<BmzRivalScoreIdentity>);
@@ -294,8 +297,9 @@ struct CachedCourseIr {
 }
 
 /// 取得できた全件の一覧と、取得を終えた時刻。選曲の一覧より新しいときだけ使う。
+/// 行数が多いので、受信した側で一度だけ組み立てて共有する。
 struct FullRanking {
-    ranking: ResultIrRanking,
+    ranking: Arc<PlayIrRanking>,
     completed_at: Instant,
 }
 
@@ -325,6 +329,8 @@ pub struct SelectIrRanking {
     full_generation: u64,
     full_sender: Sender<FullFetchResult>,
     full_receiver: Receiver<FullFetchResult>,
+    /// BMS-IRが一括取得に対応するか。起動中だけ覚える。
+    ranking_list_support: Arc<RankingListSupport>,
     course_cache: HashMap<SelectCourseIrTarget, CachedCourseIr>,
     course_in_flight: Option<(String, SelectCourseIrTarget, Instant)>,
     course_pending: Option<(SelectCourseIrTarget, Instant)>,
@@ -362,6 +368,7 @@ impl Default for SelectIrRanking {
             full_generation: 0,
             full_sender,
             full_receiver,
+            ranking_list_support: Default::default(),
             course_cache: HashMap::new(),
             course_in_flight: None,
             course_pending: None,
@@ -655,6 +662,28 @@ mod tests {
         }
     }
 
+    fn fetched(result: IrRankingResult) -> Arc<PlayIrRanking> {
+        Arc::new(play_ir_ranking_from(&chart_ranking_to_result_ir_ranking(&result)))
+    }
+
+    #[tokio::test]
+    async fn pages_are_requested_only_when_the_bulk_list_is_unusable() {
+        let pages = std::cell::Cell::new(0);
+        let fetch_pages = || {
+            pages.set(pages.get() + 1);
+            async { Ok(raw_global_ranking([7; 32], 1, 100, 1)) }
+        };
+        let bulk = PlayIrRanking::new(Vec::new(), 9, false);
+        let list = list_or_pages(async { Ok(Some(bulk)) }, fetch_pages).await.unwrap();
+        assert_eq!((list.total, pages.get()), (9, 0));
+        // Refused (not signed in, busy): nothing more is sent.
+        let refused = list_or_pages(async { Err(anyhow::anyhow!("db_busy")) }, fetch_pages).await;
+        assert!(refused.is_err());
+        assert_eq!(pages.get(), 0);
+        let list = list_or_pages(async { Ok(None) }, fetch_pages).await.unwrap();
+        assert_eq!((list.entries.len(), pages.get()), (1, 1));
+    }
+
     fn pending_flight(context: &str, sha256: [u8; 32], generation: u64) -> FullInFlight {
         FullInFlight {
             context: context.to_string(),
@@ -692,7 +721,11 @@ mod tests {
         select_ir.full_cache.insert(
             sha,
             FullRanking {
-                ranking: full_list(&[("A", 3000), ("B", 2900), ("C", 100)], 3, Some(3)),
+                ranking: Arc::new(play_ir_ranking_from(&full_list(
+                    &[("A", 3000), ("B", 2900), ("C", 100)],
+                    3,
+                    Some(3),
+                ))),
                 completed_at: Instant::now(),
             },
         );
@@ -712,7 +745,7 @@ mod tests {
         let ok = |sha: [u8; 32]| {
             let mut result = raw_global_ranking(sha, 1, 100, 1);
             result.ranking.entries[0].player.display_name = "late".to_string();
-            result
+            fetched(result)
         };
 
         // The current request is for `other` (generation 2). A result of the old request
@@ -811,7 +844,7 @@ mod tests {
         // The first preload's result arrives.
         select_ir
             .full_sender
-            .send(("ctx".to_string(), sha, 1, Ok(raw_global_ranking(sha, 2, 1000, 5))))
+            .send(("ctx".to_string(), sha, 1, Ok(fetched(raw_global_ranking(sha, 2, 1000, 5)))))
             .unwrap();
         select_ir.drain_full_fetches();
         assert!(select_ir.full_cache.contains_key(&sha));
@@ -821,7 +854,7 @@ mod tests {
         // The older request, if it answers late, is dropped.
         select_ir
             .full_sender
-            .send(("ctx".to_string(), sha, 1, Ok(raw_global_ranking(sha, 9, 1, 9))))
+            .send(("ctx".to_string(), sha, 1, Ok(fetched(raw_global_ranking(sha, 9, 1, 9)))))
             .unwrap();
         select_ir.drain_full_fetches();
         assert_eq!(select_ir.full_cache[&sha].ranking.entries[0].rank, 2);
@@ -834,7 +867,7 @@ mod tests {
         let ranking = |name: &str, rank: u32| {
             let mut ranking = full_list(&[(name, 1000)], 1, Some(rank));
             ranking.entries[0].rank = rank;
-            ranking
+            Arc::new(play_ir_ranking_from(&ranking))
         };
         let first_name = |select_ir: &SelectIrRanking| {
             select_ir.play_ir_ranking_for(&ir_config(true), Some(sha)).unwrap().entries[0]

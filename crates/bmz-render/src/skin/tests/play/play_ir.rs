@@ -10,16 +10,16 @@ fn entry(rank: u32, name: &str, ex_score: u32, is_self: bool) -> PlayIrRankingEn
 
 /// A chart of 100 notes (max EX 200) with fictional players.
 fn ranking() -> Arc<PlayIrRanking> {
-    Arc::new(PlayIrRanking {
-        entries: vec![
+    Arc::new(PlayIrRanking::new(
+        vec![
             entry(1, "Alpha", 190, false),
             entry(2, "Bravo", 160, false),
             entry(3, "Me", 150, true),
             entry(4, "Charlie", 100, false),
         ],
-        total: 4,
-        self_registered: true,
-    })
+        4,
+        true,
+    ))
 }
 
 fn play_state(ex_score: u32, past_notes: u32) -> SkinDrawState {
@@ -59,11 +59,11 @@ fn estimated_rank_compares_the_same_progress_and_skips_the_own_record() {
 #[test]
 fn participants_count_a_player_without_an_ir_record_and_a_truncated_list() {
     let mut state = play_state(10, 50);
-    state.play_ir_ranking = Some(Arc::new(PlayIrRanking {
-        entries: vec![entry(1, "Alpha", 190, false), entry(2, "Bravo", 160, false)],
-        total: 10,
-        self_registered: false,
-    }));
+    state.play_ir_ranking = Some(Arc::new(PlayIrRanking::new(
+        vec![entry(1, "Alpha", 190, false), entry(2, "Bravo", 160, false)],
+        10,
+        false,
+    )));
     // 10 others + me. Only 2 rows are known, so the rank stops at "rows in hand + 1".
     assert_eq!(number(SKIN_REF_BMZ_PLAY_IR_TOTAL, &state), Some(11));
     assert_eq!(number(SKIN_REF_BMZ_PLAY_IR_RANK, &state), Some(3));

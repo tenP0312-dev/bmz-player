@@ -1314,7 +1314,10 @@ Playでも、対象や一覧が無いときのnumberは非表示ではなく0で
 ### Lua: IRの一覧
 
 プレイ開始時に作った一覧を、件数で切らずに全件読めます（自分の順位が低くても、前後や下位を使えます）。
-一覧はプレイ開始時に一度だけ作って共有し、フレームごとにコピーしません。
+一覧はプレイ開始前に一度だけ作って共有し、フレームごとにコピーしません。推定順位と参加人数も、
+フレームごとに全件を数え直しません。
+数万件以上になる曲があるので、スキンも毎フレーム全件を回したり`ir_ranking()`で全件の表を作ったりせず、
+必要な行だけを`ir_ranking_entry(i)`で読んでください（Luaには命令数の上限があります）。
 
 | 関数 | 内容 |
 |---|---|
@@ -1337,15 +1340,22 @@ end
 自分が下位でも、自分の前後を読めます。次は自分の前後3人を取る例です。
 
 ```lua
-local count = main_state.ir_ranking_count()
-local me
-for i = 1, count do
-    if main_state.ir_ranking_entry(i).is_self then me = i break end
-end
-if me then
-    for i = math.max(1, me - 3), math.min(count, me + 3) do
-        local row = main_state.ir_ranking_entry(i)
-        -- row.rank, row.name, row.ex_score
+-- 自分の行は一度だけ探して覚える（一覧はプレイ中に変わりません）。
+-- 行が多いと1回のcallbackでは回りきれないので、少しずつ探す。
+local me, searched = nil, 0
+
+local function around_me()
+    local count = main_state.ir_ranking_count()
+    local stop = math.min(count, searched + 1000)
+    while not me and searched < stop do
+        searched = searched + 1
+        if main_state.ir_ranking_entry(searched).is_self then me = searched end
+    end
+    if me then
+        for i = math.max(1, me - 3), math.min(count, me + 3) do
+            local row = main_state.ir_ranking_entry(i)
+            -- row.rank, row.name, row.ex_score
+        end
     end
 end
 ```
@@ -1356,9 +1366,10 @@ end
 一覧の行数は、曲を決めて読み込んでいる間（Decide / play preload）に取得できた範囲です。
 
 - 曲を決めると、IRのランキングを**全件**取りに行きます（読み込みだけ。IRへは何も送りません）。
-  BMZ IRとBMS-IRは1回200件ずつ、IRが返すページの大きさに合わせて続きを取ります。
+  BMS-IRが[一括取得](ir.md#bms-irのランキング一括取得)に対応していれば、1回で全員分を受け取り、行数の上限はありません。
+  それ以外のBMS-IRとBMZ IRは1回200件ずつ、IRが返すページの大きさに合わせて続きを取ります。
   rianIRは1回の応答に全行があり、Bokutachiは自身の上限（100件）までの1回です。
-- 取得する行数の上限は5000件（25ページ分）です。それより多い曲では上位5000件までで、
+- ページ取得の行数の上限は5000件（25ページ分）です。それより多い曲では上位5000件までで、
   参加人数（number 20701）はIRが返した総人数を使うので、行数より大きいことがあります。
 - 曲を決めて読み込む（Decide / preload）たびに、同じ曲でも1回だけ取り直します。記録を更新・送信した
   後に同じ曲を遊んでも、古い一覧（自分の行・総人数）は使いません。同じpreloadの中では、失敗しても

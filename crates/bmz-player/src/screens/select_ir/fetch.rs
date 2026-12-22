@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::Context as _;
+use std::future::Future;
 
 pub(super) fn enabled_provider(ir_config: &IrConfig) -> Option<(String, String)> {
     let provider = crate::ir::provider_key::primary_provider_config(ir_config)?;
@@ -53,9 +54,10 @@ pub(super) fn spawn_fetch(
     });
 }
 
-/// プレイ用に全件を取る。読み込み（GET）だけで、IRへは何も送らない。
+/// プレイ用に全件を取る。読み取りだけで、IRの記録は何も書き換えない。
 pub(super) fn spawn_full_fetch(
     query: ResultIrQuery,
+    support: Arc<RankingListSupport>,
     context: String,
     sha256: [u8; 32],
     generation: u64,
@@ -63,10 +65,48 @@ pub(super) fn spawn_full_fetch(
 ) -> tokio::task::AbortHandle {
     tracing::debug!(chart = %query.chart_sha256_hex, "fetching full IR ranking for play");
     tokio::spawn(async move {
-        let result = crate::ir::ranking::fetch_full_ranking(&query).await;
+        let result =
+            list_or_pages(crate::ir::ranking::fetch_ranking_list(&query, &support), || {
+                crate::ir::ranking::fetch_full_ranking(&query)
+            })
+            .await
+            .map(Arc::new);
         let _ = sender.send((context, sha256, generation, result));
     })
     .abort_handle()
+}
+
+/// 一括取得の結果があればそれを使い、使えないとき（`Ok(None)`）だけページ取得する。
+/// `Err` は続けて要求しても通らない拒否なので、ページ取得もしない。
+pub(super) async fn list_or_pages<F>(
+    list: impl Future<Output = anyhow::Result<Option<PlayIrRanking>>>,
+    pages: impl FnOnce() -> F,
+) -> anyhow::Result<PlayIrRanking>
+where
+    F: Future<Output = anyhow::Result<IrRankingResult>>,
+{
+    if let Some(list) = list.await? {
+        return Ok(list);
+    }
+    Ok(play_ir_ranking_from(&chart_ranking_to_result_ir_ranking(&pages().await?)))
+}
+
+/// 選曲やページ取得の一覧を、プレイ用の一覧にする。
+pub(super) fn play_ir_ranking_from(ranking: &ResultIrRanking) -> PlayIrRanking {
+    PlayIrRanking::new(
+        ranking
+            .entries
+            .iter()
+            .map(|entry| PlayIrRankingEntry {
+                rank: entry.rank,
+                name: entry.player_name.clone(),
+                ex_score: entry.ex_score,
+                is_self: ranking.self_rank == Some(entry.rank),
+            })
+            .collect(),
+        ranking.total.unwrap_or(ranking.entries.len() as u32),
+        ranking.self_rank.is_some(),
+    )
 }
 
 pub(super) fn spawn_course_fetch(

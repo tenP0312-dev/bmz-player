@@ -6,7 +6,7 @@ use crate::select_options::{ResolvedTarget, TargetOption};
 /// What `play_ir_display` needs, gathered when the play starts.
 pub(in crate::app) struct PlayIrInputs<'a> {
     /// The IR list from the Select cache, already left out when the IR must not be used.
-    pub ranking: Option<bmz_render::snapshot::PlayIrRanking>,
+    pub ranking: Option<std::sync::Arc<bmz_render::snapshot::PlayIrRanking>>,
     /// The IR / rival candidates are unusable (judge plugin, blocked chart).
     pub ir_blocked: bool,
     pub ghost_targets: [crate::config::profile_config::GhostTargetConfig; 2],
@@ -48,10 +48,7 @@ pub(in crate::app) fn play_ir_display(
         }?;
         Some(PlayGhostTarget { name: target.display_name().to_string(), ex_score: target.ex_score })
     };
-    PlayIrDisplay {
-        ranking: inputs.ranking.clone().map(std::sync::Arc::new),
-        ghosts: inputs.ghost_targets.map(resolve),
-    }
+    PlayIrDisplay { ranking: inputs.ranking.clone(), ghosts: inputs.ghost_targets.map(resolve) }
 }
 
 #[cfg(test)]
@@ -61,16 +58,16 @@ mod play_ir_display_tests {
     use bmz_render::snapshot::{PlayIrRanking, PlayIrRankingEntry};
 
     fn ranking() -> PlayIrRanking {
-        PlayIrRanking {
-            entries: vec![PlayIrRankingEntry {
+        PlayIrRanking::new(
+            vec![PlayIrRankingEntry {
                 rank: 1,
                 name: "Alpha".to_string(),
                 ex_score: 1800,
                 is_self: false,
             }],
-            total: 1,
-            self_registered: false,
-        }
+            1,
+            false,
+        )
     }
 
     fn display(
@@ -81,7 +78,7 @@ mod play_ir_display_tests {
     ) -> bmz_render::snapshot::PlayIrDisplay {
         let top = ResolvedTarget::new("Alpha", 1800);
         play_ir_display(&PlayIrInputs {
-            ranking: (!ir_blocked).then(ranking),
+            ranking: (!ir_blocked).then(|| std::sync::Arc::new(ranking())),
             ir_blocked,
             ghost_targets,
             effective_target: effective,

@@ -319,6 +319,7 @@ impl SelectIrRanking {
                 md5,
                 bokutachi_game,
             ),
+            self.ranking_list_support.clone(),
             self.context.clone(),
             sha256,
             generation,
@@ -346,13 +347,8 @@ impl SelectIrRanking {
             }
             match result {
                 Ok(ranking) => {
-                    self.full_cache.insert(
-                        sha256,
-                        FullRanking {
-                            ranking: chart_ranking_to_result_ir_ranking(&ranking),
-                            completed_at: Instant::now(),
-                        },
-                    );
+                    self.full_cache
+                        .insert(sha256, FullRanking { ranking, completed_at: Instant::now() });
                 }
                 // 失敗しても前の全件一覧は残す（使うかは選曲の一覧との新しさで決まる）。
                 Err(error) => tracing::debug!(%error, "full IR ranking fetch failed"),

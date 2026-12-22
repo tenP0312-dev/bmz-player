@@ -296,5 +296,6 @@ pub(super) fn play_preload_session_options(
     let mut session_options = play_session_options_from_start(app_config, options);
     session_options.play_config_key_mode = Some(key_mode);
     session_options.ready_first_notes = profile.play.ready_first_notes;
+    session_options.load_audio_mix = Some(crate::config::play::audio_mix_from_profile(profile));
     session_options
 }

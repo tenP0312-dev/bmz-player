@@ -8,6 +8,7 @@
 //! 操作の決まりは設定フォルダ・クイックメニューと同じ。
 //! - キーボード: ↑↓ で選択、Enter で決定、Escape で戻る。
 //! - コントローラー: 皿・鍵盤で上下、奇数鍵で決定、偶数鍵・E2・E4 で戻る。E4 の短押しはクイックメニュー。
+//!   モード選択の偶数鍵だけは、短押しで項目の「終了」と同じ確認を出し、長押しで確認なしに終了する。
 //! - マウス: クリックで決定。
 //!
 //! 直接起動（譜面・コースの CLI 起動、Viewer、`--smoke-*` など）や、設定で
@@ -54,7 +55,7 @@ pub(super) enum FrontStage {
 
 impl FrontStage {
     /// カーソルで項目を選ぶ一覧の画面か。
-    const fn is_list(self) -> bool {
+    pub(super) const fn is_list(self) -> bool {
         !matches!(self, Self::Title | Self::Settings | Self::NonstopEditor)
     }
 }
@@ -214,7 +215,7 @@ pub(super) enum FrontCommand {
 
 /// タイトル・モード選択の状態。
 /// モード選択で偶数鍵（黒鍵）を押し続けている状態。
-/// 短く離せば「戻る」、`exit_hold_ms` 以上押し続けるとBMZ Playerを終了する。
+/// 短く離せば項目の「終了」と同じ確認、`exit_hold_ms` 以上押し続けるとBMZ Playerを終了する。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct BlackKeyHold {
     held: Option<(bmz_core::lane::Lane, Instant)>,
@@ -227,8 +228,8 @@ pub(super) struct BlackKeyHold {
 pub(super) enum BlackKeyRelease {
     /// 押している鍵ではない、または終了済み。何もしない。
     Ignore,
-    /// 短押し。今までどおり「戻る」。
-    Back,
+    /// 短押し。
+    ShortPress,
 }
 
 impl BlackKeyHold {
@@ -256,7 +257,7 @@ impl BlackKeyHold {
                 if std::mem::take(&mut self.fired) {
                     BlackKeyRelease::Ignore
                 } else {
-                    BlackKeyRelease::Back
+                    BlackKeyRelease::ShortPress
                 }
             }
             _ => BlackKeyRelease::Ignore,
@@ -292,6 +293,8 @@ impl BlackKeyHold {
 #[derive(Debug, Default)]
 pub(super) struct FrontMenuRuntime {
     pub(super) black_hold: BlackKeyHold,
+    /// 押している間の繰り返し。
+    pub(super) hold: super::front_hold::FrontHold,
     stage: Option<FrontStage>,
     cursor: usize,
     /// タイトルから始めた。モード選択から Escape でタイトルへ戻れる。
@@ -324,6 +327,7 @@ impl FrontMenuRuntime {
     pub(super) fn starting_at_title(start_at_title: bool) -> Self {
         Self {
             black_hold: BlackKeyHold::default(),
+            hold: Default::default(),
             stage: start_at_title.then_some(FrontStage::Title),
             cursor: 0,
             has_title: start_at_title,
@@ -930,6 +934,15 @@ impl FrontMenuRuntime {
 
 /// キーボード・コントローラーの解決済み入力を、タイトル・モード選択の操作へ変える。
 /// 鍵盤・皿の決まりはクイックメニューと同じ（皿で上下、奇数鍵で決定、偶数鍵・E2・E4で戻る）。
+/// 画面下の操作の案内。偶数鍵は、モード選択では「終了」の確認、その先の一覧では
+/// 1つ前へ戻る。
+fn front_hint_key(stage: FrontStage) -> &'static str {
+    match stage {
+        FrontStage::Title | FrontStage::ModeSelect => "front-mode-hint",
+        _ => "front-list-hint",
+    }
+}
+
 /// モード選択の項目の名前と説明。IR はログインの状態を名前と説明に出す。
 fn front_mode_texts(
     text: &Localizer,
@@ -973,6 +986,24 @@ fn push_ir_settings_path(
         CONFIG_IR_PATH.to_string(),
     ]);
     selected_index_stack.extend([back_index, tab_row, 1]);
+}
+
+/// 設定画面の見本のタイトル・モード選択の項目。IR のアカウント名やアリーナの有無は
+/// 使わず、すべて選べる状態にする。
+pub(super) fn preview_front_items(text: &Localizer) -> Vec<bmz_render::scene::FrontItemSnapshot> {
+    FrontMode::ALL
+        .iter()
+        .take(bmz_render::skin::SKIN_FRONT_ITEM_COUNT)
+        .map(|mode| {
+            let (label, description) = front_mode_texts(text, *mode, None);
+            bmz_render::scene::FrontItemSnapshot {
+                label,
+                description,
+                available: true,
+                status: None,
+            }
+        })
+        .collect()
 }
 
 pub(super) fn front_input_for(
@@ -1196,7 +1227,7 @@ impl WinitApp {
             heading,
             items,
             cursor,
-            hint: text.text("front-mode-hint"),
+            hint: text.text(front_hint_key(stage)),
             notice,
         })
     }
@@ -1720,7 +1751,7 @@ impl WinitApp {
     }
 
     /// モード選択の偶数鍵（黒鍵）の長押し終了が働く状態か。
-    /// 時間が0のときは、長押しでは終了しない（短押しの「戻る」だけ）。
+    /// 時間が0のときは、長押しでは終了しない（押した時に「終了」の確認を出すだけ）。
     fn black_key_exit_enabled(&self) -> bool {
         self.front.stage() == Some(FrontStage::ModeSelect)
             && !self.ui.quick_menu.is_open()
@@ -1733,7 +1764,12 @@ impl WinitApp {
     }
 
     /// 偶数鍵の押下・離上をモード選択の長押し終了として扱う。処理したら true。
-    fn route_front_black_key(&mut self, system: SystemInput, pressed: bool) -> bool {
+    fn route_front_black_key(
+        &mut self,
+        system: SystemInput,
+        pressed: bool,
+        source: Option<&InputSource>,
+    ) -> bool {
         let SystemInput::Key(lane) = system else {
             return false;
         };
@@ -1741,8 +1777,17 @@ impl WinitApp {
             return false;
         }
         if pressed {
+            if self.front.stage() == Some(FrontStage::ModeSelect)
+                && self.boot.profile_config.select.exit_hold_ms == 0
+            {
+                self.run_front_command(FrontCommand::Run(FrontMode::Exit));
+                return true;
+            }
             if !self.black_key_exit_enabled() {
                 return false;
+            }
+            if !self.front.black_hold.is_active() {
+                self.front.hold.black_source = source.cloned();
             }
             self.front.black_hold.press(lane, Instant::now());
             return true;
@@ -1750,19 +1795,26 @@ impl WinitApp {
         if !self.front.black_hold.is_active() {
             return false;
         }
-        if self.front.black_hold.release(lane) == BlackKeyRelease::Back {
-            self.apply_front_input(FrontInput::Back);
+        // 同じレーンに割り当てた別の機器を離しても、戻らない。
+        if self.front.hold.black_source.as_ref() != source {
+            return true;
+        }
+        // 押している間に確認やメニューを開いたときは、何もしない。
+        if self.front.black_hold.release(lane) == BlackKeyRelease::ShortPress
+            && self.black_key_exit_enabled()
+        {
+            self.run_front_command(FrontCommand::Run(FrontMode::Exit));
         }
         true
     }
 
     /// 毎フレーム: 偶数鍵を押し切ったら、確認なしで終了する。
-    /// 画面が変わった・メニューを開いたときは、数えていた長押しを捨てる。
+    /// 画面が変わった・メニューを開いた・離した通知が無いまま離れていたときは、長押しを捨てる。
     pub(super) fn tick_front_black_hold(&mut self) {
         if !self.front.black_hold.is_active() {
             return;
         }
-        if !self.black_key_exit_enabled() {
+        if !self.black_key_exit_enabled() || !self.front_black_source_held() {
             self.front.black_hold.clear();
             return;
         }
@@ -1790,11 +1842,12 @@ impl WinitApp {
             return false;
         }
         if event.state != ElementState::Pressed {
+            let control_event = ControlInputEvent::keyboard(event);
+            self.input.track_control(&control_event);
             if self.front.black_hold.is_active() {
-                let control_event = ControlInputEvent::keyboard(event);
-                self.input.track_control(&control_event);
                 let input = self.resolve_control_event(control_event);
-                self.route_front_black_key(classify_system_input(input.scene()), false);
+                let system = classify_system_input(input.scene());
+                self.route_front_black_key(system, false, input.source());
             }
             return true;
         }
@@ -1816,7 +1869,8 @@ impl WinitApp {
             }
             return true;
         }
-        if self.route_front_black_key(classify_system_input(input.scene()), true) {
+        let system = classify_system_input(input.scene());
+        if self.route_front_black_key(system, true, input.source()) {
             return true;
         }
         let front_input =
@@ -1824,7 +1878,9 @@ impl WinitApp {
                 // タイトルは何を押しても進む。
                 .or((self.front.stage() == Some(FrontStage::Title)).then_some(FrontInput::Confirm));
         if let Some(front_input) = front_input {
+            let stage = self.front.stage();
             self.apply_front_input(front_input);
+            self.start_front_list_hold(stage, front_input, input.source());
         }
         true
     }
@@ -1842,7 +1898,14 @@ impl WinitApp {
         if (bounce_accepted || !input.pressed()) && self.route_system_button(input) {
             return true;
         }
-        if !input.pressed() || !bounce_accepted {
+        if !input.pressed() {
+            if self.front.black_hold.is_active() {
+                let system = classify_system_input(input.scene());
+                self.route_front_black_key(system, false, input.source());
+            }
+            return true;
+        }
+        if !bounce_accepted {
             return true;
         }
         if self.ui.egui.as_ref().is_some_and(|egui| egui.is_menu_visible()) {
@@ -1867,10 +1930,15 @@ impl WinitApp {
         {
             return true;
         }
+        if self.route_front_black_key(system, true, input.source()) {
+            return true;
+        }
         let front_input = front_input_for(None, system)
             .or((self.front.stage() == Some(FrontStage::Title)).then_some(FrontInput::Confirm));
         if let Some(front_input) = front_input {
+            let stage = self.front.stage();
             self.apply_front_input(front_input);
+            self.start_front_list_hold(stage, front_input, input.source());
         }
         true
     }
@@ -2168,7 +2236,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_short_even_key_press_goes_back_and_a_long_one_exits_once() {
+    fn lists_past_the_mode_select_say_that_even_keys_go_back() {
+        assert_eq!(front_hint_key(FrontStage::ModeSelect), "front-mode-hint");
+        for stage in [FrontStage::PluginSelect, FrontStage::NonstopSelect, FrontStage::IrSets] {
+            assert_eq!(front_hint_key(stage), "front-list-hint");
+        }
+    }
+
+    #[test]
+    fn a_long_even_key_press_exits_once_and_a_short_one_is_reported_on_release() {
         use bmz_core::lane::Lane;
         let hold = Duration::from_millis(1000);
         let t0 = Instant::now();
@@ -2177,7 +2253,7 @@ mod tests {
         let mut black = BlackKeyHold::default();
         black.press(Lane::Key2, t0);
         assert!(!black.poll_due(t0 + Duration::from_millis(400), hold));
-        assert_eq!(black.release(Lane::Key2), BlackKeyRelease::Back);
+        assert_eq!(black.release(Lane::Key2), BlackKeyRelease::ShortPress);
         assert!(!black.is_active());
 
         // 長押し: 押し切ったら一度だけ終了。離しても「戻る」は出さない。

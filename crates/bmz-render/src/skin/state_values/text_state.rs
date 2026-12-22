@@ -680,6 +680,7 @@ pub(in crate::skin) fn lua_missing_number(ref_id: i32, state: &SkinDrawState) ->
         return Some(0);
     }
     (matches!(ref_id, 243..=249 | 380..=399 | 1163 | 1164)
+        || (SKIN_NUMBER_CHART_RADAR_FIRST..=SKIN_NUMBER_CHART_RADAR_LAST).contains(&ref_id)
         || matches!(
             SkinLaneValue::decode(ref_id),
             Some((SkinLaneValue::Notes | SkinLaneValue::Rank | SkinLaneValue::Bp, _))

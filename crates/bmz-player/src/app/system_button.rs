@@ -174,6 +174,7 @@ impl WinitApp {
             });
             if let Some(menu_input) = menu_input {
                 self.apply_quick_menu_input(menu_input);
+                self.start_quick_menu_hold(menu_input, input.source());
             }
             return true;
         }

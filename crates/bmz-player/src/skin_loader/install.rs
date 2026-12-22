@@ -902,6 +902,21 @@ pub fn install_decoded_source(
     Some(SkinDocumentTexture { source_id, texture, source_size })
 }
 
+/// 取り込み済みのテクスチャと Lua の状態から、描画に使う context を組み立てる。
+pub fn skin_context_from_decoded(
+    default_manifest: SkinManifest,
+    document: SkinDocument,
+    lua_runtime: Option<LuaSkinRuntime>,
+    document_textures: Vec<SkinDocumentTexture>,
+) -> SkinContext {
+    let mut context =
+        SkinContext::from_manifest_and_document(default_manifest, document, document_textures);
+    context.set_lua_draw_runtime(lua_runtime.map(|runtime| {
+        Arc::new(LuaSkinDrawRuntimeAdapter::new(runtime)) as Arc<dyn SkinLuaDrawRuntime>
+    }));
+    context
+}
+
 /// 取り込み済みのフォント/PNG から SkinContext を組み立てて scene context にセットする。
 ///
 /// プレイ中に `play7_files` などだけ変えた場合、`preserve_play_dynamic_timers` を true にすると
@@ -915,11 +930,8 @@ pub fn set_decoded_skin_context(
     document_textures: Vec<SkinDocumentTexture>,
     preserve_dynamic_timers: bool,
 ) {
-    let mut context =
-        SkinContext::from_manifest_and_document(default_manifest, document, document_textures);
-    context.set_lua_draw_runtime(lua_runtime.map(|runtime| {
-        Arc::new(LuaSkinDrawRuntimeAdapter::new(runtime)) as Arc<dyn SkinLuaDrawRuntime>
-    }));
+    let context =
+        skin_context_from_decoded(default_manifest, document, lua_runtime, document_textures);
     match kind {
         SkinKind::Play => {
             renderer.set_play_skin_context(context, preserve_dynamic_timers);

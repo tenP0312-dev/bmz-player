@@ -49,6 +49,7 @@ pub(super) struct SelectRuntimeState {
     /// LR2 select skins' embedded skin settings. Boxed to keep `WinitApp` small.
     pub(super) lr2_skin_settings: Box<super::select_lr2_skin_settings::Lr2SkinSettingsRuntime>,
     pub(super) select_distributions: RefCell<select_distribution::SelectDistributionRuntime>,
+    pub(super) select_radar: RefCell<super::select_radar::SelectRadarRuntime>,
     pub(super) difficulty_tables: Vec<DifficultyTableRecord>,
     pub(super) difficulty_table_memberships:
         RefCell<Option<super::difficulty_table_memberships::SelectedChartDifficultyTables>>,
@@ -328,6 +329,10 @@ pub(super) struct AppJobs {
     pub(super) pending_locale_refresh: bool,
     /// 通常表・rianIR表の取得channel、queue、progress、世代状態。
     pub(super) table_fetch: TableFetchRuntime,
+    /// ライバルに抜かれたお知らせの取得と表示待ち。
+    pub(super) ir_notices: super::ir_notices::IrNoticeRuntime,
+    /// 1曲ごとのおすすめの取り直し。
+    pub(super) ir_recommend: super::ir_recommend::RecommendRefresh,
     pub(super) song_scan: SongScanRuntime,
     pub(super) provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime,
     pub(super) pending_replay_import: Option<PendingReplayImport>,
@@ -404,6 +409,8 @@ pub(super) struct SkinRuntimeState {
     pub(super) default_skin_manifest: Option<SkinManifest>,
     /// skin decode/upload channel、共有cache、pending世代をまとめた非同期pipeline。
     pub(super) skin_pipeline: Box<SkinPipelineRuntime>,
+    /// 設定画面のスキンの見本。`skin_pipeline` とは何も共有しない。
+    pub(super) skin_preview: Box<super::skin_preview::SkinPreviewRuntime>,
     pub(super) skin_video_sources: HashMap<SkinKind, Vec<ActiveSkinVideoSource>>,
     pub(super) pending_skin_render_probe: Option<PendingSkinRenderProbe>,
     /// 直近 install をリクエストしたプレイスキンの key_mode と設定 fingerprint。

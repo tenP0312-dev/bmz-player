@@ -59,6 +59,7 @@ pub fn sample_select_scene() -> AppSceneSnapshot {
         bar_scroll_rows: None,
         selected_chart_id: Some(1),
         lane_note_counts: [None; bmz_core::lane::LANE_COUNT],
+        chart_radar: None,
         selected_score_date_sec: 0,
         last_played_at: None,
         fail_measure: None,

@@ -378,14 +378,16 @@ pub use decode::{
 };
 pub use install::{
     PreparedSource, SkinUploadStats, UploadedSkin, install_decoded_font, install_decoded_skin,
-    install_decoded_source, set_decoded_skin_context, upload_decoded_skin,
-    upload_decoded_skin_with_texture_cache,
+    install_decoded_source, set_decoded_skin_context, skin_context_from_decoded,
+    upload_decoded_skin, upload_decoded_skin_with_texture_cache,
 };
 pub(crate) use path::RANDOM_FILE_SELECTION;
 
 use cache::*;
-pub(crate) use decode::decode_beatoraja_skin_request_cancellable;
 use decode::*;
+pub(crate) use decode::{
+    SkinDecodeScope, decode_beatoraja_skin_request_cancellable, decode_skin_request_scoped,
+};
 use install::*;
 use path::*;
 

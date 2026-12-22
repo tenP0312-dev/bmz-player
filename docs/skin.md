@@ -1671,6 +1671,49 @@ Luaのruntime callbackでは`main_state.number("bmz_lane_notes_key1")`または`
 
 JSONでは、1Pスクラッチのランクを `text[].value: "bmz_lane_rank_scratch"`、KEY1のEX RATEを `text[].value: "bmz_lane_ex_rate_key1"`、KEY1のBPを `text[].numberRef: 20263` で表示できます。Luaでは `main_state.text("bmz_lane_rank_scratch")`、`main_state.text("bmz_lane_ex_rate_key1")`、`main_state.number("bmz_lane_bp_key1")` で同じ値を取得できます。
 
+## Selectの譜面傾向レーダー
+
+Arena oraja互換の機能です。Selectで、選んだ譜面の傾向を6個の数値と六角形で表示できます。JSONとLuaの両方で使えます。
+
+| 数値ref | 名前 | 値の計算 | 100になる基準 |
+|---:|---|---|---:|
+| 1330 | NOTES | 総ノーツ / 秒 | 12 |
+| 1331 | PEAK | 1秒ごとの区切りの最大ノーツ数 | 25 |
+| 1332 | SCRATCH | 皿のノーツ / 総ノーツ | 0.15 |
+| 1333 | SOFLAN | 最大BPM / 最小BPM − 1 | 1 |
+| 1334 | CHARGE | LNの要素数 / 総ノーツ | 0.2 |
+| 1335 | CHORD | 2つ以上の同時押しに含まれるノーツ / 総ノーツ | 0.5 |
+
+値は0〜200に丸めた整数です。この番号は数値refで、optionの1330〜1335（リザルトの自己ベスト更新）とは別です。
+
+- ノーツの数え方は曲ライブラリの解析と同じです。地雷、不可視ノーツ、FREE ZONEは数えません。
+- LNは始点を1個と数え、CN / HCNは終端も1個と数えます。CHARGEの分子と総ノーツは同じ数え方です。
+  LNの種類は譜面の指定（未指定はLN）を使い、プレイ設定の[LNモード](ln.md)は反映しません。
+- NOTESの秒数は、譜面の先頭から最後に数えるノーツまでです。長さが0なら0です。
+- SOFLANは停止を含めず、0以下のBPMは無視します。
+- CHORDは皿を含め、時刻が同じノーツを同時押しとします。
+- `#RANDOM`は曲ライブラリの取り込みと同じ固定の分岐で計算します。RANDOMなどのプレイ設定は反映しません。
+
+値は曲DBに保存しません。今の選曲スキンがレーダーを使うときだけ計算します。
+スキンを描く中で`radargraph`を描くか、数値1330〜1335を読むと（Luaの実行中の`main_state.number()`を含む）、
+「使う」と記録します。スキンを替えると記録を消します。使わないスキンでは譜面を読まず、スレッドも作りません。
+記録後は、選択を150 ms保ったあとに別スレッドで譜面を読んで計算し、直近256譜面分を覚えます。
+そのため最初の数フレームは値がありません。
+計算が終わるまで、曲以外の行、読めない譜面、Select以外の画面では値がありません。
+値がない間は数値部品と六角形を表示せず、Luaの`main_state.number()`は`-2147483648`を返します。
+
+`radargraph[]`は`id`と`color`（16進、既定は`ff0000`）を指定します。destinationの矩形の中心から、
+上から時計回りにNOTES / PEAK / SCRATCH / SOFLAN / CHARGE / CHORDの6軸を取り、長さを値 / 200とした
+塗りつぶしの六角形を描きます（200で矩形の端）。不透明度は50%で、destinationの色とalphaも掛かります。
+`blend: 2`は加算、それ以外は通常の合成です。destinationの回転は反映しません。
+
+```json
+{
+  "radargraph": [{ "id": "radar", "color": "00c0ff" }],
+  "destination": [{ "id": "radar", "dst": [{ "x": 100, "y": 100, "w": 300, "h": 300 }] }]
+}
+```
+
 ## Playのノート分布グラフ
 
 Playの`judgegraph`は、beatorajaの`SkinNoteDistributionGraph`と同じく1秒ごとのbucketを積み上げます。
@@ -2635,6 +2678,19 @@ beatorajaには対応するskin typeが無いため、BMZ専用skinとして扱�
 beatorajaが将来の拡張で使うかもしれない`19` / `20`と、BMZのplay用`21..24`を避け、画面用の
 BMZ独自typeは`30`から割り当てます。
 
+## 設定画面のスキンの見本（BMZ拡張）
+
+「BMZ メニュー → スキン」は、タイトル・モード選択・決定の見本を出します（[Issue #305](https://github.com/tenP0312-dev/bmz-player/issues/305)）。
+実際の画面とは別に読み込んで小さいテクスチャ（960×540以内、毎秒30回まで）へ描きます。
+
+- 読み込みの世代、document・画像のキャッシュ、テクスチャID、フォントID（`preview:`で始まる）、Luaのランタイムと書き込みファイルは、すべて見本専用です。ページを閉じると解放します。
+- Luaの`audio_*`、音量変更、イベントの要求は捨てます。declarativeな音は読みません。
+- 値はメモリ内の固定の仮データです。プレイヤー名は`PLAYER`、IR名とライバル名は空、統計は0です。曲DB・スコアDB・IR・プロフィール名は読みません。
+  決定は架空の曲（`SAMPLE SONG`、7K、ANOTHER 12、1500ノーツ、BPM 150）で、STAGEFILEとBANNERはありません。5秒ごとに最初から流し直します。
+  タイトル・モード選択の項目はすべて選べる状態で、モード選択はカーソルが順に動きます。
+- 動画は最初の絵だけを描きます。`deferredSources`の画像とAmbient背景は描きません。
+- スキンがロード時と描画時に読む画面の大きさには、見本の大きさではなく実際の描画先の大きさを渡します。
+
 ## タイトル・モード選択スキン（BMZ拡張）
 
 起動後の「タイトル → モード選択」（[Issue #126](https://github.com/tenP0312-dev/bmz-player/issues/126)）を
@@ -2671,7 +2727,7 @@ JSON / Luaスキンで描けます。beatoraja / LR2には無い画面なので�
 | option | `bmz_front_item_N_selected` | 21019+N | 項目Nにカーソルがある（選べる項目だけ） |
 | text | `bmz_front_version` | 21000 | バージョン（例: `v0.5.5`） |
 | text | `bmz_front_notice` | 21001 | 断った理由（アリーナにログインしていない等。無ければ空） |
-| text | `bmz_front_press_any` / `bmz_front_hint` / `bmz_front_heading` | 21002 / 21003 / 21004 | 「ボタンを押してください」/ 操作の案内 / 見出し |
+| text | `bmz_front_press_any` / `bmz_front_hint` / `bmz_front_heading` | 21002 / 21003 / 21004 | 「ボタンを押してください」/ 操作の案内（偶数鍵の働きは画面で変わる） / 見出し |
 | text | `bmz_front_item_N_label` | 21009+N | 項目の名前 |
 | text | `bmz_front_item_N_description` | 21019+N | 項目の説明（1行） |
 | text | `bmz_front_item_N_status` | 21029+N | 選べない理由（「準備中」等。選べるときは空） |

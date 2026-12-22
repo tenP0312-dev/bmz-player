@@ -4,6 +4,7 @@ mod catalog;
 mod definitions;
 mod lr2;
 mod paths;
+mod preview;
 mod qwilight;
 mod slots;
 mod view;
@@ -15,6 +16,7 @@ pub(crate) use lr2::{
     lr2_skin_item_choices, lr2_skin_items,
 };
 pub(super) use paths::*;
+pub(crate) use preview::{SkinPreviewStatus, SkinPreviewTarget, SkinPreviewView};
 pub(super) use qwilight::*;
 pub(super) use slots::*;
 pub(super) use view::*;

@@ -142,6 +142,7 @@ pub(in crate::ui) fn build_skin_panel(
             request_skin_reload(&mut reload, editor.slot, true);
         }
     });
+    preview::build_skin_preview(ui, &mut skin.hide_preview, editor.slot, text);
     if editor.slot != previous_slot {
         let search = ui.ctx().data_mut(|data| {
             data.get_temp(egui::Id::new(("skin_preferences", editor.slot))).unwrap_or_default()

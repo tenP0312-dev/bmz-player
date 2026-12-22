@@ -5,8 +5,7 @@
 
 use serde_json::{Map, Value};
 
-use super::{BmsIrClient, parse_player_id};
-use crate::ir::http_error::{parse_retry_after_seconds, retry_after_header};
+use super::BmsIrClient;
 
 /// ゲーム内に出すフォルダ。
 pub(crate) const FOLDER_KEYS: &[&str] =
@@ -271,25 +270,9 @@ impl BmsIrClient {
         game_token: &str,
         payload: Value,
     ) -> Result<Value, SiteSettingsError> {
-        let player_id = parse_player_id(player_id).map_err(|_| SiteSettingsError::SignIn)?;
-        let mut body = match payload {
-            Value::Object(object) => object,
-            _ => Map::new(),
-        };
-        body.insert("player_id".to_string(), Value::from(player_id));
-        body.insert("game_token".to_string(), Value::from(game_token));
-        let endpoint = self.endpoint(path).map_err(|_| SiteSettingsError::Network)?;
-        let response = self
-            .http
-            .post(endpoint)
-            .json(&Value::Object(body))
-            .send()
-            .await
-            .map_err(|_| SiteSettingsError::Network)?;
-        let status = response.status().as_u16();
-        let retry_after = retry_after_header(&response);
-        let bytes = response.bytes().await.map_err(|_| SiteSettingsError::Network)?;
-        let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        let response = self.post_raw(path, player_id, game_token, Some(payload)).await?;
+        let (status, retry_after_seconds, json) =
+            (response.status, response.retry_after_seconds, response.json);
         match status {
             200..=299 if json.is_object() && json.get("ok") != Some(&Value::Bool(false)) => {
                 Ok(json)
@@ -311,9 +294,7 @@ impl BmsIrClient {
                         .cloned(),
                 })
             }
-            429 => Err(SiteSettingsError::RateLimited {
-                retry_after_seconds: retry_after.as_deref().and_then(parse_retry_after_seconds),
-            }),
+            429 => Err(SiteSettingsError::RateLimited { retry_after_seconds }),
             503 => Err(SiteSettingsError::Busy),
             status => Err(SiteSettingsError::Server { status }),
         }

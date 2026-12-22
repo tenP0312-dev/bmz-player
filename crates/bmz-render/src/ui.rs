@@ -58,6 +58,19 @@ impl EguiPainter {
         }
     }
 
+    /// 描画先テクスチャを egui の画像として登録する。
+    pub(crate) fn register_texture(
+        &mut self,
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+    ) -> egui::TextureId {
+        self.renderer.register_native_texture(device, view, wgpu::FilterMode::Linear)
+    }
+
+    pub(crate) fn free_texture(&mut self, id: egui::TextureId) {
+        self.renderer.free_texture(&id);
+    }
+
     /// `encoder` に egui の描画コマンドを記録する。
     ///
     /// 事前に `update_textures` を呼んでおくこと。既存のゲーム描画パスの後・

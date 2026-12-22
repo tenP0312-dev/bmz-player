@@ -16,6 +16,8 @@ mod cases_02;
 mod cases_03;
 #[path = "lua/cases_04.rs"]
 mod cases_04;
+#[path = "lua/chart_radar.rs"]
+mod chart_radar;
 #[path = "lua/custom_timers.rs"]
 mod custom_timers;
 #[path = "lua/events.rs"]

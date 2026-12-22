@@ -362,3 +362,23 @@ fn mesh_gpu_interpolates_uv_perspective_correctly_from_w() {
     );
     assert!(close(pixel(&rgba, 50, 50), [0, 255, 0, 255]), "{:?}", pixel(&rgba, 50, 50));
 }
+
+#[test]
+#[ignore = "requires an offscreen GPU adapter"]
+fn mesh_gpu_fills_with_vertex_color_on_the_built_in_white_texture() {
+    let mut renderer = Renderer::default();
+    renderer.attach_offscreen(SurfaceSize { width: 100, height: 100 }).unwrap();
+    // `radargraph` は texture 0（組み込みの 1x1 の白）を頂点の色で塗る。
+    let rgba = render(
+        &mut renderer,
+        Color::rgb(0.0, 0.0, 1.0),
+        vec![mesh_command(
+            0,
+            MeshBlendMode::Normal,
+            false,
+            quad(HALF, [1.0, 0.0, 0.0, 0.5], [0.0; 4]),
+        )],
+    );
+    assert!(close(pixel(&rgba, 50, 50), [128, 0, 128, 255]), "{:?}", pixel(&rgba, 50, 50));
+    assert_eq!(pixel(&rgba, 10, 10), [0, 0, 255, 255]);
+}

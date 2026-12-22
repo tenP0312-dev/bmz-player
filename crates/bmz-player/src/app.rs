@@ -194,6 +194,7 @@ use bmz_render::skin::{
 
 mod app_support;
 mod arena_flow;
+mod front_hold;
 mod front_menu;
 mod front_menu_ir;
 mod mouse_scratch;
@@ -232,6 +233,8 @@ mod input_resolve;
 mod input_runtime;
 mod integration_support;
 mod integrations;
+mod ir_notices;
+mod ir_recommend;
 mod keyboard;
 mod maintenance;
 mod meta_image_animation;
@@ -335,6 +338,7 @@ mod select_ir_battle_preview;
 mod select_key_bindings;
 mod select_list_loader;
 mod select_lr2_skin_settings;
+mod select_radar;
 #[path = "app/select_random_mix.rs"]
 mod select_random_mix;
 mod select_row_banners;
@@ -362,6 +366,7 @@ mod text_input;
 pub(crate) use skin_lua_effects::set_audio_mix_volume;
 mod skin_options;
 mod skin_pipeline;
+mod skin_preview;
 mod skin_runtime_types;
 mod skin_video;
 mod skin_workers;
@@ -480,6 +485,8 @@ enum AppUserEvent {
     },
     CourseLinkRepair,
     TableFetch,
+    /// BMS-IR の背景の取得が終わった。
+    IrBackground,
     RivalSync,
     IrManual,
     VideoExportFinished,

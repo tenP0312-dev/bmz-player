@@ -350,6 +350,7 @@ impl WinitApp {
     }
 
     pub(in crate::app) fn invalidate_select_distributions(&mut self) {
+        self.select.select_radar.borrow_mut().invalidate();
         self.select
             .select_distributions
             .borrow_mut()

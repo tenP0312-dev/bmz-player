@@ -8,6 +8,9 @@ use crate::paths::AppPaths;
 /// スキン設定。スキンはプロファイルごとに切り替えられる。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SkinConfig {
+    /// 設定画面のスキンの見本を出さない。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_preview: bool,
     /// Explicit per-entry grants. Legacy path strings alone grant no access.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub external_access: BTreeMap<String, SkinAccessGrant>,
@@ -443,6 +446,7 @@ impl SkinConfig {
 
     pub(super) fn persisted_eq(&self, other: &Self) -> bool {
         let Self {
+            hide_preview,
             external_access,
             select,
             decide,
@@ -523,7 +527,8 @@ impl SkinConfig {
             course_result_files,
             history,
         } = self;
-        *external_access == other.external_access
+        *hide_preview == other.hide_preview
+            && *external_access == other.external_access
             && *select == other.select
             && *decide == other.decide
             && *title == other.title
@@ -655,6 +660,9 @@ pub struct IrConfig {
     /// 別のアカウントへログインし直すと OFF になる。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub follow_site_settings_account: String,
+    /// ライバルに抜かれたお知らせを BMS-IR へ聞く。OFF の間は聞かない。
+    #[serde(default)]
+    pub notify_rival_beats: bool,
 }
 
 /// BMS-IR fork: the only provider slot. Other providers are not representable.
@@ -673,6 +681,7 @@ impl Default for IrConfig {
             prefetch_global_ranking_on_score_submit: true,
             prefetch_rival_ranking_on_score_submit: true,
             follow_site_settings_account: String::new(),
+            notify_rival_beats: false,
         }
     }
 }

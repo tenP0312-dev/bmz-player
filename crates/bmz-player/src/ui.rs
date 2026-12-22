@@ -140,6 +140,7 @@ mod download_task_list;
 mod downloads;
 mod fonts;
 mod ir_manual_ui;
+mod ir_site_state;
 mod ir_state;
 mod menu;
 mod model;

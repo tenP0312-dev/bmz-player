@@ -30,6 +30,7 @@ use super::types::{
 mod ghost;
 mod ranking_list;
 mod register;
+pub(crate) mod site_settings;
 #[cfg(test)]
 pub(crate) mod test_server;
 
@@ -109,6 +110,9 @@ struct BmsIrTablesResponse {
     complete: Option<bool>,
     #[serde(default)]
     truncated: Option<bool>,
+    /// サイトの設定に従った応答か。`follow_settings` に対応していないサーバーは返さない。
+    #[serde(default)]
+    settings_applied: Option<Value>,
 }
 
 pub fn is_bms_ir_provider(provider: &str) -> bool {
@@ -457,13 +461,19 @@ impl BmsIrClient {
         &self,
         player_id: &str,
         game_token: &str,
+        follow_settings: bool,
     ) -> Result<Vec<RianTableResource>> {
+        // OFF のときは、対応前と同じ本文にする。
+        let mut body = serde_json::Map::new();
+        if follow_settings {
+            body.insert("follow_settings".to_string(), Value::Bool(true));
+        }
         let response: BmsIrTablesResponse = self
             .post_authenticated(
                 "/api/bmz-player/v1/tables",
                 player_id,
                 game_token,
-                Value::Object(Default::default()),
+                Value::Object(body),
                 "BMS-IR tables fetch",
             )
             .await?;
@@ -474,6 +484,10 @@ impl BmsIrClient {
             "BMS-IR tables",
         )?;
         validate_table_resources(&response.data)?;
+        if follow_settings {
+            let applied = response.settings_applied == Some(Value::Bool(true));
+            tracing::info!(applied, "fetched BMS-IR tables following the site settings");
+        }
         Ok(response.data)
     }
 
@@ -1333,7 +1347,7 @@ mod tests {
         assert!(not_modified.not_modified);
         let _ = requests.recv().unwrap();
 
-        assert!(client.fetch_tables("123", "token").await.unwrap().is_empty());
+        assert!(client.fetch_tables("123", "token", false).await.unwrap().is_empty());
         assert!(requests.recv().unwrap().starts_with("POST /api/bmz-player/v1/tables HTTP/1.1"));
 
         let history = client
@@ -1395,7 +1409,7 @@ mod tests {
         let (base_url, _requests) = spawn_mock_server(vec![ok(r#"{"error":"upstream failed"}"#)]);
         let client =
             BmsIrClient::new_with_timeout(&base_url, std::time::Duration::from_secs(2)).unwrap();
-        assert!(client.fetch_tables("123", "token").await.is_err());
+        assert!(client.fetch_tables("123", "token", false).await.is_err());
 
         let invalid_table = r#"{
             "data":[{"id":"table-1","attributes":{"name":"Table","folders":[{
@@ -1405,20 +1419,20 @@ mod tests {
         let (base_url, _requests) = spawn_mock_server(vec![ok(invalid_table)]);
         let client =
             BmsIrClient::new_with_timeout(&base_url, std::time::Duration::from_secs(2)).unwrap();
-        assert!(client.fetch_tables("123", "token").await.is_err());
+        assert!(client.fetch_tables("123", "token", false).await.is_err());
 
         let (base_url, _requests) =
             spawn_mock_server(vec![ok(r#"{"data":[],"error":"partial failure"}"#)]);
         let client =
             BmsIrClient::new_with_timeout(&base_url, std::time::Duration::from_secs(2)).unwrap();
-        assert!(client.fetch_tables("123", "token").await.is_err());
+        assert!(client.fetch_tables("123", "token", false).await.is_err());
 
         let (base_url, _requests) =
             spawn_mock_server(vec![ok(r#"{"rivals":[]}"#), ok(r#"{"data":[]}"#)]);
         let client =
             BmsIrClient::new_with_timeout(&base_url, std::time::Duration::from_secs(2)).unwrap();
         assert!(client.get_rivals("123", "token").await.unwrap().rivals.is_empty());
-        assert!(client.fetch_tables("123", "token").await.unwrap().is_empty());
+        assert!(client.fetch_tables("123", "token", false).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -1431,7 +1445,7 @@ mod tests {
             BmsIrClient::new_with_timeout(&base_url, std::time::Duration::from_secs(2)).unwrap();
 
         assert!(client.get_rivals("123", "token").await.is_err());
-        assert!(client.fetch_tables("123", "token").await.is_err());
+        assert!(client.fetch_tables("123", "token", false).await.is_err());
     }
 
     #[tokio::test]
@@ -1560,5 +1574,32 @@ mod tests {
             Some("9999"),
         );
         assert_eq!(retry_delay_for_error(&excessive, 0), Some(std::time::Duration::from_secs(300)));
+    }
+
+    #[tokio::test]
+    async fn tables_body_changes_only_when_following_the_site() {
+        use super::test_server::{Reply, spawn_server};
+        let reply = || Reply { status: "200 OK", headers: &[], body: r#"{"data":[]}"# };
+        let followed = Reply {
+            status: "200 OK",
+            headers: &[],
+            body: r#"{"data":[],"settings_applied":true,"settings_version":"v1","pending":["rivals"],"future":1}"#,
+        };
+        let (url, requests) = spawn_server(vec![reply(), followed, reply()]);
+        let client = BmsIrClient::for_test(&url).unwrap();
+        let body = |request: String| -> Value {
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+        };
+        let plain = serde_json::json!({"player_id": 42, "game_token": "token"});
+
+        client.fetch_tables("42", "token", false).await.unwrap();
+        assert_eq!(body(requests.recv().unwrap()), plain);
+        client.fetch_tables("42", "token", true).await.unwrap();
+        assert_eq!(
+            body(requests.recv().unwrap()),
+            serde_json::json!({"player_id": 42, "game_token": "token", "follow_settings": true})
+        );
+        // 対応していないサーバーは項目を返さないだけで、同じように取れる。
+        client.fetch_tables("42", "token", true).await.unwrap();
     }
 }

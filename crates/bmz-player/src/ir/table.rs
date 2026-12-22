@@ -96,6 +96,7 @@ pub async fn fetch_account_tables(
     identity: &RianTableIdentity,
     profile_root: &std::path::Path,
     fetched_at: i64,
+    follow_settings: bool,
 ) -> Result<Vec<FetchedDifficultyTable>> {
     let resources = if crate::ir::bms_ir::is_bms_ir_provider(&identity.provider_key) {
         let credentials = crate::ir::sync::ensure_fresh_credentials(
@@ -106,7 +107,7 @@ pub async fn fetch_account_tables(
         )
         .await?;
         crate::ir::bms_ir::BmsIrClient::new(&identity.base_url)?
-            .fetch_tables(&credentials.account_id, &credentials.access_token)
+            .fetch_tables(&credentials.account_id, &credentials.access_token, follow_settings)
             .await?
     } else {
         RianIrClient::new(&identity.base_url)?.fetch_tables(&identity.account_id).await?

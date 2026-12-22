@@ -1052,6 +1052,9 @@ impl WinitApp {
         if output.apply_audio_output {
             self.reopen_audio_output();
         }
+        if let Some(pending) = output.ir_site_settings_saved {
+            self.apply_ir_site_settings_saved(pending);
+        }
         if !output.table_fetch_urls.is_empty() {
             self.spawn_table_fetches(output.table_fetch_urls, "egui table fetch".to_string());
         }

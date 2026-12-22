@@ -1,5 +1,8 @@
 use super::*;
 
+/// IR がフォルダを作り直す時間を見込んだ待ち時間。
+const IR_SITE_SETTINGS_FOLLOWUP_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
 impl WinitApp {
     pub(in crate::app) fn spawn_table_fetch(&mut self, url: String) {
         self.spawn_table_fetches(vec![url], "table fetch".to_string());
@@ -134,6 +137,8 @@ impl WinitApp {
         let event_proxy = self.event_proxy.clone();
         let worker_identity = identity.clone();
         let worker_profile_root = self.boot.profile_paths.root_dir.clone();
+        let follow_settings = self.boot.profile_config.ir.follows_site_settings();
+        self.jobs.table_fetch.rian_follow_settings = follow_settings;
         let mut maintenance_allowed = self.jobs.maintenance_select_tx.subscribe();
         thread::Builder::new()
             .name("rian-table-fetch".to_string())
@@ -156,6 +161,7 @@ impl WinitApp {
                                 &worker_identity,
                                 &worker_profile_root,
                                 fetched_at,
+                                follow_settings,
                             ) => RianTableFetchOutcome::Completed(result),
                         }
                     }),
@@ -254,6 +260,11 @@ impl WinitApp {
         if self.jobs.table_fetch.pending_rian.is_some() {
             return;
         }
+        if self.jobs.table_fetch.rian_followup_at.is_some_and(|at| Instant::now() >= at) {
+            self.jobs.table_fetch.rian_followup_at = None;
+            self.refetch_ir_tables();
+            return;
+        }
         if self
             .jobs
             .table_fetch
@@ -275,9 +286,33 @@ impl WinitApp {
         self.spawn_rian_table_fetch(manual);
     }
 
+    /// 設定を変えた後の取り直し。取得中の古い結果は捨て、すぐに取り直す
+    /// （Select 以外では次の Select まで待つ）。
+    pub(in crate::app) fn refetch_ir_tables(&mut self) {
+        let table_fetch = &mut self.jobs.table_fetch;
+        table_fetch.rian_generation = table_fetch.rian_generation.wrapping_add(1);
+        table_fetch.pending_rian = None;
+        table_fetch.rian_last_started_at = None;
+        self.spawn_rian_table_fetch(true);
+    }
+
+    /// サイトの設定を保存した後の取り直し。作り直し中なら少し後にもう1回だけ取り直す。
+    pub(in crate::app) fn apply_ir_site_settings_saved(&mut self, pending: bool) {
+        self.jobs.table_fetch.rian_followup_at =
+            pending.then(|| Instant::now() + IR_SITE_SETTINGS_FOLLOWUP_DELAY);
+        self.refetch_ir_tables();
+    }
+
     pub(in crate::app) fn reconcile_rian_table_identity(&mut self) {
         let next = RianTableIdentity::from_ir_config(&self.boot.profile_config.ir);
         if next == self.jobs.table_fetch.rian_identity {
+            let follow = self.boot.profile_config.ir.follows_site_settings();
+            if follow != self.jobs.table_fetch.rian_follow_settings {
+                self.jobs.table_fetch.rian_follow_settings = follow;
+                if self.first_frame_startup_completed {
+                    self.refetch_ir_tables();
+                }
+            }
             return;
         }
         // Serialize old-account removal after an already admitted commit. In
@@ -299,6 +334,7 @@ impl WinitApp {
         self.jobs.table_fetch.rian_next_refresh_at = None;
         self.jobs.table_fetch.rian_refresh_queued = false;
         self.jobs.table_fetch.rian_refresh_manual = false;
+        self.jobs.table_fetch.rian_followup_at = None;
 
         if let Some(previous) = &previous {
             self.jobs.table_fetch.pending_store = Some(PendingTableStore::cleanup(

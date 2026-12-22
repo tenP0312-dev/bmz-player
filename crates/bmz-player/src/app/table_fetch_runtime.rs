@@ -55,6 +55,10 @@ pub(super) struct TableFetchRuntime {
     completed_previous_batches: usize,
     pub(super) rian_identity: Option<RianTableIdentity>,
     pub(super) rian_generation: u64,
+    /// 直近に反映した「サイトの設定に合わせる」。変わったら取り直す。
+    pub(super) rian_follow_settings: bool,
+    /// IR がフォルダを作り直している間に保存した場合の、1回だけの取り直し。
+    pub(super) rian_followup_at: Option<Instant>,
     pub(super) pending_rian: Option<Receiver<RianTableFetchWorkerResult>>,
     pub(super) rian_last_started_at: Option<Instant>,
     pub(super) rian_next_refresh_at: Option<Instant>,
@@ -76,6 +80,8 @@ impl TableFetchRuntime {
             completed_previous_batches: 0,
             rian_identity,
             rian_generation: 0,
+            rian_follow_settings: false,
+            rian_followup_at: None,
             pending_rian: None,
             rian_last_started_at: None,
             rian_next_refresh_at: None,

@@ -1,3 +1,4 @@
+use super::ir_site::build_ir_site_section;
 use super::*;
 
 pub(in crate::ui::profile_panel) fn build_profile_ir_section(
@@ -384,6 +385,14 @@ pub(in crate::ui::profile_panel) fn build_profile_ir_section(
                 ir_login.remove_provider_form(index);
                 ir_device_key.remove_provider(index);
             }
+            section.save_clicked |= build_ir_site_section(
+                ui,
+                text,
+                ir_login,
+                &mut profile.ir,
+                profile_root,
+                unrestricted,
+            );
             build_ir_bulk_operations(ui, &profile.ir, ir_manual, text);
         });
 }

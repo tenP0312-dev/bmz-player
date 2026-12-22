@@ -16,10 +16,17 @@ pub const OFFSET_RANGE: (i32, i32) = (-100, 100);
 /// 重ね表示の幅（画面に対する%）。
 pub const OVERLAY_WIDTH_RANGE: (u32, u32) = (5, 100);
 
-/// 一時録画の幅の上限（これより広い映像は縮めて録る）。
-pub const RECORD_WIDTH_RANGE: (u32, u32) = (160, 1280);
+/// 一時録画の幅の上限（これより広い映像は縮めて録る）。最大はカメラの幅の最大と同じで、縮めずに録る。
+pub const RECORD_WIDTH_RANGE: (u32, u32) = (160, WIDTH_RANGE.1);
 /// 一時録画のJPEG品質（%）。
 pub const RECORD_QUALITY_RANGE: (u32, u32) = (30, 95);
+
+/// 一時録画の既定値（幅の上限、JPEG品質）。
+const RECORD_DEFAULTS: (u32, u32) = (RECORD_WIDTH_RANGE.1, 90);
+/// 前の既定値（[`RECORD_DEFAULTS_REVISION`] が 0 の設定ファイルに書かれている）。
+const OLD_RECORD_DEFAULTS: (u32, u32) = (640, 70);
+/// 一時録画の既定値の版。上げるときは [`HandCameraConfig::migrate_record_defaults`] も直す。
+const RECORD_DEFAULTS_REVISION: u32 = 1;
 
 /// 設定画面に出す、よく使う大きさと FPS。
 pub const COMMON_SIZES: [(u32, u32); 5] =
@@ -91,6 +98,9 @@ pub struct HandCameraConfig {
     pub record_max_width: u32,
     /// 一時録画のJPEG品質（%）。
     pub record_quality_percent: u32,
+    /// 一時録画の既定値の版。項目が無い設定ファイルは 0（前の既定値で保存された可能性がある）。
+    #[serde(default)]
+    pub record_defaults_revision: u32,
 }
 
 impl Default for HandCameraConfig {
@@ -118,13 +128,31 @@ impl Default for HandCameraConfig {
             overlay_width_percent: 22,
             overlay_opacity_percent: 100,
             record_enabled: true,
-            record_max_width: 640,
-            record_quality_percent: 70,
+            record_max_width: RECORD_DEFAULTS.0,
+            record_quality_percent: RECORD_DEFAULTS.1,
+            record_defaults_revision: RECORD_DEFAULTS_REVISION,
         }
     }
 }
 
 impl HandCameraConfig {
+    /// 前の既定値のまま保存された一時録画の設定を、今の既定値へ置き換える（読み込み時に1回）。
+    ///
+    /// 設定ファイルには全項目が書かれるため、前の既定値と同じ値を自分で選んだ場合は区別できず、
+    /// それも置き換える。版を書き込むので、置き換えた後に選び直した値は変えない。
+    pub fn migrate_record_defaults(&mut self) {
+        if self.record_defaults_revision >= RECORD_DEFAULTS_REVISION {
+            return;
+        }
+        if self.record_max_width == OLD_RECORD_DEFAULTS.0 {
+            self.record_max_width = RECORD_DEFAULTS.0;
+        }
+        if self.record_quality_percent == OLD_RECORD_DEFAULTS.1 {
+            self.record_quality_percent = RECORD_DEFAULTS.1;
+        }
+        self.record_defaults_revision = RECORD_DEFAULTS_REVISION;
+    }
+
     /// すべての値を範囲内へ丸めた設定。
     pub fn normalized(&self) -> Self {
         let clamp = |value: u32, (low, high): (u32, u32)| value.clamp(low, high);
@@ -310,9 +338,39 @@ mod tests {
             ..Default::default()
         }
         .normalized();
-        assert_eq!((wild.record_max_width, wild.record_quality_percent), (1280, 30));
+        assert_eq!((wild.record_max_width, wild.record_quality_percent), (1920, 30));
         let config = HandCameraConfig { record_quality_percent: 500, ..Default::default() };
         assert_eq!(config.recorder_config().quality, 95);
+    }
+
+    #[test]
+    fn recording_defaults_match_the_camera_and_the_recorder() {
+        let config = HandCameraConfig::default();
+        assert_eq!(config.recorder_config(), bmz_camera::RecorderConfig::default());
+        assert_eq!((config.record_max_width, config.record_quality_percent), (1920, 90));
+    }
+
+    #[test]
+    fn saved_old_recording_defaults_move_to_the_new_ones() {
+        let load = |text: &str| {
+            let mut config: HandCameraConfig = toml::from_str(text).unwrap();
+            config.migrate_record_defaults();
+            (config.record_max_width, config.record_quality_percent)
+        };
+        // 版の無いファイルで前の既定値のままなら、新しい既定値にする。
+        assert_eq!(load("record_max_width = 640\nrecord_quality_percent = 70\n"), (1920, 90));
+        // 自分で変えた値は変えない（項目ごと）。
+        assert_eq!(load("record_max_width = 1280\nrecord_quality_percent = 95\n"), (1280, 95));
+        assert_eq!(load("record_max_width = 800\nrecord_quality_percent = 70\n"), (800, 90));
+        // 項目が無ければ新しい既定値。
+        assert_eq!(load("enabled = true\n"), (1920, 90));
+        // 版があるファイルは、前の既定値と同じでも自分で選んだ値として残す。
+        let chosen = HandCameraConfig {
+            record_max_width: 640,
+            record_quality_percent: 70,
+            ..Default::default()
+        };
+        assert_eq!(load(&toml::to_string(&chosen).unwrap()), (640, 70));
     }
 
     #[test]

@@ -41,7 +41,7 @@ impl WinitApp {
                 AppSceneKind::Result => self.renderer.result_skin_cursor_drawn(),
                 _ => false,
             };
-        let visible = !self.ui.focused || (active && !drawn);
+        let visible = !self.ui.focused || (active && !drawn && !self.mouse_scratch.capturing());
         if visible != self.ui.cursor_visible {
             if let Some(window) = &self.window {
                 window.set_cursor_visible(visible);
@@ -278,6 +278,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 if !egui_consumed {
                     self.route_select_slider_drag();
                 }
+                self.route_mouse_scratch_motion(position);
             }
             WindowEvent::CursorLeft { .. } => {
                 clear_window_cursor_state(
@@ -453,6 +454,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 self.poll_keyboard();
                 self.reconcile_keyboard_modifier_releases();
                 self.consume_captured_gamepad_events();
+                self.advance_mouse_scratch();
                 self.sync_keyboard_boundary();
                 if !self.viewer_waiting {
                     if !self.select_navigation_pending() {

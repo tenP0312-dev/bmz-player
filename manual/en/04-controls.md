@@ -42,6 +42,8 @@ Choose PNG (default) or JPEG with **File format** in Settings → **Integrations
 
 Turn on **Screenshot sound** in Settings → **Integrations** to play a sound when you take a screenshot (off by default). Change the volume with **Screenshot sound volume**. The sound is `screenshot.wav` in the system sound set; nothing plays if it is missing.
 
+Without a controller, you can turn the scratch with the mouse during play: set **Mouse scratch** in Settings → **Input** → **Analog scratch** (off by default) to up/down or left/right. Tune it with **Distance to start** and **Stop time to release**. It does nothing while the BMZ Menu is open or the window is not focused.
+
 ## Title and mode select
 
 When you start BMZ Player, the title screen comes first, then mode select.

@@ -1,4 +1,6 @@
 use super::*;
+use crate::config::profile_config::MouseScratchMode;
+use crate::input::winit::{MOUSE_SCRATCH_DEVICE_ID, mouse_scratch_control_name};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum InheritError {
@@ -105,6 +107,7 @@ pub fn lane_binding_for_key_mode_with_slots(
     slots: GamepadSlotMap,
 ) -> Result<LaneBinding, InheritError> {
     let bindings = resolve_play_bindings(input, key_mode)?;
+    let mouse = key_mode.active_lanes().contains(&Lane::Scratch);
     Ok(LaneBinding {
         entries: bindings
             .into_iter()
@@ -121,8 +124,27 @@ pub fn lane_binding_for_key_mode_with_slots(
                     scratch_direction: scratch_direction_from_binding(lane, &entry),
                 })
             })
+            .chain(mouse_scratch_entries(input).into_iter().filter(|_| mouse))
             .collect(),
     })
+}
+
+/// マウスで皿が ON のときの、1P の皿への割り当て。
+fn mouse_scratch_entries(input: &ProfileInputConfig) -> Vec<BindingEntry> {
+    if input.mouse_scratch == MouseScratchMode::Off {
+        return Vec::new();
+    }
+    [ScratchDirection::Up, ScratchDirection::Down]
+        .into_iter()
+        .map(|direction| BindingEntry {
+            device: Some(MOUSE_SCRATCH_DEVICE_ID),
+            control: PhysicalControl::KeyboardKey(
+                mouse_scratch_control_name(direction).to_string(),
+            ),
+            lane: Lane::Scratch,
+            scratch_direction: Some(direction),
+        })
+        .collect()
 }
 
 /// プレイ中の E1/E2 + Scratch 操作用 binding を返す。
@@ -160,6 +182,7 @@ pub fn lane_binding_for_play_option_scratch_with_slots(
                     scratch_direction: scratch_direction_from_binding(lane, &entry),
                 })
             })
+            .chain(mouse_scratch_entries(input))
             .collect(),
     })
 }

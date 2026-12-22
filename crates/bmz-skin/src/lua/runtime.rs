@@ -228,6 +228,9 @@ const IR_RANKING_OPERATION: u8 = 40;
 /// `main_state.ir_ranking_count()` and `main_state.ir_ranking_entry(i)`.
 const IR_RANKING_COUNT_OPERATION: u8 = 41;
 const IR_RANKING_ENTRY_OPERATION: u8 = 42;
+/// `main_state.play_key_fast` / `play_key_slow` / `play_scratch_fast` /
+/// `play_scratch_slow` are 43..=46, in this order.
+const PLAY_KEY_TIMING_OPERATION: u8 = 43;
 
 /// How far an elapsed time may step back within one activation.
 const LUA_APP_TIMER_ELAPSED_JITTER_MS: i32 = 2;
@@ -1072,6 +1075,12 @@ impl LuaRuntimeStateScope {
                             state.result_panel().is_some()
                                 && (state.key_pressed(21) || state.key_pressed(22)),
                         ),
+                        PLAY_KEY_TIMING_OPERATION..=46 => Value::Boolean(lua_play_key_timing(
+                            state,
+                            operation - PLAY_KEY_TIMING_OPERATION,
+                            &argument,
+                            &second,
+                        )),
                         _ => return Err(mlua::Error::runtime("unknown main_state operation")),
                     })
                 },
@@ -1083,6 +1092,34 @@ impl LuaRuntimeStateScope {
         })
     }
 }
+
+/// `play_{key,scratch}_{fast,slow}(side [, duration_ms])`. `kind` bit 0 is
+/// slow, bit 1 is scratch.
+fn lua_play_key_timing(
+    state: &dyn LuaMainState,
+    kind: u8,
+    side: &Value,
+    duration_ms: &Value,
+) -> bool {
+    let number = |value: &Value| match value {
+        Value::Integer(value) => Some(*value as f64),
+        Value::Number(value) => Some(*value),
+        _ => None,
+    };
+    let side = match number(side) {
+        Some(1.0) => 1,
+        Some(2.0) => 2,
+        _ => return false,
+    };
+    let duration_ms = number(duration_ms)
+        .filter(|duration| !duration.is_nan())
+        .map_or(PLAY_KEY_TIMING_DEFAULT_MS, |duration| duration.clamp(50.0, 2000.0));
+    state.play_key_timing(side, kind & 2 != 0).is_some_and(|timing| {
+        timing.fast == (kind & 1 == 0) && timing.elapsed_ms as f64 <= duration_ms
+    })
+}
+
+const PLAY_KEY_TIMING_DEFAULT_MS: f64 = 500.0;
 
 fn ir_ranking_row(lua: &Lua, entry: crate::LuaIrRankingEntry<'_>) -> mlua::Result<Table> {
     let row = lua.create_table_with_capacity(0, 4)?;
@@ -1199,6 +1236,26 @@ pub(super) fn install_runtime_main_state_dispatch(lua: &Lua) -> mlua::Result<Tab
                     _ => original.call::<Value>((path, volume)),
                 }
             })?,
+        )?;
+    }
+    for (offset, field) in
+        (0_u8..).zip(["play_key_fast", "play_key_slow", "play_scratch_fast", "play_scratch_slow"])
+    {
+        let operation = PLAY_KEY_TIMING_OPERATION + offset;
+        let original: Function = main_state.get(field)?;
+        let timing_dispatch = dispatch_slot.clone();
+        main_state.set(
+            field,
+            lua.create_function(
+                move |_, (side, duration_ms): (Value, Value)| match timing_dispatch
+                    .raw_get::<Value>(1)?
+                {
+                    Value::Function(dispatch) => {
+                        dispatch.call::<Value>((operation, side, duration_ms))
+                    }
+                    _ => original.call::<Value>((side, duration_ms)),
+                },
+            )?,
         )?;
     }
     let event_dispatch = dispatch_slot.clone();

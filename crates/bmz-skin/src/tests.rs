@@ -83,6 +83,8 @@ struct TestLuaMainState {
     result_panel: Option<i32>,
     gauge: f64,
     keys: crate::LuaKeyboardState,
+    /// `(side, scratch) -> timing`.
+    play_key_timings: BTreeMap<(u8, bool), crate::LuaPlayKeyTiming>,
 }
 
 impl LuaMainState for TestLuaMainState {
@@ -132,6 +134,10 @@ impl LuaMainState for TestLuaMainState {
 
     fn gauge(&self) -> f64 {
         self.gauge
+    }
+
+    fn play_key_timing(&self, side: u8, scratch: bool) -> Option<crate::LuaPlayKeyTiming> {
+        self.play_key_timings.get(&(side, scratch)).copied()
     }
 
     fn key_pressed(&self, keycode: i32) -> bool {

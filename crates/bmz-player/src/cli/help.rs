@@ -178,6 +178,7 @@ Commands:
                                Cannot be used with --bitrate or --codec h265/av1
     --replay-slot 1..4         Default: autoplay
     -B, --battle               Use the 5K/7K/24K battle skin and autoplay on both sides
+    --ir-ranking               Fetch the chart's IR ranking for the Play skin (read only)
     --seed N                   Reproducible autoplay arrangement and BMS branches
     --ffmpeg PATH              FFmpeg with the selected video encoder and AAC (default: ffmpeg)
     --ffmpeg-video-args ARGS   FFmpeg video options, e.g. \"-preset slow -crf 16\" (uses readback)

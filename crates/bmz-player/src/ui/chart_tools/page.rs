@@ -582,6 +582,15 @@ impl VideoExportPanel {
                     cli::VIEWER_BATTLE_ARG,
                     text,
                 );
+                ui.add_space(12.0);
+                checkbox(
+                    ui,
+                    &mut self.ir_ranking,
+                    "chart-tools-field-ir-ranking",
+                    "chart-tools-ir-ranking",
+                    "--ir-ranking",
+                    text,
+                );
             });
             let count = self.count_set(&PLAY_FIELDS);
             let title = if count == 0 {

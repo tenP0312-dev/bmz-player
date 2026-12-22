@@ -415,6 +415,17 @@ pub use local_rival::LocalRivalLoadError;
 mod play_status;
 pub(crate) use play_status::{play_ir_failure, play_ir_status};
 
+/// プレイ用のIR一覧を1回だけ全件取る。読み取りだけ（動画出力の `--ir-ranking`）。
+pub(crate) async fn fetch_play_ir_ranking(
+    query: &crate::ir::ranking::ChartRankingQuery,
+) -> anyhow::Result<PlayIrRanking> {
+    let support = Default::default();
+    fetch::list_or_pages(crate::ir::ranking::fetch_ranking_list(query, &support), || {
+        crate::ir::ranking::fetch_full_ranking(query)
+    })
+    .await
+}
+
 pub(crate) fn has_enabled_provider(ir_config: &IrConfig) -> bool {
     enabled_provider(ir_config).is_some()
 }

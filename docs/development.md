@@ -34,6 +34,41 @@ Intel Macのように`/opt/homebrew`でない場合は、`brew --prefix`の下�
 ターミナルから起動した開発ビルドでは、カメラの許可がターミナルアプリに対して出ます。
 手順は[手元カメラ](hand-camera.md#macos)を参照してください。HomebrewのFFmpegはlibavdevice（avfoundation）を含みます。
 
+## ディスク使用量と片付け
+
+`target/`はビルドのたびに古い成果物が残って増えます。特にdebug側は、差分ビルド用の
+`target/debug/incremental`、依存crate（`deps`）、テストで作るexampleが大きくなります。
+次で内訳を表示します。何も削除しません。
+
+```bash
+scripts/dev-disk-usage.sh
+```
+
+| 場所 | 消してよいか |
+|---|---|
+| `target/` | よい。次のビルドで作り直します（時間はかかります） |
+| `data/` | **消さない**。スコア・設定・profile・曲・スキンがあります |
+| `data/videos` | 保存した動画です。要らないものだけを自分で選んで消します |
+| `data/tmp` | [手元カメラの一時録画](hand-camera.md)の置き場です。異常終了で残った分は次の起動時に消えます |
+| Git worktreeごとの`target/` | よい。worktree自体を消すときは、中の`data/`と未pushの変更を先に確認します |
+
+```bash
+scripts/dev-disk-usage.sh --clean-debug  # 開発・テスト用だけ消す（cargo clean --profile dev）
+scripts/dev-disk-usage.sh --clean-all    # target全体を消す（cargo clean）
+```
+
+依存の更新やRustの更新のあとは古い成果物が残るため、ときどき`cargo clean`します。
+
+### デバッグ情報の設定
+
+ルートの`Cargo.toml`は、開発・テストのビルドのデバッグ情報を減らしています。
+workspaceのcrateはファイル名と行番号だけ（`line-tables-only`）、依存crateは無しです。
+panicの表示には引き続きファイル名と行番号が出ます。backtraceでは、依存crateのフレームは
+関数名だけになることがあります。デバッガで変数を見たいときは、一時的に
+`CARGO_PROFILE_DEV_DEBUG=full`を付けてビルドします。依存crateの行番号も要るときは
+`--config 'profile.dev.package."*".debug="line-tables-only"'`を足します。
+releaseの設定は変えていません。測定値は[記録](../notes/2026/2026-12-22-build-dir-size.md)を参照します。
+
 ## WindowsのASIO SDK
 
 Windowsの既定ビルドはASIOを有効にします。MSVC、LLVM、FFmpegを[README](../README.md#how-to-build)に沿って準備し、

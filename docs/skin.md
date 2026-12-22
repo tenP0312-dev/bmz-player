@@ -1671,6 +1671,49 @@ Luaのruntime callbackでは`main_state.number("bmz_lane_notes_key1")`または`
 
 JSONでは、1Pスクラッチのランクを `text[].value: "bmz_lane_rank_scratch"`、KEY1のEX RATEを `text[].value: "bmz_lane_ex_rate_key1"`、KEY1のBPを `text[].numberRef: 20263` で表示できます。Luaでは `main_state.text("bmz_lane_rank_scratch")`、`main_state.text("bmz_lane_ex_rate_key1")`、`main_state.number("bmz_lane_bp_key1")` で同じ値を取得できます。
 
+## Selectの譜面傾向レーダー
+
+Arena oraja互換の機能です。Selectで、選んだ譜面の傾向を6個の数値と六角形で表示できます。JSONとLuaの両方で使えます。
+
+| 数値ref | 名前 | 値の計算 | 100になる基準 |
+|---:|---|---|---:|
+| 1330 | NOTES | 総ノーツ / 秒 | 12 |
+| 1331 | PEAK | 1秒ごとの区切りの最大ノーツ数 | 25 |
+| 1332 | SCRATCH | 皿のノーツ / 総ノーツ | 0.15 |
+| 1333 | SOFLAN | 最大BPM / 最小BPM − 1 | 1 |
+| 1334 | CHARGE | LNの要素数 / 総ノーツ | 0.2 |
+| 1335 | CHORD | 2つ以上の同時押しに含まれるノーツ / 総ノーツ | 0.5 |
+
+値は0〜200に丸めた整数です。この番号は数値refで、optionの1330〜1335（リザルトの自己ベスト更新）とは別です。
+
+- ノーツの数え方は曲ライブラリの解析と同じです。地雷、不可視ノーツ、FREE ZONEは数えません。
+- LNは始点を1個と数え、CN / HCNは終端も1個と数えます。CHARGEの分子と総ノーツは同じ数え方です。
+  LNの種類は譜面の指定（未指定はLN）を使い、プレイ設定の[LNモード](ln.md)は反映しません。
+- NOTESの秒数は、譜面の先頭から最後に数えるノーツまでです。長さが0なら0です。
+- SOFLANは停止を含めず、0以下のBPMは無視します。
+- CHORDは皿を含め、時刻が同じノーツを同時押しとします。
+- `#RANDOM`は曲ライブラリの取り込みと同じ固定の分岐で計算します。RANDOMなどのプレイ設定は反映しません。
+
+値は曲DBに保存しません。今の選曲スキンがレーダーを使うときだけ計算します。
+スキンを描く中で`radargraph`を描くか、数値1330〜1335を読むと（Luaの実行中の`main_state.number()`を含む）、
+「使う」と記録します。スキンを替えると記録を消します。使わないスキンでは譜面を読まず、スレッドも作りません。
+記録後は、選択を150 ms保ったあとに別スレッドで譜面を読んで計算し、直近256譜面分を覚えます。
+そのため最初の数フレームは値がありません。
+計算が終わるまで、曲以外の行、読めない譜面、Select以外の画面では値がありません。
+値がない間は数値部品と六角形を表示せず、Luaの`main_state.number()`は`-2147483648`を返します。
+
+`radargraph[]`は`id`と`color`（16進、既定は`ff0000`）を指定します。destinationの矩形の中心から、
+上から時計回りにNOTES / PEAK / SCRATCH / SOFLAN / CHARGE / CHORDの6軸を取り、長さを値 / 200とした
+塗りつぶしの六角形を描きます（200で矩形の端）。不透明度は50%で、destinationの色とalphaも掛かります。
+`blend: 2`は加算、それ以外は通常の合成です。destinationの回転は反映しません。
+
+```json
+{
+  "radargraph": [{ "id": "radar", "color": "00c0ff" }],
+  "destination": [{ "id": "radar", "dst": [{ "x": 100, "y": 100, "w": 300, "h": 300 }] }]
+}
+```
+
 ## Playのノート分布グラフ
 
 Playの`judgegraph`は、beatorajaの`SkinNoteDistributionGraph`と同じく1秒ごとのbucketを積み上げます。

@@ -114,6 +114,10 @@ pub struct SkinDrawState {
     pub ex_score: u32,
     pub total_notes: u32,
     pub lane_note_counts: [Option<u32>; LANE_COUNT],
+    /// 選曲中の譜面の傾向レーダー（number 1330〜1335 と `radargraph`）。
+    pub chart_radar: Option<crate::scene::ChartRadar>,
+    /// `chart_radar` を読んだスキンに立てる印。描画側は [`Self::read_chart_radar`] で読む。
+    pub chart_radar_use: ChartRadarUse,
     pub result_lane_scores: [Option<crate::scene::ResultLaneScore>; LANE_COUNT],
     pub past_notes: u32,
     pub judge_counts: DisplayJudgeCounts,
@@ -561,6 +565,14 @@ impl SkinDrawState {
     }
 }
 
+impl SkinDrawState {
+    /// 値を返し、スキンがレーダーを使うことを記録する。
+    pub(in crate::skin) fn read_chart_radar(&self) -> Option<crate::scene::ChartRadar> {
+        self.chart_radar_use.mark();
+        self.chart_radar
+    }
+}
+
 impl Default for SkinDrawState {
     fn default() -> Self {
         Self {
@@ -643,6 +655,8 @@ impl Default for SkinDrawState {
             ex_score: 0,
             total_notes: 0,
             lane_note_counts: [None; LANE_COUNT],
+            chart_radar: None,
+            chart_radar_use: Default::default(),
             result_lane_scores: [None; LANE_COUNT],
             past_notes: 0,
             judge_counts: DisplayJudgeCounts::default(),

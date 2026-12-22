@@ -49,6 +49,7 @@ pub(super) struct SelectRuntimeState {
     /// LR2 select skins' embedded skin settings. Boxed to keep `WinitApp` small.
     pub(super) lr2_skin_settings: Box<super::select_lr2_skin_settings::Lr2SkinSettingsRuntime>,
     pub(super) select_distributions: RefCell<select_distribution::SelectDistributionRuntime>,
+    pub(super) select_radar: RefCell<super::select_radar::SelectRadarRuntime>,
     pub(super) difficulty_tables: Vec<DifficultyTableRecord>,
     pub(super) difficulty_table_memberships:
         RefCell<Option<super::difficulty_table_memberships::SelectedChartDifficultyTables>>,

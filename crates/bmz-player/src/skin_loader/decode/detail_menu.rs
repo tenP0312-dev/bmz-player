@@ -449,6 +449,7 @@ impl Compiler<'_, '_> {
                         gaugegraph,
                         judgegraph,
                         bpmgraph,
+                        radargraph,
                         pmchara,
                         bga
                     )

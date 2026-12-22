@@ -158,6 +158,12 @@ pub struct SkinDocument {
     pub judgegraph: Vec<SkinJudgeGraphDef>,
     #[serde(default)]
     pub bpmgraph: Vec<SkinBpmGraphDef>,
+    /// Arena oraja の譜面傾向レーダー。
+    #[serde(default)]
+    pub radargraph: Vec<SkinRadarGraphDef>,
+    /// このスキンがレーダーを使うか。描画中に立つ。
+    #[serde(skip)]
+    pub chart_radar_use: ChartRadarUse,
     pub note: Option<SkinNoteSetDef>,
     #[serde(default, rename = "scratchangle")]
     pub scratch_angle: Option<SkinScratchAngleDef>,
@@ -1271,6 +1277,46 @@ pub struct SkinSliderDef {
     /// FloatWriter ID, or an encoded Lua slider event callback.
     #[serde(default)]
     pub event: Option<i32>,
+}
+
+/// 描画で譜面傾向レーダーの値を読んだかの印。clone は同じ印を指す。
+/// 立っている間だけ、app は選んだ譜面を読む。スキンの内容ではないので比較に含めない。
+#[derive(Debug, Clone, Default)]
+pub struct ChartRadarUse(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl ChartRadarUse {
+    pub fn mark(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn clear(&self) {
+        self.0.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_marked(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl PartialEq for ChartRadarUse {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for ChartRadarUse {}
+
+/// `radargraph[]` 要素。6 軸の値（number 1330〜1335）を塗りつぶしの六角形で描く。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SkinRadarGraphDef {
+    #[serde(default, deserialize_with = "deserialize_skin_id")]
+    pub id: String,
+    #[serde(default = "default_radargraph_color")]
+    pub color: String,
+}
+
+fn default_radargraph_color() -> String {
+    "ff0000".to_string()
 }
 
 /// beatoraja `judgegraph[]` 要素。

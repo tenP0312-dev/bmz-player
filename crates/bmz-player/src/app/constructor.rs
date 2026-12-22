@@ -394,6 +394,7 @@ impl WinitApp {
                 lr2_skin_settings: Box::default(),
                 virtual_folders,
                 select_distributions: RefCell::new(Default::default()),
+                select_radar: Default::default(),
                 difficulty_tables: Vec::new(),
                 table_breadcrumb_cache: RefCell::new(HashMap::new()),
                 entered_folder_titles: Vec::new(),

@@ -389,6 +389,12 @@ impl WinitApp {
             bar_scroll_progress: select_scroll_fraction(scroll_remaining),
             bar_scroll_rows,
             selected_chart_id,
+            chart_radar: self.select.select_radar.borrow_mut().refresh(
+                &self.boot.app_paths.library_db,
+                selected_chart_id,
+                self.renderer.select_skin_uses_chart_radar(),
+                Instant::now(),
+            ),
             lane_note_counts: selected_chart_id
                 .and_then(|id| chart_distributions.get(&id))
                 .map(|chart| chart.lane_note_counts)

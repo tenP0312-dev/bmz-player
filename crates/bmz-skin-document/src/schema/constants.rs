@@ -289,6 +289,10 @@ pub const SKIN_REF_BMZ_RECENT_TIMING_FRACTION: i32 = 19_266;
 pub const SKIN_REF_BMZ_RECENT_STDDEV: i32 = 19_267;
 pub const SKIN_REF_BMZ_RECENT_STDDEV_FRACTION: i32 = 19_268;
 
+/// 選曲中の譜面の傾向レーダー（Arena oraja の number 1330〜1335。option の同じ番号とは別）。
+pub const SKIN_NUMBER_CHART_RADAR_FIRST: i32 = 1330;
+pub const SKIN_NUMBER_CHART_RADAR_LAST: i32 = 1335;
+
 /// Selected or played chart's note count, indexed by BMZ lane.
 pub const SKIN_REF_BMZ_LANE_NOTES_BASE: i32 = 19_270;
 pub const SKIN_REF_BMZ_LANE_NOTES_LAST: i32 =

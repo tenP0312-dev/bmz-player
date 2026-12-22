@@ -486,6 +486,65 @@ fn lua_skin_infers_gauge_type_class_predicate_covers_ids_6_7_8() {
 }
 
 #[test]
+fn lua_skin_keeps_gauge_amount_imageset_as_runtime_callback() {
+    // ゲージ種別と量の両方で画像を選ぶ関数を ref=44 に置き換えると、量が無視される。
+    let root = unique_test_dir("bmz-skin-lua-gauge-imageset");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("play7.luaskin"),
+        r#"
+            local main_state = require("main_state")
+            return {
+                type = 0,
+                imageset = {
+                    { id = "type", images = { "a", "b" },
+                      value = function() return main_state.gauge_type() end },
+                    { id = "tip", images = { "a", "b" },
+                      value = function()
+                          if main_state.gauge_type() >= 3 or main_state.gauge() >= 80 then
+                              return 1
+                          end
+                          return 0
+                      end },
+                    { id = "remap", images = { "a", "b" },
+                      value = function() return main_state.gauge_type() >= 3 and 1 or 0 end },
+                },
+            }
+            "#,
+    )
+    .unwrap();
+
+    let mut loaded = load_lua_skin(
+        &root.join("play7.luaskin"),
+        SkinKind::Play,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+    )
+    .unwrap();
+
+    let imagesets = loaded.document.imageset.clone();
+    assert_eq!(imagesets[0].ref_id, 44);
+    assert!(imagesets[0].value.is_none());
+
+    let runtime = loaded.lua_runtime.as_mut().unwrap();
+    let callback_id = |index: usize| {
+        let imageset = &imagesets[index];
+        assert_eq!(imageset.ref_id, 0, "{}", imageset.id);
+        let Some(bmz_skin_document::SkinPropertyValue::Expression(expr)) = &imageset.value else {
+            panic!("{} should keep its Lua function", imageset.id);
+        };
+        expr.rsplit(':').next().unwrap().parse::<usize>().unwrap()
+    };
+    let (tip, remap) = (callback_id(1), callback_id(2));
+    let mut state = TestLuaMainState { gauge: 78.0, ..Default::default() };
+    assert_eq!(runtime.evaluate_number(tip, &state), Some(0.0));
+    assert_eq!(runtime.evaluate_number(remap, &state), Some(0.0));
+    state.gauge = 80.0;
+    assert_eq!(runtime.evaluate_number(tip, &state), Some(1.0));
+    assert_eq!(runtime.failure_log_count(), 0);
+}
+
+#[test]
 fn lua_skin_infers_or_draw_and_division_graph_value() {
     let root = unique_test_dir("bmz-skin-lua");
     fs::create_dir_all(&root).unwrap();

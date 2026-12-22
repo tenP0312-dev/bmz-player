@@ -1,6 +1,7 @@
 //! プレイ中の手元映像の一時録画。
 //!
 //! 取得スレッドとは別の専用スレッドが、フレームを1枚ずつJPEGにして一時ファイルへ追記する。
+//! 圧縮は数本のスレッドで並行に行い、書き込みは1本のスレッドが受け付けた順に行う。
 //! 各フレームには呼び出し側が決めた時刻（譜面の開始基準のμs）を付ける。呼び出し側（window
 //! スレッド）は [`HandcamRecorder::push`] で渡すだけで、エンコードもディスク書き込みも待たない。
 //! エンコードが追いつかず待ち行列が埋まったときは、新しいフレームを落とす（プレイを止めない）。
@@ -15,22 +16,31 @@
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{ExtendedColorType, RgbaImage};
+use image::{ImageBuffer, Rgba};
 
 use crate::capture::CameraFrame;
 
 /// 一時ファイル名の接頭辞。起動時の片付けはこの名前だけを見る。
 pub const FILE_PREFIX: &str = ".bmz-handcam-";
 const MAGIC: &[u8; 7] = b"BMZHC1\n";
-/// エンコード待ちに積むフレーム数。超えたら新しいフレームを落とす。
-const QUEUE_DEPTH: usize = 3;
+/// 圧縮スレッドの数の上限。
+const MAX_ENCODERS: usize = 4;
+/// 圧縮スレッドが全部ふさがっているときに、待たせておくフレーム数。
+/// 超えたら新しいフレームを落とす。メモリに持つ映像は最大で「圧縮スレッド数 + 3」枚
+/// （1920x1080 のRGBAは1枚約8MB）。
+const SPARE_FRAMES: usize = 2;
+
+/// プレイの邪魔をしないよう、CPU を2つ残した数にする（1〜[`MAX_ENCODERS`]）。
+fn encoder_threads(cpus: usize) -> usize {
+    cpus.saturating_sub(2).clamp(1, MAX_ENCODERS)
+}
 
 /// 録画の画質の上限。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +53,7 @@ pub struct RecorderConfig {
 
 impl Default for RecorderConfig {
     fn default() -> Self {
-        Self { max_width: 640, quality: 70 }
+        Self { max_width: 1920, quality: 90 }
     }
 }
 
@@ -52,18 +62,33 @@ struct Counters {
     written: AtomicU64,
     dropped: AtomicU64,
     failed: AtomicU64,
+    /// 書き込めなくなった。以降は圧縮もしない。
+    broken: AtomicBool,
+    /// 録画を捨てる。待ち行列の残りは圧縮しない。
+    discard: AtomicBool,
 }
 
+/// 圧縮スレッドへ渡す仕事。結果は `result` で書き込みスレッドへ返す。
 struct Job {
     frame: Arc<CameraFrame>,
+    result: SyncSender<Option<Vec<u8>>>,
+}
+
+/// 書き込みスレッドが受け付けた順に並べて持つ、書く予定のフレーム。
+struct Pending {
     time_us: i64,
+    jpeg: Receiver<Option<Vec<u8>>>,
 }
 
 /// 録画中のレコーダー。[`finish`](Self::finish) で止めてファイルを受け取る。
 /// 受け取らずに捨てると、スレッドを止めてファイルも消す。
 pub struct HandcamRecorder {
-    sender: Option<SyncSender<Job>>,
-    thread: Option<JoinHandle<File>>,
+    /// 圧縮する仕事。積む数は `order` の上限で決まる。
+    jobs: Option<Sender<Job>>,
+    /// 書く順番。上限があり、埋まっていればフレームを落とす。
+    order: Option<SyncSender<Pending>>,
+    encoders: Vec<JoinHandle<()>>,
+    writer: Option<JoinHandle<File>>,
     path: PathBuf,
     counters: Arc<Counters>,
     last_seq: Option<u64>,
@@ -82,6 +107,11 @@ pub struct RecordingFile {
 impl HandcamRecorder {
     /// `dir` に一時ファイルを作って録画を始める。ファイルを作れない・スレッドを起こせないときは `Err`。
     pub fn start(dir: &Path, config: RecorderConfig) -> std::io::Result<Self> {
+        let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        Self::start_with(dir, config, encoder_threads(cpus))
+    }
+
+    fn start_with(dir: &Path, config: RecorderConfig, threads: usize) -> std::io::Result<Self> {
         std::fs::create_dir_all(dir)?;
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -91,21 +121,35 @@ impl HandcamRecorder {
         let result = (|| {
             file.try_lock().map_err(|error| std::io::Error::other(error.to_string()))?;
             file.write_all(MAGIC)?;
-            let (sender, receiver) = sync_channel::<Job>(QUEUE_DEPTH);
+            // 途中で失敗したら送り口が捨てられ、起こした分のスレッドは自分で終わる。
+            let (order, pending) = sync_channel::<Pending>(threads + SPARE_FRAMES);
+            let (jobs, queue) = channel::<Job>();
+            let queue = Arc::new(Mutex::new(queue));
             let counters = Arc::new(Counters::default());
-            let thread = {
+            let writer = {
                 let counters = counters.clone();
                 let file = file.try_clone()?;
                 std::thread::Builder::new()
                     .name("bmz-camera-rec".into())
-                    .spawn(move || write_loop(file, receiver, config, &counters))?
+                    .spawn(move || write_loop(file, pending, &counters))?
             };
-            Ok((sender, thread, counters))
+            let encoders = (0..threads)
+                .map(|index| {
+                    let queue = queue.clone();
+                    let counters = counters.clone();
+                    std::thread::Builder::new()
+                        .name(format!("bmz-camera-enc{index}"))
+                        .spawn(move || encode_loop(&queue, config, &counters))
+                })
+                .collect::<std::io::Result<Vec<_>>>()?;
+            Ok((jobs, order, encoders, writer, counters))
         })();
         match result {
-            Ok((sender, thread, counters)) => Ok(Self {
-                sender: Some(sender),
-                thread: Some(thread),
+            Ok((jobs, order, encoders, writer, counters)) => Ok(Self {
+                jobs: Some(jobs),
+                order: Some(order),
+                encoders,
+                writer: Some(writer),
                 path,
                 counters,
                 last_seq: None,
@@ -129,11 +173,13 @@ impl HandcamRecorder {
             return false;
         }
         self.last_seq = Some(frame.seq);
-        let Some(sender) = &self.sender else {
+        let (Some(order), Some(jobs)) = (&self.order, &self.jobs) else {
             return false;
         };
-        match sender.try_send(Job { frame: frame.clone(), time_us }) {
-            Ok(()) => true,
+        let (result, jpeg) = sync_channel(1);
+        match order.try_send(Pending { time_us, jpeg }) {
+            // 圧縮スレッドが残っていなければ `result` が捨てられ、書き込み側が失敗に数える。
+            Ok(()) => jobs.send(Job { frame: frame.clone(), result }).is_ok(),
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
                 self.counters.dropped.fetch_add(1, Ordering::Relaxed);
                 false
@@ -148,24 +194,31 @@ impl HandcamRecorder {
 
     /// 積んだ分を書き終えて止め、ファイルを返す。書き込みスレッドが落ちていれば `None`（ファイルも消す）。
     pub fn finish(mut self) -> Option<RecordingFile> {
-        drop(self.sender.take());
-        let lock = self.thread.take()?.join().ok()?;
+        let lock = self.stop()?;
         let path = std::mem::take(&mut self.path);
-        Some(RecordingFile {
-            path,
-            _lock: lock,
-            frames: self.counters.written.load(Ordering::Relaxed),
-            dropped: self.dropped(),
-        })
+        let frames = self.counters.written.load(Ordering::Relaxed);
+        let dropped = self.dropped();
+        if dropped > 0 {
+            tracing::warn!(frames, dropped, "手元の一時録画でコマが落ちました");
+        }
+        Some(RecordingFile { path, _lock: lock, frames, dropped })
+    }
+
+    /// 送り口を閉じ、全部のスレッドが終わるのを待つ。
+    fn stop(&mut self) -> Option<File> {
+        drop(self.jobs.take());
+        drop(self.order.take());
+        for encoder in self.encoders.drain(..) {
+            let _ = encoder.join();
+        }
+        self.writer.take()?.join().ok()
     }
 }
 
 impl Drop for HandcamRecorder {
     fn drop(&mut self) {
-        drop(self.sender.take());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.counters.discard.store(true, Ordering::Relaxed);
+        drop(self.stop());
         if !self.path.as_os_str().is_empty() {
             let _ = std::fs::remove_file(&self.path);
         }
@@ -194,25 +247,31 @@ impl Drop for RecordingFile {
     }
 }
 
-fn write_loop(
-    file: File,
-    receiver: std::sync::mpsc::Receiver<Job>,
-    config: RecorderConfig,
-    counters: &Counters,
-) -> File {
+fn encode_loop(queue: &Mutex<Receiver<Job>>, config: RecorderConfig, counters: &Counters) {
+    loop {
+        // 受け取る間だけロックし、圧縮は並行に行う。
+        let job = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
+        let Ok(job) = job else {
+            return;
+        };
+        let skip =
+            counters.broken.load(Ordering::Relaxed) || counters.discard.load(Ordering::Relaxed);
+        let jpeg = if skip { None } else { encode_jpeg(&job.frame, config) };
+        let _ = job.result.send(jpeg);
+    }
+}
+
+/// 受け付けた順に圧縮の終わりを待って書く。ファイルの中は時刻順のまま。
+fn write_loop(file: File, pending: Receiver<Pending>, counters: &Counters) -> File {
     let mut writer = BufWriter::new(file);
-    let mut broken = false;
-    for job in receiver {
-        if broken {
-            counters.failed.fetch_add(1, Ordering::Relaxed);
-            continue;
-        }
-        let Some(jpeg) = encode_jpeg(&job.frame, config) else {
+    for frame in pending {
+        let jpeg = frame.jpeg.recv().ok().flatten();
+        let Some(jpeg) = jpeg.filter(|_| !counters.broken.load(Ordering::Relaxed)) else {
             counters.failed.fetch_add(1, Ordering::Relaxed);
             continue;
         };
         let written = writer
-            .write_all(&job.time_us.to_le_bytes())
+            .write_all(&frame.time_us.to_le_bytes())
             .and_then(|()| writer.write_all(&(jpeg.len() as u32).to_le_bytes()))
             .and_then(|()| writer.write_all(&jpeg));
         match written {
@@ -221,7 +280,7 @@ fn write_loop(
             }
             Err(error) => {
                 tracing::warn!(%error, "手元の一時録画へ書けません。以降のフレームを捨てます");
-                broken = true;
+                counters.broken.store(true, Ordering::Relaxed);
                 counters.failed.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -231,20 +290,36 @@ fn write_loop(
 }
 
 fn encode_jpeg(frame: &CameraFrame, config: RecorderConfig) -> Option<Vec<u8>> {
-    let image = RgbaImage::from_raw(frame.width, frame.height, frame.rgba.clone())?;
-    let image = if frame.width > config.max_width.max(2) {
+    // 映像をコピーせずに読む（1920x1080 は1枚約8MB）。
+    let image =
+        ImageBuffer::<Rgba<u8>, &[u8]>::from_raw(frame.width, frame.height, frame.rgba.as_slice())?;
+    let mut out = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut out, config.quality.clamp(1, 100));
+    if frame.width > config.max_width.max(2) {
         let width = config.max_width.max(2);
         let height = (u64::from(frame.height) * u64::from(width) / u64::from(frame.width)).max(2);
-        image::imageops::resize(&image, width, height as u32, FilterType::Triangle)
+        let resized = image::imageops::resize(&image, width, height as u32, FilterType::Triangle);
+        encoder.encode_image(&Opaque(&resized)).ok()?;
     } else {
-        image
-    };
-    let rgb = image::DynamicImage::ImageRgba8(image).into_rgb8();
-    let mut out = Vec::new();
-    JpegEncoder::new_with_quality(&mut out, config.quality.clamp(1, 100))
-        .encode(rgb.as_raw(), rgb.width(), rgb.height(), ExtendedColorType::Rgb8)
-        .ok()?;
+        encoder.encode_image(&Opaque(&image)).ok()?;
+    }
     Some(out)
+}
+
+/// RGBA の映像を、不透明度を捨てた RGB として見せる。
+struct Opaque<'a, C: std::ops::Deref<Target = [u8]>>(&'a ImageBuffer<Rgba<u8>, C>);
+
+impl<C: std::ops::Deref<Target = [u8]>> image::GenericImageView for Opaque<'_, C> {
+    type Pixel = image::Rgb<u8>;
+
+    fn dimensions(&self) -> (u32, u32) {
+        self.0.dimensions()
+    }
+
+    fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
+        let [r, g, b, _] = self.0.get_pixel(x, y).0;
+        image::Rgb([r, g, b])
+    }
 }
 
 /// 録画ファイルの1フレームの位置。

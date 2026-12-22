@@ -1,12 +1,17 @@
-//! 設定画面のスキンの見本（タイトル・モード選択・決定）。
+//! 設定画面のスキンの見本（タイトル・モード選択・決定・リザルト・コースリザルト）。
 //!
 //! 本物の画面の読み込み（`SkinPipelineRuntime`）とは別に、見本だけの読み込みの世代・
 //! キャッシュ・Lua のファイル置き場を持つ。値はすべてここで作る固定の仮データで、
 //! 曲 DB・スコア DB・IR・プロフィール名は読まない。見本の Lua が出した音・音量変更・
 //! イベントの要求は描画側で捨てる。
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bmz_render::scene::{AppSceneSnapshot, FrontItemSnapshot, FrontScreenState, FrontSnapshot};
+
+mod result_sample;
+
+use result_sample::{ResultSample, sample_course_result, sample_profile, sample_result};
 
 use super::*;
 use crate::config::profile_config::SkinAccessGrant;
@@ -23,6 +28,8 @@ const PREVIEW_MAX_SIZE: [u32; 2] = [960, 540];
 const PREVIEW_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 /// 決定画面の見本を最初から流し直す間隔。
 const DECIDE_LOOP: Duration = Duration::from_millis(5_000);
+/// リザルトの見本を最初から流し直す間隔。入場の後、落ち着いた画面がしばらく見える長さ。
+const RESULT_LOOP: Duration = Duration::from_millis(10_000);
 /// モード選択の見本のカーソルを動かす間隔。
 const CURSOR_STEP: Duration = Duration::from_millis(1_500);
 pub(super) const PREVIEW_PLAYER_NAME: &str = "PLAYER";
@@ -63,6 +70,15 @@ impl PreviewKey {
             SkinPreviewTarget::Decide => {
                 (&skin.decide, &skin.decide_options, &skin.decide_files, &skin.decide_offsets)
             }
+            SkinPreviewTarget::Result => {
+                (&skin.result, &skin.result_options, &skin.result_files, &skin.result_offsets)
+            }
+            SkinPreviewTarget::CourseResult => (
+                &skin.course_result,
+                &skin.course_result_options,
+                &skin.course_result_files,
+                &skin.course_result_offsets,
+            ),
         };
         Self {
             target,
@@ -83,6 +99,19 @@ fn skin_kind(target: SkinPreviewTarget) -> SkinKind {
         SkinPreviewTarget::Title => SkinKind::Title,
         SkinPreviewTarget::ModeSelect => SkinKind::ModeSelect,
         SkinPreviewTarget::Decide => SkinKind::Decide,
+        // コースリザルトは本体でもリザルトの画面で描く。
+        SkinPreviewTarget::Result | SkinPreviewTarget::CourseResult => SkinKind::Result,
+    }
+}
+
+/// リザルトの見本の仮データ。固定なので一度だけ作る。
+fn result_sample(target: SkinPreviewTarget) -> Option<&'static ResultSample> {
+    static RESULT: LazyLock<ResultSample> = LazyLock::new(sample_result);
+    static COURSE: LazyLock<ResultSample> = LazyLock::new(sample_course_result);
+    match target {
+        SkinPreviewTarget::Result => Some(&RESULT),
+        SkinPreviewTarget::CourseResult => Some(&COURSE),
+        _ => None,
     }
 }
 
@@ -235,6 +264,9 @@ pub(super) fn preview_skin_load(
     target: SkinPreviewTarget,
     lua_runtime_mode: bmz_skin::LuaSkinRuntimeMode,
 ) -> Option<FrontendSkinLoad> {
+    if let Some(sample) = result_sample(target) {
+        return preview_result_skin_load(paths, skin, target, sample, lua_runtime_mode);
+    }
     let stats = PlayerStatsSnapshot::default();
     let chart = preview_decide_snapshot(Duration::ZERO);
     frontend_skin_load(
@@ -253,6 +285,40 @@ pub(super) fn preview_skin_load(
         None,
         Some(&chart),
     )
+}
+
+/// リザルトの見本の読み込み。パスの扱いは本体のリザルトと同じで、指定が無ければ
+/// 同梱のリザルトスキンを使う。
+fn preview_result_skin_load(
+    paths: &crate::paths::AppPaths,
+    skin: &SkinConfig,
+    target: SkinPreviewTarget,
+    sample: &ResultSample,
+    lua_runtime_mode: bmz_skin::LuaSkinRuntimeMode,
+) -> Option<FrontendSkinLoad> {
+    let (path_text, options, files) = match target {
+        SkinPreviewTarget::CourseResult => {
+            (&skin.course_result, &skin.course_result_options, &skin.course_result_files)
+        }
+        _ => (&skin.result, &skin.result_options, &skin.result_files),
+    };
+    let trimmed = path_text.trim();
+    let path = if trimmed.is_empty() {
+        default_skin_document_path_from_paths(paths, SkinKind::Result)
+    } else {
+        paths.resolve_path_ref(trimmed).ok()?
+    };
+    if !is_decodable_skin_path(&path) {
+        return None;
+    }
+    let (options, files) =
+        if trimmed.is_empty() { Default::default() } else { (options.clone(), files.clone()) };
+    Some(FrontendSkinLoad {
+        path,
+        options,
+        files,
+        runtime_state: lua_runtime_state_with_mode(sample.lua_load_state(skin), lua_runtime_mode),
+    })
 }
 
 /// 見本の描画先。スキンの縦横比のまま、上限の大きさに収める。
@@ -515,13 +581,28 @@ impl WinitApp {
         }
         let now = Instant::now();
         let mut elapsed = preview.started_at.map_or(Duration::ZERO, |at| now - at);
-        if target == SkinPreviewTarget::Decide && elapsed >= DECIDE_LOOP {
+        let loop_after = match target {
+            SkinPreviewTarget::Decide => Some(DECIDE_LOOP),
+            SkinPreviewTarget::Result | SkinPreviewTarget::CourseResult => Some(RESULT_LOOP),
+            SkinPreviewTarget::Title | SkinPreviewTarget::ModeSelect => None,
+        };
+        if loop_after.is_some_and(|after| elapsed >= after) {
             preview.started_at = Some(now);
             elapsed = Duration::ZERO;
             self.renderer.restart_skin_preview_timers();
         }
         let scene = match target {
             SkinPreviewTarget::Decide => AppSceneSnapshot::Decide(preview_decide_snapshot(elapsed)),
+            SkinPreviewTarget::Result | SkinPreviewTarget::CourseResult => {
+                let course = target == SkinPreviewTarget::CourseResult;
+                let profile = sample_profile(&self.boot.profile_config.skin, course);
+                let sample = result_sample(target).expect("result targets have a sample");
+                AppSceneSnapshot::Result(sample.snapshot(
+                    &profile,
+                    self.renderer.skin_preview_document(),
+                    elapsed,
+                ))
+            }
             SkinPreviewTarget::Title | SkinPreviewTarget::ModeSelect => {
                 AppSceneSnapshot::Front(FrontSnapshot {
                     screen_size: [0, 0],

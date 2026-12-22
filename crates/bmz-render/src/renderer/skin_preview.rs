@@ -63,6 +63,11 @@ impl Renderer {
         self.skin_preview.as_ref().is_some_and(|preview| preview.context.document().is_some())
     }
 
+    /// 見本に入っているスキンの定義。
+    pub fn skin_preview_document(&self) -> Option<&crate::skin::SkinDocument> {
+        self.skin_preview.as_ref()?.context.document()
+    }
+
     /// 見本のスキンが宣言する画面の大きさ。
     pub fn skin_preview_document_size(&self) -> Option<[u32; 2]> {
         self.skin_preview.as_ref()?.context.document().map(|document| [document.w, document.h])

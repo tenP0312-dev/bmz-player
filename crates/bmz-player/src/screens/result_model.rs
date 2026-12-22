@@ -304,9 +304,26 @@ impl ResultGraphCollector {
         if self.terminal_gauge_ms.is_some() {
             return;
         }
-        let time_ms = clamp_us_to_ms(now.0.max(0));
+        self.record_gauge_state(&session.gauge, clamp_us_to_ms(now.0.max(0)));
+        self.record_hit_error_ring(&session.hit_error_ring);
+        for event in judgements.iter().filter(|event| event.affects_score) {
+            let delta_us = -event.delta.0;
+            self.graph.timing_points.push(ResultTimingPoint {
+                time_ms: clamp_us_to_ms(event.time.0 - event.delta.0),
+                delta_us,
+                judge: event.judge,
+            });
+            self.graph.timing_distribution.add(clamp_us_to_ms(delta_us));
+        }
+    }
+    /// 定期サンプルの時刻を過ぎていれば、全ゲージの値を記録する。
+    pub(crate) fn record_gauge_state(
+        &mut self,
+        gauge_state: &bmz_gameplay::gauge::GaugeState,
+        time_ms: i32,
+    ) {
         if self.next_gauge_sample_ms <= time_ms {
-            self.graph.gauge_points.extend(session.gauge.gauges.iter().map(|gauge| {
+            self.graph.gauge_points.extend(gauge_state.gauges.iter().map(|gauge| {
                 ResultGaugeGraphPoint {
                     time_ms: self.next_gauge_sample_ms,
                     value: gauge.value,
@@ -319,23 +336,18 @@ impl ResultGraphCollector {
             self.next_gauge_sample_ms =
                 self.next_gauge_sample_ms.saturating_add(RESULT_GAUGE_GRAPH_SAMPLE_MS);
         }
-        self.graph.hit_error_ring = bmz_render::snapshot::HitErrorRingSnapshot {
-            values: session.hit_error_ring.values,
-            times_ms: session.hit_error_ring.times_ms,
-            details: session.hit_error_ring.details,
-            sequence: session.hit_error_ring.sequence,
-            index: session.hit_error_ring.index,
-        };
-        for event in judgements.iter().filter(|event| event.affects_score) {
-            let delta_us = -event.delta.0;
-            self.graph.timing_points.push(ResultTimingPoint {
-                time_ms: clamp_us_to_ms(event.time.0 - event.delta.0),
-                delta_us,
-                judge: event.judge,
-            });
-            self.graph.timing_distribution.add(clamp_us_to_ms(delta_us));
-        }
     }
+
+    pub(crate) fn record_hit_error_ring(&mut self, ring: &bmz_gameplay::hit_error::HitErrorRing) {
+        self.graph.hit_error_ring = bmz_render::snapshot::HitErrorRingSnapshot {
+            values: ring.values,
+            times_ms: ring.times_ms,
+            details: ring.details,
+            sequence: ring.sequence,
+            index: ring.index,
+        };
+    }
+
     pub fn snapshot_for_source(
         &self,
         source: &dyn crate::screens::play_finish::FinishSessionSource,

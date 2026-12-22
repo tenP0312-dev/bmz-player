@@ -8,6 +8,8 @@ pub(crate) enum SkinPreviewTarget {
     Title,
     ModeSelect,
     Decide,
+    Result,
+    CourseResult,
 }
 
 impl SkinPreviewTarget {
@@ -16,6 +18,8 @@ impl SkinPreviewTarget {
             SkinSlot::Title => Some(Self::Title),
             SkinSlot::ModeSelect => Some(Self::ModeSelect),
             SkinSlot::Decide => Some(Self::Decide),
+            SkinSlot::Result => Some(Self::Result),
+            SkinSlot::CourseResult => Some(Self::CourseResult),
             _ => None,
         }
     }

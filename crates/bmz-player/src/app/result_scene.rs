@@ -4,6 +4,7 @@
 //! [`ResultSceneState`] で呼び出し側が渡す。
 
 use super::*;
+use crate::screens::course_session::CourseResultSummary;
 use bmz_render::scene::ResultSnapshot;
 
 /// 結果とプロファイルからは決まらない、リザルト画面の状態。
@@ -224,7 +225,7 @@ pub(crate) fn apply_result_lua_values(
     apply_result_summary_lua_load_state(runtime_state, summary, primary, secondary, fallback);
 }
 
-/// 動画出力で、本体のリザルトと同じ Lua 読み込み状態を作るための値。
+/// 本体の外（動画出力・スキンの見本）で、本体のリザルトと同じ Lua 読み込み状態を作るための値。
 pub(crate) struct OfflineResultSkin<'a> {
     pub summary: &'a ResultSummary,
     pub profile: &'a crate::config::profile_config::ProfileConfig,
@@ -234,6 +235,8 @@ pub(crate) struct OfflineResultSkin<'a> {
     pub lane_scores: [Option<bmz_render::scene::ResultLaneScore>; LANE_COUNT],
     pub rule_mode: bmz_gameplay::rule::RuleMode,
     pub freq_semitones: i8,
+    /// コースリザルトなら、その結果。
+    pub course: Option<&'a CourseResultSummary>,
 }
 
 pub(crate) fn offline_result_skin_load_state(
@@ -256,13 +259,18 @@ pub(crate) fn offline_result_skin_load_state(
         summary,
         ResultLuaValues {
             rules: Some((values.rule_mode, None)),
-            result_gauge: Some(summary.gauge_type as i32),
+            // 本体と同じく、コースリザルトはルール表示にゲージ名を付けない。
+            result_gauge: values.course.is_none().then_some(summary.gauge_type as i32),
             freq_semitones: values.freq_semitones,
             raw_clear_type: None,
             skin_attempt: summary.skin_attempt,
             table_texts: (primary, secondary, fallback),
         },
     );
+    if let Some(course) = values.course {
+        apply_course_mode_lua_options(&mut runtime_state, None);
+        apply_course_result_lua_load_state(&mut runtime_state, course);
+    }
     apply_result_ir_lua_load_numbers(&mut runtime_state, Default::default());
     runtime_state.option_values.entry(2340).or_insert(false);
     apply_skin_offsets_to_lua_runtime_state(&mut runtime_state, &profile.skin.result_offsets);

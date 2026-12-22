@@ -206,6 +206,7 @@ impl ResultStage {
             lane_scores: result.lane_scores,
             rule_mode: result.rule_mode,
             freq_semitones: play.applied_arrange.freq_semitones,
+            course: None,
         });
         runtime_state.screen_size = renderer.render_target_size();
         let context = paths.skin_path_context(&profile.skin, &skin_path)?;

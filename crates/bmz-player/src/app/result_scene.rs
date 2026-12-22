@@ -223,3 +223,48 @@ pub(crate) fn apply_result_lua_values(
     let (primary, secondary, fallback) = values.table_texts;
     apply_result_summary_lua_load_state(runtime_state, summary, primary, secondary, fallback);
 }
+
+/// 動画出力で、本体のリザルトと同じ Lua 読み込み状態を作るための値。
+pub(crate) struct OfflineResultSkin<'a> {
+    pub summary: &'a ResultSummary,
+    pub profile: &'a crate::config::profile_config::ProfileConfig,
+    pub table_texts: &'a (String, String, String),
+    pub autoplay: bool,
+    pub score_save_enabled: bool,
+    pub lane_scores: [Option<bmz_render::scene::ResultLaneScore>; LANE_COUNT],
+    pub rule_mode: bmz_gameplay::rule::RuleMode,
+    pub freq_semitones: i8,
+}
+
+pub(crate) fn offline_result_skin_load_state(
+    values: OfflineResultSkin<'_>,
+) -> bmz_skin::LuaLoadRuntimeState {
+    let OfflineResultSkin { summary, profile, table_texts, .. } = values;
+    let (primary, secondary, fallback) = table_texts;
+    let mut runtime_state = lua_runtime_state_for_result(
+        !primary.is_empty(),
+        None,
+        values.score_save_enabled,
+        values.autoplay,
+        summary.key_mode,
+        result_lua_runtime_number_values_for_summary(summary),
+        values.lane_scores,
+        &profile.display_name,
+    );
+    apply_result_lua_values(
+        &mut runtime_state,
+        summary,
+        ResultLuaValues {
+            rules: Some((values.rule_mode, None)),
+            result_gauge: Some(summary.gauge_type as i32),
+            freq_semitones: values.freq_semitones,
+            raw_clear_type: None,
+            skin_attempt: summary.skin_attempt,
+            table_texts: (primary, secondary, fallback),
+        },
+    );
+    apply_result_ir_lua_load_numbers(&mut runtime_state, Default::default());
+    runtime_state.option_values.entry(2340).or_insert(false);
+    apply_skin_offsets_to_lua_runtime_state(&mut runtime_state, &profile.skin.result_offsets);
+    runtime_state
+}

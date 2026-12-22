@@ -138,6 +138,42 @@ pub struct VideoExportOptions {
     /// キューの要求から設定する。`--replay-slot` は、このプラグインの記録先（`judges/<id>/`）を読む。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge_plugin: Option<ExportJudgePlugin>,
+    /// プレイの後にリザルト画面を足すか。未指定ならリプレイの出力だけに足す。
+    pub result: Option<bool>,
+    /// 足すリザルト画面の長さ（秒）。
+    pub result_seconds: u32,
+    /// リザルトの「動画を保存」で、実際のリザルトに出ていた値。CLI の引数にはなく、
+    /// キューの要求から設定する。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_values: Option<ExportResultValues>,
+}
+
+pub(crate) const DEFAULT_RESULT_SECONDS: u32 = 5;
+pub(crate) const MAX_RESULT_SECONDS: u32 = 60;
+
+/// 保存の後に記録を読み直すと「更新なし」になるため、動画出力のプロセスへ渡すリザルトの値。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ExportResultValues {
+    pub score_save_enabled: bool,
+    pub last_played_at: Option<i64>,
+    pub replay_slots: [bool; 4],
+    pub saved_replay_slots: [bool; 4],
+    pub target: crate::select_options::TargetOption,
+    pub effective_target_name: Option<String>,
+    pub target_ex_score: Option<u32>,
+    pub target_max_combo: Option<u32>,
+    pub target_bp: Option<u32>,
+    pub target_clear_type: Option<bmz_core::clear::ClearType>,
+    pub best_ex_score: Option<u32>,
+    pub best_clear_type: Option<bmz_core::clear::ClearType>,
+    pub best_max_combo: Option<u32>,
+    pub best_bp: Option<u32>,
+    pub previous_best_ex_score: Option<u32>,
+    pub previous_best_clear_type: Option<bmz_core::clear::ClearType>,
+    pub previous_best_max_combo: Option<u32>,
+    pub previous_best_bp: Option<u32>,
+    /// 自己ベストを出したときの配置（1P、2P、DP オプションの番号）。
+    pub best_score_options: Option<[usize; 3]>,
 }
 
 /// 動画出力で、リプレイスロットの記録先と採点に使う判定プラグイン。
@@ -298,6 +334,9 @@ pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
         seed: None,
         hand_camera: None,
         judge_plugin: None,
+        result: None,
+        result_seconds: DEFAULT_RESULT_SECONDS,
+        result_values: None,
     };
     let mut args = args[1..].iter();
     while let Some(arg) = args.next() {
@@ -368,6 +407,21 @@ pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
                 let kbps = value.parse::<u32>().context("--bitrate requires an integer in kbps")?;
                 ensure!((1..=1_000_000).contains(&kbps), "--bitrate must be 1..=1000000 kbps");
                 options.bitrate_kbps = Some(kbps);
+            }
+            "--result" => {
+                options.result = Some(match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => bail!("--result must be on or off"),
+                });
+            }
+            "--result-seconds" => {
+                let seconds = value.parse()?;
+                ensure!(
+                    (1..=MAX_RESULT_SECONDS).contains(&seconds),
+                    "--result-seconds must be 1..={MAX_RESULT_SECONDS}"
+                );
+                options.result_seconds = seconds;
             }
             "--max-size" => options.max_size_mb = Some(parse_max_size_mb(value)?),
             "--seed" => options.seed = Some(value.parse()?),
@@ -462,6 +516,27 @@ mod tests {
             assert!(
                 parse(&input.split_whitespace().map(str::to_string).collect::<Vec<_>>()).is_err()
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod result_option_tests {
+    use super::*;
+
+    fn parsed(args: &str) -> Result<VideoExportOptions> {
+        parse(&args.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn result_defaults_to_the_output_kind_and_five_seconds() {
+        let options = parsed("video c.bms").unwrap();
+        assert_eq!((options.result, options.result_seconds), (None, 5));
+        let options = parsed("video c.bms --result on --result-seconds=12").unwrap();
+        assert_eq!((options.result, options.result_seconds), (Some(true), 12));
+        assert_eq!(parsed("video c.bms --result=off").unwrap().result, Some(false));
+        for invalid in ["--result yes", "--result-seconds 0", "--result-seconds 61"] {
+            assert!(parsed(&format!("video c.bms {invalid}")).is_err(), "{invalid}");
         }
     }
 }

@@ -166,7 +166,7 @@ Commands:
 
   monitors list                                  List monitor IDs for --monitor
 
-  export video <PATH> [-o <OUTPUT.mp4>] [OPTIONS] Render Play (skin entry to exit) to a video
+  export video <PATH> [-o <OUTPUT.mp4>] [OPTIONS] Render Play (and the Result screen) to a video
     -o, --output PATH          Default: {table} {title} {subtitle}.mp4 (filename placeholders)
     --resolution WIDTHxHEIGHT  Default: 1920x1080 (even dimensions)
     --fps N[/D]                Default: 60; rational FPS supported
@@ -179,6 +179,8 @@ Commands:
     --replay-slot 1..4         Default: autoplay
     -B, --battle               Use the 5K/7K/24K battle skin and autoplay on both sides
     --ir-ranking               Fetch the chart's IR ranking for the Play skin (read only)
+    --result on|off            Append the Result screen. Default: on with --replay-slot only
+    --result-seconds 1..60     Length of the Result screen (default: 5)
     --seed N                   Reproducible autoplay arrangement and BMS branches
     --ffmpeg PATH              FFmpeg with the selected video encoder and AAC (default: ffmpeg)
     --ffmpeg-video-args ARGS   FFmpeg video options, e.g. \"-preset slow -crf 16\" (uses readback)

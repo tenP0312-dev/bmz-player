@@ -1080,6 +1080,30 @@ fn result_summary_for_play(
     summary
 }
 
+/// 記録を読まず書かずに、終わったプレイの Result の値を作る（動画出力用）。
+pub(crate) fn unsaved_result(
+    session: &GameSession,
+    source_ln_profile: ChartLnProfile,
+    applied_arrange: &AppliedArrange,
+) -> (ResultSummary, ResultLaneDetails) {
+    let snapshot =
+        FinishSessionSnapshot::from_session(session, source_ln_profile, applied_arrange, None);
+    let summary = result_summary_for_play(
+        &snapshot,
+        applied_arrange,
+        &StoredPlayResult::default(),
+        FinishResultMode::Normal,
+    );
+    let lanes = ResultLaneDetails::new(
+        &snapshot.chart,
+        &snapshot.result,
+        applied_arrange,
+        snapshot.result_lane_key_mode,
+        &snapshot.auto_scratch_lanes,
+    );
+    (summary, lanes)
+}
+
 fn finish_session_snapshot_result(
     score_db: &mut ScoreDatabase,
     network_db: &mut NetworkDatabase,

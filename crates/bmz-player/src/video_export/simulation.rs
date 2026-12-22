@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    screens::play_snapshot::*,
+    screens::{play_snapshot::*, result_model::ResultGraphCollector},
     system_sound::{SoundSetCatalog, SoundType},
 };
 use bmz_audio::{
@@ -89,6 +89,8 @@ pub struct Simulation {
     sound_end_us: i64,
     /// 完走直後の確認を済ませたか。
     end_checked: bool,
+    /// リザルトを足すときだけ集める、ゲージ推移などのグラフ。
+    pub result_graph: Option<ResultGraphCollector>,
 }
 
 impl Simulation {
@@ -185,6 +187,7 @@ impl Simulation {
             bga_videos: Default::default(),
             sound_end_us,
             end_checked: false,
+            result_graph: None,
         };
         let volume = result.system_volume();
         result.skin_audio.start_scene(result.system_bgm_volume(), volume);
@@ -241,6 +244,12 @@ impl Simulation {
         let previous_chart =
             session.chart.metadata.conditional.is_some().then(|| session.chart.clone());
         let frame = advance_offline_session_frame(session, &mut self.queue);
+        if let Some(graph) = &mut self.result_graph {
+            graph.record_runtime_frame(session, &frame);
+            if let Some(at) = session.scoring_closed_at {
+                graph.record_terminal_gauges(&session.gauge, at);
+            }
+        }
         if previous_chart.is_some_and(|before| !std::sync::Arc::ptr_eq(&before, &session.chart)) {
             self.target_note_count = bmz_gameplay::score::scored_note_count(&session.chart);
             self.prepared.play.render_snapshot_cache =
@@ -351,7 +360,8 @@ impl Simulation {
             self.system_processor.render_stereo(self.audio_cursor, system),
             "offline audio command processing failed"
         );
-        let audible = self.exit_us.map_or(frames, |end| {
+        // リザルトを足すときは、退場の後も鳴っている音をつなげる。
+        let audible = self.exit_us.filter(|_| self.result_graph.is_none()).map_or(frames, |end| {
             let end_frame = (u128::from(end.max(0) as u64) * 48_000).div_ceil(1_000_000) as u64;
             end_frame.saturating_sub(self.audio_cursor).min(frames as u64) as usize
         });
@@ -384,6 +394,49 @@ impl Simulation {
         }
         self.process()
     }
+    /// リザルトへ移るときに、プレイスキンの繰り返し音を止める。
+    pub fn stop_play_loops(&mut self) {
+        self.skin_audio.stop_loops();
+    }
+
+    /// 退場の後の音を作る。判定は進めず、鳴り残った音に `extra`（リザルトの音）を重ね、
+    /// サンプル位置ごとの `gain` を掛ける。
+    pub fn advance_tail(
+        &mut self,
+        target: u64,
+        extra: &mut bmz_audio::command::CommandedAudioEngine,
+        gain: impl Fn(u64) -> f32,
+        mut write: impl FnMut(&[f32]) -> Result<()>,
+    ) -> Result<()> {
+        while self.cursor < target {
+            let end = self.cursor.saturating_add(PCM_BLOCK_FRAMES as u64).min(target);
+            let frames = (end - self.cursor) as usize;
+            self.pcm.clear();
+            self.pcm.resize(2 * frames, 0.0);
+            self.prepared.play.audio.render_stereo(self.cursor, &mut self.pcm);
+            for processor in [&mut self.system_processor, &mut *extra] {
+                let system = &mut self.system_pcm[..2 * frames];
+                ensure!(
+                    processor.render_stereo(self.cursor, system),
+                    "offline audio command processing failed"
+                );
+                for (sample, system) in self.pcm.iter_mut().zip(system) {
+                    *sample += *system;
+                }
+            }
+            self.limiter.process_interleaved_stereo(&mut self.pcm);
+            for (frame, pair) in (self.cursor..end).zip(self.pcm.chunks_exact_mut(2)) {
+                let gain = gain(frame);
+                pair.iter_mut().for_each(|sample| *sample *= gain);
+            }
+            write(&self.pcm)?;
+            self.pcm.clear();
+            self.cursor = end;
+            self.audio_cursor = end;
+        }
+        Ok(())
+    }
+
     pub fn acknowledge_frame(&mut self) {
         self.skin_events.clear();
     }

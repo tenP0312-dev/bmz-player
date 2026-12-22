@@ -1160,6 +1160,18 @@ impl Renderer {
             Some(RenderFrameTimings { plan_us, commands, ..RenderFrameTimings::default() });
     }
 
+    /// 準備した描画の上に、画面全体（余白を含む）を覆う黒を重ねる。動画出力の暗転に使う。
+    pub fn fade_last_plan(&mut self, alpha: f32) {
+        if alpha > 0.0
+            && let Some(plan) = self.last_plan.as_mut()
+        {
+            plan.commands.push(DrawCommand::Rect {
+                rect: Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+                color: Color { r: 0.0, g: 0.0, b: 0.0, a: alpha.min(1.0) },
+            });
+        }
+    }
+
     /// 次の描画フレームで重ねる egui の描画データを差し込む。
     ///
     /// `render_scene_status` / `render_last_plan` の呼び出しで消費される。

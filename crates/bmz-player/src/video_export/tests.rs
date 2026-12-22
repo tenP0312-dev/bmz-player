@@ -351,6 +351,9 @@ impl Fixture {
             seed: Some(42),
             hand_camera: None,
             judge_plugin: None,
+            result: None,
+            result_seconds: 5,
+            result_values: None,
         };
         Self { root, paths, options }
     }
@@ -1649,4 +1652,118 @@ fn generates_complete_mp4_and_metadata_without_persistence() {
         )
         .unwrap();
     }
+}
+
+/// 最後まで進めた出力のシミュレーションから、リザルトの値を作る。
+fn finished_result(
+    fixture: &Fixture,
+) -> (simulation::Simulation, crate::screens::result_model::ResultSummary) {
+    let mut simulation = fixture.simulation();
+    simulation.result_graph =
+        Some(crate::screens::result_model::ResultGraphCollector::for_runtime(
+            &simulation.prepared.play.session.chart,
+        ));
+    let mut samples = 0;
+    while simulation.exit_us.is_none() {
+        samples += 48_000;
+        assert!(samples < 48_000 * 60, "play did not finish");
+        simulation.advance_to(samples, |_| Ok(())).unwrap();
+    }
+    let play = &simulation.prepared.play;
+    let (summary, _) = crate::screens::play_finish::unsaved_result(
+        &play.session,
+        play.source_ln_profile,
+        &play.applied_arrange,
+    );
+    (simulation, summary)
+}
+
+#[test]
+fn result_is_added_to_replays_by_default_and_follows_the_option() {
+    let mut fixture = Fixture::new();
+    assert_eq!(result::duration_us(&fixture.options), None);
+    fixture.options.result = Some(true);
+    fixture.options.result_seconds = 8;
+    assert_eq!(result::duration_us(&fixture.options), Some(8_000_000));
+    fixture.options.result = None;
+    fixture.options.result_seconds = 5;
+    fixture.options.replay_slot = Some(1);
+    assert_eq!(result::duration_us(&fixture.options), Some(5_000_000));
+    fixture.options.result = Some(false);
+    assert_eq!(result::duration_us(&fixture.options), None);
+}
+
+#[test]
+fn export_result_holds_the_finished_play_and_its_graph() {
+    let fixture = Fixture::new();
+    let (simulation, summary) = finished_result(&fixture);
+    let session = &simulation.prepared.play.session;
+    assert_eq!(summary.ex_score, session.score.ex_score());
+    assert!(summary.ex_score > 0);
+    assert_eq!(summary.previous_best_ex_score, None);
+    assert_eq!(summary.best_ex_score, None);
+    assert_eq!(summary.score_history_id, 0);
+    let graph = simulation.result_graph.unwrap().snapshot_for_session(session);
+    assert!(!graph.gauge_points.is_empty());
+    assert!(!graph.timing_points.is_empty());
+}
+
+#[test]
+fn a_failed_replay_reaches_the_result_as_failed() {
+    let mut fixture = Fixture::new();
+    fixture.save_replay();
+    // 何も押さないリプレイにして、全ノーツを見逃す。
+    let path = fixture.root.join("profiles/default/replay/fixture.json");
+    let mut replay = crate::storage::replay::load_replay(&path).unwrap();
+    replay.events.clear();
+    crate::storage::replay::save_replay(&path, &replay).unwrap();
+    let (_, summary) = finished_result(&fixture);
+    assert_eq!(summary.clear_type, bmz_core::clear::ClearType::Failed);
+    assert!(crate::app::result_failed_for_skin_ops(summary.clear_type, None));
+}
+
+#[test]
+#[ignore = "requires a working GPU and BMZ_TEST_FFMPEG with libx264/AAC"]
+fn result_screen_follows_the_play_without_persistence() {
+    let mut fixture = Fixture::new();
+    fixture.options.encoder = crate::cli::VideoEncoder::Software;
+    fixture.options.overwrite = true;
+    fixture.options.result_seconds = 2;
+    fixture.save_replay();
+    let profile_dir = fixture.root.join("profiles/default");
+    let records = || {
+        let mut files = vec![fs::read(profile_dir.join("score.db")).unwrap()];
+        let mut replays: Vec<_> = fs::read_dir(profile_dir.join("replay"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        replays.sort();
+        files.extend(replays.iter().map(|path| fs::read(path).unwrap()));
+        files
+    };
+    let export = |fixture: &Fixture| {
+        run(fixture.options.clone(), &fixture.paths, Some("default")).unwrap();
+        let metadata: serde_json::Value = serde_json::from_slice(
+            &fs::read(fixture.options.output.with_extension("export.json")).unwrap(),
+        )
+        .unwrap();
+        let frames = metadata["frames"].as_u64().unwrap();
+        assert_eq!(metadata["audio_samples"].as_u64().unwrap(), frames * 800);
+        frames
+    };
+    let before = records();
+    fixture.options.result = Some(false);
+    let play_only = export(&fixture);
+    // リプレイの出力は、指定が無ければリザルトを足す。
+    fixture.options.result = None;
+    assert_eq!(export(&fixture), play_only + 120);
+    assert_eq!(records(), before);
+    assert!(!fixture.paths.library_db.exists());
+
+    // リザルトスキンが読めないときは、プレイ画面だけの動画にする。
+    let path = profile_dir.join("profile.toml");
+    let mut profile = crate::config::load::load_profile_config(&path).unwrap();
+    profile.skin.result = "missing-result.json".into();
+    crate::config::save::save_profile_config(&path, &profile).unwrap();
+    assert_eq!(export(&fixture), play_only);
 }

@@ -538,6 +538,15 @@ impl ScoreDatabase {
         )?;
         insert_score_history(&tx, record, previous_best.as_ref())?;
         let history_id = tx.last_insert_rowid();
+        // A downloaded history is not a play on this machine, whatever its source kind.
+        if has_play_details(&tx)? {
+            tx.execute(
+                "INSERT OR REPLACE INTO score_history_play_details
+                    (score_history_id, playtime_seconds, downloaded)
+                 VALUES (?1, NULL, 1)",
+                [history_id],
+            )?;
+        }
         insert_score_history_ir_identity(&tx, history_id)?;
         upsert_score_best(&tx, record, history_id)?;
         update_player_stats(&tx, record)?;

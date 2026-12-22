@@ -995,6 +995,7 @@ impl ProfileConfig {
             skin: SkinConfig::default(),
             select: SelectStateConfig::default(),
             statistics: StatisticsConfig::default(),
+            daily_result: DailyResultConfig::default(),
         }
     }
 }

@@ -13,6 +13,7 @@ use super::*;
 pub(super) enum HoldTarget {
     List(FrontStage),
     QuickMenu(QuickMenuPage),
+    DailyResult,
 }
 
 #[derive(Debug)]
@@ -88,16 +89,27 @@ impl WinitApp {
         input: QuickMenuInput,
         source: Option<&InputSource>,
     ) {
+        let Some(page) = self.ui.quick_menu.menu.as_ref().map(|menu| menu.page()) else {
+            return;
+        };
+        self.start_front_hold(HoldTarget::QuickMenu(page), input, source);
+    }
+
+    /// 上下の入力なら、`target` での長押しを始める。
+    pub(super) fn start_front_hold(
+        &mut self,
+        target: HoldTarget,
+        input: QuickMenuInput,
+        source: Option<&InputSource>,
+    ) {
         let input = match input {
             QuickMenuInput::Up => FrontInput::Up,
             QuickMenuInput::Down => FrontInput::Down,
             QuickMenuInput::Run | QuickMenuInput::Close => return,
         };
-        let page = self.ui.quick_menu.menu.as_ref().map(|menu| menu.page());
-        let (Some(page), Some(source)) = (page, source) else {
-            return;
-        };
-        self.front.hold.start(HoldTarget::QuickMenu(page), input, source.clone(), Instant::now());
+        if let Some(source) = source {
+            self.front.hold.start(target, input, source.clone(), Instant::now());
+        }
     }
 
     /// 毎フレーム: 押し続けている上下の入力で、カーソルを動かす。
@@ -108,13 +120,15 @@ impl WinitApp {
         let page = self.ui.quick_menu.menu.as_ref().map(|menu| menu.page());
         let delay = select_scroll_repeat_interval(self.select_scroll_duration_low());
         let interval = select_scroll_repeat_interval(self.select_scroll_duration_high());
+        let daily = self.daily_result_open();
         let input = &self.input;
         let due = self.front.hold.poll(
             |target| {
                 usable
                     && match target {
-                        HoldTarget::List(held) => stage == Some(held) && page.is_none(),
+                        HoldTarget::List(held) => stage == Some(held) && page.is_none() && !daily,
                         HoldTarget::QuickMenu(held) => page == Some(held),
+                        HoldTarget::DailyResult => daily,
                     }
             },
             |source| input.source_held(source.device, &source.control),
@@ -128,6 +142,13 @@ impl WinitApp {
             }
             Some((HoldTarget::QuickMenu(_), front_input)) => {
                 self.apply_quick_menu_input(if front_input == FrontInput::Up {
+                    QuickMenuInput::Up
+                } else {
+                    QuickMenuInput::Down
+                });
+            }
+            Some((HoldTarget::DailyResult, front_input)) => {
+                self.apply_daily_result_input(if front_input == FrontInput::Up {
                     QuickMenuInput::Up
                 } else {
                     QuickMenuInput::Down

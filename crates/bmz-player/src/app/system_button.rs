@@ -243,6 +243,9 @@ impl WinitApp {
         axis: &str,
         ticks: i32,
     ) -> bool {
+        if self.route_daily_result_axis_ticks(device, axis, ticks) {
+            return true;
+        }
         if self.route_quick_menu_axis_ticks(device, axis, ticks) {
             return true;
         }

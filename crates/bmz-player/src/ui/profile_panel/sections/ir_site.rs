@@ -483,6 +483,54 @@ mod tests {
     }
 
     #[test]
+    fn every_item_has_a_label() {
+        let text = Localizer::new(crate::i18n::AppLocale::Ja);
+        for (group, key) in leaf_paths() {
+            let label = leaf_label(text, group, key);
+            assert!(!label.contains("profile-ir-site"), "{label}");
+        }
+    }
+
+    #[test]
+    fn drawing_the_form_does_not_change_the_settings() {
+        let settings = serde_json::json!({
+            "folders": {"dan": false, "popular": true},
+            "rivals": {"score": true, "folder_limit": 50},
+            "lamp_recommend": {
+                "table_keys": ["a"], "minimum_percent": 30, "band_percent": 10,
+                "show_hard_rating": false,
+            },
+            "client_rank_view": ["bmz"],
+        });
+        let options = SiteSettingsOptions {
+            lamp_tables_max: Some(1),
+            client_rank_components: vec![("bmz".into(), "BMZ".into())],
+            ..Default::default()
+        };
+        let text = Localizer::new(crate::i18n::AppLocale::Ja);
+        for conflict in [false, true] {
+            let mut form = IrSiteForm {
+                server: crate::ir::bms_ir::site_settings::SiteSettings {
+                    version: "v1".into(),
+                    settings: settings.clone(),
+                    options: options.clone(),
+                },
+                draft: settings.clone(),
+                saving: false,
+                conflict,
+                notice: Some(IrSiteNotice::Saved { pending: true }),
+            };
+            let mut save = false;
+            let _ = egui::Context::default().run_ui(Default::default(), |ui| {
+                build_form(ui, text, &mut form);
+                save = build_save_row(ui, text, &mut form);
+            });
+            assert!(!save);
+            assert_eq!(form.changes(), None);
+        }
+    }
+
+    #[test]
     fn restoring_the_same_items_restores_the_order() {
         let base = vec!["a".to_string(), "b".to_string()];
         let mut selected = base.clone();

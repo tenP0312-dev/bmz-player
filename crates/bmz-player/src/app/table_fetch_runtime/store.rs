@@ -6,14 +6,30 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, TryRecvError};
 
 pub(in crate::app) enum PendingTableStore {
-    Ordinary { url: String, rx: Receiver<Result<TableFetchSuccess>> },
-    Account { generation: u64, identity: RianTableIdentity, rx: Receiver<Result<(usize, usize)>> },
-    Cleanup { rx: Receiver<Result<()>> },
+    Ordinary {
+        url: String,
+        rx: Receiver<Result<TableFetchSuccess>>,
+    },
+    Account {
+        generation: u64,
+        identity: RianTableIdentity,
+        /// 1曲ごとの取り直し。知らせを出さない。
+        partial: bool,
+        rx: Receiver<Result<(usize, usize)>>,
+    },
+    Cleanup {
+        rx: Receiver<Result<()>>,
+    },
 }
 
 pub(in crate::app) enum TableStoreCompletion {
     Ordinary(TableFetchOutcome),
-    Account { generation: u64, identity: RianTableIdentity, result: Result<(usize, usize)> },
+    Account {
+        generation: u64,
+        identity: RianTableIdentity,
+        partial: bool,
+        result: Result<(usize, usize)>,
+    },
     Cleanup(Result<()>),
 }
 
@@ -35,9 +51,26 @@ impl PendingTableStore {
         Self::Account {
             generation,
             identity,
+            partial: false,
             rx: spawn_store(path, move |db| {
                 crate::ir::table::store_account_tables(db, &worker_identity, &tables)
             }),
+        }
+    }
+
+    /// `prefixes` の下の表だけを、`tables` の同じ下の分で差し替える。
+    pub(in crate::app) fn account_sources(
+        path: PathBuf,
+        generation: u64,
+        identity: RianTableIdentity,
+        prefixes: Vec<String>,
+        tables: Vec<FetchedDifficultyTable>,
+    ) -> Self {
+        Self::Account {
+            generation,
+            identity,
+            partial: true,
+            rx: spawn_store(path, move |db| replace_sources(db, &prefixes, tables)),
         }
     }
 
@@ -62,16 +95,34 @@ impl PendingTableStore {
                     }),
                 })
             }),
-            Self::Account { generation, identity, rx } => {
+            Self::Account { generation, identity, partial, rx } => {
                 poll(rx).map(|result| TableStoreCompletion::Account {
                     generation: *generation,
                     identity: identity.clone(),
+                    partial: *partial,
                     result,
                 })
             }
             Self::Cleanup { rx } => poll(rx).map(TableStoreCompletion::Cleanup),
         }
     }
+}
+
+fn replace_sources(
+    db: &mut LibraryDatabase,
+    prefixes: &[String],
+    tables: Vec<FetchedDifficultyTable>,
+) -> Result<(usize, usize)> {
+    let mut totals = (0, 0);
+    let mut rest = tables;
+    for prefix in prefixes {
+        let (own, other): (Vec<_>, Vec<_>) =
+            rest.into_iter().partition(|table| table.source_url.starts_with(prefix.as_str()));
+        rest = other;
+        let (count, entries) = db.replace_account_difficulty_tables(prefix, &own)?;
+        totals = (totals.0 + count, totals.1 + entries);
+    }
+    Ok(totals)
 }
 
 fn poll<T>(rx: &Receiver<Result<T>>) -> Option<Result<T>> {
@@ -185,5 +236,41 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn replacing_one_source_keeps_the_other_tables() {
+        let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+        let mut boot = data.boot();
+        let table = |url: &str, name: &str| {
+            let mut table = crate::table_cmd::profile::synthetic_table(1);
+            table.source_url = url.into();
+            table.name = name.into();
+            table
+        };
+        replace_sources(
+            &mut boot.library_db,
+            &["a:".into()],
+            vec![table("a:rivals", "rivals"), table("a:lamp_irt:0", "old")],
+        )
+        .unwrap();
+        let names = |db: &LibraryDatabase| {
+            db.list_difficulty_tables()
+                .unwrap()
+                .into_iter()
+                .map(|table| table.name)
+                .collect::<Vec<_>>()
+        };
+
+        replace_sources(
+            &mut boot.library_db,
+            &["a:lamp_irt:".into()],
+            vec![table("a:lamp_irt:0", "new")],
+        )
+        .unwrap();
+        assert_eq!(names(&boot.library_db), ["new", "rivals"]);
+        // 応答に無ければ消す。
+        replace_sources(&mut boot.library_db, &["a:lamp_irt:".into()], Vec::new()).unwrap();
+        assert_eq!(names(&boot.library_db), ["rivals"]);
     }
 }

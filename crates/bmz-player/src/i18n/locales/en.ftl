@@ -2568,3 +2568,12 @@ profile-ir-site-error-busy = The server is busy. Please wait a moment.
 profile-ir-site-error-invalid = A value was rejected. Please reload.
 profile-ir-site-error-network = Connection failed. If you were saving, reload to check the result.
 profile-ir-site-error-server = Server error ({ $status }).
+
+profile-ir-notices = Notify me when a rival beats my record
+profile-ir-notices-help = BMZ checks BMS-IR every few minutes on song select and result screens, never during play.
+profile-ir-notices-unsupported = Not available on this IR.
+toast-ir-notices-title = A rival beat your record
+toast-ir-notices-score = { $rival } — { $title }: EX score you { $mine }, rival { $theirs }
+toast-ir-notices-bp = { $rival } — { $title }: BP you { $mine }, rival { $theirs }
+toast-ir-notices-lamp = { $rival } — { $title }: lamp you { $mine }, rival { $theirs }
+toast-ir-notices-more = and { $count } more

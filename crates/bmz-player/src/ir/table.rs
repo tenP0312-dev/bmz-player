@@ -15,6 +15,8 @@ use crate::config::profile_config::IrConfig;
 use crate::difficulty_table::{FetchedDifficultyTable, FetchedTableEntry};
 use crate::storage::library_db::LibraryDatabase;
 
+use super::bms_ir::capabilities::AccountKey;
+use super::bms_ir::recommend::{LAMP_SOURCE, RATING_SOURCE};
 use super::provider_key::{configured_provider_key, primary_provider_config};
 use super::rian_ir::{
     RianIrClient, RianTableChart, RianTableCourse, RianTableResource, is_rian_ir_config,
@@ -96,30 +98,79 @@ pub struct AccountTables {
     pub tables: Vec<FetchedDifficultyTable>,
     /// IR がまだフォルダを作り直している。
     pub rebuilding: bool,
+    pub settings_version: Option<serde_json::Value>,
 }
 
-pub async fn fetch_account_tables(
+pub(crate) async fn fetch_account_tables(
     identity: &RianTableIdentity,
     profile_root: &std::path::Path,
     fetched_at: i64,
     follow_settings: bool,
+    account: Option<&AccountKey>,
 ) -> Result<AccountTables> {
-    let (resources, rebuilding) = if crate::ir::bms_ir::is_bms_ir_provider(&identity.provider_key) {
-        let credentials = crate::ir::sync::ensure_fresh_credentials(
-            profile_root,
-            &identity.provider_key,
-            &identity.base_url,
-            fetched_at,
-        )
-        .await?;
-        let fetched = crate::ir::bms_ir::BmsIrClient::new(&identity.base_url)?
-            .fetch_tables(&credentials.account_id, &credentials.access_token, follow_settings)
-            .await?;
-        (fetched.data, fetched.rebuilding)
-    } else {
-        (RianIrClient::new(&identity.base_url)?.fetch_tables(&identity.account_id).await?, false)
+    if !crate::ir::bms_ir::is_bms_ir_provider(&identity.provider_key) {
+        let resources =
+            RianIrClient::new(&identity.base_url)?.fetch_tables(&identity.account_id).await?;
+        return Ok(AccountTables {
+            tables: convert_resources(identity, resources, fetched_at),
+            rebuilding: false,
+            settings_version: None,
+        });
+    }
+    let credentials = crate::ir::sync::ensure_fresh_credentials(
+        profile_root,
+        &identity.provider_key,
+        &identity.base_url,
+        fetched_at,
+    )
+    .await?;
+    let client = crate::ir::bms_ir::BmsIrClient::new(&identity.base_url)?;
+    fetch_bms_ir_tables(
+        &client,
+        identity,
+        &credentials.account_id,
+        &credentials.access_token,
+        fetched_at,
+        follow_settings,
+        account,
+    )
+    .await
+}
+
+/// 認証情報を読んだ後の本体。
+async fn fetch_bms_ir_tables(
+    client: &crate::ir::bms_ir::BmsIrClient,
+    identity: &RianTableIdentity,
+    player_id: &str,
+    game_token: &str,
+    fetched_at: i64,
+    follow_settings: bool,
+    account: Option<&AccountKey>,
+) -> Result<AccountTables> {
+    // OFF のときは確かめない。確かめられないときは、対応前と同じ要求にする。
+    let table_sources = match account.filter(|_| follow_settings) {
+        Some(account) => client
+            .capabilities(account, player_id, game_token)
+            .await
+            .is_ok_and(|capabilities| capabilities.tables_only),
+        None => false,
     };
-    Ok(AccountTables { tables: convert_resources(identity, resources, fetched_at), rebuilding })
+    let fetched =
+        client.fetch_tables(player_id, game_token, follow_settings, table_sources).await?;
+    let mut resources = fetched.data;
+    if !table_sources {
+        resources.iter_mut().for_each(|resource| resource.source = None);
+    }
+    Ok(AccountTables {
+        tables: convert_resources(identity, resources, fetched_at),
+        rebuilding: fetched.rebuilding,
+        settings_version: fetched.settings_version,
+    })
+}
+
+/// 1曲ごとに取り直す source の表の、手元での置き場所。
+pub fn source_prefix_of(identity: &RianTableIdentity, source: &str) -> String {
+    format!("{}{source}:", identity.source_prefix)
 }
 
 pub fn store_account_tables(
@@ -130,16 +181,27 @@ pub fn store_account_tables(
     library_db.replace_account_difficulty_tables(identity.source_prefix(), tables)
 }
 
-fn convert_resources(
+pub(crate) fn convert_resources(
     identity: &RianTableIdentity,
     resources: Vec<RianTableResource>,
     fetched_at: i64,
 ) -> Vec<FetchedDifficultyTable> {
+    let mut ordinals = [0_usize; 2];
     resources
         .into_iter()
         .map(|resource| {
             let table = resource.attributes;
-            let source_key = stable_digest(&table.name);
+            // おすすめの表は名前に値が入るので、名前ではなく種類と順番で同じ表とみなす。
+            // 開いているフォルダとカーソルが、取り直しで外れないようにする。
+            let source_key = match resource.source.as_deref() {
+                Some(source @ (LAMP_SOURCE | RATING_SOURCE)) => {
+                    let ordinal = &mut ordinals[usize::from(source == RATING_SOURCE)];
+                    let key = format!("{source}:{ordinal}");
+                    *ordinal += 1;
+                    key
+                }
+                _ => stable_digest(&table.name),
+            };
             let mut level_order = Vec::with_capacity(table.folders.len());
             let mut entries = Vec::new();
             for folder in table.folders {
@@ -284,6 +346,7 @@ mod tests {
     fn converts_folders_and_courses_to_existing_table_model() {
         let resource = RianTableResource {
             id: "0".to_string(),
+            source: None,
             attributes: RianTable {
                 name: "rianIR POPULAR".to_string(),
                 symbol: "P".to_string(),
@@ -323,5 +386,84 @@ mod tests {
         assert_eq!(tables[0].entries[0].title, "Song [Another]");
         assert_eq!(tables[0].courses[0].entries.len(), 1);
         assert!(tables[0].courses[0].constraints.is_dan());
+    }
+
+    fn resource(name: &str, source: Option<&str>) -> RianTableResource {
+        RianTableResource {
+            id: "0".into(),
+            source: source.map(str::to_string),
+            attributes: RianTable {
+                name: name.into(),
+                symbol: String::new(),
+                folders: Vec::new(),
+                courses: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn recommend_tables_keep_their_place_when_the_name_changes() {
+        let urls = |lamp: &str, rating: &str| {
+            convert_resources(
+                &identity(),
+                vec![
+                    resource(lamp, Some(LAMP_SOURCE)),
+                    resource(rating, Some(RATING_SOURCE)),
+                    resource("rivals", Some("rivals")),
+                ],
+                0,
+            )
+            .into_iter()
+            .map(|table| table.source_url)
+            .collect::<Vec<_>>()
+        };
+        let before = urls("LAMP 80%", "RATING 12.3");
+        assert_eq!(before, urls("LAMP 90%", "RATING 12.4"));
+        assert_eq!(before[0], format!("{}0", source_prefix_of(&identity(), LAMP_SOURCE)));
+        assert_eq!(before[2], format!("bmz-rian-table:test:{}", stable_digest("rivals")));
+    }
+
+    #[tokio::test]
+    async fn servers_without_tables_only_get_the_same_table_request() {
+        use crate::ir::bms_ir::BmsIrClient;
+        use crate::ir::bms_ir::test_server::{Reply, spawn_server};
+
+        let ok = |body: &'static str| Reply { status: "200 OK", headers: &[], body };
+        for (login, table_sources) in [
+            (r#"{"ok":true}"#, false),
+            (r#"{"ok":true,"capabilities":{"tables_only":true}}"#, true),
+        ] {
+            let tables = r#"{"data":[],"settings_applied":true}"#;
+            let (url, requests) = spawn_server(vec![ok(tables), ok(login), ok(tables), ok(tables)]);
+            let client = BmsIrClient::for_test(&url).unwrap();
+            let account =
+                AccountKey { base_url: url.clone(), account_id: "42".into(), last_login_at: None };
+            let fetch = async |follow| {
+                fetch_bms_ir_tables(&client, &identity(), "42", "token", 0, follow, Some(&account))
+                    .await
+                    .unwrap();
+            };
+            let body = || -> serde_json::Value {
+                let request = requests.recv().unwrap();
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+            };
+            let plain = serde_json::json!({"player_id": 42, "game_token": "token"});
+            let mut followed = plain.clone();
+            followed["follow_settings"] = true.into();
+            if table_sources {
+                followed["table_sources"] = true.into();
+            }
+
+            // OFF の間は login も聞かない。
+            fetch(false).await;
+            assert_eq!(body(), plain);
+            fetch(true).await;
+            assert_eq!(body(), plain);
+            assert_eq!(body(), followed);
+            // 2回目は login を繰り返さない。
+            fetch(true).await;
+            assert_eq!(body(), followed);
+            assert!(requests.try_recv().is_err());
+        }
     }
 }

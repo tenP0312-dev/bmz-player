@@ -634,6 +634,10 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 self.poll_select_maintenance();
                 self.request_redraw();
             }
+            AppUserEvent::IrBackground => {
+                self.poll_select_maintenance();
+                self.request_redraw();
+            }
             AppUserEvent::IrManual => {
                 self.poll_select_maintenance();
                 self.request_redraw();

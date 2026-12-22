@@ -328,6 +328,10 @@ pub(super) struct AppJobs {
     pub(super) pending_locale_refresh: bool,
     /// 通常表・rianIR表の取得channel、queue、progress、世代状態。
     pub(super) table_fetch: TableFetchRuntime,
+    /// ライバルに抜かれたお知らせの取得と表示待ち。
+    pub(super) ir_notices: super::ir_notices::IrNoticeRuntime,
+    /// 1曲ごとのおすすめの取り直し。
+    pub(super) ir_recommend: super::ir_recommend::RecommendRefresh,
     pub(super) song_scan: SongScanRuntime,
     pub(super) provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime,
     pub(super) pending_replay_import: Option<PendingReplayImport>,

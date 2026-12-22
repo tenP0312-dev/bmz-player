@@ -655,6 +655,9 @@ pub struct IrConfig {
     /// 別のアカウントへログインし直すと OFF になる。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub follow_site_settings_account: String,
+    /// ライバルに抜かれたお知らせを BMS-IR へ聞く。OFF の間は聞かない。
+    #[serde(default)]
+    pub notify_rival_beats: bool,
 }
 
 /// BMS-IR fork: the only provider slot. Other providers are not representable.
@@ -673,6 +676,7 @@ impl Default for IrConfig {
             prefetch_global_ranking_on_score_submit: true,
             prefetch_rival_ranking_on_score_submit: true,
             follow_site_settings_account: String::new(),
+            notify_rival_beats: false,
         }
     }
 }

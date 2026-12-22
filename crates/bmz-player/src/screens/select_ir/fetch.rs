@@ -93,15 +93,22 @@ where
 
 /// 選曲やページ取得の一覧を、プレイ用の一覧にする。
 pub(super) fn play_ir_ranking_from(ranking: &ResultIrRanking) -> PlayIrRanking {
+    // Only one row is the player's. When the IR did not identify it, take the first row
+    // of the own rank: tied rows have the same EX, so the rank numbers stay right.
+    let own = ranking.self_index.or_else(|| {
+        let rank = ranking.self_rank?;
+        ranking.entries.iter().position(|entry| entry.rank == rank)
+    });
     PlayIrRanking::new(
         ranking
             .entries
             .iter()
-            .map(|entry| PlayIrRankingEntry {
+            .enumerate()
+            .map(|(index, entry)| PlayIrRankingEntry {
                 rank: entry.rank,
                 name: entry.player_name.clone(),
                 ex_score: entry.ex_score,
-                is_self: ranking.self_rank == Some(entry.rank),
+                is_self: own == Some(index),
             })
             .collect(),
         ranking.total.unwrap_or(ranking.entries.len() as u32),

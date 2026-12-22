@@ -432,6 +432,7 @@ fn held_autoplay_replay_playback_rate(
 
 fn play_input_claims_control(input: &PlayOptionInput, control: &PhysicalControl) -> bool {
     input.resolves_lane(W_KEYBOARD_DEVICE_ID, control)
+        || input.is_separated_numpad(control)
         || [
             InputActionConfig::E1,
             InputActionConfig::E2,

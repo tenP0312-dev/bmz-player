@@ -15,10 +15,11 @@ pub(super) fn convert_score_ranking(
         .collect();
     apply_competition_ranks(&mut entries);
     let self_summary = self_player_id.and_then(|player_id| {
-        entries
-            .iter()
-            .find(|entry| entry.player.id == player_id)
-            .map(|entry| IrRankingSelfRef { rank: entry.rank, score_id: None })
+        entries.iter().find(|entry| entry.player.id == player_id).map(|entry| IrRankingSelfRef {
+            rank: entry.rank,
+            score_id: None,
+            player_id: None,
+        })
     });
     let has_more = entries.len() < total as usize;
     IrRankingResult {
@@ -48,7 +49,8 @@ pub(super) fn convert_score_submission_ranking(
 ) -> IrRankingResult {
     let mut result = convert_score_ranking(chart_sha256, resources, limit, self_player_id);
     if let Some(rank) = current_rank.filter(|rank| *rank > 0) {
-        result.ranking.self_summary = Some(IrRankingSelfRef { rank, score_id: None });
+        result.ranking.self_summary =
+            Some(IrRankingSelfRef { rank, score_id: None, player_id: None });
     }
     if let Some(pagination) = result.ranking.pagination.as_mut()
         && let Some(total) = total
@@ -138,7 +140,11 @@ pub(super) fn convert_course_ranking(
         resources
             .iter()
             .position(|resource| string_attr(&resource.attributes, "player_name") == player_id)
-            .map(|index| IrRankingSelfRef { rank: index as u32 + 1, score_id: None })
+            .map(|index| IrRankingSelfRef {
+                rank: index as u32 + 1,
+                score_id: None,
+                player_id: None,
+            })
     });
     let entries: Vec<_> = resources
         .into_iter()

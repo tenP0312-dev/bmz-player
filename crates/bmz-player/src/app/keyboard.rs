@@ -185,6 +185,19 @@ fn window_keys_pending() -> bool {
 }
 
 impl WinitApp {
+    /// 文字入力中は、数字キーと分けたテンキーの機能を動かさない。
+    pub(super) fn separated_numpad_typing(&self, event: &Stroke) -> bool {
+        let Some(bmz_gameplay::input::backend::PhysicalControl::KeyboardKey(name)) =
+            crate::input::winit::physical_key_to_control(event.physical_key)
+        else {
+            return false;
+        };
+        crate::config::profile_config::numpad_digit(&name).is_some()
+            && (self.search_text_active()
+                || self.ui.egui.as_ref().is_some_and(|egui| egui.editing_text()))
+            && self.boot.profile_config.input.separated_numpad_keys().contains(&name)
+    }
+
     fn global_keyboard_shortcut(&mut self, event: &Stroke) -> bool {
         if event.state != ElementState::Pressed || event.repeat {
             return false;
@@ -208,6 +221,7 @@ impl WinitApp {
             return false;
         }
         if self.select.key_config_edit.is_none()
+            && !self.separated_numpad_typing(event)
             && self
                 .resolve_control_event(ControlInputEvent::keyboard(event))
                 .scene()
@@ -615,6 +629,7 @@ impl WinitApp {
             && self.select.key_config_edit.is_none()
             && event.state == ElementState::Pressed
             && !event.repeat
+            && !self.separated_numpad_typing(event)
             && self
                 .resolve_control_event(ControlInputEvent::keyboard(event))
                 .scene()

@@ -497,11 +497,20 @@ fn devices_conflict(left: &str, right: &str) -> bool {
         || (is_gamepad_device(right) && left.eq_ignore_ascii_case("gamepad"))
 }
 
-fn controls_conflict(left_device: &str, left: &str, right_device: &str, right: &str) -> bool {
+fn controls_conflict(
+    left_device: &str,
+    left: &str,
+    right_device: &str,
+    right: &str,
+    separated_numpad: &[String],
+) -> bool {
+    let separated = |control: &str| separated_numpad.iter().any(|numpad| numpad == control);
     devices_conflict(left_device, right_device)
         && (left == right
             || (left_device.eq_ignore_ascii_case("keyboard")
                 && right_device.eq_ignore_ascii_case("keyboard")
+                && !separated(left)
+                && !separated(right)
                 && (numeric_keypad_alias(left) == Some(right)
                     || numeric_keypad_alias(right) == Some(left))))
 }
@@ -620,11 +629,12 @@ pub fn key_binding_conflict_description(
         target_controls.iter().map(|(_, control)| control.clone()).collect::<Vec<_>>().join(" / ");
 
     let mut conflicts = Vec::new();
+    let separated_numpad = profile.input.separated_numpad_keys();
     for (device, control) in target_controls {
         for entry in &profile.input.ui.bindings {
             let Some(action) = entry.action else { continue };
             let common = crate::config::play_input::play_action_control(key_mode, entry);
-            if !controls_conflict(&entry.device, common, &device, &control) {
+            if !controls_conflict(&entry.device, common, &device, &control, &separated_numpad) {
                 continue;
             }
             // 同じアクションの別スロットは競合ではない。アクション行自身の
@@ -640,8 +650,13 @@ pub fn key_binding_conflict_description(
         }
 
         for entry in resolve_play_bindings(&profile.input, key_mode).unwrap_or_default() {
-            if !controls_conflict(&entry.device, &entry.control, &device, &control)
-                || entry.lane.is_none()
+            if !controls_conflict(
+                &entry.device,
+                &entry.control,
+                &device,
+                &control,
+                &separated_numpad,
+            ) || entry.lane.is_none()
                 || target_lane_binding_is_self(target, &entry)
             {
                 continue;

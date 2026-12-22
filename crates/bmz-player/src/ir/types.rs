@@ -579,6 +579,10 @@ pub struct IrRankingSelfRef {
     pub rank: u32,
     #[serde(default)]
     pub score_id: Option<String>,
+    /// The signed-in account's ID, filled in by the client. Ranks can be tied, so it
+    /// tells which of those rows is the player's own.
+    #[serde(default)]
+    pub player_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

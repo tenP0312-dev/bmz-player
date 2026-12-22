@@ -134,6 +134,7 @@ fn library_rescan_applies_ir_folder_settings_before_debounced_save() {
             clear_rate: None,
             clear_counts: None,
             self_rank: None,
+            self_index: None,
             previous_rank: None,
             total: Some(1),
         },

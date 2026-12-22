@@ -2389,6 +2389,7 @@ async fn late_ir_effective_target_reaches_play_and_result_after_score_settlement
         clear_rate: None,
         clear_counts: None,
         self_rank: None,
+        self_index: None,
         previous_rank: None,
         total: Some(1),
     };

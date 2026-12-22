@@ -229,6 +229,9 @@ pub(in crate::ui::profile_panel) fn build_profile_select_input_section(
         })
         .response
         .info_entry(tr!(text, "profile-input-select-device"), SettingsEntryId::SelectInputMode);
+        let label = tr!(text, "profile-input-separate-numpad");
+        ui.checkbox(&mut profile.input.separate_numpad, &label)
+            .info_entry(&label, SettingsEntryId::SeparateNumpad);
         ui.small(tr!(text, "settings-entry-description-select-input-mode"));
     });
 }

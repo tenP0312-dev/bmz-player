@@ -405,6 +405,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::ShowFps, SettingsHeading::LanguageUi, true),
     profile(SettingsEntryId::UiScale, SettingsHeading::LanguageUi, true),
     profile(SettingsEntryId::SelectInputMode, SettingsHeading::SelectInput, true),
+    profile(SettingsEntryId::SeparateNumpad, SettingsHeading::SelectInput, true),
     profile(SettingsEntryId::AnalogScratch1P, SettingsHeading::AnalogScratch, true),
     profile(SettingsEntryId::AnalogScratchSensitivity1P, SettingsHeading::AnalogScratch, true),
     profile(SettingsEntryId::AnalogScratchThreshold1P, SettingsHeading::AnalogScratch, true),

@@ -2030,7 +2030,10 @@ JSON / Luaの`scenes`配列で`.scene.json`を参照し、destinationの順番�
   - マスク（`clipRectTrack`）: 投影した矩形同士の重なりだけを描くhard maskです。入れ子は深さ8まで。全てのマスクが軸に平行なら、重なりの矩形でscissor（`PushClip`）にします。
     軸に平行でない（回転・遠近）ときは、stencilを使わず、三角形をマスクの凸四角形でCPUで切り取ります（辺で切るUVとWも遠近を考慮して補間）。結果はstencilと同じhard maskです。
     scissorの端は、Arena orajaのように窓のpixelへ切り上げ・切り下げするのではなく、BMZの他のclipと同じ丸めです。
-  - textureは通常の`source`としてスキンの画像と同じ経路で読み込みます（id `bmz:scene-texture:{スキンからの相対パス}`）。同じ画像を使うSceneとtextureは1つのsourceを共有し、画像は1回だけ読み込んでアップロードします。`filter`はnearest / linear、`wrapX` / `wrapY`の`repeat`は未対応（端の画素を伸ばします）です。
+  - textureは通常の`source`としてスキンの画像と同じ経路で読み込みます（id `bmz:scene-texture:{スキンからの相対パス}`）。同じ画像を使うSceneとtextureは1つのsourceを共有し、画像は1回だけ読み込んでアップロードします。`filter`はnearest / linearです。
+  - `wrapX` / `wrapY`は`clamp`（既定。端の画素を伸ばす）と`repeat`を縦横別々に指定できます。同じ画像を違う指定のtextureで使っても、読み込みとアップロードは1回です（samplerだけを切り替えます）。
+  - `repeat`は、その図形の頂点のUV（`uvRect`を反映した値）がその軸で0〜1の外へ出る場合だけ繰り返しのsamplerを使います。0〜1に収まる図形は`clamp`と同じに扱い、画像の一部（`uvRect`）の端に反対側の画素がにじまず、描画の回数も増えません。このため、UVが0〜1ちょうどの図形を並べた境目は、端の画素を伸ばした色になります。
+  - 動画PNGのような複数コマの画像をSceneのtextureにすると、全コマを並べた1枚がUV 0〜1になります（コマは切り出しません）。
 - 性能: 同じ`.scene.json`を参照する`scenes[]`は1回だけ読み込んで検証します。評価は作業用の領域と頂点バッファをフレームをまたいで使い回し、
   1つのSceneの全instanceが1つの頂点バッファを共有します（描画状態が切り替わっても確保は増えません）。
   約9.5 MB・instance 6,000個（各20 key）のSceneで、releaseで読み込み約0.2秒、全instanceが有効な最悪の評価が1フレームあたり約2.3 msです
@@ -2443,6 +2446,7 @@ beatoraja（`.local/beatoraja`の最新版）とLR2oraja Endless Dream（beatora
 | `audio_preload` / `audio_dispose` | trueを返します。音声は宣言から読み込むため処理はありません |
 | `numbers` / `timer_is_on` / `timer_is_off` / `timer_elapsed*` / `screen_width` / `screen_height` | beatoraja最新版のAPIです |
 | `key_pressed(key)` | キーボードのキーを押しているかです。`key`はlibGDXのキーコード（数値・数値の文字列）か`Input.Keys`の名前（`"A"`、`"Space"`、`"L-Shift"`、`"Escape"`等。大文字小文字を区別）です。未知の名前・負の値はfalseです。ロード時はfalseで、推論せずruntime callbackで評価します |
+| `play_key_fast` / `play_key_slow` / `play_scratch_fast` / `play_scratch_slow` | Arena oraja互換の、側ごとの最後の判定がFAST / SLOWかです。[鍵盤・皿ごとのFAST / SLOW](#鍵盤皿ごとのfast--slow)を参照します |
 
 整数のプロパティ（`number`、`judge`、`exscore*`）はinteger、小数のプロパティ
 （`float_number`、`rate*`、`gauge`）はfloatで返します。`number` / `option` / `text` /
@@ -2516,6 +2520,24 @@ LuaJ（Lua 5.2系）との差:
 `F1`〜`F12`は244〜255）。BMZはキーボードの物理キーを同じ番号へ対応付けます。テンキーの演算子とEnterは
 LWJGL版と同じく`Plus` / `-` / `*` / `/` / `.` / `Enter`の番号になります。コントローラーのボタンは対象外です。
 キー割り当てとは無関係に、ウィンドウがフォーカスを持つ間のキーボード入力だけを反映します。
+
+#### 鍵盤・皿ごとのFAST / SLOW
+
+`main_state.play_key_fast(side [, duration_ms])`と`play_key_slow` / `play_scratch_fast` /
+`play_scratch_slow`は、Arena orajaの同名の関数に合わせた拡張です（beatoraja本家にはありません）。
+
+- `side`は数値の1か2です。それ以外（文字列を含む）はfalseです。2はDPとバトルの右側、24 / 48鍵では
+  2組目の鍵盤とホイールです。皿側の関数はホイールも含みます。
+- `duration_ms`は省略時と数値以外で500、50〜2000に丸めます。
+- 回数ではなく真偽値を返します。その側の鍵盤（または皿）の最後の判定がその向きで、判定から
+  `duration_ms`以内ならtrueです。
+- 記録するのはPGREAT / GREAT / GOOD / BADです。POORと空POORは記録せず、前の向きが残ります。
+  ずれが0の判定はどちらの向きでもなく、前の向きも消えます。
+- 向きはBMZのFAST / SLOW表示と同じで、早押しがFASTです。Arena orajaは符号が逆に見える実装ですが、
+  BMZは関数の名前どおりにします。FAST / SLOW表示の設定（閾値など）には影響されません。
+- 鍵盤と皿、1Pと2Pは別々に持ちます。プレイ画面以外はfalseで、プレイを始めるとき（リトライを含む）に消します。
+- 経過時間はスキンの描画と同じプレイの時計（譜面時刻）です。ロード時はfalseで、推論せず
+  runtime callbackで毎フレーム評価します。
 
 BMZ独自のAPIは`bmz.option` / `bmz.get_option`、`main_state.difficulty_tables()`、runtime VMだけの`main_state.float`
 （`float_number`の別名）、`total_play_counts_in_session` / `total_play_notes_in_session` /

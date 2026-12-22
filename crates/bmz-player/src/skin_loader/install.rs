@@ -245,6 +245,15 @@ impl LuaMainState for RenderLuaMainState<'_> {
         if self.state.play_screen { f64::from(self.state.gauge) } else { 0.0 }
     }
 
+    fn play_key_timing(&self, side: u8, scratch: bool) -> Option<bmz_skin::LuaPlayKeyTiming> {
+        if !self.state.play_screen {
+            return None;
+        }
+        let side = usize::from(side.checked_sub(1)?);
+        let (fast, elapsed_ms) = (*self.state.play_key_timing.get(side)?)[usize::from(scratch)]?;
+        Some(bmz_skin::LuaPlayKeyTiming { fast, elapsed_ms: i64::from(elapsed_ms) })
+    }
+
     fn key_pressed(&self, keycode: i32) -> bool {
         bmz_skin::lua_keyboard_pressed(&self.state.keyboard_held, keycode)
     }

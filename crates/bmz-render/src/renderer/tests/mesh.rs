@@ -1,5 +1,5 @@
 use super::*;
-use crate::plan::{MeshBlend, MeshBlendMode, MeshVertex};
+use crate::plan::{MeshBlend, MeshBlendMode, MeshVertex, TextureWrap};
 
 fn vertex(x: f32, y: f32, uv: [f32; 2], mul: [f32; 4], add: [f32; 4]) -> MeshVertex {
     MeshVertex { position: [x, y, 0.0, 1.0], uv, mul, add, hsl: [0.0; 3] }
@@ -28,6 +28,7 @@ fn mesh_command(
     DrawCommand::Mesh {
         texture: TextureId(texture),
         sampling: crate::plan::ImageSampling::Nearest,
+        wrap: Default::default(),
         blend: MeshBlend { mode, premultiplied },
         range: 0..vertices.len(),
         vertices: Arc::new(vertices.into()),
@@ -90,6 +91,82 @@ fn consecutive_meshes_with_the_same_state_share_one_step() {
         ]
     );
     assert_eq!(geometry.stats().mesh_steps, 3);
+}
+
+fn wrapped_command(
+    texture: u32,
+    sampling: crate::plan::ImageSampling,
+    wrap: TextureWrap,
+    uv: [f32; 2],
+) -> DrawCommand {
+    let mut command = mesh_command(texture, MeshBlendMode::Normal, false, {
+        let mut vertices = quad(HALF, [1.0; 4], [0.0; 4]);
+        for vertex in &mut vertices {
+            vertex.uv = [vertex.uv[0] * uv[0], vertex.uv[1] * uv[1]];
+        }
+        vertices
+    });
+    let DrawCommand::Mesh { sampling: target_sampling, wrap: target_wrap, .. } = &mut command
+    else {
+        unreachable!()
+    };
+    (*target_sampling, *target_wrap) = (sampling, wrap);
+    command
+}
+
+#[test]
+fn meshes_with_different_wraps_do_not_share_a_step() {
+    let nearest = crate::plan::ImageSampling::Nearest;
+    let repeat_x = TextureWrap { repeat_x: true, repeat_y: false };
+    let plan = DrawPlan {
+        clear: Color::rgb(0.0, 0.0, 0.0),
+        commands: [TextureWrap::default(), repeat_x, repeat_x, TextureWrap::default()]
+            .map(|wrap| wrapped_command(900, nearest, wrap, [2.0, 1.0]))
+            .to_vec(),
+    };
+    let geometry =
+        encode_plan_geometry(&plan, &TextFrame::default(), SurfaceSize { width: 100, height: 100 });
+    assert_eq!(geometry.stats().mesh_steps, 3);
+}
+
+#[test]
+#[ignore = "requires an offscreen GPU adapter"]
+fn mesh_gpu_repeats_each_axis_with_both_filters_from_one_texture() {
+    let mut renderer = Renderer::default();
+    renderer.attach_offscreen(SurfaceSize { width: 100, height: 100 }).unwrap();
+    // 2x2: red, green / blue, white.
+    renderer
+        .upsert_rgba_texture_ref(
+            TextureId(900),
+            2,
+            2,
+            &[255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255],
+        )
+        .unwrap();
+    let clear = Color::rgb(0.0, 0.0, 0.0);
+    // The quad covers pixels 25..75 with UV 0..2, so each 12.5 px is one texel.
+    // (60, 30) is in the second tile across, first row of the first tile.
+    // (30, 60) is in the first column, second tile down.
+    for sampling in [crate::plan::ImageSampling::Nearest, crate::plan::ImageSampling::Linear] {
+        for (repeat_x, repeat_y) in [(false, false), (true, false), (false, true), (true, true)] {
+            let wrap = TextureWrap { repeat_x, repeat_y };
+            let rgba = render(
+                &mut renderer,
+                clear,
+                vec![wrapped_command(900, sampling, wrap, [2.0, 2.0])],
+            );
+            // Texel centres: tile offset + 0.25 / 0.75 of a tile.
+            let across = pixel(&rgba, 56, 31);
+            let down = pixel(&rgba, 31, 56);
+            let expected_across = if repeat_x { [255, 0, 0, 255] } else { [0, 255, 0, 255] };
+            let expected_down = if repeat_y { [255, 0, 0, 255] } else { [0, 0, 255, 255] };
+            let near = |actual: [u8; 4], expected: [u8; 4]| {
+                actual.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 24)
+            };
+            assert!(near(across, expected_across), "{sampling:?} {wrap:?} across {across:?}");
+            assert!(near(down, expected_down), "{sampling:?} {wrap:?} down {down:?}");
+        }
+    }
 }
 
 fn render(renderer: &mut Renderer, clear: Color, commands: Vec<DrawCommand>) -> Vec<u8> {

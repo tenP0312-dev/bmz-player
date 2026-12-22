@@ -253,9 +253,12 @@ impl WgpuRenderer {
         mesh_bind_groups.clear();
         mesh_bind_groups.reserve(geometry_stats.mesh_steps);
         for step in &geometry.steps {
-            if let DrawStep::Mesh { texture, sampling, .. } = step {
-                mesh_bind_groups
-                    .push(self.image_bind_group(*texture, *sampling == ImageSampling::Linear));
+            if let DrawStep::Mesh { texture, sampling, wrap, .. } = step {
+                mesh_bind_groups.push(self.wrapped_image_bind_group(
+                    *texture,
+                    *sampling == ImageSampling::Linear,
+                    *wrap,
+                ));
             }
         }
         let text_bind_group = self.text_bind_group();

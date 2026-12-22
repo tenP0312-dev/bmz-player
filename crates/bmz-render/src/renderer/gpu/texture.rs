@@ -41,7 +41,7 @@ impl WgpuRenderer {
             rgba,
         )?;
         self.image_textures.insert(id, texture);
-        self.image_bind_group_cache.retain(|(texture_id, _), _| *texture_id != id);
+        self.image_bind_group_cache.retain(|(texture_id, _, _), _| *texture_id != id);
         Ok(())
     }
 
@@ -50,17 +50,34 @@ impl WgpuRenderer {
         texture_id: TextureId,
         linear: bool,
     ) -> wgpu::BindGroup {
+        self.wrapped_image_bind_group(texture_id, linear, TextureWrap::default())
+    }
+
+    /// The same uploaded texture, bound with a sampler for `wrap`.
+    pub(in crate::renderer) fn wrapped_image_bind_group(
+        &mut self,
+        texture_id: TextureId,
+        linear: bool,
+        wrap: TextureWrap,
+    ) -> wgpu::BindGroup {
         let resolved_texture_id =
             if self.image_textures.contains_key(&texture_id) { texture_id } else { TextureId(0) };
         if let Some(bind_group) =
-            self.image_bind_group_cache.get(&(resolved_texture_id, linear)).cloned()
+            self.image_bind_group_cache.get(&(resolved_texture_id, linear, wrap)).cloned()
         {
             return bind_group;
         }
         let texture =
             self.image_textures.get(&resolved_texture_id).expect("fallback texture is registered");
         let _keep_texture_alive = &texture.texture;
-        let sampler = if linear { &self.image_sampler_linear } else { &self.image_sampler };
+        let sampler = match (wrap.repeat_x, wrap.repeat_y) {
+            (false, false) if linear => &self.image_sampler_linear,
+            (false, false) => &self.image_sampler,
+            (repeat_x, repeat_y) => {
+                let axes = usize::from(repeat_x) + 2 * usize::from(repeat_y);
+                &self.repeat_samplers[usize::from(linear)][axes - 1]
+            }
+        };
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("bmz-render image bind group"),
             layout: &self.image_bind_group_layout,
@@ -75,7 +92,7 @@ impl WgpuRenderer {
                 },
             ],
         });
-        self.image_bind_group_cache.insert((resolved_texture_id, linear), bind_group.clone());
+        self.image_bind_group_cache.insert((resolved_texture_id, linear, wrap), bind_group.clone());
         bind_group
     }
 }

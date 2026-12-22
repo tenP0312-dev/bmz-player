@@ -128,7 +128,7 @@ impl WgpuRenderer {
                 self.video_conversion.get_or_insert_with(|| VideoConversion::new(&self.device));
             self.image_textures
                 .insert(id, conversion.texture(&self.device, self.generation, width, height));
-            self.image_bind_group_cache.retain(|(texture, _), _| *texture != id);
+            self.image_bind_group_cache.retain(|(texture, _, _), _| *texture != id);
             tracing::debug!(texture_id = id.0, width, height, "registered YUV420 BGA texture");
         }
         let planes = self.image_textures.get_mut(&id).unwrap().yuv.as_mut().unwrap();

@@ -28,6 +28,8 @@ pub(super) struct WgpuRenderer {
     pub(super) image_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) image_sampler: wgpu::Sampler,
     pub(super) image_sampler_linear: wgpu::Sampler,
+    /// `[linear]`, then x / y / both axes repeating.
+    pub(super) repeat_samplers: [[wgpu::Sampler; 3]; 2],
     pub(super) upscale_pipeline: wgpu::RenderPipeline,
     pub(super) upscale_buffer: wgpu::Buffer,
     pub(super) upscale_rect: Option<Rect>,
@@ -37,7 +39,7 @@ pub(super) struct WgpuRenderer {
     pub(super) image_textures: HashMap<TextureId, PreparedTexture>,
     pub(super) texture_uploads: TextureUploads,
     pub(super) video_conversion: Option<super::video_texture::VideoConversion>,
-    pub(super) image_bind_group_cache: HashMap<(TextureId, bool), wgpu::BindGroup>,
+    pub(super) image_bind_group_cache: HashMap<(TextureId, bool, TextureWrap), wgpu::BindGroup>,
     pub(super) image_bind_group_scratch: Vec<wgpu::BindGroup>,
     pub(super) geometry_scratch: PlanGeometry,
     pub(super) ambient: Option<AmbientResources>,

@@ -106,6 +106,27 @@ pub(super) fn create_image_sampler_linear(device: &wgpu::Device) -> wgpu::Sample
     })
 }
 
+/// Samplers for Skin Scene `wrapX` / `wrapY` `repeat`: `[linear]`, then x / y / both axes.
+pub(super) fn create_repeat_image_samplers(device: &wgpu::Device) -> [[wgpu::Sampler; 3]; 2] {
+    [wgpu::FilterMode::Nearest, wgpu::FilterMode::Linear].map(|filter| {
+        [(true, false), (false, true), (true, true)].map(|(repeat_x, repeat_y)| {
+            let address = |repeat| {
+                if repeat { wgpu::AddressMode::Repeat } else { wgpu::AddressMode::ClampToEdge }
+            };
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("bmz-render image sampler repeat"),
+                address_mode_u: address(repeat_x),
+                address_mode_v: address(repeat_y),
+                address_mode_w: wgpu::AddressMode::ClampToEdge,
+                mag_filter: filter,
+                min_filter: filter,
+                mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+                ..Default::default()
+            })
+        })
+    })
+}
+
 pub(super) fn create_default_image_textures(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

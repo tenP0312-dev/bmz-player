@@ -371,7 +371,7 @@ impl Renderer {
         {
             self.deferred.resident.remove(&id);
             gpu.image_textures.remove(&id);
-            gpu.image_bind_group_cache.retain(|(texture, _), _| *texture != id);
+            gpu.image_bind_group_cache.retain(|(texture, _, _), _| *texture != id);
         }
 
         // Decode the next frames of each visible animation off the window thread.

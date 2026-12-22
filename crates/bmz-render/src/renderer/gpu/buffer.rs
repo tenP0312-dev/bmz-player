@@ -148,14 +148,14 @@ impl WgpuRenderer {
             },
         );
         self.image_bind_group_cache
-            .retain(|(cached_texture_id, _), _| *cached_texture_id != texture_id);
+            .retain(|(cached_texture_id, _, _), _| *cached_texture_id != texture_id);
     }
 
     pub(in crate::renderer) fn clear_offscreen_rect_batches(&mut self) {
         for texture_id in self.offscreen_rect_batches.drain().map(|(_, texture_id)| texture_id) {
             self.image_textures.remove(&texture_id);
             self.image_bind_group_cache
-                .retain(|(cached_texture_id, _), _| *cached_texture_id != texture_id);
+                .retain(|(cached_texture_id, _, _), _| *cached_texture_id != texture_id);
         }
         self.next_offscreen_rect_batch_texture_id = OFFSCREEN_RECT_BATCH_TEXTURE_BASE;
     }

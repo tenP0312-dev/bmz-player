@@ -188,6 +188,7 @@ impl WgpuRenderer {
         let image_bind_group_layout = create_image_bind_group_layout(&device);
         let image_sampler = create_image_sampler(&device);
         let image_sampler_linear = create_image_sampler_linear(&device);
+        let repeat_samplers = create_repeat_image_samplers(&device);
         let layout = image_quad_layout(&device, &image_bind_group_layout);
         let shader = image_quad_shader(&device, IMAGE_SHADER);
         let image = |blend| create_image_pipeline(&device, config.format, &layout, &shader, blend);
@@ -269,6 +270,7 @@ impl WgpuRenderer {
             image_bind_group_layout,
             image_sampler,
             image_sampler_linear,
+            repeat_samplers,
             upscale_pipeline,
             upscale_buffer,
             upscale_rect: None,

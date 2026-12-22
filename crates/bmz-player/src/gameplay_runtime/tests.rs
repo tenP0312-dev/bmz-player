@@ -361,16 +361,16 @@ fn runtime_publishes_the_ir_list_and_ghost_targets_from_the_first_frame() {
     let audio = AudioEngineHandle::new(AudioEngine::new(1_000_000));
     let mut render_config = config(&session, Arc::new(RuntimeProbe::default()));
     render_config.play_ir = PlayIrDisplay {
-        ranking: Some(Arc::new(PlayIrRanking {
-            entries: vec![PlayIrRankingEntry {
+        ranking: Some(Arc::new(PlayIrRanking::new(
+            vec![PlayIrRankingEntry {
                 rank: 1,
                 name: "Alpha".to_string(),
                 ex_score: 190,
                 is_self: false,
             }],
-            total: 1,
-            self_registered: false,
-        })),
+            1,
+            false,
+        ))),
         ghosts: [Some(PlayGhostTarget { name: "MY BEST".to_string(), ex_score: 150 }), None],
     };
     let expected = render_config.play_ir.clone();

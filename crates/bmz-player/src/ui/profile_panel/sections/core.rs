@@ -1,6 +1,9 @@
 use super::*;
 
-use crate::config::profile_config::SelectInputModeConfig;
+use crate::config::profile_config::{
+    MOUSE_SCRATCH_DISTANCE_MAX, MOUSE_SCRATCH_DISTANCE_MIN, MOUSE_SCRATCH_STOP_MS_MAX,
+    MOUSE_SCRATCH_STOP_MS_MIN, MouseScratchMode, SelectInputModeConfig,
+};
 
 pub(in crate::ui::profile_panel) fn build_profile_basic_section(
     ui: &mut egui::Ui,
@@ -284,6 +287,43 @@ pub(in crate::ui::profile_panel) fn build_profile_analog_scratch_section(
             .info_entry(tr!(text, "profile-input-analog-rotation-scale"), ids[3]);
             ui.separator();
         }
+        let label = tr!(text, "profile-input-mouse-scratch");
+        let mouse_label = |mode: MouseScratchMode| match mode {
+            MouseScratchMode::Off => tr!(text, "profile-input-mouse-scratch-off"),
+            MouseScratchMode::Vertical => tr!(text, "profile-input-mouse-scratch-vertical"),
+            MouseScratchMode::Horizontal => tr!(text, "profile-input-mouse-scratch-horizontal"),
+        };
+        egui::ComboBox::from_label(&label)
+            .selected_text(mouse_label(profile.input.mouse_scratch))
+            .show_ui(ui, |ui| {
+                for mode in MouseScratchMode::ALL {
+                    ui.selectable_value(&mut profile.input.mouse_scratch, mode, mouse_label(mode));
+                }
+            })
+            .response
+            .info_entry(&label, SettingsEntryId::MouseScratch);
+        let enabled = profile.input.mouse_scratch != MouseScratchMode::Off;
+        let label = tr!(text, "profile-input-mouse-scratch-distance");
+        ui.add_enabled(
+            enabled,
+            egui::Slider::new(
+                &mut profile.input.mouse_scratch_distance,
+                MOUSE_SCRATCH_DISTANCE_MIN..=MOUSE_SCRATCH_DISTANCE_MAX,
+            )
+            .text(&label),
+        )
+        .info_entry(&label, SettingsEntryId::MouseScratchDistance);
+        let label = tr!(text, "profile-input-mouse-scratch-stop-ms");
+        ui.add_enabled(
+            enabled,
+            egui::Slider::new(
+                &mut profile.input.mouse_scratch_stop_ms,
+                MOUSE_SCRATCH_STOP_MS_MIN..=MOUSE_SCRATCH_STOP_MS_MAX,
+            )
+            .suffix(" ms")
+            .text(&label),
+        )
+        .info_entry(&label, SettingsEntryId::MouseScratchStopMs);
     });
 }
 

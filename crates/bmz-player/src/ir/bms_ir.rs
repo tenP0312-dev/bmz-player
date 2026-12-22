@@ -28,10 +28,12 @@ use super::types::{
 };
 
 mod ghost;
+mod ranking_list;
 mod register;
 #[cfg(test)]
 pub(crate) mod test_server;
 
+pub(crate) use ranking_list::RankingListSupport;
 pub use register::{
     BmsIrRegisterError, BmsIrRegistration, BmsIrTerms, REGISTER_NAME_MAX_CHARS,
     REGISTER_PASSWORD_MAX_CHARS, REGISTER_PASSWORD_MIN_CHARS, register_error_from,

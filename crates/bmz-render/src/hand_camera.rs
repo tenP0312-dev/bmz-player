@@ -14,37 +14,93 @@ pub enum HandCameraAspect {
     Original,
     /// 映像全体を、この縦横比（幅 / 高さ）になるように伸縮する。
     Fixed(f32),
-    /// 横・縦の倍率（1.0 が元の大きさ。0.5〜2.0）で伸縮する。
+    /// 横・縦の倍率（1.0 が元の大きさ。0.5〜2.0）。横は幅だけ、縦は高さだけに効く。
     Free { x: f32, y: f32 },
 }
 
 impl HandCameraAspect {
-    /// 横の伸びを縦の伸びで割った値（1.0 で元のまま）。伸縮後の縦横比は
-    /// 元の縦横比にこの値を掛けたもの。映像の大きさが分からない（0）ときは 1.0。
-    pub fn stretch_ratio(self, frame_size: [u32; 2]) -> f32 {
-        let ratio = match self {
-            Self::Original => 1.0,
+    /// 映像の大きさに対する伸縮。映像の大きさが分からない（0）ときや値が非数のときは伸縮しない。
+    pub fn stretch(self, frame_size: [u32; 2]) -> HandCameraStretch {
+        let mut stretch = HandCameraStretch::default();
+        match self {
+            Self::Original => {}
             Self::Fixed(aspect) => {
-                if frame_size[0] == 0 || frame_size[1] == 0 || !aspect.is_finite() {
-                    return 1.0;
+                if frame_size[0] != 0 && frame_size[1] != 0 && aspect.is_finite() {
+                    let ratio =
+                        aspect.clamp(0.2, 5.0) * frame_size[1] as f32 / frame_size[0] as f32;
+                    stretch.fit_ratio = ratio.clamp(0.1, 10.0);
                 }
-                aspect.clamp(0.2, 5.0) * frame_size[1] as f32 / frame_size[0] as f32
             }
             Self::Free { x, y } => {
-                if !x.is_finite() || !y.is_finite() {
-                    return 1.0;
+                if x.is_finite() && y.is_finite() {
+                    stretch.scale = [x.clamp(0.5, 2.0), y.clamp(0.5, 2.0)];
                 }
-                x.clamp(0.5, 2.0) / y.clamp(0.5, 2.0)
             }
-        };
-        ratio.clamp(0.1, 10.0)
+        }
+        stretch
     }
+}
 
-    /// 伸縮後の映像全体の縦横比（幅 / 高さ）。
-    pub fn display_aspect(self, frame_size: [u32; 2]) -> f32 {
-        let [w, h] = [frame_size[0].max(1) as f32, frame_size[1].max(1) as f32];
-        w / h * self.stretch_ratio(frame_size)
+/// 映像の伸縮。2段階に分かれ、どちらか一方だけが 1 以外になる（二重には掛からない）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HandCameraStretch {
+    /// 4:3 / 16:9 用。収め方を決める前の映像の幅に掛ける（高さに対する横の伸び）。
+    pub fit_ratio: f32,
+    /// 「自由」用。収め方で配置を決めた後の幅・高さに、それぞれ中心から掛ける。
+    pub scale: [f32; 2],
+}
+
+impl Default for HandCameraStretch {
+    fn default() -> Self {
+        Self { fit_ratio: 1.0, scale: [1.0, 1.0] }
     }
+}
+
+impl HandCameraStretch {
+    /// スキンの `stretch` で配置した後に掛ける幅・高さの倍率。枠いっぱい（0 以下）は元の大きさを
+    /// 使わないので、`fit_ratio` もここで横に掛ける。
+    pub fn placed_scale(self, skin_stretch: i32) -> [f32; 2] {
+        let [x, y] = self.scale;
+        if skin_stretch <= 0 { [x * self.fit_ratio, y] } else { [x, y] }
+    }
+}
+
+/// `rect` の中心を保って、幅と高さに倍率を掛ける。
+pub fn scale_about_center(rect: Rect, [x, y]: [f32; 2]) -> Rect {
+    let (width, height) = (rect.width * x, rect.height * y);
+    Rect {
+        x: rect.x + (rect.width - width) / 2.0,
+        y: rect.y + (rect.height - height) / 2.0,
+        width,
+        height,
+    }
+}
+
+/// 配置済みの映像を中心から `scale` 倍にする。`frame` と元の配置を合わせた範囲からはみ出る所は
+/// 切り落とし（uv を詰める）、縮めて空いた所は空けておく。1 倍なら何も変えない。
+/// 収め方が元から枠をはみ出していた分は、従来どおり残す（切り抜きはスキンに任せる）。
+pub fn scale_placed(frame: Rect, placed: Rect, uv: UvRect, scale: [f32; 2]) -> (Rect, UvRect) {
+    if scale == [1.0, 1.0] || placed.width <= 0.0 || placed.height <= 0.0 {
+        return (placed, uv);
+    }
+    let scaled = scale_about_center(placed, scale);
+    let x0 = scaled.x.max(frame.x.min(placed.x));
+    let y0 = scaled.y.max(frame.y.min(placed.y));
+    let x1 = (scaled.x + scaled.width).min((frame.x + frame.width).max(placed.x + placed.width));
+    let y1 = (scaled.y + scaled.height).min((frame.y + frame.height).max(placed.y + placed.height));
+    if x1 - x0 <= f32::EPSILON || y1 - y0 <= f32::EPSILON {
+        return (placed, uv);
+    }
+    let (u_per, v_per) = (uv.width / scaled.width, uv.height / scaled.height);
+    (
+        Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
+        UvRect {
+            x: uv.x + (x0 - scaled.x) * u_per,
+            y: uv.y + (y0 - scaled.y) * v_per,
+            width: (x1 - x0) * u_per,
+            height: (y1 - y0) * v_per,
+        },
+    )
 }
 
 /// 映す範囲と位置の調整値。意味は Arena oraja の HandCameraView と同じ。
@@ -187,8 +243,9 @@ pub fn overlay_frame(overlay: &HandCameraOverlay, canvas_aspect: f32) -> Option<
         return None;
     }
     let width = (overlay.width_percent / 100.0).clamp(0.02, 1.0);
-    // 高さは、伸縮後の映像の縦横比から決める。
-    let video_aspect = overlay.view.aspect.display_aspect(overlay.frame_size);
+    // 高さは、映像の縦横比（4:3 / 16:9 なら伸縮後）から決める。
+    let stretch = overlay.view.aspect.stretch(overlay.frame_size);
+    let video_aspect = frame_w as f32 / frame_h as f32 * stretch.fit_ratio;
     let mut height = width / video_aspect * canvas_aspect;
     let mut width = width;
     if height > 1.0 {
@@ -197,7 +254,15 @@ pub fn overlay_frame(overlay: &HandCameraOverlay, canvas_aspect: f32) -> Option<
     }
     let x = (overlay.x_percent / 100.0).clamp(0.0, 1.0 - width);
     let y = (overlay.y_percent / 100.0).clamp(0.0, 1.0 - height);
-    Some(Rect { x, y, width, height })
+    // 「自由」は、その矩形の中心から幅と高さを別々に変え、画面の中へ収め直す。
+    let scaled = scale_about_center(Rect { x, y, width, height }, stretch.scale);
+    let (width, height) = (scaled.width.min(1.0), scaled.height.min(1.0));
+    Some(Rect {
+        x: scaled.x.clamp(0.0, 1.0 - width),
+        y: scaled.y.clamp(0.0, 1.0 - height),
+        width,
+        height,
+    })
 }
 
 /// 重ね表示の描画コマンド。映すものがなければ `None`。
@@ -339,18 +404,47 @@ mod tests {
     }
 
     #[test]
-    fn aspect_stretch_ratio_per_mode() {
+    fn aspect_stretch_per_mode() {
         let size = [640, 480];
-        assert!(close(HandCameraAspect::Original.stretch_ratio(size), 1.0));
+        let fit = |ratio: f32| HandCameraStretch { fit_ratio: ratio, scale: [1.0, 1.0] };
+        assert_eq!(HandCameraAspect::Original.stretch(size), fit(1.0));
         // 4:3 の映像を 16:9 へ: 横が 4/3 倍。
-        assert!(close(HandCameraAspect::Fixed(16.0 / 9.0).stretch_ratio(size), 4.0 / 3.0));
-        assert!(close(HandCameraAspect::Fixed(4.0 / 3.0).stretch_ratio(size), 1.0));
-        assert!(close(HandCameraAspect::Fixed(16.0 / 9.0).display_aspect(size), 16.0 / 9.0));
-        assert!(close(HandCameraAspect::Free { x: 1.5, y: 0.75 }.stretch_ratio(size), 2.0));
+        assert!(close(HandCameraAspect::Fixed(16.0 / 9.0).stretch(size).fit_ratio, 4.0 / 3.0));
+        assert!(close(HandCameraAspect::Fixed(4.0 / 3.0).stretch(size).fit_ratio, 1.0));
+        // 「自由」は横と縦を別々に持ち、収め方には足さない。
+        let free = HandCameraAspect::Free { x: 1.5, y: 0.75 }.stretch(size);
+        assert_eq!(free, HandCameraStretch { fit_ratio: 1.0, scale: [1.5, 0.75] });
+        assert_eq!(free.placed_scale(0), [1.5, 0.75]);
+        assert_eq!(free.placed_scale(1), [1.5, 0.75]);
+        assert_eq!(fit(1.5).placed_scale(0), [1.5, 1.0]);
+        assert_eq!(fit(1.5).placed_scale(1), [1.0, 1.0]);
         // 範囲外は丸める。大きさ不明・非数でも壊れない。
-        assert!(close(HandCameraAspect::Free { x: 9.0, y: 0.1 }.stretch_ratio(size), 4.0));
-        assert!(close(HandCameraAspect::Fixed(16.0 / 9.0).stretch_ratio([0, 0]), 1.0));
-        assert!(close(HandCameraAspect::Free { x: f32::NAN, y: 1.0 }.stretch_ratio(size), 1.0));
+        let clamped = HandCameraAspect::Free { x: 9.0, y: 0.1 }.stretch(size);
+        assert_eq!(clamped.scale, [2.0, 0.5]);
+        assert_eq!(HandCameraAspect::Fixed(16.0 / 9.0).stretch([0, 0]), fit(1.0));
+        assert_eq!(HandCameraAspect::Free { x: f32::NAN, y: 1.0 }.stretch(size), fit(1.0));
+    }
+
+    #[test]
+    fn free_stretch_changes_overlay_width_and_height_separately() {
+        let mut o = overlay();
+        (o.x_percent, o.y_percent) = (40.0, 30.0);
+        let base = overlay_frame(&o, 16.0 / 9.0).unwrap();
+        for (x, y) in [(1.0, 1.0), (1.5, 1.0), (1.0, 1.5), (1.5, 1.5), (0.5, 1.0)] {
+            o.view.aspect = HandCameraAspect::Free { x, y };
+            let rect = overlay_frame(&o, 16.0 / 9.0).unwrap();
+            assert!(close(rect.width, base.width * x), "{x} {y} {rect:?}");
+            assert!(close(rect.height, base.height * y), "{x} {y} {rect:?}");
+            // 中心は動かない。
+            assert!(close(rect.x + rect.width / 2.0, base.x + base.width / 2.0), "{rect:?}");
+            assert!(close(rect.y + rect.height / 2.0, base.y + base.height / 2.0), "{rect:?}");
+        }
+        // 広げても画面の外へは出さない。
+        (o.x_percent, o.y_percent, o.width_percent) = (100.0, 0.0, 60.0);
+        o.view.aspect = HandCameraAspect::Free { x: 2.0, y: 2.0 };
+        let rect = overlay_frame(&o, 16.0 / 9.0).unwrap();
+        assert!(close(rect.width, 1.0) && close(rect.height, 1.0), "{rect:?}");
+        assert!(close(rect.x, 0.0) && close(rect.y, 0.0), "{rect:?}");
     }
 
     #[test]

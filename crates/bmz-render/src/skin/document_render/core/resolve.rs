@@ -612,13 +612,13 @@ macro_rules! skin_document_render_core_resolve_methods {
                     self.h,
                     linear_filter,
                 );
-                // 手元カメラの映像の伸縮。枠いっぱいの収め方は元の大きさを使わないので、枠の中の横幅の伸縮として足す。
-                if stretch <= 0
-                    && bga.texture == SkinTextureId(crate::plan::HAND_CAMERA_TEXTURE.0)
-                    && let Some(ratio) = state.hand_camera_bga_stretch
+                // 手元カメラの映像の伸縮のうち、配置の後で掛ける分（元の大きさへ掛けた分は含まない）。
+                if bga.texture == SkinTextureId(crate::plan::HAND_CAMERA_TEXTURE.0)
+                    && let Some(camera) = state.hand_camera_bga_stretch
                     && let SkinRenderItem::Image { rect: placed, uv, .. } = &mut item
                 {
-                    (*placed, *uv) = stretch_width_inside_frame(rect, *placed, *uv, ratio);
+                    let scale = camera.placed_scale(stretch);
+                    (*placed, *uv) = scale_camera_inside_frame(rect, *placed, *uv, scale);
                 }
                 items.push(item);
             }
@@ -680,9 +680,10 @@ macro_rules! skin_document_render_core_resolve_methods {
             let base = crate::hand_camera::skin_crop_pixels(part.crop(), camera.frame_size);
             let [sx, sy, sw, sh] =
                 crate::hand_camera::skin_source_window(base, camera.frame_size, &camera.view);
-            // 映像の伸縮は、収め方（縦横比）を決める元の大きさへ足す。切り出しの割合は変わらない。
-            let stretch_ratio = camera.view.aspect.stretch_ratio(camera.frame_size);
-            let source_size = SkinImageSize { width: fw as f32 * stretch_ratio, height: fh as f32 };
+            // 4:3 / 16:9 の伸縮は、収め方（縦横比）を決める元の大きさへ足す。切り出しの割合は変わらない。
+            let camera_stretch = camera.view.aspect.stretch(camera.frame_size);
+            let source_size =
+                SkinImageSize { width: fw as f32 * camera_stretch.fit_ratio, height: fh as f32 };
             let uv = TextureRegion {
                 x: sx as f32 / fw as f32,
                 y: sy as f32 / fh as f32,
@@ -693,12 +694,12 @@ macro_rules! skin_document_render_core_resolve_methods {
             let stretch = if destination.stretch < 0 { 1 } else { destination.stretch };
             let (mut placed, mut uv) =
                 stretch_skin_image_geometry(stretch, rect, uv, source_size, self.w, self.h);
-            // 枠いっぱいに伸ばす収め方（stretch 0）は元の大きさを使わないので、映像の伸縮を
-            // 枠の中の横幅の伸縮として足す。広げた分は枠で切り落とし、狭めた分は枠の左右が空く。
-            if stretch <= 0 && stretch_ratio != 1.0 {
-                let width = placed.width * stretch_ratio;
-                placed = Rect { x: placed.x + (placed.width - width) / 2.0, width, ..placed };
-            }
+            // 「自由」の横・縦の倍率と、枠いっぱい（stretch 0）の伸縮は、配置の後で中心から掛ける。
+            // はみ出した所は下で枠に合わせて切り落とし、縮めた分は空く。
+            placed = crate::hand_camera::scale_about_center(
+                placed,
+                camera_stretch.placed_scale(stretch),
+            );
             // 表示位置のずれ。枠そのものは動かさず、はみ出した所は切り落とす。
             let view = &camera.view;
             let shifted = Rect {

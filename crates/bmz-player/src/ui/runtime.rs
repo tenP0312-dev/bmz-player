@@ -830,6 +830,7 @@ impl EguiLayer {
         let mut save_app_config = false;
         let mut save_profile_config = false;
         self.ir_device_key.poll(text);
+        let ir_site_settings_saved = self.ir_login.site.poll();
         let mut key_config_action = None;
         let mut profile_action = None;
         let profile_change_busy = self.profile_manager.busy;
@@ -1327,6 +1328,7 @@ impl EguiLayer {
             merged_songs_changed: std::mem::take(&mut self.merge_folders.batch_changed),
             table_sources_changed,
             table_fetch_urls,
+            ir_site_settings_saved,
             score_import_request,
             replay_import_request,
             cancel_replay_import,

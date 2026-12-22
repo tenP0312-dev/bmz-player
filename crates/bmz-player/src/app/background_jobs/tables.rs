@@ -134,6 +134,8 @@ impl WinitApp {
         let event_proxy = self.event_proxy.clone();
         let worker_identity = identity.clone();
         let worker_profile_root = self.boot.profile_paths.root_dir.clone();
+        let follow_settings = self.boot.profile_config.ir.follows_site_settings();
+        self.jobs.table_fetch.rian_follow_settings = follow_settings;
         let mut maintenance_allowed = self.jobs.maintenance_select_tx.subscribe();
         thread::Builder::new()
             .name("rian-table-fetch".to_string())
@@ -156,6 +158,7 @@ impl WinitApp {
                                 &worker_identity,
                                 &worker_profile_root,
                                 fetched_at,
+                                follow_settings,
                             ) => RianTableFetchOutcome::Completed(result),
                         }
                     }),
@@ -223,7 +226,12 @@ impl WinitApp {
 
         let provider_name = result.identity.display_name();
         match result.result {
-            RianTableFetchOutcome::Completed(Ok(tables)) => {
+            RianTableFetchOutcome::Completed(Ok(fetched)) => {
+                // 作り直し中の印は、サイトの設定に従った取得でだけ付く。OFF に戻した後は予約しない。
+                let rebuilding =
+                    fetched.rebuilding && self.boot.profile_config.ir.follows_site_settings();
+                self.jobs.table_fetch.rian_followup.fetched(rebuilding, Instant::now());
+                let tables = fetched.tables;
                 self.jobs.table_fetch.pending_store = Some(PendingTableStore::account(
                     self.boot.app_paths.library_db.clone(),
                     result.generation,
@@ -232,6 +240,9 @@ impl WinitApp {
                 ));
             }
             RianTableFetchOutcome::Completed(Err(error)) => {
+                if self.jobs.table_fetch.rian_followup == IrTablesFollowup::Fetching {
+                    self.jobs.table_fetch.rian_followup = IrTablesFollowup::Idle;
+                }
                 // stale-while-revalidate: 既存キャッシュは消さず、そのまま選曲に残す。
                 tracing::warn!(%error, "failed to fetch rianIR tables; keeping cached tables");
                 let message =
@@ -252,6 +263,10 @@ impl WinitApp {
             return;
         }
         if self.jobs.table_fetch.pending_rian.is_some() {
+            return;
+        }
+        if self.jobs.table_fetch.rian_followup.take_due(Instant::now()) {
+            self.refetch_ir_tables();
             return;
         }
         if self
@@ -275,9 +290,33 @@ impl WinitApp {
         self.spawn_rian_table_fetch(manual);
     }
 
+    /// 設定を変えた後の取り直し。取得中の古い結果は捨て、すぐに取り直す
+    /// （Select 以外では次の Select まで待つ）。
+    pub(in crate::app) fn refetch_ir_tables(&mut self) {
+        let table_fetch = &mut self.jobs.table_fetch;
+        table_fetch.rian_generation = table_fetch.rian_generation.wrapping_add(1);
+        table_fetch.pending_rian = None;
+        table_fetch.rian_last_started_at = None;
+        self.spawn_rian_table_fetch(true);
+    }
+
+    /// サイトの設定を保存した後の取り直し。作り直し中なら少し後にもう1回だけ取り直す。
+    pub(in crate::app) fn apply_ir_site_settings_saved(&mut self, pending: bool) {
+        self.jobs.table_fetch.rian_followup.saved(pending, Instant::now());
+        self.refetch_ir_tables();
+    }
+
     pub(in crate::app) fn reconcile_rian_table_identity(&mut self) {
         let next = RianTableIdentity::from_ir_config(&self.boot.profile_config.ir);
         if next == self.jobs.table_fetch.rian_identity {
+            let follow = self.boot.profile_config.ir.follows_site_settings();
+            if follow != self.jobs.table_fetch.rian_follow_settings {
+                self.jobs.table_fetch.rian_follow_settings = follow;
+                self.jobs.table_fetch.rian_followup = Default::default();
+                if self.first_frame_startup_completed {
+                    self.refetch_ir_tables();
+                }
+            }
             return;
         }
         // Serialize old-account removal after an already admitted commit. In
@@ -299,6 +338,7 @@ impl WinitApp {
         self.jobs.table_fetch.rian_next_refresh_at = None;
         self.jobs.table_fetch.rian_refresh_queued = false;
         self.jobs.table_fetch.rian_refresh_manual = false;
+        self.jobs.table_fetch.rian_followup = Default::default();
 
         if let Some(previous) = &previous {
             self.jobs.table_fetch.pending_store = Some(PendingTableStore::cleanup(

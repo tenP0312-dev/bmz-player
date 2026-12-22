@@ -92,12 +92,19 @@ pub fn active_source_urls(
         .collect())
 }
 
+pub struct AccountTables {
+    pub tables: Vec<FetchedDifficultyTable>,
+    /// IR がまだフォルダを作り直している。
+    pub rebuilding: bool,
+}
+
 pub async fn fetch_account_tables(
     identity: &RianTableIdentity,
     profile_root: &std::path::Path,
     fetched_at: i64,
-) -> Result<Vec<FetchedDifficultyTable>> {
-    let resources = if crate::ir::bms_ir::is_bms_ir_provider(&identity.provider_key) {
+    follow_settings: bool,
+) -> Result<AccountTables> {
+    let (resources, rebuilding) = if crate::ir::bms_ir::is_bms_ir_provider(&identity.provider_key) {
         let credentials = crate::ir::sync::ensure_fresh_credentials(
             profile_root,
             &identity.provider_key,
@@ -105,13 +112,14 @@ pub async fn fetch_account_tables(
             fetched_at,
         )
         .await?;
-        crate::ir::bms_ir::BmsIrClient::new(&identity.base_url)?
-            .fetch_tables(&credentials.account_id, &credentials.access_token)
-            .await?
+        let fetched = crate::ir::bms_ir::BmsIrClient::new(&identity.base_url)?
+            .fetch_tables(&credentials.account_id, &credentials.access_token, follow_settings)
+            .await?;
+        (fetched.data, fetched.rebuilding)
     } else {
-        RianIrClient::new(&identity.base_url)?.fetch_tables(&identity.account_id).await?
+        (RianIrClient::new(&identity.base_url)?.fetch_tables(&identity.account_id).await?, false)
     };
-    Ok(convert_resources(identity, resources, fetched_at))
+    Ok(AccountTables { tables: convert_resources(identity, resources, fetched_at), rebuilding })
 }
 
 pub fn store_account_tables(

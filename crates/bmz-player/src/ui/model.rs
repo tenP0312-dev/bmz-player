@@ -424,6 +424,8 @@ pub struct EguiOutput {
     pub table_sources_changed: bool,
     /// 難易度表の取得要求。空なら取得しない。
     pub table_fetch_urls: Vec<String>,
+    /// サイトの設定の保存に成功した。値は IR がフォルダを作り直しているか。
+    pub ir_site_settings_saved: Option<bool>,
     pub score_import_request: Option<ScoreImportRequest>,
     pub replay_import_request: Option<ImportBeatorajaReplaysRequest>,
     pub cancel_replay_import: bool,

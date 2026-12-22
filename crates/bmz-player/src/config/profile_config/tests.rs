@@ -1629,3 +1629,17 @@ fn mouse_scratch_is_off_by_default_and_for_existing_profiles() {
     assert_eq!(loaded.input.mouse_scratch_distance, 12);
     assert_eq!(loaded.input.mouse_scratch_stop_ms, 150);
 }
+
+#[test]
+fn following_site_settings_is_off_by_default_and_bound_to_the_account() {
+    let mut ir: IrConfig = toml::from_str("").unwrap();
+    assert!(!ir.follows_site_settings());
+    assert!(!toml::to_string(&IrConfig::default()).unwrap().contains("follow_site_settings"));
+
+    ir.providers = vec![IrProviderConfig::bms_ir()];
+    ir.providers[0].account_id = "42".into();
+    ir.follow_site_settings_account = "42".into();
+    assert!(ir.follows_site_settings());
+    ir.providers[0].account_id = "43".into();
+    assert!(!ir.follows_site_settings());
+}

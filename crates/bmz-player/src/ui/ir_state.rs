@@ -13,6 +13,8 @@ pub(super) struct IrLoginUiState {
     pub(super) receiver: Option<std::sync::mpsc::Receiver<Result<IrLoginOutcome, String>>>,
     /// 新しく登録する入力。名前・パスワード・同意はメモリだけに置く。
     pub(super) register: IrRegisterState,
+    /// サイトの「ゲーム内に出すもの」の設定。
+    pub(super) site: super::ir_site_state::IrSiteSettingsUi,
     /// 実行中のログインタスクが「新しく登録」のとき true。
     registering: bool,
 }

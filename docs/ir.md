@@ -136,6 +136,25 @@ GET    /api/v1/admin/moderation/audit-logs     # 管理者: 監査ログ（?targ
 - 1つの要求の制限の確認は、userとIP（バッチではburstも）のカウンターを1回のD1 batchでまとめて更新します。どれかが上限を超えた場合は、何も保存せずに429を返し、`Retry-After`は超えた枠のうち最も遅い解除時刻です。
 - 期限切れのカウンターの削除は、そのuserの枠で最初の要求のときだけ行います（以前は要求ごと）。
 
+## BMS-IRのサイトの設定
+
+BMS-IR の「ゲーム内に出すもの」を、BMZ の「IR」の設定から見て変えられます。どの API も HTTPS の POST で、本文に `player_id` と `game_token` を入れます。
+
+| API | 内容 |
+|---|---|
+| `/api/bmz-player/v1/login` | 応答の `capabilities.game_settings` が `true` のサーバーだけ、設定の画面を使います |
+| `/api/bmz-player/v1/settings` | `version`、`settings`、`options` を読みます |
+| `/api/bmz-player/v1/settings/update` | `base_version` と `changes`（変えた葉の項目だけ。配列は丸ごと置き換え）を送ります。応答は `version`、`changed`、`pending`、`settings` |
+| `/api/bmz-player/v1/tables` | 「サイトの設定に合わせる」が ON のときだけ、本文に `follow_settings: true` を足します。従った応答は `settings_applied: true` です |
+
+- `settings` は `folders`、`rivals`、`lamp_recommend`、`client_rank_view` です。選べる値と上限は `options` から作ります。知らない項目は読み飛ばし、欠けた項目は画面に出しません。
+- 「ランキングに含める機種」（`client_rank_view`）はサイトと共通で、サイトの表示や LR2 系のランキングにも効きます。
+- 読むのは画面の「サイトの設定（BMS-IR）」を開いたときと「読み直す」を押したとき、送るのは「保存」を押したときだけです。自動では送り直しません。
+- `409 version_conflict` のときは、サイトの今の値と自分の変更を並べて、利用者が選びます。`401`、`429`（`Retry-After`）、`503` は画面に理由を出し、入力した変更は残します。
+- 「サイトの設定に合わせる」は既定 OFF で、OFF の間は表の取得で送る内容は変わりません。ON にする前に、サイトで OFF になっていて BMZ から消えるフォルダを表示します。段位コースは手元のコースも消えます。OFF に戻すと取り直して元に戻ります。ON にしたアカウント ID をプロファイルに保存するので、別のアカウントでは OFF です。
+- 保存に成功すると表を取り直します。`pending` があるときは、30秒後にもう1回だけ取り直します。取り直しは選曲・タイトル・モード選択で行い、プレイ中は始めません。
+- 「サイトの設定に合わせる」が ON の表の取得で、`settings_applied` が `true` かつ `pending`（作り直し中の項目名の配列）が空でないときも、30秒後にもう1回だけ取り直します。それでも作り直し中なら、次の定期取得に任せます。
+
 ## 認証と秘密情報
 
 - BMZ Playerは、email + passwordで`/api/v1/auth/login`へログインし、access tokenとrefresh tokenを受け取ります。Webは`nuxt-auth-utils`のcookie sessionを使います。OAuth / OIDCのdevice flowは使いません。

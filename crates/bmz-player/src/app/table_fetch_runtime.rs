@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::sync::mpsc::Receiver;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
@@ -38,8 +38,83 @@ pub(super) struct RianTableFetchWorkerResult {
 }
 
 pub(super) enum RianTableFetchOutcome {
-    Completed(Result<Vec<crate::difficulty_table::FetchedDifficultyTable>>),
+    Completed(Result<crate::ir::table::AccountTables>),
     Paused,
+}
+
+/// IR がフォルダを作り直す時間を見込んだ待ち時間。
+pub(super) const IR_TABLES_FOLLOWUP_DELAY: Duration = Duration::from_secs(30);
+
+/// 作り直し中の IR から、少し後に1回だけ取り直すための状態。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum IrTablesFollowup {
+    #[default]
+    Idle,
+    Scheduled(Instant),
+    /// 取り直している。結果がまだ作り直し中でも、次は予約しない。
+    Fetching,
+}
+
+impl IrTablesFollowup {
+    /// サイトの設定の保存に成功した。`pending` は作り直し中か。
+    pub(super) fn saved(&mut self, pending: bool, now: Instant) {
+        *self = Self::Idle;
+        self.fetched(pending, now);
+    }
+
+    /// 表の取得に成功した。`rebuilding` は IR がまだ作り直し中か。
+    pub(super) fn fetched(&mut self, rebuilding: bool, now: Instant) {
+        *self = match *self {
+            Self::Idle if rebuilding => Self::Scheduled(now + IR_TABLES_FOLLOWUP_DELAY),
+            Self::Scheduled(at) => Self::Scheduled(at),
+            Self::Idle | Self::Fetching => Self::Idle,
+        };
+    }
+
+    /// 取り直しの時刻になったら true を1回だけ返す。
+    pub(super) fn take_due(&mut self, now: Instant) -> bool {
+        let due = matches!(*self, Self::Scheduled(at) if now >= at);
+        if due {
+            *self = Self::Fetching;
+        }
+        due
+    }
+}
+
+#[cfg(test)]
+mod followup_tests {
+    use super::*;
+
+    #[test]
+    fn rebuilding_tables_are_fetched_again_only_once() {
+        let now = Instant::now();
+        let later = now + IR_TABLES_FOLLOWUP_DELAY;
+        let mut followup = IrTablesFollowup::default();
+
+        followup.fetched(false, now);
+        assert_eq!(followup, IrTablesFollowup::Idle);
+        followup.fetched(true, now);
+        assert!(!followup.take_due(now));
+        assert!(followup.take_due(later));
+        assert!(!followup.take_due(later));
+        // まだ作り直し中でも繰り返さず、次の定期取得に任せる。
+        followup.fetched(true, later);
+        assert_eq!(followup, IrTablesFollowup::Idle);
+        followup.fetched(true, later);
+        assert_eq!(followup, IrTablesFollowup::Scheduled(later + IR_TABLES_FOLLOWUP_DELAY));
+    }
+
+    #[test]
+    fn fetch_after_saving_does_not_schedule_twice() {
+        let now = Instant::now();
+        let mut followup = IrTablesFollowup::Fetching;
+
+        followup.saved(true, now);
+        followup.fetched(true, now + Duration::from_secs(5));
+        assert_eq!(followup, IrTablesFollowup::Scheduled(now + IR_TABLES_FOLLOWUP_DELAY));
+        followup.saved(false, now);
+        assert_eq!(followup, IrTablesFollowup::Idle);
+    }
 }
 
 /// 通常の難易度表と rianIR 表を取得する background worker のライフサイクル。
@@ -55,6 +130,10 @@ pub(super) struct TableFetchRuntime {
     completed_previous_batches: usize,
     pub(super) rian_identity: Option<RianTableIdentity>,
     pub(super) rian_generation: u64,
+    /// 直近に反映した「サイトの設定に合わせる」。変わったら取り直す。
+    pub(super) rian_follow_settings: bool,
+    /// IR がフォルダを作り直している場合の、1回だけの取り直し。
+    pub(super) rian_followup: IrTablesFollowup,
     pub(super) pending_rian: Option<Receiver<RianTableFetchWorkerResult>>,
     pub(super) rian_last_started_at: Option<Instant>,
     pub(super) rian_next_refresh_at: Option<Instant>,
@@ -76,6 +155,8 @@ impl TableFetchRuntime {
             completed_previous_batches: 0,
             rian_identity,
             rian_generation: 0,
+            rian_follow_settings: false,
+            rian_followup: IrTablesFollowup::Idle,
             pending_rian: None,
             rian_last_started_at: None,
             rian_next_refresh_at: None,

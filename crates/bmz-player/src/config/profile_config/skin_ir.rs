@@ -651,6 +651,10 @@ pub struct IrConfig {
     pub prefetch_global_ranking_on_score_submit: bool,
     #[serde(default = "default_true")]
     pub prefetch_rival_ranking_on_score_submit: bool,
+    /// 「サイトの設定に合わせる」を ON にした BMS-IR のアカウント ID。空なら OFF。
+    /// 別のアカウントへログインし直すと OFF になる。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub follow_site_settings_account: String,
 }
 
 /// BMS-IR fork: the only provider slot. Other providers are not representable.
@@ -668,6 +672,7 @@ impl Default for IrConfig {
             providers: vec![IrProviderConfig::bms_ir()],
             prefetch_global_ranking_on_score_submit: true,
             prefetch_rival_ranking_on_score_submit: true,
+            follow_site_settings_account: String::new(),
         }
     }
 }
@@ -681,6 +686,15 @@ impl IrConfig {
         }
         let name = provider.account_display_name.trim();
         Some(if name.is_empty() { &provider.account_id } else { name })
+    }
+
+    /// 今の BMS-IR のアカウントで「サイトの設定に合わせる」が ON か。
+    pub fn follows_site_settings(&self) -> bool {
+        let account = self.follow_site_settings_account.as_str();
+        !account.is_empty()
+            && self.providers.iter().any(|provider| {
+                crate::ir::bms_ir::is_bms_ir_config(provider) && provider.account_id == account
+            })
     }
 
     /// BMS-IR fork: keeps exactly one provider, BMS-IR, with its fixed endpoint.

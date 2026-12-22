@@ -3,6 +3,7 @@ use super::*;
 mod core;
 mod display;
 mod ir;
+mod ir_site;
 mod key_config;
 mod play;
 mod rivals;

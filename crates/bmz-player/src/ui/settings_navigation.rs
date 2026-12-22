@@ -329,8 +329,10 @@ impl SettingsDiffTracker {
             Some(before) => {
                 let app_changed = !before.persisted_eq(app);
                 let obs_changed = app_changed && before.obs != app.obs;
-                let table_sources_changed =
-                    app_changed && before.tables.sources != app.tables.sources;
+                // 難易度表の一覧の中身が変わる設定。選曲の一覧を読み直す。
+                let table_sources_changed = app_changed
+                    && (before.tables.sources != app.tables.sources
+                        || before.tables.hide_missing_charts != app.tables.hide_missing_charts);
                 if app_changed {
                     before.clone_from(app);
                     #[cfg(test)]

@@ -20,6 +20,7 @@ pub enum SettingsToggle {
     ScanFollowSymlinks,
     ScanOnStartup,
     TablesFetchOnStartup,
+    TablesHideMissing,
     IpfsEnabled,
     HttpEnabled,
     HttpKeepArchive,
@@ -49,6 +50,7 @@ impl SettingsToggle {
             Self::ScanFollowSymlinks => "settings-scan-follow-symlinks",
             Self::ScanOnStartup => "settings-scan-on-startup",
             Self::TablesFetchOnStartup => "settings-tables-fetch-on-startup",
+            Self::TablesHideMissing => "settings-tables-hide-missing",
             Self::IpfsEnabled => "settings-downloads-ipfs-enable",
             Self::HttpEnabled => "settings-downloads-http-enable",
             Self::HttpKeepArchive => "settings-downloads-keep-archive",
@@ -69,6 +71,7 @@ impl SettingsToggle {
     fn help_key(self) -> &'static str {
         match self {
             Self::HttpKeepArchive => "settings-downloads-keep-archive-help",
+            Self::TablesHideMissing => "settings-info-tables-hide-missing",
             Self::ScreenshotSound => "settings-info-screenshot-sound",
             Self::LogFile => "settings-logging-help",
             Self::SkipTitle => "settings-skip-title-help",
@@ -86,6 +89,7 @@ impl SettingsToggle {
             Self::ScanFollowSymlinks => app.scan.follow_symlinks,
             Self::ScanOnStartup => app.scan.auto_rescan_on_startup,
             Self::TablesFetchOnStartup => app.tables.auto_fetch_on_startup,
+            Self::TablesHideMissing => app.tables.hide_missing_charts,
             Self::IpfsEnabled => app.downloads.ipfs_enabled,
             Self::HttpEnabled => app.downloads.http_enabled,
             Self::HttpKeepArchive => app.downloads.http_keep_archive,
@@ -108,6 +112,7 @@ impl SettingsToggle {
             Self::ScanFollowSymlinks => app.scan.follow_symlinks = value,
             Self::ScanOnStartup => app.scan.auto_rescan_on_startup = value,
             Self::TablesFetchOnStartup => app.tables.auto_fetch_on_startup = value,
+            Self::TablesHideMissing => app.tables.hide_missing_charts = value,
             Self::IpfsEnabled => app.downloads.ipfs_enabled = value,
             Self::HttpEnabled => app.downloads.http_enabled = value,
             Self::HttpKeepArchive => app.downloads.http_keep_archive = value,
@@ -415,6 +420,7 @@ pub fn table_folder_items(
         String::new(),
     ));
     items.push(toggle_row(text, SettingsToggle::TablesFetchOnStartup, app, profile));
+    items.push(toggle_row(text, SettingsToggle::TablesHideMissing, app, profile));
     items.push(action_row(text, SettingsActionKind::FetchEnabledTables));
     items
 }

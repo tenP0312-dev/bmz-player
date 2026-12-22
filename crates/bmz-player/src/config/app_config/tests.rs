@@ -469,6 +469,7 @@ fn table_defaults_apply_only_new_batches_and_keep_saved_choices() {
     let mut tables = DifficultyTablesConfig {
         sources: saved_sources.clone(),
         auto_fetch_on_startup: false,
+        hide_missing_charts: false,
         defaults_revision: 1,
     };
 
@@ -616,4 +617,19 @@ fn p1_misc_settings_default_to_the_previous_behavior() {
     jpeg.screenshot.format = ScreenshotFormat::Jpeg;
     let reloaded: AppConfig = toml::from_str(&toml::to_string(&jpeg).unwrap()).unwrap();
     assert_eq!(reloaded.screenshot.format, ScreenshotFormat::Jpeg);
+}
+
+#[test]
+fn hide_missing_table_charts_is_off_by_default_and_for_existing_configs() {
+    let config = AppConfig::default();
+    assert!(!config.tables.hide_missing_charts);
+    let mut legacy = toml::Value::try_from(&config).unwrap();
+    legacy["tables"].as_table_mut().unwrap().remove("hide_missing_charts");
+    let loaded: AppConfig = legacy.try_into().unwrap();
+    assert!(!loaded.tables.hide_missing_charts);
+
+    let mut enabled = AppConfig::default();
+    enabled.tables.hide_missing_charts = true;
+    let reloaded: AppConfig = toml::from_str(&toml::to_string(&enabled).unwrap()).unwrap();
+    assert!(reloaded.tables.hide_missing_charts);
 }

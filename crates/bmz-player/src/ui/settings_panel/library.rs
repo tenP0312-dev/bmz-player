@@ -293,6 +293,11 @@ pub(super) fn build_library_settings_sections(
                 &mut config.tables.auto_fetch_on_startup,
                 tr!(text, "settings-tables-fetch-on-startup"),
             );
+            ui.checkbox(
+                &mut config.tables.hide_missing_charts,
+                tr!(text, "settings-tables-hide-missing"),
+            )
+            .info(tr!(text, "settings-tables-hide-missing"), "settings-info-tables-hide-missing");
             if let Some(status) = state.table_fetch_status {
                 ui.horizontal_wrapped(|ui| {
                     ui.spinner();

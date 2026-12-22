@@ -77,6 +77,8 @@ Difficulty tables also show charts you do not have yet.
 Select one of them and confirm to open its download page in your browser.
 After you put the song in a song folder and rescan, you can play it.
 
+To leave out charts you do not have, turn on **Hide charts you do not have** in Settings → **Songs & Tables** → **Difficulty tables**. Courses with missing songs are hidden too, and a level with no owned charts cannot be opened.
+
 ## 5. Set up keys and controllers
 
 The default bindings are:

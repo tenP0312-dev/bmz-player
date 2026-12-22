@@ -188,6 +188,20 @@ impl Media {
         Ok(media)
     }
 
+    /// 譜面の動画 BGA の長さ。読めないものは、終了の判断に含めない。
+    pub fn video_durations(&self) -> HashMap<BgaAssetId, i64> {
+        self.videos
+            .iter()
+            .filter_map(|(id, path)| match bmz_video::video_duration_us(path) {
+                Ok(duration) => Some((*id, duration)),
+                Err(error) => {
+                    tracing::warn!(%error, "BGA video length unavailable");
+                    None
+                }
+            })
+            .collect()
+    }
+
     pub fn update(
         &mut self,
         session: &GameSession,

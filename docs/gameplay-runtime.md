@@ -553,6 +553,7 @@ Practiceは設定の対象外で、Replay / Autoplay / Courseは通常終了時�
 （`wait_all_notes_result`がONでも、こちらを優先します）。BGMはRESULTのdrainingへ引き継ぎますが、
 未予約のBGMは鳴りません。Practiceは対象外で、AUTOPLAY / REPLAY / Courseは通常終了に適用します。
 手動終了と途中FAILEDは従来どおりです。
+動画出力はこの設定を使わず、曲とBGAを最後まで流します（[video-export.md](video-export.md)）。
 
 `play.play_keysound_on_miss`も既定OFFです。ONでは見逃し処理から発音対象だけを
 `KeySoundEvent`として出し、既存schedulerのキー音音量・正規化・多重定義・同一音の

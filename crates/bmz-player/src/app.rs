@@ -27,8 +27,8 @@ use bmz_render::plan::{
 };
 use bmz_render::renderer::{RenderSurfaceStatus, Renderer, SkinRuntimeScene, SurfaceSize};
 use bmz_render::scene::{
-    AppSceneSnapshot, DailyPlayerStatsSnapshot, PlayerStatsSnapshot, ResultSnapshot,
-    SelectChartDistributionSecond, SelectRowSnapshot, SelectSnapshot,
+    AppSceneSnapshot, DailyPlayerStatsSnapshot, PlayerStatsSnapshot, SelectChartDistributionSecond,
+    SelectRowSnapshot, SelectSnapshot,
 };
 use bmz_render::skin::{SkinImageSize, SkinTextureId};
 use bmz_render::skin_offset::{SkinOffsetValue, SkinOffsetValues};
@@ -286,6 +286,7 @@ mod result_flow_timing;
 #[path = "app/result_flow/transition.rs"]
 mod result_flow_transition;
 mod result_runtime;
+mod result_scene;
 mod result_support;
 #[path = "app/result_support/timing.rs"]
 mod result_timing_support;
@@ -426,6 +427,7 @@ use result_runtime::{
     course_result_skin_snapshot, course_result_summary_for_skin, debug_boot_finished_play_session,
     mark_course_replay_slot_saved, result_main_bpm, result_max_bpm, result_min_bpm,
 };
+use result_scene::*;
 use result_support::*;
 use result_timing_support::*;
 use rival_sync::*;

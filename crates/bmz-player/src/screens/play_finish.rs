@@ -1051,6 +1051,35 @@ fn finish_session_result_when(
     )
 }
 
+/// Result 画面に出す値のうち、保存した記録や自己ベストを読まずに決まる部分。
+/// 保存の経路と動画出力で共有する。
+fn result_summary_for_play(
+    snapshot: &FinishSessionSnapshot,
+    applied_arrange: &AppliedArrange,
+    stored: &StoredPlayResult,
+    finish_mode: FinishResultMode,
+) -> ResultSummary {
+    let result = &snapshot.result;
+    let mut summary = ResultSummary::from_play_result(result, stored, &snapshot.chart);
+    summary.total_gauge = bmz_gameplay::gauge::gauge_total_for_play(
+        &snapshot.chart.metadata,
+        snapshot.reference_total.unwrap_or(result.total_notes),
+        snapshot.rule_mode,
+    ) as f32;
+    summary.judge_plugin = snapshot.judge_plugin.as_ref().map(|meta| meta.plugin_id.clone());
+    summary.skin_attempt = snapshot.skin_attempt;
+    summary.fail_measure = snapshot.fail_measure;
+    summary.key_mode = snapshot.primary_key_mode;
+    summary.note_judge_window = Some(snapshot.note_judge_window);
+    summary.clear_type = finish_mode.summary_clear_type(result.clear_type);
+    summary.arrange = applied_arrange.arrange.as_str().to_string();
+    summary.arrange_2p = applied_arrange.arrange_2p.as_str().to_string();
+    summary.lane_shuffle_pattern = applied_arrange.pattern.clone().unwrap_or_default();
+    summary.battle_opponent = snapshot.battle_opponent.clone();
+    summary.saved_replay_slots = stored.slot_paths.each_ref().map(Option::is_some);
+    summary
+}
+
 fn finish_session_snapshot_result(
     score_db: &mut ScoreDatabase,
     network_db: &mut NetworkDatabase,
@@ -1080,7 +1109,6 @@ fn finish_session_snapshot_result(
         crate::ir::folder_privacy::check_play(&profile_paths.root_dir, &ir_privacy, &sha256)
             .is_err();
     let result = snapshot.result.clone();
-    let summary_clear_type = finish_mode.summary_clear_type(result.clear_type);
     let replay_playback = snapshot.replay_playback;
     let base_persistence_disabled =
         applied_arrange.score_persistence_disabled() || crate::cli::latency_validation_enabled();
@@ -1204,30 +1232,14 @@ fn finish_session_snapshot_result(
         stored.replay_path = String::new();
         stored.slot_paths = [None, None, None, None];
     }
-    let mut summary = ResultSummary::from_play_result(&result, &stored, &snapshot.chart);
+    let mut summary = result_summary_for_play(snapshot, applied_arrange, &stored, finish_mode);
     summary.folder_ir_disabled = ir_privacy.disabled;
-    summary.total_gauge = bmz_gameplay::gauge::gauge_total_for_play(
-        &snapshot.chart.metadata,
-        snapshot.reference_total.unwrap_or(result.total_notes),
-        snapshot.rule_mode,
-    ) as f32;
     summary.last_played_at =
         score_data_changed.then_some(stored.played_at).filter(|date| *date > 0);
-    summary.judge_plugin = snapshot.judge_plugin.as_ref().map(|meta| meta.plugin_id.clone());
-    summary.skin_attempt = snapshot.skin_attempt;
-    summary.fail_measure = snapshot.fail_measure;
     // Result refers to the same pre-save record as its MYBEST score display.
     summary.skin_attempt.best_score_options =
         previous_best.as_ref().and_then(|best| best.play_options);
-    summary.key_mode = snapshot.primary_key_mode;
-    summary.note_judge_window = Some(snapshot.note_judge_window);
-    summary.clear_type = summary_clear_type;
-    summary.arrange = applied_arrange.arrange.as_str().to_string();
-    summary.arrange_2p = applied_arrange.arrange_2p.as_str().to_string();
-    summary.lane_shuffle_pattern = applied_arrange.pattern.clone().unwrap_or_default();
-    summary.battle_opponent = snapshot.battle_opponent.clone();
     summary.target_ex_score = target_ex_score;
-    summary.saved_replay_slots = stored.slot_paths.each_ref().map(Option::is_some);
     if let Some(best) = &previous_best {
         summary.previous_best_ex_score = Some(best.ex_score);
         summary.previous_best_clear_type = clear_type_from_name(&best.clear_type);

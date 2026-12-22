@@ -17,7 +17,7 @@ pub(in crate::skin::document_render) fn radar_graph_items(
     frame: ResolvedSkinFrame,
     state: &SkinDrawState,
 ) -> Vec<SkinRenderItem> {
-    let Some(values) = state.chart_radar else {
+    let Some(values) = state.read_chart_radar() else {
         return Vec::new();
     };
     let rect = normalize_skin_frame_rect(frame, document.w, document.h);

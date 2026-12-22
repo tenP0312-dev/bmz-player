@@ -59,3 +59,38 @@ fn chart_radar_values_are_hidden_until_available() {
     assert_eq!(skin_state_number(1330, &missing), None);
     assert_eq!(lua_main_state_number(1330, &missing), i64::from(i32::MIN));
 }
+
+#[test]
+fn static_references_mark_the_skin_as_using_the_radar() {
+    let unused: SkinDocument = serde_json::from_str(
+        r#"{"type":5,"w":100,"h":100,
+            "text":[{"id":"t","numberRef":350}],
+            "destination":[{"id":"t","dst":[{"x":0,"y":0,"w":10,"h":10}]}]}"#,
+    )
+    .unwrap();
+    unused.select_render_items(&HashMap::new(), &snapshot(None));
+    assert!(!unused.chart_radar_use.is_marked());
+
+    for json in [
+        r#"{"type":5,"w":100,"h":100,
+            "radargraph":[{"id":"radar"}],
+            "destination":[{"id":"radar","dst":[{"x":0,"y":0,"w":10,"h":10}]}]}"#,
+        r#"{"type":5,"w":100,"h":100,
+            "text":[{"id":"t","numberRef":1330}],
+            "destination":[{"id":"t","dst":[{"x":0,"y":0,"w":10,"h":10}]}]}"#,
+    ] {
+        let document: SkinDocument = serde_json::from_str(json).unwrap();
+        document.select_render_items(&HashMap::new(), &snapshot(None));
+        assert!(document.chart_radar_use.is_marked(), "{json}");
+    }
+}
+
+#[test]
+fn replacing_the_select_skin_clears_the_mark() {
+    let document = document();
+    document.chart_radar_use.mark();
+    let context = SkinContext::from_manifest_and_document(default_skin_manifest(), document, []);
+    let mut renderer = crate::renderer::Renderer::default();
+    renderer.set_select_skin_context(context);
+    assert!(!renderer.select_skin_uses_chart_radar());
+}

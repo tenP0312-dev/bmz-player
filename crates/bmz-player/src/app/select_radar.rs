@@ -38,14 +38,16 @@ impl SelectRadarRuntime {
     }
 
     /// 選択中の譜面の値を返す。まだ無ければ読み込みを始めて `None` を返す。
+    /// `used` が false（スキンがレーダーを使わない）の間は何も読まない。
     pub(super) fn refresh(
         &mut self,
         path: &Path,
         selected: Option<i64>,
+        used: bool,
         now: Instant,
     ) -> Option<ChartRadar> {
         self.poll();
-        let Some(chart_id) = selected else {
+        let Some(chart_id) = selected.filter(|_| used) else {
             self.selected = None;
             return None;
         };
@@ -120,6 +122,8 @@ fn load(path: &Path, chart_id: i64) -> anyhow::Result<ChartRadar> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::import::import_chart_file;
+    use crate::storage::migration::{LIBRARY_MIGRATIONS, run_migrations};
 
     const UNUSED: &str = "missing-library.db";
 
@@ -139,8 +143,8 @@ mod tests {
         let mut runtime = SelectRadarRuntime::default();
         let now = Instant::now();
         deliver(&mut runtime, 1, 0, [10; 6]);
-        assert_eq!(runtime.refresh(Path::new(UNUSED), Some(2), now), None);
-        assert_eq!(runtime.refresh(Path::new(UNUSED), Some(1), now), Some([10; 6]));
+        assert_eq!(runtime.refresh(Path::new(UNUSED), Some(2), true, now), None);
+        assert_eq!(runtime.refresh(Path::new(UNUSED), Some(1), true, now), Some([10; 6]));
     }
 
     #[test]
@@ -148,10 +152,10 @@ mod tests {
         let mut runtime = SelectRadarRuntime::default();
         let now = Instant::now();
         deliver(&mut runtime, 1, 0, [10; 6]);
-        assert_eq!(runtime.refresh(Path::new(UNUSED), Some(1), now), Some([10; 6]));
+        assert_eq!(runtime.refresh(Path::new(UNUSED), Some(1), true, now), Some([10; 6]));
         deliver(&mut runtime, 2, 0, [20; 6]);
         runtime.invalidate();
-        assert_eq!(runtime.refresh(Path::new(UNUSED), Some(2), now), None);
+        assert_eq!(runtime.refresh(Path::new(UNUSED), Some(2), true, now), None);
         assert!(runtime.cache.is_empty());
     }
 
@@ -159,9 +163,44 @@ mod tests {
     fn loading_waits_until_the_selection_settles() {
         let mut runtime = SelectRadarRuntime::default();
         let now = Instant::now();
-        runtime.refresh(Path::new(UNUSED), Some(1), now);
+        runtime.refresh(Path::new(UNUSED), Some(1), true, now);
         assert!(runtime.pending.is_none());
-        runtime.refresh(Path::new(UNUSED), Some(1), now + SELECTION_DELAY);
+        runtime.refresh(Path::new(UNUSED), Some(1), true, now + SELECTION_DELAY);
         assert!(runtime.pending.is_some());
+    }
+
+    #[test]
+    fn nothing_is_loaded_while_the_skin_does_not_use_the_radar() {
+        let mut runtime = SelectRadarRuntime::default();
+        let now = Instant::now();
+        for offset in [Duration::ZERO, SELECTION_DELAY, SELECTION_DELAY * 10] {
+            assert_eq!(runtime.refresh(Path::new(UNUSED), Some(1), false, now + offset), None);
+        }
+        assert!(runtime.pending.is_none());
+        assert!(runtime.selected.is_none());
+    }
+
+    #[test]
+    fn the_selected_chart_is_read_from_the_library_in_the_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let chart_path = dir.path().join("radar.bms");
+        std::fs::write(&chart_path, "#TITLE radar\n#BPM 120\n#00011:0101\n#00012:0100\n").unwrap();
+        let library_path = dir.path().join("library.db");
+        let mut conn = rusqlite::Connection::open(&library_path).unwrap();
+        run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
+        drop(conn);
+        let mut library = LibraryDatabase::open(&library_path).unwrap();
+        let chart_id =
+            import_chart_file(&mut library, &chart_path, None, None, 0).unwrap().chart_id;
+        drop(library);
+
+        let mut runtime = SelectRadarRuntime::default();
+        let started = Instant::now();
+        let mut radar = None;
+        while radar.is_none() && started.elapsed() < Duration::from_secs(10) {
+            radar = runtime.refresh(&library_path, Some(chart_id), true, Instant::now());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(radar, Some([25, 8, 0, 0, 0, 133]));
     }
 }

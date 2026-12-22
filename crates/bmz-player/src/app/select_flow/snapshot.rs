@@ -392,6 +392,7 @@ impl WinitApp {
             chart_radar: self.select.select_radar.borrow_mut().refresh(
                 &self.boot.app_paths.library_db,
                 selected_chart_id,
+                self.renderer.select_skin_uses_chart_radar(),
                 Instant::now(),
             ),
             lane_note_counts: selected_chart_id

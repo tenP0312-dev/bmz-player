@@ -143,6 +143,12 @@ impl SkinContext {
         ids
     }
 
+    /// Whether drawing this skin has asked for the chart radar (`radargraph` or
+    /// number 1330..=1335, including from Lua callbacks).
+    pub fn uses_chart_radar(&self) -> bool {
+        self.document.as_ref().is_some_and(|document| document.chart_radar_use.is_marked())
+    }
+
     /// Whether the skin itself shows BMS chart text: a text `ref` / `value` names
     /// 20100 / 20103, or a Lua callback has read them while drawing.
     pub fn shows_chart_text(&self) -> bool {

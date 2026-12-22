@@ -588,6 +588,9 @@ impl Renderer {
 
     pub fn set_select_skin_context(&mut self, skin_context: SkinContext) {
         self.select_dynamic_timer_runtime.reset();
+        if let Some(document) = skin_context.document() {
+            document.chart_radar_use.clear();
+        }
         self.select_skin_context = skin_context;
         self.deferred.forget_sequences();
     }
@@ -706,6 +709,11 @@ impl Renderer {
 
     pub fn result_skin_cursor_drawn(&self) -> bool {
         self.result_skin_context.result_cursor_drawn()
+    }
+
+    /// 今の選曲スキンが譜面傾向レーダーを使うか。
+    pub fn select_skin_uses_chart_radar(&self) -> bool {
+        self.select_skin_context.uses_chart_radar()
     }
 
     /// 選曲スキンの document (設定 UI が property/offset 定義を読むため公開)。

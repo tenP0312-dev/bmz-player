@@ -345,6 +345,8 @@ impl WinitApp {
         match spawned {
             Ok(_) => {
                 self.jobs.ir_notices.in_flight = Some(InFlight { reply, _cancel: cancel });
+                // 打ち切った分もサーバーでは数えられる。結果が無くても間隔は空ける。
+                self.jobs.ir_notices.next_at = Instant::now().checked_add(MIN_INTERVAL);
             }
             Err(error) => {
                 tracing::warn!(%error, "failed to start the BMS-IR notice worker");

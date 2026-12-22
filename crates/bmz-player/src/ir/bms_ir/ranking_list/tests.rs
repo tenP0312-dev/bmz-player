@@ -9,8 +9,6 @@ use super::*;
 use crate::ir::types::IrRankingScope;
 use crate::select_options::DoubleOptionScoreBucket;
 
-const SUPPORTED: &str = r#"{"ok":true,"player_id":123,"capabilities":{"ranking_list":true}}"#;
-
 /// Raw HTTP responses, served in order to one connection each.
 fn serve(replies: Vec<Vec<u8>>) -> (String, mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -98,8 +96,8 @@ fn own_names(list: &PlayIrRanking) -> Vec<(u32, &str)> {
 }
 
 #[tokio::test]
-async fn asks_the_capability_once_and_reads_the_gzip_list() {
-    let (url, requests) = serve(vec![ok(SUPPORTED), gzip(&simple("2")), gzip(&simple("2"))]);
+async fn reads_the_gzip_list_without_logging_in() {
+    let (url, requests) = serve(vec![gzip(&simple("2")), gzip(&simple("2"))]);
     let support = RankingListSupport::default();
     let first = fetch(&url, &support).await.unwrap().unwrap();
     assert_eq!(first.entries.len(), 3);
@@ -109,9 +107,8 @@ async fn asks_the_capability_once_and_reads_the_gzip_list() {
     assert!(fetch(&url, &support).await.unwrap().is_some());
 
     let requests: Vec<String> = requests.try_iter().collect();
-    assert_eq!(requests.len(), 3);
-    assert!(requests[0].starts_with("POST /api/bmz-player/v1/login "));
-    for request in &requests[1..] {
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
         assert!(request.starts_with("POST /api/bmz-player/v1/ranking-list "));
         assert!(request.to_ascii_lowercase().contains("accept-encoding: gzip"));
         let body: Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
@@ -126,7 +123,7 @@ async fn asks_the_capability_once_and_reads_the_gzip_list() {
 #[tokio::test]
 async fn null_or_out_of_range_self_index_means_no_own_row() {
     for self_index in ["null", "3", "-1"] {
-        let (url, _requests) = serve(vec![ok(SUPPORTED), ok(&simple(self_index))]);
+        let (url, _requests) = serve(vec![ok(&simple(self_index))]);
         let list = fetch(&url, &Default::default()).await.unwrap().unwrap();
         assert!(own_names(&list).is_empty(), "{self_index}");
         assert!(!list.self_registered);
@@ -138,7 +135,7 @@ async fn null_or_out_of_range_self_index_means_no_own_row() {
 async fn columns_are_found_by_name() {
     let body =
         list(1, "0", r#"["ex_score","extra","rank","display_name"]"#, r#"[[1234,null,7,"name"]]"#);
-    let (url, _requests) = serve(vec![ok(SUPPORTED), ok(&body)]);
+    let (url, _requests) = serve(vec![ok(&body)]);
     let list = fetch(&url, &Default::default()).await.unwrap().unwrap();
     let row = &list.entries[0];
     assert_eq!((row.rank, row.name.as_str(), row.ex_score, row.is_self), (7, "name", 1234, true));
@@ -155,7 +152,7 @@ async fn a_hundred_thousand_rows_are_all_kept() {
         r#"["rank","display_name","ex_score"]"#,
         &format!("[{}]", rows.join(",")),
     );
-    let (url, _requests) = serve(vec![ok(SUPPORTED), gzip(&body)]);
+    let (url, _requests) = serve(vec![gzip(&body)]);
     let list = fetch(&url, &Default::default()).await.unwrap().unwrap();
     assert_eq!(list.entries.len(), 100_000);
     assert_eq!(own_names(&list), [(100_000, "player 100000")]);
@@ -164,29 +161,23 @@ async fn a_hundred_thousand_rows_are_all_kept() {
 }
 
 #[tokio::test]
-async fn a_server_without_the_capability_is_not_asked_for_the_list() {
-    for login in [
-        r#"{"ok":true,"player_id":123}"#,
-        r#"{"ok":true,"player_id":123,"capabilities":{"ranking_list":false}}"#,
-        r#"{"ok":true,"player_id":123,"capabilities":[]}"#,
-    ] {
-        let (url, requests) = serve(vec![ok(login)]);
+async fn a_missing_endpoint_falls_back_and_is_remembered() {
+    for status in ["404 Not Found", "405 Method Not Allowed"] {
+        let (url, requests) = serve(vec![reply(status, "", b"{}")]);
         let support = RankingListSupport::default();
-        assert!(fetch(&url, &support).await.unwrap().is_none(), "{login}");
+        assert!(fetch(&url, &support).await.unwrap().is_none(), "{status}");
         assert!(fetch(&url, &support).await.unwrap().is_none());
-        assert_eq!(paths(&requests), ["/api/bmz-player/v1/login"]);
+        assert_eq!(paths(&requests), ["/api/bmz-player/v1/ranking-list"]);
     }
 }
 
 #[tokio::test]
-async fn a_missing_endpoint_falls_back_and_is_remembered() {
-    for status in ["404 Not Found", "405 Method Not Allowed"] {
-        let (url, requests) = serve(vec![ok(SUPPORTED), reply(status, "", b"{}")]);
-        let support = RankingListSupport::default();
-        assert!(fetch(&url, &support).await.unwrap().is_none(), "{status}");
-        assert!(fetch(&url, &support).await.unwrap().is_none());
-        assert_eq!(paths(&requests).len(), 2);
-    }
+async fn forbidden_falls_back_and_is_not_remembered() {
+    let (url, requests) = serve(vec![reply("403 Forbidden", "", b"{}"), ok(&simple("0"))]);
+    let support = RankingListSupport::default();
+    assert!(fetch(&url, &support).await.unwrap().is_none());
+    assert!(fetch(&url, &support).await.unwrap().is_some());
+    assert_eq!(paths(&requests).len(), 2);
 }
 
 #[tokio::test]
@@ -217,23 +208,17 @@ async fn failures_and_unexpected_answers_fall_back_without_a_retry() {
         ok(&list(1, "0", columns, r#"[[1,"a",-3]]"#)),
     ];
     for (index, case) in cases.into_iter().enumerate() {
-        let (url, requests) = serve(vec![ok(SUPPORTED), case]);
+        let (url, requests) = serve(vec![case]);
         assert!(fetch(&url, &Default::default()).await.unwrap().is_none(), "case {index}");
-        assert_eq!(paths(&requests).len(), 2, "case {index}");
+        assert_eq!(paths(&requests).len(), 1, "case {index}");
     }
 }
 
 #[tokio::test]
 async fn refusals_do_not_fall_back() {
-    for status in
-        ["401 Unauthorized", "403 Forbidden", "429 Too Many Requests", "503 Service Unavailable"]
-    {
-        let refused = || reply(status, "Retry-After: 30\r\n", br#"{"error":"db_busy"}"#);
-        let (url, requests) = serve(vec![ok(SUPPORTED), refused()]);
-        assert!(fetch(&url, &Default::default()).await.is_err(), "{status}");
-        assert_eq!(paths(&requests).len(), 2);
-        // The same while asking for the capability.
-        let (url, requests) = serve(vec![refused()]);
+    for status in ["401 Unauthorized", "429 Too Many Requests", "503 Service Unavailable"] {
+        let refused = reply(status, "Retry-After: 30\r\n", br#"{"error":"db_busy"}"#);
+        let (url, requests) = serve(vec![refused]);
         assert!(fetch(&url, &Default::default()).await.is_err(), "{status}");
         assert_eq!(paths(&requests).len(), 1);
     }

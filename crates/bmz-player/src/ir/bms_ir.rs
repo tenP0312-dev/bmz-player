@@ -74,9 +74,6 @@ pub struct BmsIrSubmitOutcome {
 struct BmsIrLoginResponse {
     ok: bool,
     player_id: u64,
-    /// 省略するサーバーもある。想定外の形でもログインは失敗させない。
-    #[serde(default)]
-    capabilities: Value,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -248,21 +245,6 @@ impl BmsIrClient {
         if game_token.trim().is_empty() {
             bail!("BMS-IR game token is empty");
         }
-        self.login_response(player_id, game_token).await?;
-        Ok(IrAuthTokens {
-            provider_key: BMS_IR_PROVIDER.to_string(),
-            access_token: game_token.to_string(),
-            refresh_token: String::new(),
-            expires_at: None,
-            player: IrPlayerInfo {
-                id: player_id.to_string(),
-                email: None,
-                display_name: Some(player_id.to_string()),
-            },
-        })
-    }
-
-    async fn login_response(&self, player_id: u64, game_token: &str) -> Result<BmsIrLoginResponse> {
         let response = self
             .http
             .post(self.endpoint("/api/bmz-player/v1/login")?)
@@ -277,7 +259,17 @@ impl BmsIrClient {
         if !decoded.ok || decoded.player_id != player_id {
             bail!("BMS-IR login response did not confirm the requested player ID");
         }
-        Ok(decoded)
+        Ok(IrAuthTokens {
+            provider_key: BMS_IR_PROVIDER.to_string(),
+            access_token: game_token.to_string(),
+            refresh_token: String::new(),
+            expires_at: None,
+            player: IrPlayerInfo {
+                id: player_id.to_string(),
+                email: None,
+                display_name: Some(player_id.to_string()),
+            },
+        })
     }
 
     pub async fn submit_score(

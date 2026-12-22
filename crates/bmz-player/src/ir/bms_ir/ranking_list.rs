@@ -1,7 +1,7 @@
 //! `POST /api/bmz-player/v1/ranking-list`: the whole global ranking of a chart in one
 //! compact, gzip-compressed response. Read only.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::Read as _;
 use std::sync::Mutex;
 
@@ -21,29 +21,29 @@ const LABEL: &str = "BMS-IR ranking list fetch";
 /// bytes after decompression.
 const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 
-/// Whether each signed-in BMS-IR account's server offers `ranking-list`, for this run of
-/// the app only. Signed-in players never call login again by themselves, so the answer
-/// is asked once (with the stored token) before the first use.
+/// The BMS-IR servers that answered that they have no `ranking-list`, for this run of
+/// the app only. Nothing is asked beforehand: a login would be recorded by the server,
+/// and reading a ranking must not write anything there.
 #[derive(Debug, Default)]
-pub(crate) struct RankingListSupport(Mutex<HashMap<(String, u64), bool>>);
+pub(crate) struct RankingListSupport(Mutex<HashSet<String>>);
 
 impl RankingListSupport {
-    fn get(&self, key: &(String, u64)) -> Option<bool> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(key).copied()
+    fn is_missing(&self, base_url: &str) -> bool {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(base_url)
     }
 
-    fn set(&self, key: (String, u64), supported: bool) {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key, supported);
+    fn set_missing(&self, base_url: &str) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(base_url.into());
     }
 }
 
 /// Statuses after which the paging requests would be refused too, or would add load.
+/// 403 is not one: a server without the endpoint may answer an unknown path with it.
 fn refuses_more_requests(error: &anyhow::Error) -> bool {
     matches!(
         status_code_from_error(error),
         Some(
             StatusCode::UNAUTHORIZED
-                | StatusCode::FORBIDDEN
                 | StatusCode::TOO_MANY_REQUESTS
                 | StatusCode::SERVICE_UNAVAILABLE
         )
@@ -52,8 +52,8 @@ fn refuses_more_requests(error: &anyhow::Error) -> bool {
 
 impl BmsIrClient {
     /// The list, or `None` when the paged `/ranking` has to be used instead. One request
-    /// without retries (plus one login, the first time). See
-    /// [`crate::ir::ranking::fetch_ranking_list`] for when this is an error.
+    /// without retries. See [`crate::ir::ranking::fetch_ranking_list`] for when this is
+    /// an error.
     pub(crate) async fn try_ranking_list(
         &self,
         chart_sha256: &str,
@@ -63,31 +63,10 @@ impl BmsIrClient {
         game_token: &str,
         support: &RankingListSupport,
     ) -> Result<Option<PlayIrRanking>> {
-        let player_id = parse_player_id(player_id)?;
-        let key = (self.base_url.to_string(), player_id);
-        let supported = match support.get(&key) {
-            Some(supported) => supported,
-            None => {
-                self.check_privacy()?;
-                match self.login_response(player_id, game_token).await {
-                    Ok(login) => {
-                        let supported =
-                            login.capabilities.get("ranking_list") == Some(&Value::Bool(true));
-                        support.set(key.clone(), supported);
-                        supported
-                    }
-                    Err(error) if refuses_more_requests(&error) => return Err(error),
-                    Err(error) => {
-                        tracing::debug!(%error, "could not ask BMS-IR for its capabilities");
-                        false
-                    }
-                }
-            }
-        };
-        if !supported {
+        if support.is_missing(self.base_url.as_str()) {
             return Ok(None);
         }
-
+        let player_id = parse_player_id(player_id)?;
         let mut body = serde_json::json!({
             "chart_sha256": chart_sha256,
             "ln_policy": request.ln_policy,
@@ -106,7 +85,7 @@ impl BmsIrClient {
                     status_code_from_error(&error),
                     Some(StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED)
                 ) {
-                    support.set(key, false);
+                    support.set_missing(self.base_url.as_str());
                 }
                 tracing::warn!(
                     error = %format!("{error:#}"),
@@ -117,15 +96,10 @@ impl BmsIrClient {
         }
     }
 
-    fn check_privacy(&self) -> Result<()> {
-        match &self.privacy {
-            Some(privacy) => privacy.check(),
-            None => Ok(()),
-        }
-    }
-
     async fn request_ranking_list(&self, body: &Value, max_bytes: usize) -> Result<PlayIrRanking> {
-        self.check_privacy()?;
+        if let Some(privacy) = &self.privacy {
+            privacy.check()?;
+        }
         let mut response = self
             .http
             .post(self.endpoint(PATH)?)

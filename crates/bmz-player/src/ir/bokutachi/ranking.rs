@@ -213,7 +213,11 @@ fn ranking_result(
             scope: IrRankingScope::Global,
             entries,
             clear_rate: None,
-            self_summary: own_rank.map(|rank| IrRankingSelfRef { rank, score_id: None }),
+            self_summary: own_rank.map(|rank| IrRankingSelfRef {
+                rank,
+                score_id: None,
+                player_id: None,
+            }),
             pagination: Some(IrRankingPagination {
                 limit,
                 offset: 0,

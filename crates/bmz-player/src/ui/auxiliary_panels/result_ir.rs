@@ -239,6 +239,7 @@ mod tests {
             clear_rate: None,
             clear_counts: None,
             self_rank: Some(100),
+            self_index: None,
             previous_rank: None,
             total: Some(100),
         });

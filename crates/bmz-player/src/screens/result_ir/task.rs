@@ -975,6 +975,7 @@ mod tests {
                     clear_rate: None,
                     clear_counts: None,
                     self_rank: None,
+                    self_index: None,
                     previous_rank: None,
                     total: None,
                 }),

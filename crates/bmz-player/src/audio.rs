@@ -47,6 +47,7 @@ pub struct AudioOutputDiagnostics {
     pub other_engine_lock_miss_count: u64,
     pub clipped_sample_count: u64,
     pub peak_abs: f32,
+    pub max_gain_reduction_db: f32,
     pub max_callback_ns: u64,
     pub command_submitted_count: u64,
     pub command_dropped_count: u64,
@@ -81,6 +82,7 @@ impl AudioOutputDiagnostics {
             other_engine_lock_miss_count: snapshot.other_engine_lock_miss_count,
             clipped_sample_count: snapshot.clipped_sample_count,
             peak_abs: snapshot.peak_abs,
+            max_gain_reduction_db: snapshot.max_gain_reduction_db,
             max_callback_ns: snapshot.max_callback_ns,
             ..Default::default()
         }

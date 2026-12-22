@@ -258,7 +258,7 @@ fn audio_diagnostic_marks_generated_preview_callback_pressure() {
             generated_preview_loading: true,
             ..Default::default()
         }),
-        AudioOutputIssueCause::MixClipping
+        AudioOutputIssueCause::MixOverFullScale
     );
     assert_eq!(
         classify_audio_output_issue(AudioOutputIssueMetrics::default()),
@@ -272,17 +272,18 @@ fn clipping_only_intervals_warn_once_and_are_summarized() {
     let start = Instant::now();
     let at = |secs| start + Duration::from_secs(secs);
 
-    assert!(log.record(at(0), AppSceneKind::Select, 10, 1.2));
-    assert!(!log.record(at(1), AppSceneKind::Select, 20, 1.4));
-    assert!(!log.record(at(2), AppSceneKind::Select, 30, 1.3));
+    assert!(log.record(at(0), AppSceneKind::Select, 10, 1.2, 1.8));
+    assert!(!log.record(at(1), AppSceneKind::Select, 20, 1.4, 3.1));
+    assert!(!log.record(at(2), AppSceneKind::Select, 30, 1.3, 2.5));
     assert_eq!(log.take_due(at(3), AppSceneKind::Select), None);
 
     let summary = log.take_due(at(4), AppSceneKind::Play).expect("scene change");
     assert_eq!(summary.scene, AppSceneKind::Select);
     assert_eq!((summary.intervals, summary.clipped_samples), (2, 50));
     assert_eq!(summary.max_peak_abs, 1.4);
+    assert_eq!(summary.max_gain_reduction_db, 3.1);
 
-    assert!(!log.record(at(4), AppSceneKind::Play, 5, 2.0));
+    assert!(!log.record(at(4), AppSceneKind::Play, 5, 2.0, 6.2));
     assert_eq!(log.take_due(at(63), AppSceneKind::Play), None);
     assert!(log.take_due(at(64), AppSceneKind::Play).is_some());
     assert_eq!(log.take_due(at(65), AppSceneKind::Result), None);

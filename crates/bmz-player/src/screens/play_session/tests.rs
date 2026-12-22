@@ -322,3 +322,6 @@ mod keyboard;
 mod mirror;
 #[path = "tests/optional_play_behaviors.rs"]
 mod optional_play_behaviors;
+
+#[path = "tests/peak_mismatch.rs"]
+mod peak_mismatch;

@@ -806,6 +806,7 @@ fn load_prepared_play_chart(
                         | (Some(KeyMode::K24), KeyMode::K48)
                 ),
             prepared_chart.archive_resources.is_some(),
+            options.analysis_saver.as_ref(),
         )?;
     let normalization_elapsed = normalization_started_at.elapsed();
     let load_mix = options
@@ -1749,6 +1750,7 @@ pub(super) fn load_or_compute_chart_normalization_gain(
     normalization_output_gain: f32,
     battle_presentation: bool,
     archive_source: bool,
+    saver: Option<&NormalizationAnalysisSaver>,
 ) -> Result<(f32, Option<f32>)> {
     // Archive media can change without changing the chart hash. The legacy DB
     // analysis has no resource generation, so only reuse it for native charts.
@@ -1791,8 +1793,17 @@ pub(super) fn load_or_compute_chart_normalization_gain(
         short_term_lufs: analysis.short_term_lufs,
         sample_peak: analysis.peak_abs,
     };
+    // The analysis is only a cache for the next play: losing it must not fail this one.
     if !archive_source {
-        library_db.write_chart_normalization_analysis(chart_id, stored)?;
+        if let Some(saver) = saver {
+            saver.save(chart_id, stored);
+        } else if let Err(error) = library_db.write_chart_normalization_analysis(chart_id, stored) {
+            tracing::warn!(
+                chart_id,
+                error = %format!("{error:#}"),
+                "failed to save chart volume normalization analysis"
+            );
+        }
     }
     let play_gain =
         play_normalization_gain_for_analysis_with_output_gain(analysis, normalization_output_gain);
@@ -1802,7 +1813,7 @@ pub(super) fn load_or_compute_chart_normalization_gain(
         short_term_lufs = stored.short_term_lufs,
         sample_peak = stored.sample_peak,
         chart_normalization_gain = play_gain,
-        persisted = !archive_source,
+        cacheable = !archive_source,
         "computed chart volume normalization analysis"
     );
     Ok((play_gain, Some(stored.sample_peak)))

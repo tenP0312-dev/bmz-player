@@ -137,8 +137,32 @@ pub struct AdditionalPluginSlot {
     pub rule: Result<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>, String>,
 }
 
+/// 読み込み中に解析した音量を、読み込みを待たせずに保存する口（Issue #302）。
+#[derive(Clone)]
+pub struct NormalizationAnalysisSaver(
+    std::sync::Arc<dyn Fn(i64, ChartNormalizationAnalysis) + Send + Sync>,
+);
+
+impl NormalizationAnalysisSaver {
+    pub fn new(save: impl Fn(i64, ChartNormalizationAnalysis) + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(save))
+    }
+
+    pub fn save(&self, chart_id: i64, analysis: ChartNormalizationAnalysis) {
+        (self.0)(chart_id, analysis);
+    }
+}
+
+impl std::fmt::Debug for NormalizationAnalysisSaver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NormalizationAnalysisSaver")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PlaySessionOptions {
+    /// 解析した音量の保存先。`None` は読み込みの接続でそのまま書く（失敗しても読み込みは続く）。
+    pub analysis_saver: Option<NormalizationAnalysisSaver>,
     pub compare_rules: bool,
     /// 追加ルールの判定プラグイン。`compare_rules` のときだけ使う（内蔵ルールの追加ルールの後ろ）。
     pub additional_plugins: Vec<AdditionalPluginSlot>,
@@ -484,6 +508,7 @@ impl PreloadedPlaySession {
 impl Default for PlaySessionOptions {
     fn default() -> Self {
         Self {
+            analysis_saver: None,
             compare_rules: false,
             additional_plugins: Vec::new(),
             judge_plugin: None,

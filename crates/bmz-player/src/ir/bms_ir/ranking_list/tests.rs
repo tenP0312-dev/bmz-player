@@ -249,3 +249,57 @@ async fn a_response_over_the_size_limit_is_refused() {
         assert!(format!("{error:#}").contains("too large"), "{error:#}");
     }
 }
+
+/// Synthetic 100,000-row cost of the client side, without the network. Run with
+/// `cargo test -p bmz-player --release --lib --locked measure_hundred_thousand -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement only"]
+fn measure_hundred_thousand_rows() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let rows: Vec<String> = (1..=100_000u32)
+        .map(|rank| format!(r#"[{rank},"player {rank:06}",{}]"#, 200_000 - rank))
+        .collect();
+    let body = list(
+        100_000,
+        "50000",
+        r#"["rank","display_name","ex_score"]"#,
+        &format!("[{}]", rows.join(",")),
+    );
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(body.as_bytes()).unwrap();
+    let packed = encoder.finish().unwrap();
+    println!("body {} bytes, gzip {} bytes", body.len(), packed.len());
+    drop((rows, body));
+
+    let kib = |key: &str| {
+        std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|status| {
+                let line = status.lines().find(|line| line.starts_with(key))?;
+                line.split_whitespace().nth(1)?.parse::<u64>().ok()
+            })
+            .unwrap_or(0)
+    };
+    let before = kib("VmRSS:");
+    let started = Instant::now();
+    let decompressed = decompress(packed, Some("gzip"), MAX_RESPONSE_BYTES).unwrap();
+    println!("decompress {:?}", started.elapsed());
+    let started = Instant::now();
+    let list = decode(&decompressed).unwrap();
+    println!("decode and build {:?}", started.elapsed());
+    println!("peak RSS growth {} KiB", kib("VmHWM:").saturating_sub(before));
+    let retained = list.entries.capacity() * size_of::<PlayIrRankingEntry>()
+        + list.entries.iter().map(|entry| entry.name.capacity()).sum::<usize>()
+        + list.entries.len() * size_of::<u32>();
+    println!("kept list about {} KiB", retained / 1024);
+
+    const CALLS: u32 = 100_000;
+    let started = Instant::now();
+    for past in 0..CALLS {
+        black_box(list.estimated_rank(black_box(past), past, CALLS));
+        black_box(list.participants());
+    }
+    println!("rank and participants per call {:?}", started.elapsed() / CALLS);
+}

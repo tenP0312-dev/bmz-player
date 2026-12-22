@@ -1129,7 +1129,7 @@ payloadと署名は次のとおりです。
 - リザルト画面には、eguiのオーバーレイも表示します。
 - `TARGET: RIVAL`（`TargetOption::Rival`）は、選曲時に選んだIRライバルのベストEXを、プレイ中のゴーストとリザルトでの差分に使います。
 - `ir rivals`を実行すると、`profile.rival.entries`（`source=Ir`）へ同期します。
-- プレイ用のIR一覧は、曲を決めて読み込んでいる間（Decide / play preload）にprimary providerのランキングを全件取得します（`ir/ranking.rs`の`fetch_full_ranking`）。`GET /api/v1/charts/{sha256}/ranking`（BMS-IRは同等の読み取りAPI）を`limit=200`で`offset`を進めて続けます。サーバーが返したページの大きさと`pagination.total`に従い、本人の行が各ページに付く分は1行として数えます。上限は5000件または40リクエストです。rianIRは1回の応答に全行があり、Bokutachiは自身の上限の1回です。読み込みだけでIRへは書き込みません。曲を決めるたびに（同じ曲でも）1回だけ取り直し、同じpreloadの中では失敗しても繰り返しません。プレイ開始に間に合わない・失敗したときは、前回の全件と選曲で取得した上位200件のうち取得が新しい方で待たずに始め、プレイ開始後は通信しません。判定プラグインのプレイでは取得しません（[スキン仕様](skin.md#playのir順位とゴースト23bmz拡張)）。
+- プレイ用のIR一覧は、曲を決めて読み込んでいる間（Decide / play preload）にprimary providerのランキングを全件取得します。BMS-IRが対応していれば[一括取得](#bms-irのランキング一括取得)を1回だけ使います。それ以外はページ取得（`ir/ranking.rs`の`fetch_full_ranking`）で、`GET /api/v1/charts/{sha256}/ranking`（BMS-IRは同等の読み取りAPI）を`limit=200`で`offset`を進めて続けます。サーバーが返したページの大きさと`pagination.total`に従い、本人の行が各ページに付く分は1行として数えます。上限は5000件または40リクエストです。rianIRは1回の応答に全行があり、Bokutachiは自身の上限の1回です。この上限はページ取得だけのもので、一括取得には行数の上限がありません。読み込みだけでIRへは書き込みません。曲を決めるたびに（同じ曲でも）1回だけ取り直し、同じpreloadの中では失敗しても繰り返しません。プレイ開始に間に合わない・失敗したときは、前回の全件と選曲で取得した上位200件のうち取得が新しい方で待たずに始め、プレイ開始後は通信しません。判定プラグインのプレイでは取得しません（[スキン仕様](skin.md#playのir順位とゴースト23bmz拡張)）。
 - IRページを開く操作（既定F11）は、primary providerの`<base_url>/charts/<sha256>`、コースでは`<base_url>/courses/<course_hash>`を開きます。
 
 ### Webの表示
@@ -1181,6 +1181,17 @@ payloadと署名は次のとおりです。
 - コース中の単曲のスコアには`course_stage=true`を付け、保存時と同じくNoPlay / FullCombo / Perfect / Maxへ丸めたランプを送ります。ゲージ枯渇や手動中断でNoPlayとなった曲も、送信するBP・CBと`UpdateScore`の比較値にはその曲の未処理ノーツを含めます。最後のコース / 段位のscoreは別のjobとして送ります。
 - ノンストップミックスの共有（公開・検索・取り込み・スコア・ランキング）は、同じログインで別のAPI（`/new/api/oraja/nonstop_mix.json`）を使います。通常のスコア送信・コース・段位には入りません。契約・エラーの扱い・曲フォルダごとのIR停止との関係は[ノンストップミックス](nonstop-mix.md#bms-ir-での共有issue-182)を参照してください。
 - ローカルでの結合確認用のビルドだけは、`cargo build`の時に`BMZ_BMS_IR_BASE_URL`を指定すると、固定のendpointを差し替えられます。通常のビルドでは本番のURLに固定で、プロファイルの設定からgame tokenの送信先を変えることはできません。
+
+#### BMS-IRのランキング一括取得
+
+プレイ用の全件一覧だけに使います（`ir/bms_ir/ranking_list.rs`）。選曲・リザルトの順位表示、IR TOP / IR NEXT、G-BATTLEは、これまでどおり`/ranking`を使います。一括取得の行にはプレイヤーIDやクリアが無いためです。
+
+- `POST /api/bmz-player/v1/ranking-list`。認証と項目は`/ranking`と同じ（`player_id`、`game_token`、`chart_sha256`、`chart_md5`、`rule_mode`、`ln_policy`、`double_option`）で、`limit` / `offset` / `scope`は送りません。
+- 応答は`{"format":1,"chart":{"sha256":…},"total":N,"self_index":i|null,"old_ir_truncated":false,"columns":["rank","display_name","ex_score"],"rows":[[1,"name",2000],…]}`です。列は`columns`の名前で引きます。本人は`self_index`（`rows`内の0始まりの位置）で決め、名前では判断しません。`null`と範囲外は本人なしです。`old_ir_truncated`がtrueならログに残します。
+- `Accept-Encoding: gzip`を付け、gzipの応答を展開します。応答は受信した大きさも展開後も32 MiBが上限で、超えたら失敗にします（10万行で約2.4 MB）。
+- 対応は`/api/bmz-player/v1/login`の応答の`capabilities.ranking_list`が`true`かで見分けます。ログイン済みの人はloginを呼び直さないため、起動してから最初に全件を取るときに、保存したトークンで1回だけloginを呼んで確認します。結果はアカウントごとに起動中だけメモリに持ち、ファイルには保存しません。
+- ページ取得へ戻るのは、対応していない、404 / 405（その起動中は対応なしとして扱う）、400・500などの失敗、途中で切れた応答、知らない`format`や列の不足、大きすぎる応答のときです。一括取得は再試行しません。
+- 401 / 403 / 429 / 503（`db_busy`）のときは、ページ取得もしません（同じ要求を重ねても通らないか、負荷を増やすためです）。プレイは手元の一覧で始まります。
 
 ### random seed
 

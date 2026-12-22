@@ -382,7 +382,10 @@ impl ResolvedControl {
                 .filter(|_| lane.is_none() || !matches!(control, PhysicalControl::Midi(_))),
             shortcuts: actions.shortcuts(control, slot),
             standard: match control {
-                PhysicalControl::KeyboardKey(name) => StandardKey::from_keyboard_name(name),
+                // 数字キーと分けたテンキーは、数字キーの固定操作（リプレイ保存など）もしない。
+                PhysicalControl::KeyboardKey(name) if !actions.is_separated_numpad(control) => {
+                    StandardKey::from_keyboard_name(name)
+                }
                 _ => None,
             },
         }
@@ -837,6 +840,8 @@ pub(super) struct ActionTable {
     entries: Vec<ActionEntry>,
     /// `[side][action]` の個別設定有無。action は [`ActionTable::override_index`] の順。
     side_overrides: [Vec<InputActionConfig>; 2],
+    /// 数字キーと別のキーとして扱うテンキー（`ProfileInputConfig::separated_numpad_keys`）。
+    separated_numpad: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -852,7 +857,7 @@ impl ActionTable {
     }
 
     pub(super) fn for_play(input: &ProfileInputConfig, key_mode: KeyMode) -> Self {
-        let mut table = Self::default();
+        let mut table = Self { separated_numpad: input.separated_numpad_keys(), ..Self::default() };
         for entry in &input.ui.bindings {
             let Some(action) = entry.action else { continue };
             let Some(device) = BindingDevice::from_config(&entry.device) else { continue };
@@ -868,6 +873,7 @@ impl ActionTable {
             let controls = keyboard_aliases(
                 device,
                 crate::config::play_input::play_action_control(key_mode, entry),
+                &table.separated_numpad,
             );
             for control in controls {
                 table.entries.push(ActionEntry {
@@ -915,7 +921,7 @@ impl ActionTable {
     }
 
     fn push_keyboard_default(&mut self, action: InputActionConfig, control: &str, unique: bool) {
-        for alias in keyboard_aliases(BindingDevice::Keyboard, control) {
+        for alias in keyboard_aliases(BindingDevice::Keyboard, control, &self.separated_numpad) {
             let control = PhysicalControl::KeyboardKey(alias);
             if unique
                 && self.entries.iter().any(|entry| {
@@ -928,6 +934,11 @@ impl ActionTable {
             }
             self.entries.push(ActionEntry { device: BindingDevice::Keyboard, control, action });
         }
+    }
+
+    /// 数字キーと別のキーとして扱うテンキーか。
+    pub(super) fn is_separated_numpad(&self, control: &PhysicalControl) -> bool {
+        matches!(control, PhysicalControl::KeyboardKey(name) if self.separated_numpad.contains(name))
     }
 
     fn side_overrides(&self, side: PlayerSide, action: InputActionConfig) -> bool {
@@ -1001,8 +1012,8 @@ impl ActionTable {
     }
 }
 
-/// キーボードの数字キーはテンキーも同じ操作として扱う。
-fn keyboard_aliases(device: BindingDevice, control: &str) -> Vec<String> {
+/// キーボードの数字キーはテンキーも同じ操作として扱う。`separated` のテンキーは別のキー。
+fn keyboard_aliases(device: BindingDevice, control: &str, separated: &[String]) -> Vec<String> {
     let mut controls = vec![control.to_string()];
     if device == BindingDevice::Keyboard {
         let alias = match control {
@@ -1014,7 +1025,11 @@ fn keyboard_aliases(device: BindingDevice, control: &str) -> Vec<String> {
                 .filter(|digit| digit.len() == 1 && digit.chars().all(|c| c.is_ascii_digit()))
                 .map(str::to_string),
         };
-        controls.extend(alias);
+        controls.extend(
+            alias.filter(|alias| {
+                !separated.iter().any(|numpad| numpad == alias || numpad == control)
+            }),
+        );
     }
     controls
 }
@@ -1177,7 +1192,9 @@ impl SceneInputResolver {
             .filter(|_| lane.is_none() || !matches!(control, PhysicalControl::Midi(_)));
         let shortcuts = self.actions.shortcuts(control, slot);
         let standard = match control {
-            PhysicalControl::KeyboardKey(name) => StandardKey::from_keyboard_name(name),
+            PhysicalControl::KeyboardKey(name) if !self.actions.is_separated_numpad(control) => {
+                StandardKey::from_keyboard_name(name)
+            }
             _ => None,
         };
         ResolvedControl { slot, nine_key: self.nine_key, lane, e_action, shortcuts, standard }

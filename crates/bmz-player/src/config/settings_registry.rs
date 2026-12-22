@@ -164,6 +164,7 @@ impl SettingsEntryId {
 
     pub const INPUT_ENTRIES: &'static [Self] = &[
         Self::SelectInputMode,
+        Self::SeparateNumpad,
         Self::AnalogScratch1P,
         Self::AnalogScratchSensitivity1P,
         Self::AnalogScratchThreshold1P,
@@ -348,6 +349,7 @@ impl SettingsEntryId {
             Self::AnalogScratchRotationScale2P => "2P ANALOG ROTATION SCALE",
             Self::AnalogTicksPerScroll => "ANALOG SCROLL",
             Self::AnalogScrollEnabled => "ANALOG SCROLL SWITCH",
+            Self::SeparateNumpad => "SEPARATE NUMPAD",
             Self::MouseScratch => "MOUSE SCRATCH",
             Self::MouseScratchDistance => "MOUSE SCRATCH DISTANCE",
             Self::MouseScratchStopMs => "MOUSE SCRATCH STOP",
@@ -532,6 +534,7 @@ impl SettingsEntryId {
             }
             Self::AnalogTicksPerScroll => "settings-entry-description-analog-ticks-per-scroll",
             Self::AnalogScrollEnabled => "settings-entry-description-analog-scroll-enabled",
+            Self::SeparateNumpad => "settings-entry-description-separate-numpad",
             Self::MouseScratch => "settings-entry-description-mouse-scratch",
             Self::MouseScratchDistance => "settings-entry-description-mouse-scratch-distance",
             Self::MouseScratchStopMs => "settings-entry-description-mouse-scratch-stop-ms",

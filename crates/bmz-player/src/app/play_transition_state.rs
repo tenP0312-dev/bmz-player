@@ -576,6 +576,11 @@ impl PlayOptionInput {
         self.resolve_entry(device, control).is_some()
     }
 
+    /// 数字キーと別のキーとして扱うテンキーか。
+    pub(super) fn is_separated_numpad(&self, control: &PhysicalControl) -> bool {
+        self.actions.is_separated_numpad(control)
+    }
+
     /// プレイ開始時の 1P / 2P の割り当て。
     pub(super) fn gamepad_slots(&self) -> crate::input::gamepad::GamepadSlotMap {
         self.gamepad_slots

@@ -61,6 +61,10 @@ pub struct ProfileInputConfig {
     /// OFF のときは、アナログ皿の回転を方向ボタンの押下として扱う。既定は ON。
     #[serde(default = "default_analog_scroll")]
     pub analog_scroll: bool,
+    /// ON のとき、機能かレーンを割り当てたテンキー（Numpad0〜9）を数字キーと別のキーにする。
+    /// 割り当ての無いテンキーは、数字キーと同じ操作のまま。既定は OFF。
+    #[serde(default)]
+    pub separate_numpad: bool,
     /// マウスで皿を回す。効くのはプレイ中だけ。既定は OFF。
     #[serde(default)]
     pub mouse_scratch: MouseScratchMode,
@@ -117,6 +121,7 @@ impl ProfileInputConfig {
             gamepad2,
             analog_ticks_per_scroll,
             analog_scroll,
+            separate_numpad,
             mouse_scratch,
             mouse_scratch_distance,
             mouse_scratch_stop_ms,
@@ -136,6 +141,7 @@ impl ProfileInputConfig {
             && gamepad2.persisted_eq(&other.gamepad2)
             && *analog_ticks_per_scroll == other.analog_ticks_per_scroll
             && *analog_scroll == other.analog_scroll
+            && *separate_numpad == other.separate_numpad
             && *mouse_scratch == other.mouse_scratch
             && *mouse_scratch_distance == other.mouse_scratch_distance
             && *mouse_scratch_stop_ms == other.mouse_scratch_stop_ms
@@ -215,6 +221,37 @@ impl Default for GamepadScratchConfig {
 
 fn default_true() -> bool {
     true
+}
+
+/// テンキーの数字キー（`Numpad0`〜`Numpad9`）の数字部分。
+pub fn numpad_digit(control: &str) -> Option<&str> {
+    control
+        .strip_prefix("Numpad")
+        .filter(|digit| digit.len() == 1 && digit.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+impl ProfileInputConfig {
+    /// 数字キーと別のキーとして扱うテンキー。[`Self::separate_numpad`] が OFF なら空。
+    pub fn separated_numpad_keys(&self) -> Vec<String> {
+        if !self.separate_numpad {
+            return Vec::new();
+        }
+        let actions = self.ui.bindings.iter().filter(|entry| entry.action.is_some());
+        let lanes = self
+            .play
+            .values()
+            .flat_map(|mode| mode.bindings.iter())
+            .filter(|entry| entry.lane.is_some() || entry.action.is_some());
+        let mut keys: Vec<String> = actions
+            .chain(lanes)
+            .filter(|entry| entry.device.trim().eq_ignore_ascii_case("keyboard"))
+            .filter(|entry| numpad_digit(&entry.control).is_some())
+            .map(|entry| entry.control.clone())
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
 }
 
 /// マウスのどの向きの移動で皿を回すか。

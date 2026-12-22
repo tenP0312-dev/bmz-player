@@ -20,6 +20,7 @@ fn parse_app_config(text: &str) -> Result<AppConfig> {
     normalize_song_root_paths(&mut config.songs.roots);
     migrate_difficulty_table_defaults(&mut config.tables, text)?;
     config.downloads.migrate_legacy_save_dir();
+    config.hand_camera.migrate_record_defaults();
     if config.input.midi.channel > 16 {
         config.input.midi.channel = 0;
     }

@@ -2333,8 +2333,8 @@ settings-hand-camera-record = Record the hand camera during play (to save in vid
 settings-hand-camera-record-width = Recording width limit
 settings-hand-camera-record-quality = Recording quality
 settings-info-hand-camera-record = Temporarily records the hand camera during play. It is overlaid on the video only when you choose to save a video on the result screen, and is deleted when you leave the result screen otherwise. Only works while the camera is in use; nothing is sent.
-settings-info-hand-camera-record-width = The widest the recorded video can be. Wider video is scaled down. Smaller values use less disk and CPU.
-settings-info-hand-camera-record-quality = The JPEG quality of the recording. Lower values make the temporary file smaller.
+settings-info-hand-camera-record-width = The widest the recorded video can be. At the maximum of 1920px the camera video is recorded without scaling down; wider video is scaled down. Smaller values use less disk and CPU.
+settings-info-hand-camera-record-quality = The JPEG quality of the recording. Lower values look worse and make the temporary file smaller.
 
 quick-menu-result-export-video = Save video
 toast-result-export-video-queued = Added the video to the export queue

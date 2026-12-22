@@ -54,7 +54,7 @@ pub(super) enum FrontStage {
 
 impl FrontStage {
     /// カーソルで項目を選ぶ一覧の画面か。
-    const fn is_list(self) -> bool {
+    pub(super) const fn is_list(self) -> bool {
         !matches!(self, Self::Title | Self::Settings | Self::NonstopEditor)
     }
 }
@@ -292,6 +292,8 @@ impl BlackKeyHold {
 #[derive(Debug, Default)]
 pub(super) struct FrontMenuRuntime {
     pub(super) black_hold: BlackKeyHold,
+    /// 押している間の繰り返し。
+    pub(super) hold: super::front_hold::FrontHold,
     stage: Option<FrontStage>,
     cursor: usize,
     /// タイトルから始めた。モード選択から Escape でタイトルへ戻れる。
@@ -324,6 +326,7 @@ impl FrontMenuRuntime {
     pub(super) fn starting_at_title(start_at_title: bool) -> Self {
         Self {
             black_hold: BlackKeyHold::default(),
+            hold: Default::default(),
             stage: start_at_title.then_some(FrontStage::Title),
             cursor: 0,
             has_title: start_at_title,
@@ -1733,7 +1736,12 @@ impl WinitApp {
     }
 
     /// 偶数鍵の押下・離上をモード選択の長押し終了として扱う。処理したら true。
-    fn route_front_black_key(&mut self, system: SystemInput, pressed: bool) -> bool {
+    fn route_front_black_key(
+        &mut self,
+        system: SystemInput,
+        pressed: bool,
+        source: Option<&InputSource>,
+    ) -> bool {
         let SystemInput::Key(lane) = system else {
             return false;
         };
@@ -1744,11 +1752,18 @@ impl WinitApp {
             if !self.black_key_exit_enabled() {
                 return false;
             }
+            if !self.front.black_hold.is_active() {
+                self.front.hold.black_source = source.cloned();
+            }
             self.front.black_hold.press(lane, Instant::now());
             return true;
         }
         if !self.front.black_hold.is_active() {
             return false;
+        }
+        // 同じレーンに割り当てた別の機器を離しても、戻らない。
+        if self.front.hold.black_source.as_ref() != source {
+            return true;
         }
         if self.front.black_hold.release(lane) == BlackKeyRelease::Back {
             self.apply_front_input(FrontInput::Back);
@@ -1757,12 +1772,12 @@ impl WinitApp {
     }
 
     /// 毎フレーム: 偶数鍵を押し切ったら、確認なしで終了する。
-    /// 画面が変わった・メニューを開いたときは、数えていた長押しを捨てる。
+    /// 画面が変わった・メニューを開いた・離した通知が無いまま離れていたときは、長押しを捨てる。
     pub(super) fn tick_front_black_hold(&mut self) {
         if !self.front.black_hold.is_active() {
             return;
         }
-        if !self.black_key_exit_enabled() {
+        if !self.black_key_exit_enabled() || !self.front_black_source_held() {
             self.front.black_hold.clear();
             return;
         }
@@ -1790,11 +1805,12 @@ impl WinitApp {
             return false;
         }
         if event.state != ElementState::Pressed {
+            let control_event = ControlInputEvent::keyboard(event);
+            self.input.track_control(&control_event);
             if self.front.black_hold.is_active() {
-                let control_event = ControlInputEvent::keyboard(event);
-                self.input.track_control(&control_event);
                 let input = self.resolve_control_event(control_event);
-                self.route_front_black_key(classify_system_input(input.scene()), false);
+                let system = classify_system_input(input.scene());
+                self.route_front_black_key(system, false, input.source());
             }
             return true;
         }
@@ -1816,7 +1832,8 @@ impl WinitApp {
             }
             return true;
         }
-        if self.route_front_black_key(classify_system_input(input.scene()), true) {
+        let system = classify_system_input(input.scene());
+        if self.route_front_black_key(system, true, input.source()) {
             return true;
         }
         let front_input =
@@ -1824,7 +1841,9 @@ impl WinitApp {
                 // タイトルは何を押しても進む。
                 .or((self.front.stage() == Some(FrontStage::Title)).then_some(FrontInput::Confirm));
         if let Some(front_input) = front_input {
+            let stage = self.front.stage();
             self.apply_front_input(front_input);
+            self.start_front_list_hold(stage, front_input, input.source());
         }
         true
     }
@@ -1842,7 +1861,14 @@ impl WinitApp {
         if (bounce_accepted || !input.pressed()) && self.route_system_button(input) {
             return true;
         }
-        if !input.pressed() || !bounce_accepted {
+        if !input.pressed() {
+            if self.front.black_hold.is_active() {
+                let system = classify_system_input(input.scene());
+                self.route_front_black_key(system, false, input.source());
+            }
+            return true;
+        }
+        if !bounce_accepted {
             return true;
         }
         if self.ui.egui.as_ref().is_some_and(|egui| egui.is_menu_visible()) {
@@ -1867,10 +1893,15 @@ impl WinitApp {
         {
             return true;
         }
+        if self.route_front_black_key(system, true, input.source()) {
+            return true;
+        }
         let front_input = front_input_for(None, system)
             .or((self.front.stage() == Some(FrontStage::Title)).then_some(FrontInput::Confirm));
         if let Some(front_input) = front_input {
+            let stage = self.front.stage();
             self.apply_front_input(front_input);
+            self.start_front_list_hold(stage, front_input, input.source());
         }
         true
     }

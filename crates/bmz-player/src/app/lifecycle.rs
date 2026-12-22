@@ -573,6 +573,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                     );
                 }
                 self.tick_front_black_hold();
+                self.advance_front_hold(Instant::now());
                 self.tick_select_back_hold();
                 self.tick_select_button_gestures();
                 match self.take_select_exit_action() {

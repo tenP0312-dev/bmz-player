@@ -607,6 +607,14 @@ fn push_fallback_bga_background(commands: &mut Vec<DrawCommand>, snapshot: &Rend
         push_bga_fullscreen(commands, poor, snapshot.bga_stretch, BlendMode::Normal);
     } else if let Some(base) = snapshot.bga_base {
         push_bga_fullscreen(commands, base, snapshot.bga_stretch, BlendMode::Normal);
+        // 手元カメラの「自由」の倍率（4:3 / 16:9 は元の大きさへ掛けてある）。
+        if base.texture_id == HAND_CAMERA_TEXTURE.0
+            && let Some(camera) = snapshot.hand_camera_bga_stretch
+            && let Some(DrawCommand::Image { rect, uv, .. }) = commands.last_mut()
+        {
+            let screen = Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
+            (*rect, *uv) = crate::hand_camera::scale_placed(screen, *rect, *uv, camera.scale);
+        }
     }
     if snapshot.bga_poor.is_none() {
         // Layer / Layer2 は黒クロマキー (beatoraja の layer.frag 相当) で

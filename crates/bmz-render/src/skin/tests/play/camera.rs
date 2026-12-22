@@ -226,36 +226,44 @@ fn aspect_combines_with_zoom_crop_and_flip_in_the_skin_frame() {
     }
 }
 
-/// BGA 枠表示: 焼いたテクスチャの大きさに伸縮を掛けた元の大きさと、伸縮の比をスキンへ渡す。
-fn bga_state(ratio: f32) -> SkinDrawState {
+/// BGA 枠表示: 焼いたテクスチャの大きさに 4:3 / 16:9 の伸縮を掛けた元の大きさと、伸縮をスキンへ渡す。
+fn bga_state(aspect: HandCameraAspect) -> SkinDrawState {
+    let stretch = aspect.stretch([640, 480]);
     SkinDrawState {
         has_bga: true,
         bga_enabled: true,
         bga_base: Some(SkinBgaFrame::opaque(
             SkinTextureId(CAMERA_TEXTURE),
-            SkinImageSize { width: 640.0 * ratio, height: 480.0 },
+            SkinImageSize { width: 640.0 * stretch.fit_ratio, height: 480.0 },
         )),
-        hand_camera_bga_stretch: (ratio != 1.0).then_some(ratio),
+        hand_camera_bga_stretch: Some(stretch),
         ..SkinDrawState::default()
     }
+}
+
+fn bga_document(stretch: i32) -> SkinDocument {
+    serde_json::from_value(serde_json::json!({
+        "type": 0, "w": 100, "h": 100,
+        "bga": { "id": "bga" },
+        "destination": [
+            { "id": "bga", "stretch": stretch,
+              "dst": [{ "x": 10, "y": 20, "w": 30, "h": 40 }] }
+        ]
+    }))
+    .unwrap()
 }
 
 #[test]
 fn aspect_stretches_the_picture_inside_the_bga_frame_for_every_stretch_kind() {
     for stretch in 0..=10 {
-        let doc: SkinDocument = serde_json::from_value(serde_json::json!({
-            "type": 0, "w": 100, "h": 100,
-            "bga": { "id": "bga" },
-            "destination": [
-                { "id": "bga", "stretch": stretch,
-                  "dst": [{ "x": 10, "y": 20, "w": 30, "h": 40 }] }
-            ]
-        }))
-        .unwrap();
-        let (rect0, uv0, _) = image(&items(&doc, &bga_state(1.0)));
+        let doc = bga_document(stretch);
+        let (rect0, uv0, _) = image(&items(&doc, &bga_state(HandCameraAspect::Original)));
         let base = distortion(rect0, uv0, [640, 480]);
-        for ratio in [1.5_f32, 0.5] {
-            let (rect, uv, _) = image(&items(&doc, &bga_state(ratio)));
+        // 4:3 の映像なので、Fixed(2.0) は横 1.5 倍。
+        for (aspect, ratio) in
+            [(HandCameraAspect::Fixed(2.0), 1.5), (HandCameraAspect::Fixed(2.0 / 3.0), 0.5)]
+        {
+            let (rect, uv, _) = image(&items(&doc, &bga_state(aspect)));
             let got = distortion(rect, uv, [640, 480]) / base;
             assert!(
                 (got - ratio).abs() < 1e-3,
@@ -265,6 +273,62 @@ fn aspect_stretches_the_picture_inside_the_bga_frame_for_every_stretch_kind() {
             if stretch == 0 {
                 assert!(rect.x >= 0.1 - 1e-4 && rect.x + rect.width <= 0.4 + 1e-4, "{rect:?}");
             }
+        }
+    }
+}
+
+/// 映像1画素が画面で横・縦に何倍か（キャンバス 100x100 を前提）。
+fn pixel_scale(rect: Rect, uv: TextureRegion) -> [f32; 2] {
+    [rect.width / (uv.width.abs() * 640.0), rect.height / (uv.height.abs() * 480.0)]
+}
+
+#[test]
+fn free_stretch_changes_width_and_height_separately_in_every_frame_and_stretch_kind() {
+    for stretch in 0..=10 {
+        let camera =
+            document(serde_json::json!({ "id": "cam" }), serde_json::json!({ "stretch": stretch }));
+        let bga = bga_document(stretch);
+        let free = |x: f32, y: f32| HandCameraAspect::Free { x, y };
+        let part = |aspect| {
+            image(&items(&camera, &state(HandCameraView { aspect, ..Default::default() })))
+        };
+        let frame = |aspect| image(&items(&bga, &bga_state(aspect)));
+        let draws: [&dyn Fn(HandCameraAspect) -> (Rect, TextureRegion, SkinTextureId); 2] =
+            [&part, &frame];
+        for (index, draw) in draws.into_iter().enumerate() {
+            let (rect0, uv0, _) = draw(HandCameraAspect::Original);
+            // 100% / 100% は「元のまま」と同じ。
+            assert_eq!(draw(free(1.0, 1.0)), draw(HandCameraAspect::Original), "{stretch}");
+            let base = pixel_scale(rect0, uv0);
+            for (x, y) in [(1.0, 1.5), (1.5, 1.0), (1.5, 1.5), (1.0, 0.5), (0.5, 1.0)] {
+                let (rect, uv, _) = draw(free(x, y));
+                let got = pixel_scale(rect, uv);
+                assert!(
+                    (got[0] / base[0] - x).abs() < 1e-3 && (got[1] / base[1] - y).abs() < 1e-3,
+                    "{index} stretch {stretch} free({x},{y}): {got:?} vs {base:?}"
+                );
+                // 掛けていない向きの大きさは変わらず、縮めた向きはそのまま小さくなる。
+                // （2 などは元の映像が枠より大きく、縮めると切れていた所が見えてくるので除く。）
+                let inside = [0, 1, 3].contains(&stretch);
+                if x == 1.0 {
+                    assert!(near(rect.width, rect0.width), "{index} {stretch} {rect:?}");
+                }
+                if y == 1.0 {
+                    assert!(near(rect.height, rect0.height), "{index} {stretch} {rect:?}");
+                }
+                if inside && x < 1.0 {
+                    assert!(near(rect.width, rect0.width * x), "{index} {stretch} {rect:?}");
+                }
+                if inside && y < 1.0 {
+                    assert!(near(rect.height, rect0.height * y), "{index} {stretch} {rect:?}");
+                }
+            }
+        }
+        // 縦横比を保って枠の内側へ収める 1 は、空いている縦方向へは大きくなる。
+        if stretch == 1 {
+            let (rect0, ..) = part(HandCameraAspect::Original);
+            let (tall, ..) = part(free(1.0, 1.5));
+            assert!(near(tall.width, rect0.width) && near(tall.height, rect0.height * 1.5));
         }
     }
 }

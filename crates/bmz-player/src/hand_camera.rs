@@ -200,15 +200,16 @@ pub fn place_in_snapshot(
                 return None;
             }
             // 映る間だけ BGA を置き換える。映るまでは通常の BGA のまま。
-            // 映像の伸縮はテクスチャを作り直さず、スキンへ渡す元の大きさ（収め方を決める縦横比）へ足す。
+            // 映像の伸縮はテクスチャを作り直さない。4:3 / 16:9 はスキンへ渡す元の大きさ（収め方を
+            // 決める縦横比）へ足し、「自由」は配置の後で掛けられるように伸縮そのものを渡す。
             let (width, height) = baked_size(frame, &view);
-            let ratio = view.aspect.stretch_ratio([frame.width, frame.height]);
+            let stretch = view.aspect.stretch([frame.width, frame.height]);
             snapshot.bga_base = Some(DisplayBgaFrame::opaque(
                 HAND_CAMERA_TEXTURE.0,
-                width as f32 * ratio,
+                width as f32 * stretch.fit_ratio,
                 height as f32,
             ));
-            snapshot.hand_camera_bga_stretch = Some(ratio);
+            snapshot.hand_camera_bga_stretch = Some(stretch);
             snapshot.bga_layer = None;
             snapshot.bga_layer2 = None;
             snapshot.bga_poor = None;
@@ -496,10 +497,22 @@ mod tests {
         // 4x2 の映像を 16:9 へ伸ばす。高さは同じで、スキンへ渡す元の幅だけ変わる。
         assert_eq!(base.height, plain_base.height);
         assert!((base.width / base.height - 16.0 / 9.0).abs() < 1e-4, "{base:?}");
-        // BGA 枠表示では、枠いっぱいに伸ばすスキンでも伸縮が効くよう、伸縮の比も渡る（4x2 → 16:9 で 16/9 ÷ 2）。
+        // BGA 枠表示では、枠いっぱいに伸ばすスキンでも伸縮が効くよう、伸縮も渡る（4x2 → 16:9 で 16/9 ÷ 2）。
         let stretch = next.hand_camera_bga_stretch.expect("bga stretch");
-        assert!((stretch - 16.0 / 9.0 / 2.0).abs() < 1e-4, "{stretch}");
-        assert_eq!(plain.hand_camera_bga_stretch, Some(1.0));
+        assert!((stretch.fit_ratio - 16.0 / 9.0 / 2.0).abs() < 1e-4, "{stretch:?}");
+        assert_eq!(stretch.scale, [1.0, 1.0]);
+        assert_eq!(plain.hand_camera_bga_stretch, Some(Default::default()));
+        // 「自由」は元の大きさを変えず、横と縦の倍率を別々に渡す。
+        let free = HandCameraConfig {
+            aspect: HandCameraAspectMode::Free,
+            stretch_x_percent: 150,
+            stretch_y_percent: 75,
+            ..bga.clone()
+        };
+        let mut separate = RenderSnapshot::default();
+        runtime.apply_to_snapshot(&mut separate, &free, false, false, Instant::now());
+        assert_eq!(separate.bga_base.unwrap().width, plain_base.width);
+        assert_eq!(separate.hand_camera_bga_stretch.expect("free").scale, [1.5, 0.75]);
         // 重ね表示とスキンの部品には、同じ縦横比が表示の調整として渡る。
         for (display, skin_part) in
             [(HandCameraDisplayMode::Overlay, false), (HandCameraDisplayMode::BgaFrame, true)]

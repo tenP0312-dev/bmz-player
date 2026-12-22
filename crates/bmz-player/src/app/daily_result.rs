@@ -433,10 +433,25 @@ impl WinitApp {
             .ok()
             .map(|memberships| memberships.label(0).to_string())
             .filter(|label| !label.is_empty());
-        let level = table.unwrap_or_else(|| {
-            format!("{} {}", item.difficulty_name, item.play_level).trim().to_string()
-        });
+        let level = table.unwrap_or_else(|| chart_level(&item.difficulty_name, &item.play_level));
         (title, level)
+    }
+}
+
+/// 難易度表に無い曲の難易度（`ANOTHER 12`）。
+fn chart_level(difficulty_name: &str, play_level: &str) -> String {
+    let name = match bmz_render::plan::skin_difficulty_code(difficulty_name) {
+        1 => "BEGINNER",
+        2 => "NORMAL",
+        3 => "HYPER",
+        4 => "ANOTHER",
+        5 => "INSANE",
+        _ => "LEVEL",
+    };
+    if play_level.trim().is_empty() {
+        String::new()
+    } else {
+        format!("{name} {}", play_level.trim())
     }
 }
 

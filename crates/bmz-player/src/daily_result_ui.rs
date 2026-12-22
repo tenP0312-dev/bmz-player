@@ -68,7 +68,8 @@ const MIN_WIDTH: f32 = 960.0;
 const MAX_WIDTH: f32 = 1280.0;
 const MARGIN: f32 = 24.0;
 const BEST_WIDTH: f32 = 290.0;
-const ROW_HEIGHT: f32 = 48.0;
+const ROW_HEIGHT: f32 = 46.0;
+const ROW_GAP: f32 = 3.0;
 const ACCENT: Color32 = Color32::from_rgb(255, 214, 92);
 const BACKGROUND: Color32 = Color32::from_rgb(10, 13, 24);
 const CARD: Color32 = Color32::from_rgb(22, 28, 48);
@@ -199,15 +200,42 @@ fn draw_header(canvas: &Canvas<'_>, width: f32, panel: &DailyResultPanel) {
 fn draw_list(canvas: &Canvas<'_>, width: f32, panel: &DailyResultPanel) {
     let list = width - MARGIN * 2.0 - BEST_WIDTH - 16.0;
     canvas.text(MARGIN, 152.0, Align2::LEFT_CENTER, 22.0, list, ACCENT, &panel.list_heading);
-    // 伸びの欄は右側。曲名と重ならない幅を先に取る。
-    let gain = 230.0;
     for (index, row) in panel.rows.iter().enumerate() {
-        let y = 170.0 + index as f32 * (ROW_HEIGHT + 3.0);
+        let y = 170.0 + index as f32 * (ROW_HEIGHT + ROW_GAP);
         canvas.fill(canvas.rect(MARGIN, y, list, ROW_HEIGHT), CARD);
-        let text_width = list - gain - 34.0;
+        // 伸びは右側に先に描き、残った幅を曲名に使う。
+        let right = MARGIN + list - 12.0;
+        let both = row.lamp.is_some() && row.score.is_some();
+        let mut gain = 0.0_f32;
+        if let Some((lamp, color)) = &row.lamp {
+            let lamp_y = if both { y + 14.0 } else { y + ROW_HEIGHT / 2.0 };
+            gain = gain.max(canvas.text(
+                right,
+                lamp_y,
+                Align2::RIGHT_CENTER,
+                17.0,
+                260.0,
+                *color,
+                lamp,
+            ));
+        }
+        if let Some(score) = &row.score {
+            let score_y = if both { y + 34.0 } else { y + ROW_HEIGHT / 2.0 };
+            let size = if both { 17.0 } else { 22.0 };
+            gain = gain.max(canvas.text(
+                right,
+                score_y,
+                Align2::RIGHT_CENTER,
+                size,
+                260.0,
+                ACCENT,
+                score,
+            ));
+        }
+        let text_width = list - gain - 40.0;
         canvas.text(
             MARGIN + 12.0,
-            y + 16.0,
+            y + 15.0,
             Align2::LEFT_CENTER,
             20.0,
             text_width,
@@ -216,27 +244,16 @@ fn draw_list(canvas: &Canvas<'_>, width: f32, panel: &DailyResultPanel) {
         );
         canvas.text(
             MARGIN + 12.0,
-            y + 37.0,
+            y + 35.0,
             Align2::LEFT_CENTER,
             13.0,
             text_width,
             WEAK,
             &row.detail,
         );
-        let right = MARGIN + list - 12.0;
-        let both = row.lamp.is_some() && row.score.is_some();
-        if let Some((lamp, color)) = &row.lamp {
-            let lamp_y = if both { y + 15.0 } else { y + ROW_HEIGHT / 2.0 };
-            canvas.text(right, lamp_y, Align2::RIGHT_CENTER, 17.0, gain, *color, lamp);
-        }
-        if let Some(score) = &row.score {
-            let score_y = if both { y + 36.0 } else { y + ROW_HEIGHT / 2.0 };
-            let size = if both { 17.0 } else { 22.0 };
-            canvas.text(right, score_y, Align2::RIGHT_CENTER, size, gain, ACCENT, score);
-        }
     }
     if let Some(more) = &panel.more {
-        let y = 170.0 + panel.rows.len() as f32 * (ROW_HEIGHT + 3.0) + 9.0;
+        let y = 170.0 + panel.rows.len() as f32 * (ROW_HEIGHT + ROW_GAP) + 10.0;
         canvas.text(MARGIN + list - 12.0, y, Align2::RIGHT_CENTER, 15.0, list, WEAK, more);
     }
 }

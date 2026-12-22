@@ -663,7 +663,21 @@ pub fn available_space(root: &Path) -> Result<u64> {
         }
         Ok(available)
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(root.as_os_str().as_bytes())?;
+        // SAFETY: statvfs fills the zeroed struct; `path` is NUL-terminated.
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        // The field types differ between targets.
+        #[allow(clippy::useless_conversion, clippy::unnecessary_cast)]
+        let (blocks, size) = (stat.f_bavail as u64, stat.f_frsize as u64);
+        Ok(blocks.saturating_mul(size))
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = root;
         Ok(u64::MAX)

@@ -2340,6 +2340,10 @@ toast-result-export-video-queued = Added the video to the export queue
 toast-result-export-video-failed = Could not queue the video
 toast-result-export-video-unsupported = Videos can be saved only from a normal play result (not autoplay, replay or course)
 toast-result-export-video-slots-full = All 4 replay slots hold other replays. Save this play to a slot first (the number keys), then try again
+toast-hand-camera-record-not-started = 磁盘空间不足，未录制手部摄像头画面
+toast-hand-camera-record-stopped = 磁盘空间不足，手部摄像头录制已中途停止
+toast-hand-camera-record-discarded = 磁盘空间不足，已丢弃手部摄像头录像
+toast-video-export-disk-full = 磁盘空间不足
 
 # BMS-IR でのノンストップミックスの共有（Issue #182）
 nonstop-editor-ir-browse = 在 IR 中查找

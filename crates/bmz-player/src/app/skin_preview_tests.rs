@@ -312,3 +312,284 @@ fn preview_renders_and_releases_without_touching_the_real_skin() {
             .any(|command| matches!(command, DrawCommand::Text { .. }))
     );
 }
+
+/// 数字を7セグメント風に描いた 10 コマの画像。
+fn write_digits(path: &Path) {
+    const SEGMENTS: [u8; 10] = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
+    let mut image = image::RgbaImage::new(200, 32);
+    for (digit, segments) in SEGMENTS.iter().enumerate() {
+        let left = digit as u32 * 20;
+        let rects = [
+            (4, 2, 12, 4),
+            (14, 4, 4, 12),
+            (14, 16, 4, 12),
+            (4, 26, 12, 4),
+            (2, 16, 4, 12),
+            (2, 4, 4, 12),
+            (4, 14, 12, 4),
+        ];
+        for (bit, (x, y, w, h)) in rects.into_iter().enumerate() {
+            if segments & (1 << bit) != 0 {
+                for dx in 0..w {
+                    for dy in 0..h {
+                        image.put_pixel(left + x + dx, y + dy, image::Rgba([255, 255, 255, 255]));
+                    }
+                }
+            }
+        }
+    }
+    image.save(path).unwrap();
+}
+
+/// リザルトの値・文字・グラフを出す、確認用の小さいスキンを JSON / Lua / LR2 で書く。
+fn write_result_skins(directory: &Path) {
+    write_digits(&directory.join("digits.png"));
+    let refs = [71, 74, 110, 111, 112, 113, 114, 75, 76, 107];
+    let mut values = Vec::new();
+    let mut destinations = vec![
+        r#"{"id":"title","dst":[{"x":40,"y":650,"w":900,"h":44}]}"#.to_string(),
+        r#"{"id":"gauge","dst":[{"x":440,"y":330,"w":800,"h":280}]}"#.to_string(),
+        r#"{"id":"judge","dst":[{"x":440,"y":170,"w":800,"h":130}]}"#.to_string(),
+        r#"{"id":"timing","dst":[{"x":440,"y":30,"w":390,"h":110}]}"#.to_string(),
+        r#"{"id":"bpm","dst":[{"x":850,"y":30,"w":390,"h":110}]}"#.to_string(),
+    ];
+    for (row, number) in refs.into_iter().enumerate() {
+        values.push(format!(
+            r#"{{"id":"n{row}","src":"digits","x":0,"y":0,"w":200,"h":32,"divx":10,"digit":5,"ref":{number}}}"#
+        ));
+        destinations.push(format!(
+            r#"{{"id":"n{row}","dst":[{{"x":200,"y":{},"w":24,"h":38}}]}}"#,
+            590 - row * 55
+        ));
+    }
+    let json = format!(
+        r#"{{"type":7,"w":1280,"h":720,
+            "source":[{{"id":"digits","path":"digits.png"}}],
+            "text":[{{"id":"title","size":40,"ref":12}}],
+            "value":[{}],
+            "gaugegraph":[{{"id":"gauge"}}],
+            "judgegraph":[{{"id":"judge","type":1,"delay":500}}],
+            "timingdistributiongraph":[{{"id":"timing"}}],
+            "bpmgraph":[{{"id":"bpm"}}],
+            "destination":[{}]}}"#,
+        values.join(","),
+        destinations.join(",")
+    );
+    std::fs::write(directory.join("result.json"), json).unwrap();
+
+    std::fs::write(
+        directory.join("result.lua"),
+        r#"
+            local s = require('main_state')
+            local text, destination = {}, {}
+            local rows = {
+                function() return 'Lua: ' .. s.text(12) .. ' / ' .. s.text(2) end,
+                function() return 'EX ' .. s.number(71) .. '  NOTES ' .. s.number(74) end,
+                function() return 'MAXCOMBO ' .. s.number(75) .. '  BP ' .. s.number(76) end,
+                function() return 'BEST ' .. s.number(150) .. '  TARGET ' .. s.number(151) end,
+                function() return 'COURSE ' .. s.text(150) .. ' / ' .. s.text(153) end,
+                function() return 'CLEAR ' .. tostring(s.option(90)) end,
+            }
+            for i, value in ipairs(rows) do
+                text[i] = {id='t'..i, size=36, value=value}
+                destination[i] = {id='t'..i, dst={{x=60, y=640 - i * 80, w=1100, h=40}}}
+            end
+            return {type=7, w=1280, h=720, text=text, destination=destination}
+        "#,
+    )
+    .unwrap();
+
+    let mut lr2 = String::from("#INFORMATION,7,preview,test\n#IMAGE,digits.png\n");
+    for (row, number) in refs.into_iter().enumerate() {
+        lr2.push_str(&format!(
+            "#SRC_NUMBER,0,0,0,0,200,32,10,1,0,0,{number},0,5\n\
+             #DST_NUMBER,0,0,{},{},14,22,0,255,255,255,255,0,0,0,0,0,0,0,0,0\n",
+            60 + (row % 2) * 240,
+            60 + (row / 2) * 60
+        ));
+    }
+    std::fs::write(directory.join("result.lr2skin"), lr2).unwrap();
+}
+
+fn read_real_frame(renderer: &mut Renderer) -> Vec<u8> {
+    renderer.render_last_plan().unwrap();
+    renderer.read_offscreen_rgba().unwrap()
+}
+
+/// リザルトとコースリザルトの見本を、同梱のスキンと確認用の JSON / Lua / LR2 スキンで
+/// 実際に描く。本物のリザルトの描画・テクスチャは変わらない。
+#[test]
+#[ignore = "requires a GPU"]
+fn result_previews_render_and_leave_the_real_result_untouched() {
+    let fixture = Fixture::new();
+    write_result_skins(&fixture.root.as_ref().join("data/skins/Test"));
+    let mut renderer = Renderer::default();
+    renderer.attach_offscreen(SurfaceSize { width: 1280, height: 720 }).unwrap();
+    renderer.set_default_font_search_paths(vec![fixture.paths.bundled_noto_cjk_font_root()]);
+    let manifest = crate::skin_loader::load_default_skin_into_renderer_from_paths(
+        &mut renderer,
+        &fixture.paths,
+    )
+    .unwrap();
+    // 本物のリザルト。
+    crate::skin_loader::install_decoded_skin(
+        &mut renderer,
+        crate::skin_loader::decode_beatoraja_skin(
+            &fixture.paths.default_skin_root().join("result.json"),
+            SkinKind::Result,
+        )
+        .unwrap(),
+        manifest.clone(),
+    )
+    .unwrap();
+    let real_textures = renderer.active_skin_texture_ids();
+    let real = result_sample(SkinPreviewTarget::Result).unwrap();
+    let profile = sample_profile(&fixture.skin, false);
+    renderer.prepare_scene(AppSceneSnapshot::Result(real.snapshot(
+        &profile,
+        renderer.result_skin_document(),
+        Duration::from_millis(100),
+    )));
+    let real_frame = read_real_frame(&mut renderer);
+
+    for skin_name in ["", "result.json", "result.lua", "result.lr2skin"] {
+        for target in [SkinPreviewTarget::Result, SkinPreviewTarget::CourseResult] {
+            let mut skin = fixture.skin.clone();
+            let path = if skin_name.is_empty() {
+                String::new()
+            } else {
+                format!("data:skins/Test/{skin_name}")
+            };
+            skin.result.clone_from(&path);
+            skin.course_result = path;
+            let runtime = SkinPreviewRuntime::default();
+            let mut profile = ProfileConfig::new_default("p", "Name", 0);
+            profile.skin = skin.clone();
+            let key = PreviewKey::new(target, &profile, [1280, 720], 0);
+            let load =
+                preview_skin_load(&fixture.paths, &skin, target, Default::default()).unwrap();
+            let started = Instant::now();
+            let worker = spawn_preview_worker(
+                &runtime,
+                key,
+                load,
+                &fixture.paths,
+                &skin,
+                renderer.gpu_uploader().unwrap(),
+            )
+            .unwrap();
+            let uploaded = worker.results.recv().unwrap().result.unwrap();
+            let loaded = started.elapsed();
+            install_preview_skin(&mut renderer, manifest.clone(), uploaded);
+            let size = preview_size(1280, 720);
+            let sample = result_sample(target).unwrap();
+            let sample_skin = sample_profile(&skin, target == SkinPreviewTarget::CourseResult);
+            let mut frames = Vec::new();
+            let name = format!(
+                "{}-{}",
+                if skin_name.is_empty() { "default" } else { skin_name },
+                if target == SkinPreviewTarget::Result { "result" } else { "course" }
+            );
+            for frame in 0..=150_u32 {
+                let elapsed = PREVIEW_FRAME_INTERVAL * frame;
+                let scene = AppSceneSnapshot::Result(sample.snapshot(
+                    &sample_skin,
+                    renderer.skin_preview_document(),
+                    elapsed,
+                ));
+                let drawing = Instant::now();
+                assert!(renderer.render_skin_preview(scene, size).unwrap().is_some());
+                frames.push(drawing.elapsed());
+                // 入場の途中と、落ち着いた後を残す。
+                if matches!(frame, 9 | 150)
+                    && let Ok(dir) = std::env::var("BMZ_PREVIEW_DUMP")
+                {
+                    let (_, rgba) = renderer.read_skin_preview_rgba().unwrap().unwrap();
+                    image::save_buffer(
+                        Path::new(&dir).join(format!("preview-{name}-{frame}.png")),
+                        &rgba,
+                        size.width,
+                        size.height,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                }
+            }
+            frames.sort();
+            let (_, rgba) = renderer.read_skin_preview_rgba().unwrap().unwrap();
+            assert!(rgba.chunks_exact(4).any(|pixel| pixel[..3] != rgba[..3]), "{name} is blank");
+            eprintln!(
+                "{name}: load {loaded:?}, draw median {:?} max {:?}, GPU {} bytes",
+                frames[frames.len() / 2],
+                frames[frames.len() - 1],
+                renderer.skin_preview_gpu_bytes(),
+            );
+            assert_eq!(read_real_frame(&mut renderer), real_frame, "{name}");
+        }
+    }
+
+    renderer.release_skin_preview();
+    assert_eq!(renderer.skin_preview_gpu_bytes(), 0);
+    assert_eq!(renderer.active_skin_texture_ids(), real_textures);
+    assert_eq!(read_real_frame(&mut renderer), real_frame);
+}
+
+#[test]
+fn an_unreadable_result_skin_is_reported() {
+    let mut fixture = Fixture::new();
+    let load = |fixture: &Fixture, target| {
+        preview_skin_load(&fixture.paths, &fixture.skin, target, Default::default())
+    };
+    // 指定が無ければ同梱のリザルトスキンを使う。
+    for target in [SkinPreviewTarget::Result, SkinPreviewTarget::CourseResult] {
+        let default = load(&fixture, target).unwrap();
+        assert!(default.path.ends_with("result.json"));
+    }
+    fixture.skin.result = "data:skins/Test/not-a-skin.txt".to_string();
+    assert!(load(&fixture, SkinPreviewTarget::Result).is_none());
+
+    let skins = fixture.root.as_ref().join("data/skins/Test");
+    std::fs::write(skins.join("broken.json"), "{").unwrap();
+    fixture.skin.course_result = "data:skins/Test/broken.json".to_string();
+    let load = load(&fixture, SkinPreviewTarget::CourseResult).unwrap();
+    let context = fixture.paths.skin_path_context(&fixture.skin, &load.path).unwrap();
+    let roots = context.policy().root_paths();
+    let result = decode_skin_request_scoped(
+        BeatorajaSkinDecodeRequest {
+            pinned_sources: None,
+            skin_path: context.entry_file(),
+            kind: SkinKind::Result,
+            options: &load.options,
+            files: &load.files,
+            runtime_state: &load.runtime_state,
+            library_roots: &roots,
+            document_cache: None,
+            source_cache: None,
+            texture_cache: None,
+            font_cache: None,
+            installed_fonts: None,
+        },
+        SkinDecodeScope::Preview,
+        &|| false,
+    );
+    assert!(result.is_err());
+}
+
+#[test]
+fn result_preview_keys_follow_their_own_slot() {
+    let mut profile = ProfileConfig::new_default("default", "Name", 0);
+    let key = |profile: &ProfileConfig, target| PreviewKey::new(target, profile, [1280, 720], 0);
+    let result = key(&profile, SkinPreviewTarget::Result);
+    let course = key(&profile, SkinPreviewTarget::CourseResult);
+    assert_ne!(result, course);
+    profile.skin.course_result = "course.json".into();
+    profile.skin.course_result_options.insert("A".into(), "B".into());
+    assert_eq!(key(&profile, SkinPreviewTarget::Result), result);
+    assert_ne!(key(&profile, SkinPreviewTarget::CourseResult), course);
+    profile.skin.result_offsets.push(crate::config::profile_config::SkinOffsetConfig {
+        name: Some("offset".into()),
+        x: 1,
+        ..Default::default()
+    });
+    assert_ne!(key(&profile, SkinPreviewTarget::Result), result);
+}

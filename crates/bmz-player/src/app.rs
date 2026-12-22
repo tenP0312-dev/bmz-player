@@ -365,6 +365,7 @@ mod text_input;
 pub(crate) use skin_lua_effects::set_audio_mix_volume;
 mod skin_options;
 mod skin_pipeline;
+mod skin_preview;
 mod skin_runtime_types;
 mod skin_video;
 mod skin_workers;

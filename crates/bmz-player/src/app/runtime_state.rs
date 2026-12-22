@@ -409,6 +409,8 @@ pub(super) struct SkinRuntimeState {
     pub(super) default_skin_manifest: Option<SkinManifest>,
     /// skin decode/upload channel、共有cache、pending世代をまとめた非同期pipeline。
     pub(super) skin_pipeline: Box<SkinPipelineRuntime>,
+    /// 設定画面のスキンの見本。`skin_pipeline` とは何も共有しない。
+    pub(super) skin_preview: Box<super::skin_preview::SkinPreviewRuntime>,
     pub(super) skin_video_sources: HashMap<SkinKind, Vec<ActiveSkinVideoSource>>,
     pub(super) pending_skin_render_probe: Option<PendingSkinRenderProbe>,
     /// 直近 install をリクエストしたプレイスキンの key_mode と設定 fingerprint。

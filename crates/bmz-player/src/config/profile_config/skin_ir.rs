@@ -8,6 +8,9 @@ use crate::paths::AppPaths;
 /// スキン設定。スキンはプロファイルごとに切り替えられる。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SkinConfig {
+    /// 設定画面のスキンの見本を出さない。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_preview: bool,
     /// Explicit per-entry grants. Legacy path strings alone grant no access.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub external_access: BTreeMap<String, SkinAccessGrant>,
@@ -443,6 +446,7 @@ impl SkinConfig {
 
     pub(super) fn persisted_eq(&self, other: &Self) -> bool {
         let Self {
+            hide_preview,
             external_access,
             select,
             decide,
@@ -523,7 +527,8 @@ impl SkinConfig {
             course_result_files,
             history,
         } = self;
-        *external_access == other.external_access
+        *hide_preview == other.hide_preview
+            && *external_access == other.external_access
             && *select == other.select
             && *decide == other.decide
             && *title == other.title

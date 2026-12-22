@@ -1,0 +1,96 @@
+use super::*;
+use crate::scene::{FrontScreenState, FrontSnapshot};
+
+fn document(json: &str) -> SkinDocument {
+    serde_json::from_str(json).unwrap()
+}
+
+fn context(json: &str, source: Option<TextureId>) -> SkinContext {
+    let sources = source.map(|texture| crate::skin::SkinDocumentTexture {
+        source_id: "1".into(),
+        texture: crate::skin::SkinTextureId(texture.0),
+        source_size: SkinImageSize { width: 1.0, height: 1.0 },
+    });
+    SkinContext::from_manifest_and_document(
+        crate::skin::default_skin_manifest(),
+        document(json),
+        sources,
+    )
+}
+
+const TITLE: &str = r#"{"type":30,"w":64,"h":36,
+    "image":[{"id":"a","src":1,"x":0,"y":0,"w":1,"h":1}],
+    "destination":[{"id":"a","dst":[{"x":0,"y":0,"w":64,"h":36}]}]}"#;
+
+#[test]
+fn releasing_the_preview_keeps_the_real_fonts_and_skins() {
+    let mut renderer = Renderer::default();
+    renderer.set_title_skin_context(context(TITLE, Some(TextureId(45_000))));
+    renderer.set_font_fallbacks("title:0", vec!["title:1".into()]);
+    renderer.set_font_fallbacks("preview:title:0", vec!["preview:title:1".into()]);
+    renderer.set_skin_preview_context(context(TITLE, Some(TextureId(SKIN_PREVIEW_TEXTURE_BASE))));
+    assert!(renderer.has_skin_preview());
+    let in_use = renderer.active_skin_texture_ids();
+    assert!(in_use.contains(&crate::skin::SkinTextureId(45_000)));
+    assert!(in_use.contains(&crate::skin::SkinTextureId(SKIN_PREVIEW_TEXTURE_BASE)));
+
+    renderer.release_skin_preview();
+
+    assert!(!renderer.has_skin_preview());
+    assert!(renderer.has_title_skin());
+    assert_eq!(renderer.font_fallbacks.keys().collect::<Vec<_>>(), ["title:0"]);
+    let in_use = renderer.active_skin_texture_ids();
+    assert!(in_use.contains(&crate::skin::SkinTextureId(45_000)));
+    assert!(!in_use.contains(&crate::skin::SkinTextureId(SKIN_PREVIEW_TEXTURE_BASE)));
+}
+
+#[test]
+#[ignore = "requires a GPU"]
+fn preview_draws_only_its_own_textures_and_leaves_the_screen_alone() {
+    let mut renderer = Renderer::default();
+    renderer.attach_offscreen(SurfaceSize { width: 64, height: 36 }).unwrap();
+    // 本物のタイトルのスキンは赤、見本は緑。
+    renderer.upsert_rgba_texture_ref(TextureId(45_000), 1, 1, &[255, 0, 0, 255]).unwrap();
+    renderer.set_title_skin_context(context(TITLE, Some(TextureId(45_000))));
+    let scene = || {
+        AppSceneSnapshot::Front(FrontSnapshot {
+            screen: FrontScreenState { skinned: true, ..Default::default() },
+            ..Default::default()
+        })
+    };
+    renderer.render_scene(scene()).unwrap();
+    let real_plan = renderer.last_plan().unwrap().clone();
+
+    let prepared = renderer.gpu_uploader().unwrap().upload(1, 1, &[0, 255, 0, 255]).unwrap();
+    let id = renderer.insert_skin_preview_texture(prepared).unwrap();
+    assert!(is_skin_preview_texture(id));
+    renderer.set_skin_preview_context(context(TITLE, Some(id)));
+    let size = SurfaceSize { width: 32, height: 18 };
+    assert!(renderer.render_skin_preview(scene(), size).unwrap().is_some());
+    let (read_size, pixels) = renderer.read_skin_preview_rgba().unwrap().unwrap();
+    assert_eq!(read_size, size);
+    assert_eq!(&pixels[..4], &[0, 255, 0, 255]);
+    assert_eq!(renderer.last_plan().unwrap(), &real_plan);
+    renderer.render_last_plan().unwrap();
+    assert_eq!(&renderer.read_offscreen_rgba().unwrap()[..4], &[255, 0, 0, 255]);
+
+    // 見本が本物のテクスチャを指していても描かない。
+    renderer.set_skin_preview_context(context(TITLE, Some(TextureId(45_000))));
+    renderer.render_skin_preview(scene(), size).unwrap();
+    let (_, pixels) = renderer.read_skin_preview_rgba().unwrap().unwrap();
+    assert_eq!(&pixels[..4], &[0, 0, 0, 255]);
+
+    // 透明な画面でも egui には不透明で渡す。
+    renderer.set_skin_preview_context(context(r#"{"type":5,"w":64,"h":36}"#, None));
+    renderer.render_skin_preview(scene(), size).unwrap();
+    let (_, pixels) = renderer.read_skin_preview_rgba().unwrap().unwrap();
+    assert_eq!(pixels[3], 255);
+
+    renderer.release_skin_preview();
+    assert_eq!(renderer.skin_preview_gpu_bytes(), 0);
+    let gpu = renderer.gpu.as_ref().unwrap();
+    assert!(!gpu.image_textures.contains_key(&id));
+    assert!(gpu.image_textures.contains_key(&TextureId(45_000)));
+    renderer.render_last_plan().unwrap();
+    assert_eq!(&renderer.read_offscreen_rgba().unwrap()[..4], &[255, 0, 0, 255]);
+}

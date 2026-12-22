@@ -602,6 +602,7 @@ impl WinitApp {
                 first_present_phase: None,
             },
             skin: SkinRuntimeState {
+                skin_preview: Default::default(),
                 scene_entry_waits: HashSet::new(),
                 lua_runtime_mode: options.lua_skin_runtime_mode,
                 skin_catalog,

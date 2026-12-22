@@ -975,6 +975,24 @@ fn push_ir_settings_path(
     selected_index_stack.extend([back_index, tab_row, 1]);
 }
 
+/// 設定画面の見本のタイトル・モード選択の項目。IR のアカウント名やアリーナの有無は
+/// 使わず、すべて選べる状態にする。
+pub(super) fn preview_front_items(text: &Localizer) -> Vec<bmz_render::scene::FrontItemSnapshot> {
+    FrontMode::ALL
+        .iter()
+        .take(bmz_render::skin::SKIN_FRONT_ITEM_COUNT)
+        .map(|mode| {
+            let (label, description) = front_mode_texts(text, *mode, None);
+            bmz_render::scene::FrontItemSnapshot {
+                label,
+                description,
+                available: true,
+                status: None,
+            }
+        })
+        .collect()
+}
+
 pub(super) fn front_input_for(
     standard: Option<StandardKey>,
     system: SystemInput,

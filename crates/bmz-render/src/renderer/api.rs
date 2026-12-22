@@ -1340,12 +1340,17 @@ impl Renderer {
             path: path.into(),
             copy_to_clipboard: false,
             clipboard: None,
+            report: None,
         });
     }
 
     pub fn request_screenshot_with_clipboard(&mut self, path: impl Into<PathBuf>) {
-        self.pending_screenshot =
-            Some(ScreenshotRequest { path: path.into(), copy_to_clipboard: true, clipboard: None });
+        self.pending_screenshot = Some(ScreenshotRequest {
+            path: path.into(),
+            copy_to_clipboard: true,
+            clipboard: None,
+            report: None,
+        });
     }
 
     pub fn request_screenshot_with_clipboard_handler(
@@ -1357,7 +1362,20 @@ impl Renderer {
             path: path.into(),
             copy_to_clipboard: true,
             clipboard: Some(clipboard),
+            report: None,
         });
+    }
+
+    /// 直前に要求したスクリーンショットの書き出し結果を受け取る。要求が無ければ `None`。
+    ///
+    /// 受け取り側が切断されたら、書き出せないまま要求が捨てられている。
+    pub fn report_pending_screenshot(
+        &mut self,
+    ) -> Option<std::sync::mpsc::Receiver<Result<(), String>>> {
+        let request = self.pending_screenshot.as_mut()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        request.report = Some(tx);
+        Some(rx)
     }
 
     /// 次の描画フレームでスクリーンショットを撮る予定があるか。

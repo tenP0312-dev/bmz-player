@@ -75,6 +75,9 @@ pub(in crate::ui::profile_panel) fn build_profile_select_section(
         .info_entry(tr!(text, "profile-select-exit-hold"), SettingsEntryId::SelectExitHoldMs);
         ui.small(tr!(text, "profile-select-exit-hold-help"));
         ui.add_space(8.0);
+        ui.checkbox(&mut profile.daily_result.show, tr!(text, "profile-daily-result"));
+        ui.small(tr!(text, "profile-daily-result-help"));
+        ui.add_space(8.0);
         egui::ComboBox::new(
             "profile_select_difficulty_display",
             tr!(text, "profile-select-difficulty-display"),

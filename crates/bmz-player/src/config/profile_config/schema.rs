@@ -38,6 +38,32 @@ pub struct ProfileConfig {
     pub select: SelectStateConfig,
     #[serde(default)]
     pub statistics: StatisticsConfig,
+    #[serde(default)]
+    pub daily_result: DailyResultConfig,
+}
+
+/// 終了時に出す「今日のリザルト」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DailyResultConfig {
+    #[serde(default = "default_true")]
+    pub show: bool,
+    /// 前回選んだ終わり方。カーソルの初期位置にする。
+    #[serde(default)]
+    pub last_choice: DailyResultChoice,
+}
+
+impl Default for DailyResultConfig {
+    fn default() -> Self {
+        Self { show: true, last_choice: DailyResultChoice::default() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DailyResultChoice {
+    #[default]
+    SaveImageAndExit,
+    ExitOnly,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1802,6 +1828,7 @@ impl ProfileConfig {
             skin,
             select,
             statistics,
+            daily_result,
         } = self;
         let play_mode_eq = play_mode.len() == other.play_mode.len()
             && play_mode
@@ -1827,6 +1854,7 @@ impl ProfileConfig {
             && skin.persisted_eq(&other.skin)
             && *select == other.select
             && *statistics == other.statistics
+            && *daily_result == other.daily_result
     }
 }
 

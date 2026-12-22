@@ -218,6 +218,10 @@ impl WinitApp {
         let Some(window) = self.window.clone() else {
             return;
         };
+        if self.daily_result_open() {
+            self.run_daily_result_egui_frame(&window);
+            return;
+        }
         self.update_skin_preview();
         let scene_kind = self.current_scene_kind();
         if scene_kind == AppSceneKind::Select {

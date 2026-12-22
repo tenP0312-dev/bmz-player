@@ -73,6 +73,37 @@ impl WinitApp {
         self.notify_obs_save_recording(crate::obs::ObsRecordingSaveReason::OnScreenshot);
     }
 
+    /// 今日のリザルトを、次の描画で設定どおりに書き出す。結果は戻り値で受け取る。
+    pub(super) fn request_daily_result_screenshot(
+        &mut self,
+    ) -> Option<std::sync::mpsc::Receiver<Result<(), String>>> {
+        let config = &self.boot.app_config.screenshot;
+        let dir = screenshot_dir(&config.dir, &self.boot.app_paths.data_dir);
+        let (copy, format) = (config.copy_to_clipboard, config.format);
+        let name = ScreenshotName { body: "Daily_Result".to_string(), clear_type: None };
+        let path = self.screenshots.next_path(
+            &dir,
+            &screenshot_timestamp(now_unix_millis()),
+            &name,
+            format,
+        );
+        tracing::info!(path = %path.display(), "daily result screenshot requested");
+        self.submit_screenshot_request(path, copy);
+        self.renderer.report_pending_screenshot()
+    }
+
+    fn submit_screenshot_request(&mut self, path: PathBuf, copy_to_clipboard: bool) {
+        if copy_to_clipboard {
+            self.renderer.request_screenshot_with_clipboard(path.clone());
+            #[cfg(target_os = "linux")]
+            if let Some(clipboard) = &self.ui.wayland_clipboard {
+                self.renderer.request_screenshot_with_clipboard_handler(path, clipboard.clone());
+            }
+        } else {
+            self.renderer.request_screenshot(path);
+        }
+    }
+
     pub(super) fn submit_manual_screenshot(&mut self, scene: &AppSceneSnapshot) {
         let Some(request) = self.screenshots.pending.take() else {
             return;
@@ -82,16 +113,7 @@ impl WinitApp {
         let decide_chart = self.play.pending_decide.as_ref().map(|decide| &decide.snapshot);
         let name = screenshot_name(scene, decide_chart);
         let path = self.screenshots.next_path(&request.dir, &request.stamp, &name, request.format);
-        if request.copy_to_clipboard {
-            self.renderer.request_screenshot_with_clipboard(path.clone());
-            #[cfg(target_os = "linux")]
-            if let Some(clipboard) = &self.ui.wayland_clipboard {
-                self.renderer
-                    .request_screenshot_with_clipboard_handler(path.clone(), clipboard.clone());
-            }
-        } else {
-            self.renderer.request_screenshot(path.clone());
-        }
+        self.submit_screenshot_request(path.clone(), request.copy_to_clipboard);
         tracing::info!(
             path = %path.display(),
             copy_to_clipboard = request.copy_to_clipboard,

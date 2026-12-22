@@ -765,6 +765,38 @@ impl EguiLayer {
         EguiFrame { primitives, textures_delta, pixels_per_point: full_output.pixels_per_point }
     }
 
+    /// 終了時の「今日のリザルト」だけを描く1フレーム。ほかの重ね表示は含めない。
+    pub(crate) fn run_daily_result_frame(
+        &mut self,
+        window: &Window,
+        font_coverage: bmz_render::FontCoverage,
+        panel: &crate::daily_result_ui::DailyResultPanel,
+    ) -> (EguiFrame, crate::daily_result_ui::DailyResultUiOutput) {
+        if font_coverage != self.font_coverage {
+            install_cjk_fonts(&self.ctx, font_coverage, &self.font_search_paths);
+            self.font_coverage = font_coverage;
+        }
+        let raw_input = self.state.take_egui_input(window);
+        let mut output = Default::default();
+        let ctx = self.ctx.clone();
+        let full_output = ctx.run_ui(raw_input, |ui| {
+            output = crate::daily_result_ui::build_daily_result(ui.ctx(), panel);
+        });
+        self.text_focus = false;
+        self.state.handle_platform_output(window, full_output.platform_output);
+        let primitives = self.ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
+        let mut textures_delta = full_output.textures_delta;
+        self.resend_lost_textures(&mut textures_delta);
+        (
+            EguiFrame {
+                primitives,
+                textures_delta,
+                pixels_per_point: full_output.pixels_per_point,
+            },
+            output,
+        )
+    }
+
     /// 1 フレーム分の UI を構築し、描画データと要求されたアクションを返す。
     pub fn run(&mut self, window: &Window, context: EguiRunContext<'_, '_>) -> EguiOutput {
         let EguiRunContext {

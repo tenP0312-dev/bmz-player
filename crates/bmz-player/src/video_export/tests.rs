@@ -880,6 +880,43 @@ fn scene_timing_includes_entry_and_exit_animation() {
     assert_eq!(fading.fadeout_elapsed_ms, Some(200));
 }
 
+/// 最後のノーツより後まで鳴る譜面で、出力の終了時刻と EX スコアを返す。
+fn export_long_outro(end_at_last_note: bool) -> (i64, i64, u32) {
+    let fixture = Fixture::new();
+    let profile_path = fixture.root.join("profiles/default/profile.toml");
+    let mut profile: ProfileConfig =
+        toml::from_str(&fs::read_to_string(&profile_path).unwrap()).unwrap();
+    profile.play.end_play_at_last_note = end_at_last_note;
+    fs::write(profile_path, toml::to_string(&profile).unwrap()).unwrap();
+    // ノーツは1秒、後奏の BGM は2秒に始まって8秒鳴る。
+    write_constant_wav(&fixture.root.join("tail.wav"), 48_000 * 8, 1000);
+    fs::write(
+        &fixture.options.chart,
+        "#TITLE Outro\n#BPM 240\n#TOTAL 1000\n#WAV01 click.wav\n#WAV02 tail.wav\n#00111:01\n#00201:02\n",
+    )
+    .unwrap();
+    let mut simulation = fixture.simulation();
+    simulation.advance_to(9600, |_| Ok(())).unwrap();
+    let estimated = simulation.estimated_exit_us();
+    simulation.advance_to(48_000 * 20, |_| Ok(())).unwrap();
+    let exit = simulation.exit_us.expect("must finish");
+    (exit, estimated, simulation.prepared.play.session.score.ex_score())
+}
+
+#[test]
+fn export_plays_the_whole_song_even_when_play_ends_at_the_last_note() {
+    let (exit_off, estimated_off, score_off) = export_long_outro(false);
+    let (exit_on, estimated_on, score_on) = export_long_outro(true);
+    // 譜面の0秒はシーンの0.4秒。後奏の終わり（譜面の10秒）の後に終了演出（0.4秒）が入る。
+    assert!((10_800_000..11_000_000).contains(&exit_off), "{exit_off}");
+    assert_eq!(exit_on, exit_off);
+    assert_eq!(score_on, score_off);
+    assert_eq!(score_on, 2);
+    for estimated in [estimated_off, estimated_on] {
+        assert!((estimated - exit_off).abs() < 100_000, "{estimated} {exit_off}");
+    }
+}
+
 #[test]
 fn clear_completion_starts_at_settlement_with_a_short_animation() {
     assert_clear_completion_timing(2000);

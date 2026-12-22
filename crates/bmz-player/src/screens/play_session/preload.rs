@@ -467,7 +467,11 @@ pub fn load_prepared_play_session_for_chart_with_input_backend(
     let preloaded = preload_play_session_for_chart(
         library_db,
         chart_id,
-        PlaySessionOptions { rule_mode: profile.play.rule_mode, ..options.clone() },
+        PlaySessionOptions {
+            rule_mode: profile.play.rule_mode,
+            load_audio_mix: Some(crate::config::play::audio_mix_from_profile(profile)),
+            ..options.clone()
+        },
         chart_normalization_output_gain(profile),
     )?;
     Ok(build_prepared_play_session_from_preloaded(preloaded, profile, options, input_backend))
@@ -784,32 +788,42 @@ fn load_prepared_play_chart(
         "play preload loaded audio"
     );
     let normalization_started_at = Instant::now();
-    let chart_normalization_gain = load_or_compute_chart_normalization_gain(
-        library_db,
-        chart_id,
-        &prepared_chart.chart,
-        &audio,
-        normalization_output_gain,
-        (options.session_mode.is_battle() || options.battle_opponent.is_some())
-            && matches!(
-                (
-                    prepared_chart.skin_attempt.source_key_mode,
-                    prepared_chart.chart.metadata.key_mode
+    let (chart_normalization_gain, analysis_sample_peak) =
+        load_or_compute_chart_normalization_gain(
+            library_db,
+            chart_id,
+            &prepared_chart.chart,
+            &audio,
+            normalization_output_gain,
+            (options.session_mode.is_battle() || options.battle_opponent.is_some())
+                && matches!(
+                    (
+                        prepared_chart.skin_attempt.source_key_mode,
+                        prepared_chart.chart.metadata.key_mode
+                    ),
+                    (Some(KeyMode::K5), KeyMode::K10)
+                        | (Some(KeyMode::K7), KeyMode::K14)
+                        | (Some(KeyMode::K24), KeyMode::K48)
                 ),
-                (Some(KeyMode::K5), KeyMode::K10)
-                    | (Some(KeyMode::K7), KeyMode::K14)
-                    | (Some(KeyMode::K24), KeyMode::K48)
-            ),
-        prepared_chart.archive_resources.is_some(),
-    )?;
+            prepared_chart.archive_resources.is_some(),
+        )?;
     let normalization_elapsed = normalization_started_at.elapsed();
+    let load_mix = options
+        .load_audio_mix
+        .map(|mix| bmz_gameplay::session::PlayAudioMix { chart_normalization_gain, ..mix });
     tracing::info!(
         chart_id,
         normalization_elapsed_ms = normalization_elapsed.as_millis(),
         raw_preload_elapsed_ms = preload_started_at.elapsed().as_millis(),
         sound_sources = sound_counts.source_count,
         sound_regions = sound_counts.region_count,
-        chart_normalization_gain,
+        computed_chart_normalization_gain = chart_normalization_gain,
+        normalize_chart_volume = load_mix.map(|mix| mix.normalize_chart_volume),
+        applied_chart_normalization_gain = load_mix.map(|mix| mix.effective_normalization_gain()),
+        analysis_sample_peak,
+        master_volume = load_mix.map(|mix| mix.master_volume),
+        key_volume = load_mix.map(|mix| mix.key_volume),
+        bgm_volume = load_mix.map(|mix| mix.bgm_volume),
         "play preload normalized audio"
     );
 
@@ -1735,20 +1749,21 @@ pub(super) fn load_or_compute_chart_normalization_gain(
     normalization_output_gain: f32,
     battle_presentation: bool,
     archive_source: bool,
-) -> Result<f32> {
+) -> Result<(f32, Option<f32>)> {
     // Archive media can change without changing the chart hash. The legacy DB
     // analysis has no resource generation, so only reuse it for native charts.
     if !archive_source
         && let Some(analysis) = library_db.chart_normalization_analysis_by_chart_id(chart_id)?
     {
-        return Ok(play_normalization_gain_for_analysis_with_output_gain(
+        let play_gain = play_normalization_gain_for_analysis_with_output_gain(
             LoudnessAnalysis {
                 loudness_lufs: analysis.loudness_lufs,
                 short_term_lufs: analysis.short_term_lufs,
                 peak_abs: analysis.sample_peak,
             },
             normalization_output_gain,
-        ));
+        );
+        return Ok((play_gain, Some(analysis.sample_peak)));
     }
 
     // Playback mutes display-only opponent lanes. Analyze the same audible
@@ -1769,7 +1784,7 @@ pub(super) fn load_or_compute_chart_normalization_gain(
     let Some(analysis) = analyze_chart_loudness(chart, &audio.samples, audio.output_sample_rate())
     else {
         tracing::warn!(chart_id, "failed to analyze chart loudness; using unity gain");
-        return Ok(1.0);
+        return Ok((1.0, None));
     };
     let stored = ChartNormalizationAnalysis {
         loudness_lufs: analysis.loudness_lufs,
@@ -1790,5 +1805,5 @@ pub(super) fn load_or_compute_chart_normalization_gain(
         persisted = !archive_source,
         "computed chart volume normalization analysis"
     );
-    Ok(play_gain)
+    Ok((play_gain, Some(stored.sample_peak)))
 }

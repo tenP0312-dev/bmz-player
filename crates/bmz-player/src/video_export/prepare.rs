@@ -62,7 +62,7 @@ pub(super) fn prepare(
 }
 
 impl ExportInputs {
-    pub fn start(self) -> Result<Prepared> {
+    pub fn start(mut self) -> Result<Prepared> {
         let started_at = Instant::now();
         if let Some(resources) = &self.prepared_chart.archive_resources {
             crate::archive_resources::load_deferred_chart_assets(
@@ -75,6 +75,8 @@ impl ExportInputs {
         if self.prepared_chart.archive_resources.is_none() {
             validate_sound_files(&self.prepared_chart.chart, &self.sound_files)?;
         }
+        self.play_options.load_audio_mix =
+            Some(crate::config::play::audio_mix_from_profile(&self.profile));
         let preloaded = preload_prepared_play_chart(
             &self.library,
             self.chart_id,

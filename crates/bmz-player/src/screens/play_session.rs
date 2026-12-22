@@ -149,6 +149,8 @@ pub struct PlaySessionOptions {
     pub read_archive_assets: bool,
     /// Profile option: show the first hit notes during READY (display only).
     pub ready_first_notes: bool,
+    /// Profile volumes and normalization switch when the load was requested. Only logged.
+    pub load_audio_mix: Option<bmz_gameplay::session::PlayAudioMix>,
     /// Profile slot for per-key presentation settings and bindings; `None` uses
     /// the played chart mode. G-BATTLE passes the source 5K/7K mode while the
     /// chart is expanded to 10K/14K. D-BATTLE ignores this override and always
@@ -487,6 +489,7 @@ impl Default for PlaySessionOptions {
             judge_plugin: None,
             read_archive_assets: false,
             ready_first_notes: false,
+            load_audio_mix: None,
             play_config_key_mode: None,
             session_mode: SessionMode::Normal,
             autoplay: false,

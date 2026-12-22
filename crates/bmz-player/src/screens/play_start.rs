@@ -448,6 +448,7 @@ pub fn play_session_options_from_start(
         },
         judge_plugin,
         ready_first_notes: false,
+        load_audio_mix: None,
         play_config_key_mode: None,
         session_mode: start_options.session_mode,
         autoplay: start_options.autoplay,

@@ -2104,7 +2104,7 @@ fn cached_chart_normalization_uses_profile_output_gain() {
         .unwrap();
     let audio = AudioEngine::new(48_000);
 
-    let full_scale = load_or_compute_chart_normalization_gain(
+    let (full_scale, _) = load_or_compute_chart_normalization_gain(
         &library_db,
         chart_id,
         &chart,
@@ -2114,7 +2114,7 @@ fn cached_chart_normalization_uses_profile_output_gain() {
         false,
     )
     .unwrap();
-    let profile_scale = load_or_compute_chart_normalization_gain(
+    let (profile_scale, _) = load_or_compute_chart_normalization_gain(
         &library_db,
         chart_id,
         &chart,

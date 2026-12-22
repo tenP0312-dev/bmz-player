@@ -15,7 +15,9 @@ use bmz_render::scene::{
     ResultIrScope as SkinIrScope, ResultIrSnapshot, ResultIrState as SkinIrState,
     SelectRivalJudgeCounts, SelectRivalSnapshot,
 };
-use bmz_render::snapshot::{PlayIrRanking, PlayIrRankingEntry};
+use bmz_render::snapshot::{
+    PlayIrDisplay, PlayIrError, PlayIrRanking, PlayIrRankingEntry, PlayIrState, PlayIrStatus,
+};
 
 use crate::config::profile_config::{
     IrConfig, IrProviderConfig, ProfileConfig, RivalEntry, RivalSourceConfig,
@@ -296,11 +298,24 @@ struct CachedCourseIr {
     completed_at: Instant,
 }
 
+/// このプレイの全件取得がどこまで進んだか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullRankingStatus {
+    /// このpreloadでは要求していない（IRを使わない）か、途中で止めた。
+    NotRequested,
+    Pending(u64),
+    Ready,
+    /// `None` はIR無効のフォルダ。
+    Failed(Option<PlayIrError>),
+}
+
 /// 取得できた全件の一覧と、取得を終えた時刻。選曲の一覧より新しいときだけ使う。
 /// 行数が多いので、受信した側で一度だけ組み立てて共有する。
 struct FullRanking {
     ranking: Arc<PlayIrRanking>,
     completed_at: Instant,
+    /// この一覧を取った要求の世代。開始時に取得中だった要求の結果かを確かめる。
+    generation: u64,
 }
 
 struct FullInFlight {
@@ -327,6 +342,10 @@ pub struct SelectIrRanking {
     /// 取得中の全件要求。世代が合う結果だけを取り込み、`abort` で通信を止められる。
     full_in_flight: Option<FullInFlight>,
     full_generation: u64,
+    /// クイックリトライの次の要求は、取得済みの一覧があれば取り直さない。
+    full_reuse_requested: bool,
+    /// 最後の要求が失敗した譜面と、その理由。次の要求で消す。
+    full_failed: Option<([u8; 32], Option<PlayIrError>)>,
     full_sender: Sender<FullFetchResult>,
     full_receiver: Receiver<FullFetchResult>,
     /// BMS-IRが一括取得に対応するか。起動中だけ覚える。
@@ -366,6 +385,8 @@ impl Default for SelectIrRanking {
             full_requested: None,
             full_in_flight: None,
             full_generation: 0,
+            full_reuse_requested: false,
+            full_failed: None,
             full_sender,
             full_receiver,
             ranking_list_support: Default::default(),
@@ -391,6 +412,12 @@ impl Default for SelectIrRanking {
 mod fetch;
 mod local_rival;
 pub use local_rival::LocalRivalLoadError;
+mod play_status;
+pub(crate) use play_status::{play_ir_failure, play_ir_status};
+
+pub(crate) fn has_enabled_provider(ir_config: &IrConfig) -> bool {
+    enabled_provider(ir_config).is_some()
+}
 mod update;
 mod view;
 
@@ -399,6 +426,7 @@ use fetch::*;
 mod tests {
     use super::*;
     use crate::config::profile_config::{IrProviderRoleConfig, IrSendPolicyConfig};
+    use crate::i18n::AppLocale;
     use crate::ir::types::{
         IrCourseRankingBody, IrCourseRankingCourseRef, IrCourseRankingEntry, IrCourseRankingResult,
         IrCourseRankingScore, IrJudgePayload, IrJudgeSidePayload, IrRankingBody, IrRankingChartRef,
@@ -406,6 +434,7 @@ mod tests {
         IrRivalEntry, IrRivalProfile,
     };
     use crate::screens::result_ir::ResultIrRankingEntry;
+    use bmz_core::time::TimeUs;
 
     fn ir_config(enabled: bool) -> IrConfig {
         IrConfig {
@@ -761,6 +790,7 @@ mod tests {
                     Some(3),
                 ))),
                 completed_at: Instant::now(),
+                generation: 0,
             },
         );
         let list = select_ir.play_ir_ranking_for(&ir_config(true), Some(sha)).unwrap();
@@ -809,6 +839,186 @@ mod tests {
         assert!(select_ir.full_cache.is_empty() && select_ir.full_in_flight.is_none());
     }
 
+    /// Starts a full request like the preload of a play does.
+    fn request_full(select_ir: &mut SelectIrRanking, root: &Path, preload: u64, sha: [u8; 32]) {
+        select_ir.request_full_ranking(
+            &ir_config(true),
+            root,
+            "ctx",
+            LnScorePolicy::ForceLn,
+            DoubleOptionScoreBucket::Off,
+            RuleMode::Beatoraja,
+            preload,
+            sha,
+            None,
+            None,
+        );
+    }
+
+    fn arrive(
+        select_ir: &SelectIrRanking,
+        sha: [u8; 32],
+        generation: u64,
+        result: anyhow::Result<&str>,
+    ) {
+        let result =
+            result.map(|name| Arc::new(play_ir_ranking_from(&full_list(&[(name, 3000)], 1, None))));
+        select_ir.full_sender.send(("ctx".to_string(), sha, generation, result)).unwrap();
+    }
+
+    /// What a play holds: the list it shows and the request it still waits for.
+    struct LatePlay {
+        sha: [u8; 32],
+        awaited: Option<u64>,
+        shown: PlayIrDisplay,
+    }
+
+    impl LatePlay {
+        fn start(select_ir: &mut SelectIrRanking, preload: u64, sha: [u8; 32]) -> Self {
+            let mut shown = PlayIrDisplay::default();
+            let awaited = match select_ir.full_ranking_status(preload, sha) {
+                FullRankingStatus::Pending(generation) => {
+                    shown.status.state = PlayIrState::Loading;
+                    Some(generation)
+                }
+                _ => None,
+            };
+            Self { sha, awaited, shown }
+        }
+
+        fn poll(&mut self, select_ir: &mut SelectIrRanking) -> Option<&str> {
+            select_ir.deliver_full_ranking(
+                self.sha,
+                &mut self.awaited,
+                &mut self.shown,
+                TimeUs(2_000_000),
+                AppLocale::Ja,
+            );
+            self.shown.ranking.as_ref().map(|ranking| ranking.entries[0].name.as_str())
+        }
+
+        fn state(&self) -> (PlayIrState, PlayIrError) {
+            (self.shown.status.state, self.shown.status.error)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_full_list_replaces_the_shown_list_once() {
+        let sha = [7u8; 32];
+        let (_temp, root) = missing_profile_root("full-late");
+        let mut select_ir = SelectIrRanking::default();
+        request_full(&mut select_ir, &root, 1, sha);
+        let mut play = LatePlay::start(&mut select_ir, 1, sha);
+        assert_eq!(play.awaited, Some(1));
+        assert_eq!(play.poll(&mut select_ir), None);
+        assert_eq!(play.awaited, Some(1));
+
+        arrive(&select_ir, sha, 1, Ok("late"));
+        assert_eq!(play.poll(&mut select_ir), Some("late"));
+        assert_eq!(play.awaited, None);
+        assert_eq!(play.state(), (PlayIrState::Ready, PlayIrError::None));
+        assert_eq!(play.shown.status.resolved_at, Some(TimeUs(2_000_000)));
+        assert_eq!(play.shown.status.message, None);
+
+        arrive(&select_ir, sha, 1, Ok("again"));
+        assert_eq!(play.poll(&mut select_ir), Some("late"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_late_fetch_keeps_the_shown_list() {
+        let sha = [7u8; 32];
+        let (_temp, root) = missing_profile_root("full-late-failed");
+        let mut select_ir = SelectIrRanking::default();
+        // An earlier play's list is cached; the new request fails.
+        request_full(&mut select_ir, &root, 1, sha);
+        arrive(&select_ir, sha, 1, Ok("earlier"));
+        request_full(&mut select_ir, &root, 2, sha);
+        let mut play = LatePlay::start(&mut select_ir, 2, sha);
+        assert_eq!(play.awaited, Some(2));
+        arrive(&select_ir, sha, 2, Err(anyhow::anyhow!("offline")));
+        assert_eq!(play.poll(&mut select_ir), None);
+        assert_eq!(play.awaited, None);
+        assert_eq!(play.state(), (PlayIrState::Failed, PlayIrError::Other));
+        assert!(play.shown.status.message.is_some());
+        assert_eq!(
+            select_ir.full_ranking_status(2, sha),
+            FullRankingStatus::Failed(Some(PlayIrError::Other))
+        );
+        // A quick retry after a failure asks again instead of calling the old list ready.
+        select_ir.reuse_full_ranking_for_retry();
+        request_full(&mut select_ir, &root, 3, sha);
+        assert_eq!(select_ir.full_ranking_status(3, sha), FullRankingStatus::Pending(3));
+
+        // A disabled folder is not a failure: the play does not use the IR.
+        let mut play = LatePlay::start(&mut select_ir, 3, sha);
+        let disabled = anyhow::Error::new(crate::ir::folder_privacy::FolderIrDisabled);
+        arrive(&select_ir, sha, 3, Err(disabled));
+        play.poll(&mut select_ir);
+        assert_eq!(play.state(), (PlayIrState::Off, PlayIrError::None));
+    }
+
+    #[tokio::test]
+    async fn a_late_list_of_another_chart_or_request_is_not_shown() {
+        let (sha, other) = ([7u8; 32], [8u8; 32]);
+        let (_temp, root) = missing_profile_root("full-late-other");
+        let mut select_ir = SelectIrRanking::default();
+        request_full(&mut select_ir, &root, 1, sha);
+        let mut play = LatePlay::start(&mut select_ir, 1, sha);
+        // The next course stage asks for its own chart.
+        request_full(&mut select_ir, &root, 2, other);
+        arrive(&select_ir, sha, 1, Ok("old chart"));
+        arrive(&select_ir, other, 2, Ok("new chart"));
+        assert_eq!(play.poll(&mut select_ir), None);
+        assert_eq!(play.awaited, None);
+        assert_eq!(play.state(), (PlayIrState::Failed, PlayIrError::Other));
+        // The next stage starts with its own list, ready.
+        assert_eq!(select_ir.full_ranking_status(2, other), FullRankingStatus::Ready);
+        // A play whose preload made no request (judge plugin) waits for nothing.
+        request_full(&mut select_ir, &root, 3, sha);
+        assert_eq!(select_ir.full_ranking_status(4, sha), FullRankingStatus::NotRequested);
+    }
+
+    #[tokio::test]
+    async fn a_retry_keeps_the_running_fetch_or_uses_the_arrived_list() {
+        let sha = [7u8; 32];
+        let (_temp, root) = missing_profile_root("full-retry");
+        let mut select_ir = SelectIrRanking::default();
+        request_full(&mut select_ir, &root, 1, sha);
+
+        // Still running: the retry waits for the same request.
+        select_ir.reuse_full_ranking_for_retry();
+        request_full(&mut select_ir, &root, 2, sha);
+        let mut play = LatePlay::start(&mut select_ir, 2, sha);
+        assert_eq!((play.awaited, select_ir.full_generation), (Some(1), 1));
+        arrive(&select_ir, sha, 1, Ok("late"));
+        assert_eq!(play.poll(&mut select_ir), Some("late"));
+
+        // Arrived: the next retry asks nothing and starts with that list.
+        select_ir.reuse_full_ranking_for_retry();
+        request_full(&mut select_ir, &root, 3, sha);
+        assert!(select_ir.full_in_flight.is_none() && select_ir.full_generation == 1);
+        assert_eq!(select_ir.full_ranking_status(3, sha), FullRankingStatus::Ready);
+        let shown = select_ir.play_ir_ranking_for(&ir_config(true), Some(sha)).unwrap();
+        assert_eq!(shown.entries[0].name, "late");
+
+        // Picking the chart again (not a quick retry) fetches again, as before.
+        request_full(&mut select_ir, &root, 4, sha);
+        assert_eq!(select_ir.full_generation, 2);
+    }
+
+    #[tokio::test]
+    async fn a_list_arriving_after_the_play_ended_is_discarded() {
+        let sha = [7u8; 32];
+        let (_temp, root) = missing_profile_root("full-ended");
+        let mut select_ir = SelectIrRanking::default();
+        request_full(&mut select_ir, &root, 1, sha);
+        let mut play = LatePlay::start(&mut select_ir, 1, sha);
+        select_ir.cancel_full_ranking();
+        arrive(&select_ir, sha, 1, Ok("too late"));
+        assert_eq!(play.poll(&mut select_ir), None);
+        assert!(select_ir.full_cache.is_empty());
+    }
+
     #[tokio::test]
     async fn full_request_is_made_once_per_preload_and_never_without_ir() {
         let (sha, other) = ([7u8; 32], [8u8; 32]);
@@ -848,7 +1058,7 @@ mod tests {
         let flight = select_ir.full_in_flight.as_ref().unwrap();
         assert_eq!((flight.sha256, flight.generation), (other, 2));
 
-        // The play started: the request is stopped and is not made again.
+        // The play ended: the request is stopped and is not made again.
         select_ir.cancel_full_ranking();
         assert!(select_ir.full_in_flight.is_none());
         request(&mut select_ir, &ir_config(true), 2, other);
@@ -911,7 +1121,11 @@ mod tests {
         // A full list from the earlier play.
         select_ir.full_cache.insert(
             sha,
-            FullRanking { ranking: ranking("old full", 4), completed_at: Instant::now() },
+            FullRanking {
+                ranking: ranking("old full", 4),
+                completed_at: Instant::now(),
+                generation: 0,
+            },
         );
         assert_eq!(first_name(&select_ir), "old full");
         // The score was then updated and the Select cache refetched: that newer list wins
@@ -927,7 +1141,11 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         select_ir.full_cache.insert(
             sha,
-            FullRanking { ranking: ranking("new full", 2), completed_at: Instant::now() },
+            FullRanking {
+                ranking: ranking("new full", 2),
+                completed_at: Instant::now(),
+                generation: 0,
+            },
         );
         assert_eq!(first_name(&select_ir), "new full");
     }

@@ -311,6 +311,7 @@ pub struct SkinDrawState {
     pub play_ir_ranking: Option<std::sync::Arc<crate::snapshot::PlayIrRanking>>,
     /// ゴースト2 / ゴースト3の対象（BMZ拡張）。
     pub play_ghost_targets: [Option<crate::snapshot::PlayGhostTarget>; 2],
+    pub play_ir_status: crate::snapshot::PlayIrStatus,
     /// 判定タイミングオフセット設定値 ms (NUMBER_JUDGETIMING=12 に使用、beatoraja の judgetiming 設定)。
     pub judge_timing_offset_ms: i32,
     /// beatoraja IndexType.notesdisplaytimingautoadjust (number/event id 75).
@@ -746,6 +747,7 @@ impl Default for SkinDrawState {
             target_ex_score: None,
             play_ir_ranking: None,
             play_ghost_targets: [None, None],
+            play_ir_status: Default::default(),
             judge_timing_offset_ms: 0,
             judge_timing_auto_adjust: false,
             select_folder_song_count: None,

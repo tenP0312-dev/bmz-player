@@ -289,6 +289,7 @@ pub(in crate::plan) fn build_play_skin_state(
         target_ex_score: snapshot.target_ex_score,
         play_ir_ranking: snapshot.play_ir_ranking.clone(),
         play_ghost_targets: snapshot.play_ghost_targets.clone(),
+        play_ir_status: snapshot.play_ir_status.clone(),
         judge_timing_offset_ms: snapshot.judge_timing_offset_ms,
         judge_timing_auto_adjust: snapshot.judge_timing_auto_adjust,
         main_bpm: snapshot.main_bpm,

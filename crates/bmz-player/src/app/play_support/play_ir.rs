@@ -48,7 +48,12 @@ pub(in crate::app) fn play_ir_display(
         }?;
         Some(PlayGhostTarget { name: target.display_name().to_string(), ex_score: target.ex_score })
     };
-    PlayIrDisplay { ranking: inputs.ranking.clone(), ghosts: inputs.ghost_targets.map(resolve) }
+    PlayIrDisplay {
+        ranking: inputs.ranking.clone(),
+        ghosts: inputs.ghost_targets.map(resolve),
+        // The fetch state is set by the caller, which knows about the request.
+        status: Default::default(),
+    }
 }
 
 #[cfg(test)]

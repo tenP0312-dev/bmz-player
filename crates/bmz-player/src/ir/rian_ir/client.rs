@@ -340,7 +340,8 @@ pub(super) async fn decode_response<T: serde::de::DeserializeOwned>(
     let body = response.text().await.context("failed to read rianIR response body")?;
     if !status.is_success() {
         let detail = error_detail(&body).unwrap_or_else(|| body.chars().take(500).collect());
-        bail!("{context} failed with HTTP {status}: {detail}");
+        let message = format!("{context} failed with HTTP {status}: {detail}");
+        return Err(crate::ir::http_error::IrStatusMessage { status, message }.into());
     }
     serde_json::from_str(&body).with_context(|| format!("{context} returned invalid JSON"))
 }

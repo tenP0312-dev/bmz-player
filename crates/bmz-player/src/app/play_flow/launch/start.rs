@@ -1,5 +1,8 @@
 use super::*;
 use crate::app::difficulty_table_memberships::ChartTableHashes;
+use crate::audio::RunningPlaySession;
+use crate::screens::select_ir::{FullRankingStatus, play_ir_status};
+use bmz_render::snapshot::{PlayIrError, PlayIrState};
 
 impl WinitApp {
     pub(super) fn prepare_play_skin_for_scene(
@@ -510,16 +513,43 @@ impl WinitApp {
         }
     }
 
+    /// 開始時の一覧と取得状態を決める。全件の取得が間に合っていなければ、待たずに手元の
+    /// 一覧で始める。取得は続け、届いたら差し替える（`poll_late_play_ir_ranking`）。
+    fn install_play_ir(&mut self, running: &mut RunningPlaySession, chart_sha256: [u8; 32]) {
+        // 状態を先に取り込むので、届いたばかりの一覧も下の一覧に入る。
+        let full = self
+            .select
+            .select_ir
+            .full_ranking_status(self.play.play_preload_generation, chart_sha256);
+        running.play_ir = self.play_ir_display_for_running(running);
+        running.awaited_play_ir = None;
+        if self.viewer_mode
+            || running.session.judge_plugin.is_some()
+            || self.play_ir_unavailable(&running.session.chart.metadata.kaleid)
+        {
+            return;
+        }
+        let (state, error) = match full {
+            FullRankingStatus::Pending(generation) => {
+                running.awaited_play_ir = Some(generation);
+                (PlayIrState::Loading, PlayIrError::None)
+            }
+            FullRankingStatus::Ready => (PlayIrState::Ready, PlayIrError::None),
+            FullRankingStatus::Failed(Some(error)) => (PlayIrState::Failed, error),
+            FullRankingStatus::Failed(None) | FullRankingStatus::NotRequested => return,
+        };
+        let at = (state != PlayIrState::Loading).then(|| self.play_elapsed_time());
+        running.play_ir.status =
+            play_ir_status(state, error, at, self.boot.profile_config.ui.locale());
+    }
+
     pub(super) fn install_active_play(
         &mut self,
         chart_id: i64,
         mut active_play: StartedInputPlaySession,
     ) {
         let chart_sha256 = active_play.running.session.chart.identity.file_sha256;
-        active_play.running.play_ir = self.play_ir_display_for_running(&active_play.running);
-        // 一覧はここで固定する。全件の取得が間に合っていなければ、待たずに選曲の一覧のまま始め、
-        // 取得中の通信はやめる（プレイ中は通信しない）。
-        self.select.select_ir.cancel_full_ranking();
+        self.install_play_ir(&mut active_play.running, chart_sha256);
         let privacy = &mut active_play.running.ir_privacy;
         if let Some(course) = &mut self.play.active_course {
             if let Some(entry) = course.ir_charts.get_mut(course.current_index) {

@@ -1,4 +1,6 @@
 use super::*;
+use crate::i18n::AppLocale;
+use bmz_core::time::TimeUs;
 
 impl SelectIrRanking {
     /// 選択中のrianIRライバルだけを全曲キャッシュする。切り替え直後は
@@ -268,10 +270,12 @@ impl SelectIrRanking {
 
     /// 曲を決めて読み込んでいる間に、プレイ用のIR一覧を全件取り始める。
     /// `preload` はpreloadごとの通し番号で、同じ番号では1回しか要求しない（失敗しても繰り返さない）。
-    /// 番号が変わる（曲を決め直す・リトライ）たびに取り直し、記録の更新後の一覧を使う。
+    /// 番号が変わる（曲を決め直す・リトライ）と取り直し、記録の更新後の一覧を使う。
+    /// ただし同じ譜面の取得中はそれを続け、クイックリトライ
+    /// （[`Self::reuse_full_ranking_for_retry`]）では届いた一覧も使い回す。
     ///
-    /// 選曲の取得（上位200件）とは別に持ち、プレイ開始時に間に合っていれば全件、
-    /// 間に合っていなければ選曲の一覧を使う。プレイ開始は待たない。プレイ中は呼ばない。
+    /// 選曲の取得（上位200件）とは別に持つ。プレイ開始は待たない。開始時に取得中なら、
+    /// 届いた一覧をプレイ中に1回だけ差し替える（[`Self::deliver_full_ranking`]）。
     #[allow(clippy::too_many_arguments)]
     pub fn request_full_ranking(
         &mut self,
@@ -302,6 +306,13 @@ impl SelectIrRanking {
             return;
         }
         self.full_requested = Some((preload, sha256));
+        let reuse = std::mem::take(&mut self.full_reuse_requested);
+        let failed = self.full_failed.take().is_some_and(|(chart, _)| chart == sha256);
+        if self.full_in_flight.as_ref().is_some_and(|flight| flight.sha256 == sha256)
+            || (reuse && !failed && self.full_cache.contains_key(&sha256))
+        {
+            return;
+        }
         // 前のpreloadの取得は、結果を使わないので通信ごと止める。
         if let Some(flight) = self.full_in_flight.take() {
             flight.abort.abort();
@@ -347,20 +358,84 @@ impl SelectIrRanking {
             }
             match result {
                 Ok(ranking) => {
-                    self.full_cache
-                        .insert(sha256, FullRanking { ranking, completed_at: Instant::now() });
+                    self.full_cache.insert(
+                        sha256,
+                        FullRanking { ranking, completed_at: Instant::now(), generation },
+                    );
                 }
                 // 失敗しても前の全件一覧は残す（使うかは選曲の一覧との新しさで決まる）。
-                Err(error) => tracing::debug!(%error, "full IR ranking fetch failed"),
+                Err(error) => {
+                    tracing::debug!(%error, "full IR ranking fetch failed");
+                    self.full_failed = Some((sha256, play_ir_failure(&error)));
+                }
             }
         }
     }
 
-    /// プレイが始まったら、取得中の全件要求を止める（プレイ中はIRへ通信しない）。
+    /// 取得中の全件要求を止める。プレイの終了・中断と、条件の変更で呼ぶ。
     pub fn cancel_full_ranking(&mut self) {
+        self.full_reuse_requested = false;
         if let Some(flight) = self.full_in_flight.take() {
             flight.abort.abort();
         }
+    }
+
+    /// クイックリトライで、次の要求を取り直さずに済ませる。
+    pub fn reuse_full_ranking_for_retry(&mut self) {
+        self.full_reuse_requested = true;
+    }
+
+    /// このプレイ（`preload` と譜面）の全件取得の状態。届いているぶんは先に取り込む。
+    pub fn full_ranking_status(&mut self, preload: u64, sha256: [u8; 32]) -> FullRankingStatus {
+        self.drain_full_fetches();
+        if self.full_requested != Some((preload, sha256)) {
+            return FullRankingStatus::NotRequested;
+        }
+        if let Some(flight) = self.full_in_flight.as_ref().filter(|f| f.sha256 == sha256) {
+            return FullRankingStatus::Pending(flight.generation);
+        }
+        match self.full_failed {
+            Some((chart, error)) if chart == sha256 => FullRankingStatus::Failed(error),
+            _ if self.full_cache.contains_key(&sha256) => FullRankingStatus::Ready,
+            _ => FullRankingStatus::NotRequested,
+        }
+    }
+
+    /// 開始時に取得中だった世代 `awaited` が終わっていたら、`shown` の一覧と状態を更新する。
+    /// 失敗・中止なら一覧はそのまま。`awaited` を空にするので、更新は1回だけ。通信はしない。
+    /// `at` はプレイ画面の経過時間で、スキンのタイマーの起点になる。
+    pub fn deliver_full_ranking(
+        &mut self,
+        sha256: [u8; 32],
+        awaited: &mut Option<u64>,
+        shown: &mut PlayIrDisplay,
+        at: TimeUs,
+        locale: AppLocale,
+    ) {
+        let Some(generation) = *awaited else {
+            return;
+        };
+        self.drain_full_fetches();
+        if self.full_in_flight.as_ref().is_some_and(|flight| flight.generation == generation) {
+            return;
+        }
+        *awaited = None;
+        if let Some(full) =
+            self.full_cache.get(&sha256).filter(|full| full.generation == generation)
+        {
+            shown.ranking = Some(full.ranking.clone());
+            shown.status = play_ir_status(PlayIrState::Ready, PlayIrError::None, Some(at), locale);
+            return;
+        }
+        // 別の要求に置き換わった場合は「そのほか」の失敗にする。
+        let error = match self.full_failed {
+            Some((chart, error)) if chart == sha256 => error,
+            _ => Some(PlayIrError::Other),
+        };
+        shown.status = match error {
+            Some(error) => play_ir_status(PlayIrState::Failed, error, Some(at), locale),
+            None => PlayIrStatus::default(),
+        };
     }
 
     fn start_chart_fetch(

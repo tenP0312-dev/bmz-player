@@ -149,7 +149,7 @@ pub async fn ensure_fresh_credentials(
 ) -> Result<IrStoredCredentials> {
     let _guard = CREDENTIAL_REFRESH_LOCK.lock().await;
     let Some(credentials) = load_credentials(profile_root, provider_key, base_url)? else {
-        bail!("not signed in to IR provider '{provider_key}'; run `bmz ir login` first");
+        return Err(crate::ir::http_error::IrSignInRequired(provider_key.to_string()).into());
     };
     if crate::ir::bokutachi::is_provider(provider_key) || !credentials.needs_refresh(now) {
         return Ok(credentials);

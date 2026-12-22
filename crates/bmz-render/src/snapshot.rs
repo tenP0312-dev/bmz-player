@@ -432,7 +432,11 @@ pub struct PlayIrRankingEntry {
     pub is_self: bool,
 }
 
-/// The IR list taken from the Select cache when the play started. Fixed for the whole play.
+/// The IR list a play shows. It may be replaced once during the play, when the full list
+/// requested before the start arrives.
+///
+/// Dropping a long list only hands its rows to a release thread, so the holder of the last
+/// `Arc` (which may be a time critical thread) does not free them one by one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlayIrRanking {
     /// In IR order, best first.
@@ -452,6 +456,10 @@ impl PlayIrRanking {
         let mut others_ex_desc: Vec<u32> =
             entries.iter().filter(|entry| !entry.is_self).map(|entry| entry.ex_score).collect();
         others_ex_desc.sort_unstable_by(|left, right| right.cmp(left));
+        if entries.len() >= RELEASE_LATER_ROWS {
+            // Start the thread here, so that no drop has to.
+            release_thread();
+        }
         Self { entries, total, self_registered, others_ex_desc }
     }
 
@@ -480,6 +488,40 @@ impl PlayIrRanking {
     }
 }
 
+/// Lists at least this long are freed on the release thread.
+const RELEASE_LATER_ROWS: usize = 1_000;
+
+type ReleasedRows = (Vec<PlayIrRankingEntry>, Vec<u32>);
+
+/// `None` when the thread could not be started; the rows are then freed in place.
+fn release_thread() -> Option<&'static std::sync::mpsc::Sender<ReleasedRows>> {
+    static SENDER: std::sync::OnceLock<Option<std::sync::mpsc::Sender<ReleasedRows>>> =
+        std::sync::OnceLock::new();
+    SENDER
+        .get_or_init(|| {
+            let (sender, receiver) = std::sync::mpsc::channel::<ReleasedRows>();
+            std::thread::Builder::new()
+                .name("bmz-ir-release".to_string())
+                .spawn(move || receiver.into_iter().for_each(drop))
+                .ok()
+                .map(|_| sender)
+        })
+        .as_ref()
+}
+
+impl Drop for PlayIrRanking {
+    fn drop(&mut self) {
+        if self.entries.len() >= RELEASE_LATER_ROWS
+            && let Some(sender) = release_thread()
+        {
+            let rows =
+                (std::mem::take(&mut self.entries), std::mem::take(&mut self.others_ex_desc));
+            // A failed send returns the rows, which are then freed here.
+            let _ = sender.send(rows);
+        }
+    }
+}
+
 /// A final EX scaled linearly to the progress `past_notes / total_notes`.
 pub fn project_ex_at_progress(final_ex: u32, past_notes: u32, total_notes: u32) -> u32 {
     if total_notes == 0 {
@@ -497,18 +539,55 @@ pub struct PlayGhostTarget {
     pub ex_score: u32,
 }
 
-/// Everything a play passes to skins from the IR list and the ghost settings. Built once
-/// when the play starts and carried unchanged to every frame.
+/// Where the play's IR list stands. The discriminants are the values of number 20702.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlayIrState {
+    /// No IR for this play.
+    #[default]
+    Off = 0,
+    Loading = 1,
+    Ready = 2,
+    Failed = 3,
+}
+
+/// Why the fetch failed. The discriminants are the values of number 20703. Nothing else of
+/// the error reaches a skin.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlayIrError {
+    #[default]
+    None = 0,
+    /// Unreachable or timed out.
+    Network = 1,
+    /// Signing in is needed.
+    Auth = 2,
+    Busy = 3,
+    Other = 4,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayIrStatus {
+    pub state: PlayIrState,
+    pub error: PlayIrError,
+    /// Built on the window thread when the state changes; frames only share it.
+    pub message: Option<std::sync::Arc<str>>,
+    /// Play scene time at which `Ready` or `Failed` began. `None` before the play starts.
+    pub resolved_at: Option<TimeUs>,
+}
+
+/// Everything a play passes to skins from the IR list and the ghost settings. Built when
+/// the play starts; only `ranking` and `status` may change afterwards, once.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlayIrDisplay {
     pub ranking: Option<std::sync::Arc<PlayIrRanking>>,
     pub ghosts: [Option<PlayGhostTarget>; 2],
+    pub status: PlayIrStatus,
 }
 
 impl PlayIrDisplay {
     pub fn apply_to_snapshot(&self, snapshot: &mut RenderSnapshot) {
         snapshot.play_ir_ranking.clone_from(&self.ranking);
         snapshot.play_ghost_targets.clone_from(&self.ghosts);
+        snapshot.play_ir_status.clone_from(&self.status);
     }
 }
 
@@ -662,6 +741,7 @@ pub struct RenderSnapshot {
     pub play_ir_ranking: Option<std::sync::Arc<PlayIrRanking>>,
     /// Ghost 2 / ghost 3 targets (BMZ extension).
     pub play_ghost_targets: [Option<PlayGhostTarget>; 2],
+    pub play_ir_status: PlayIrStatus,
     pub judge_timing_offset_ms: i32,
     pub judge_timing_auto_adjust: bool,
     /// beatoraja `NUMBER_MAINBPM` (92) 用の代表 BPM。

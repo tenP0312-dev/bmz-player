@@ -151,8 +151,11 @@ pub struct RunningPlaySession {
     pub best_ghost: Option<Vec<u8>>,
     /// スコアグラフが採用した EX SCORE と表示名。プレイ中に IR 取得で確定する場合がある。
     pub effective_target: Option<ResolvedTarget>,
-    /// IR一覧とゴースト2 / 3の対象。プレイ開始時に固定する。
+    /// IR一覧とゴースト2 / 3の対象。プレイ開始時に決め、一覧だけは開始時に取得中だった全件が
+    /// 届いたら1回差し替える。表示はここを読む（判定スレッドの持つ写しは上書きされる）。
     pub play_ir: bmz_render::snapshot::PlayIrDisplay,
+    /// 開始時に取得中だった全件要求の世代。届くか失敗したら `None`。
+    pub awaited_play_ir: Option<u64>,
     /// 実譜面と実スコアキーが確定してから EX 目標値を解決するための設定値。
     pub target_option: TargetOption,
     pub applied_arrange: AppliedArrange,
@@ -601,6 +604,7 @@ pub fn open_prepared_play_audio(
         best_ghost: None,
         effective_target,
         play_ir: Default::default(),
+        awaited_play_ir: None,
         target_option: prepared.target_option,
         applied_arrange: prepared.applied_arrange,
         practice_mode: prepared.practice_mode,

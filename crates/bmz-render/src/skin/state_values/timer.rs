@@ -1,4 +1,5 @@
 use super::*;
+use crate::snapshot::PlayIrState;
 
 /// Timer of an image / value / floatvalue object: a Lua `timer` function wins over the id.
 pub(in crate::skin) fn object_timer_elapsed_ms(
@@ -10,6 +11,14 @@ pub(in crate::skin) fn object_timer_elapsed_ms(
         return elapsed;
     }
     skin_timer_elapsed_ms(timer, state)
+}
+
+/// Time since the IR list became `wanted`. `elapsed_ms` is the Play scene time.
+fn play_ir_timer(state: &SkinDrawState, wanted: PlayIrState) -> Option<i32> {
+    let status = &state.play_ir_status;
+    let start = status.resolved_at.filter(|_| state.play_screen && status.state == wanted)?;
+    let start = (start.0 / 1_000).clamp(0, i64::from(i32::MAX)) as i32;
+    Some(state.elapsed_ms.saturating_sub(start).max(0))
 }
 
 pub(super) fn skin_timer_elapsed_ms(timer: Option<i32>, state: &SkinDrawState) -> Option<i32> {
@@ -57,6 +66,8 @@ pub(super) fn skin_timer_elapsed_ms(timer: Option<i32>, state: &SkinDrawState) -
         }
         Some(SKIN_TIMER_BMZ_CHART_TEXT_EVENT) => state.chart_text_event_ms,
         Some(SKIN_TIMER_BMZ_CHART_MISS_TEXT) => state.chart_miss_text_ms,
+        Some(SKIN_TIMER_BMZ_PLAY_IR_READY) => play_ir_timer(state, PlayIrState::Ready),
+        Some(SKIN_TIMER_BMZ_PLAY_IR_FAILED) => play_ir_timer(state, PlayIrState::Failed),
         Some(150) => state.result_graph_begin_ms,
         Some(151) => state.result_graph_end_ms,
         Some(152) => state.result_update_score_ms,

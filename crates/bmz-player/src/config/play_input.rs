@@ -62,6 +62,9 @@ mod tests {
             gamepad2: GamepadScratchConfig::default(),
             analog_ticks_per_scroll: 3,
             analog_scroll: true,
+            mouse_scratch: Default::default(),
+            mouse_scratch_distance: crate::config::profile_config::default_mouse_scratch_distance(),
+            mouse_scratch_stop_ms: crate::config::profile_config::default_mouse_scratch_stop_ms(),
             lane_cover_step: crate::config::profile_config::default_lane_cover_step(),
             lane_cover_hold_delay_ms:
                 crate::config::profile_config::default_lane_cover_hold_delay_ms(),
@@ -108,6 +111,9 @@ mod tests {
             gamepad2: GamepadScratchConfig::default(),
             analog_ticks_per_scroll: 3,
             analog_scroll: true,
+            mouse_scratch: Default::default(),
+            mouse_scratch_distance: crate::config::profile_config::default_mouse_scratch_distance(),
+            mouse_scratch_stop_ms: crate::config::profile_config::default_mouse_scratch_stop_ms(),
             lane_cover_step: crate::config::profile_config::default_lane_cover_step(),
             lane_cover_hold_delay_ms:
                 crate::config::profile_config::default_lane_cover_hold_delay_ms(),
@@ -296,6 +302,9 @@ mod tests {
             gamepad2: GamepadScratchConfig::default(),
             analog_ticks_per_scroll: 3,
             analog_scroll: true,
+            mouse_scratch: Default::default(),
+            mouse_scratch_distance: crate::config::profile_config::default_mouse_scratch_distance(),
+            mouse_scratch_stop_ms: crate::config::profile_config::default_mouse_scratch_stop_ms(),
             lane_cover_step: crate::config::profile_config::default_lane_cover_step(),
             lane_cover_hold_delay_ms:
                 crate::config::profile_config::default_lane_cover_hold_delay_ms(),

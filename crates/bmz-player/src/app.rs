@@ -196,6 +196,7 @@ mod app_support;
 mod arena_flow;
 mod front_menu;
 mod front_menu_ir;
+mod mouse_scratch;
 mod startup_diagnostics;
 mod system_button;
 use startup_diagnostics::StartupPhase;
@@ -960,6 +961,7 @@ struct WinitApp {
     jobs: AppJobs,
     integrations: IntegrationRuntimeState,
     screenshots: screenshot::ScreenshotRuntime,
+    mouse_scratch: mouse_scratch::MouseScratchRuntime,
     smoke: SmokeRuntime,
     skin: SkinRuntimeState,
     audio: AppAudioRuntimeState,

@@ -162,6 +162,7 @@ impl SettingsEntryId {
 
     pub const INPUT_ENTRIES: &'static [Self] = &[
         Self::SelectInputMode,
+        Self::SeparateNumpad,
         Self::AnalogScratch1P,
         Self::AnalogScratchSensitivity1P,
         Self::AnalogScratchThreshold1P,
@@ -343,6 +344,7 @@ impl SettingsEntryId {
             Self::AnalogScratchRotationScale2P => "2P ANALOG ROTATION SCALE",
             Self::AnalogTicksPerScroll => "ANALOG SCROLL",
             Self::AnalogScrollEnabled => "ANALOG SCROLL SWITCH",
+            Self::SeparateNumpad => "SEPARATE NUMPAD",
             Self::LaneCoverStep => "LANE COVER STEP",
             Self::LaneCoverHoldDelayMs => "LANE COVER HOLD DELAY",
             Self::LaneCoverHoldStep => "LANE COVER HOLD STEP",
@@ -524,6 +526,7 @@ impl SettingsEntryId {
             }
             Self::AnalogTicksPerScroll => "settings-entry-description-analog-ticks-per-scroll",
             Self::AnalogScrollEnabled => "settings-entry-description-analog-scroll-enabled",
+            Self::SeparateNumpad => "settings-entry-description-separate-numpad",
             Self::LaneCoverStep => "settings-entry-description-lane-cover-step",
             Self::LaneCoverHoldDelayMs => "settings-entry-description-lane-cover-hold-delay-ms",
             Self::LaneCoverHoldStep => "settings-entry-description-lane-cover-hold-step",

@@ -209,6 +209,7 @@ pub fn default_profile_input() -> ProfileInputConfig {
         gamepad2: GamepadScratchConfig::default(),
         analog_ticks_per_scroll: 3,
         analog_scroll: true,
+        separate_numpad: false,
         lane_cover_step: crate::config::profile_config::default_lane_cover_step(),
         lane_cover_hold_delay_ms: crate::config::profile_config::default_lane_cover_hold_delay_ms(),
         lane_cover_hold_step: crate::config::profile_config::default_lane_cover_hold_step(),

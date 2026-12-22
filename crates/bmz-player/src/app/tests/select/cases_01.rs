@@ -390,6 +390,47 @@ fn select_action_maps_collection_keys() {
 }
 
 #[test]
+fn separated_numpad_key_runs_only_its_assigned_function() {
+    let mut input = crate::config::play_input::default_profile_input();
+    apply_play_binding(
+        &mut input,
+        KeyMode::K7,
+        KeyBindingTarget::Action {
+            action: InputActionConfig::Screenshot,
+            slot: KeyBindingSlot::KeyboardSecondary,
+        },
+        "Numpad4",
+    )
+    .unwrap();
+    let press = |keys: &SceneInputResolver, code| {
+        select_action(PhysicalKey::Code(code), ElementState::Pressed, false, keys)
+    };
+
+    // OFF（既定）では、今までどおりテンキーと数字キーは同じキー。
+    let same = SceneInputResolver::from_profile(&input);
+    for code in [KeyCode::Digit4, KeyCode::Numpad4] {
+        assert!(
+            resolve_named(&same, if code == KeyCode::Digit4 { "4" } else { "Numpad4" })
+                .has_shortcut(InputActionConfig::Screenshot)
+        );
+        assert_eq!(press(&same, code), Some(SelectAction::ReplayCycle));
+    }
+
+    input.separate_numpad = true;
+    assert_eq!(input.separated_numpad_keys(), ["Numpad4"]);
+    let separated = SceneInputResolver::from_profile(&input);
+    let numpad = resolve_named(&separated, "Numpad4");
+    assert!(numpad.has_shortcut(InputActionConfig::Screenshot));
+    assert!(!numpad.has_shortcut(InputActionConfig::SelectReplayCycle));
+    assert_eq!(numpad.standard(), None, "数字キーの固定操作もしない");
+    let digit = resolve_named(&separated, "4");
+    assert!(!digit.has_shortcut(InputActionConfig::Screenshot));
+    assert_eq!(press(&separated, KeyCode::Digit4), Some(SelectAction::ReplayCycle));
+    // 割り当ての無いテンキーは数字キーと同じまま。
+    assert_eq!(press(&separated, KeyCode::Numpad5), Some(SelectAction::ReplayPlay));
+}
+
+#[test]
 fn select_action_maps_configurable_shortcuts() {
     let keys = default_select_keys();
     for (key, expected) in [

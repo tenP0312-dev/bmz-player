@@ -1600,3 +1600,17 @@ fn visual_offset_auto_adjust_restore_defaults_off_and_roundtrips() {
     let decoded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
     assert!(decoded.judge.visual_offset_auto_adjust_restore);
 }
+
+#[test]
+fn separate_numpad_is_off_by_default_and_for_existing_profiles() {
+    let profile = ProfileConfig::new_default("default", "Default", 0);
+    assert!(!profile.input.separate_numpad);
+    assert!(profile.input.separated_numpad_keys().is_empty());
+    let mut legacy = toml::Value::try_from(&profile).unwrap();
+    legacy["input"].as_table_mut().unwrap().remove("separate_numpad");
+    let loaded: ProfileConfig = legacy.try_into().unwrap();
+    assert!(!loaded.input.separate_numpad);
+    assert_eq!(numpad_digit("Numpad0"), Some("0"));
+    assert_eq!(numpad_digit("NumpadEnter"), None);
+    assert_eq!(numpad_digit("0"), None);
+}

@@ -1111,6 +1111,14 @@ define_settings! {
         },
         format: |profile| format_bool_on_off(profile.input.analog_scroll),
     }
+    SeparateNumpad(bool) {
+        value: [field input.separate_numpad],
+        adjust: |profile, _delta| {
+            profile.input.separate_numpad = !profile.input.separate_numpad;
+            true
+        },
+        format: |profile| format_bool_on_off(profile.input.separate_numpad),
+    }
     LaneCoverStep(u32) {
         value: [field input.lane_cover_step],
         adjust: |profile, delta| adjust_u32(

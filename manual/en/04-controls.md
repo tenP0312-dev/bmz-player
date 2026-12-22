@@ -40,6 +40,8 @@ Example: `20261105_203045_123_LEVEL12_Song_[ANOTHER]_Hard.png`.
 
 Turn on **Screenshot sound** in Settings → **Integrations** to play a sound when you take a screenshot (off by default). Change the volume with **Screenshot sound volume**. The sound is `screenshot.wav` in the system sound set; nothing plays if it is missing.
 
+To give numpad keys their own functions, turn on **Separate the numpad from number keys** in Settings → **Input**, then assign them in Key Config. Unassigned numpad keys work like the number keys.
+
 ## Title and mode select
 
 When you start BMZ Player, the title screen comes first, then mode select.

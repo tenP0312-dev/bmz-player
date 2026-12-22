@@ -407,6 +407,7 @@ impl WinitApp {
             && !in_settings_stack(&self.select.folder_stack)
             && pressed
             && !repeat
+            && !self.separated_numpad_typing(event)
             && let Some(action) = configurable_select_shortcut_action(&control)
             && (action != SelectAction::ExportVideo
                 || (!self.select.search.is_active() && self.select.course_builder.is_none()))

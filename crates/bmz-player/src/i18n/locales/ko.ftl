@@ -291,6 +291,14 @@ chart-tools-encoder-auto = 자동(기본값)
 chart-tools-encoder-software = 소프트웨어(CPU)
 chart-tools-field-bitrate = 비트레이트
 chart-tools-bitrate-hint = 기본값
+chart-tools-field-max-size = 파일 크기
+chart-tools-max-size = 동영상을 이 크기 이하로 만듭니다(1MB = 1,000,000바이트). H.264로 변환하며, 필요하면 해상도·FPS·오디오 비트레이트를 낮춥니다. 비트레이트 지정, H.265, AV1과 함께 사용할 수 없습니다.
+chart-tools-size-none = 제한 없음
+chart-tools-size-discord = Discord 무료 ({$mb}MB)
+chart-tools-size-discord-nitro = Discord Nitro Basic ({$mb}MB)
+chart-tools-size-custom = MB로 지정
+chart-tools-max-size-conflict = 파일 크기 지정은 비트레이트 지정이나 H.265 / AV1과 함께 사용할 수 없습니다. 비트레이트를 비우고 코덱을 H.264로 설정하세요.
+chart-tools-fitting-size = 파일 크기를 맞추는 중
 chart-tools-ffmpeg-hint = PATH의 ffmpeg
 chart-tools-ffmpeg-options-count = FFmpeg 추가 인수({ $count }개 지정)
 chart-tools-field-video-args = 동영상 인코딩

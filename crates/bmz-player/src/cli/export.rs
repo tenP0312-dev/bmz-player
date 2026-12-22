@@ -5,6 +5,9 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_VIDEO_OUTPUT: &str = "{table} {title} {subtitle}.mp4";
+/// Discord's upload limits in MB, offered as `--max-size` presets. Discord changes them.
+pub(crate) const DISCORD_FREE_MAX_SIZE_MB: &str = "20";
+pub(crate) const DISCORD_NITRO_BASIC_MAX_SIZE_MB: &str = "50";
 
 pub(crate) fn resolve_video_output(
     path: &Path,
@@ -115,6 +118,9 @@ pub struct VideoExportOptions {
     pub codec: VideoCodec,
     pub encoder: VideoEncoder,
     pub bitrate_kbps: Option<u32>,
+    /// 出力ファイルの上限（1MB = 1,000,000 バイト）。指定すると H.264 に収まるよう変換する。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_size_mb: Option<u32>,
     pub ffmpeg: PathBuf,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ffmpeg_video_args: Vec<String>,
@@ -245,6 +251,25 @@ pub(crate) fn parse_ffmpeg_args(flag: &str, value: &str) -> Result<Vec<String>> 
     Ok(args)
 }
 
+pub(crate) fn parse_max_size_mb(value: &str) -> Result<u32> {
+    let mb = value.parse::<u32>().context("--max-size requires a whole number of MB")?;
+    ensure!((1..=100_000).contains(&mb), "--max-size must be 1..=100000 MB");
+    Ok(mb)
+}
+
+/// The size fit writes H.264 and chooses the bitrate itself.
+pub(crate) fn check_max_size_options(
+    max_size_mb: Option<u32>,
+    codec: VideoCodec,
+    has_bitrate: bool,
+) -> Result<()> {
+    if max_size_mb.is_some() {
+        ensure!(!has_bitrate, "--max-size cannot be used with --bitrate");
+        ensure!(codec == VideoCodec::H264, "--max-size writes H.264; remove --codec h265/av1");
+    }
+    Ok(())
+}
+
 pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
     ensure!(args.first().is_some_and(|s| s == "video"), "Use: export video PATH -o OUTPUT.mp4");
     let mut options = VideoExportOptions {
@@ -262,6 +287,7 @@ pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
         codec: VideoCodec::default(),
         encoder: VideoEncoder::default(),
         bitrate_kbps: None,
+        max_size_mb: None,
         ffmpeg: "ffmpeg".into(),
         ffmpeg_video_args: Vec::new(),
         ffmpeg_audio_args: Vec::new(),
@@ -336,6 +362,7 @@ pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
                 ensure!((1..=1_000_000).contains(&kbps), "--bitrate must be 1..=1000000 kbps");
                 options.bitrate_kbps = Some(kbps);
             }
+            "--max-size" => options.max_size_mb = Some(parse_max_size_mb(value)?),
             "--seed" => options.seed = Some(value.parse()?),
             _ => bail!("unknown export option: {flag}"),
         }
@@ -354,6 +381,7 @@ pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
             && options.height.is_multiple_of(2),
         "resolution must have even dimensions between 2 and 8192"
     );
+    check_max_size_options(options.max_size_mb, options.codec, options.bitrate_kbps.is_some())?;
     ensure!(
         options.replay_slot.is_none() || options.seed.is_none(),
         "replay seed cannot be overridden"
@@ -397,6 +425,16 @@ mod tests {
         assert_eq!(fps.samples(2), 1601);
     }
     #[test]
+    fn max_size_is_optional_and_allows_h264() {
+        let parsed = |args: &str| {
+            parse(&args.split_whitespace().map(str::to_string).collect::<Vec<_>>()).unwrap()
+        };
+        assert_eq!(parsed("video c.bms").max_size_mb, None);
+        let options = parsed("video c.bms --max-size=20 --codec h264");
+        assert_eq!(options.max_size_mb, Some(20));
+    }
+
+    #[test]
     fn rejects_invalid_arguments() {
         for input in [
             "video c.bms -o a.mp4 --fps 0",
@@ -407,6 +445,11 @@ mod tests {
             "video c.bms --codec vp9",
             "video c.bms --encoder unknown",
             "video c.bms --bitrate 0",
+            "video c.bms --max-size 0",
+            "video c.bms --max-size 9.5",
+            "video c.bms --max-size 20 --bitrate 8000",
+            "video c.bms --max-size 20 --codec h265",
+            "video c.bms --max-size 20 --codec av1",
             "video c.bms -o a.mp4 --tail-seconds 3",
         ] {
             assert!(

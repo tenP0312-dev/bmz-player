@@ -291,6 +291,14 @@ chart-tools-encoder-auto = 自動（既定）
 chart-tools-encoder-software = ソフトウェア（CPU）
 chart-tools-field-bitrate = ビットレート
 chart-tools-bitrate-hint = 既定
+chart-tools-field-max-size = ファイルサイズ
+chart-tools-max-size = 動画をこの大きさ以下にします（1MB = 1,000,000バイト）。H.264 に変換し、足りないときは解像度・FPS・音声のビットレートを下げます。ビットレート指定、H.265、AV1 とは同時に使えません。
+chart-tools-size-none = 指定なし
+chart-tools-size-discord = Discord 無料（{$mb}MB）
+chart-tools-size-discord-nitro = Discord Nitro Basic（{$mb}MB）
+chart-tools-size-custom = MB で指定
+chart-tools-max-size-conflict = ファイルサイズの指定は、ビットレート指定や H.265 / AV1 と同時に使えません。ビットレートを空欄にし、コーデックを H.264 にしてください。
+chart-tools-fitting-size = サイズを合わせています
 chart-tools-ffmpeg-hint = PATH上のffmpeg
 chart-tools-ffmpeg-options-count = FFmpegの追加引数（{ $count }件を指定）
 chart-tools-field-video-args = 映像エンコード

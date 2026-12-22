@@ -74,6 +74,10 @@ pub use export::{
     DEFAULT_VIDEO_OUTPUT, ExportJudgePlugin, FrameRate, VideoCodec, VideoEncoder,
     VideoExportOptions,
 };
+pub(crate) use export::{
+    DISCORD_FREE_MAX_SIZE_MB, DISCORD_NITRO_BASIC_MAX_SIZE_MB, check_max_size_options,
+    parse_max_size_mb,
+};
 pub(crate) use export::{ffmpeg_option_names, parse_ffmpeg_args};
 pub mod audio_probe;
 mod ir;

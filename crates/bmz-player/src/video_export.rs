@@ -26,6 +26,7 @@ mod media;
 mod prepare;
 pub(crate) mod queued;
 mod simulation;
+mod size_fit;
 mod timing;
 #[cfg(windows)]
 mod worker;
@@ -368,9 +369,14 @@ fn run_attempt(
             serde_json::json!(format!("{:?}", simulation.prepared.play.session.score));
     }
     phases.frames = started.elapsed();
-    timing::ExportTiming::measure(&mut phases.finish, || {
-        encoder.finish(options, output, metadata.as_ref())
+    let duration =
+        (options.fps.time_us(frame) as f64 / 1_000_000.0).max(simulation.cursor as f64 / 48_000.0);
+    let fitted = timing::ExportTiming::measure(&mut phases.finish, || {
+        encoder.finish(options, output, metadata, duration)
     })?;
+    if let Some(fitted) = fitted {
+        crate::stdio::stderr_line(format_args!("Video size: {}", fitted.summary()));
+    }
     crate::stdio::stderr_line(format_args!("Exported {} ({frame} frames)", output.display()));
     crate::stdio::stderr_line(format_args!("{}", phases.summary()));
     Ok(())

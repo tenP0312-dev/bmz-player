@@ -1,7 +1,7 @@
 //! The video export page of the BMZ menu: the chart to export, cards for the
 //! output, video and play options, and an action bar that stays below them.
 
-use super::{ExportStatus, VideoExportPanel, output_path};
+use super::{ExportStatus, VideoExportPanel, output_path, progress_detail};
 use crate::ui::{settings_navigation::setting_help_with, widgets};
 use crate::{
     cli, config::profile_config::ProfileConfig, i18n::Localizer, paths::AppPaths,
@@ -17,8 +17,10 @@ pub(super) enum Words {
     Key(&'static str),
     Plain(&'static str),
     Replay(u32),
+    /// A file size preset; the catalog entry shows its `$mb`.
+    Preset(&'static str, &'static str),
 }
-use Words::{Key, Plain, Replay};
+use Words::{Key, Plain, Preset, Replay};
 
 impl Words {
     fn get(self, text: Localizer) -> String {
@@ -26,6 +28,11 @@ impl Words {
             Key(key) => text.text(key),
             Plain(words) => words.to_owned(),
             Replay(slot) => tr!(text, "chart-tools-replay-slot", "slot" => slot),
+            Preset(key, mb) => {
+                let mut args = FluentArgs::new();
+                args.set("mb", mb);
+                text.format(key, &args)
+            }
         }
     }
 }
@@ -36,6 +43,8 @@ pub(super) enum Input {
     Text { hint: Words, unit: &'static str },
     /// One of the CLI values. An empty value leaves the option out.
     Choice { unset: Words, choices: &'static [(&'static str, Words)] },
+    /// `--max-size`: no limit, a preset, or a typed number of MB.
+    Size { choices: &'static [(&'static str, Words)] },
 }
 
 /// One `export video` option on the page.
@@ -78,7 +87,7 @@ const ARRANGE: &[(&str, Words)] = &[
     ("mf-random", Plain("MF-RANDOM")),
 ];
 
-pub(super) static VIDEO_FIELDS: [Field; 6] = [
+pub(super) static VIDEO_FIELDS: [Field; 7] = [
     text_field(
         "--resolution",
         Key("chart-tools-field-resolution"),
@@ -112,6 +121,23 @@ pub(super) static VIDEO_FIELDS: [Field; 6] = [
         label: Key("chart-tools-field-bitrate"),
         help: "chart-tools-bitrate",
         input: Input::Text { hint: Key("chart-tools-bitrate-hint"), unit: "kbps" },
+    },
+    Field {
+        flag: "--max-size",
+        label: Key("chart-tools-field-max-size"),
+        help: "chart-tools-max-size",
+        input: Input::Size {
+            choices: &[
+                (
+                    cli::DISCORD_FREE_MAX_SIZE_MB,
+                    Preset("chart-tools-size-discord", cli::DISCORD_FREE_MAX_SIZE_MB),
+                ),
+                (
+                    cli::DISCORD_NITRO_BASIC_MAX_SIZE_MB,
+                    Preset("chart-tools-size-discord-nitro", cli::DISCORD_NITRO_BASIC_MAX_SIZE_MB),
+                ),
+            ],
+        },
     },
     text_field("--ffmpeg", Plain("FFmpeg"), "chart-tools-ffmpeg", Key("chart-tools-ffmpeg-hint")),
 ];
@@ -495,6 +521,14 @@ impl VideoExportPanel {
                         }
                     }
                 });
+            if self.custom_size || !self.value("--max-size").is_empty() {
+                let conflict = !self.value("--bitrate").is_empty()
+                    || matches!(self.value("--codec"), "h265" | "av1");
+                if conflict {
+                    let color = ui.visuals().warn_fg_color;
+                    widgets::notice(ui, &text.text("chart-tools-max-size-conflict"), color);
+                }
+            }
             let count = self.count_set(&FFMPEG_FIELDS);
             let title = if count == 0 {
                 text.text("chart-tools-ffmpeg-options")
@@ -628,6 +662,50 @@ impl VideoExportPanel {
                     }
                 });
             }
+            Input::Size { choices } => {
+                let custom = &mut self.custom_size;
+                let none = text.text("chart-tools-size-none");
+                let typed = text.text("chart-tools-size-custom");
+                ui.horizontal(|ui| {
+                    let selected = if *custom {
+                        typed.clone()
+                    } else {
+                        choices
+                            .iter()
+                            .find(|(choice, _)| choice == value)
+                            .map_or_else(|| none.clone(), |(_, label)| label.get(text))
+                    };
+                    let combo_width = if *custom { width * 0.55 } else { width };
+                    egui::ComboBox::from_id_salt(field.flag)
+                        .width(combo_width)
+                        .selected_text(selected)
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(!*custom && value.is_empty(), &none).clicked() {
+                                *custom = false;
+                                value.clear();
+                            }
+                            for (choice, label) in choices {
+                                let chosen = !*custom && value == choice;
+                                if ui.selectable_label(chosen, label.get(text)).clicked() {
+                                    *custom = false;
+                                    (*choice).clone_into(value);
+                                }
+                            }
+                            if ui.selectable_label(*custom, &typed).clicked() && !*custom {
+                                *custom = true;
+                                value.clear();
+                            }
+                        });
+                    if *custom {
+                        ui.add(
+                            egui::TextEdit::singleline(value)
+                                .id_salt("video_export_max_size_mb")
+                                .desired_width(width * 0.2),
+                        );
+                        ui.weak("MB");
+                    }
+                });
+            }
             Input::Choice { unset, choices } => {
                 let unset = unset.get(text);
                 let selected = if value.is_empty() {
@@ -675,8 +753,11 @@ impl VideoExportPanel {
                             .show_percentage(),
                     );
                     let title = self.active.as_ref().map_or("", |chart| chart.title.as_str());
-                    let detail =
-                        if detail.is_empty() { text.text("chart-tools-running") } else { detail };
+                    let detail = if detail.is_empty() {
+                        text.text("chart-tools-running")
+                    } else {
+                        progress_detail(&detail, text)
+                    };
                     ui.label(title);
                     ui.weak(detail);
                 },
@@ -742,12 +823,12 @@ impl VideoExportPanel {
                     .on_hover_text(detail);
                 return None;
             }
-            ExportStatus::Exported(path) => {
-                ui.colored_label(
-                    widgets::success_color(ui),
-                    format!("✓ {}", text.text("chart-tools-exported-short")),
-                )
-                .on_hover_text(path);
+            ExportStatus::Exported(path, size) => {
+                let mut message = format!("✓ {}", text.text("chart-tools-exported-short"));
+                if let Some(size) = size {
+                    message = format!("{message} · {size}");
+                }
+                ui.colored_label(widgets::success_color(ui), message).on_hover_text(path);
                 let reveal = ui.small_button(text.text("chart-tools-reveal")).on_hover_text(path);
                 return reveal.clicked().then(|| PathBuf::from(path));
             }
@@ -920,7 +1001,7 @@ mod tests {
             action_error: Some(("chart-tools-start-failed", "Invalid FFmpeg argument".into())),
             ..Default::default()
         };
-        *panel.status.lock().unwrap() = ExportStatus::Exported("first.mp4".into());
+        *panel.status.lock().unwrap() = ExportStatus::Exported("first.mp4".into(), None);
         let paths = AppPaths::from_dirs("res".into(), "data".into(), "cache".into(), "logs".into());
         let profile = ProfileConfig::new_default("default", "Default", 0);
         let text = Localizer::new(crate::i18n::AppLocale::En);

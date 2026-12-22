@@ -173,6 +173,9 @@ Commands:
     --codec h264|h265|av1      Default: h264
     --encoder MODE             auto (default), software, nvenc, qsv, amf, videotoolbox, vaapi
     --bitrate KBPS             Target video bitrate in kbps; optional
+    --max-size MB              Keep the file within MB (1 MB = 1,000,000 bytes), e.g. 20 for Discord.
+                               Re-encodes to H.264 with libx264, lowering resolution/FPS if needed.
+                               Cannot be used with --bitrate or --codec h265/av1
     --replay-slot 1..4         Default: autoplay
     -B, --battle               Use the 5K/7K/24K battle skin and autoplay on both sides
     --seed N                   Reproducible autoplay arrangement and BMS branches

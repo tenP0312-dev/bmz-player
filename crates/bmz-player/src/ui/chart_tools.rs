@@ -28,6 +28,8 @@ mod page;
 #[derive(Default)]
 pub(crate) struct VideoExportPanel {
     values: HashMap<&'static str, String>,
+    /// 「ファイルサイズ」で「MB で指定」を選んでいる。
+    custom_size: bool,
     profile: Option<String>,
     overwrite: bool,
     metadata: bool,
@@ -111,7 +113,8 @@ enum ExportStatus {
         percent: u8,
         detail: String,
     },
-    Exported(String),
+    /// The published path, and the size line when `--max-size` was given.
+    Exported(String, Option<String>),
     Inspected(String),
     Error(String),
     Cancelled,
@@ -159,8 +162,12 @@ impl VideoExportPanel {
         let chart = self.active.as_ref()?;
         let message = match &*self.status.lock().unwrap() {
             ExportStatus::Running { .. } => return None,
-            ExportStatus::Exported(path) if !chart.inspect => {
-                Some(tr!(text, "chart-tools-exported", "path" => path.as_str()))
+            ExportStatus::Exported(path, size) if !chart.inspect => {
+                let message = tr!(text, "chart-tools-exported", "path" => path.as_str());
+                Some(match size {
+                    Some(size) => format!("{message}\n{size}"),
+                    None => message,
+                })
             }
             ExportStatus::Error(error) if !chart.inspect => {
                 tracing::warn!(%error, chart = %chart.title, "video export failed");
@@ -211,7 +218,7 @@ impl VideoExportPanel {
         if detail.is_empty() {
             ui.small(tr!(text, "chart-tools-running"));
         } else {
-            ui.small(detail);
+            ui.small(progress_detail(&detail, text));
         }
         ui.ctx().request_repaint_after(Duration::from_millis(250));
     }
@@ -241,6 +248,26 @@ impl VideoExportPanel {
         args
     }
 
+    fn value(&self, flag: &str) -> &str {
+        self.values.get(flag).map_or("", |value| value.trim())
+    }
+
+    /// Rejects file size settings before the export is queued.
+    fn check_size_options(&self) -> Result<()> {
+        let size = self.value("--max-size");
+        ensure!(!self.custom_size || !size.is_empty(), "enter the file size in MB (--max-size)");
+        if size.is_empty() {
+            return Ok(());
+        }
+        let codec = match self.value("--codec") {
+            "h265" => cli::VideoCodec::Hevc,
+            "av1" => cli::VideoCodec::Av1,
+            _ => cli::VideoCodec::H264,
+        };
+        let size = cli::parse_max_size_mb(size)?;
+        cli::check_max_size_options(Some(size), codec, !self.value("--bitrate").is_empty())
+    }
+
     pub(crate) fn start(
         &mut self,
         row: &SelectChartRow,
@@ -249,6 +276,7 @@ impl VideoExportPanel {
         inspect: bool,
     ) -> Result<()> {
         let chart = row.chart.as_ref().context("select a chart to export")?;
+        self.check_size_options()?;
         for field in &page::FFMPEG_FIELDS {
             if let Some(value) = self.values.get(field.flag) {
                 cli::parse_ffmpeg_args(field.flag, value)?;
@@ -290,6 +318,7 @@ impl VideoExportPanel {
         judge_plugin: Option<cli::ExportJudgePlugin>,
     ) -> Result<()> {
         ensure!((1..=4).contains(&replay_slot), "replay slot must be 1..4");
+        self.check_size_options()?;
         for field in &page::FFMPEG_FIELDS {
             if let Some(value) = self.values.get(field.flag) {
                 cli::parse_ffmpeg_args(field.flag, value)?;
@@ -508,6 +537,7 @@ fn run_export(
 
     let mut diagnostic = String::new();
     let mut encoder_name = None;
+    let mut video_size = None;
     let mut stderr = BufReader::new(child.stderr.take().expect("stderr is piped"));
     let mut line = Vec::new();
     let read_result = loop {
@@ -526,6 +556,14 @@ fn run_export(
                         *percent = 0;
                         detail.clear();
                         detail.push_str(name);
+                    }
+                } else if let Some(size) = line.strip_prefix(VIDEO_SIZE_LINE) {
+                    video_size = Some(size.to_owned());
+                } else if line.starts_with(FITTING_LINE) {
+                    if let ExportStatus::Running { percent, detail } = &mut *status.lock().unwrap()
+                    {
+                        *percent = 99;
+                        line.clone_into(detail);
                     }
                 } else if let Some((detail, percent)) = export_progress(line)
                     && let ExportStatus::Running { percent: last, detail: message } =
@@ -553,7 +591,21 @@ fn run_export(
     sent.context("could not send video export request")?;
     read_result.context("could not read BMZ Player output")?;
     let staged = workspace.as_ref().expect("export staging folder").path().join(STAGED_OUTPUT);
-    publish_queued_export(&staged, options, control)
+    Ok(match publish_queued_export(&staged, options, control)? {
+        ExportStatus::Exported(path, _) => ExportStatus::Exported(path, video_size),
+        status => status,
+    })
+}
+
+/// Lines the export process writes for `--max-size`.
+const VIDEO_SIZE_LINE: &str = "Video size: ";
+const FITTING_LINE: &str = "Fitting file size: ";
+
+fn progress_detail(detail: &str, text: Localizer) -> String {
+    match detail.strip_prefix(FITTING_LINE) {
+        Some(step) => format!("{} · {step}", text.text("chart-tools-fitting-size")),
+        None => detail.to_owned(),
+    }
 }
 
 fn publish_queued_export(
@@ -577,7 +629,7 @@ fn publish_queued_export(
     ensure_output_available(output_path, options.metadata, options.overwrite)?;
     let staged_metadata = options.metadata.then(|| staged.with_extension("export.json"));
     publication.publish(staged, staged_metadata.as_deref(), options.overwrite)?;
-    Ok(ExportStatus::Exported(output_path.display().to_string()))
+    Ok(ExportStatus::Exported(output_path.display().to_string(), None))
 }
 
 fn export_progress(line: &str) -> Option<(&str, u8)> {
@@ -642,7 +694,7 @@ mod tests {
             cli::VideoExportOptions { output: root.path().join("next.mp4"), ..options.clone() };
         let result =
             publish_queued_export(&staged, &next_options, &Mutex::new(ExportControl::default()));
-        assert!(matches!(result, Ok(ExportStatus::Exported(_))));
+        assert!(matches!(result, Ok(ExportStatus::Exported(..))));
         assert_eq!(std::fs::read_to_string(&next_options.output).unwrap(), "video");
         assert_eq!(
             std::fs::read_to_string(next_options.output.with_extension("export.json")).unwrap(),
@@ -816,7 +868,7 @@ mod tests {
         let third_args = form.args("third", Path::new("three.mp4"), false);
         form.values.insert("--ffmpeg-mux-args", "-metadata title=edited".into());
 
-        *form.status.lock().unwrap() = ExportStatus::Exported("one.mp4".into());
+        *form.status.lock().unwrap() = ExportStatus::Exported("one.mp4".into(), None);
         assert!(form.poll(text).unwrap().contains("one.mp4"));
         assert_eq!(form.active.as_ref().unwrap().sha256, [2; 32]);
         assert_eq!(form.pending[0].args, third_args);
@@ -1216,6 +1268,24 @@ mod tests {
             assert!(!trace.contains("unmap after failed lock"), "{fault}: {trace}");
             eprintln!("{fault} injection trace:\n{trace}");
         }
+    }
+
+    #[test]
+    fn file_size_settings_are_checked_before_queueing() {
+        let mut form = VideoExportPanel::default();
+        form.values.insert("--bitrate", "8000".into());
+        assert!(form.check_size_options().is_ok());
+        form.values.insert("--max-size", "20".into());
+        assert!(form.check_size_options().is_err());
+        form.values.remove("--bitrate");
+        assert!(form.check_size_options().is_ok());
+        assert!(form.args("default", Path::new("a.mp4"), false).contains(&"--max-size=20".into()));
+        form.values.insert("--codec", "av1".into());
+        assert!(form.check_size_options().is_err());
+        form.values.remove("--codec");
+        form.custom_size = true;
+        form.values.insert("--max-size", " ".into());
+        assert!(form.check_size_options().is_err());
     }
 
     #[test]

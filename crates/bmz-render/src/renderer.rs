@@ -21,7 +21,7 @@ use crate::bitmap_font::{BitmapFont, load_bitmap_font};
 use crate::plan::{
     Color, DrawCommand, DrawPlan, ImageSampling, MeshBlend, MeshBlendMode, MeshVertex, Point, Rect,
     RectBatchCache, RectBatchCacheKey, RectCommand, TextAlign, TextCaret, TextGradient, TextLayer,
-    TextOverflow, TextSegmentEnd, TextStyle, TextureId, UvRect,
+    TextOverflow, TextSegmentEnd, TextStyle, TextureId, TextureWrap, UvRect,
 };
 use crate::scene::AppSceneSnapshot;
 use crate::skin::{

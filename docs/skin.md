@@ -2030,7 +2030,10 @@ JSON / Luaの`scenes`配列で`.scene.json`を参照し、destinationの順番�
   - マスク（`clipRectTrack`）: 投影した矩形同士の重なりだけを描くhard maskです。入れ子は深さ8まで。全てのマスクが軸に平行なら、重なりの矩形でscissor（`PushClip`）にします。
     軸に平行でない（回転・遠近）ときは、stencilを使わず、三角形をマスクの凸四角形でCPUで切り取ります（辺で切るUVとWも遠近を考慮して補間）。結果はstencilと同じhard maskです。
     scissorの端は、Arena orajaのように窓のpixelへ切り上げ・切り下げするのではなく、BMZの他のclipと同じ丸めです。
-  - textureは通常の`source`としてスキンの画像と同じ経路で読み込みます（id `bmz:scene-texture:{スキンからの相対パス}`）。同じ画像を使うSceneとtextureは1つのsourceを共有し、画像は1回だけ読み込んでアップロードします。`filter`はnearest / linear、`wrapX` / `wrapY`の`repeat`は未対応（端の画素を伸ばします）です。
+  - textureは通常の`source`としてスキンの画像と同じ経路で読み込みます（id `bmz:scene-texture:{スキンからの相対パス}`）。同じ画像を使うSceneとtextureは1つのsourceを共有し、画像は1回だけ読み込んでアップロードします。`filter`はnearest / linearです。
+  - `wrapX` / `wrapY`は`clamp`（既定。端の画素を伸ばす）と`repeat`を縦横別々に指定できます。同じ画像を違う指定のtextureで使っても、読み込みとアップロードは1回です（samplerだけを切り替えます）。
+  - `repeat`は、その図形の頂点のUV（`uvRect`を反映した値）がその軸で0〜1の外へ出る場合だけ繰り返しのsamplerを使います。0〜1に収まる図形は`clamp`と同じに扱い、画像の一部（`uvRect`）の端に反対側の画素がにじまず、描画の回数も増えません。このため、UVが0〜1ちょうどの図形を並べた境目は、端の画素を伸ばした色になります。
+  - 動画PNGのような複数コマの画像をSceneのtextureにすると、全コマを並べた1枚がUV 0〜1になります（コマは切り出しません）。
 - 性能: 同じ`.scene.json`を参照する`scenes[]`は1回だけ読み込んで検証します。評価は作業用の領域と頂点バッファをフレームをまたいで使い回し、
   1つのSceneの全instanceが1つの頂点バッファを共有します（描画状態が切り替わっても確保は増えません）。
   約9.5 MB・instance 6,000個（各20 key）のSceneで、releaseで読み込み約0.2秒、全instanceが有効な最悪の評価が1フレームあたり約2.3 msです

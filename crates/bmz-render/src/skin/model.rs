@@ -460,6 +460,7 @@ pub enum SkinRenderItem {
     Mesh {
         texture: SkinTextureId,
         sampling: crate::plan::ImageSampling,
+        wrap: crate::plan::TextureWrap,
         blend: crate::plan::MeshBlend,
         vertices: Arc<crate::plan::MeshVertices>,
         /// `vertices` のうち、この item の頂点（同じ scene の item が 1 つのバッファを共有する）。

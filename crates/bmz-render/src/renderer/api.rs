@@ -373,7 +373,7 @@ impl Renderer {
             return false;
         }
         gpu.image_textures.insert(id, prepared);
-        gpu.image_bind_group_cache.retain(|(texture_id, _), _| *texture_id != id);
+        gpu.image_bind_group_cache.retain(|(texture_id, _, _), _| *texture_id != id);
         self.forget_deferred_image(id);
         true
     }
@@ -400,7 +400,7 @@ impl Renderer {
         self.pending_sprite_sheets.retain(|sheet| sheet.id != id);
         if let Some(gpu) = &mut self.gpu {
             gpu.image_textures.remove(&id);
-            gpu.image_bind_group_cache.retain(|(texture, _), _| *texture != id);
+            gpu.image_bind_group_cache.retain(|(texture, _, _), _| *texture != id);
         }
         self.forget_deferred_image(id);
     }

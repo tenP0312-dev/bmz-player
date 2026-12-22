@@ -28,10 +28,12 @@ use super::types::{
 };
 
 mod ghost;
+mod ranking_list;
 mod register;
 #[cfg(test)]
 pub(crate) mod test_server;
 
+pub(crate) use ranking_list::RankingListSupport;
 pub use register::{
     BmsIrRegisterError, BmsIrRegistration, BmsIrTerms, REGISTER_NAME_MAX_CHARS,
     REGISTER_PASSWORD_MAX_CHARS, REGISTER_PASSWORD_MIN_CHARS, register_error_from,
@@ -72,6 +74,9 @@ pub struct BmsIrSubmitOutcome {
 struct BmsIrLoginResponse {
     ok: bool,
     player_id: u64,
+    /// 省略するサーバーもある。想定外の形でもログインは失敗させない。
+    #[serde(default)]
+    capabilities: Value,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -243,6 +248,21 @@ impl BmsIrClient {
         if game_token.trim().is_empty() {
             bail!("BMS-IR game token is empty");
         }
+        self.login_response(player_id, game_token).await?;
+        Ok(IrAuthTokens {
+            provider_key: BMS_IR_PROVIDER.to_string(),
+            access_token: game_token.to_string(),
+            refresh_token: String::new(),
+            expires_at: None,
+            player: IrPlayerInfo {
+                id: player_id.to_string(),
+                email: None,
+                display_name: Some(player_id.to_string()),
+            },
+        })
+    }
+
+    async fn login_response(&self, player_id: u64, game_token: &str) -> Result<BmsIrLoginResponse> {
         let response = self
             .http
             .post(self.endpoint("/api/bmz-player/v1/login")?)
@@ -257,17 +277,7 @@ impl BmsIrClient {
         if !decoded.ok || decoded.player_id != player_id {
             bail!("BMS-IR login response did not confirm the requested player ID");
         }
-        Ok(IrAuthTokens {
-            provider_key: BMS_IR_PROVIDER.to_string(),
-            access_token: game_token.to_string(),
-            refresh_token: String::new(),
-            expires_at: None,
-            player: IrPlayerInfo {
-                id: player_id.to_string(),
-                email: None,
-                display_name: Some(player_id.to_string()),
-            },
-        })
+        Ok(decoded)
     }
 
     pub async fn submit_score(

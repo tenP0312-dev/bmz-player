@@ -155,6 +155,18 @@ BMS-IR の「ゲーム内に出すもの」を、BMZ の「IR」の設定から�
 - 保存に成功すると表を取り直します。`pending` があるときは、30秒後にもう1回だけ取り直します。取り直しは選曲・タイトル・モード選択で行い、プレイ中は始めません。
 - 「サイトの設定に合わせる」が ON の表の取得で、`settings_applied` が `true` かつ `pending`（作り直し中の項目名の配列）が空でないときも、30秒後にもう1回だけ取り直します。それでも作り直し中なら、次の定期取得に任せます。
 
+## BMS-IRのおすすめの更新
+
+「サイトの設定に合わせる」が ON のとき、1曲遊ぶごとに LAMP リコメンドとレートおすすめのフォルダだけを取り直します。login 応答の `capabilities.tables_only` が `true` のサーバーだけで動きます。OFF の間と非対応のサーバーでは、表の取得で送る内容は変わりません。login は ON のときに起動ごと（ログインし直したとき）に1回だけ送ります。
+
+- いつもの全部の取り直しに `table_sources: true` を足し、各表の `source`（`rivals` / `lamp_irt` / `rating_recommend` / `other`）を受け取ります。`lamp_irt` と `rating_recommend` の表は、名前に値が入るため、種類と順番で同じ表とみなします。
+- 曲のあとは `/api/bmz-player/v1/tables` に `follow_settings: true` と `only` を付けます。応答は `data[]`（`id`、`source`、`attributes`）、`settings_applied`、`settings_version`、`pending[]`、`only[]`、`refresh{wait_sec,retry_sec,min_interval_sec,rating_min_interval_sec}` です。
+- `only` に書いた `source` の表を応答の表で丸ごと差し替え、応答に無ければ消します。`pending` にあって応答に表が無い `source` は、手元の表を残します。`settings_version` が前と違えば、全部を取り直します。
+- スコアが受け付けられてから `wait_sec`（20秒）待ち、次のスコアがあれば待ち直して、選曲画面で1回聞きます。`pending` なら `retry_sec`（40秒）後に1回だけ聞きます。どちらも間隔は最短 `min_interval_sec`（60秒）で、`rating_recommend` を足すのは `rating_min_interval_sec`（600秒）に1回までです。秒数は応答に従い、極端な値は範囲に収めます。
+- `only` に入れるのは、サイトの設定で ON の `source` だけです。全部の取り直しのあと、最初に聞くときに `/api/bmz-player/v1/settings` を1回読みます。両方 OFF なら聞きません。
+- `400 invalid_only` / `only_requires_follow_settings` はその起動の間やめます。`401` はログインし直すまで止め、`429` は `Retry-After` に従います。
+- 取り直しは背景で行います。開いているフォルダとカーソルは保ちます。レベル名が変わった場合は、同じ順番のフォルダを開いたままにします。
+
 ## BMS-IRのライバルのお知らせ
 
 ライバルにスコア・BP・ランプを抜かれたことを、BMZ の中で知らせます。「IR」の設定で ON にします（`profile.toml` の `[ir] notify_rival_beats`、既定 OFF）。OFF の間は何も送りません。

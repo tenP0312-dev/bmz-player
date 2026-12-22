@@ -62,6 +62,9 @@ impl WinitApp {
         self.sync_select_maintenance_gate();
         // お知らせはリザルトでも扱うので、Select の門より前に置く。
         self.tick_ir_notices();
+        if self.view_state() != AppViewState::Select {
+            self.cancel_ir_recommend();
+        }
         if !self.select_maintenance_allowed() {
             return;
         }
@@ -104,6 +107,7 @@ impl WinitApp {
         self.start_queued_table_fetch_if_idle();
         self.start_queued_rian_table_fetch_if_idle();
         self.maybe_start_periodic_rian_table_fetch();
+        self.tick_ir_recommend();
         self.start_queued_song_scan_if_idle();
         self.tick_provisional_refresh();
         self.start_queued_update_check_if_idle();

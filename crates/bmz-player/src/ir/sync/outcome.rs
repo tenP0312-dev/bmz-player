@@ -500,6 +500,9 @@ impl JobCompletion<'_> {
                         )
                     })
                     .unwrap_or_default();
+                if crate::ir::bms_ir::is_bms_ir_provider(&self.job.provider) {
+                    crate::ir::score_accepted::note(&self.job.provider, &self.job.account_id);
+                }
                 let receipt = SubmissionReceipt { remote_score_id, request_json, response_json };
                 // Completing the score and scheduling its replay stay in one DB transaction.
                 if let Err(error) = self.complete_score(&receipt, queue_replay) {

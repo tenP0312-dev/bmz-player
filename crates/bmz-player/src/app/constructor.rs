@@ -544,6 +544,7 @@ impl WinitApp {
                 pending_locale_refresh: false,
                 table_fetch,
                 ir_notices: Default::default(),
+                ir_recommend: Default::default(),
                 song_scan: SongScanRuntime::default(),
                 provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime::new(),
                 pending_replay_import: None,

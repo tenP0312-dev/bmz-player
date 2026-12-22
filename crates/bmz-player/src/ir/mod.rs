@@ -20,6 +20,7 @@ pub mod provider;
 pub mod provider_key;
 pub mod ranking;
 pub mod rian_ir;
+pub(crate) mod score_accepted;
 pub mod secret_store;
 pub mod sync;
 pub mod table;

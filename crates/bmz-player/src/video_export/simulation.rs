@@ -13,6 +13,8 @@ use bmz_gameplay::session::{PlayState, advance_offline_session_frame};
 use std::collections::HashMap;
 
 const PCM_BLOCK_FRAMES: usize = 4096;
+/// 完走後に曲が鳴り終わったかを確かめ直す間隔（10ms）。出力の FPS に依らない。
+const END_CHECK_FRAMES: u64 = 480;
 
 #[derive(Clone, Copy)]
 pub struct SceneTiming {
@@ -81,6 +83,12 @@ pub struct Simulation {
     target_note_count: u32,
     /// `--ir-ranking` の一覧と取得状態。指定しなければ空（IRを使わない）。
     pub play_ir: bmz_render::snapshot::PlayIrDisplay,
+    /// 動画 BGA の長さ。最後まで流してから終了演出に入る。
+    pub bga_videos: HashMap<bmz_chart::model::BgaAssetId, i64>,
+    /// BGM とキー音が鳴り終わる譜面時刻の見積もり。
+    sound_end_us: i64,
+    /// 完走直後の確認を済ませたか。
+    end_checked: bool,
 }
 
 impl Simulation {
@@ -108,6 +116,10 @@ impl Simulation {
         prepared.play.session.audio_clock.set_playback_rate_percent(rate);
         prepared.play.session.audio_clock.running = true;
         prepared.play.audio.set_playback_rate_percent(rate);
+        // 動画は「最後のノーツで終える」の設定に関係なく、曲と BGA を最後まで流す。
+        prepared.play.session.end_play_at_last_note = false;
+        let sound_end_us =
+            ending::sound_end_us(&prepared.play.session.chart, &prepared.play.audio.samples);
         let selection =
             SoundSetCatalog::scan_profile(paths, &prepared.profile.system_sound).select_first();
         let mut sounds = HashMap::new();
@@ -170,6 +182,9 @@ impl Simulation {
             note_graphs,
             target_note_count,
             play_ir: Default::default(),
+            bga_videos: Default::default(),
+            sound_end_us,
+            end_checked: false,
         };
         let volume = result.system_volume();
         result.skin_audio.start_scene(result.system_bgm_volume(), volume);
@@ -238,15 +253,15 @@ impl Simulation {
         } else {
             self.judge_graph.record(&session.result_judgements, &frame.judgements);
         }
-        let play_finished = self.finish_us.is_none()
-            && matches!(frame.state, PlayState::Finished | PlayState::Failed);
+        // 通常の完走は、下で曲と BGA の終わりを確かめてから終了演出に入る。
+        let failed = self.finish_us.is_none() && frame.state == PlayState::Failed;
         let start_fadeout =
             !self.fadeout_triggered && self.fadeout_us.is_some_and(|start| scene_us >= start);
         if !self.queue.is_empty()
             || !frame.keysound_volumes.is_empty()
             || !frame.mine_hits.is_empty()
             || (self.prepared.profile.play.guide_se && !frame.judgements.is_empty())
-            || play_finished
+            || failed
             || start_fadeout
         {
             // Mutations at the cursor must see every earlier sample already mixed.
@@ -279,7 +294,12 @@ impl Simulation {
                 })?;
             }
         }
-        if play_finished {
+        let completed = self.finish_us.is_none()
+            && frame.state == PlayState::Finished
+            && (!std::mem::replace(&mut self.end_checked, true)
+                || self.cursor.is_multiple_of(END_CHECK_FRAMES))
+            && self.song_finished(scene_us)?;
+        if failed || completed {
             self.finish_us = Some(scene_us);
             if frame.state == PlayState::Failed {
                 self.exit_us = Some(scene_us + self.timing.close_us);
@@ -301,6 +321,20 @@ impl Simulation {
             self.fadeout_triggered = true;
         }
         Ok(())
+    }
+
+    /// 譜面と動画 BGA の終わりを過ぎて、BGM とキー音が鳴り終わったか。
+    fn song_finished(&mut self, scene_us: i64) -> Result<bool> {
+        let session = &self.prepared.play.session;
+        let chart_us =
+            self.timing.chart_time(scene_us, session.audio_clock.playback_rate_percent());
+        let no_videos = HashMap::new();
+        let videos = if session.bga_enabled { &self.bga_videos } else { &no_videos };
+        if chart_us < ending::bga_end_us(&session.chart, videos) {
+            return Ok(false);
+        }
+        self.mix_before_cursor()?;
+        Ok(self.prepared.play.audio.is_idle())
     }
 
     fn mix_before_cursor(&mut self) -> Result<()> {
@@ -450,14 +484,16 @@ impl Simulation {
         snapshot
     }
     pub fn estimated_exit_us(&self) -> i64 {
-        self.exit_us.unwrap_or(
+        self.exit_us.unwrap_or_else(|| {
+            let session = &self.prepared.play.session;
+            let videos = if session.bga_enabled { &self.bga_videos } else { &Default::default() };
+            let end_us = (session.chart.end_time.0 + bmz_gameplay::session::SESSION_END_MARGIN_US)
+                .max(self.sound_end_us)
+                .max(ending::bga_end_us(&session.chart, videos));
             self.timing.chart_zero_us
-                + (self.prepared.play.session.chart.end_time.0
-                    + bmz_gameplay::session::SESSION_END_MARGIN_US)
-                    * 100
-                    / i64::from(self.prepared.play.session.audio_clock.playback_rate_percent())
+                + end_us * 100 / i64::from(session.audio_clock.playback_rate_percent())
                 + self.timing.finishmargin_us
-                + self.fadeout_duration_us,
-        )
+                + self.fadeout_duration_us
+        })
     }
 }

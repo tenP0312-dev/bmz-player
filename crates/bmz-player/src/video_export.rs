@@ -18,6 +18,7 @@ use std::{
 };
 
 mod encoder;
+mod ending;
 mod hand_camera;
 mod ir_ranking;
 pub(crate) use encoder::ExportPublication;
@@ -311,6 +312,7 @@ fn run_attempt(
         paths,
     )?;
     simulation.play_ir = play_ir;
+    simulation.bga_videos = media.video_durations();
     phases.setup = setup_started.elapsed();
     let started = Instant::now();
     let mut last_progress = Instant::now();

@@ -4,10 +4,12 @@
 //! 出力の各フレームの譜面時刻に合う（それ以前で最も新しい）手元のフレームを選び、ライブ表示と同じ
 //! 処理（[`crate::hand_camera::place_in_snapshot`]）で、重ね表示・BGA 枠・スキンの `camera` 部品として足す。
 //! 映像が途切れた所は手元なしで続ける。録画が読めないときも、手元なしで出力を続ける。
+//! 録画が曲より先に終わったら、最後のフレームを約1秒で黒へ落とし、黒い枠のまま出す
+//! （BGA 枠に出す設定では、黒が BGA を隠すので手元を消す）。
 
 use super::*;
 use crate::{
-    config::hand_camera::HandCameraConfig,
+    config::hand_camera::{HandCameraConfig, HandCameraDisplayMode},
     hand_camera::{BakeKey, FrameRef, place_in_snapshot},
     hand_camera_recording::{EXPORT_MAX_GAP_US, HandCameraExport},
 };
@@ -26,8 +28,8 @@ pub(super) struct HandCameraTrack {
     index: RecordingIndex,
     config: HandCameraConfig,
     current: Option<Decoded>,
-    /// GPU に上げ済みの内容（フレームの時刻と切り出し）。
-    uploaded: Option<(i64, Option<BakeKey>)>,
+    /// GPU に上げ済みの内容（フレームの時刻、切り出し、明るさ）。
+    uploaded: Option<(i64, Option<BakeKey>, u8)>,
     broken: bool,
 }
 
@@ -54,9 +56,17 @@ impl HandCameraTrack {
         }
     }
 
-    /// その譜面時刻に出す手元のフレーム。それ以前で最も新しいもので、途切れた所は `None`。
-    fn pick(&self, chart_us: i64) -> Option<bmz_camera::recorder::FrameEntry> {
-        self.index.entry_at(chart_us, EXPORT_MAX_GAP_US)
+    /// その譜面時刻に出す手元のフレームと明るさ（255 が元の映像、0 が黒）。
+    ///
+    /// それ以前で最も新しいもので、途切れた所は `None`。録画の終わりより後は、`darken` なら
+    /// 最後のフレームを暗くしながら出し続ける。
+    fn pick(&self, chart_us: i64, darken: bool) -> Option<(bmz_camera::recorder::FrameEntry, u8)> {
+        let last = *self.index.entries.last()?;
+        if darken && chart_us > last.time_us {
+            let left = (EXPORT_MAX_GAP_US - (chart_us - last.time_us)).max(0);
+            return Some((last, (left * 255 / EXPORT_MAX_GAP_US) as u8));
+        }
+        self.index.entry_at(chart_us, EXPORT_MAX_GAP_US).map(|entry| (entry, 255))
     }
 
     /// 出力の1フレームへ手元を足す。`chart_us` はそのフレームの譜面時刻。
@@ -69,7 +79,11 @@ impl HandCameraTrack {
         if self.broken {
             return;
         }
-        let Some(entry) = self.pick(chart_us) else {
+        let skin_part = renderer
+            .play_skin_document()
+            .is_some_and(|document| document.has_camera_part(&document.enabled_options()));
+        let replaces_bga = !skin_part && self.config.display == HandCameraDisplayMode::BgaFrame;
+        let Some((entry, level)) = self.pick(chart_us, !replaces_bga) else {
             return;
         };
         if self.current.as_ref().map(|frame| frame.time_us) != Some(entry.time_us) {
@@ -83,18 +97,16 @@ impl HandCameraTrack {
         }
         let Some(frame) = &self.current else { return };
         let view = FrameRef { width: frame.width, height: frame.height, rgba: &frame.rgba };
-        let skin_part = renderer
-            .play_skin_document()
-            .is_some_and(|document| document.has_camera_part(&document.enabled_options()));
         let Some(placement) = place_in_snapshot(snapshot, &self.config, false, skin_part, view)
         else {
             return;
         };
-        let key = (frame.time_us, placement.bake_key());
+        let key = (frame.time_us, placement.bake_key(), level);
         if self.uploaded == Some(key) {
             return;
         }
-        let (rgba, width, height) = placement.texture(view);
+        let (mut rgba, width, height) = placement.texture(view);
+        dim(&mut rgba, level);
         if let Err(error) =
             renderer.upsert_rgba_texture_ref(HAND_CAMERA_TEXTURE, width, height, &rgba)
         {
@@ -113,6 +125,18 @@ impl HandCameraTrack {
     }
 }
 
+/// 色を `level / 255` 倍にする。不透明度は変えない。
+fn dim(rgba: &mut [u8], level: u8) {
+    if level == 255 {
+        return;
+    }
+    for pixel in rgba.chunks_exact_mut(4) {
+        for color in &mut pixel[..3] {
+            *color = (u16::from(*color) * u16::from(level) / 255) as u8;
+        }
+    }
+}
+
 /// 設定が空でない録画だけを開く。
 pub(super) fn open_track(options: &VideoExportOptions) -> Option<HandCameraTrack> {
     options.hand_camera.as_ref().and_then(HandCameraTrack::open)
@@ -121,7 +145,6 @@ pub(super) fn open_track(options: &VideoExportOptions) -> Option<HandCameraTrack
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::hand_camera::HandCameraDisplayMode;
     use bmz_camera::{CameraFrame, HandcamRecorder, RecorderConfig};
     use std::time::Instant;
 
@@ -156,7 +179,7 @@ mod tests {
         let file = record(dir.path(), &[-2_000_000, -1_000_000, 0, 500_000, 4_000_000]);
         let track = HandCameraTrack::open(&spec(&file)).unwrap();
         assert_eq!(track.frames(), 5);
-        let at = |us| track.pick(us).map(|entry| entry.time_us);
+        let at = |us| track.pick(us, false).map(|(entry, _)| entry.time_us);
         // 録り始めより前は手元なし。
         assert_eq!(at(-2_500_000), None);
         assert_eq!(at(-2_000_000), Some(-2_000_000));
@@ -171,6 +194,26 @@ mod tests {
         assert_eq!(at(4_000_000), Some(4_000_000));
         assert_eq!(at(4_900_000), Some(4_000_000));
         assert_eq!(at(5_100_000), None);
+    }
+
+    #[test]
+    fn the_last_frame_fades_to_black_in_a_second_and_keeps_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = record(dir.path(), &[0, 3_000_000]);
+        let track = HandCameraTrack::open(&spec(&file)).unwrap();
+        let level = |us| track.pick(us, true).map(|(entry, level)| (entry.time_us, level));
+        // 途中の途切れは暗くせず、手元なしのまま。
+        assert_eq!(level(500_000), Some((0, 255)));
+        assert_eq!(level(2_000_000), None);
+        assert_eq!(level(3_000_000), Some((3_000_000, 255)));
+        assert_eq!(level(3_500_000), Some((3_000_000, 127)));
+        assert_eq!(level(4_000_000), Some((3_000_000, 0)));
+        assert_eq!(level(60_000_000), Some((3_000_000, 0)));
+        let mut pixel = [200, 100, 50, 255];
+        dim(&mut pixel, 127);
+        assert_eq!(pixel, [99, 49, 24, 255]);
+        dim(&mut pixel, 0);
+        assert_eq!(pixel, [0, 0, 0, 255]);
     }
 
     /// その譜面時刻の出力フレームに手元が載るか（重ね表示, BGA 枠）。

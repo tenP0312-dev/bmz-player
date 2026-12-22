@@ -40,7 +40,7 @@ fn screenshot_uses_frame_table_level_and_omits_it_for_course_totals() {
 }
 
 fn filename(scene: &AppSceneSnapshot) -> String {
-    screenshot_filename(STAMP, &screenshot_name(scene, None), 0)
+    screenshot_filename(STAMP, &screenshot_name(scene, None), 0, ScreenshotFormat::Png)
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn screenshot_course_decide_keeps_stage_song_before_course_title_override() {
     let scene = AppSceneSnapshot::Decide(decide.snapshot_for_render());
     let name = screenshot_name(&scene, Some(&decide.snapshot));
     assert_eq!(
-        screenshot_filename(STAMP, &name, 0),
+        screenshot_filename(STAMP, &name, 0, ScreenshotFormat::Png),
         format!("{STAMP}_Decide_LEVEL9_Stage Song_[HYPER].png")
     );
 }
@@ -151,7 +151,7 @@ fn screenshot_filename_sanitizes_control_and_path_characters() {
         body: screenshot_title("../CON", ""),
         clear_type: Some(ClearType::Failed),
     };
-    let file = screenshot_filename(STAMP, &name, 0);
+    let file = screenshot_filename(STAMP, &name, 0, ScreenshotFormat::Png);
     assert_eq!(file, format!("{STAMP}_／CON_Failed.png"));
     assert_eq!(Path::new(&file).components().count(), 1);
 }
@@ -164,12 +164,12 @@ fn screenshot_paths_reserve_inflight_names_and_keep_existing_files() {
         body: "曲😀".repeat(100),
         clear_type: Some(ClearType::LightAssistEasy),
     };
-    let first = runtime.next_path(dir.path(), STAMP, &name);
-    let second = runtime.next_path(dir.path(), STAMP, &name);
+    let first = runtime.next_path(dir.path(), STAMP, &name, ScreenshotFormat::Png);
+    let second = runtime.next_path(dir.path(), STAMP, &name, ScreenshotFormat::Png);
     assert_ne!(first, second, "readbacks have not created either file yet");
     assert!(second.file_name().unwrap().to_str().unwrap().ends_with("_LightAssistEasy_1.png"));
     std::fs::write(&first, b"existing screenshot").unwrap();
-    let third = runtime.next_path(dir.path(), STAMP, &name);
+    let third = runtime.next_path(dir.path(), STAMP, &name, ScreenshotFormat::Png);
     assert_ne!(third, first);
     assert_ne!(third, second);
     for path in [&first, &second, &third] {
@@ -181,6 +181,17 @@ fn screenshot_paths_reserve_inflight_names_and_keep_existing_files() {
     std::fs::write(&second, b"second screenshot").unwrap();
     assert_eq!(std::fs::read(&first).unwrap(), b"existing screenshot");
     assert_eq!(runtime.reserved_paths.len(), 2, "completed paths leave the reservation set");
+}
+
+#[test]
+fn screenshot_jpeg_format_changes_only_the_extension() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = ScreenshotRuntime::default();
+    let name = ScreenshotName { body: "曲".into(), clear_type: Some(ClearType::Hard) };
+    let first = runtime.next_path(dir.path(), STAMP, &name, ScreenshotFormat::Jpeg);
+    let second = runtime.next_path(dir.path(), STAMP, &name, ScreenshotFormat::Jpeg);
+    assert_eq!(first, dir.path().join(format!("{STAMP}_曲_Hard.jpg")));
+    assert_eq!(second, dir.path().join(format!("{STAMP}_曲_Hard_1.jpg")));
 }
 
 #[test]

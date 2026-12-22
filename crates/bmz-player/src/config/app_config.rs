@@ -308,6 +308,37 @@ pub struct ScreenshotConfig {
     /// 撮影音の音量（0〜100）。システムSEの音量に掛ける。
     #[serde(default = "default_screenshot_sound_volume")]
     pub sound_volume: u32,
+    /// 保存するファイルの形式（既定は PNG）。クリップボードの画像は形式に依らず劣化しない。
+    #[serde(default)]
+    pub format: ScreenshotFormat,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub enum ScreenshotFormat {
+    #[default]
+    Png,
+    Jpeg,
+}
+
+impl ScreenshotFormat {
+    pub const ALL: [Self; 2] = [Self::Png, Self::Jpeg];
+
+    /// 画面と設定フォルダに出す名前。翻訳しない。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Jpeg => "JPEG",
+        }
+    }
+
+    /// 保存するファイルの拡張子。描画側はこの拡張子で形式を決める。
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -496,6 +527,7 @@ impl Default for ScreenshotConfig {
             copy_to_clipboard: true,
             sound: false,
             sound_volume: default_screenshot_sound_volume(),
+            format: ScreenshotFormat::Png,
         }
     }
 }

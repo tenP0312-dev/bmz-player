@@ -280,6 +280,7 @@ pub enum SettingsChoiceTarget {
     TableEnabled(usize),
     LogLevel,
     ScreenshotSoundVolume,
+    ScreenshotFormat,
     IrSendPolicy,
     /// 判定：内蔵 3 ルールと `data/judges/` のプラグイン。
     Judge,

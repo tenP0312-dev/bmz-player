@@ -189,7 +189,7 @@ impl LuaMainState for RenderLuaMainState<'_> {
     }
 
     fn ir_ranking(&self, limit: usize) -> Vec<bmz_skin::LuaIrRankingEntry<'_>> {
-        // The list exists only on Play, and only from before the play started.
+        // The list exists only on Play. It may be replaced once while the chart plays.
         if !self.state.play_screen {
             return Vec::new();
         }

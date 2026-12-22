@@ -416,6 +416,7 @@ impl WinitApp {
             options.chart_zero_time = self.play_skin_playstart_offset();
         }
         let media = self.take_play_media_cache_from_active(chart_id, mode);
+        self.select.select_ir.reuse_full_ranking_for_retry();
         // Helper play-end and the OBS lifecycle are decided separately (see quick_retry_notices).
         let notices = quick_retry_notices(origin);
         if notices.helper_play_end {

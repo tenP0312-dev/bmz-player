@@ -477,6 +477,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 self.poll_chart_bga_texture_load();
                 self.poll_play_preload();
                 self.refresh_play_target_from_source();
+                self.poll_late_play_ir_ranking();
                 self.poll_select_maintenance();
                 self.poll_select_list();
                 self.poll_select_ir_battle_replay();

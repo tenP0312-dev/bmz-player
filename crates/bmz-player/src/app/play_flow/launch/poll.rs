@@ -178,6 +178,11 @@ impl WinitApp {
             self.refresh_practice_preview_snapshot();
             return;
         }
+        if self.play.pending_play_start.is_some() && self.play.preloaded_play_session.is_some() {
+            // Play入場後に読み込みが終わった場合は、この呼び出しで開始まで進む。
+            // 開始の前に、IR一覧の全件要求を出しておく。
+            self.refresh_play_target_from_source();
+        }
         let Some(play_start) = self.play.pending_play_start.as_ref() else {
             return;
         };
@@ -501,6 +506,31 @@ impl WinitApp {
         options
     }
 
+    /// 開始時に取得中だった全件のIR一覧が届いたら、プレイの表示へ1回だけ渡す。
+    /// プレイが無くなったら取得を止める。
+    pub(in crate::app) fn poll_late_play_ir_ranking(&mut self) {
+        let play = &mut self.play;
+        if play.active_play.is_none()
+            && play.pending_play_start.is_none()
+            && play.pending_decide.is_none()
+            && play.pending_play_preload.is_none()
+            && play.preloaded_play_session.is_none()
+        {
+            self.select.select_ir.cancel_full_ranking();
+            return;
+        }
+        // 画面側のスレッドが毎フレーム snapshot へ入れる `Arc` を差し替えるだけ。
+        // 判定スレッドには何も送らない。
+        if let Some(active) = &mut play.active_play {
+            let running = &mut active.running;
+            self.select.select_ir.deliver_full_ranking(
+                running.score_key.chart_sha256,
+                &mut running.awaited_play_ir,
+                &mut running.play_ir.ranking,
+            );
+        }
+    }
+
     pub(super) fn refresh_play_target_from_source(&mut self) {
         if self.viewer_mode {
             return;
@@ -581,8 +611,8 @@ impl WinitApp {
             score_key.rule_mode,
         );
         let bokutachi_game = self.bokutachi_select_ranking_game(key_mode);
-        // 曲を決めて読み込んでいる間（Decide / preload）だけ、プレイ用のIR一覧を全件取る。
-        // プレイ中は通信しない。判定プラグインのプレイは一覧を出さないので取らない。
+        // 曲を決めて読み込んでいる間（Decide / preload）だけ、プレイ用のIR一覧を全件取り始める。
+        // プレイ中は新しく要求しない。判定プラグインのプレイは一覧を出さないので取らない。
         if self.play.active_play.is_none()
             && !ir_blocked
             && self

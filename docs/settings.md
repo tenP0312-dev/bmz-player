@@ -509,7 +509,7 @@ ONにすると、AUTO SCRATCHやBATTLE ASで自動演奏するスクラッチレ
 既定はOFFで、対応していないスキンでは何も変わりません。
 
 - 候補は OFF / TARGET（TARGET設定の対象）/ MY BEST / RANK_A・RANK_AA-・RANK_AA・RANK_AAA-・RANK_AAA・RANK_MAX-・MAX / RANK_NEXT / IR_TOP / IR_NEXT / RIVAL TOP / RIVAL NEXT です。
-- 対象は次のプレイから決まり、プレイ中は変わりません。IR / ライバルの対象は、プレイ開始前に取得済みの値だけを使います。プレイ中にIRへ通信しません。
+- 対象は次のプレイから決まり、プレイ中は変わりません。IR / ライバルの対象は、プレイ開始前に取得済みの値だけを使います（IRの順位一覧だけは、開始時に取得中なら届いたところで[差し替えます](skin.md#playのir順位とゴースト23bmz拡張)。対象は変わりません）。
 - 判定プラグインのプレイでは、IR / ライバル / MY BESTの対象は出しません。固定ランクとRANK_NEXTは出します。スコアを保存しないプレイ（オート・練習等）ではMY BESTを出しません。
 - 判定・スコア・リプレイ・IRの送信には関係しません。スキンへ渡す値の仕様は[PlayのIR順位とゴースト2・3](skin.md#playのir順位とゴースト23bmz拡張)です。
 

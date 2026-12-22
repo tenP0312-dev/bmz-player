@@ -517,9 +517,13 @@ impl WinitApp {
     ) {
         let chart_sha256 = active_play.running.session.chart.identity.file_sha256;
         active_play.running.play_ir = self.play_ir_display_for_running(&active_play.running);
-        // 一覧はここで固定する。全件の取得が間に合っていなければ、待たずに選曲の一覧のまま始め、
-        // 取得中の通信はやめる（プレイ中は通信しない）。
-        self.select.select_ir.cancel_full_ranking();
+        // 全件の取得が間に合っていなければ、待たずに手元の一覧で始める。取得は続け、
+        // 届いたら差し替える（`poll_late_play_ir_ranking`）。
+        active_play.running.awaited_play_ir = self
+            .select
+            .select_ir
+            .pending_full_ranking(self.play.play_preload_generation, chart_sha256)
+            .filter(|_| !self.viewer_mode);
         let privacy = &mut active_play.running.ir_privacy;
         if let Some(course) = &mut self.play.active_course {
             if let Some(entry) = course.ir_charts.get_mut(course.current_index) {

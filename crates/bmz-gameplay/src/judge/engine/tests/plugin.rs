@@ -1165,6 +1165,37 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogCapture {
     }
 }
 
+/// `run` の間にこのスレッドが出した warn 以上のログを返す。
+fn capture_warnings(run: impl FnOnce()) -> String {
+    // subscriber が1つだけだと、tracing は callsite を最初に踏んだスレッドの subscriber で
+    // 有効かを決めて覚える。並行するテストが先に踏むと「無効」になり、ここのログが抜ける。
+    // もう1つ生かしておくと、登録済みのすべての subscriber に尋ねるようになる。
+    let _silent = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let capture = LogCapture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .finish();
+    tracing::subscriber::with_default(subscriber, run);
+    let log = capture.0.lock().unwrap().clone();
+    String::from_utf8(log).unwrap()
+}
+
+/// 同じ `warn!` を、subscriber の無い別のテストが先に踏んでも、こちらのログは取れる（Issue #284）。
+#[test]
+fn a_callsite_first_reached_on_another_thread_is_still_captured() {
+    // このテストだけが通る callsite。必ず未登録の状態から始まる。
+    fn warn_here() {
+        tracing::warn!("first reached elsewhere");
+    }
+    let log = capture_warnings(|| {
+        std::thread::spawn(warn_here).join().unwrap();
+        warn_here();
+    });
+    assert_eq!(log.matches("first reached elsewhere").count(), 1, "{log}");
+}
+
 /// プラグインが失敗すると、以降の入力は判定されない。失敗は画面に出ないので、理由をログに 1 回だけ残す
 /// （入力が抜けたように見える原因を、実機のログから追えるようにする。Issue #223）。
 #[test]
@@ -1179,19 +1210,12 @@ fn plugin_failure_is_logged_once_with_its_reason() {
     engine.set_window_set(rule.windows());
     let chart = chart_with_two_taps(TimeUs(1_000_000), TimeUs(1_100_000));
 
-    let capture = LogCapture::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(capture.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::WARN)
-        .finish();
-    tracing::subscriber::with_default(subscriber, || {
+    let log = capture_warnings(|| {
         assert!(engine.process_input(&chart, press(Lane::Key1, 1_000_000)).events.is_empty());
         // 失敗のあとの入力は、プラグインを呼ばずに捨てられる。ログは増えない。
         assert!(engine.process_input(&chart, press(Lane::Key1, 1_100_000)).events.is_empty());
     });
     assert!(engine.plugin_failure().is_some());
-    let log = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
     assert_eq!(log.matches("judge plugin failed").count(), 1, "{log}");
     assert!(log.contains("press") && log.contains("fixed-window"), "{log}");
 }

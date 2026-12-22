@@ -5,6 +5,7 @@ use bmz_gameplay::input::backend::{DeviceTimestamp, PhysicalControl};
 use winit::event_loop::EventLoop;
 
 use super::*;
+use crate::app::front_menu::FrontMode;
 use crate::app::system_button::SystemButtonScreen;
 use crate::input::gamepad::GamepadButtonEvent;
 
@@ -116,6 +117,7 @@ fn front_screens_repeat_held_inputs_and_exit_on_a_held_even_key() {
         );
     };
     let mode_select = |app: &mut WinitApp| {
+        app.close_quick_menu(false);
         app.front.show_mode_select();
         app.select.select_exit_requested = false;
     };
@@ -203,50 +205,105 @@ fn front_screens_repeat_held_inputs_and_exit_on_a_held_even_key() {
     pad(&mut app, "Axis1-", false);
     app.close_quick_menu(false);
 
-    // コントローラーの偶数鍵: 短く離すと戻る。
+    // モード選択の偶数鍵の短押しは、項目の「終了」を決定したときと同じ確認を出す。
+    let confirm_open = |app: &WinitApp| {
+        app.ui
+            .quick_menu
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.page() == QuickMenuPage::ConfirmExit)
+    };
+    let stays = |app: &WinitApp| {
+        assert_eq!(app.front.stage(), Some(FrontStage::ModeSelect));
+        assert!(!app.select.select_exit_requested);
+    };
+
+    // 一覧の偶数鍵は、今までどおり押した時に1つ前へ戻る。離しても確認は出ない。
     mode_select(&mut app);
     app.front.show_plugin_select(None);
     pad(&mut app, "Button2", true);
-    assert_eq!(app.front.stage(), Some(FrontStage::ModeSelect), "一覧では押した時に戻る");
+    stays(&app);
     pad(&mut app, "Button2", false);
+    assert!(!confirm_open(&app));
 
+    for has_title in [true, false] {
+        app.front = FrontMenuRuntime::starting_at_title(has_title);
+        app.boot.profile_config.select.exit_hold_ms = 500;
+
+        // コントローラー: 離した時に確認を出す。
+        mode_select(&mut app);
+        pad(&mut app, "Button2", true);
+        assert!(!confirm_open(&app), "押しただけでは出ない");
+        assert!(app.front_exit_hold_panel().is_some(), "進み具合を出す");
+        pad(&mut app, "Button2", false);
+        assert!(confirm_open(&app), "短押し");
+        stays(&app);
+        // 確認画面の偶数鍵は閉じるだけ。離しても開き直さない。
+        pad(&mut app, "Button2", true);
+        pad(&mut app, "Button2", false);
+        assert!(!confirm_open(&app));
+        stays(&app);
+
+        // キーボードの鍵盤も同じ。
+        mode_select(&mut app);
+        key(&mut app, KeyCode::KeyS, ElementState::Pressed, false);
+        assert!(!confirm_open(&app));
+        key(&mut app, KeyCode::KeyS, ElementState::Released, false);
+        assert!(confirm_open(&app));
+        stays(&app);
+
+        // 長押しで終了し、離しても確認を出さない。
+        mode_select(&mut app);
+        pad(&mut app, "Button4", true);
+        std::thread::sleep(ms(520));
+        app.tick_front_black_hold();
+        assert!(app.select.select_exit_requested, "長押しで終了");
+        pad(&mut app, "Button4", false);
+        assert!(!confirm_open(&app));
+
+        // 押している間に確認を開いたら、離してもその確認には効かない。
+        mode_select(&mut app);
+        pad(&mut app, "Button4", true);
+        app.apply_front_click(FrontMode::ALL.len() - 1);
+        app.apply_quick_menu_input(QuickMenuInput::Up);
+        let chosen = app.ui.quick_menu.menu.as_ref().unwrap().cursor();
+        pad(&mut app, "Button4", false);
+        assert_eq!(app.ui.quick_menu.menu.as_ref().unwrap().cursor(), chosen);
+
+        // 離した通知が無いときは、終了も確認も出さない。
+        mode_select(&mut app);
+        pad(&mut app, "Button6", true);
+        app.resync_gamepad_pressed_controls(&[]);
+        std::thread::sleep(ms(520));
+        app.tick_front_black_hold();
+        assert!(app.front_exit_hold_panel().is_none());
+        assert!(!confirm_open(&app));
+        stays(&app);
+
+        // 時間が0なら、押した時に確認を出す。押しっぱなし・離上は二重に効かない。
+        app.boot.profile_config.select.exit_hold_ms = 0;
+        mode_select(&mut app);
+        pad(&mut app, "Button2", true);
+        assert!(confirm_open(&app));
+        pad(&mut app, "Button2", false);
+        assert!(confirm_open(&app));
+        stays(&app);
+        mode_select(&mut app);
+        key(&mut app, KeyCode::KeyS, ElementState::Pressed, false);
+        key(&mut app, KeyCode::KeyS, ElementState::Pressed, true);
+        key(&mut app, KeyCode::KeyS, ElementState::Released, false);
+        assert!(confirm_open(&app));
+        stays(&app);
+    }
+
+    // Escape と E2 は今までどおりタイトルへ戻る。
     app.front = FrontMenuRuntime::starting_at_title(true);
-    app.front.show_mode_select();
-    pad(&mut app, "Button2", true);
-    assert_eq!(app.front.stage(), Some(FrontStage::ModeSelect), "押しただけでは戻らない");
-    assert!(app.front_exit_hold_panel().is_some(), "進み具合を出す");
-    pad(&mut app, "Button2", false);
-    assert_eq!(app.front.stage(), Some(FrontStage::Title), "短く離すと戻る");
-    assert!(!app.select.select_exit_requested);
-
-    // 長押しで終了し、離しても戻らない。
     mode_select(&mut app);
-    pad(&mut app, "Button4", true);
-    std::thread::sleep(ms(520));
-    app.tick_front_black_hold();
-    assert!(app.select.select_exit_requested, "長押しで終了");
-    pad(&mut app, "Button4", false);
-    assert_eq!(app.front.stage(), Some(FrontStage::ModeSelect));
-
-    // 離した通知が無いときは終了しない。
-    mode_select(&mut app);
-    pad(&mut app, "Button6", true);
-    app.resync_gamepad_pressed_controls(&[]);
-    std::thread::sleep(ms(520));
-    app.tick_front_black_hold();
-    assert!(!app.select.select_exit_requested);
-    assert!(app.front_exit_hold_panel().is_none());
-
-    // キーボードの偶数鍵も、短く離すと戻る。
-    mode_select(&mut app);
-    key(&mut app, KeyCode::KeyS, ElementState::Pressed, false);
-    key(&mut app, KeyCode::KeyS, ElementState::Released, false);
+    key(&mut app, KeyCode::Escape, ElementState::Pressed, false);
     assert_eq!(app.front.stage(), Some(FrontStage::Title));
-
-    // 時間が0なら、押した時に戻る。
+    key(&mut app, KeyCode::Escape, ElementState::Released, false);
     mode_select(&mut app);
-    app.boot.profile_config.select.exit_hold_ms = 0;
-    pad(&mut app, "Button2", true);
+    pad(&mut app, "Button10", true);
     assert_eq!(app.front.stage(), Some(FrontStage::Title));
-    pad(&mut app, "Button2", false);
+    pad(&mut app, "Button10", false);
 }

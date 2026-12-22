@@ -8,6 +8,7 @@
 //! 操作の決まりは設定フォルダ・クイックメニューと同じ。
 //! - キーボード: ↑↓ で選択、Enter で決定、Escape で戻る。
 //! - コントローラー: 皿・鍵盤で上下、奇数鍵で決定、偶数鍵・E2・E4 で戻る。E4 の短押しはクイックメニュー。
+//!   モード選択の偶数鍵だけは、短押しで項目の「終了」と同じ確認を出し、長押しで確認なしに終了する。
 //! - マウス: クリックで決定。
 //!
 //! 直接起動（譜面・コースの CLI 起動、Viewer、`--smoke-*` など）や、設定で
@@ -214,7 +215,7 @@ pub(super) enum FrontCommand {
 
 /// タイトル・モード選択の状態。
 /// モード選択で偶数鍵（黒鍵）を押し続けている状態。
-/// 短く離せば「戻る」、`exit_hold_ms` 以上押し続けるとBMZ Playerを終了する。
+/// 短く離せば項目の「終了」と同じ確認、`exit_hold_ms` 以上押し続けるとBMZ Playerを終了する。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct BlackKeyHold {
     held: Option<(bmz_core::lane::Lane, Instant)>,
@@ -227,8 +228,8 @@ pub(super) struct BlackKeyHold {
 pub(super) enum BlackKeyRelease {
     /// 押している鍵ではない、または終了済み。何もしない。
     Ignore,
-    /// 短押し。今までどおり「戻る」。
-    Back,
+    /// 短押し。
+    ShortPress,
 }
 
 impl BlackKeyHold {
@@ -256,7 +257,7 @@ impl BlackKeyHold {
                 if std::mem::take(&mut self.fired) {
                     BlackKeyRelease::Ignore
                 } else {
-                    BlackKeyRelease::Back
+                    BlackKeyRelease::ShortPress
                 }
             }
             _ => BlackKeyRelease::Ignore,
@@ -1723,7 +1724,7 @@ impl WinitApp {
     }
 
     /// モード選択の偶数鍵（黒鍵）の長押し終了が働く状態か。
-    /// 時間が0のときは、長押しでは終了しない（短押しの「戻る」だけ）。
+    /// 時間が0のときは、長押しでは終了しない（押した時に「終了」の確認を出すだけ）。
     fn black_key_exit_enabled(&self) -> bool {
         self.front.stage() == Some(FrontStage::ModeSelect)
             && !self.ui.quick_menu.is_open()
@@ -1749,6 +1750,12 @@ impl WinitApp {
             return false;
         }
         if pressed {
+            if self.front.stage() == Some(FrontStage::ModeSelect)
+                && self.boot.profile_config.select.exit_hold_ms == 0
+            {
+                self.run_front_command(FrontCommand::Run(FrontMode::Exit));
+                return true;
+            }
             if !self.black_key_exit_enabled() {
                 return false;
             }
@@ -1765,8 +1772,11 @@ impl WinitApp {
         if self.front.hold.black_source.as_ref() != source {
             return true;
         }
-        if self.front.black_hold.release(lane) == BlackKeyRelease::Back {
-            self.apply_front_input(FrontInput::Back);
+        // 押している間に確認やメニューを開いたときは、何もしない。
+        if self.front.black_hold.release(lane) == BlackKeyRelease::ShortPress
+            && self.black_key_exit_enabled()
+        {
+            self.run_front_command(FrontCommand::Run(FrontMode::Exit));
         }
         true
     }
@@ -2199,7 +2209,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_short_even_key_press_goes_back_and_a_long_one_exits_once() {
+    fn a_long_even_key_press_exits_once_and_a_short_one_is_reported_on_release() {
         use bmz_core::lane::Lane;
         let hold = Duration::from_millis(1000);
         let t0 = Instant::now();
@@ -2208,7 +2218,7 @@ mod tests {
         let mut black = BlackKeyHold::default();
         black.press(Lane::Key2, t0);
         assert!(!black.poll_due(t0 + Duration::from_millis(400), hold));
-        assert_eq!(black.release(Lane::Key2), BlackKeyRelease::Back);
+        assert_eq!(black.release(Lane::Key2), BlackKeyRelease::ShortPress);
         assert!(!black.is_active());
 
         // 長押し: 押し切ったら一度だけ終了。離しても「戻る」は出さない。

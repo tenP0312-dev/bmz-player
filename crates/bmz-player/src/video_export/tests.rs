@@ -26,6 +26,22 @@ fn scratchangle_export_counts_each_audio_sample_once_during_ready() {
 }
 
 #[test]
+fn replay_slot_option_counts_from_one() {
+    let mut fixture = Fixture::new();
+    // Stored in the first slot, which the database numbers 0.
+    fixture.save_replay();
+    fixture.options.replay_slot = Some(1);
+    let prepared = prepare::prepare(&fixture.options, &fixture.paths, Some("default")).unwrap();
+    assert!(prepared.play.session.replay_player.is_some());
+
+    fixture.options.replay_slot = Some(2);
+    let error = prepare::prepare(&fixture.options, &fixture.paths, Some("default"))
+        .err()
+        .expect("the second slot is empty");
+    assert!(format!("{error:#}").contains("replay slot is empty"), "{error:#}");
+}
+
+#[test]
 fn invisible_note_override_reaches_autoplay_and_replay_export_sessions() {
     let mut fixture = Fixture::new();
     fixture.save_replay();
@@ -536,7 +552,7 @@ impl Fixture {
             ln_policy: key.ln_policy,
             double_option: key.double_option,
             rule_mode: key.rule_mode,
-            slot: 1,
+            slot: 0,
             rule: crate::config::profile_config::ReplaySlotRule::Always,
             replay_path: "replay/fixture.json".into(),
             played_at: 0,
@@ -1109,7 +1125,7 @@ fn video_export_restores_beatoraja_replay_timing_and_judge_algorithm() {
     assert_eq!(report.imported, 1, "{report:?}");
     drop(scores);
 
-    fixture.options.replay_slot = Some(0);
+    fixture.options.replay_slot = Some(1);
     let mut simulation = fixture.simulation();
     let session = &simulation.prepared.play.session;
     assert_eq!(session.judge.algorithm, JudgeAlgorithm::Duration);

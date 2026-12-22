@@ -239,7 +239,8 @@ pub(super) fn load_inputs_with_profile(
         let record = scores
             .as_ref()
             .context("profile has no score database")?
-            .replay_slot(key, slot)?
+            // `--replay-slot` is 1..4, the database counts from 0.
+            .replay_slot(key, slot.checked_sub(1).context("replay slot must be 1..4")?)?
             .context("replay slot is empty")?;
         let replay_path = record_root.join(&record.replay_path);
         if plugin_root.is_some() {

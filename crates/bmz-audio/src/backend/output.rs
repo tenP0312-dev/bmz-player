@@ -2,6 +2,7 @@
 pub(super) use crate::clock::{OutputBufferTime, duration_to_frames, output_gap_tolerance};
 use crate::command::CommandedAudioEngine;
 use crate::engine::AudioEngine;
+use crate::limiter::PeakLimiter;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -40,7 +41,8 @@ impl CpalOutputSourceKind {
 /// Snapshot of the shared output stream diagnostics.
 ///
 /// Counts are cumulative since stream creation. `peak_abs` and `max_callback_ns`
-/// are interval maxima since the previous snapshot.
+/// are interval maxima since the previous snapshot, as is `max_gain_reduction_db`.
+/// `clipped_sample_count` and `peak_abs` describe the mix before the limiter.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CpalOutputDiagnostics {
     pub timing: OutputTimingSummary,
@@ -59,6 +61,8 @@ pub struct CpalOutputDiagnostics {
     pub other_engine_lock_miss_count: u64,
     pub clipped_sample_count: u64,
     pub peak_abs: f32,
+    /// Largest gain reduction of the output limiter, in dB (0 when idle).
+    pub max_gain_reduction_db: f32,
     pub max_callback_ns: u64,
 }
 
@@ -80,6 +84,7 @@ pub(super) struct CpalOutputDiagnosticsCounters {
     pub(super) other_engine_lock_miss_count: AtomicU64,
     pub(super) clipped_sample_count: AtomicU64,
     pub(super) peak_abs_bits: AtomicU32,
+    pub(super) max_reduction_bits: AtomicU32,
     pub(super) max_callback_ns: AtomicU64,
 }
 
@@ -239,7 +244,7 @@ impl NativeOutputRenderer {
             retired_sources,
             current_frame,
             diagnostics,
-            buffers: OutputRenderBuffers::new(),
+            buffers: OutputRenderBuffers::new(48_000),
             frame_clock: OutputFrameClock::default(),
         }
     }
@@ -259,6 +264,7 @@ impl NativeOutputRenderer {
         }
 
         let frames = data.len() / channels;
+        self.buffers.limiter.set_sample_rate(sample_rate);
         let start_frame = self.current_frame.load(Ordering::Relaxed);
         let span = frames_to_duration(frames, sample_rate);
         let buffer_time =
@@ -296,6 +302,8 @@ impl NativeOutputRenderer {
         outage: Duration,
         sample_rate: u32,
     ) -> u64 {
+        // The stream restarts; a reduction from before the outage is stale.
+        self.buffers.limiter.reset();
         let frames = duration_to_frames(outage, sample_rate);
         self.catch_up_output_frames(frames);
         frames
@@ -329,11 +337,14 @@ pub(super) struct OutputRenderBuffers {
     pub(super) source_scratch: Vec<f32>,
     pub(super) render_sources: Vec<RenderAudioSource>,
     pub(super) source_command_scratch: Vec<CpalOutputCommand>,
+    /// Lives with the stream, so a reopened stream starts from unity gain.
+    pub(super) limiter: PeakLimiter,
 }
 
 impl OutputRenderBuffers {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(sample_rate: u32) -> Self {
         Self {
+            limiter: PeakLimiter::new(sample_rate),
             mix: vec![0.0; OUTPUT_SCRATCH_INITIAL_FRAMES * 2],
             source_scratch: vec![0.0; OUTPUT_SCRATCH_INITIAL_FRAMES * 2],
             render_sources: Vec::with_capacity(OUTPUT_SOURCE_INITIAL_CAPACITY),
@@ -371,6 +382,7 @@ pub(super) fn render_output<T: OutputSample>(
         layout.channels,
         layout.channel_offset,
         &buffers.mix,
+        &mut buffers.limiter,
         diagnostics,
     );
 }
@@ -519,6 +531,7 @@ pub(super) fn write_interleaved_output<T: OutputSample>(
     channels: usize,
     channel_offset: usize,
     stereo: &[f32],
+    limiter: &mut PeakLimiter,
     diagnostics: &CpalOutputDiagnosticsCounters,
 ) {
     if channels == 0 {
@@ -531,6 +544,7 @@ pub(super) fn write_interleaved_output<T: OutputSample>(
     let silence = T::from_f32(0.0);
     let mut clipped = 0u64;
     let mut peak_abs = 0.0f32;
+    let mut max_reduction = 0.0f32;
 
     for (frame_index, frame) in data.chunks_mut(channels).enumerate() {
         let left = stereo.get(frame_index * 2).copied().unwrap_or(0.0);
@@ -538,6 +552,8 @@ pub(super) fn write_interleaved_output<T: OutputSample>(
         if channels == 1 {
             let mono = (left + right) * 0.5;
             observe_output_sample(mono, &mut clipped, &mut peak_abs);
+            let (mono, _) = limiter.process_frame(mono, mono);
+            max_reduction = max_reduction.max(limiter.reduction());
             frame[0] = T::from_f32(safe_output_sample(mono));
             continue;
         }
@@ -547,10 +563,15 @@ pub(super) fn write_interleaved_output<T: OutputSample>(
         }
         observe_output_sample(left, &mut clipped, &mut peak_abs);
         observe_output_sample(right, &mut clipped, &mut peak_abs);
+        let (left, right) = limiter.process_frame(left, right);
+        max_reduction = max_reduction.max(limiter.reduction());
         frame[left_channel] = T::from_f32(safe_output_sample(left));
         frame[left_channel + 1] = T::from_f32(safe_output_sample(right));
     }
     diagnostics.observe_output_peak(peak_abs);
+    if max_reduction > 0.0 {
+        update_atomic_max(&diagnostics.max_reduction_bits, u64::from(max_reduction.to_bits()));
+    }
     if clipped != 0 {
         diagnostics.clipped_sample_count.fetch_add(clipped, Ordering::Relaxed);
     }
@@ -597,6 +618,9 @@ impl CpalOutputDiagnosticsCounters {
             other_engine_lock_miss_count: self.other_engine_lock_miss_count.load(Ordering::Relaxed),
             clipped_sample_count: self.clipped_sample_count.load(Ordering::Relaxed),
             peak_abs: f32::from_bits(self.peak_abs_bits.swap(0, Ordering::Relaxed)),
+            max_gain_reduction_db: reduction_db(f32::from_bits(
+                self.max_reduction_bits.swap(0, Ordering::Relaxed),
+            )),
             max_callback_ns: self.max_callback_ns.swap(0, Ordering::Relaxed),
         }
     }
@@ -630,6 +654,11 @@ impl CpalOutputDiagnosticsCounters {
             }
         }
     }
+}
+
+/// `reduction` is `1 - gain`, always below 1.
+fn reduction_db(reduction: f32) -> f32 {
+    if reduction > 0.0 { -20.0 * (1.0 - reduction).log10() } else { 0.0 }
 }
 
 pub(super) fn update_atomic_max<T>(atomic: &T, value: u64)

@@ -102,6 +102,8 @@ pub struct ResultIrRanking {
     pub clear_rate: Option<u32>,
     pub clear_counts: Option<[u32; 11]>,
     pub self_rank: Option<u32>,
+    /// The player's own row in `entries`, when the IR's answer identifies it.
+    pub self_index: Option<usize>,
     pub previous_rank: Option<u32>,
     pub total: Option<u32>,
 }
@@ -760,7 +762,7 @@ mod tests {
                     },
                 }],
                 clear_rate: Some(100),
-                self_summary: Some(IrRankingSelfRef { rank: 1, score_id: None }),
+                self_summary: Some(IrRankingSelfRef { rank: 1, score_id: None, player_id: None }),
                 pagination: Some(IrRankingPagination {
                     limit: 20,
                     offset: 0,
@@ -823,7 +825,8 @@ mod tests {
         assert_eq!(display.entries[0].bp, 7);
 
         let mut ranking = ranking;
-        ranking.ranking.self_summary = Some(IrRankingSelfRef { rank: 31, score_id: None });
+        ranking.ranking.self_summary =
+            Some(IrRankingSelfRef { rank: 31, score_id: None, player_id: None });
         ranking.ranking.pagination =
             Some(IrRankingPagination { limit: 20, offset: 0, total: Some(45), has_more: true });
         let display = course_ranking_to_result_ir_ranking(&ranking);
@@ -847,6 +850,7 @@ mod tests {
             clear_rate: None,
             clear_counts: None,
             self_rank: None,
+            self_index: None,
             previous_rank: Some(18),
             total: Some(15),
         };
@@ -877,6 +881,7 @@ mod tests {
             clear_rate: None,
             clear_counts: None,
             self_rank: None,
+            self_index: None,
             previous_rank: None,
             total: Some(count),
         };
@@ -1233,6 +1238,7 @@ bokutachi reason"
             clear_rate: None,
             clear_counts: None,
             self_rank: Some(rank),
+            self_index: None,
             previous_rank: None,
             total: Some(count),
         }

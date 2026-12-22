@@ -287,7 +287,29 @@ fn page_has_more(page: &IrRankingResult, fetched: u32) -> bool {
     }
 }
 
+/// One page, with the signed-in account's ID added to the IR's `self`.
 async fn fetch_ranking_page(
+    query: &ChartRankingQuery,
+    scope: IrRankingScope,
+    limit: u32,
+    offset: u32,
+    rian_cap: u32,
+) -> anyhow::Result<IrRankingResult> {
+    let mut result = request_ranking_page(query, scope, limit, offset, rian_cap).await?;
+    if let Some(own) = result.ranking.self_summary.as_mut()
+        && let Ok(Some(credentials)) = super::credentials::load_credentials(
+            &query.profile_root,
+            &query.provider,
+            &query.base_url,
+        )
+        && !credentials.account_id.is_empty()
+    {
+        own.player_id = Some(credentials.account_id);
+    }
+    Ok(result)
+}
+
+async fn request_ranking_page(
     query: &ChartRankingQuery,
     scope: IrRankingScope,
     limit: u32,
@@ -463,7 +485,11 @@ mod full_ranking_tests {
                 scope: IrRankingScope::Global,
                 entries,
                 clear_rate: None,
-                self_summary: self_rank.map(|rank| IrRankingSelfRef { rank, score_id: None }),
+                self_summary: self_rank.map(|rank| IrRankingSelfRef {
+                    rank,
+                    score_id: None,
+                    player_id: None,
+                }),
                 pagination: Some(IrRankingPagination {
                     limit,
                     offset,

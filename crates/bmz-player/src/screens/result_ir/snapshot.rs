@@ -77,6 +77,7 @@ pub(super) fn chart_ranking_to_result_ir_ranking_with_previous(
         clear_rate: ranking.ranking.clear_rate,
         clear_counts: complete_ranking_clear_counts(ranking),
         self_rank: ranking.ranking.self_summary.as_ref().map(|own| own.rank),
+        self_index: own_entry_index(ranking),
         previous_rank,
         total: ranking.ranking.pagination.and_then(|pagination| pagination.total),
     }
@@ -103,6 +104,8 @@ pub(crate) fn course_ranking_to_result_ir_ranking(
         clear_rate: None,
         clear_counts: None,
         self_rank: ranking.ranking.self_summary.as_ref().map(|own| own.rank),
+        // Only the play list needs the own row, and courses have none.
+        self_index: None,
         previous_rank: None,
         total: ranking
             .ranking
@@ -110,6 +113,19 @@ pub(crate) fn course_ranking_to_result_ir_ranking(
             .and_then(|pagination| pagination.total)
             .or(Some(ranking.ranking.entries.len() as u32)),
     }
+}
+
+/// The row of the player's own record: by score ID, else by account ID. Never by name.
+fn own_entry_index(ranking: &IrRankingResult) -> Option<usize> {
+    let own = ranking.ranking.self_summary.as_ref()?;
+    let entries = &ranking.ranking.entries;
+    own.score_id
+        .as_ref()
+        .and_then(|id| entries.iter().position(|entry| entry.score.score_id.as_ref() == Some(id)))
+        .or_else(|| {
+            let id = own.player_id.as_ref()?;
+            entries.iter().position(|entry| &entry.player.id == id)
+        })
 }
 
 fn complete_ranking_clear_counts(ranking: &IrRankingResult) -> Option<[u32; 11]> {
@@ -170,6 +186,7 @@ mod initial_position_tests {
                 clear_rate: None,
                 clear_counts: None,
                 self_rank: rank,
+                self_index: None,
                 previous_rank: None,
                 total: Some(count),
             };

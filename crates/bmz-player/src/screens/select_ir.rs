@@ -440,6 +440,7 @@ mod tests {
             clear_rate: Some(80),
             clear_counts: None,
             self_rank: Some(rank),
+            self_index: None,
             previous_rank: None,
             total: Some(total),
         }
@@ -482,7 +483,7 @@ mod tests {
                     },
                 }],
                 clear_rate: Some(80),
-                self_summary: Some(IrRankingSelfRef { rank, score_id: None }),
+                self_summary: Some(IrRankingSelfRef { rank, score_id: None, player_id: None }),
                 pagination: Some(IrRankingPagination {
                     limit: 20,
                     offset: 0,
@@ -657,6 +658,7 @@ mod tests {
             clear_rate: None,
             clear_counts: None,
             self_rank,
+            self_index: None,
             previous_rank: None,
             total: Some(total),
         }
@@ -682,6 +684,38 @@ mod tests {
         assert_eq!(pages.get(), 0);
         let list = list_or_pages(async { Ok(None) }, fetch_pages).await.unwrap();
         assert_eq!((list.entries.len(), pages.get()), (1, 1));
+    }
+
+    #[test]
+    fn a_tied_rank_marks_only_the_own_row() {
+        let base = raw_global_ranking([7; 32], 1, 100, 3);
+        let tied = |player_id: Option<&str>, score_id: Option<&str>| {
+            let mut result = base.clone();
+            result.ranking.entries = ["a", "b", "c"]
+                .into_iter()
+                .map(|id| {
+                    let mut entry = base.ranking.entries[0].clone();
+                    // Everyone has the same name, EX and rank.
+                    entry.player.id = id.to_string();
+                    entry.score.score_id = Some(format!("score-{id}"));
+                    entry
+                })
+                .collect();
+            result.ranking.self_summary = Some(IrRankingSelfRef {
+                rank: 1,
+                score_id: score_id.map(str::to_string),
+                player_id: player_id.map(str::to_string),
+            });
+            let list = play_ir_ranking_from(&chart_ranking_to_result_ir_ranking(&result));
+            assert_eq!(list.participants(), 3);
+            list.entries.iter().map(|entry| entry.is_self).collect::<Vec<_>>()
+        };
+        assert_eq!(tied(Some("b"), None), [false, true, false]);
+        assert_eq!(tied(None, Some("score-c")), [false, false, true]);
+        assert_eq!(tied(Some("a"), Some("score-c")), [false, false, true]);
+        // Unidentified (or an ID in another form): one row of the own rank, never all.
+        assert_eq!(tied(None, None), [true, false, false]);
+        assert_eq!(tied(Some("unknown"), Some("unknown")), [true, false, false]);
     }
 
     fn pending_flight(context: &str, sha256: [u8; 32], generation: u64) -> FullInFlight {
@@ -1040,6 +1074,7 @@ mod tests {
             clear_rate: Some(80),
             clear_counts: None,
             self_rank: Some(8),
+            self_index: None,
             previous_rank: None,
             total: Some(25),
         };

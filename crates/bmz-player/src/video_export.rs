@@ -164,6 +164,7 @@ fn run_attempt(
     allow_direct: bool,
 ) -> Result<()> {
     ensure_output_available(output, options.metadata, options.overwrite)?;
+    crate::disk_space::ensure_room_for_video(output)?;
     let mut phases = timing::ExportTiming::default();
     let setup_started = Instant::now();
     let probe = encoder::EncoderProbe::start(options, output, allow_direct)?;
@@ -317,7 +318,9 @@ fn run_attempt(
     loop {
         let scene_us = options.fps.time_us(frame);
         let simulate_started = Instant::now();
-        simulation.advance_to(options.fps.samples(frame), |pcm| encoder.audio(pcm))?;
+        simulation
+            .advance_to(options.fps.samples(frame), |pcm| encoder.audio(pcm))
+            .map_err(|error| crate::disk_space::explain_export_error(error, output))?;
         if simulation.exit_us.is_some_and(|end| scene_us >= end) && frame > 0 {
             phases.simulate += simulate_started.elapsed();
             break;
@@ -347,7 +350,8 @@ fn run_attempt(
             );
             Ok(())
         })?;
-        timing::ExportTiming::measure(&mut phases.capture, || encoder.capture())?;
+        timing::ExportTiming::measure(&mut phases.capture, || encoder.capture())
+            .map_err(|error| crate::disk_space::explain_export_error(error, output))?;
         frame += 1;
         if last_progress.elapsed().as_secs() >= 1 {
             let seconds = scene_us as f64 / 1_000_000.0;
@@ -379,7 +383,9 @@ fn run_attempt(
     let duration =
         (options.fps.time_us(frame) as f64 / 1_000_000.0).max(simulation.cursor as f64 / 48_000.0);
     let fitted = timing::ExportTiming::measure(&mut phases.finish, || {
-        encoder.finish(options, output, metadata, duration)
+        encoder
+            .finish(options, output, metadata, duration)
+            .map_err(|error| crate::disk_space::explain_export_error(error, output))
     })?;
     if let Some(fitted) = fitted {
         crate::stdio::stderr_line(format_args!("Video size: {}", fitted.summary()));

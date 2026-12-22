@@ -663,6 +663,11 @@ impl WinitApp {
                     handcam_temp_dir.clone(),
                 );
                 crate::hand_camera_recording::HandCameraRecording::new(handcam_temp_dir)
+                    .with_space_guard(bmz_camera::SpaceGuard {
+                        reserve_bytes: crate::disk_space::HANDCAM_RESERVE_BYTES,
+                        probe: Arc::new(crate::disk_space::available),
+                        interval: bmz_camera::SPACE_CHECK_INTERVAL,
+                    })
             },
             course_editor_cache: course_editor::CourseEditorDataCache::default(),
             meta_animations: Default::default(),

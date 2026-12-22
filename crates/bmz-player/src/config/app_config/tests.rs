@@ -596,6 +596,7 @@ fn p1_misc_settings_default_to_the_previous_behavior() {
     assert_eq!(config.video.prepare_fps, 0, "0 keeps the target FPS");
     assert!(!config.screenshot.sound);
     assert_eq!(config.screenshot.sound_volume, 50);
+    assert_eq!(config.screenshot.format, ScreenshotFormat::Png);
 
     // 既存の設定ファイルにキーが無くても、同じ既定値で読み込む。
     let mut legacy = toml::Value::try_from(&config).unwrap();
@@ -604,11 +605,18 @@ fn p1_misc_settings_default_to_the_previous_behavior() {
     let screenshot = legacy["screenshot"].as_table_mut().unwrap();
     screenshot.remove("sound");
     screenshot.remove("sound_volume");
+    screenshot.remove("format");
     let loaded: AppConfig = legacy.try_into().unwrap();
     assert_eq!(loaded.select.max_search_results, 0);
     assert_eq!(loaded.video.prepare_fps, 0);
     assert!(!loaded.screenshot.sound);
     assert_eq!(loaded.screenshot.sound_volume, 50);
+    assert_eq!(loaded.screenshot.format, ScreenshotFormat::Png);
+
+    let mut jpeg = AppConfig::default();
+    jpeg.screenshot.format = ScreenshotFormat::Jpeg;
+    let reloaded: AppConfig = toml::from_str(&toml::to_string(&jpeg).unwrap()).unwrap();
+    assert_eq!(reloaded.screenshot.format, ScreenshotFormat::Jpeg);
 }
 
 #[test]

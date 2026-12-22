@@ -38,6 +38,8 @@ Music Select adds the open folder's display name, omitted at the root.
 Empty subtitles are omitted. Invalid characters and long names are adjusted, and duplicate names get a number.
 Example: `20261105_203045_123_LEVEL12_Song_[ANOTHER]_Hard.png`.
 
+Choose PNG (default) or JPEG with **File format** in Settings → **Integrations**. JPEG files use the `.jpg` extension.
+
 Turn on **Screenshot sound** in Settings → **Integrations** to play a sound when you take a screenshot (off by default). Change the volume with **Screenshot sound volume**. The sound is `screenshot.wav` in the system sound set; nothing plays if it is missing.
 
 ## Title and mode select

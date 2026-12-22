@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::config::app_config::{AppConfig, LogLevel};
+use crate::config::app_config::{AppConfig, LogLevel, ScreenshotFormat};
 use crate::config::profile_config::{IrSendPolicyConfig, ProfileConfig};
 use crate::i18n::{AppLocale, Localizer};
 use crate::screens::select_model::SelectItem;
@@ -198,6 +198,11 @@ pub fn apply_choice_to_config(
             let volume: u32 = key.parse().ok().filter(|volume| *volume <= 100)?;
             (app.screenshot.sound_volume != volume)
                 .then(|| app.screenshot.sound_volume = volume)?;
+            Some(ChangedConfig::App)
+        }
+        SettingsChoiceTarget::ScreenshotFormat => {
+            let format = *ScreenshotFormat::ALL.iter().find(|format| format.label() == key)?;
+            (app.screenshot.format != format).then(|| app.screenshot.format = format)?;
             Some(ChangedConfig::App)
         }
         SettingsChoiceTarget::LogLevel => {
@@ -574,6 +579,21 @@ fn screenshot_volume_row(text: Localizer, app: &AppConfig) -> SelectItem {
     )
 }
 
+fn screenshot_format_row(text: Localizer, app: &AppConfig) -> SelectItem {
+    let choices = ScreenshotFormat::ALL
+        .iter()
+        .map(|format| SettingsChoice::new(format.label(), format.label().to_string()))
+        .collect();
+    let current = ScreenshotFormat::ALL.iter().position(|format| *format == app.screenshot.format);
+    choice_row(
+        SettingsChoiceTarget::ScreenshotFormat,
+        text.text("settings-screenshot-format"),
+        text.text("settings-info-screenshot-format"),
+        choices,
+        current.unwrap_or_default(),
+    )
+}
+
 pub fn system_folder_items(
     locale: AppLocale,
     app: &AppConfig,
@@ -608,6 +628,7 @@ pub fn integration_folder_items(
     vec![
         toggle_row(text, SettingsToggle::DiscordEnabled, app, profile),
         toggle_row(text, SettingsToggle::DiscordSongDetails, app, profile),
+        screenshot_format_row(text, app),
         toggle_row(text, SettingsToggle::ScreenshotClipboard, app, profile),
         toggle_row(text, SettingsToggle::ScreenshotSound, app, profile),
         screenshot_volume_row(text, app),
@@ -621,6 +642,22 @@ mod tests {
 
     fn configs() -> (AppConfig, ProfileConfig) {
         (AppConfig::default(), ProfileConfig::new_default("default", "Default", 0))
+    }
+
+    #[test]
+    fn screenshot_format_row_writes_the_app_config() {
+        let (mut app, mut profile) = configs();
+        assert_eq!(app.screenshot.format, ScreenshotFormat::Png);
+        let target = SettingsChoiceTarget::ScreenshotFormat;
+
+        assert_eq!(
+            apply_choice_to_config(&mut app, &mut profile, target, "JPEG"),
+            Some(ChangedConfig::App)
+        );
+        assert_eq!(app.screenshot.format, ScreenshotFormat::Jpeg);
+        assert_eq!(apply_choice_to_config(&mut app, &mut profile, target, "JPEG"), None);
+        assert_eq!(apply_choice_to_config(&mut app, &mut profile, target, "BMP"), None);
+        assert_eq!(app.screenshot.format, ScreenshotFormat::Jpeg);
     }
 
     #[test]

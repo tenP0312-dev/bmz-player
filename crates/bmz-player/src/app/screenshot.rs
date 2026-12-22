@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::app_config::ScreenshotFormat;
 use crate::paths::sanitize_filename_component as sanitize_component;
 
 // Stay below common 255-byte filename limits, including the extension and suffix.
@@ -15,6 +16,7 @@ pub(super) struct ManualScreenshotRequest {
     dir: PathBuf,
     stamp: String,
     copy_to_clipboard: bool,
+    format: ScreenshotFormat,
 }
 
 struct ScreenshotName {
@@ -23,12 +25,18 @@ struct ScreenshotName {
 }
 
 impl ScreenshotRuntime {
-    fn next_path(&mut self, dir: &Path, stamp: &str, name: &ScreenshotName) -> PathBuf {
+    fn next_path(
+        &mut self,
+        dir: &Path,
+        stamp: &str,
+        name: &ScreenshotName,
+        format: ScreenshotFormat,
+    ) -> PathBuf {
         // Completed files are covered by the existence check below. Keep names
-        // reserved while GPU readback / PNG encoding has not created them yet.
+        // reserved while GPU readback / encoding has not created them yet.
         self.reserved_paths.retain(|path| !path.exists());
         for index in 0_u64.. {
-            let path = dir.join(screenshot_filename(stamp, name, index));
+            let path = dir.join(screenshot_filename(stamp, name, index, format));
             if !path.exists() && self.reserved_paths.insert(path.clone()) {
                 return path;
             }
@@ -47,6 +55,7 @@ impl WinitApp {
             ),
             stamp: screenshot_timestamp(now_unix_millis()),
             copy_to_clipboard,
+            format: self.boot.app_config.screenshot.format,
         });
         let text = Localizer::new(self.boot.profile_config.ui.locale());
         let message = text.text(if copy_to_clipboard {
@@ -72,7 +81,7 @@ impl WinitApp {
         // filenames still identify the actual stage's chart.
         let decide_chart = self.play.pending_decide.as_ref().map(|decide| &decide.snapshot);
         let name = screenshot_name(scene, decide_chart);
-        let path = self.screenshots.next_path(&request.dir, &request.stamp, &name);
+        let path = self.screenshots.next_path(&request.dir, &request.stamp, &name, request.format);
         if request.copy_to_clipboard {
             self.renderer.request_screenshot_with_clipboard(path.clone());
             #[cfg(target_os = "linux")]
@@ -173,13 +182,19 @@ fn screenshot_title(title: &str, subtitle: &str) -> String {
     if title.is_empty() { "Untitled".to_string() } else { title }
 }
 
-fn screenshot_filename(stamp: &str, name: &ScreenshotName, index: u64) -> String {
+fn screenshot_filename(
+    stamp: &str,
+    name: &ScreenshotName,
+    index: u64,
+    format: ScreenshotFormat,
+) -> String {
     let mut suffix =
         name.clear_type.map(|clear| format!("_{}", clear.as_str())).unwrap_or_default();
     if index > 0 {
         suffix.push_str(&format!("_{index}"));
     }
-    suffix.push_str(".png");
+    suffix.push('.');
+    suffix.push_str(format.extension());
     let max_body_len = MAX_FILENAME_BYTES.saturating_sub(stamp.len() + 1 + suffix.len());
     let mut end = name.body.len().min(max_body_len);
     while !name.body.is_char_boundary(end) {

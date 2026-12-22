@@ -137,3 +137,10 @@ CPU の追加は出力サンプルごとの比較と乗算だけです。
 - 2.0 が出た曲のログにある `computed chart volume normalization analysis`
   （`chart_normalization_gain`、`sample_peak`）。解析済みの曲では出ません。
 - ノンストップミックスだったかどうか。
+
+## 追記（2026-12-22）: 案 A を実装
+
+運営者が案 A を選び、最終段と動画の書き出しにリミッターを入れました。上の「経路」は実装前の記述です。
+現在の仕様は [gameplay-runtime.md](../../docs/gameplay-runtime.md#出力の最終段ピークリミッター) です。
+ログの原因名は `mix_clipping` から `mix_over_full_scale` に変えました。実機の音は未確認です。
+解析の見込みより peak が大きい原因は、まだ調べていません。

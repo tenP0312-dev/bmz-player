@@ -56,9 +56,10 @@ impl WinitApp {
             tracing::info!(
                 scene = ?summary.scene,
                 intervals = summary.intervals,
-                clipped_samples = summary.clipped_samples,
+                over_full_scale_samples = summary.clipped_samples,
                 max_peak_abs = summary.max_peak_abs,
-                "audio output clipping summary"
+                max_gain_reduction_db = summary.max_gain_reduction_db,
+                "audio output limiter summary"
             );
         }
 
@@ -195,16 +196,23 @@ impl WinitApp {
             return;
         }
 
-        // 音割れだけの区間はまとめる。取りこぼしの兆候があれば毎回 WARN を出す。
-        if suspected_cause == AudioOutputIssueCause::MixClipping
+        // ±1.0 超え（リミッターが抑える）だけの区間はまとめる。取りこぼしの兆候があれば毎回 WARN を出す。
+        if suspected_cause == AudioOutputIssueCause::MixOverFullScale
             && timeline_catch_ups == 0
-            && !self.audio.clipping_log.record(now, scene, clipped_samples, snapshot.peak_abs)
+            && !self.audio.clipping_log.record(
+                now,
+                scene,
+                clipped_samples,
+                snapshot.peak_abs,
+                snapshot.max_gain_reduction_db,
+            )
         {
             tracing::debug!(
-                clipped_samples,
+                over_full_scale_samples = clipped_samples,
                 peak_abs = snapshot.peak_abs,
+                max_gain_reduction_db = snapshot.max_gain_reduction_db,
                 scene = ?scene,
-                "audio output clipped"
+                "audio output limited"
             );
             return;
         }
@@ -243,11 +251,12 @@ impl WinitApp {
                 select_preview_fade_name(self.select.select_assets.preview_fade()),
             select_preview_factor =
                 select_preview_fade_factor(self.select.select_assets.preview_fade(), now),
-            clipped_samples,
+            over_full_scale_samples = clipped_samples,
             peak_abs = snapshot.peak_abs,
+            max_gain_reduction_db = snapshot.max_gain_reduction_db,
             max_callback_us = snapshot.max_callback_ns / 1_000,
             callback_budget_us = callback_budget_ns / 1_000,
-            "audio output diagnostics reported possible dropout or clipping",
+            "audio output diagnostics reported possible dropout or over-full-scale mix",
         );
     }
 

@@ -179,6 +179,7 @@ pub enum CpalBackendError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::limiter::PeakLimiter;
 
     #[test]
     fn output_boundary_removes_non_finite_and_clips_extreme_pcm() {
@@ -189,9 +190,12 @@ mod tests {
             2,
             0,
             &input,
+            &mut PeakLimiter::new(48_000),
             &CpalOutputDiagnosticsCounters::default(),
         );
-        assert_eq!(output, [0.0, 0.0, 0.0, 1.0, -1.0, 0.25]);
+        // The extreme frame is limited, and its release quiets the next one.
+        assert_eq!(output[..5], [0.0, 0.0, 0.0, 0.98, -0.98]);
+        assert!(output[5] < 0.001);
     }
 
     #[cfg(windows)]
@@ -237,7 +241,14 @@ mod tests {
         let mut output = vec![0.0_f32; 2];
         let diagnostics = CpalOutputDiagnosticsCounters::default();
 
-        write_interleaved_output(&mut output, 1, 0, &[0.25, 0.75, -0.5, 0.25], &diagnostics);
+        write_interleaved_output(
+            &mut output,
+            1,
+            0,
+            &[0.25, 0.75, -0.5, 0.25],
+            &mut PeakLimiter::new(48_000),
+            &diagnostics,
+        );
 
         assert_eq!(output, vec![0.5, -0.125]);
     }
@@ -247,7 +258,14 @@ mod tests {
         let mut output = vec![1.0_f32; 6];
         let diagnostics = CpalOutputDiagnosticsCounters::default();
 
-        write_interleaved_output(&mut output, 3, 0, &[0.25, 0.75, -0.5, 0.25], &diagnostics);
+        write_interleaved_output(
+            &mut output,
+            3,
+            0,
+            &[0.25, 0.75, -0.5, 0.25],
+            &mut PeakLimiter::new(48_000),
+            &diagnostics,
+        );
 
         assert_eq!(output, vec![0.25, 0.75, 0.0, -0.5, 0.25, 0.0]);
     }
@@ -258,7 +276,14 @@ mod tests {
         let mut output = vec![1.0_f32; 8];
         let diagnostics = CpalOutputDiagnosticsCounters::default();
 
-        write_interleaved_output(&mut output, 4, 2, &[0.25, 0.75, -0.5, 0.25], &diagnostics);
+        write_interleaved_output(
+            &mut output,
+            4,
+            2,
+            &[0.25, 0.75, -0.5, 0.25],
+            &mut PeakLimiter::new(48_000),
+            &diagnostics,
+        );
 
         assert_eq!(output, vec![0.0, 0.0, 0.25, 0.75, 0.0, 0.0, -0.5, 0.25]);
     }
@@ -269,7 +294,14 @@ mod tests {
         let mut output = vec![1.0_f32; 4];
         let diagnostics = CpalOutputDiagnosticsCounters::default();
 
-        write_interleaved_output(&mut output, 2, 5, &[0.25, 0.75, -0.5, 0.25], &diagnostics);
+        write_interleaved_output(
+            &mut output,
+            2,
+            5,
+            &[0.25, 0.75, -0.5, 0.25],
+            &mut PeakLimiter::new(48_000),
+            &diagnostics,
+        );
 
         assert_eq!(output, vec![0.25, 0.75, -0.5, 0.25]);
     }
@@ -279,11 +311,22 @@ mod tests {
         let mut output = vec![0.0_f32; 4];
         let diagnostics = CpalOutputDiagnosticsCounters::default();
 
-        write_interleaved_output(&mut output, 2, 0, &[1.25, -0.5, 0.25, -1.5], &diagnostics);
+        write_interleaved_output(
+            &mut output,
+            2,
+            0,
+            &[1.25, -0.5, 0.25, -1.5],
+            &mut PeakLimiter::new(48_000),
+            &diagnostics,
+        );
 
         let snapshot = diagnostics.take_snapshot();
         assert_eq!(snapshot.clipped_sample_count, 2);
         assert_eq!(snapshot.peak_abs, 1.5);
+        // 1.5 is brought down to 0.98.
+        assert!((snapshot.max_gain_reduction_db - 3.698).abs() < 0.01);
+        assert!(output.iter().all(|sample| sample.abs() <= 0.98));
+        assert_eq!(diagnostics.take_snapshot().max_gain_reduction_db, 0.0);
     }
 
     #[test]
@@ -311,6 +354,7 @@ mod tests {
             source_scratch: Vec::new(),
             render_sources: Vec::new(),
             source_command_scratch: Vec::new(),
+            limiter: PeakLimiter::new(48_000),
         };
         let retired_sources = test_retired_sources(1);
         let diagnostics = CpalOutputDiagnosticsCounters::default();

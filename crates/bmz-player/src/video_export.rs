@@ -19,6 +19,7 @@ use std::{
 
 mod encoder;
 mod hand_camera;
+mod ir_ranking;
 pub(crate) use encoder::ExportPublication;
 #[cfg(windows)]
 pub(crate) mod job;
@@ -293,6 +294,11 @@ fn run_attempt(
         ..timing
     };
     let mut hand_camera = hand_camera::open_track(options);
+    let play_ir = if options.ir_ranking {
+        ir_ranking::load(paths, &chart_path, &prepared, options.judge_plugin.is_some())
+    } else {
+        Default::default()
+    };
     let mut simulation = simulation::Simulation::new(
         prepared,
         timing,
@@ -302,6 +308,7 @@ fn run_attempt(
         skin_audio,
         paths,
     )?;
+    simulation.play_ir = play_ir;
     phases.setup = setup_started.elapsed();
     let started = Instant::now();
     let mut last_progress = Instant::now();

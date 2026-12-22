@@ -32,6 +32,7 @@ pub(crate) struct VideoExportPanel {
     overwrite: bool,
     metadata: bool,
     battle: bool,
+    ir_ranking: bool,
     output: String,
     /// The summary key and the full text of the last page action that failed.
     action_error: Option<(&'static str, String)>,
@@ -234,6 +235,9 @@ impl VideoExportPanel {
         }
         if self.battle {
             args.push(cli::VIEWER_BATTLE_ARG.into());
+        }
+        if self.ir_ranking {
+            args.push("--ir-ranking".into());
         }
         if inspect {
             args.push("--print-effective-options".into());

@@ -112,6 +112,8 @@ pub struct VideoExportOptions {
     pub overwrite: bool,
     pub metadata: bool,
     pub battle: bool,
+    /// プレイスキンへ渡すIRの順位一覧を、出力の前に取得する（読み取りだけ）。
+    pub ir_ranking: bool,
     pub codec: VideoCodec,
     pub encoder: VideoEncoder,
     pub bitrate_kbps: Option<u32>,
@@ -259,6 +261,7 @@ pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
         overwrite: false,
         metadata: false,
         battle: false,
+        ir_ranking: false,
         codec: VideoCodec::default(),
         encoder: VideoEncoder::default(),
         bitrate_kbps: None,
@@ -274,6 +277,10 @@ pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
     while let Some(arg) = args.next() {
         if arg == "--overwrite" {
             options.overwrite = true;
+            continue;
+        }
+        if arg == "--ir-ranking" {
+            options.ir_ranking = true;
             continue;
         }
         if arg == "--metadata" {

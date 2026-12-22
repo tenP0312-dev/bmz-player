@@ -321,6 +321,7 @@ impl Fixture {
             overwrite: false,
             metadata: true,
             battle: false,
+            ir_ranking: false,
             codec: crate::cli::VideoCodec::default(),
             encoder: crate::cli::VideoEncoder::default(),
             bitrate_kbps: None,

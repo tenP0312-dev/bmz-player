@@ -79,6 +79,8 @@ pub struct Simulation {
     judge_graph: crate::screens::result_model::PlayJudgeGraphTracker,
     note_graphs: bmz_render::snapshot::PlayNoteGraphs,
     target_note_count: u32,
+    /// `--ir-ranking` の一覧と取得状態。指定しなければ空（IRを使わない）。
+    pub play_ir: bmz_render::snapshot::PlayIrDisplay,
 }
 
 impl Simulation {
@@ -167,6 +169,7 @@ impl Simulation {
             judge_graph,
             note_graphs,
             target_note_count,
+            play_ir: Default::default(),
         };
         let volume = result.system_volume();
         result.skin_audio.start_scene(result.system_bgm_volume(), volume);
@@ -400,6 +403,7 @@ impl Simulation {
             &play.render_snapshot_cache,
         );
         snapshot.difficulty_tables = self.prepared.difficulty_tables.clone();
+        self.play_ir.apply_to_snapshot(&mut snapshot);
         snapshot.play_elapsed_time = TimeUs(scene_us);
         snapshot.skin_input.freq_semitones = play.applied_arrange.freq_semitones;
         snapshot.audio_spectrum = play.audio.spectrum().bands();

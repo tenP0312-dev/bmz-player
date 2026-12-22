@@ -135,6 +135,15 @@ impl VideoExportPanel {
         self.owner = None;
     }
 
+    /// 保存の空きを作るために、待機中の出力が持つ手元の録画を捨てる（動画は手元なしで出力する）。
+    pub(crate) fn release_pending_hand_cameras(&mut self) -> bool {
+        let mut released = false;
+        for request in &mut self.pending {
+            released |= request.hand_camera.take().is_some();
+        }
+        released
+    }
+
     pub(crate) fn chart_progress(&self) -> Option<([u8; 32], SelectRowTaskProgress)> {
         let chart = self.active.as_ref().filter(|chart| !chart.inspect)?;
         let ExportStatus::Running { percent, .. } = *self.status.lock().unwrap() else {
@@ -172,6 +181,11 @@ impl VideoExportPanel {
             }
             ExportStatus::Error(error) if !chart.inspect => {
                 tracing::warn!(%error, chart = %chart.title, "video export failed");
+                let error = if crate::disk_space::mentions_disk_full(error) {
+                    text.text("toast-video-export-disk-full")
+                } else {
+                    error.clone()
+                };
                 Some(format!("{} · {}\n{error}", tr!(text, "chart-tools-export"), chart.title))
             }
             ExportStatus::Cancelled if !chart.inspect => Some(tr!(text, "chart-tools-cancelled")),
@@ -480,6 +494,7 @@ fn run_export(
         if use_default_directory {
             std::fs::create_dir_all(parent).context("could not create video output folder")?;
         }
+        crate::disk_space::ensure_room_for_video(parent)?;
         Some(tempfile::Builder::new().prefix(".bmz-export-").tempdir_in(parent)?)
     };
     let mut payload = serde_json::to_vec(&QueuedExport {

@@ -2341,6 +2341,10 @@ toast-result-export-video-queued = 動画出力のキューに追加しました
 toast-result-export-video-failed = 動画を出力キューに追加できませんでした
 toast-result-export-video-unsupported = 動画を保存できるのは、通常プレイのリザルトだけです（オート・リプレイ・コースは対象外）
 toast-result-export-video-slots-full = リプレイスロットが4つとも別のリプレイで埋まっています。先にこのプレイを保存するスロットを選んでから、もう一度操作してください
+toast-hand-camera-record-not-started = 空き容量が足りないため、手元の映像を録画しませんでした
+toast-hand-camera-record-stopped = 空き容量が少なくなったため、手元の録画を途中で止めました
+toast-hand-camera-record-discarded = 空き容量が足りないため、手元の録画を捨てました
+toast-video-export-disk-full = 空き容量が足りません
 
 # BMS-IR でのノンストップミックスの共有（Issue #182）
 nonstop-editor-ir-browse = IR で探す

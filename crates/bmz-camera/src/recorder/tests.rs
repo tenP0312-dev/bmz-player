@@ -1,5 +1,7 @@
 use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::sync_channel;
+use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -189,7 +191,8 @@ fn recording_load() {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or_else(|| encoder_threads(cpus));
-            let mut recorder = HandcamRecorder::start_with(dir.path(), config, threads).unwrap();
+            let mut recorder =
+                HandcamRecorder::start_with(dir.path(), config, threads, None).unwrap();
             let cpu = process_cpu_seconds();
             let started = Instant::now();
             let total = SECONDS * fps;
@@ -225,7 +228,7 @@ fn recording_load() {
 fn parallel_encoding_keeps_frames_in_order() {
     let dir = tempfile::tempdir().unwrap();
     let mut recorder =
-        HandcamRecorder::start_with(dir.path(), RecorderConfig::default(), 4).unwrap();
+        HandcamRecorder::start_with(dir.path(), RecorderConfig::default(), 4, None).unwrap();
     // 大きい（圧縮が遅い）映像の後に小さい映像を続け、圧縮の終わる順を入れ替える。
     let mut accepted = Vec::new();
     for seq in 1..=24u64 {
@@ -254,4 +257,108 @@ fn parallel_encoding_keeps_frames_in_order() {
 #[test]
 fn encoder_threads_leave_cpus_for_the_game_and_are_capped() {
     assert_eq!([1, 2, 4, 8, 64].map(encoder_threads), [1, 1, 2, MAX_ENCODERS, MAX_ENCODERS]);
+}
+
+/// 空きの値をテストから差し替える守り。毎コマ調べる。
+fn guard(free: &Arc<AtomicU64>, reserve_bytes: u64) -> SpaceGuard {
+    let free = free.clone();
+    SpaceGuard {
+        reserve_bytes,
+        probe: Arc::new(move |_| Some(free.load(Ordering::Relaxed))),
+        interval: Duration::ZERO,
+    }
+}
+
+fn wait_until(mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(10), "timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn does_not_start_writing_without_the_reserved_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let free = Arc::new(AtomicU64::new(99));
+    let mut recorder =
+        HandcamRecorder::start_guarded(dir.path(), RecorderConfig::default(), guard(&free, 100))
+            .unwrap();
+    recorder.push(&frame(1, 20), 0);
+    wait_until(|| recorder.stop_reason().is_some());
+    assert!(!recorder.push(&frame(2, 20), 1));
+    let (file, stopped) = recorder.finish_with_stop();
+    assert!(file.is_none());
+    assert_eq!(stopped, Some(StopReason::LowSpace));
+    assert_eq!(files(dir.path()), 0);
+}
+
+#[test]
+fn stops_midway_when_space_runs_low_and_keeps_what_was_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let free = Arc::new(AtomicU64::new(1000));
+    let mut recorder =
+        HandcamRecorder::start_guarded(dir.path(), RecorderConfig::default(), guard(&free, 100))
+            .unwrap();
+    assert!(recorder.push(&frame(1, 20), 0));
+    wait_until(|| recorder.counters.written.load(Ordering::Relaxed) == 1);
+    free.store(50, Ordering::Relaxed);
+    recorder.push(&frame(2, 20), 1_000);
+    wait_until(|| recorder.stop_reason().is_some());
+    // 空きが戻っても、この録画は続きを書かない。
+    free.store(1000, Ordering::Relaxed);
+    assert!(!recorder.push(&frame(3, 20), 2_000));
+    let (file, stopped) = recorder.finish_with_stop();
+    assert_eq!(stopped, Some(StopReason::LowSpace));
+    let file = file.unwrap();
+    assert_eq!(file.frames(), 1);
+    assert_eq!(RecordingIndex::read(file.path()).unwrap().entries.len(), 1);
+}
+
+/// `room` バイトまで書けて、その先は容量不足になる書き込み先。
+struct FullDisk {
+    file: std::fs::File,
+    room: usize,
+}
+
+impl Write for FullDisk {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.room == 0 {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
+        let n = self.file.write(&bytes[..bytes.len().min(self.room)])?;
+        self.room -= n;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl RecordSink for FullDisk {
+    fn release(&mut self) -> std::io::Result<()> {
+        self.file.release()
+    }
+}
+
+#[test]
+fn a_failed_write_empties_the_file() {
+    // 1つはバッファをあふれる大きさ（書き込み中に失敗）、もう1つは小さい（最後の書き出しで失敗）。
+    for size in [20_000, 10] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("record.bin");
+        let sink = FullDisk { file: std::fs::File::create(&path).unwrap(), room: 4 };
+        let counters = Counters::default();
+        let (order, pending) = sync_channel(4);
+        for time_us in 0..3 {
+            let (result, jpeg) = sync_channel(1);
+            result.send(Some(vec![1; size])).unwrap();
+            order.send(Pending { time_us, jpeg }).unwrap();
+        }
+        drop(order);
+        drop(write_loop(sink, pending, &counters, None));
+        assert_eq!(counters.stop_reason(), Some(StopReason::WriteFailed));
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+    }
 }

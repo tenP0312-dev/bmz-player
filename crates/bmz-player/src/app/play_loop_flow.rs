@@ -183,29 +183,42 @@ impl WinitApp {
                 } else if requested_fade || active_play.running.pending_finished.is_some() {
                     None
                 } else {
-                    match crate::screens::play_finish::finish_session_result_once(
-                        &mut active_play.running.finished,
-                        &mut self.boot.score_db,
-                        &mut self.boot.network_db,
-                        crate::screens::play_finish::FinishSessionResultOnceRequest {
-                            ir_privacy: Some(&active_play.running.ir_privacy),
-                            profile_paths: &self.boot.profile_paths,
-                            replay_config: &self.boot.profile_config.replay,
-                            ir_config: &self.boot.profile_config.ir,
-                            session: &active_play.running.gameplay,
-                            played_at: now_unix_seconds(),
-                            applied_arrange: &active_play.running.applied_arrange,
-                            source_ln_profile: active_play.running.source_ln_profile,
-                            chart_length_ms: Some(chart_length_ms),
-                            play_duration_ms: Some(play_duration_ms),
-                            effective_target: active_play.running.effective_target.as_ref(),
-                            target: active_play.running.target_option,
-                            score_key: active_play.running.score_key,
-                            practice_mode: active_play.running.practice_mode
-                                || active_play.running.score_save_disabled,
-                            finish_mode,
+                    let played_at = now_unix_seconds();
+                    let saved = crate::hand_camera_recording::save_with_space_retry(
+                        || {
+                            crate::screens::play_finish::finish_session_result_once(
+                                &mut active_play.running.finished,
+                                &mut self.boot.score_db,
+                                &mut self.boot.network_db,
+                                crate::screens::play_finish::FinishSessionResultOnceRequest {
+                                    ir_privacy: Some(&active_play.running.ir_privacy),
+                                    profile_paths: &self.boot.profile_paths,
+                                    replay_config: &self.boot.profile_config.replay,
+                                    ir_config: &self.boot.profile_config.ir,
+                                    session: &active_play.running.gameplay,
+                                    played_at,
+                                    applied_arrange: &active_play.running.applied_arrange,
+                                    source_ln_profile: active_play.running.source_ln_profile,
+                                    chart_length_ms: Some(chart_length_ms),
+                                    play_duration_ms: Some(play_duration_ms),
+                                    effective_target: active_play.running.effective_target.as_ref(),
+                                    target: active_play.running.target_option,
+                                    score_key: active_play.running.score_key,
+                                    practice_mode: active_play.running.practice_mode
+                                        || active_play.running.score_save_disabled,
+                                    finish_mode,
+                                },
+                            )
                         },
-                    ) {
+                        |error| {
+                            crate::disk_space::failed_for_space(
+                                error,
+                                &self.boot.profile_paths.root_dir,
+                            ) && (self.hand_camera_recording.discard_for_space()
+                                | self.ui.video_export.release_pending_hand_cameras())
+                        },
+                    );
+                    match saved {
                         Ok(mut finished) => {
                             finished.summary.skin_attempt = active_play.running.skin_attempt;
                             self.select.last_fail_measure = finished.summary.fail_measure;
@@ -374,6 +387,11 @@ impl WinitApp {
                 finished
             }
             Err(error) => {
+                // 保存は終了演出の終わり（`finish_play_ending`）でやり直す。その前に場所を空ける。
+                if crate::disk_space::failed_for_space(&error, &self.boot.profile_paths.root_dir) {
+                    self.hand_camera_recording.discard_for_space();
+                    self.ui.video_export.release_pending_hand_cameras();
+                }
                 if let Some(active_play) = &mut self.play.active_play {
                     active_play.running.pending_finished = None;
                     active_play.running.finish_error = Some(error.to_string());

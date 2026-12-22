@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use super::*;
@@ -138,4 +139,65 @@ fn unwritable_folder_does_not_stop_play() {
     assert!(!rec.is_recording());
     rec.update(tick(RecordingView::Result, true, false, 0), None);
     assert!(!rec.has_kept());
+}
+
+fn guarded(dir: &Path, free: &Arc<AtomicU64>) -> HandCameraRecording {
+    let free = free.clone();
+    recording(dir).with_space_guard(SpaceGuard {
+        reserve_bytes: 100,
+        probe: Arc::new(move |_| Some(free.load(Ordering::Relaxed))),
+        interval: std::time::Duration::ZERO,
+    })
+}
+
+#[test]
+fn low_space_records_nothing_and_tells_after_the_play() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rec = guarded(dir.path(), &Arc::new(AtomicU64::new(10)));
+    rec.update(tick(RecordingView::Play, true, true, 0), Some((&frame(1), 0)));
+    rec.update(tick(RecordingView::Result, true, false, 0), None);
+    assert!(!rec.has_kept());
+    assert_eq!(count(dir.path()), 0);
+    assert_eq!(rec.take_notice(), Some(RecordingNotice::NotStarted));
+    assert_eq!(rec.take_notice(), None);
+}
+
+#[test]
+fn a_full_disk_save_drops_the_recording_and_succeeds_on_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rec = guarded(dir.path(), &Arc::new(AtomicU64::new(1000)));
+    rec.update(tick(RecordingView::Play, true, true, 0), Some((&frame(1), 0)));
+    assert_eq!(count(dir.path()), 1);
+    // 録画が場所をふさいでいる間は失敗する保存。
+    let saved = save_with_space_retry(
+        || match count(dir.path()) {
+            0 => Ok("saved"),
+            _ => Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into()),
+        },
+        |error| crate::disk_space::is_disk_full(error) && rec.discard_for_space(),
+    );
+    assert_eq!(saved.unwrap(), "saved");
+    assert_eq!(count(dir.path()), 0);
+    // 同じプレイの残り（終了演出）では録り直さない。
+    rec.update(tick(RecordingView::Play, true, true, 500), Some((&frame(2), 0)));
+    assert!(!rec.is_recording());
+    assert_eq!(count(dir.path()), 0);
+    rec.update(tick(RecordingView::Result, true, false, 0), None);
+    assert_eq!(rec.take_notice(), Some(RecordingNotice::Discarded));
+    // 次のプレイは録る。
+    rec.update(tick(RecordingView::Play, true, true, 0), Some((&frame(3), 0)));
+    assert!(rec.is_recording());
+}
+
+#[test]
+fn other_save_errors_keep_the_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rec = recording(dir.path());
+    rec.update(tick(RecordingView::Play, true, true, 0), Some((&frame(1), 0)));
+    let saved: anyhow::Result<()> = save_with_space_retry(
+        || anyhow::bail!("broken"),
+        |error| crate::disk_space::is_disk_full(error) && rec.discard_for_space(),
+    );
+    assert!(saved.is_err());
+    assert!(rec.is_recording());
 }

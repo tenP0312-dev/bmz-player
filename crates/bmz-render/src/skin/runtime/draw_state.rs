@@ -291,6 +291,8 @@ pub struct SkinDrawState {
     pub bga_poor: Option<SkinBgaFrame>,
     /// BGA destination に stretch 指定が無い場合に使う拡大設定。
     pub bga_stretch: i32,
+    /// Main BGA size for the BMZ size numbers. None while unknown.
+    pub bga_main_size: Option<[u32; 2]>,
     /// スキンの `camera` 部品へ渡す手元カメラの映像（映らない間は `None`）。
     pub hand_camera: Option<crate::hand_camera::HandCameraPart>,
     /// BGA 枠に手元カメラを映している間の映像の伸縮。
@@ -738,6 +740,7 @@ impl Default for SkinDrawState {
             bga_layer2: None,
             bga_poor: None,
             bga_stretch: 1,
+            bga_main_size: None,
             hand_camera: None,
             hand_camera_bga_stretch: None,
             judge_timing_ms: [None; MAX_JUDGE_REGIONS],

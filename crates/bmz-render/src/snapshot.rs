@@ -734,6 +734,8 @@ pub struct RenderSnapshot {
     pub bga_layer2: Option<DisplayBgaFrame>,
     pub bga_poor: Option<DisplayBgaFrame>,
     pub bga_stretch: i32,
+    /// Size of the chart's main BGA (BMZ extension). None while unknown.
+    pub bga_main_size: Option<[u32; 2]>,
     pub best_ex_score: Option<u32>,
     pub projected_best_ex_score: Option<u32>,
     pub target_ex_score: Option<u32>,

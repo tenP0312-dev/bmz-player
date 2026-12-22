@@ -626,7 +626,10 @@ impl WinitApp {
         let play_ir = self.pending_play_ir();
         if let Some(snapshot) = &mut self.play.last_play_snapshot {
             match (&self.play.active_play, play_ir) {
-                (Some(active), _) => active.running.play_ir.apply_to_snapshot(snapshot),
+                (Some(active), _) => {
+                    active.running.play_ir.apply_to_snapshot(snapshot);
+                    snapshot.bga_main_size = active.running.bga_main_size.get().copied();
+                }
                 (None, status) => snapshot.play_ir_status = status.unwrap_or_default(),
             }
             snapshot.play_elapsed_time = play_elapsed_time;

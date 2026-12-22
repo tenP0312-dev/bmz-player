@@ -534,6 +534,10 @@ pub const SKIN_REF_BMZ_GHOST2_TARGET_EX: i32 = 20_712;
 pub const SKIN_REF_BMZ_GHOST3_EX: i32 = 20_720;
 pub const SKIN_REF_BMZ_GHOST3_DIFF: i32 = 20_721;
 pub const SKIN_REF_BMZ_GHOST3_TARGET_EX: i32 = 20_722;
+/// BMZ extension (Play): size in pixels of the chart's main BGA, fixed for the whole play.
+/// 0 while it is not known and when no BGA is shown.
+pub const SKIN_REF_BMZ_BGA_WIDTH: i32 = 20_730;
+pub const SKIN_REF_BMZ_BGA_HEIGHT: i32 = 20_731;
 /// Names of the ghost 2 / ghost 3 targets.
 pub const SKIN_TEXT_BMZ_GHOST2_NAME: i32 = 20_700;
 pub const SKIN_TEXT_BMZ_GHOST3_NAME: i32 = 20_701;

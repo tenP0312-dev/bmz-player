@@ -70,6 +70,16 @@ pub(crate) fn open_input(path: &Path) -> Result<ffmpeg_next::format::context::In
     }
 }
 
+/// Picture size of the stream BGA playback selects, without decoding a frame.
+pub fn video_frame_size(path: &Path) -> Result<[u32; 2]> {
+    bmz_ffmpeg::ensure_init().map_err(|e| anyhow::anyhow!(e))?;
+    let input = open_input(path)?;
+    let selected = select_video_stream(&input)?;
+    // SAFETY: codec_params owns the AVCodecParameters for this shared read.
+    let params = unsafe { &*selected.codec_params.as_ptr() };
+    Ok([u32::try_from(params.width)?, u32::try_from(params.height)?])
+}
+
 /// Container/stream duration used as an exact loop period during offline export.
 pub fn video_duration_us(path: &Path) -> Result<i64> {
     bmz_ffmpeg::ensure_init().map_err(|e| anyhow::anyhow!(e))?;

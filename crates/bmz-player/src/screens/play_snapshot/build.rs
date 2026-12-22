@@ -427,6 +427,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
             })
             .flatten(),
         bga_stretch: session.bga_stretch,
+        bga_main_size: None,
         best_ex_score,
         projected_best_ex_score,
         target_ex_score,

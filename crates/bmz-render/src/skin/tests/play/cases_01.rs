@@ -797,3 +797,20 @@ fn lift_judge_line_at_note_origin_follows_destination_order() {
         ));
     }
 }
+
+#[test]
+fn main_bga_size_numbers_exist_only_while_a_bga_is_shown_in_play() {
+    let shown = SkinDrawState {
+        play_screen: true,
+        bga_enabled: true,
+        bga_main_size: Some([1280, 720]),
+        ..SkinDrawState::default()
+    };
+    let size = |state: &SkinDrawState| {
+        [SKIN_REF_BMZ_BGA_WIDTH, SKIN_REF_BMZ_BGA_HEIGHT].map(|id| skin_state_number(id, state))
+    };
+    assert_eq!(size(&shown), [Some(1280), Some(720)]);
+    assert_eq!(size(&SkinDrawState { bga_enabled: false, ..shown.clone() }), [Some(0); 2]);
+    assert_eq!(size(&SkinDrawState { bga_main_size: None, ..shown.clone() }), [Some(0); 2]);
+    assert_eq!(size(&SkinDrawState { play_screen: false, ..shown }), [None; 2]);
+}

@@ -848,6 +848,7 @@ impl WinitApp {
         }
         self.release_audio_for_process_exit();
         self.skin.skin_pipeline.shutdown_workers();
+        self.skin.skin_preview.shutdown();
         self.play.bga_preload.shutdown_workers();
         // Linux の winit/wgpu backend では Window より後に Surface を drop すると
         // native 側で落ちることがあるため、Window を保持したまま GPU 資源を解放する。

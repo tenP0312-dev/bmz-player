@@ -41,6 +41,9 @@ pub struct Renderer {
     pub(super) backend: WgpuBackend,
     pub(super) default_font_coverage: bmz_font::FontCoverage,
     pub(super) default_font_search_paths: Vec<PathBuf>,
+    /// 設定画面のスキンの見本。本物の画面の状態とは別に持つ。
+    pub(super) skin_preview: Option<Box<super::skin_preview::SkinPreviewState>>,
+    pub(super) skin_preview_next_texture: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

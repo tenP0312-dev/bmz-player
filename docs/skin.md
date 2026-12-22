@@ -2678,6 +2678,19 @@ beatorajaには対応するskin typeが無いため、BMZ専用skinとして扱�
 beatorajaが将来の拡張で使うかもしれない`19` / `20`と、BMZのplay用`21..24`を避け、画面用の
 BMZ独自typeは`30`から割り当てます。
 
+## 設定画面のスキンの見本（BMZ拡張）
+
+「BMZ メニュー → スキン」は、タイトル・モード選択・決定の見本を出します（[Issue #305](https://github.com/tenP0312-dev/bmz-player/issues/305)）。
+実際の画面とは別に読み込んで小さいテクスチャ（960×540以内、毎秒30回まで）へ描きます。
+
+- 読み込みの世代、document・画像のキャッシュ、テクスチャID、フォントID（`preview:`で始まる）、Luaのランタイムと書き込みファイルは、すべて見本専用です。ページを閉じると解放します。
+- Luaの`audio_*`、音量変更、イベントの要求は捨てます。declarativeな音は読みません。
+- 値はメモリ内の固定の仮データです。プレイヤー名は`PLAYER`、IR名とライバル名は空、統計は0です。曲DB・スコアDB・IR・プロフィール名は読みません。
+  決定は架空の曲（`SAMPLE SONG`、7K、ANOTHER 12、1500ノーツ、BPM 150）で、STAGEFILEとBANNERはありません。5秒ごとに最初から流し直します。
+  タイトル・モード選択の項目はすべて選べる状態で、モード選択はカーソルが順に動きます。
+- 動画は最初の絵だけを描きます。`deferredSources`の画像とAmbient背景は描きません。
+- スキンがロード時と描画時に読む画面の大きさには、見本の大きさではなく実際の描画先の大きさを渡します。
+
 ## タイトル・モード選択スキン（BMZ拡張）
 
 起動後の「タイトル → モード選択」（[Issue #126](https://github.com/tenP0312-dev/bmz-player/issues/126)）を
@@ -2714,7 +2727,7 @@ JSON / Luaスキンで描けます。beatoraja / LR2には無い画面なので�
 | option | `bmz_front_item_N_selected` | 21019+N | 項目Nにカーソルがある（選べる項目だけ） |
 | text | `bmz_front_version` | 21000 | バージョン（例: `v0.5.5`） |
 | text | `bmz_front_notice` | 21001 | 断った理由（アリーナにログインしていない等。無ければ空） |
-| text | `bmz_front_press_any` / `bmz_front_hint` / `bmz_front_heading` | 21002 / 21003 / 21004 | 「ボタンを押してください」/ 操作の案内 / 見出し |
+| text | `bmz_front_press_any` / `bmz_front_hint` / `bmz_front_heading` | 21002 / 21003 / 21004 | 「ボタンを押してください」/ 操作の案内（偶数鍵の働きは画面で変わる） / 見出し |
 | text | `bmz_front_item_N_label` | 21009+N | 項目の名前 |
 | text | `bmz_front_item_N_description` | 21019+N | 項目の説明（1行） |
 | text | `bmz_front_item_N_status` | 21029+N | 選べない理由（「準備中」等。選べるときは空） |

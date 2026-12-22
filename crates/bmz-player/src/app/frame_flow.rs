@@ -218,6 +218,7 @@ impl WinitApp {
         let Some(window) = self.window.clone() else {
             return;
         };
+        self.update_skin_preview();
         let scene_kind = self.current_scene_kind();
         if scene_kind == AppSceneKind::Select {
             if self.play.active_play.is_none() && self.play.pending_play_start.is_none() {
@@ -1104,6 +1105,9 @@ impl WinitApp {
         if output.reset_skin_config {
             self.reset_skin_config_from_disk();
         } else if output.skin_reload_request.any() {
+            if output.skin_reload_request.any_reload() {
+                self.skin.skin_preview.invalidate();
+            }
             if output.skin_reload_request.offsets {
                 self.apply_profile_skin_offsets_to_active_play();
             }

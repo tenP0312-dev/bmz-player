@@ -271,6 +271,9 @@ impl Renderer {
     pub fn detach_surface(&mut self) {
         self.deferred.forget_gpu();
         self.pending_egui = None;
+        // 見本の描画先・テクスチャ・フォントは、次の device で読み直す。
+        self.clear_skin_preview_assets();
+        self.skin_preview = None;
         // Workers holding a `GpuUploader` stop uploading to the old device.
         *self.upload_target.write().unwrap_or_else(|error| error.into_inner()) = None;
         let Some(gpu) = self.gpu.take() else {
@@ -389,6 +392,7 @@ impl Renderer {
         ]
         .into_iter()
         .flat_map(|context| context.texture_ids())
+        .chain(self.skin_preview.iter().flat_map(|preview| preview.texture_ids()))
         .collect()
     }
 
@@ -492,7 +496,7 @@ impl Renderer {
         }
     }
 
-    fn rebuild_font_sets(&mut self) {
+    pub(super) fn rebuild_font_sets(&mut self) {
         self.font_sets = SkinFontSets::new(&self.fonts, &self.bitmap_fonts, &self.font_fallbacks);
     }
 

@@ -47,3 +47,17 @@
 | `debug/build` | 0.4GB | 0.1GB |
 
 incrementalを切る設定は、差分ビルドが遅くなるため試していません。
+
+## 設定を入れたあとの確認
+
+- releaseの実行ファイルは111,092,752バイトから111,091,456バイトで、実質同じです。
+- 確認用の複製で`main`にpanicを差し込み、releaseとdevの両方で、自分のcodeと依存crate
+  （`serde_json`）のpanicの表示にファイル名と行番号が出ることを確認しました。
+  devのbacktraceでは、workspaceのcodeのframeにも行番号が出ます。
+  releaseのframeに行番号が無いのは、変更前と同じくデバッグ情報が無いためです。
+- main `a12da8d`を取り込んだ状態で、`cargo fmt --check`と
+  `cargo clippy --workspace --all-targets --locked -- -D warnings`は成功しました。
+  `cargo test --workspace --locked --no-fail-fast`は8403件成功、28件失敗、172件ignoreです。
+  失敗はすべて、初期化していないスキンsubmodule（Luxez-Flat・mz-select）を読む`skin_loader`のテストです。
+- 片付け用のscriptは、Linuxで表示と`--clean-debug`を実行しました。
+  `--clean-all`とmacOSでは実行していません。

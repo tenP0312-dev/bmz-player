@@ -17,7 +17,7 @@ use crate::ir::bms_ir::site_settings::SiteSettingsError;
 use crate::ir::table::RianTableIdentity;
 
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(240);
-/// 1回の確認で最大4回聞くため、上限（10分に20回・1日600回）に収まる間隔にする。
+/// サーバーの指定が短すぎるときの下限。1回の確認で続けて聞くことがあるため、長めにする。
 const MIN_INTERVAL: Duration = Duration::from_secs(180);
 const MAX_INTERVAL: Duration = Duration::from_secs(3600);
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);

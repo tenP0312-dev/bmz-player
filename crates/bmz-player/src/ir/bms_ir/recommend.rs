@@ -25,7 +25,7 @@ impl Default for RefreshTiming {
 }
 
 impl RefreshTiming {
-    /// 無い値は既定、極端な値は範囲に収める。下限は1人10分に15回の上限に合わせる。
+    /// 無い値は既定、極端な値は範囲に収める。
     fn parse(value: Option<&Value>) -> Self {
         let default = Self::default();
         let seconds = |key: &str, fallback: u64, min: u64, max: u64| {

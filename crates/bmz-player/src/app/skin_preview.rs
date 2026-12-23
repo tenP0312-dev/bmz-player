@@ -33,7 +33,7 @@ const PREVIEW_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const DECIDE_LOOP: Duration = Duration::from_millis(5_000);
 /// リザルトの見本を最初から流し直す間隔。入場の後、落ち着いた画面がしばらく見える長さ。
 const RESULT_LOOP: Duration = Duration::from_millis(10_000);
-/// モード選択の見本のカーソルを動かす間隔。
+/// 選曲とモード選択の見本のカーソルを動かす間隔。
 const CURSOR_STEP: Duration = Duration::from_millis(1_500);
 pub(super) const PREVIEW_PLAYER_NAME: &str = "PLAYER";
 

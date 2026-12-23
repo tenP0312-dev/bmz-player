@@ -1329,7 +1329,6 @@ skin-no-matches = 該当する設定項目はありません。
 skin-loading-settings = 設定項目を読み込み中…
 skin-preview-show = 見本を表示
 skin-preview-loading = 見本を読み込み中…
-skin-preview-not-yet = この画面の見本はまだありません
 skin-preview-playing = プレイ中は見本を出しません
 skin-preview-builtin = スキンを指定していないため、BMZ の画面を使います
 skin-preview-failed = 見本を読み込めませんでした

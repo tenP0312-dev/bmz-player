@@ -5,7 +5,6 @@ use crate::{
     system_sound::{SoundSetCatalog, SoundType},
 };
 use bmz_audio::{
-    clock::AudioClock,
     limiter::PeakLimiter,
     queue::{ScheduledSound, ScheduledSoundQueue},
 };
@@ -66,19 +65,7 @@ impl Simulation {
         paths: &AppPaths,
     ) -> Result<Self> {
         let rate = prepared.play.session.audio_clock.playback_rate_percent();
-        prepared.play.session.audio_clock = AudioClock::with_position(
-            48_000,
-            0,
-            timing.chart_time(0, rate),
-            Arc::new(AtomicU64::new(0)),
-            false,
-        );
-        // Anchor at the end of Loading. Skin/READY timers use scene time;
-        // chart time and sample playback use the recorded FREQ.
-        prepared.play.session.audio_clock.start_output_frame =
-            ((timing.chart_zero_us - timing.countdown_us) as u64 * 48_000) / 1_000_000;
-        prepared.play.session.audio_clock.set_playback_rate_percent(rate);
-        prepared.play.session.audio_clock.running = true;
+        prepared.play.session.audio_clock = offline_play_clock(timing, rate);
         prepared.play.audio.set_playback_rate_percent(rate);
         // 動画は「最後のノーツで終える」の設定に関係なく、曲と BGA を最後まで流す。
         prepared.play.session.end_play_at_last_note = false;

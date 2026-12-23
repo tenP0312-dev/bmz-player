@@ -1329,7 +1329,6 @@ skin-no-matches = 일치하는 설정이 없습니다.
 skin-loading-settings = 설정 불러오는 중…
 skin-preview-show = 미리보기 표시
 skin-preview-loading = 미리보기를 불러오는 중…
-skin-preview-not-yet = 이 화면의 미리보기는 아직 없습니다
 skin-preview-playing = 플레이 중에는 미리보기를 표시하지 않습니다
 skin-preview-builtin = 스킨을 지정하지 않아 BMZ 화면을 사용합니다
 skin-preview-failed = 미리보기를 불러오지 못했습니다

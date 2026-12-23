@@ -1,8 +1,10 @@
 //! 音の装置もスレッドも使わずに自動で進めるプレイ（動画出力と、設定画面の見本）の、
 //! 時間の区切りと描画 snapshot の組み立て。
 
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use bmz_audio::clock::AudioClock;
 use bmz_audio::queue::ScheduledSoundQueue;
 use bmz_gameplay::session::{PlayState, SessionFrame, advance_offline_session_frame};
 
@@ -53,6 +55,30 @@ impl SceneTiming {
     pub fn clock_start_us(&self) -> i64 {
         self.chart_zero_us - self.countdown_us
     }
+}
+
+/// オフラインの進行で使う出力のサンプルレート。
+pub(crate) const OFFLINE_SAMPLE_RATE: u32 = 48_000;
+
+/// 画面の時刻 0 に合わせた、出力サンプルで進める譜面の時計。
+pub(crate) fn offline_play_clock(timing: SceneTiming, playback_rate_percent: u16) -> AudioClock {
+    // Anchor at the end of Loading. Skin/READY timers use scene time;
+    // chart time and sample playback use the recorded FREQ.
+    let mut clock = AudioClock::with_position(
+        OFFLINE_SAMPLE_RATE,
+        0,
+        timing.chart_time(0, playback_rate_percent),
+        Arc::new(AtomicU64::new(0)),
+        false,
+    );
+    clock.start_output_frame = offline_output_frame(timing.clock_start_us());
+    clock.set_playback_rate_percent(playback_rate_percent);
+    clock.running = true;
+    clock
+}
+
+pub(crate) fn offline_output_frame(scene_us: i64) -> u64 {
+    (scene_us.max(0) as u64 * u64::from(OFFLINE_SAMPLE_RATE)) / 1_000_000
 }
 
 /// 出力サンプルの位置を譜面の時計にして、セッションを1回進める。

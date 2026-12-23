@@ -52,7 +52,7 @@ mod visuals;
 pub(crate) use hispeed_transition::HispeedTransition;
 pub(crate) use offline::{
     OfflinePlayFrame, SceneTiming, advance_offline_play_session, build_offline_play_snapshot,
-    offline_play_fadeout_start,
+    offline_output_frame, offline_play_clock, offline_play_fadeout_start,
 };
 pub(crate) use projection::{PlayfieldProjection, ProjectionClock};
 pub(crate) use timers::play_completion_remaining_ms;

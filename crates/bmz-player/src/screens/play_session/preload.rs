@@ -1603,23 +1603,8 @@ pub fn build_practice_prepared_from_preloaded(
             .map(|note| note.id)
             .collect(),
     ));
-    let mut skin_attempt = preloaded.skin_attempt;
-    skin_attempt.ghost_display = profile.play.ghost_display.min(3);
-    skin_attempt.session_mode_index =
-        Some(crate::skin_extension::session_mode_index(SessionMode::Practice));
-    skin_attempt.effective_key_mode = Some(session.primary_key_mode);
-    skin_attempt.double_option_index =
-        Some(crate::skin_extension::double_option_index(applied_arrange.double_option));
-    skin_attempt.hsfix_index = usize::try_from(session.hsfix_index).ok();
-    skin_attempt.gauge_auto_shift_index =
-        Some(crate::skin_extension::gauge_auto_shift_index(session.gauge.auto_shift_mode));
-    skin_attempt.bottom_shiftable_gauge_index = Some(
-        crate::skin_extension::bottom_shiftable_gauge_index(session.gauge.bottom_shiftable_gauge),
-    );
-    skin_attempt.judge_algorithm_index =
-        Some(crate::skin_extension::judge_algorithm_index(session.judge.algorithm));
-    skin_attempt.ln_mode_index =
-        Some(crate::skin_extension::long_note_mode_index(session.chart.metadata.long_note_mode));
+    let skin_attempt =
+        session_skin_attempt(preloaded.skin_attempt, &session, profile.play.ghost_display.min(3));
     PreparedPlaySession {
         session,
         seek_options: None,
@@ -1674,6 +1659,27 @@ pub(super) fn practice_gauge_runtime_options(
         practice_gauge.gauge_type()
     };
     (selected, auto_shift, bottom_shiftable_gauge)
+}
+
+/// 譜面の準備で決まる値に、セッションを組み立てて決まる値を足した `SkinAttemptState`。
+pub(crate) fn session_skin_attempt(
+    mut skin_attempt: bmz_render::snapshot::SkinAttemptState,
+    session: &GameSession,
+    ghost_display: u8,
+) -> bmz_render::snapshot::SkinAttemptState {
+    skin_attempt.ghost_display = ghost_display;
+    skin_attempt.effective_key_mode = Some(session.primary_key_mode);
+    skin_attempt.hsfix_index = usize::try_from(session.hsfix_index).ok();
+    skin_attempt.gauge_auto_shift_index =
+        Some(crate::skin_extension::gauge_auto_shift_index(session.gauge.auto_shift_mode));
+    skin_attempt.bottom_shiftable_gauge_index = Some(
+        crate::skin_extension::bottom_shiftable_gauge_index(session.gauge.bottom_shiftable_gauge),
+    );
+    skin_attempt.judge_algorithm_index =
+        Some(crate::skin_extension::judge_algorithm_index(session.judge.algorithm));
+    skin_attempt.ln_mode_index =
+        Some(crate::skin_extension::long_note_mode_index(session.chart.metadata.long_note_mode));
+    skin_attempt
 }
 
 pub fn build_prepared_play_session_from_preloaded(

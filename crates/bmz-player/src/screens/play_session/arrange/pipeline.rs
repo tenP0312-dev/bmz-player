@@ -468,7 +468,7 @@ fn battle_pairs(source: KeyMode, target: KeyMode) -> impl Iterator<Item = (Lane,
     source.active_lanes().iter().map(move |&lane| (lane, target.flipped_lane(lane)))
 }
 
-pub(super) fn apply_battle_double_option(chart: &mut PlayableChart) {
+pub(crate) fn apply_battle_double_option(chart: &mut PlayableChart) {
     let source = chart.metadata.key_mode;
     let Some(next_mode) = source.battle_mode() else {
         return;

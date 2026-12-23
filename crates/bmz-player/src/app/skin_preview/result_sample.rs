@@ -56,6 +56,15 @@ pub(super) fn sample_profile(skin: &SkinConfig, course: bool) -> ProfileConfig {
     profile
 }
 
+/// 架空の譜面の `step` 番目（16分）に、そのレーン（0〜6 は鍵盤、7 は皿）のノーツがあるか。
+fn sample_note(lane: usize, step: usize) -> bool {
+    if lane == 7 {
+        step.is_multiple_of(8)
+    } else {
+        lane == step * 3 % 7 || (step.is_multiple_of(3) && lane == (step * 3 + 4) % 7)
+    }
+}
+
 /// 見本の架空の譜面（7K）。
 fn sample_chart(stage: usize) -> PlayableChart {
     let (title, difficulty_name, level, difficulty) = SAMPLE_STAGES[stage];
@@ -67,24 +76,15 @@ fn sample_chart(stage: usize) -> PlayableChart {
     // 中盤だけ速くし、戻る前に一度止める（BPM グラフが平らにならないように）。
     bms.push_str("#01303:B4\n#02103:96\n#02009:00000001\n");
     const KEYS: [&str; 7] = ["11", "12", "13", "14", "15", "18", "19"];
-    let mut lines: [[[bool; 16]; 8]; SAMPLE_MEASURES as usize] =
-        [[[false; 16]; 8]; SAMPLE_MEASURES as usize];
-    for (measure, lanes) in lines.iter_mut().enumerate() {
-        for slot in 0..16 {
-            let step = measure * 16 + slot + stage * 3;
-            lanes[step * 3 % 7][slot] = true;
-            if step % 3 == 0 {
-                lanes[(step * 3 + 4) % 7][slot] = true;
-            }
-            if step % 8 == 0 {
-                lanes[7][slot] = true;
-            }
-        }
-    }
-    for (measure, lanes) in lines.iter().enumerate() {
-        for (lane, slots) in lanes.iter().enumerate() {
+    for measure in 0..SAMPLE_MEASURES {
+        for lane in 0..8 {
             let channel = KEYS.get(lane).copied().unwrap_or("16");
-            let data: String = slots.iter().map(|on| if *on { "01" } else { "00" }).collect();
+            let data: String = (0..16)
+                .map(|slot| {
+                    let step = measure as usize * 16 + slot + stage * 3;
+                    if sample_note(lane, step) { "01" } else { "00" }
+                })
+                .collect();
             bms.push_str(&format!("#{:03}{channel}:{data}\n", measure + 1));
         }
     }

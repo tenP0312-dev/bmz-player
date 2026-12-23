@@ -5,6 +5,7 @@ use super::*;
 /// `app::skin_preview` の仮データを足す）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkinPreviewTarget {
+    Select,
     Title,
     ModeSelect,
     Decide,
@@ -15,6 +16,7 @@ pub(crate) enum SkinPreviewTarget {
 impl SkinPreviewTarget {
     fn from_slot(slot: SkinSlot) -> Option<Self> {
         match slot {
+            SkinSlot::Select => Some(Self::Select),
             SkinSlot::Title => Some(Self::Title),
             SkinSlot::ModeSelect => Some(Self::ModeSelect),
             SkinSlot::Decide => Some(Self::Decide),

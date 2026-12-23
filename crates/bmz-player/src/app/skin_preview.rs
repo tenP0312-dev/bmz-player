@@ -1,4 +1,5 @@
-//! 設定画面のスキンの見本（タイトル・モード選択・決定・リザルト・コースリザルト）。
+//! 設定画面のスキンの見本（選曲・タイトル・モード選択・決定・リザルト・
+//! コースリザルト）。
 //!
 //! 本物の画面の読み込み（`SkinPipelineRuntime`）とは別に、見本だけの読み込みの世代・
 //! キャッシュ・Lua のファイル置き場を持つ。値はすべてここで作る固定の仮データで、
@@ -10,8 +11,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use bmz_render::scene::{AppSceneSnapshot, FrontItemSnapshot, FrontScreenState, FrontSnapshot};
 
 mod result_sample;
+mod select_sample;
 
 use result_sample::{ResultSample, sample_course_result, sample_profile, sample_result};
+use select_sample::{SelectSample, sample_select};
 
 use super::*;
 use crate::config::profile_config::SkinAccessGrant;
@@ -30,7 +33,7 @@ const PREVIEW_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const DECIDE_LOOP: Duration = Duration::from_millis(5_000);
 /// リザルトの見本を最初から流し直す間隔。入場の後、落ち着いた画面がしばらく見える長さ。
 const RESULT_LOOP: Duration = Duration::from_millis(10_000);
-/// モード選択の見本のカーソルを動かす間隔。
+/// 選曲とモード選択の見本のカーソルを動かす間隔。
 const CURSOR_STEP: Duration = Duration::from_millis(1_500);
 pub(super) const PREVIEW_PLAYER_NAME: &str = "PLAYER";
 
@@ -58,6 +61,9 @@ impl PreviewKey {
     ) -> Self {
         let skin = &profile.skin;
         let (path, options, files, offsets) = match target {
+            SkinPreviewTarget::Select => {
+                (&skin.select, &skin.select_options, &skin.select_files, &skin.select_offsets)
+            }
             SkinPreviewTarget::Title => {
                 (&skin.title, &skin.title_options, &skin.title_files, &skin.title_offsets)
             }
@@ -96,6 +102,7 @@ impl PreviewKey {
 
 fn skin_kind(target: SkinPreviewTarget) -> SkinKind {
     match target {
+        SkinPreviewTarget::Select => SkinKind::Select,
         SkinPreviewTarget::Title => SkinKind::Title,
         SkinPreviewTarget::ModeSelect => SkinKind::ModeSelect,
         SkinPreviewTarget::Decide => SkinKind::Decide,
@@ -113,6 +120,12 @@ fn result_sample(target: SkinPreviewTarget) -> Option<&'static ResultSample> {
         SkinPreviewTarget::CourseResult => Some(&COURSE),
         _ => None,
     }
+}
+
+/// 選曲の見本の仮データ。固定なので一度だけ作る。
+fn select_sample() -> &'static SelectSample {
+    static SELECT: LazyLock<SelectSample> = LazyLock::new(sample_select);
+    &SELECT
 }
 
 struct PreviewLoadResult {
@@ -267,8 +280,12 @@ pub(super) fn preview_skin_load(
     if let Some(sample) = result_sample(target) {
         return preview_result_skin_load(paths, skin, target, sample, lua_runtime_mode);
     }
-    let stats = PlayerStatsSnapshot::default();
-    let chart = preview_decide_snapshot(Duration::ZERO);
+    // 選曲は見本の曲一覧の成績を、ほかは空の成績を渡す。
+    let empty_stats = PlayerStatsSnapshot::default();
+    let (stats, chart) = match target {
+        SkinPreviewTarget::Select => (&select_sample().player_stats, RenderSnapshot::default()),
+        _ => (&empty_stats, preview_decide_snapshot(Duration::ZERO)),
+    };
     frontend_skin_load(
         paths,
         skin_kind(target),
@@ -277,7 +294,7 @@ pub(super) fn preview_skin_load(
             player_name: PREVIEW_PLAYER_NAME,
             ir_name: None,
             select_rival_name: None,
-            player_stats: &stats,
+            player_stats: stats,
         },
         skin,
         lua_runtime_mode,
@@ -285,6 +302,15 @@ pub(super) fn preview_skin_load(
         None,
         Some(&chart),
     )
+}
+
+/// 選曲の見本で使う、利用者のものではないプロフィール。表示の言語と位置調整だけを
+/// 受け取る。
+fn select_preview_profile(profile: &ProfileConfig) -> ProfileConfig {
+    let mut preview = ProfileConfig::new_default("preview", PREVIEW_PLAYER_NAME, 0);
+    preview.ui = profile.ui.clone();
+    preview.skin.select_offsets = profile.skin.select_offsets.clone();
+    preview
 }
 
 /// リザルトの見本の読み込み。パスの扱いは本体のリザルトと同じで、指定が無ければ
@@ -584,6 +610,7 @@ impl WinitApp {
         let loop_after = match target {
             SkinPreviewTarget::Decide => Some(DECIDE_LOOP),
             SkinPreviewTarget::Result | SkinPreviewTarget::CourseResult => Some(RESULT_LOOP),
+            SkinPreviewTarget::Select => Some(select_sample().loop_duration()),
             SkinPreviewTarget::Title | SkinPreviewTarget::ModeSelect => None,
         };
         if loop_after.is_some_and(|after| elapsed >= after) {
@@ -592,6 +619,11 @@ impl WinitApp {
             self.renderer.restart_skin_preview_timers();
         }
         let scene = match target {
+            SkinPreviewTarget::Select => {
+                let profile = select_preview_profile(&self.boot.profile_config);
+                let snapshot = select_sample().snapshot(&profile, elapsed);
+                AppSceneSnapshot::Select(snapshot)
+            }
             SkinPreviewTarget::Decide => AppSceneSnapshot::Decide(preview_decide_snapshot(elapsed)),
             SkinPreviewTarget::Result | SkinPreviewTarget::CourseResult => {
                 let course = target == SkinPreviewTarget::CourseResult;

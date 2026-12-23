@@ -33,6 +33,7 @@ use enrichment::*;
 use paths::*;
 use table::*;
 
+pub(crate) use enrichment::same_folder_difficulty_slots;
 pub use enrichment::{
     lr2_clear_option_history, same_folder_difficulties, select_folder_summary,
     select_folder_summary_for_rule_mode,
@@ -412,7 +413,8 @@ impl SelectFolderSummary {
         clear_type_name_for_folder_lamp(index).to_string()
     }
 
-    fn add_chart(&mut self, total_notes: u32, score: Option<&BestScoreSummary>) {
+    /// Counts one chart with its scored notes and best score.
+    pub(crate) fn add_chart(&mut self, total_notes: u32, score: Option<&BestScoreSummary>) {
         let lamp_index =
             score.map(|score| folder_lamp_index_from_clear_type(&score.clear_type)).unwrap_or(0);
         self.lamp_counts[lamp_index] += 1;

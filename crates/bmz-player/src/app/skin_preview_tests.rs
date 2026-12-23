@@ -593,3 +593,284 @@ fn result_preview_keys_follow_their_own_slot() {
     });
     assert_ne!(key(&profile, SkinPreviewTarget::Result), result);
 }
+
+/// 曲バー・選んでいる曲の値・グラフを出す、確認用の小さい選曲スキンを
+/// JSON / Lua / LR2 で書く。
+fn write_select_skins(directory: &Path) {
+    write_digits(&directory.join("digits.png"));
+    let mut bar = image::RgbaImage::new(64, 16);
+    bar.pixels_mut().for_each(|pixel| *pixel = image::Rgba([70, 110, 170, 255]));
+    bar.save(directory.join("bar.png")).unwrap();
+
+    let rows: Vec<String> = (0..11)
+        .map(|row| {
+            format!(r#"{{"id":"bar","dst":[{{"x":700,"y":{},"w":540,"h":44}}]}}"#, 610 - row * 52)
+        })
+        .collect();
+    let rows = rows.join(",");
+    let songlist = format!(
+        r#"{{"id":"songlist","center":5,"listoff":[{rows}],"liston":[{rows}],
+            "text":[{{"id":"bartext","dst":[{{"x":70,"y":8,"w":460,"h":28}}]}}]}}"#
+    );
+    let mut values = Vec::new();
+    let mut destinations = vec![r#"{"id":"songlist"}"#.to_string()];
+    for (row, id) in ["directory", "title", "artist", "genre"].into_iter().enumerate() {
+        destinations.push(format!(
+            r#"{{"id":"{id}","dst":[{{"x":40,"y":{},"w":620,"h":32}}]}}"#,
+            660 - row * 42
+        ));
+    }
+    // レベル・ノーツ数・EX・コンボ・BP・プレイ回数・最大/最小 BPM。
+    for (row, number) in [96, 106, 71, 75, 76, 77, 90, 91].into_iter().enumerate() {
+        values.push(format!(
+            r#"{{"id":"n{row}","src":"digits","x":0,"y":0,"w":200,"h":32,"divx":10,"digit":5,"ref":{number}}}"#
+        ));
+        destinations.push(format!(
+            r#"{{"id":"n{row}","dst":[{{"x":{},"y":{},"w":20,"h":30}}]}}"#,
+            40 + (row % 2) * 260,
+            460 - (row / 2) * 42
+        ));
+    }
+    destinations.push(r#"{"id":"judge","dst":[{"x":40,"y":160,"w":620,"h":120}]}"#.to_string());
+    destinations.push(r#"{"id":"bpm","dst":[{"x":40,"y":30,"w":620,"h":100}]}"#.to_string());
+    let json = format!(
+        r#"{{"type":5,"w":1280,"h":720,
+            "source":[{{"id":"digits","path":"digits.png"}},{{"id":"barimage","path":"bar.png"}}],
+            "image":[{{"id":"bar","src":"barimage","x":0,"y":0,"w":64,"h":16}}],
+            "text":[{{"id":"bartext","size":28}},
+                {{"id":"directory","size":30,"ref":1000}},{{"id":"title","size":32,"ref":12}},
+                {{"id":"artist","size":28,"ref":14}},{{"id":"genre","size":28,"ref":13}}],
+            "value":[{}],
+            "judgegraph":[{{"id":"judge","type":0}}],
+            "bpmgraph":[{{"id":"bpm"}}],
+            "songlist":{songlist},
+            "destination":[{}]}}"#,
+        values.join(","),
+        destinations.join(",")
+    );
+    std::fs::write(directory.join("select.json"), json).unwrap();
+
+    std::fs::write(
+        directory.join("select.lua"),
+        r#"
+            local s = require('main_state')
+            local text, destination = {}, {{id='songlist'}}
+            local lines = {
+                function() return 'Lua: ' .. s.text(12) .. ' / ' .. s.text(2) end,
+                function() return s.text(1000) .. s.text(14) end,
+                function() return 'LEVEL ' .. s.number(96) .. '  NOTES ' .. s.number(106) end,
+                function() return 'EX ' .. s.number(71) .. '  BP ' .. s.number(76) end,
+                function() return 'PLAY ' .. s.number(77) .. '  TOTAL ' .. s.number(30) end,
+            }
+            for i, value in ipairs(lines) do
+                text[i] = {id='t'..i, size=30, value=value}
+                destination[#destination + 1] =
+                    {id='t'..i, dst={{x=40, y=660 - i * 60, w=620, h=34}}}
+            end
+            text[#text + 1] = {id='bartext', size=28}
+            local rows = {}
+            for row = 0, 10 do
+                rows[#rows + 1] = {id='bar', dst={{x=700, y=610 - row * 52, w=540, h=44}}}
+            end
+            return {
+                type=5, w=1280, h=720,
+                source={{id='barimage', path='bar.png'}},
+                image={{id='bar', src='barimage', x=0, y=0, w=64, h=16}},
+                text=text,
+                songlist={id='songlist', center=5, listoff=rows, liston=rows,
+                    text={{id='bartext', dst={{x=70, y=8, w=460, h=28}}}}},
+                destination=destination,
+            }
+        "#,
+    )
+    .unwrap();
+
+    let mut lr2 = String::from(
+        "#INFORMATION,5,preview,test\n#IMAGE,bar.png\n#IMAGE,digits.png\n#FONT,24,0,0\n\
+         #BAR_CENTER,4\n#BAR_AVAILABLE,0,9\n",
+    );
+    for kind in 0..6 {
+        lr2.push_str(&format!("#SRC_BAR_BODY,{kind},0,0,0,64,16,1,1,0,0\n"));
+    }
+    for row in 0..10 {
+        for (command, x) in [("OFF", 340), ("ON", 320)] {
+            lr2.push_str(&format!(
+                "#DST_BAR_BODY_{command},{row},0,{x},{},300,40,0,255,255,255,255,1,0,0,0\n",
+                20 + row * 44
+            ));
+        }
+    }
+    lr2.push_str(
+        "#SRC_BAR_TITLE,0,0,0\n#DST_BAR_TITLE,0,0,40,8,250,24,0,255,255,255,255,1,0,0,0\n",
+    );
+    for (row, text_ref) in [10, 14, 13].into_iter().enumerate() {
+        lr2.push_str(&format!(
+            "#SRC_TEXT,0,0,{text_ref},0,0,0\n\
+             #DST_TEXT,0,0,20,{},300,24,0,255,255,255,255,0,0,0,0,0,0,0,0,0\n",
+            30 + row * 34
+        ));
+    }
+    for (row, number) in [96, 106, 71, 76, 90, 91].into_iter().enumerate() {
+        lr2.push_str(&format!(
+            "#SRC_NUMBER,0,1,0,0,200,32,10,1,0,0,{number},0,5\n\
+             #DST_NUMBER,0,0,{},{},14,22,0,255,255,255,255,0,0,0,0,0,0,0,0,0\n",
+            20 + (row % 2) * 140,
+            160 + (row / 2) * 36
+        ));
+    }
+    std::fs::write(directory.join("select.lr2skin"), lr2).unwrap();
+}
+
+/// 選曲の見本を、同梱のスキンと確認用の JSON / Lua / LR2 スキンで実際に描く。
+/// 本物の選曲のスキン・タイマー・テクスチャは変わらない。
+#[test]
+#[ignore = "requires a GPU"]
+fn select_previews_render_and_leave_the_real_select_untouched() {
+    let fixture = Fixture::new();
+    write_select_skins(&fixture.root.as_ref().join("data/skins/Test"));
+    let mut renderer = Renderer::default();
+    renderer.attach_offscreen(SurfaceSize { width: 1280, height: 720 }).unwrap();
+    renderer.set_default_font_search_paths(vec![fixture.paths.bundled_noto_cjk_font_root()]);
+    let manifest = crate::skin_loader::load_default_skin_into_renderer_from_paths(
+        &mut renderer,
+        &fixture.paths,
+    )
+    .unwrap();
+    // 本物の選曲画面。
+    crate::skin_loader::install_decoded_skin(
+        &mut renderer,
+        crate::skin_loader::decode_beatoraja_skin(
+            &fixture.paths.default_skin_root().join("select.json"),
+            SkinKind::Select,
+        )
+        .unwrap(),
+        manifest.clone(),
+    )
+    .unwrap();
+    let real_textures = renderer.active_skin_texture_ids();
+    let profile = select_preview_profile(&ProfileConfig::new_default("p", "Name", 0));
+    let real_scene =
+        AppSceneSnapshot::Select(select_sample().snapshot(&profile, Duration::from_secs(5)));
+    renderer.prepare_scene(real_scene);
+    let real_frame = read_real_frame(&mut renderer);
+
+    for skin_name in ["", "select.json", "select.lua", "select.lr2skin"] {
+        let mut skin = fixture.skin.clone();
+        if !skin_name.is_empty() {
+            skin.select = format!("data:skins/Test/{skin_name}");
+        }
+        let runtime = SkinPreviewRuntime::default();
+        let mut profile = ProfileConfig::new_default("p", "Name", 0);
+        profile.skin = skin.clone();
+        let target = SkinPreviewTarget::Select;
+        let key = PreviewKey::new(target, &profile, [1280, 720], 0);
+        let load = preview_skin_load(&fixture.paths, &skin, target, Default::default()).unwrap();
+        let started = Instant::now();
+        let worker = spawn_preview_worker(
+            &runtime,
+            key,
+            load,
+            &fixture.paths,
+            &skin,
+            renderer.gpu_uploader().unwrap(),
+        )
+        .unwrap();
+        let uploaded = worker.results.recv().unwrap().result.unwrap();
+        let loaded = started.elapsed();
+        let installing = Instant::now();
+        install_preview_skin(&mut renderer, manifest.clone(), uploaded);
+        let installed = installing.elapsed();
+        let [width, height] = renderer.skin_preview_document_size().unwrap();
+        let size = preview_size(width, height);
+        let name = if skin_name.is_empty() { "default-select" } else { skin_name };
+        let sample_profile = select_preview_profile(&profile);
+        let mut frames = Vec::new();
+        // フォルダ、曲バーが動く途中、ロングノートのある曲。
+        for (label, millis) in [("folder", 1_200), ("moving", 3_040), ("song", 6_900)] {
+            for frame in (0..=millis).step_by(33) {
+                let building = Instant::now();
+                let scene = AppSceneSnapshot::Select(
+                    select_sample().snapshot(&sample_profile, Duration::from_millis(frame)),
+                );
+                assert!(renderer.render_skin_preview(scene, size).unwrap().is_some());
+                frames.push(building.elapsed());
+            }
+            let (_, rgba) = renderer.read_skin_preview_rgba().unwrap().unwrap();
+            assert!(rgba.chunks_exact(4).any(|pixel| pixel[..3] != rgba[..3]), "{name} is blank");
+            if let Ok(dir) = std::env::var("BMZ_PREVIEW_DUMP") {
+                image::save_buffer(
+                    Path::new(&dir).join(format!("preview-{name}-{label}.png")),
+                    &rgba,
+                    size.width,
+                    size.height,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+        }
+        frames.sort();
+        eprintln!(
+            "{name}: load {loaded:?}, install {installed:?}, frame median {:?} max {:?}, GPU {} bytes",
+            frames[frames.len() / 2],
+            frames[frames.len() - 1],
+            renderer.skin_preview_gpu_bytes(),
+        );
+        assert!(renderer.active_skin_texture_ids().iter().all(|id| real_textures.contains(id)
+            || is_skin_preview_texture(bmz_render::plan::TextureId(id.0))));
+        assert_eq!(read_real_frame(&mut renderer), real_frame, "{name}");
+    }
+
+    renderer.release_skin_preview();
+    assert_eq!(renderer.skin_preview_gpu_bytes(), 0);
+    assert_eq!(renderer.active_skin_texture_ids(), real_textures);
+    assert_eq!(read_real_frame(&mut renderer), real_frame);
+}
+
+#[test]
+fn a_select_preview_reads_only_the_select_skin() {
+    let mut fixture = Fixture::new();
+    let load = |fixture: &Fixture| {
+        preview_skin_load(
+            &fixture.paths,
+            &fixture.skin,
+            SkinPreviewTarget::Select,
+            Default::default(),
+        )
+    };
+    // 指定が無ければ同梱の選曲スキンを使う。
+    let default = load(&fixture).unwrap();
+    assert!(default.path.ends_with("select.json"));
+    assert_eq!(default.runtime_state.text_values[&2], PREVIEW_PLAYER_NAME);
+    assert_eq!(default.runtime_state.text_values[&1], "");
+    // 曲 DB もスコア DB も作らない。
+    let data = fixture.root.as_ref().join("data");
+    let names: Vec<_> = walk(&data).into_iter().filter(|name| name.ends_with(".db")).collect();
+    assert!(names.is_empty(), "{names:?}");
+    fixture.skin.select = "data:skins/Test/not-a-skin.txt".to_string();
+    assert!(load(&fixture).is_none());
+
+    let mut profile = ProfileConfig::new_default("default", "Name", 0);
+    let key = |profile: &ProfileConfig| {
+        PreviewKey::new(SkinPreviewTarget::Select, profile, [1280, 720], 0)
+    };
+    let before = key(&profile);
+    profile.skin.decide = "other.json".into();
+    assert_eq!(key(&profile), before);
+    profile.skin.select_files.insert("A".into(), "B".into());
+    assert_ne!(key(&profile), before);
+}
+
+fn walk(directory: &Path) -> Vec<String> {
+    std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|entry| {
+            if entry.path().is_dir() {
+                walk(&entry.path())
+            } else {
+                vec![entry.path().to_string_lossy().into_owned()]
+            }
+        })
+        .collect()
+}

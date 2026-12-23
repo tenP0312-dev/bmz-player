@@ -253,9 +253,12 @@ impl WgpuRenderer {
         mesh_bind_groups.clear();
         mesh_bind_groups.reserve(geometry_stats.mesh_steps);
         for step in &geometry.steps {
-            if let DrawStep::Mesh { texture, sampling, .. } = step {
-                mesh_bind_groups
-                    .push(self.image_bind_group(*texture, *sampling == ImageSampling::Linear));
+            if let DrawStep::Mesh { texture, sampling, wrap, .. } = step {
+                mesh_bind_groups.push(self.wrapped_image_bind_group(
+                    *texture,
+                    *sampling == ImageSampling::Linear,
+                    *wrap,
+                ));
             }
         }
         let text_bind_group = self.text_bind_group();
@@ -274,29 +277,11 @@ impl WgpuRenderer {
         self.texture_uploads.encode(&mut encoder);
         self.encode_video_conversions(&mut encoder);
         self.encode_ambient(&mut encoder);
-        let draw_resources = PlanGeometryDrawResources {
-            rect_pipeline: &self.rect_pipeline,
-            rect_buffer: self.rect_buffer.as_ref(),
-            image_pipeline: &self.image_pipeline,
-            image_beatoraja_bilinear_pipeline: &self.image_beatoraja_bilinear_pipeline,
-            image_add_pipeline: &self.image_add_pipeline,
-            image_multiply_pipeline: &self.image_multiply_pipeline,
-            image_multiply_alpha_pipeline: &self.image_multiply_alpha_pipeline,
-            image_invert_destination_pipeline: &self.image_invert_destination_pipeline,
-            image_composite_pipelines: &self.image_composite_pipelines,
-            image_subtract_pipeline: &self.image_subtract_pipeline,
-            image_premultiplied_pipeline: &self.image_premultiplied_pipeline,
-            image_layer_pipeline: &self.image_layer_pipeline,
-            image_invert_pipeline: &self.image_invert_pipeline,
-            image_bind_groups: &image_bind_groups,
-            image_buffer: self.image_buffer.as_ref(),
-            mesh_pipelines: &self.mesh_pipelines,
-            mesh_bind_groups: &mesh_bind_groups,
-            mesh_buffer: self.mesh_buffer.as_ref(),
-            text_pipelines: &self.text_pipelines,
-            text_bind_group: text_bind_group.as_ref(),
-            text_buffer: self.text_buffer.as_ref(),
-        };
+        let draw_resources = self.plan_draw_resources(
+            &image_bind_groups,
+            &mesh_bind_groups,
+            text_bind_group.as_ref(),
+        );
         if let Some((internal_view, upscale_bind_group)) = &internal_target {
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -428,6 +413,37 @@ impl WgpuRenderer {
         timings.submit_us = submit_start.elapsed().as_micros();
         timings.draw_us = draw_start.elapsed().as_micros();
         Ok((RenderSurfaceStatus::Rendered, timings))
+    }
+
+    pub(super) fn plan_draw_resources<'a>(
+        &'a self,
+        image_bind_groups: &'a [wgpu::BindGroup],
+        mesh_bind_groups: &'a [wgpu::BindGroup],
+        text_bind_group: Option<&'a wgpu::BindGroup>,
+    ) -> PlanGeometryDrawResources<'a> {
+        PlanGeometryDrawResources {
+            rect_pipeline: &self.rect_pipeline,
+            rect_buffer: self.rect_buffer.as_ref(),
+            image_pipeline: &self.image_pipeline,
+            image_beatoraja_bilinear_pipeline: &self.image_beatoraja_bilinear_pipeline,
+            image_add_pipeline: &self.image_add_pipeline,
+            image_multiply_pipeline: &self.image_multiply_pipeline,
+            image_multiply_alpha_pipeline: &self.image_multiply_alpha_pipeline,
+            image_invert_destination_pipeline: &self.image_invert_destination_pipeline,
+            image_composite_pipelines: &self.image_composite_pipelines,
+            image_subtract_pipeline: &self.image_subtract_pipeline,
+            image_premultiplied_pipeline: &self.image_premultiplied_pipeline,
+            image_layer_pipeline: &self.image_layer_pipeline,
+            image_invert_pipeline: &self.image_invert_pipeline,
+            image_bind_groups,
+            image_buffer: self.image_buffer.as_ref(),
+            mesh_pipelines: &self.mesh_pipelines,
+            mesh_bind_groups,
+            mesh_buffer: self.mesh_buffer.as_ref(),
+            text_pipelines: &self.text_pipelines,
+            text_bind_group,
+            text_buffer: self.text_buffer.as_ref(),
+        }
     }
 
     fn blit_scene(

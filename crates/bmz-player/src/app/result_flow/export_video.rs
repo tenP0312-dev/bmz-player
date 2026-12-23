@@ -100,6 +100,18 @@ impl WinitApp {
         };
         let sha256 = finished.result.chart_sha256;
         let title = finished.summary.title.clone();
+        // 空きが足りないときは、手元の録画を持ったまま知らせる（空ければやり直せる）。
+        let videos = self.boot.app_paths.data_dir.join("videos");
+        if let Err(error) = crate::disk_space::ensure_room_for_video(&videos) {
+            tracing::warn!(%error, "not queuing the result video");
+            self.show_left_overlay_toast(text.text("toast-video-export-disk-full"));
+            return;
+        }
+        // 保存の後に記録を読み直すと「更新なし」になるため、いま出ている値を渡す。
+        let result_values = crate::cli::ExportResultValues::from_summary(
+            &finished.summary,
+            finished.stored.score_history_id > 0,
+        );
         let config = self.boot.app_config.hand_camera.clone();
         let hand_camera = self.hand_camera_recording.take_kept().map(|file| (file, config));
         let started = self.ui.video_export.start_result_video(
@@ -114,6 +126,7 @@ impl WinitApp {
                 id: meta.plugin_id,
                 gauge_kind: meta.gauge_kind,
             }),
+            result_values,
         );
         match started {
             Ok(()) => self.show_left_overlay_toast(text.text("toast-result-export-video-queued")),

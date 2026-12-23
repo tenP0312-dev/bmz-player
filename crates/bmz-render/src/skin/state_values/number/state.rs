@@ -131,6 +131,9 @@ pub(in crate::skin) fn skin_number_with_window(
         }
         // Lua draw 畳み込みのプレースホルダ (`number(0) >= 0` 等)
         0 => Some(0),
+        SKIN_NUMBER_CHART_RADAR_FIRST..=SKIN_NUMBER_CHART_RADAR_LAST => state
+            .read_chart_radar()
+            .map(|radar| i64::from(radar[(ref_id - SKIN_NUMBER_CHART_RADAR_FIRST) as usize])),
         17 => Some(player_stat_u64(state.player_stats.playtime_seconds / 3600)),
         18 => Some(player_stat_u64((state.player_stats.playtime_seconds / 60) % 60)),
         19 => Some(player_stat_u64(state.player_stats.playtime_seconds % 60)),

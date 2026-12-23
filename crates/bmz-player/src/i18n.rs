@@ -206,6 +206,11 @@ const CATALOG_SOURCES: [&str; 6] = [
 
 type Bundle = FluentBundle<FluentResource>;
 
+#[cfg(test)]
+pub(crate) fn catalog_source(locale: AppLocale) -> &'static str {
+    CATALOG_SOURCES[locale.index()]
+}
+
 struct Catalogs {
     bundles: [Bundle; 6],
 }

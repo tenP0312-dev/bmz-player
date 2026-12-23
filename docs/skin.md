@@ -1692,6 +1692,49 @@ Luaのruntime callbackでは`main_state.number("bmz_lane_notes_key1")`または`
 
 JSONでは、1Pスクラッチのランクを `text[].value: "bmz_lane_rank_scratch"`、KEY1のEX RATEを `text[].value: "bmz_lane_ex_rate_key1"`、KEY1のBPを `text[].numberRef: 20263` で表示できます。Luaでは `main_state.text("bmz_lane_rank_scratch")`、`main_state.text("bmz_lane_ex_rate_key1")`、`main_state.number("bmz_lane_bp_key1")` で同じ値を取得できます。
 
+## Selectの譜面傾向レーダー
+
+Arena oraja互換の機能です。Selectで、選んだ譜面の傾向を6個の数値と六角形で表示できます。JSONとLuaの両方で使えます。
+
+| 数値ref | 名前 | 値の計算 | 100になる基準 |
+|---:|---|---|---:|
+| 1330 | NOTES | 総ノーツ / 秒 | 12 |
+| 1331 | PEAK | 1秒ごとの区切りの最大ノーツ数 | 25 |
+| 1332 | SCRATCH | 皿のノーツ / 総ノーツ | 0.15 |
+| 1333 | SOFLAN | 最大BPM / 最小BPM − 1 | 1 |
+| 1334 | CHARGE | LNの要素数 / 総ノーツ | 0.2 |
+| 1335 | CHORD | 2つ以上の同時押しに含まれるノーツ / 総ノーツ | 0.5 |
+
+値は0〜200に丸めた整数です。この番号は数値refで、optionの1330〜1335（リザルトの自己ベスト更新）とは別です。
+
+- ノーツの数え方は曲ライブラリの解析と同じです。地雷、不可視ノーツ、FREE ZONEは数えません。
+- LNは始点を1個と数え、CN / HCNは終端も1個と数えます。CHARGEの分子と総ノーツは同じ数え方です。
+  LNの種類は譜面の指定（未指定はLN）を使い、プレイ設定の[LNモード](ln.md)は反映しません。
+- NOTESの秒数は、譜面の先頭から最後に数えるノーツまでです。長さが0なら0です。
+- SOFLANは停止を含めず、0以下のBPMは無視します。
+- CHORDは皿を含め、時刻が同じノーツを同時押しとします。
+- `#RANDOM`は曲ライブラリの取り込みと同じ固定の分岐で計算します。RANDOMなどのプレイ設定は反映しません。
+
+値は曲DBに保存しません。今の選曲スキンがレーダーを使うときだけ計算します。
+スキンを描く中で`radargraph`を描くか、数値1330〜1335を読むと（Luaの実行中の`main_state.number()`を含む）、
+「使う」と記録します。スキンを替えると記録を消します。使わないスキンでは譜面を読まず、スレッドも作りません。
+記録後は、選択を150 ms保ったあとに別スレッドで譜面を読んで計算し、直近256譜面分を覚えます。
+そのため最初の数フレームは値がありません。
+計算が終わるまで、曲以外の行、読めない譜面、Select以外の画面では値がありません。
+値がない間は数値部品と六角形を表示せず、Luaの`main_state.number()`は`-2147483648`を返します。
+
+`radargraph[]`は`id`と`color`（16進、既定は`ff0000`）を指定します。destinationの矩形の中心から、
+上から時計回りにNOTES / PEAK / SCRATCH / SOFLAN / CHARGE / CHORDの6軸を取り、長さを値 / 200とした
+塗りつぶしの六角形を描きます（200で矩形の端）。不透明度は50%で、destinationの色とalphaも掛かります。
+`blend: 2`は加算、それ以外は通常の合成です。destinationの回転は反映しません。
+
+```json
+{
+  "radargraph": [{ "id": "radar", "color": "00c0ff" }],
+  "destination": [{ "id": "radar", "dst": [{ "x": 100, "y": 100, "w": 300, "h": 300 }] }]
+}
+```
+
 ## Playのノート分布グラフ
 
 Playの`judgegraph`は、beatorajaの`SkinNoteDistributionGraph`と同じく1秒ごとのbucketを積み上げます。
@@ -2051,7 +2094,10 @@ JSON / Luaの`scenes`配列で`.scene.json`を参照し、destinationの順番�
   - マスク（`clipRectTrack`）: 投影した矩形同士の重なりだけを描くhard maskです。入れ子は深さ8まで。全てのマスクが軸に平行なら、重なりの矩形でscissor（`PushClip`）にします。
     軸に平行でない（回転・遠近）ときは、stencilを使わず、三角形をマスクの凸四角形でCPUで切り取ります（辺で切るUVとWも遠近を考慮して補間）。結果はstencilと同じhard maskです。
     scissorの端は、Arena orajaのように窓のpixelへ切り上げ・切り下げするのではなく、BMZの他のclipと同じ丸めです。
-  - textureは通常の`source`としてスキンの画像と同じ経路で読み込みます（id `bmz:scene-texture:{スキンからの相対パス}`）。同じ画像を使うSceneとtextureは1つのsourceを共有し、画像は1回だけ読み込んでアップロードします。`filter`はnearest / linear、`wrapX` / `wrapY`の`repeat`は未対応（端の画素を伸ばします）です。
+  - textureは通常の`source`としてスキンの画像と同じ経路で読み込みます（id `bmz:scene-texture:{スキンからの相対パス}`）。同じ画像を使うSceneとtextureは1つのsourceを共有し、画像は1回だけ読み込んでアップロードします。`filter`はnearest / linearです。
+  - `wrapX` / `wrapY`は`clamp`（既定。端の画素を伸ばす）と`repeat`を縦横別々に指定できます。同じ画像を違う指定のtextureで使っても、読み込みとアップロードは1回です（samplerだけを切り替えます）。
+  - `repeat`は、その図形の頂点のUV（`uvRect`を反映した値）がその軸で0〜1の外へ出る場合だけ繰り返しのsamplerを使います。0〜1に収まる図形は`clamp`と同じに扱い、画像の一部（`uvRect`）の端に反対側の画素がにじまず、描画の回数も増えません。このため、UVが0〜1ちょうどの図形を並べた境目は、端の画素を伸ばした色になります。
+  - 動画PNGのような複数コマの画像をSceneのtextureにすると、全コマを並べた1枚がUV 0〜1になります（コマは切り出しません）。
 - 性能: 同じ`.scene.json`を参照する`scenes[]`は1回だけ読み込んで検証します。評価は作業用の領域と頂点バッファをフレームをまたいで使い回し、
   1つのSceneの全instanceが1つの頂点バッファを共有します（描画状態が切り替わっても確保は増えません）。
   約9.5 MB・instance 6,000個（各20 key）のSceneで、releaseで読み込み約0.2秒、全instanceが有効な最悪の評価が1フレームあたり約2.3 msです
@@ -2464,6 +2510,7 @@ beatoraja（`.local/beatoraja`の最新版）とLR2oraja Endless Dream（beatora
 | `audio_preload` / `audio_dispose` | trueを返します。音声は宣言から読み込むため処理はありません |
 | `numbers` / `timer_is_on` / `timer_is_off` / `timer_elapsed*` / `screen_width` / `screen_height` | beatoraja最新版のAPIです |
 | `key_pressed(key)` | キーボードのキーを押しているかです。`key`はlibGDXのキーコード（数値・数値の文字列）か`Input.Keys`の名前（`"A"`、`"Space"`、`"L-Shift"`、`"Escape"`等。大文字小文字を区別）です。未知の名前・負の値はfalseです。ロード時はfalseで、推論せずruntime callbackで評価します |
+| `play_key_fast` / `play_key_slow` / `play_scratch_fast` / `play_scratch_slow` | Arena oraja互換の、側ごとの最後の判定がFAST / SLOWかです。[鍵盤・皿ごとのFAST / SLOW](#鍵盤皿ごとのfast--slow)を参照します |
 
 整数のプロパティ（`number`、`judge`、`exscore*`）はinteger、小数のプロパティ
 （`float_number`、`rate*`、`gauge`）はfloatで返します。`number` / `option` / `text` /
@@ -2537,6 +2584,24 @@ LuaJ（Lua 5.2系）との差:
 `F1`〜`F12`は244〜255）。BMZはキーボードの物理キーを同じ番号へ対応付けます。テンキーの演算子とEnterは
 LWJGL版と同じく`Plus` / `-` / `*` / `/` / `.` / `Enter`の番号になります。コントローラーのボタンは対象外です。
 キー割り当てとは無関係に、ウィンドウがフォーカスを持つ間のキーボード入力だけを反映します。
+
+#### 鍵盤・皿ごとのFAST / SLOW
+
+`main_state.play_key_fast(side [, duration_ms])`と`play_key_slow` / `play_scratch_fast` /
+`play_scratch_slow`は、Arena orajaの同名の関数に合わせた拡張です（beatoraja本家にはありません）。
+
+- `side`は数値の1か2です。それ以外（文字列を含む）はfalseです。2はDPとバトルの右側、24 / 48鍵では
+  2組目の鍵盤とホイールです。皿側の関数はホイールも含みます。
+- `duration_ms`は省略時と数値以外で500、50〜2000に丸めます。
+- 回数ではなく真偽値を返します。その側の鍵盤（または皿）の最後の判定がその向きで、判定から
+  `duration_ms`以内ならtrueです。
+- 記録するのはPGREAT / GREAT / GOOD / BADです。POORと空POORは記録せず、前の向きが残ります。
+  ずれが0の判定はどちらの向きでもなく、前の向きも消えます。
+- 向きはBMZのFAST / SLOW表示と同じで、早押しがFASTです。Arena orajaは符号が逆に見える実装ですが、
+  BMZは関数の名前どおりにします。FAST / SLOW表示の設定（閾値など）には影響されません。
+- 鍵盤と皿、1Pと2Pは別々に持ちます。プレイ画面以外はfalseで、プレイを始めるとき（リトライを含む）に消します。
+- 経過時間はスキンの描画と同じプレイの時計（譜面時刻）です。ロード時はfalseで、推論せず
+  runtime callbackで毎フレーム評価します。
 
 BMZ独自のAPIは`bmz.option` / `bmz.get_option`、`main_state.difficulty_tables()`、runtime VMだけの`main_state.float`
 （`float_number`の別名）、`total_play_counts_in_session` / `total_play_notes_in_session` /
@@ -2634,6 +2699,33 @@ beatorajaには対応するskin typeが無いため、BMZ専用skinとして扱�
 beatorajaが将来の拡張で使うかもしれない`19` / `20`と、BMZのplay用`21..24`を避け、画面用の
 BMZ独自typeは`30`から割り当てます。
 
+## 設定画面のスキンの見本（BMZ拡張）
+
+「BMZ メニュー → スキン」は、選曲・タイトル・モード選択・決定・リザルト・コースリザルトの見本を出します（[Issue #305](https://github.com/tenP0312-dev/bmz-player/issues/305)）。
+実際の画面とは別に読み込んで小さいテクスチャ（960×540以内、毎秒30回まで）へ描きます。
+
+- 読み込みの世代、document・画像のキャッシュ、テクスチャID、フォントID（`preview:`で始まる）、Luaのランタイムと書き込みファイルは、すべて見本専用です。ページを閉じると解放します。
+- Luaの`audio_*`、音量変更、イベントの要求は捨てます。declarativeな音は読みません。
+- 値はメモリ内の固定の仮データです。プレイヤー名は`PLAYER`、IR名とライバル名は空、統計は選曲のほかは0です。曲DB・スコアDB・IR・プロフィール名は読みません。
+  決定は架空の曲（`SAMPLE SONG`、7K、ANOTHER 12、1500ノーツ、BPM 150）で、STAGEFILEとBANNERはありません。5秒ごとに最初から流し直します。
+  タイトル・モード選択の項目はすべて選べる状態で、モード選択はカーソルが順に動きます。
+- リザルト・コースリザルトは、架空の7K譜面に決まった順で判定を付け、本体と同じ集計・ゲージ・グラフ・
+  リザルト／コース結果の組み立てに通します。そのため判定数、EX score、ゲージの推移、グラフは互いに合います。
+  - リザルトは747ノーツの1曲（ゲージはNORMAL）、コースは段位の4曲（ゲージはCLASS）です。どちらもクリアです。
+  - 自己ベストは今回より少し低く、目標は`RANK AAA`です。難易度表の表記は単曲だけに付けます。
+  - IRは未接続で、ライバル・プレイ回数などの統計はありません。chart hashもありません。
+  - LR2のCONTINUE素材の引き継ぎ（プレイスキン）はしません。コースの曲間リザルトの見本はありません。
+  - 10秒ごとに最初から流し直します。終了のフェードアウト（`TIMER_FADEOUT`）は出しません。
+- 選曲は、架空の7K譜面14件を本体の曲の取り込みと同じ読み込み・解析（ノーツ数、密度、BPM、傾向レーダー）に通し、
+  フォルダ2つと並べます。曲の行、フォルダのランプ集計、設定の値は本体の選曲と同じ組み立てです。
+  - クリアランプは未プレイからMAXまで散らばり、判定内訳・EX score・BPはランプに合わせた固定値です。統計はその成績の合計です。
+  - 先頭の3曲は同じ曲の難易度違いで、LR2の同じフォルダの難易度バーに出ます。LNを含む譜面もあります。
+  - 設定は利用者のものではなく既定値です（表示の言語と選曲の位置調整だけを受け取ります）。詳細オプションのパネルは開きません。
+  - STAGEFILE・BANNER・BACKBMP、難易度表、IRのランキング、ライバル、コースはありません。曲のプレビュー音も鳴らしません。
+  - カーソルは1.5秒ごとに1行下へ動き（曲バーの移動時間は既定値）、1周したら動的タイマーも最初からにします。
+- 動画は最初の絵だけを描きます。`deferredSources`の画像とAmbient背景は描きません。
+- スキンがロード時と描画時に読む画面の大きさには、見本の大きさではなく実際の描画先の大きさを渡します。
+
 ## タイトル・モード選択スキン（BMZ拡張）
 
 起動後の「タイトル → モード選択」（[Issue #126](https://github.com/tenP0312-dev/bmz-player/issues/126)）を
@@ -2670,7 +2762,7 @@ JSON / Luaスキンで描けます。beatoraja / LR2には無い画面なので�
 | option | `bmz_front_item_N_selected` | 21019+N | 項目Nにカーソルがある（選べる項目だけ） |
 | text | `bmz_front_version` | 21000 | バージョン（例: `v0.5.5`） |
 | text | `bmz_front_notice` | 21001 | 断った理由（アリーナにログインしていない等。無ければ空） |
-| text | `bmz_front_press_any` / `bmz_front_hint` / `bmz_front_heading` | 21002 / 21003 / 21004 | 「ボタンを押してください」/ 操作の案内 / 見出し |
+| text | `bmz_front_press_any` / `bmz_front_hint` / `bmz_front_heading` | 21002 / 21003 / 21004 | 「ボタンを押してください」/ 操作の案内（偶数鍵の働きは画面で変わる） / 見出し |
 | text | `bmz_front_item_N_label` | 21009+N | 項目の名前 |
 | text | `bmz_front_item_N_description` | 21019+N | 項目の説明（1行） |
 | text | `bmz_front_item_N_status` | 21029+N | 選べない理由（「準備中」等。選べるときは空） |

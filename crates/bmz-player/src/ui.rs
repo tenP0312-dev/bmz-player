@@ -129,8 +129,8 @@ use settings_navigation::*;
 use settings_panel::*;
 use skin_panel::*;
 pub(crate) use skin_panel::{
-    Lr2SkinItemChoices, Lr2SkinTarget, lr2_cycle_skin_item, lr2_set_skin_item,
-    lr2_skin_item_choices, lr2_skin_items,
+    Lr2SkinItemChoices, Lr2SkinTarget, SkinPreviewStatus, SkinPreviewTarget, SkinPreviewView,
+    lr2_cycle_skin_item, lr2_set_skin_item, lr2_skin_item_choices, lr2_skin_items,
 };
 
 mod arena_panel;

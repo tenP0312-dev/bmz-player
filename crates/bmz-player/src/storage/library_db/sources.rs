@@ -500,14 +500,28 @@ impl LibraryDatabase {
         )?;
         tx.commit()?;
         if let Some(folder) = source.path.parent() {
-            self.update_folder_document_flags(&[(
-                folder.to_path_buf(),
+            self.update_document_flag_best_effort(
+                folder,
                 crate::chart_source::archive_folder_has_document(archive_index, entry),
-            )])?;
+            );
         }
         self.own_chart_source(updated_chart_id)?.with_context(|| {
             format!("refreshed chart {} missing from library", source.path.display())
         })
+    }
+
+    /// The flag only marks folders that hold a document, so a failed update (such as a
+    /// locked library.db) must not stop the play that refreshed the chart.
+    fn update_document_flag_best_effort(&mut self, folder: &Path, has_document: bool) {
+        if let Err(error) =
+            self.update_folder_document_flags(&[(folder.to_path_buf(), has_document)])
+        {
+            tracing::warn!(
+                folder = %folder.display(),
+                error = %format!("{error:#}"),
+                "failed to update the folder document flag"
+            );
+        }
     }
 
     fn own_chart_source(&self, chart_id: i64) -> Result<Option<ChartSource>> {
@@ -571,10 +585,10 @@ impl LibraryDatabase {
         Self::write_scan_warnings(&tx, chart_file_id, &import.warnings, scanned_at)?;
         tx.commit()?;
         if let Some(folder) = source.path.parent() {
-            self.update_folder_document_flags(&[(
-                folder.to_path_buf(),
+            self.update_document_flag_best_effort(
+                folder,
                 crate::storage::scan::folder_has_document(folder),
-            )])?;
+            );
         }
         self.own_chart_source(updated_chart_id)?.with_context(|| {
             format!("refreshed chart {} missing from library", source.path.display())

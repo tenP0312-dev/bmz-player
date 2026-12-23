@@ -133,6 +133,9 @@ impl WinitApp {
             self.route_text_input_event(&input);
             return;
         }
+        if self.route_daily_result_gamepad(event) {
+            return;
+        }
         if self.front_active() {
             // タイトル・モード選択。選曲・プレイの操作へ流さない。
             let control_event = ControlInputEvent::gamepad_button(event);

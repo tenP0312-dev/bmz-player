@@ -22,6 +22,7 @@ pub struct DynamicTimerRuntime {
     keybeam_fade_allowed: [bool; LANE_COUNT],
     key_logger: KeyLoggerRuntime,
     judge_lane: JudgeLaneRuntime,
+    play_key_timing: PlayKeyTimingRuntime,
     gauge_animation: GaugeAnimationRuntime,
     hit_error: HitErrorVisualizerRuntime,
     qwilight: crate::skin::qwilight_animation::KeyAnimationRuntime,
@@ -142,6 +143,70 @@ const KEYLOGGER_NPS_UPDATE_INTERVAL_US: i64 = 1_000_000;
 const KEYLOGGER_CHATTERING_DEFAULT_THRESHOLD_MS: i64 = 50;
 const KEYLOGGER_CHATTERING_DURATION_US: i64 = 2_000_000;
 
+/// `[side][scratch as usize]`: whether the last recorded judgement was early,
+/// and the play clock milliseconds since it.
+pub type PlayKeyTimingState = [[Option<(bool, i32)>; 2]; 2];
+
+/// Arena oraja 互換の Lua `play_key_fast` 等のための、側×鍵盤/皿別の最後の判定。
+#[derive(Debug, Clone, Default)]
+struct PlayKeyTimingRuntime {
+    last_now_us: Option<i64>,
+    last_sequence: Option<u64>,
+    /// `(chart time, early)`. A judgement without a direction clears the slot.
+    last: [[Option<(i64, bool)>; 2]; 2],
+}
+
+impl PlayKeyTimingRuntime {
+    fn ingest(&mut self, events: &[SkinRuntimeEvent], key_mode: KeyMode, now_us: i64) {
+        // The play clock only goes back when a new attempt starts.
+        if self.last_now_us.is_some_and(|last| now_us < last) {
+            *self = Self::default();
+        }
+        self.last_now_us = Some(now_us);
+        for event in events {
+            if self.last_sequence.is_some_and(|last| event.sequence <= last) {
+                continue;
+            }
+            self.last_sequence = Some(event.sequence);
+            let SkinRuntimeEventKind::Judgement(judgement) = &event.kind else {
+                continue;
+            };
+            if !judgement.affects_score || matches!(judgement.judge, Judge::Poor | Judge::EmptyPoor)
+            {
+                continue;
+            }
+            let side = usize::from(is_second_side_lane(judgement.lane, key_mode));
+            let scratch = usize::from(judgement.lane.is_scratch_or_wheel());
+            // Same direction as the FAST / SLOW display. A zero error has none.
+            self.last[side][scratch] = (judgement.delta.0 != 0)
+                .then_some((judgement.time.0, judgement.side == TimingSide::Fast));
+        }
+    }
+
+    fn state(&self) -> PlayKeyTimingState {
+        let now_us = self.last_now_us.unwrap_or_default();
+        self.last.map(|side| {
+            side.map(|slot| {
+                slot.map(|(time_us, fast)| {
+                    let elapsed_ms = now_us.saturating_sub(time_us) / 1_000;
+                    (fast, elapsed_ms.clamp(0, i64::from(i32::MAX)) as i32)
+                })
+            })
+        })
+    }
+}
+
+fn is_second_side_lane(lane: Lane, key_mode: KeyMode) -> bool {
+    if key_mode.is_keyboard() {
+        // 24 keys and 2 wheels per side.
+        return lane.keyboard_index().is_some_and(|index| index >= 26);
+    }
+    // 8K and 9K use Key8 / Key9 on the single side.
+    !matches!(key_mode, KeyMode::K8 | KeyMode::K9)
+        && lane.index() >= Lane::Key8.index()
+        && lane.index() <= Lane::Scratch2.index()
+}
+
 /// BMZ拡張の判定領域×Scratch/鍵盤別の最新判定。
 ///
 /// 標準判定表示の800msリストとは別にrenderer runtimeへラッチし、destinationの
@@ -200,6 +265,7 @@ impl Default for DynamicTimerRuntime {
             keybeam_fade_allowed: [false; LANE_COUNT],
             key_logger: KeyLoggerRuntime::default(),
             judge_lane: JudgeLaneRuntime::default(),
+            play_key_timing: PlayKeyTimingRuntime::default(),
             gauge_animation: GaugeAnimationRuntime::default(),
             hit_error: HitErrorVisualizerRuntime::default(),
             qwilight: Default::default(),
@@ -269,6 +335,7 @@ impl DynamicTimerRuntime {
         self.advance_keybeam(state);
         self.key_logger.write_state(state);
         self.judge_lane.write_state(state);
+        state.play_key_timing = self.play_key_timing.state();
         state.keylogger_exclude_cool = !document.graph.iter().any(|graph| {
             graph.id.starts_with("keylogger-graph-judge-") && graph.id.ends_with("-cool")
         });
@@ -353,6 +420,7 @@ impl DynamicTimerRuntime {
         key_mode: KeyMode,
         now_us: i64,
     ) {
+        self.play_key_timing.ingest(events, key_mode, now_us);
         self.key_logger.ingest(
             events,
             key_mode,

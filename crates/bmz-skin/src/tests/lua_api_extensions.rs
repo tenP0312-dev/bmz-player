@@ -222,6 +222,82 @@ fn key_pressed_reads_the_live_keyboard_by_gdx_code_or_name() {
     assert_eq!(runtime.failure_log_count(), 0);
 }
 
+/// Arena oraja `play_key_fast` and friends: booleans, evaluated every frame.
+#[test]
+fn play_key_timing_reads_the_live_judgement_and_rounds_the_duration() {
+    let mut loaded = load(
+        r#"
+        local s = require('main_state')
+        local early = s.play_key_fast
+        local at_load = tostring(early(1))
+        return {type=0, name=at_load, text={{id='timing', value=function()
+            return table.concat({
+                tostring(early(1)), tostring(s.play_key_slow(1)),
+                tostring(s.play_scratch_fast(1)), tostring(s.play_scratch_slow(1)),
+                tostring(early(2)), tostring(s.play_key_slow(2)),
+                tostring(s.play_scratch_fast(2)), tostring(s.play_scratch_slow(2))}, ':')
+        end}, {id='args', value=function()
+            return table.concat({
+                tostring(early(1, 10)), tostring(early(1, 60)), tostring(early(1, 9999)),
+                tostring(early(1, 'long')), tostring(early(0)), tostring(early(3)),
+                tostring(early(1.5)), tostring(early('1')), tostring(early())}, ':')
+        end}}, destination={{id='fast', draw=function() return early(1) end,
+            dst={{x=0, y=0, w=1, h=1}}}}}
+        "#,
+        &LuaLoadRuntimeState::default(),
+    );
+    assert_eq!(loaded.document.name, "false");
+    let runtime = loaded.lua_runtime.as_mut().expect("play_key_fast keeps callbacks live");
+    let timing = callback(runtime, "$.text[1].value");
+    let args = callback(runtime, "$.text[2].value");
+    let draw = callback(runtime, "$.destination[1].draw");
+    let state = |timings: &[(u8, bool, bool, i64)]| TestLuaMainState {
+        play_key_timings: timings
+            .iter()
+            .map(|&(side, scratch, fast, elapsed_ms)| {
+                ((side, scratch), crate::LuaPlayKeyTiming { fast, elapsed_ms })
+            })
+            .collect(),
+        ..Default::default()
+    };
+
+    let idle = state(&[]);
+    assert_eq!(
+        runtime.evaluate_text(timing, &idle).as_deref(),
+        Some("false:false:false:false:false:false:false:false")
+    );
+    assert!(!runtime.evaluate_draw(draw, &idle));
+
+    let mixed = state(&[
+        (1, false, true, 500),
+        (1, true, false, 500),
+        (2, false, false, 500),
+        (2, true, true, 501),
+    ]);
+    // The default duration is 500 ms, inclusive.
+    assert_eq!(
+        runtime.evaluate_text(timing, &mixed).as_deref(),
+        Some("true:false:false:true:false:true:false:false")
+    );
+    assert!(runtime.evaluate_draw(draw, &mixed));
+
+    // 10 ms becomes 50 ms, 9999 ms becomes 2000 ms, a non-number means 500 ms.
+    for (elapsed_ms, expected) in [
+        (50, "true:true:true:true"),
+        (60, "false:true:true:true"),
+        (500, "false:false:true:true"),
+        (2000, "false:false:true:false"),
+        (2001, "false:false:false:false"),
+    ] {
+        assert_eq!(
+            runtime.evaluate_text(args, &state(&[(1, false, true, elapsed_ms)])).as_deref(),
+            Some(format!("{expected}:false:false:false:false:false").as_str()),
+            "{elapsed_ms}"
+        );
+    }
+    assert_eq!(runtime.failure_log_count(), 0);
+}
+
 #[test]
 fn omitted_audio_volume_plays_at_full_volume_like_beatoraja() {
     let loaded = load(

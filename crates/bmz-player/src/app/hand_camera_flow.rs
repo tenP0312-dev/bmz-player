@@ -85,6 +85,19 @@ impl WinitApp {
             RecordingTick { view, wanted, ready, chart_time_us },
             frame.as_ref().map(|(frame, age)| (frame, *age)),
         );
+        self.show_hand_camera_recording_notice();
+    }
+
+    /// 録画できなかったことは、プレイの邪魔をしないように結果画面か選曲画面で知らせる。
+    fn show_hand_camera_recording_notice(&mut self) {
+        if !matches!(self.view_state(), AppViewState::Result | AppViewState::Select) {
+            return;
+        }
+        let Some(notice) = self.hand_camera_recording.take_notice() else {
+            return;
+        };
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        self.show_left_overlay_toast(text.text(notice.message_key()));
     }
 
     /// 一時録画の対象か。単曲の手動プレイ（通常・プラグイン）だけ。

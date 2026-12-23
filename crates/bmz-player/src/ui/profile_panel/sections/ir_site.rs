@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use crate::ir::bms_ir::capabilities::{self, AccountKey};
 use crate::ir::bms_ir::site_settings::{
     CLIENT_RANK_VIEW, FOLDER_KEYS, LAMP_BAND_PERCENT, LAMP_HARD_RATING, LAMP_MINIMUM_PERCENT,
     LAMP_TABLE_KEYS, RIVAL_KEYS, RIVAL_LIMIT_KEY, SiteSettingsError, SiteSettingsOptions, leaf,
@@ -18,6 +19,30 @@ fn disappearing_folders(settings: &Value) -> impl Iterator<Item = &'static str> 
         *key != "rating_recommend"
             && leaf(settings, "folders", Some(key)) == Some(&Value::Bool(false))
     })
+}
+
+/// ライバルに抜かれたお知らせの ON/OFF。戻り値はプロファイルの保存が必要か。
+pub(super) fn build_ir_notices_row(
+    ui: &mut egui::Ui,
+    text: Localizer,
+    ir_login: &mut IrLoginUiState,
+    ir: &mut IrConfig,
+    profile_root: &Path,
+) -> bool {
+    if signed_in_account(ir_login, ir, profile_root).is_none() {
+        return false;
+    }
+    let changed =
+        ui.checkbox(&mut ir.notify_rival_beats, tr!(text, "profile-ir-notices")).changed();
+    ui.small(tr!(text, "profile-ir-notices-help"));
+    // 対応状況は、ON にして確かめた後にだけ分かる。OFF の間は聞かない。
+    let unsupported = AccountKey::from_ir_config(ir)
+        .and_then(|(_, key)| capabilities::known(&key))
+        .is_some_and(|capabilities| !capabilities.notices);
+    if unsupported {
+        ui.label(tr!(text, "profile-ir-notices-unsupported"));
+    }
+    changed
 }
 
 /// ログイン中の BMS-IR の下に出す。開いたときに1回だけ読む。

@@ -12,6 +12,9 @@ pub struct SelectBattleSnapshot {
     pub loading: bool,
 }
 
+/// 譜面傾向レーダーの 6 軸（各 0〜200）。順に NOTES / PEAK / SCRATCH / SOFLAN / CHARGE / CHORD。
+pub type ChartRadar = [u16; 6];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectSnapshot {
     /// Physical output dimensions injected by Renderer before skin evaluation.
@@ -52,6 +55,8 @@ pub struct SelectSnapshot {
     pub selected_chart_id: Option<i64>,
     /// Note counts for the selected chart in BMZ lane order. Missing lanes are unavailable.
     pub lane_note_counts: [Option<u32>; LANE_COUNT],
+    /// Trend radar of the selected chart. `None` until it has been analyzed.
+    pub chart_radar: Option<ChartRadar>,
     /// Currently selected replay slot (0..=3), normalized to an existing slot.
     pub selected_replay_slot: Option<u8>,
     pub selected_title: String,
@@ -322,6 +327,7 @@ impl Default for SelectSnapshot {
             bar_scroll_rows: None,
             selected_chart_id: None,
             lane_note_counts: [None; LANE_COUNT],
+            chart_radar: None,
             selected_replay_slot: None,
             selected_title: String::new(),
             battle: None,

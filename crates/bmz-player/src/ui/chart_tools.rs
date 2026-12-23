@@ -67,6 +67,8 @@ struct ExportRequest {
     hand_camera: Option<HandCameraJob>,
     /// 判定プラグインのプレイのスロットを出力するときの、そのプラグイン。
     judge_plugin: Option<cli::ExportJudgePlugin>,
+    /// リザルトの「動画を保存」で、実際のリザルトに出ていた比較の値。
+    result_values: Option<cli::ExportResultValues>,
 }
 
 struct HandCameraJob {
@@ -135,6 +137,15 @@ impl VideoExportPanel {
         self.owner = None;
     }
 
+    /// 保存の空きを作るために、待機中の出力が持つ手元の録画を捨てる（動画は手元なしで出力する）。
+    pub(crate) fn release_pending_hand_cameras(&mut self) -> bool {
+        let mut released = false;
+        for request in &mut self.pending {
+            released |= request.hand_camera.take().is_some();
+        }
+        released
+    }
+
     pub(crate) fn chart_progress(&self) -> Option<([u8; 32], SelectRowTaskProgress)> {
         let chart = self.active.as_ref().filter(|chart| !chart.inspect)?;
         let ExportStatus::Running { percent, .. } = *self.status.lock().unwrap() else {
@@ -172,6 +183,11 @@ impl VideoExportPanel {
             }
             ExportStatus::Error(error) if !chart.inspect => {
                 tracing::warn!(%error, chart = %chart.title, "video export failed");
+                let error = if crate::disk_space::mentions_disk_full(error) {
+                    text.text("toast-video-export-disk-full")
+                } else {
+                    error.clone()
+                };
                 Some(format!("{} · {}\n{error}", tr!(text, "chart-tools-export"), chart.title))
             }
             ExportStatus::Cancelled if !chart.inspect => Some(tr!(text, "chart-tools-cancelled")),
@@ -299,6 +315,7 @@ impl VideoExportPanel {
             profile,
             hand_camera: None,
             judge_plugin: None,
+            result_values: None,
         };
         self.enqueue(request);
         Ok(())
@@ -320,6 +337,7 @@ impl VideoExportPanel {
             crate::config::hand_camera::HandCameraConfig,
         )>,
         judge_plugin: Option<cli::ExportJudgePlugin>,
+        result_values: cli::ExportResultValues,
     ) -> Result<()> {
         ensure!((1..=4).contains(&replay_slot), "replay slot must be 1..4");
         self.check_size_options()?;
@@ -352,6 +370,7 @@ impl VideoExportPanel {
             profile,
             hand_camera,
             judge_plugin,
+            result_values: Some(result_values),
         });
         Ok(())
     }
@@ -465,6 +484,7 @@ fn run_export(
     // 手元の録画ファイルは、この関数を抜けるまで（出力が終わるまで）`request` が持つ。
     let hand_camera = request.hand_camera.as_ref().map(|job| job.spec.clone());
     let judge_plugin = request.judge_plugin.clone();
+    let result_values = request.result_values.clone();
     let ExportRequest { chart, paths, args, profile, use_default_directory, .. } = request;
     let inspect = chart.inspect;
     let output_path = &options.output;
@@ -480,6 +500,7 @@ fn run_export(
         if use_default_directory {
             std::fs::create_dir_all(parent).context("could not create video output folder")?;
         }
+        crate::disk_space::ensure_room_for_video(parent)?;
         Some(tempfile::Builder::new().prefix(".bmz-export-").tempdir_in(parent)?)
     };
     let mut payload = serde_json::to_vec(&QueuedExport {
@@ -487,6 +508,7 @@ fn run_export(
         workspace: workspace.as_ref().map(|dir| dir.path().to_owned()),
         hand_camera,
         judge_plugin,
+        result_values,
     })?;
     payload.push(b'\n');
     child
@@ -819,6 +841,7 @@ mod tests {
                 workspace: None,
                 hand_camera: None,
                 judge_plugin: None,
+                result_values: None,
             })
             .unwrap();
             let queued: QueuedExport = serde_json::from_slice(&payload).unwrap();
@@ -860,6 +883,7 @@ mod tests {
                 },
                 hand_camera: None,
                 judge_plugin: None,
+                result_values: None,
             });
         }
         assert_eq!(
@@ -908,6 +932,7 @@ mod tests {
             3,
             Some((file, Default::default())),
             None,
+            Default::default(),
         )
         .unwrap();
         assert_eq!(form.pending.len(), 1);
@@ -937,6 +962,7 @@ mod tests {
             1,
             None,
             None,
+            Default::default(),
         )
         .unwrap();
         let request = &form.pending[0];
@@ -954,6 +980,7 @@ mod tests {
                 5,
                 None,
                 None,
+                Default::default(),
             )
             .is_err()
         );

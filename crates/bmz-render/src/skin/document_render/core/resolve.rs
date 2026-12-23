@@ -173,6 +173,13 @@ macro_rules! skin_document_render_core_resolve_methods {
                         runtime_graphs.result_timing_points,
                     ));
                 }
+                if let Some(radar) = indexed_destination_object(
+                    &self.radargraph,
+                    objects.map(|o| o.radargraph),
+                    |item| item.id == destination.id,
+                ) {
+                    return Some(graph::radar_graph_items(self, radar, destination, frame, state));
+                }
                 if let Some(graph) = indexed_destination_object(
                     &self.timingdistributiongraph,
                     objects.map(|o| o.timingdistributiongraph),

@@ -146,6 +146,9 @@ struct RianSubmitRanking {
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct RianTableResource {
     pub id: String,
+    /// BMS-IR が `table_sources` を指定された要求にだけ付ける、表の種類。
+    #[serde(default)]
+    pub source: Option<String>,
     pub attributes: RianTable,
 }
 

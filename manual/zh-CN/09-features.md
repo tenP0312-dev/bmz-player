@@ -58,6 +58,8 @@
 
 Choose "Save video" on the result screen (the EXPORT VIDEO key in Key Config, or the controller E4 menu) to make a video from that play's replay. If you were using the hand camera, the footage recorded during play is overlaid on the video at the same position and size as in your hand camera settings. If you do not choose it, the recorded footage is discarded. Only normal single-song plays qualify (not autoplay, replays, courses, nonstop mixes, Arena or practice). If the replay is not in a slot yet, it is saved to a free slot first (when all four slots are taken, save the play to a slot yourself first).
 
+用“保存视频”生成的视频，会在游玩画面之后接上 5 秒当前结算皮肤的画面。与个人最佳和目标的比较，与结算画面上显示的一致。要修改长度或不添加结算画面，请使用“工具 → 导出视频”中的“结算秒数”和“结算画面”。
+
 摄像头无法使用时（未授予权限、已拔出、不支持的大小或帧率），只有画面会消失，游戏继续。重新连接后会自动显示。
 
 画面大小和帧率请选择所用摄像头支持的值。放大率、裁剪位置、显示位置和翻转可在设置中更改，并立即生效。“显示在 BGA 框中”在练习模式下不会显示。

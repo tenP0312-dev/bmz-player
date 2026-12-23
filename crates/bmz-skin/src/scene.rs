@@ -660,6 +660,7 @@ fn ordinary_ids(document: &SkinDocument) -> HashSet<String> {
         gaugegraph,
         judgegraph,
         bpmgraph,
+        radargraph,
         hiterror_visualizer,
         timingvisualizer,
         timingdistributiongraph,

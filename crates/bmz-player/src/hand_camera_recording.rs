@@ -6,11 +6,17 @@
 //!
 //! 流れ: READY が始まったら録り始め、結果画面へ入ったら止めて保持し、結果画面を出たら捨てる。
 //! 再試行・次のプレイ・選曲へ戻る・アプリ終了でも捨てる（`Drop` が一時ファイルを消す）。
+//!
+//! 空きが残しておく量（[`crate::disk_space::HANDCAM_RESERVE_BYTES`]）を下回るなら録らない。
+//! スコアの保存が容量不足で失敗したら、録画を捨ててやり直す（[`save_with_space_retry`]）。
+//! 録れなかったことは [`RecordingNotice`] として、プレイ画面を出たあとに知らせる。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bmz_camera::{CameraFrame, HandcamRecorder, RecorderConfig, RecordingFile};
+use bmz_camera::{
+    CameraFrame, HandcamRecorder, RecorderConfig, RecordingFile, SpaceGuard, StopReason,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::config::hand_camera::HandCameraConfig;
@@ -50,8 +56,41 @@ pub struct RecordingTick {
     pub chart_time_us: i64,
 }
 
+/// 録画できなかったことのお知らせ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordingNotice {
+    /// 空きが足りず、録画を始めなかった。
+    NotStarted,
+    /// 空きが少なくなり、途中で止めた。そこまでの録画は残る。
+    Stopped,
+    /// 空きが足りず、録画を捨てた。
+    Discarded,
+}
+
+impl RecordingNotice {
+    pub fn message_key(self) -> &'static str {
+        match self {
+            Self::NotStarted => "toast-hand-camera-record-not-started",
+            Self::Stopped => "toast-hand-camera-record-stopped",
+            Self::Discarded => "toast-hand-camera-record-discarded",
+        }
+    }
+
+    fn from_stop(reason: StopReason, has_frames: bool) -> Self {
+        match reason {
+            StopReason::LowSpace if has_frames => Self::Stopped,
+            StopReason::LowSpace => Self::NotStarted,
+            StopReason::WriteFailed => Self::Discarded,
+        }
+    }
+}
+
 enum State {
     Idle,
+    /// 保存のために捨てた。このプレイでは録り直さない。
+    Suppressed {
+        last_time_us: i64,
+    },
     Recording {
         recorder: HandcamRecorder,
         last_time_us: i64,
@@ -65,6 +104,8 @@ pub struct HandCameraRecording {
     config: RecorderConfig,
     dir: PathBuf,
     start_error_logged: bool,
+    guard: Option<SpaceGuard>,
+    notice: Option<RecordingNotice>,
 }
 
 /// 時刻が1秒以上戻ったら、別のプレイ（再試行）が始まったとみなす。
@@ -77,7 +118,34 @@ impl HandCameraRecording {
             config: RecorderConfig::default(),
             dir,
             start_error_logged: false,
+            guard: None,
+            notice: None,
         }
+    }
+
+    /// 空きを残して録る。
+    pub fn with_space_guard(mut self, guard: SpaceGuard) -> Self {
+        self.guard = Some(guard);
+        self
+    }
+
+    /// まだ知らせていないお知らせを受け取る。プレイ画面の外で呼ぶ。
+    pub fn take_notice(&mut self) -> Option<RecordingNotice> {
+        self.notice.take()
+    }
+
+    /// 保存の空きを作るために、録りかけか保持中の録画を捨てる。捨てるものがあれば `true`。
+    pub fn discard_for_space(&mut self) -> bool {
+        let next = match &self.state {
+            State::Recording { last_time_us, .. } => {
+                State::Suppressed { last_time_us: *last_time_us }
+            }
+            State::Kept(_) => State::Idle,
+            State::Idle | State::Suppressed { .. } => return false,
+        };
+        self.state = next;
+        self.notice = Some(RecordingNotice::Discarded);
+        true
     }
 
     /// 起動時に、落ちて残った一時ファイルを片付ける。別スレッドで行う。
@@ -137,10 +205,26 @@ impl HandCameraRecording {
             (State::Kept(_), _) => self.step(State::Idle, tick, frame),
             // 結果画面へ入った: 止めて保持する。
             (State::Recording { recorder, .. }, RecordingView::Result) => {
-                recorder.finish().map_or(State::Idle, State::Kept)
+                let (file, stopped) = recorder.finish_with_stop();
+                if let Some(reason) = stopped {
+                    self.notice = Some(RecordingNotice::from_stop(reason, file.is_some()));
+                }
+                file.map_or(State::Idle, State::Kept)
             }
             // 選曲へ戻った・中断した: 捨てる。
-            (State::Recording { .. }, RecordingView::Other) => State::Idle,
+            (State::Recording { recorder, .. }, RecordingView::Other) => {
+                if let Some(reason) = recorder.stop_reason() {
+                    self.notice = Some(RecordingNotice::from_stop(reason, false));
+                }
+                State::Idle
+            }
+            // 保存のために捨てたプレイが終わった・やり直された。
+            (State::Suppressed { last_time_us }, RecordingView::Play)
+                if tick.ready && tick.chart_time_us + REWIND_RESTART_US >= last_time_us =>
+            {
+                State::Suppressed { last_time_us: tick.chart_time_us }
+            }
+            (State::Suppressed { .. }, _) => self.step(State::Idle, tick, frame),
             (State::Recording { mut recorder, last_time_us }, RecordingView::Play) => {
                 // 再試行・設定OFF・対象外になった。録りかけを捨て、必要なら新しく始める。
                 let restart = !tick.wanted
@@ -169,15 +253,41 @@ impl HandCameraRecording {
     }
 
     fn start(&mut self) -> Option<HandcamRecorder> {
-        match HandcamRecorder::start(&self.dir, self.config) {
-            Ok(recorder) => Some(recorder),
+        let started = match &self.guard {
+            Some(guard) => HandcamRecorder::start_guarded(&self.dir, self.config, guard.clone()),
+            None => HandcamRecorder::start(&self.dir, self.config),
+        };
+        match started {
+            Ok(recorder) => {
+                // 前の録画のお知らせは、新しく録り始めたら出さない。
+                self.notice = None;
+                Some(recorder)
+            }
             Err(error) => {
+                if error.kind() == std::io::ErrorKind::StorageFull {
+                    self.notice = Some(RecordingNotice::NotStarted);
+                }
                 if !std::mem::replace(&mut self.start_error_logged, true) {
                     tracing::warn!(%error, "手元の一時録画を始められません。録画せずに続けます");
                 }
                 None
             }
         }
+    }
+}
+
+/// `save` が空き容量の不足で失敗したら、`release` で場所を空けて、もう一度だけ保存する。
+/// `release` は、空けるものが無いか原因が違うときに `false` を返す。
+pub fn save_with_space_retry<T>(
+    mut save: impl FnMut() -> anyhow::Result<T>,
+    release: impl FnOnce(&anyhow::Error) -> bool,
+) -> anyhow::Result<T> {
+    match save() {
+        Err(error) if release(&error) => {
+            tracing::warn!(%error, "空き容量が足りないので、手元の録画を捨てて保存し直します");
+            save()
+        }
+        result => result,
     }
 }
 

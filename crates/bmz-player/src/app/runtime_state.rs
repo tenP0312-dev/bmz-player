@@ -49,6 +49,7 @@ pub(super) struct SelectRuntimeState {
     /// LR2 select skins' embedded skin settings. Boxed to keep `WinitApp` small.
     pub(super) lr2_skin_settings: Box<super::select_lr2_skin_settings::Lr2SkinSettingsRuntime>,
     pub(super) select_distributions: RefCell<select_distribution::SelectDistributionRuntime>,
+    pub(super) select_radar: RefCell<super::select_radar::SelectRadarRuntime>,
     pub(super) difficulty_tables: Vec<DifficultyTableRecord>,
     pub(super) difficulty_table_memberships:
         RefCell<Option<super::difficulty_table_memberships::SelectedChartDifficultyTables>>,
@@ -105,6 +106,8 @@ pub(super) struct SelectRuntimeState {
     /// 選曲画面でESCを長押し中の開始時刻。離されたり画面を抜けると None になる。
     pub(super) select_exit_hold_started_at: Option<Instant>,
     pub(super) select_exit_requested: bool,
+    /// 終了の要求が、確認で「はい」を選んだもの（今日のリザルトを出す）。
+    pub(super) exit_confirmed: bool,
     /// 長押し時間0のEscapeで、選曲からモード選択へ戻る要求。
     pub(super) mode_select_requested: bool,
     /// 選曲画面で偶数鍵（戻る）を押し続けている入力元と開始時刻。
@@ -328,6 +331,10 @@ pub(super) struct AppJobs {
     pub(super) pending_locale_refresh: bool,
     /// 通常表・rianIR表の取得channel、queue、progress、世代状態。
     pub(super) table_fetch: TableFetchRuntime,
+    /// ライバルに抜かれたお知らせの取得と表示待ち。
+    pub(super) ir_notices: super::ir_notices::IrNoticeRuntime,
+    /// 1曲ごとのおすすめの取り直し。
+    pub(super) ir_recommend: super::ir_recommend::RecommendRefresh,
     pub(super) song_scan: SongScanRuntime,
     pub(super) provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime,
     pub(super) pending_replay_import: Option<PendingReplayImport>,
@@ -404,6 +411,8 @@ pub(super) struct SkinRuntimeState {
     pub(super) default_skin_manifest: Option<SkinManifest>,
     /// skin decode/upload channel、共有cache、pending世代をまとめた非同期pipeline。
     pub(super) skin_pipeline: Box<SkinPipelineRuntime>,
+    /// 設定画面のスキンの見本。`skin_pipeline` とは何も共有しない。
+    pub(super) skin_preview: Box<super::skin_preview::SkinPreviewRuntime>,
     pub(super) skin_video_sources: HashMap<SkinKind, Vec<ActiveSkinVideoSource>>,
     pub(super) pending_skin_render_probe: Option<PendingSkinRenderProbe>,
     /// 直近 install をリクエストしたプレイスキンの key_mode と設定 fingerprint。
@@ -456,6 +465,10 @@ pub(super) struct UiRuntimeState {
     /// 本体設定 / スキン設定 / デバッグ表示用の egui レイヤ。
     /// ウィンドウ生成時に初期化される。
     pub(super) egui: Option<EguiLayer>,
+    /// 終了時の「今日のリザルト」。出していなければ `None`。
+    pub(super) daily_result: Option<Box<super::daily_result::DailyResultState>>,
+    /// 今日のリザルトから「そのまま終了」を選んだ。
+    pub(super) daily_result_exit: bool,
     pub(super) video_export: Box<crate::ui::chart_tools::VideoExportPanel>,
     pub(super) nonstop_editor: Box<crate::nonstop_editor::NonstopEditorHost>,
     #[cfg(target_os = "linux")]

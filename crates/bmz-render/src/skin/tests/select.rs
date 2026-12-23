@@ -16,6 +16,8 @@ mod cases_05;
 mod cases_06;
 #[path = "select/cases_07.rs"]
 mod cases_07;
+#[path = "select/chart_radar.rs"]
+mod chart_radar;
 #[path = "select/kaleid.rs"]
 mod kaleid;
 #[path = "select/litone_drawing.rs"]

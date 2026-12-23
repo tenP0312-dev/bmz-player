@@ -137,6 +137,23 @@ pub(crate) fn decode_beatoraja_skin_request_cancellable(
     request: BeatorajaSkinDecodeRequest<'_>,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<DecodedSkin> {
+    decode_skin_request_scoped(request, SkinDecodeScope::Scene, cancelled)
+}
+
+/// 読み込んだスキンの使い道。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SkinDecodeScope {
+    /// 実際の画面。
+    Scene,
+    /// 設定画面の見本。フォント ID を本物と分け、音は読まない。
+    Preview,
+}
+
+pub(crate) fn decode_skin_request_scoped(
+    request: BeatorajaSkinDecodeRequest<'_>,
+    scope: SkinDecodeScope,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<DecodedSkin> {
     anyhow::ensure!(!cancelled(), "skin decode cancelled");
     let BeatorajaSkinDecodeRequest {
         pinned_sources,
@@ -202,7 +219,13 @@ pub(crate) fn decode_beatoraja_skin_request_cancellable(
     // フォント ID は scene 横断的に Renderer のグローバルマップに登録されるので、
     // play / select / result で同じ "0" 等が衝突する。namespace を付与して隔離する。
     // text 定義の font 参照側も同じ namespace を付ける。
-    let font_namespace = kind.font_namespace();
+    let font_namespace = match scope {
+        SkinDecodeScope::Scene => kind.font_namespace().to_string(),
+        SkinDecodeScope::Preview => {
+            format!("{}{}", bmz_render::renderer::SKIN_PREVIEW_FONT_PREFIX, kind.font_namespace())
+        }
+    };
+    let font_namespace = font_namespace.as_str();
     for text in &mut document.text {
         if !text.font.is_empty() {
             text.font = format!("{}:{}", font_namespace, text.font);
@@ -229,7 +252,11 @@ pub(crate) fn decode_beatoraja_skin_request_cancellable(
     prepare_pm_chara(&mut document, &path_context, &resolved_files);
     tracing::debug!(?kind, "skin decode character preparation complete");
     tracing::debug!(?kind, "skin decode audio asset preparation begin");
-    let audio_assets = decode_skin_audio_assets(kind, &skin_root, Some(&path_context), &document);
+    let audio_assets = if scope == SkinDecodeScope::Preview {
+        Vec::new()
+    } else {
+        decode_skin_audio_assets(kind, &skin_root, Some(&path_context), &document)
+    };
     tracing::debug!(?kind, "skin decode audio asset preparation complete");
     let required_sources: HashSet<String> =
         required_skin_source_ids(&document).into_iter().map(str::to_string).collect();

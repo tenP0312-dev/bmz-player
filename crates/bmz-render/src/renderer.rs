@@ -21,7 +21,7 @@ use crate::bitmap_font::{BitmapFont, load_bitmap_font};
 use crate::plan::{
     Color, DrawCommand, DrawPlan, ImageSampling, MeshBlend, MeshBlendMode, MeshVertex, Point, Rect,
     RectBatchCache, RectBatchCacheKey, RectCommand, TextAlign, TextCaret, TextGradient, TextLayer,
-    TextOverflow, TextSegmentEnd, TextStyle, TextureId, UvRect,
+    TextOverflow, TextSegmentEnd, TextStyle, TextureId, TextureWrap, UvRect,
 };
 use crate::scene::AppSceneSnapshot;
 use crate::skin::{
@@ -80,6 +80,10 @@ use text_styled_fallback::*;
 
 mod ambient;
 mod api;
+mod skin_preview;
+pub use skin_preview::{
+    SKIN_PREVIEW_FONT_PREFIX, SKIN_PREVIEW_TEXTURE_BASE, is_skin_preview_texture,
+};
 mod egui_surface;
 use ambient::{
     AMBIENT_MAX_DESTINATIONS, AmbientResources, ambient_output_rect, ambient_texture_id,

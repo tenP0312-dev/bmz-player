@@ -245,3 +245,31 @@ fn mz_select_custom_timers_run_without_missing_callback_failures_when_available(
     }
     assert_eq!(runtime.failure_log_count(), 0);
 }
+
+#[test]
+fn play_key_timing_is_only_readable_on_the_play_screen() {
+    let text_values = BTreeMap::new();
+    let chart_text_read = AtomicBool::new(false);
+    for play_screen in [false, true] {
+        let state = SkinDrawState {
+            play_screen,
+            play_key_timing: [[Some((true, 10)), None], [None, Some((false, 20))]],
+            ..Default::default()
+        };
+        let provider = RenderLuaMainState {
+            state: &state,
+            enabled_options: &[],
+            text_values: &text_values,
+            chart_text_read: &chart_text_read,
+        };
+        let timing = |side, scratch| {
+            bmz_skin::LuaMainState::play_key_timing(&provider, side, scratch)
+                .map(|timing| (timing.fast, timing.elapsed_ms))
+        };
+        assert_eq!(timing(1, false), play_screen.then_some((true, 10)));
+        assert_eq!(timing(2, true), play_screen.then_some((false, 20)));
+        assert_eq!(timing(1, true), None);
+        assert_eq!(timing(0, false), None);
+        assert_eq!(timing(3, false), None);
+    }
+}

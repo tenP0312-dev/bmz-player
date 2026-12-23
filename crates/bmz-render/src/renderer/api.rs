@@ -271,6 +271,9 @@ impl Renderer {
     pub fn detach_surface(&mut self) {
         self.deferred.forget_gpu();
         self.pending_egui = None;
+        // 見本の描画先・テクスチャ・フォントは、次の device で読み直す。
+        self.clear_skin_preview_assets();
+        self.skin_preview = None;
         // Workers holding a `GpuUploader` stop uploading to the old device.
         *self.upload_target.write().unwrap_or_else(|error| error.into_inner()) = None;
         let Some(gpu) = self.gpu.take() else {
@@ -373,7 +376,7 @@ impl Renderer {
             return false;
         }
         gpu.image_textures.insert(id, prepared);
-        gpu.image_bind_group_cache.retain(|(texture_id, _), _| *texture_id != id);
+        gpu.image_bind_group_cache.retain(|(texture_id, _, _), _| *texture_id != id);
         self.forget_deferred_image(id);
         true
     }
@@ -389,6 +392,7 @@ impl Renderer {
         ]
         .into_iter()
         .flat_map(|context| context.texture_ids())
+        .chain(self.skin_preview.iter().flat_map(|preview| preview.texture_ids()))
         .collect()
     }
 
@@ -400,7 +404,7 @@ impl Renderer {
         self.pending_sprite_sheets.retain(|sheet| sheet.id != id);
         if let Some(gpu) = &mut self.gpu {
             gpu.image_textures.remove(&id);
-            gpu.image_bind_group_cache.retain(|(texture, _), _| *texture != id);
+            gpu.image_bind_group_cache.retain(|(texture, _, _), _| *texture != id);
         }
         self.forget_deferred_image(id);
     }
@@ -492,7 +496,7 @@ impl Renderer {
         }
     }
 
-    fn rebuild_font_sets(&mut self) {
+    pub(super) fn rebuild_font_sets(&mut self) {
         self.font_sets = SkinFontSets::new(&self.fonts, &self.bitmap_fonts, &self.font_fallbacks);
     }
 
@@ -588,6 +592,9 @@ impl Renderer {
 
     pub fn set_select_skin_context(&mut self, skin_context: SkinContext) {
         self.select_dynamic_timer_runtime.reset();
+        if let Some(document) = skin_context.document() {
+            document.chart_radar_use.clear();
+        }
         self.select_skin_context = skin_context;
         self.deferred.forget_sequences();
     }
@@ -706,6 +713,11 @@ impl Renderer {
 
     pub fn result_skin_cursor_drawn(&self) -> bool {
         self.result_skin_context.result_cursor_drawn()
+    }
+
+    /// 今の選曲スキンが譜面傾向レーダーを使うか。
+    pub fn select_skin_uses_chart_radar(&self) -> bool {
+        self.select_skin_context.uses_chart_radar()
     }
 
     /// 選曲スキンの document (設定 UI が property/offset 定義を読むため公開)。
@@ -1148,6 +1160,18 @@ impl Renderer {
             Some(RenderFrameTimings { plan_us, commands, ..RenderFrameTimings::default() });
     }
 
+    /// 準備した描画の上に、画面全体（余白を含む）を覆う黒を重ねる。動画出力の暗転に使う。
+    pub fn fade_last_plan(&mut self, alpha: f32) {
+        if alpha > 0.0
+            && let Some(plan) = self.last_plan.as_mut()
+        {
+            plan.commands.push(DrawCommand::Rect {
+                rect: Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+                color: Color { r: 0.0, g: 0.0, b: 0.0, a: alpha.min(1.0) },
+            });
+        }
+    }
+
     /// 次の描画フレームで重ねる egui の描画データを差し込む。
     ///
     /// `render_scene_status` / `render_last_plan` の呼び出しで消費される。
@@ -1316,12 +1340,17 @@ impl Renderer {
             path: path.into(),
             copy_to_clipboard: false,
             clipboard: None,
+            report: None,
         });
     }
 
     pub fn request_screenshot_with_clipboard(&mut self, path: impl Into<PathBuf>) {
-        self.pending_screenshot =
-            Some(ScreenshotRequest { path: path.into(), copy_to_clipboard: true, clipboard: None });
+        self.pending_screenshot = Some(ScreenshotRequest {
+            path: path.into(),
+            copy_to_clipboard: true,
+            clipboard: None,
+            report: None,
+        });
     }
 
     pub fn request_screenshot_with_clipboard_handler(
@@ -1333,7 +1362,20 @@ impl Renderer {
             path: path.into(),
             copy_to_clipboard: true,
             clipboard: Some(clipboard),
+            report: None,
         });
+    }
+
+    /// 直前に要求したスクリーンショットの書き出し結果を受け取る。要求が無ければ `None`。
+    ///
+    /// 受け取り側が切断されたら、書き出せないまま要求が捨てられている。
+    pub fn report_pending_screenshot(
+        &mut self,
+    ) -> Option<std::sync::mpsc::Receiver<Result<(), String>>> {
+        let request = self.pending_screenshot.as_mut()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        request.report = Some(tx);
+        Some(rx)
     }
 
     /// 次の描画フレームでスクリーンショットを撮る予定があるか。

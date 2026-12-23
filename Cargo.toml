@@ -110,5 +110,14 @@ everything-ipc = "0.1.4"
 # skin and database tests. Debug builds of the app use the same optimized
 # dependencies. Workspace crates stay unoptimized for debugging and fast
 # incremental builds. `cargo test` shares these artifacts.
+#
+# Debug info is kept small because it is most of `target/debug` (see
+# docs/development.md): workspace crates keep file names and line numbers for
+# backtraces, dependencies keep none. Panic messages still report file and line.
+# The release profile is not changed.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 1
+debug = false

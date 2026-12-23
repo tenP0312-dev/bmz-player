@@ -207,6 +207,24 @@ pub(super) fn create_main_state_stub(
             Ok(false)
         })?,
     )?;
+    for field in ["play_key_fast", "play_key_slow", "play_scratch_fast", "play_scratch_slow"] {
+        let probe = probe.clone();
+        table.set(
+            field,
+            lua.create_function(move |_, _: Variadic<Value>| {
+                let probe = probe
+                    .lock()
+                    .map_err(|_| mlua::Error::runtime("main_state probe lock poisoned"))?;
+                // Judgements only exist during Play; never fold the load value.
+                if probe.inferring {
+                    return Err(mlua::Error::runtime(
+                        "play key timing requires runtime evaluation",
+                    ));
+                }
+                Ok(false)
+            })?,
+        )?;
+    }
     let probe_for_judge = probe.clone();
     table.set(
         "judge",

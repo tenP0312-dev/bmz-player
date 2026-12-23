@@ -19,7 +19,12 @@ pub(super) struct ScreenshotRequest {
     pub(super) path: PathBuf,
     pub(super) copy_to_clipboard: bool,
     pub(super) clipboard: Option<std::sync::Arc<dyn ScreenshotClipboard>>,
+    /// 書き出しの結果を受け取る側。送らずに捨てられたら、受け取る側は失敗とみなせる。
+    pub(super) report: Option<ScreenshotReport>,
 }
+
+/// スクリーンショット1枚の書き出し結果。`Err` は画面に出せる理由。
+pub type ScreenshotReport = mpsc::Sender<Result<(), String>>;
 
 pub(super) struct ScreenshotReadback {
     pub(super) request: ScreenshotRequest,
@@ -309,35 +314,47 @@ pub(super) fn spawn_screenshot_save_job(
     let handle = thread::Builder::new()
         .name("bmz-screenshot-save".to_string())
         .spawn(move || {
-            let started = Instant::now();
-            let jpeg = screenshot_path_is_jpeg(&request.path);
-            // クリップボードには、保存形式に依らず劣化しない画像を渡す。
-            let png = (!jpeg || request.copy_to_clipboard)
-                .then(|| encode_screenshot_png(width, height, &rgba))
-                .transpose()?;
-            let jpeg = jpeg.then(|| encode_screenshot_jpeg(width, height, &rgba)).transpose()?;
-            let file = jpeg.as_deref().or(png.as_deref()).context("no encoded screenshot")?;
-            let encode_ms = started.elapsed().as_millis() as u64;
-            let write_started = Instant::now();
-            save_screenshot_file(&request.path, file)?;
-            let write_ms = write_started.elapsed().as_millis() as u64;
-            let clipboard_started = Instant::now();
-            let clipboard_result = request.copy_to_clipboard.then(|| {
-                let png = png.as_deref().context("no PNG for the clipboard")?;
-                match request.clipboard {
-                    Some(clipboard) => clipboard.copy_image(width, height, &rgba, png),
-                    None => copy_screenshot_to_clipboard(width, height, &rgba, png),
-                }
-            });
-            let clipboard_ms = clipboard_started.elapsed().as_millis() as u64;
-            tracing::debug!(
-                path = %request.path.display(),
-                encode_ms,
-                write_ms,
-                clipboard_ms,
-                "screenshot save job completed"
-            );
-            Ok(ScreenshotSaveOutcome { path: request.path, clipboard_result })
+            let report = request.report.clone();
+            let result = (move || {
+                let started = Instant::now();
+                let jpeg = screenshot_path_is_jpeg(&request.path);
+                // クリップボードには、保存形式に依らず劣化しない画像を渡す。
+                let png = (!jpeg || request.copy_to_clipboard)
+                    .then(|| encode_screenshot_png(width, height, &rgba))
+                    .transpose()?;
+                let jpeg =
+                    jpeg.then(|| encode_screenshot_jpeg(width, height, &rgba)).transpose()?;
+                let file = jpeg.as_deref().or(png.as_deref()).context("no encoded screenshot")?;
+                let encode_ms = started.elapsed().as_millis() as u64;
+                let write_started = Instant::now();
+                save_screenshot_file(&request.path, file)?;
+                let write_ms = write_started.elapsed().as_millis() as u64;
+                let clipboard_started = Instant::now();
+                let clipboard_result = request.copy_to_clipboard.then(|| {
+                    let png = png.as_deref().context("no PNG for the clipboard")?;
+                    match request.clipboard {
+                        Some(clipboard) => clipboard.copy_image(width, height, &rgba, png),
+                        None => copy_screenshot_to_clipboard(width, height, &rgba, png),
+                    }
+                });
+                let clipboard_ms = clipboard_started.elapsed().as_millis() as u64;
+                tracing::debug!(
+                    path = %request.path.display(),
+                    encode_ms,
+                    write_ms,
+                    clipboard_ms,
+                    "screenshot save job completed"
+                );
+                Ok(ScreenshotSaveOutcome { path: request.path, clipboard_result })
+            })();
+            if let Some(report) = report {
+                // ファイルが書ければ成功。クリップボードへのコピーの失敗はログだけに残す。
+                let _ = report.send(match &result {
+                    Ok(_) => Ok(()),
+                    Err(error) => Err(format!("{error:#}")),
+                });
+            }
+            result
         })
         .with_context(|| {
             format!("failed to spawn screenshot save thread for {}", thread_path.display())

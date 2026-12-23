@@ -731,6 +731,8 @@ macro_rules! skin_document_render_select_render_methods {
                 lane_note_counts: selected_chart
                     .map(|_| snapshot.lane_note_counts)
                     .unwrap_or([None; bmz_core::lane::LANE_COUNT]),
+                chart_radar: selected_chart.and(snapshot.chart_radar),
+                chart_radar_use: self.chart_radar_use.clone(),
                 past_notes: selected_row.map(|row| row.total_notes).unwrap_or(0),
                 gauge: selected_row.and_then(|row| row.gauge_value).unwrap_or(0.0),
                 gauge_auto_shift: snapshot.gauge_auto_shift != "OFF",

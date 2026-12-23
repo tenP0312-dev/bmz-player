@@ -10,6 +10,7 @@
 //! such as the launcher are replaced with one rename and never go missing. Entries that the old
 //! package did not ship, such as files a user added under `resources`, move into the new tree
 //! first; the package's `data/` directory and the work directory are never touched.
+pub use crate::process::available_space;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{
@@ -246,20 +247,6 @@ pub fn package_writable(root: &Path) -> bool {
                 !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) || writable(&path)
             })
         })
-}
-
-pub fn available_space(path: &Path) -> Result<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-    // SAFETY: statvfs fills the zeroed struct; `path` is NUL-terminated.
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    // The field types are narrower on 32-bit targets.
-    #[allow(clippy::useless_conversion)]
-    let (blocks, size) = (u64::from(stat.f_bavail), u64::from(stat.f_frsize));
-    Ok(blocks.saturating_mul(size))
 }
 
 /// A lock file in the work directory. `None` when the package directory is read-only and the

@@ -94,6 +94,102 @@ fn keylogger_runtime_consumes_sequences_and_builds_nps_and_lane_counts() {
     assert_eq!(state.keylogger.event_ms(1, 0), Some(0));
 }
 
+fn timing_judgement(
+    sequence: u64,
+    lane: Lane,
+    judge: Judge,
+    delta_us: i64,
+    time_us: i64,
+) -> SkinRuntimeEvent {
+    let side = if delta_us > 0 { TimingSide::Slow } else { TimingSide::Fast };
+    SkinRuntimeEvent {
+        sequence,
+        kind: SkinRuntimeEventKind::Judgement(bmz_gameplay::judge::model::JudgementEvent::new(
+            Some(NoteId(sequence as u32)),
+            lane,
+            judge,
+            side,
+            TimeUs(delta_us),
+            TimeUs(time_us),
+        )),
+    }
+}
+
+#[test]
+fn play_key_timing_keeps_sides_and_scratches_apart_until_a_new_attempt() {
+    let document: SkinDocument = serde_json::from_str("{}").unwrap();
+    let mut runtime = DynamicTimerRuntime::default();
+    let mut state = SkinDrawState::default();
+    let mut advance = |runtime: &mut DynamicTimerRuntime,
+                       events: &[SkinRuntimeEvent],
+                       key_mode: KeyMode,
+                       now_us: i64| {
+        runtime.ingest_skin_events(Some(&document), events, key_mode, now_us);
+        runtime.advance(&document, &mut state, 0);
+        state.play_key_timing
+    };
+
+    let events = [
+        timing_judgement(1, Lane::Key1, Judge::PGreat, -1_000, 1_000_000),
+        timing_judgement(2, Lane::Scratch, Judge::Great, 30_000, 1_000_000),
+        timing_judgement(3, Lane::Key8, Judge::Good, 90_000, 1_000_000),
+        timing_judgement(4, Lane::Scratch2, Judge::Bad, -200_000, 1_000_000),
+    ];
+    let expected =
+        [[Some((true, 100)), Some((false, 100))], [Some((false, 100)), Some((true, 100))]];
+    assert_eq!(advance(&mut runtime, &events, KeyMode::K14, 1_100_000), expected);
+
+    // POOR and empty POOR keep the previous direction.
+    let poor = [
+        timing_judgement(5, Lane::Key1, Judge::Poor, 300_000, 1_200_000),
+        timing_judgement(6, Lane::Scratch, Judge::EmptyPoor, -300_000, 1_200_000),
+    ];
+    let timing = advance(&mut runtime, &poor, KeyMode::K14, 1_200_000);
+    assert_eq!(timing[0], [Some((true, 200)), Some((false, 200))]);
+
+    // A zero error has no direction and clears the previous one. Republished
+    // events are not applied again.
+    let exact = [
+        events[0].clone(),
+        timing_judgement(7, Lane::Key1, Judge::PGreat, 0, 1_300_000),
+        timing_judgement(8, Lane::Key8, Judge::Great, -5_000, 1_300_000),
+    ];
+    let timing = advance(&mut runtime, &exact, KeyMode::K14, 1_300_000);
+    assert_eq!(timing[0], [None, Some((false, 300))]);
+    assert_eq!(timing[1], [Some((true, 0)), Some((true, 300))]);
+
+    // A retry rewinds the play clock and restarts the sequence.
+    assert_eq!(advance(&mut runtime, &[], KeyMode::K14, -1_000_000), [[None; 2]; 2]);
+    let retried = [timing_judgement(1, Lane::Key1, Judge::Great, 10_000, 100_000)];
+    let timing = advance(&mut runtime, &retried, KeyMode::K14, 100_000);
+    assert_eq!(timing, [[Some((false, 0)), None], [None, None]]);
+    runtime.reset();
+    assert_eq!(advance(&mut runtime, &[], KeyMode::K14, 200_000), [[None; 2]; 2]);
+}
+
+#[test]
+fn play_key_timing_assigns_lanes_to_the_side_of_the_key_mode() {
+    let document: SkinDocument = serde_json::from_str("{}").unwrap();
+    for (key_mode, lane, side, scratch) in [
+        (KeyMode::K9, Lane::Key9, 0, 0),
+        (KeyMode::K8, Lane::Key8, 0, 0),
+        (KeyMode::K10, Lane::Key8, 1, 0),
+        (KeyMode::K24, Lane::Key24, 0, 0),
+        (KeyMode::K24, Lane::WheelUp, 0, 1),
+        (KeyMode::K48, Lane::Key25, 1, 0),
+        (KeyMode::K48, Lane::WheelDown2, 1, 1),
+    ] {
+        let mut runtime = DynamicTimerRuntime::default();
+        let mut state = SkinDrawState::default();
+        let events = [timing_judgement(1, lane, Judge::Great, -1_000, 0)];
+        runtime.ingest_skin_events(Some(&document), &events, key_mode, 0);
+        runtime.advance(&document, &mut state, 0);
+        let mut expected = [[None; 2]; 2];
+        expected[side][scratch] = Some((true, 0));
+        assert_eq!(state.play_key_timing, expected, "{key_mode:?} {lane:?}");
+    }
+}
+
 #[test]
 fn keylogger_event_timer_uses_chart_time_not_play_scene_elapsed_time() {
     let document: SkinDocument = serde_json::from_str("{}").unwrap();

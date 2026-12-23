@@ -33,6 +33,7 @@ mod encodings;
 mod path_helpers;
 mod provisional;
 mod query_helpers;
+mod radar;
 mod scope;
 mod sources;
 
@@ -51,6 +52,7 @@ use analysis_helpers::*;
 use path_helpers::*;
 use query_helpers::*;
 pub(super) use query_helpers::{ChartImportAnalysis, PreparedChartImport};
+pub use radar::chart_radar;
 
 pub(crate) fn library_path_key(path: &Path) -> String {
     path_helpers::path_key(path)

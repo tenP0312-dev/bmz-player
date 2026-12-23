@@ -150,6 +150,22 @@ pub(super) static REPLAY_FIELD: Field = choice_field(
     &[("1", Replay(1)), ("2", Replay(2)), ("3", Replay(3)), ("4", Replay(4))],
 );
 
+pub(super) static RESULT_FIELDS: [Field; 2] = [
+    choice_field(
+        "--result",
+        Key("chart-tools-field-result"),
+        "chart-tools-result",
+        Key("chart-tools-result-auto"),
+        ON_OFF,
+    ),
+    Field {
+        flag: "--result-seconds",
+        label: Key("chart-tools-field-result-seconds"),
+        help: "chart-tools-result-seconds",
+        input: Input::Text { hint: Plain("5"), unit: "" },
+    },
+];
+
 pub(super) static FFMPEG_FIELDS: [Field; 3] = [
     text_field(
         "--ffmpeg-video-args",
@@ -312,6 +328,7 @@ pub(super) fn all_fields() -> impl Iterator<Item = &'static Field> {
     VIDEO_FIELDS
         .iter()
         .chain(std::iter::once(&REPLAY_FIELD))
+        .chain(RESULT_FIELDS.iter())
         .chain(FFMPEG_FIELDS.iter())
         .chain(PLAY_FIELDS.iter())
 }
@@ -571,6 +588,12 @@ impl VideoExportPanel {
                     }
                     self.field(ui, &REPLAY_FIELD, FIELD_WIDTH, text);
                     ui.end_row();
+                    for (index, field) in RESULT_FIELDS.iter().enumerate() {
+                        self.field(ui, field, FIELD_WIDTH, text);
+                        if (index + 1) % pairs == 0 {
+                            ui.end_row();
+                        }
+                    }
                 },
             );
             ui.horizontal(|ui| {
@@ -1053,6 +1076,27 @@ mod tests {
                         ["export", "video", "chart.bms", &format!("{}={choice}", field.flag)];
                     assert!(cli::parse_command(args).is_ok(), "{}={choice}", field.flag);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn result_fields_have_labels_and_help_in_every_language() {
+        let fields = RESULT_FIELDS.iter().flat_map(|field| {
+            let mut keys = vec![field.help];
+            if let Key(key) = field.label {
+                keys.push(key);
+            }
+            if let Input::Choice { unset: Key(key), .. } = field.input {
+                keys.push(key);
+            }
+            keys
+        });
+        let keys: Vec<_> = fields.collect();
+        assert_eq!(keys.len(), 5);
+        for locale in crate::i18n::AppLocale::SUPPORTED {
+            for key in &keys {
+                assert_ne!(Localizer::new(locale).text(key), *key, "{}: {key}", locale.code());
             }
         }
     }

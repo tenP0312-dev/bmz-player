@@ -161,6 +161,15 @@ pub struct LuaIrRankingEntry<'a> {
     pub is_self: bool,
 }
 
+/// One side's latest key / scratch judgement for `main_state.play_key_fast` and friends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LuaPlayKeyTiming {
+    /// `true` is an early hit, `false` a late one.
+    pub fast: bool,
+    /// Play clock milliseconds since that judgement.
+    pub elapsed_ms: i64,
+}
+
 /// Lua function fields の評価方法。
 ///
 /// `Auto` は推論できる function を宣言的な skin document へ変換し、推論できない
@@ -349,6 +358,12 @@ pub trait LuaMainState {
 
     fn offset(&self, _id: i32) -> LuaSkinOffsetValue {
         LuaSkinOffsetValue::default()
+    }
+
+    /// Direction of the last recorded judgement of `side` (1 or 2), for the
+    /// keys or the scratch. `None` outside Play or when it has no direction.
+    fn play_key_timing(&self, _side: u8, _scratch: bool) -> Option<LuaPlayKeyTiming> {
+        None
     }
 
     /// `main_state.key_pressed` with a libGDX keycode (see [`gdx_keycode_from_name`]).

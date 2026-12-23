@@ -114,6 +114,10 @@ pub struct SkinDrawState {
     pub ex_score: u32,
     pub total_notes: u32,
     pub lane_note_counts: [Option<u32>; LANE_COUNT],
+    /// 選曲中の譜面の傾向レーダー（number 1330〜1335 と `radargraph`）。
+    pub chart_radar: Option<crate::scene::ChartRadar>,
+    /// `chart_radar` を読んだスキンに立てる印。描画側は [`Self::read_chart_radar`] で読む。
+    pub chart_radar_use: ChartRadarUse,
     pub result_lane_scores: [Option<crate::scene::ResultLaneScore>; LANE_COUNT],
     pub past_notes: u32,
     pub judge_counts: DisplayJudgeCounts,
@@ -187,6 +191,9 @@ pub struct SkinDrawState {
     pub judge_timing_sign: [Option<i8>; MAX_JUDGE_REGIONS],
     /// 判定詳細のFAST/SLOW文字表示で、閾値フィルタ後のPGREATを表示する。
     pub fast_slow_threshold_enabled: bool,
+    /// Latest key / scratch judgement per side, for Lua `main_state.play_key_fast`
+    /// and friends. Indexed by `[side][scratch as usize]`.
+    pub play_key_timing: PlayKeyTimingState,
     /// BMZ拡張: 判定領域×Scratch/鍵盤別の判定タイマー経過ms。
     /// index は region 0 Scratch/Keys, region 1 Scratch/Keys, region 2 Scratch/Keys。
     pub judge_lane_ms: [Option<i32>; SKIN_BMZ_JUDGE_LANE_COUNT],
@@ -560,6 +567,14 @@ impl SkinDrawState {
     }
 }
 
+impl SkinDrawState {
+    /// 値を返し、スキンがレーダーを使うことを記録する。
+    pub(in crate::skin) fn read_chart_radar(&self) -> Option<crate::scene::ChartRadar> {
+        self.chart_radar_use.mark();
+        self.chart_radar
+    }
+}
+
 impl Default for SkinDrawState {
     fn default() -> Self {
         Self {
@@ -642,6 +657,8 @@ impl Default for SkinDrawState {
             ex_score: 0,
             total_notes: 0,
             lane_note_counts: [None; LANE_COUNT],
+            chart_radar: None,
+            chart_radar_use: Default::default(),
             result_lane_scores: [None; LANE_COUNT],
             past_notes: 0,
             judge_counts: DisplayJudgeCounts::default(),
@@ -690,6 +707,7 @@ impl Default for SkinDrawState {
             judge_combo: [0; MAX_JUDGE_REGIONS],
             judge_timing_sign: [None; MAX_JUDGE_REGIONS],
             fast_slow_threshold_enabled: false,
+            play_key_timing: Default::default(),
             judge_lane_ms: [None; SKIN_BMZ_JUDGE_LANE_COUNT],
             judge_lane_index: [None; SKIN_BMZ_JUDGE_LANE_COUNT],
             judge_lane_timing_sign: [None; SKIN_BMZ_JUDGE_LANE_COUNT],

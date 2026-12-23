@@ -230,7 +230,7 @@ impl WgpuRenderer {
         let id = ambient_texture_id(index);
         let output = self.ambient_target_texture(size);
         self.image_textures.insert(id, output);
-        self.image_bind_group_cache.retain(|(texture, _), _| *texture != id);
+        self.image_bind_group_cache.retain(|(texture, _, _), _| *texture != id);
         let mut bytes = Vec::new();
         for (x, y) in [(1.0 / size.width as f32, 0.0), (0.0, 1.0 / size.height as f32)] {
             encode_image_instance(
@@ -279,7 +279,7 @@ impl WgpuRenderer {
                 for index in 0..resources.targets.len() {
                     let id = ambient_texture_id(index);
                     self.image_textures.remove(&id);
-                    self.image_bind_group_cache.retain(|(texture, _), _| *texture != id);
+                    self.image_bind_group_cache.retain(|(texture, _, _), _| *texture != id);
                 }
             }
             return;
@@ -395,7 +395,7 @@ impl WgpuRenderer {
         for index in count..resources.targets.len() {
             let id = ambient_texture_id(index);
             self.image_textures.remove(&id);
-            self.image_bind_group_cache.retain(|(texture, _), _| *texture != id);
+            self.image_bind_group_cache.retain(|(texture, _, _), _| *texture != id);
         }
         resources.targets.truncate(count);
         self.ambient = Some(resources);

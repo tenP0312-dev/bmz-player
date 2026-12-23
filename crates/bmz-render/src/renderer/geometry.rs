@@ -149,7 +149,13 @@ pub(super) enum DrawStep {
     /// text instance buffer 内のバイト範囲。atlas テクスチャは全 text で共有する。
     Text { blend: BlendMode, range: Range<usize> },
     /// Skin Scene の三角形リスト（mesh vertex buffer 内のバイト範囲）。
-    Mesh { texture: TextureId, sampling: ImageSampling, blend: MeshBlend, range: Range<usize> },
+    Mesh {
+        texture: TextureId,
+        sampling: ImageSampling,
+        wrap: TextureWrap,
+        blend: MeshBlend,
+        range: Range<usize>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -683,11 +689,18 @@ pub(super) fn encode_plan_geometry_into(
                 );
                 push_or_extend_image(steps, *texture, *blend, sampling, start..images.len());
             }
-            DrawCommand::Mesh { texture, sampling, blend, vertices, range } => {
+            DrawCommand::Mesh { texture, sampling, wrap, blend, vertices, range } => {
                 let start = meshes.len();
                 encode_mesh_vertices(meshes, vertices.run(range), canvas_viewport);
                 if meshes.len() > start {
-                    push_or_extend_mesh(steps, *texture, *sampling, *blend, start..meshes.len());
+                    push_or_extend_mesh(
+                        steps,
+                        *texture,
+                        *sampling,
+                        *wrap,
+                        *blend,
+                        start..meshes.len(),
+                    );
                 }
             }
             DrawCommand::Text { blend, .. } => {
@@ -776,24 +789,27 @@ fn push_or_extend_mesh(
     steps: &mut Vec<DrawStep>,
     texture: TextureId,
     sampling: ImageSampling,
+    wrap: TextureWrap,
     blend: MeshBlend,
     range: Range<usize>,
 ) {
     if let Some(DrawStep::Mesh {
         texture: last_texture,
         sampling: last_sampling,
+        wrap: last_wrap,
         blend: last_blend,
         range: last_range,
     }) = steps.last_mut()
         && *last_texture == texture
         && *last_sampling == sampling
+        && *last_wrap == wrap
         && *last_blend == blend
         && last_range.end == range.start
     {
         last_range.end = range.end;
         return;
     }
-    steps.push(DrawStep::Mesh { texture, sampling, blend, range });
+    steps.push(DrawStep::Mesh { texture, sampling, wrap, blend, range });
 }
 
 /// The UV that keeps an image's mapping when its rect grows from `from` to `to`.

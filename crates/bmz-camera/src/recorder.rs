@@ -9,6 +9,10 @@
 //! ファイル形式（リトルエンディアン）: 先頭に `BMZHC1\n`、続けて繰り返し
 //! `time_us: i64`、`len: u32`、`len` バイトのJPEG。途中で切れた末尾は読み飛ばす。
 //!
+//! 空き容量の守り（[`SpaceGuard`]）を付けると、書き込みスレッドが間を空けて空きを調べ、残しておく量を
+//! 下回ったら書くのをやめる（録れた分は残す）。書き込みに失敗したときはファイルを0バイトにして、
+//! 空きをふさいだままにしない。
+//!
 //! 一時ファイルは作成時に排他ロックを取り、[`RecordingFile`] が持ち続ける。プロセスが落ちると
 //! OSがロックを外すので、次の起動の [`cleanup_stale`] は「ロックが取れるファイル」だけを
 //! 持ち主のいない残りものとして消す（動いている別のBMZ Playerのファイルは消さない）。
@@ -16,10 +20,11 @@
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
@@ -57,15 +62,62 @@ impl Default for RecorderConfig {
     }
 }
 
+/// 録画中に空きを調べる間隔。
+pub const SPACE_CHECK_INTERVAL: Duration = Duration::from_millis(500);
+
+/// 一時ファイルを置く場所の空き（バイト）を返す。分からなければ `None`（録画を続ける）。
+pub type FreeSpaceProbe = Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+
+/// 録画がディスクを使い切らないための守り。
+#[derive(Clone)]
+pub struct SpaceGuard {
+    /// これだけの空きは残す。下回ったら始めない・そこで止める。
+    pub reserve_bytes: u64,
+    pub probe: FreeSpaceProbe,
+    /// 空きを調べる間隔。
+    pub interval: Duration,
+}
+
+impl std::fmt::Debug for SpaceGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpaceGuard")
+            .field("reserve_bytes", &self.reserve_bytes)
+            .field("interval", &self.interval)
+            .finish_non_exhaustive()
+    }
+}
+
+/// 録画を途中でやめた理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    /// 空きが残しておく量を下回った。書けた分は残る。
+    LowSpace,
+    /// 書き込みに失敗した。ファイルは空にした。
+    WriteFailed,
+}
+
+const STOPPED_LOW_SPACE: u8 = 1;
+const STOPPED_WRITE_FAILED: u8 = 2;
+
 #[derive(Debug, Default)]
 struct Counters {
     written: AtomicU64,
     dropped: AtomicU64,
     failed: AtomicU64,
-    /// 書き込めなくなった。以降は圧縮もしない。
-    broken: AtomicBool,
+    /// 書くのをやめた理由（0 ならまだ書く）。やめたあとは圧縮もしない。
+    stopped: AtomicU8,
     /// 録画を捨てる。待ち行列の残りは圧縮しない。
     discard: AtomicBool,
+}
+
+impl Counters {
+    fn stop_reason(&self) -> Option<StopReason> {
+        match self.stopped.load(Ordering::Relaxed) {
+            STOPPED_LOW_SPACE => Some(StopReason::LowSpace),
+            STOPPED_WRITE_FAILED => Some(StopReason::WriteFailed),
+            _ => None,
+        }
+    }
 }
 
 /// 圧縮スレッドへ渡す仕事。結果は `result` で書き込みスレッドへ返す。
@@ -108,10 +160,26 @@ impl HandcamRecorder {
     /// `dir` に一時ファイルを作って録画を始める。ファイルを作れない・スレッドを起こせないときは `Err`。
     pub fn start(dir: &Path, config: RecorderConfig) -> std::io::Result<Self> {
         let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-        Self::start_with(dir, config, encoder_threads(cpus))
+        Self::start_with(dir, config, encoder_threads(cpus), None)
     }
 
-    fn start_with(dir: &Path, config: RecorderConfig, threads: usize) -> std::io::Result<Self> {
+    /// [`start`](Self::start) に空き容量の守りを付ける。空きは書き込みスレッドが調べるので、
+    /// 呼び出し側は待たない。足りないときは1コマも書かない（[`finish`](Self::finish) が `None`）。
+    pub fn start_guarded(
+        dir: &Path,
+        config: RecorderConfig,
+        guard: SpaceGuard,
+    ) -> std::io::Result<Self> {
+        let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        Self::start_with(dir, config, encoder_threads(cpus), Some(guard))
+    }
+
+    fn start_with(
+        dir: &Path,
+        config: RecorderConfig,
+        threads: usize,
+        guard: Option<SpaceGuard>,
+    ) -> std::io::Result<Self> {
         std::fs::create_dir_all(dir)?;
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -129,9 +197,10 @@ impl HandcamRecorder {
             let writer = {
                 let counters = counters.clone();
                 let file = file.try_clone()?;
+                let guard = guard.map(|guard| (guard, dir.to_path_buf()));
                 std::thread::Builder::new()
                     .name("bmz-camera-rec".into())
-                    .spawn(move || write_loop(file, pending, &counters))?
+                    .spawn(move || write_loop(file, pending, &counters, guard))?
             };
             let encoders = (0..threads)
                 .map(|index| {
@@ -173,6 +242,9 @@ impl HandcamRecorder {
             return false;
         }
         self.last_seq = Some(frame.seq);
+        if self.counters.stop_reason().is_some() {
+            return false;
+        }
         let (Some(order), Some(jobs)) = (&self.order, &self.jobs) else {
             return false;
         };
@@ -193,15 +265,35 @@ impl HandcamRecorder {
     }
 
     /// 積んだ分を書き終えて止め、ファイルを返す。書き込みスレッドが落ちていれば `None`（ファイルも消す）。
-    pub fn finish(mut self) -> Option<RecordingFile> {
-        let lock = self.stop()?;
-        let path = std::mem::take(&mut self.path);
+    pub fn finish(self) -> Option<RecordingFile> {
+        self.finish_with_stop().0
+    }
+
+    /// [`finish`](Self::finish) に、途中でやめた理由を添える。書き込みに失敗したとき、空きが足りず
+    /// 1コマも書けなかったときは、ファイルは返さず消す。
+    pub fn finish_with_stop(mut self) -> (Option<RecordingFile>, Option<StopReason>) {
+        let lock = self.stop();
+        let stopped = self.counters.stop_reason();
         let frames = self.counters.written.load(Ordering::Relaxed);
+        let unusable = match stopped {
+            Some(StopReason::WriteFailed) => true,
+            Some(StopReason::LowSpace) => frames == 0,
+            None => false,
+        };
+        let Some(lock) = lock.filter(|_| !unusable) else {
+            return (None, stopped);
+        };
+        let path = std::mem::take(&mut self.path);
         let dropped = self.dropped();
         if dropped > 0 {
             tracing::warn!(frames, dropped, "手元の一時録画でコマが落ちました");
         }
-        Some(RecordingFile { path, _lock: lock, frames, dropped })
+        (Some(RecordingFile { path, _lock: lock, frames, dropped }), stopped)
+    }
+
+    /// 途中で書くのをやめていれば、その理由。待たない。
+    pub fn stop_reason(&self) -> Option<StopReason> {
+        self.counters.stop_reason()
     }
 
     /// 送り口を閉じ、全部のスレッドが終わるのを待つ。
@@ -254,39 +346,99 @@ fn encode_loop(queue: &Mutex<Receiver<Job>>, config: RecorderConfig, counters: &
         let Ok(job) = job else {
             return;
         };
-        let skip =
-            counters.broken.load(Ordering::Relaxed) || counters.discard.load(Ordering::Relaxed);
+        let skip = counters.stop_reason().is_some() || counters.discard.load(Ordering::Relaxed);
         let jpeg = if skip { None } else { encode_jpeg(&job.frame, config) };
         let _ = job.result.send(jpeg);
     }
 }
 
+/// 録画の書き込み先。
+trait RecordSink: Write {
+    /// 中身を捨てて、ふさいでいた空きを返す。
+    fn release(&mut self) -> std::io::Result<()>;
+}
+
+impl RecordSink for File {
+    fn release(&mut self) -> std::io::Result<()> {
+        self.set_len(0)
+    }
+}
+
 /// 受け付けた順に圧縮の終わりを待って書く。ファイルの中は時刻順のまま。
-fn write_loop(file: File, pending: Receiver<Pending>, counters: &Counters) -> File {
-    let mut writer = BufWriter::new(file);
+fn write_loop<S: RecordSink>(
+    sink: S,
+    pending: Receiver<Pending>,
+    counters: &Counters,
+    guard: Option<(SpaceGuard, PathBuf)>,
+) -> S {
+    // 書き込みに失敗したら `Err` に空にした書き込み先を持つ。
+    let mut state = Ok(BufWriter::new(sink));
+    let mut checked_at: Option<Instant> = None;
     for frame in pending {
         let jpeg = frame.jpeg.recv().ok().flatten();
-        let Some(jpeg) = jpeg.filter(|_| !counters.broken.load(Ordering::Relaxed)) else {
+        if counters.stop_reason().is_some() {
+            continue;
+        }
+        let Some(jpeg) = jpeg else {
             counters.failed.fetch_add(1, Ordering::Relaxed);
             continue;
         };
-        let written = writer
-            .write_all(&frame.time_us.to_le_bytes())
-            .and_then(|()| writer.write_all(&(jpeg.len() as u32).to_le_bytes()))
-            .and_then(|()| writer.write_all(&jpeg));
-        match written {
-            Ok(()) => {
-                counters.written.fetch_add(1, Ordering::Relaxed);
-            }
-            Err(error) => {
-                tracing::warn!(%error, "手元の一時録画へ書けません。以降のフレームを捨てます");
-                counters.broken.store(true, Ordering::Relaxed);
-                counters.failed.fetch_add(1, Ordering::Relaxed);
+        if let Some((guard, dir)) = &guard
+            && checked_at.is_none_or(|at| at.elapsed() >= guard.interval)
+        {
+            checked_at = Some(Instant::now());
+            if let Some(free) = (guard.probe)(dir).filter(|free| *free < guard.reserve_bytes) {
+                tracing::warn!(
+                    free,
+                    reserve = guard.reserve_bytes,
+                    "空き容量が少ないので、手元の一時録画をやめます"
+                );
+                counters.stopped.store(STOPPED_LOW_SPACE, Ordering::Relaxed);
+                continue;
             }
         }
+        state = match state {
+            Ok(mut writer) => {
+                let written = writer
+                    .write_all(&frame.time_us.to_le_bytes())
+                    .and_then(|()| writer.write_all(&(jpeg.len() as u32).to_le_bytes()))
+                    .and_then(|()| writer.write_all(&jpeg));
+                match written {
+                    Ok(()) => {
+                        counters.written.fetch_add(1, Ordering::Relaxed);
+                        Ok(writer)
+                    }
+                    Err(error) => {
+                        counters.failed.fetch_add(1, Ordering::Relaxed);
+                        Err(release_after_failure(writer, &error, counters))
+                    }
+                }
+            }
+            released => released,
+        };
     }
-    let _ = writer.flush();
-    writer.into_parts().0
+    match state {
+        Ok(mut writer) => match writer.flush() {
+            Ok(()) => writer.into_parts().0,
+            Err(error) => release_after_failure(writer, &error, counters),
+        },
+        Err(sink) => sink,
+    }
+}
+
+/// 書けなくなった録画を空にする。書きかけのバッファは書き出さない。
+fn release_after_failure<S: RecordSink>(
+    writer: BufWriter<S>,
+    error: &std::io::Error,
+    counters: &Counters,
+) -> S {
+    tracing::warn!(%error, "手元の一時録画へ書けません。録画を捨てます");
+    counters.stopped.store(STOPPED_WRITE_FAILED, Ordering::Relaxed);
+    let (mut sink, _unwritten) = writer.into_parts();
+    if let Err(error) = sink.release() {
+        tracing::warn!(%error, "手元の一時録画を空にできません");
+    }
+    sink
 }
 
 fn encode_jpeg(frame: &CameraFrame, config: RecorderConfig) -> Option<Vec<u8>> {

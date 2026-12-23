@@ -394,6 +394,7 @@ impl WinitApp {
                 lr2_skin_settings: Box::default(),
                 virtual_folders,
                 select_distributions: RefCell::new(Default::default()),
+                select_radar: Default::default(),
                 difficulty_tables: Vec::new(),
                 table_breadcrumb_cache: RefCell::new(HashMap::new()),
                 entered_folder_titles: Vec::new(),
@@ -439,6 +440,7 @@ impl WinitApp {
                 detail_options: Default::default(),
                 select_exit_hold_started_at: None,
                 select_exit_requested: false,
+                exit_confirmed: false,
                 mode_select_requested: false,
                 select_back_hold: Default::default(),
                 course_only: false,
@@ -543,6 +545,8 @@ impl WinitApp {
                 ir_manual: ir_manual_handle,
                 pending_locale_refresh: false,
                 table_fetch,
+                ir_notices: Default::default(),
+                ir_recommend: Default::default(),
                 song_scan: SongScanRuntime::default(),
                 provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime::new(),
                 pending_replay_import: None,
@@ -599,6 +603,7 @@ impl WinitApp {
                 first_present_phase: None,
             },
             skin: SkinRuntimeState {
+                skin_preview: Default::default(),
                 scene_entry_waits: HashSet::new(),
                 lua_runtime_mode: options.lua_skin_runtime_mode,
                 skin_catalog,
@@ -635,6 +640,8 @@ impl WinitApp {
             },
             ui: UiRuntimeState {
                 egui: None,
+                daily_result: None,
+                daily_result_exit: false,
                 video_export,
                 nonstop_editor,
                 #[cfg(target_os = "linux")]
@@ -663,6 +670,11 @@ impl WinitApp {
                     handcam_temp_dir.clone(),
                 );
                 crate::hand_camera_recording::HandCameraRecording::new(handcam_temp_dir)
+                    .with_space_guard(bmz_camera::SpaceGuard {
+                        reserve_bytes: crate::disk_space::HANDCAM_RESERVE_BYTES,
+                        probe: Arc::new(crate::disk_space::available),
+                        interval: bmz_camera::SPACE_CHECK_INTERVAL,
+                    })
             },
             course_editor_cache: course_editor::CourseEditorDataCache::default(),
             meta_animations: Default::default(),

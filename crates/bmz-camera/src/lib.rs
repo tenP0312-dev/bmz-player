@@ -20,5 +20,8 @@ pub use capture::{
     Opener, StopFlag,
 };
 pub use device::{CameraDevice, ResolveError, list_devices, resolve_device};
-pub use recorder::{HandcamRecorder, RecorderConfig, RecordingFile, RecordingIndex, cleanup_stale};
+pub use recorder::{
+    FreeSpaceProbe, HandcamRecorder, RecorderConfig, RecordingFile, RecordingIndex,
+    SPACE_CHECK_INTERVAL, SpaceGuard, StopReason, cleanup_stale,
+};
 pub use source::ffmpeg_opener;

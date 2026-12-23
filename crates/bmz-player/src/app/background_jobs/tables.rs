@@ -1,4 +1,6 @@
 use super::*;
+use crate::ir::bms_ir::capabilities::AccountKey;
+use crate::storage::difficulty_table_db::DifficultyTableRecord;
 
 impl WinitApp {
     pub(in crate::app) fn spawn_table_fetch(&mut self, url: String) {
@@ -136,6 +138,8 @@ impl WinitApp {
         let worker_profile_root = self.boot.profile_paths.root_dir.clone();
         let follow_settings = self.boot.profile_config.ir.follows_site_settings();
         self.jobs.table_fetch.rian_follow_settings = follow_settings;
+        let account =
+            AccountKey::from_ir_config(&self.boot.profile_config.ir).map(|(_, account)| account);
         let mut maintenance_allowed = self.jobs.maintenance_select_tx.subscribe();
         thread::Builder::new()
             .name("rian-table-fetch".to_string())
@@ -159,6 +163,7 @@ impl WinitApp {
                                 &worker_profile_root,
                                 fetched_at,
                                 follow_settings,
+                                account.as_ref(),
                             ) => RianTableFetchOutcome::Completed(result),
                         }
                     }),
@@ -231,6 +236,7 @@ impl WinitApp {
                 let rebuilding =
                     fetched.rebuilding && self.boot.profile_config.ir.follows_site_settings();
                 self.jobs.table_fetch.rian_followup.fetched(rebuilding, Instant::now());
+                self.jobs.ir_recommend.full_fetched(fetched.settings_version);
                 let tables = fetched.tables;
                 self.jobs.table_fetch.pending_store = Some(PendingTableStore::account(
                     self.boot.app_paths.library_db.clone(),
@@ -364,7 +370,17 @@ impl WinitApp {
 
     pub(in crate::app) fn refresh_difficulty_tables_and_select(&mut self) {
         match self.boot.library_db.list_difficulty_tables() {
-            Ok(tables) => self.select.difficulty_tables = tables,
+            Ok(tables) => {
+                if let Some(identity) = &self.jobs.table_fetch.rian_identity {
+                    follow_renamed_levels(
+                        &mut self.select.folder_stack,
+                        identity,
+                        &self.select.difficulty_tables,
+                        &tables,
+                    );
+                }
+                self.select.difficulty_tables = tables;
+            }
             Err(error) => tracing::warn!(%error, "failed to refresh difficulty table metadata"),
         }
         self.select.table_breadcrumb_cache.borrow_mut().clear();
@@ -537,7 +553,7 @@ impl WinitApp {
                 }
                 self.record_table_fetch_outcome(outcome);
             }
-            TableStoreCompletion::Account { generation, identity, result } => {
+            TableStoreCompletion::Account { generation, identity, partial, result } => {
                 if generation != self.jobs.table_fetch.rian_generation
                     || RianTableIdentity::from_ir_config(&self.boot.profile_config.ir).as_ref()
                         != Some(&identity)
@@ -550,6 +566,9 @@ impl WinitApp {
                 match result {
                     Ok((table_count, entry_count)) => {
                         self.refresh_difficulty_tables_and_select();
+                        if partial {
+                            return;
+                        }
                         let text = Localizer::new(self.boot.profile_config.ui.locale());
                         let mut args = FluentArgs::new();
                         args.set("provider", provider_name);
@@ -625,5 +644,83 @@ impl WinitApp {
         let mut args = FluentArgs::new();
         args.set("provider", provider_name);
         text.format(key, &args)
+    }
+}
+
+/// 開いているレベルのフォルダ名が、取り直しで変わったら（名前に値が入る表）、同じ順番の
+/// フォルダを開いたままにする。
+fn follow_renamed_levels(
+    folder_stack: &mut [String],
+    identity: &RianTableIdentity,
+    old: &[DifficultyTableRecord],
+    new: &[DifficultyTableRecord],
+) {
+    use crate::screens::select_model::{
+        TABLE_LEVEL_SEPARATOR, TABLE_ROOT_PATH, TablePath, parse_table_path,
+    };
+    for path in folder_stack {
+        let Some(TablePath::Level { source_url, level }) = parse_table_path(path) else {
+            continue;
+        };
+        if !identity.owns_source(source_url) {
+            continue;
+        }
+        let find = |tables: &[DifficultyTableRecord]| {
+            tables.iter().find(|table| table.source_url == source_url).cloned()
+        };
+        let (Some(old), Some(new)) = (find(old), find(new)) else { continue };
+        if new.level_order.iter().any(|name| name == level) {
+            continue;
+        }
+        let renamed = old
+            .level_order
+            .iter()
+            .position(|name| name == level)
+            .and_then(|index| new.level_order.get(index));
+        if let Some(renamed) = renamed {
+            *path = format!("{TABLE_ROOT_PATH}{source_url}{TABLE_LEVEL_SEPARATOR}{renamed}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renamed_level_folder_stays_open() {
+        let config = crate::config::profile_config::IrConfig {
+            primary_provider: "bms-ir".into(),
+            providers: vec![crate::config::profile_config::IrProviderConfig {
+                provider_key: "bms-ir".into(),
+                account_id: "42".into(),
+                enabled: true,
+                ..crate::config::profile_config::IrProviderConfig::bms_ir()
+            }],
+            ..Default::default()
+        };
+        let identity = RianTableIdentity::from_ir_config(&config).unwrap();
+        let url = format!("{}lamp_irt:0", identity.source_prefix());
+        let record = |levels: &[&str]| DifficultyTableRecord {
+            id: 1,
+            source_url: url.clone(),
+            name: String::new(),
+            symbol: String::new(),
+            level_order: levels.iter().map(|level| level.to_string()).collect(),
+            fetched_at: 0,
+        };
+        let mut stack = vec![
+            "bmz-table:".to_string(),
+            format!("bmz-table:{url}"),
+            format!("bmz-table:{url}\nB 70%"),
+        ];
+        follow_renamed_levels(
+            &mut stack,
+            &identity,
+            &[record(&["A 60%", "B 70%"])],
+            &[record(&["A 65%", "B 75%"])],
+        );
+        assert_eq!(stack[1], format!("bmz-table:{url}"));
+        assert_eq!(stack[2], format!("bmz-table:{url}\nB 75%"));
     }
 }

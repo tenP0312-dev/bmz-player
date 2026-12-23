@@ -8,11 +8,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Weak};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 
+use crate::screens::play_session::NormalizationAnalysisSaver;
 use crate::storage::library_db::LibraryDatabase;
 
 /// The worker may wait for a long writer (index rebuild); it blocks no frame.
@@ -21,7 +23,9 @@ const WRITER_BUSY_TIMEOUT: Duration = Duration::from_secs(60);
 type Job = Box<dyn FnOnce(Result<&mut LibraryDatabase, String>) + Send>;
 
 pub(super) struct LibraryWriter {
-    tx: Option<Sender<(PathBuf, Job)>>,
+    /// Behind an `Arc` so that handles given to other threads hold it only weakly and
+    /// cannot keep the worker alive past `drop`.
+    tx: Option<Arc<Sender<(PathBuf, Job)>>>,
     worker: Option<thread::JoinHandle<()>>,
     /// Song scope publications still running, in submission order.
     publishes: Vec<Receiver<Result<()>>>,
@@ -31,7 +35,9 @@ impl LibraryWriter {
     pub(super) fn new() -> Self {
         let (tx, rx) = mpsc::channel();
         match thread::Builder::new().name("library-write".into()).spawn(move || run_worker(rx)) {
-            Ok(worker) => Self { tx: Some(tx), worker: Some(worker), publishes: Vec::new() },
+            Ok(worker) => {
+                Self { tx: Some(Arc::new(tx)), worker: Some(worker), publishes: Vec::new() }
+            }
             Err(error) => {
                 tracing::warn!(%error, "library write worker unavailable");
                 Self { tx: None, worker: None, publishes: Vec::new() }
@@ -61,6 +67,45 @@ impl LibraryWriter {
         // No worker: the reply sender was dropped with the job, so the receiver
         // reports a disconnect, which callers treat as a failed write.
         result
+    }
+
+    /// Saves volume analyses from a play preload thread without making it wait.
+    /// The save is only a cache, so a failure is logged and dropped.
+    pub(super) fn analysis_saver(&self, library_db: &Path) -> NormalizationAnalysisSaver {
+        let tx = self.tx.as_ref().map(Arc::downgrade);
+        let path = library_db.to_path_buf();
+        NormalizationAnalysisSaver::new(move |chart_id, analysis| {
+            let submitted = Instant::now();
+            let job: Job = Box::new(move |database| {
+                let outcome = match database {
+                    Ok(database) => database.write_chart_normalization_analysis(chart_id, analysis),
+                    Err(error) => Err(anyhow!(error)),
+                };
+                let waited_ms = submitted.elapsed().as_millis();
+                match outcome {
+                    // A long wait means another connection held the write lock.
+                    Ok(()) if waited_ms >= 1_000 => tracing::info!(
+                        chart_id,
+                        waited_ms,
+                        "saved chart volume normalization analysis after waiting for library.db"
+                    ),
+                    Ok(()) => {}
+                    Err(error) => tracing::warn!(
+                        chart_id,
+                        waited_ms,
+                        error = %format!("{error:#}"),
+                        "failed to save chart volume normalization analysis"
+                    ),
+                }
+            });
+            let sent = tx
+                .as_ref()
+                .and_then(Weak::upgrade)
+                .is_some_and(|tx| tx.send((path.clone(), job)).is_ok());
+            if !sent {
+                tracing::warn!(chart_id, "library write worker unavailable; analysis not saved");
+            }
+        })
     }
 
     pub(super) fn track_publish(&mut self, result: Receiver<Result<()>>) {

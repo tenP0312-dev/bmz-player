@@ -1,4 +1,4 @@
-use super::ir_site::build_ir_site_section;
+use super::ir_site::{build_ir_notices_row, build_ir_site_section};
 use super::*;
 
 pub(in crate::ui::profile_panel) fn build_profile_ir_section(
@@ -385,6 +385,8 @@ pub(in crate::ui::profile_panel) fn build_profile_ir_section(
                 ir_login.remove_provider_form(index);
                 ir_device_key.remove_provider(index);
             }
+            section.save_clicked |=
+                build_ir_notices_row(ui, text, ir_login, &mut profile.ir, profile_root);
             section.save_clicked |= build_ir_site_section(
                 ui,
                 text,

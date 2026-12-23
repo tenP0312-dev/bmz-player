@@ -71,8 +71,8 @@ mod export;
 mod help;
 pub(crate) use export::resolve_video_output;
 pub use export::{
-    DEFAULT_VIDEO_OUTPUT, ExportJudgePlugin, FrameRate, VideoCodec, VideoEncoder,
-    VideoExportOptions,
+    DEFAULT_VIDEO_OUTPUT, ExportJudgePlugin, ExportResultValues, FrameRate, VideoCodec,
+    VideoEncoder, VideoExportOptions,
 };
 pub(crate) use export::{
     DISCORD_FREE_MAX_SIZE_MB, DISCORD_NITRO_BASIC_MAX_SIZE_MB, check_max_size_options,

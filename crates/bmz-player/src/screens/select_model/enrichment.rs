@@ -323,8 +323,18 @@ pub fn same_folder_difficulties(
     let keys: Vec<ScoreKey> =
         charts.iter().map(|c| score_key_for_chart(c, ln_policy_setting, rule_mode)).collect();
     let mut bests = score_db.best_score_map_for_charts(&keys)?;
+    Ok(same_folder_difficulty_slots(charts.iter().zip(keys).map(|(chart, key)| {
+        let clear = bests.remove(&key).map_or(0, |best| clear_type_index(&best.clear_type));
+        (chart, clear)
+    })))
+}
+
+/// The slots of [`same_folder_difficulties`] from each chart and its best clear index.
+pub(crate) fn same_folder_difficulty_slots<'a>(
+    charts: impl IntoIterator<Item = (&'a ChartListItem, i64)>,
+) -> [SelectSameFolderDifficulty; 5] {
     let mut slots = [SelectSameFolderDifficulty::default(); 5];
-    for (chart, key) in charts.iter().zip(keys) {
+    for (chart, clear) in charts {
         let slot = match chart.difficulty_name.trim().to_ascii_uppercase().as_str() {
             "1" | "BEGINNER" => 0,
             "2" | "NORMAL" => 1,
@@ -338,10 +348,9 @@ pub fn same_folder_difficulties(
         if let Ok(level) = chart.play_level.trim().parse::<i64>() {
             slot.level = Some(slot.level.map_or(level, |current| current.max(level)));
         }
-        let clear = bests.remove(&key).map_or(0, |best| clear_type_index(&best.clear_type));
         slot.clear_index = slot.clear_index.max(clear);
     }
-    Ok(slots)
+    slots
 }
 
 /// LR2's clear-option history (`op_history`, select option 118..149) of a chart's

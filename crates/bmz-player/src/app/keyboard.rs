@@ -565,6 +565,10 @@ impl WinitApp {
         if !accept_game_repeat(event, self.keyboard_held(event)) {
             return;
         }
+        // 終了時の「今日のリザルト」の間は、ほかの画面や近道へ流さない。
+        if self.route_daily_result_keyboard(event) {
+            return;
+        }
         if event.state == ElementState::Released {
             if self.keyboard_held(event) {
                 self.route_keyboard_input(event);

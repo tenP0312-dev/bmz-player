@@ -345,11 +345,12 @@ pub fn append_skin_render_item(commands: &mut Vec<DrawCommand>, item: &SkinRende
                 *sampling,
             );
         }
-        SkinRenderItem::Mesh { texture, sampling, blend, vertices, range } => {
+        SkinRenderItem::Mesh { texture, sampling, wrap, blend, vertices, range } => {
             if !vertices.run(range).is_empty() {
                 commands.push(DrawCommand::Mesh {
                     texture: TextureId(texture.0),
                     sampling: *sampling,
+                    wrap: *wrap,
                     blend: *blend,
                     vertices: Arc::clone(vertices),
                     range: range.clone(),

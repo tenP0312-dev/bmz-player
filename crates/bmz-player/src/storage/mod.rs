@@ -4,6 +4,7 @@ pub mod collection_db;
 pub mod common;
 pub mod course_db;
 pub mod course_score_db;
+pub mod daily_result;
 pub mod difficulty_table_db;
 pub mod import;
 mod import_counts;

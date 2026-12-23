@@ -136,23 +136,10 @@ impl WinitApp {
             self.start_audio_output_stream();
         }
         self.result.result_panel_changed_at_ms = None;
-        self.result.result_panel = self
-            .renderer
-            .result_skin_document()
-            .and_then(|document| {
-                document
-                    .result_panel
-                    .map(|config| match config.default {
-                        bmz_render::skin::ResultPanelDefault::Graph => 2,
-                        // A ranking task may only be created on the first Result frame.
-                        bmz_render::skin::ResultPanelDefault::Ranking => {
-                            i32::from(self.result_ranking_available())
-                        }
-                    })
-                    .or(document.result_panel_default)
-            })
-            .filter(|panel| (0..=2).contains(panel))
-            .unwrap_or(0);
+        self.result.result_panel = initial_result_panel(
+            self.renderer.result_skin_document(),
+            self.result_ranking_available(),
+        );
         self.clear_result_ir_scroll_input();
         self.skin.skin_pipeline.lr2_assets.previous_scene = Some(SkinKind::Result);
         self.prewarm_select_skin_for_result_exit();
@@ -388,22 +375,10 @@ impl WinitApp {
                     (play.rule_mode, play.comparison().map(|comparison| comparison.rule))
                 }),
             };
-            if let Some((primary, comparison)) = rules {
-                apply_scoring_rule_lua_load_state(
-                    &mut runtime_state,
-                    primary,
-                    comparison,
-                    matches!(slot, ResultSkinSlot::Normal)
-                        .then_some(self.result.result_gauge_graph_type),
-                );
-            }
-            runtime_state.freq_semitones = self.freq_for_scene(AppSceneKind::Result);
             let raw_clear_type = self
                 .is_course_intermediate_result()
                 .then(|| self.result.finished_play.as_ref().map(|play| play.result.clear_type))
                 .flatten();
-            let failed = result_failed_for_skin_ops(summary.clear_type, raw_clear_type);
-            runtime_state.option_values.extend([(90, !failed), (91, failed)]);
             let attempt = match slot {
                 ResultSkinSlot::Normal => self
                     .result
@@ -412,13 +387,22 @@ impl WinitApp {
                     .map_or(summary.skin_attempt, |p| p.displayed_skin_attempt()),
                 ResultSkinSlot::Course => summary.skin_attempt,
             };
-            apply_skin_attempt_lua_load_state(&mut runtime_state, attempt);
-            apply_result_summary_lua_load_state(
+            apply_result_lua_values(
                 &mut runtime_state,
                 summary,
-                &self.play.play_table_text_primary,
-                &self.play.play_table_text_secondary,
-                &self.play.play_table_text_fallback,
+                ResultLuaValues {
+                    rules,
+                    result_gauge: matches!(slot, ResultSkinSlot::Normal)
+                        .then_some(self.result.result_gauge_graph_type),
+                    freq_semitones: self.freq_for_scene(AppSceneKind::Result),
+                    raw_clear_type,
+                    skin_attempt: attempt,
+                    table_texts: (
+                        &self.play.play_table_text_primary,
+                        &self.play.play_table_text_secondary,
+                        &self.play.play_table_text_fallback,
+                    ),
+                },
             );
         }
         if summary.is_none() {

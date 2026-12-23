@@ -402,7 +402,7 @@ pub(super) fn apply_all_offset_to_render_item(
             color,
             blend,
         },
-        SkinRenderItem::Mesh { texture, sampling, blend, vertices, range } => {
+        SkinRenderItem::Mesh { texture, sampling, wrap, blend, vertices, range } => {
             // 共有バッファのうちこの item の分だけを、新しいバッファへ移す。
             let moved: Vec<_> = vertices
                 .run(&range)
@@ -425,6 +425,7 @@ pub(super) fn apply_all_offset_to_render_item(
             SkinRenderItem::Mesh {
                 texture,
                 sampling,
+                wrap,
                 blend,
                 vertices: Arc::new(crate::plan::MeshVertices(moved)),
                 range,

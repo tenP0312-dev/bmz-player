@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use super::*;
-use crate::plan::{ImageSampling, MeshBlend, MeshBlendMode, MeshVertex, MeshVertices};
+use crate::plan::{ImageSampling, MeshBlend, MeshBlendMode, MeshVertex, MeshVertices, TextureWrap};
 
 type Mat = [f32; 16];
 
@@ -168,7 +168,7 @@ struct Batcher<'a> {
     masks: Vec<Mask>,
     /// 評価した全頂点（1 つのバッファを、描画の単位（run）ごとの範囲で共有する）。
     pending: Vec<MeshVertex>,
-    pending_key: Option<(SkinTextureId, ImageSampling, MeshBlend)>,
+    pending_key: Option<MeshKey>,
     /// 現在の run の先頭（`pending` の位置）。
     run_start: usize,
     runs: Vec<Run>,
@@ -181,10 +181,13 @@ struct Batcher<'a> {
     pool: Vec<Arc<MeshVertices>>,
 }
 
+/// 同じ run にまとめられる描画状態。
+type MeshKey = (SkinTextureId, ImageSampling, TextureWrap, MeshBlend);
+
 /// 描画の順序どおりに並べた、三角形の run と scissor の出し入れ。
 #[derive(Clone)]
 enum Run {
-    Mesh { key: (SkinTextureId, ImageSampling, MeshBlend), range: std::ops::Range<usize> },
+    Mesh { key: MeshKey, range: std::ops::Range<usize> },
     PushClip(Rect),
     PopClip,
 }
@@ -265,13 +268,16 @@ impl Batcher<'_> {
             let vertices = pooled_vertices(&mut self.pool, &self.pending);
             items.reserve_exact(self.runs.len());
             items.extend(self.runs.drain(..).map(|run| match run {
-                Run::Mesh { key: (texture, sampling, blend), range } => SkinRenderItem::Mesh {
-                    texture,
-                    sampling,
-                    blend,
-                    vertices: Arc::clone(&vertices),
-                    range,
-                },
+                Run::Mesh { key: (texture, sampling, wrap, blend), range } => {
+                    SkinRenderItem::Mesh {
+                        texture,
+                        sampling,
+                        wrap,
+                        blend,
+                        vertices: Arc::clone(&vertices),
+                        range,
+                    }
+                }
                 Run::PushClip(rect) => SkinRenderItem::PushClip { rect },
                 Run::PopClip => SkinRenderItem::PopClip,
             }));
@@ -398,7 +404,19 @@ impl Batcher<'_> {
             }
         }
         self.set_clip(clip);
-        let key = (texture, sampling, blend);
+        // `repeat` is only selected on an axis whose UVs leave 0..1. Inside that range a
+        // part of an image (`uvRect`) never samples the opposite edge of the file, and the
+        // scene keeps sharing draw calls with clamped textures.
+        let leaves_unit = |uv: fn(&ClipVertex) -> f32| {
+            self.scratch
+                .iter()
+                .any(|vertex| !(-UV_EPSILON..=1.0 + UV_EPSILON).contains(&uv(vertex)))
+        };
+        let wrap = TextureWrap {
+            repeat_x: texture_def.wrap_x == SceneWrap::Repeat && leaves_unit(|vertex| vertex.u),
+            repeat_y: texture_def.wrap_y == SceneWrap::Repeat && leaves_unit(|vertex| vertex.v),
+        };
+        let key = (texture, sampling, wrap, blend);
         if self.pending_key != Some(key) {
             self.flush();
             self.pending_key = Some(key);
@@ -530,6 +548,8 @@ thread_local! {
 }
 
 const MAX_MASKS: usize = 8;
+/// Rounding slack before a UV counts as outside `0..1`.
+const UV_EPSILON: f32 = 1.0e-5;
 
 /// Scene を `tick` で評価して描画 item を作る。
 ///
@@ -1504,5 +1524,72 @@ mod tests {
             std::hint::black_box(&items);
         }
         println!("evaluate: {:?} per frame", started.elapsed() / frames as u32);
+    }
+
+    /// A scene with one instance of a `repeat`-capable texture whose quad UVs span `uv`.
+    fn wrapped_scene(wrap_x: &str, wrap_y: &str, uv: [f32; 2], instance: Value) -> Value {
+        let mut value = base(json!([instance]));
+        value["textures"][0]["wrapX"] = json!(wrap_x);
+        value["textures"][0]["wrapY"] = json!(wrap_y);
+        let [u, v] = uv;
+        value["meshes"][0]["uv"] = json!([0, 0, u, 0, u, v, 0, v]);
+        value
+    }
+
+    fn wraps(items: &[SkinRenderItem]) -> Vec<(bool, bool, usize)> {
+        items
+            .iter()
+            .map(|item| match item {
+                SkinRenderItem::Mesh { wrap, range, .. } => {
+                    (wrap.repeat_x, wrap.repeat_y, range.len())
+                }
+                other => panic!("unexpected item {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn repeat_is_selected_per_axis_for_uvs_outside_the_unit_range() {
+        let instance = json!({"id": "i", "ref": "t", "mesh": "quad"});
+        for (wrap_x, wrap_y, expected) in [
+            ("clamp", "clamp", (false, false)),
+            ("repeat", "clamp", (true, false)),
+            ("clamp", "repeat", (false, true)),
+            ("repeat", "repeat", (true, true)),
+        ] {
+            let value = wrapped_scene(wrap_x, wrap_y, [2.0, 3.0], instance.clone());
+            assert_eq!(wraps(&eval(value, 0)), [(expected.0, expected.1, 6)], "{wrap_x} {wrap_y}");
+        }
+        // Negative UVs leave the range too.
+        let value = wrapped_scene("repeat", "repeat", [-1.0, 1.0], instance.clone());
+        assert_eq!(wraps(&eval(value, 0)), [(true, false, 6)]);
+        // A part of the image that stays inside 0..1 never samples the opposite edge.
+        let part = json!({"id": "i", "ref": "t", "mesh": "quad", "uvRect": [0.5, 0, 1, 1]});
+        let value = wrapped_scene("repeat", "repeat", [1.0, 1.0], part);
+        assert_eq!(wraps(&eval(value, 0)), [(false, false, 6)]);
+    }
+
+    #[test]
+    fn differing_wraps_split_batches_and_share_one_texture_source() {
+        let mut value = base(json!([
+            {"id": "a", "ref": "t", "mesh": "quad"},
+            {"id": "b", "ref": "t", "mesh": "quad"},
+            {"id": "c", "ref": "r", "mesh": "quad"},
+            {"id": "d", "ref": "r", "mesh": "quad"},
+            {"id": "e", "ref": "t", "mesh": "quad"}
+        ]));
+        value["textures"] = json!([
+            {"id": "t", "path": "t.png"},
+            {"id": "r", "path": "t.png", "wrapX": "repeat"}
+        ]);
+        value["meshes"][0]["uv"] = json!([0, 0, 2, 0, 2, 1, 0, 1]);
+        let items = eval(value, 0);
+        assert_eq!(wraps(&items), [(false, false, 12), (true, false, 12), (false, false, 6)]);
+        assert!(
+            items.iter().all(|item| matches!(
+                item,
+                SkinRenderItem::Mesh { texture: SkinTextureId(100), .. }
+            ))
+        );
     }
 }

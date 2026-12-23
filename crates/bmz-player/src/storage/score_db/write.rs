@@ -109,6 +109,16 @@ fn next_score_history_id(conn: &Connection) -> Result<i64> {
     Ok(conn.prepare_cached(sql)?.query_row([], |row| row.get(0))?)
 }
 
+/// Databases below v50 have no play details; only migration fixtures write to those.
+pub(super) fn has_play_details(conn: &Connection) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master
+             WHERE type = 'table' AND name = 'score_history_play_details')",
+        )?
+        .query_row([], |row| row.get(0))?)
+}
+
 pub(super) fn insert_score_history(
     conn: &Connection,
     record: &ScoreRecord,
@@ -218,7 +228,15 @@ pub(super) fn insert_score_history(
     if let Some(source_min_bp) = score_record_source_min_bp(record) {
         conn.execute(
             "UPDATE score_history SET source_min_bp = ?1 WHERE id = ?2",
-            params![source_min_bp, conn.last_insert_rowid()],
+            params![source_min_bp, id],
+        )?;
+    }
+    // Play time is known only for plays on this machine; imports have no row.
+    if record.source_kind == ScoreSourceKind::Local && has_play_details(conn)? {
+        conn.execute(
+            "INSERT OR REPLACE INTO score_history_play_details (score_history_id, playtime_seconds)
+             VALUES (?1, ?2)",
+            params![id, record.playtime_seconds],
         )?;
     }
     Ok(())

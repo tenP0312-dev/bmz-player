@@ -28,6 +28,7 @@ pub enum SettingsToggle {
     ScreenshotSound,
     LogFile,
     SkipTitle,
+    DailyResult,
     UpdatesEnabled,
     UpdatesOnStartup,
     DiscordEnabled,
@@ -58,6 +59,7 @@ impl SettingsToggle {
             Self::ScreenshotSound => "settings-screenshot-sound",
             Self::LogFile => "settings-logging-file",
             Self::SkipTitle => "settings-skip-title",
+            Self::DailyResult => "profile-daily-result",
             Self::UpdatesEnabled => "settings-updates-notifications",
             Self::UpdatesOnStartup => "settings-updates-on-startup",
             Self::DiscordEnabled => "settings-discord-rich-presence",
@@ -75,6 +77,7 @@ impl SettingsToggle {
             Self::ScreenshotSound => "settings-info-screenshot-sound",
             Self::LogFile => "settings-logging-help",
             Self::SkipTitle => "settings-skip-title-help",
+            Self::DailyResult => "profile-daily-result-help",
             Self::UpdatesEnabled => "settings-info-updates-notifications",
             Self::UpdatesOnStartup => "settings-info-updates-on-startup",
             Self::DiscordEnabled => "settings-discord-rich-presence-help",
@@ -97,6 +100,7 @@ impl SettingsToggle {
             Self::ScreenshotSound => app.screenshot.sound,
             Self::LogFile => app.logging.file_logging,
             Self::SkipTitle => app.skip_title,
+            Self::DailyResult => profile.daily_result.show,
             Self::UpdatesEnabled => app.updates.enabled,
             Self::UpdatesOnStartup => app.updates.check_on_startup,
             Self::DiscordEnabled => app.discord.enabled,
@@ -120,6 +124,7 @@ impl SettingsToggle {
             Self::ScreenshotSound => app.screenshot.sound = value,
             Self::LogFile => app.logging.file_logging = value,
             Self::SkipTitle => app.skip_title = value,
+            Self::DailyResult => profile.daily_result.show = value,
             Self::UpdatesEnabled => app.updates.enabled = value,
             Self::UpdatesOnStartup => app.updates.check_on_startup = value,
             Self::DiscordEnabled => app.discord.enabled = value,
@@ -129,9 +134,10 @@ impl SettingsToggle {
             Self::IrConnectHint => profile.ui.ir_connect_hint = value,
         }
         match self {
-            Self::IrPrefetchGlobal | Self::IrPrefetchRival | Self::IrConnectHint => {
-                ChangedConfig::Profile
-            }
+            Self::IrPrefetchGlobal
+            | Self::IrPrefetchRival
+            | Self::IrConnectHint
+            | Self::DailyResult => ChangedConfig::Profile,
             _ => ChangedConfig::App,
         }
     }
@@ -613,6 +619,7 @@ pub fn system_folder_items(
         ),
         toggle_row(text, SettingsToggle::LogFile, app, profile),
         toggle_row(text, SettingsToggle::SkipTitle, app, profile),
+        toggle_row(text, SettingsToggle::DailyResult, app, profile),
         toggle_row(text, SettingsToggle::UpdatesEnabled, app, profile),
         toggle_row(text, SettingsToggle::UpdatesOnStartup, app, profile),
     ]

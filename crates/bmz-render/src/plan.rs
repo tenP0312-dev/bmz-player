@@ -76,6 +76,13 @@ impl From<bool> for ImageSampling {
     }
 }
 
+/// Texture addressing outside UV `0..1`, per axis. The default clamps to the edge pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct TextureWrap {
+    pub repeat_x: bool,
+    pub repeat_y: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrawCommand {
     /// Intersect the current clip with a normalized, top-origin canvas rectangle.
@@ -138,6 +145,7 @@ pub enum DrawCommand {
     Mesh {
         texture: TextureId,
         sampling: ImageSampling,
+        wrap: TextureWrap,
         blend: MeshBlend,
         vertices: Arc<MeshVertices>,
         range: std::ops::Range<usize>,

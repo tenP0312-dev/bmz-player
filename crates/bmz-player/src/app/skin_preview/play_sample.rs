@@ -122,6 +122,26 @@ impl PlaySample {
         )
     }
 
+    /// 本体が譜面の準備とセッションの組み立てで決める値。
+    pub(super) fn skin_attempt(
+        &self,
+        session: &GameSession,
+    ) -> bmz_render::snapshot::SkinAttemptState {
+        let prepared = bmz_render::snapshot::SkinAttemptState {
+            source_key_mode: Some(self.key_mode),
+            session_mode_index: Some(crate::skin_extension::session_mode_index(
+                play_preview_session_mode(self.battle),
+            )),
+            double_option_index: Some(crate::skin_extension::double_option_index(
+                Default::default(),
+            )),
+            has_bga: Some(self.chart.metadata.has_bga),
+            has_random_sequence: Some(self.chart.metadata.has_bms_random),
+            ..Default::default()
+        };
+        session_skin_attempt(prepared, session, 0)
+    }
+
     pub(super) fn best_ex_score(&self) -> u32 {
         self.ghost.iter().map(|&judge| if judge == 0 { 2 } else { 1 }).sum()
     }
@@ -307,7 +327,7 @@ impl PlayRun {
         );
         crate::screens::play_loop::apply_play_mode_to_snapshot(
             &mut snapshot,
-            session_skin_attempt(Default::default(), session, 0),
+            self.sample.skin_attempt(session),
             crate::storage::score_db::ScoreKey::with_options(
                 self.sample.chart.identity.file_sha256,
                 ln_policy,

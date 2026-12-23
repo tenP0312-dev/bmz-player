@@ -461,6 +461,15 @@ fn sample_values_agree_for_every_slot() {
         assert_eq!(snapshot.projected_best_ex_score, Some(sample.best_ex_score()), "{name}");
         assert!(snapshot.ex_score > notes && snapshot.ex_score <= notes * 2, "{name}");
         assert!(!snapshot.autoplay && !snapshot.replay_playback, "{name}");
+        let mode = play_preview_session_mode(battle);
+        assert_eq!(
+            snapshot.skin_attempt.session_mode_index,
+            Some(crate::skin_extension::session_mode_index(mode)),
+            "{name}"
+        );
+        assert_eq!(snapshot.skin_attempt.double_option_index, Some(0), "{name}");
+        assert_eq!(snapshot.skin_attempt.has_bga, Some(false), "{name}");
+        assert_eq!(snapshot.skin_attempt.source_key_mode, Some(key_mode), "{name}");
     }
 }
 

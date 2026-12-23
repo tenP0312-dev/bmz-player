@@ -382,7 +382,7 @@ fn preview_play_skin_load(
         sample.skin_chart_facts(),
         Some(sample.best_ex_score()),
         PREVIEW_PLAYER_NAME,
-        crate::screens::play_session::session_skin_attempt(Default::default(), &session, 0),
+        sample.skin_attempt(&session),
         selection.offsets,
     );
     Some(FrontendSkinLoad {

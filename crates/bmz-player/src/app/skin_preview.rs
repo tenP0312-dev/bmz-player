@@ -14,7 +14,9 @@ mod play_sample;
 mod result_sample;
 mod select_sample;
 
-use play_sample::{PlayRun, PlaySample, play_preview_profile, play_preview_session_mode};
+use play_sample::{
+    PlayEnding, PlayRun, PlaySample, play_preview_profile, play_preview_session_mode,
+};
 use result_sample::{ResultSample, sample_course_result, sample_profile, sample_result};
 use select_sample::{SelectSample, sample_select};
 
@@ -701,6 +703,18 @@ impl WinitApp {
         }
         let now = Instant::now();
         let mut elapsed = preview.started_at.map_or(Duration::ZERO, |at| now - at);
+        // プレイは、演奏が終わって画面を抜ける時刻から流し直す。譜面と解析は使い回す。
+        let play_over = preview
+            .play_run
+            .as_ref()
+            .and_then(PlayRun::exit_us)
+            .is_some_and(|exit| elapsed.as_micros() >= u128::from(exit.max(0) as u64));
+        if play_over {
+            preview.play_run = None;
+            preview.started_at = Some(now);
+            elapsed = Duration::ZERO;
+            self.renderer.restart_skin_preview_timers();
+        }
         let loop_after = match target {
             SkinPreviewTarget::Decide => Some(DECIDE_LOOP),
             SkinPreviewTarget::Result | SkinPreviewTarget::CourseResult => Some(RESULT_LOOP),
@@ -721,11 +735,13 @@ impl WinitApp {
                         return;
                     };
                     let profile = play_preview_profile(&self.boot.profile_config);
-                    preview.play_run = Some(PlayRun::new(sample, profile, document));
+                    let ending = PlayEnding::from_skin(document, |timer| {
+                        self.renderer.skin_preview_timer_animation_duration_ms(timer)
+                    });
+                    preview.play_run = Some(PlayRun::new(sample, profile, document, ending));
                 }
                 let run = preview.play_run.as_mut().expect("created above");
-                // 演奏の途中の1場面で止める。
-                let scene_us = run.scene_time_of_chart(5_300_000);
+                let scene_us = i64::try_from(elapsed.as_micros()).unwrap_or(i64::MAX);
                 run.advance_to(scene_us);
                 AppSceneSnapshot::Play(run.snapshot(scene_us))
             }

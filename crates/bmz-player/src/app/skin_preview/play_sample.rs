@@ -21,7 +21,7 @@ use bmz_core::time::ChartTick;
 use bmz_gameplay::input::backend::NullInputBackend;
 use bmz_gameplay::judge::engine::ChartIndex;
 use bmz_gameplay::replay::ReplayPlayer;
-use bmz_gameplay::session::{GameSession, SkinRuntimeEvent};
+use bmz_gameplay::session::{GameSession, PlayState, SkinRuntimeEvent};
 
 use super::*;
 use crate::screens::play_session::{
@@ -31,14 +31,18 @@ use crate::screens::play_session::{
 use crate::screens::play_snapshot::{
     BgaFrameCatalog, OfflinePlayFrame, PlayRenderSnapshotCache, SceneTiming,
     advance_offline_play_session, apply_fast_slow_display_filter, build_offline_play_snapshot,
-    offline_output_frame, offline_play_clock,
+    offline_output_frame, offline_play_clock, offline_play_fadeout_start,
 };
 use crate::screens::result_model::PlayJudgeGraphTracker;
 use crate::select_options::{ResolvedTarget, SessionMode, TargetOption};
 
 const BPM: f64 = 150.0;
 const BEAT_US: i64 = 400_000;
-const MEASURES: u32 = 6;
+const MEASURES: u32 = 9;
+/// 最後にノーツを置く8分音符の番号。
+const LAST_NOTE_EIGHTH: i64 = 68;
+/// 演奏が終わらないまま、これより長く進めない（譜面の長さに対する安全策）。
+const MAX_PLAY_US: i64 = 60_000_000;
 /// 演奏を1回進める刻み。
 const STEP_US: i64 = 1_000;
 /// 架空の演奏の、打鍵ごとのずれ（ミリ秒）。順に繰り返す。
@@ -55,7 +59,7 @@ pub(super) struct PlaySample {
     chart_index: Arc<ChartIndex>,
     cache: PlayRenderSnapshotCache,
     events: Vec<ReplayEvent>,
-    ghost: Vec<u8>,
+    pub(super) ghost: Vec<u8>,
 }
 
 /// プレイの見本で使う、利用者のものではないプロフィール。表示の言語と位置調整だけを
@@ -88,14 +92,15 @@ fn play_options(profile: &ProfileConfig, sample: &PlaySample) -> PlaySessionOpti
 impl PlaySample {
     pub(super) fn new(key_mode: KeyMode, battle: bool) -> Self {
         let mut chart = sample_chart(key_mode);
+        // 自己ベストは1人分。BATTLE の変換で増える前に数える。
+        let scored_notes = bmz_gameplay::score::scored_note_count(&chart);
         if battle {
             apply_battle_double_option(&mut chart);
         }
         // 1P（BATTLE では左側）の入力だけを作る。
         let events = sample_events(&chart, key_mode);
-        let ghost = (0..bmz_gameplay::score::scored_note_count(&chart))
-            .map(|index| BEST_GHOST[index as usize % BEST_GHOST.len()])
-            .collect();
+        let ghost =
+            (0..scored_notes).map(|index| BEST_GHOST[index as usize % BEST_GHOST.len()]).collect();
         let cache = PlayRenderSnapshotCache::from_chart(&chart);
         let chart = Arc::new(chart);
         let chart_index = Arc::new(ChartIndex::new(Arc::clone(&chart)));
@@ -126,12 +131,48 @@ impl PlaySample {
     }
 }
 
+/// 見本のスキンが決める、終わりの演出の長さ。本体と同じ値の選び方。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PlayEnding {
+    pub(super) fadeout_us: i64,
+    pub(super) full_combo_us: i64,
+    pub(super) clear_completion_us: i64,
+}
+
+impl PlayEnding {
+    pub(super) fn from_skin(
+        document: &bmz_render::skin::SkinDocument,
+        timer_duration_ms: impl Fn(i32) -> i32,
+    ) -> Self {
+        let us = |ms: i32| i64::from(ms.max(0)) * 1_000;
+        let fadeout = crate::app::result_flow_timing::play_fadeout_duration_for_skin(
+            document.fadeout.max(0),
+            timer_duration_ms(2),
+        );
+        let clear = if document.bmz_play_clear_completion {
+            timer_duration_ms(bmz_render::skin::SKIN_TIMER_BMZ_RESULT_SETTLED)
+        } else {
+            0
+        };
+        Self {
+            fadeout_us: i64::try_from(fadeout.as_micros()).unwrap_or(i64::MAX),
+            full_combo_us: us(timer_duration_ms(48).max(timer_duration_ms(49))),
+            clear_completion_us: us(clear),
+        }
+    }
+}
+
 /// 見本の演奏1回分。
 pub(super) struct PlayRun {
     sample: Arc<PlaySample>,
     profile: ProfileConfig,
     session: GameSession,
     timing: SceneTiming,
+    ending: PlayEnding,
+    finish_us: Option<i64>,
+    fadeout_us: Option<i64>,
+    /// 画面を抜ける時刻。過ぎたら最初から流し直す。
+    exit_us: Option<i64>,
     target: Option<ResolvedTarget>,
     queue: ScheduledSoundQueue,
     /// 次に進める画面の時刻。
@@ -146,9 +187,11 @@ impl PlayRun {
         sample: Arc<PlaySample>,
         profile: ProfileConfig,
         document: &bmz_render::skin::SkinDocument,
+        ending: PlayEnding,
     ) -> Self {
         let mut session = sample.session(&profile);
-        let timing = SceneTiming::from_document(document);
+        let mut timing = SceneTiming::from_document(document);
+        timing.completion_us = ending.clear_completion_us;
         session.audio_clock =
             offline_play_clock(timing, session.audio_clock.playback_rate_percent());
         session.input_offset_auto_adjust_enabled = false;
@@ -170,6 +213,10 @@ impl PlayRun {
             profile,
             session,
             timing,
+            ending,
+            finish_us: None,
+            fadeout_us: None,
+            exit_us: None,
             target,
             queue: ScheduledSoundQueue::new(),
             next_us: 0,
@@ -179,16 +226,20 @@ impl PlayRun {
         }
     }
 
-    /// 譜面の時刻 `chart_us` にあたる画面の時刻。
-    pub(super) fn scene_time_of_chart(&self, chart_us: i64) -> i64 {
-        self.timing.chart_zero_us + chart_us
+    /// 画面を抜ける時刻。演奏が終わるまでは分からない。
+    pub(super) fn exit_us(&self) -> Option<i64> {
+        self.exit_us
     }
 
-    /// `scene_us` まで演奏を進める。時刻を戻すことはしない。
+    /// `scene_us` まで演奏を進める。時刻を戻すことはしない。画面を抜ける時刻より先へは
+    /// 進めないので、長く描かなかった後でも進める量は1周分まで。
     pub(super) fn advance_to(&mut self, scene_us: i64) {
-        while self.next_us <= scene_us {
+        while self.next_us <= scene_us && self.exit_us.is_none_or(|exit| self.next_us < exit) {
             let at = self.next_us;
             self.next_us += STEP_US;
+            if at > MAX_PLAY_US {
+                self.exit_us = Some(at);
+            }
             if at < self.timing.clock_start_us() {
                 continue;
             }
@@ -201,16 +252,26 @@ impl PlayRun {
             drop(self.queue.drain_in_request_order());
             self.judge_graph.record(&self.session.result_judgements, &frame.judgements);
             self.skin_events.extend(frame.skin_events);
+            if self.finish_us.is_none() && frame.state == PlayState::Finished {
+                self.finish(at);
+            }
         }
         self.judge_graph
             .publish(Duration::from_micros(scene_us.max(0) as u64), &mut self.note_graphs);
     }
 
-    /// `scene_us` の時点の描画 snapshot。前回の呼び出しより後のスキンのイベントを渡す。
-    pub(super) fn snapshot(&mut self, scene_us: i64) -> RenderSnapshot {
-        let session = &self.session;
-        let mut snapshot = build_offline_play_snapshot(
-            session,
+    fn finish(&mut self, at: i64) {
+        self.finish_us = Some(at);
+        let snapshot = self.build(at);
+        let fadeout =
+            offline_play_fadeout_start(&snapshot, at, self.timing, self.ending.full_combo_us);
+        self.fadeout_us = Some(fadeout);
+        self.exit_us = Some(fadeout + self.ending.fadeout_us);
+    }
+
+    fn build(&self, scene_us: i64) -> RenderSnapshot {
+        build_offline_play_snapshot(
+            &self.session,
             &self.sample.cache,
             OfflinePlayFrame {
                 scene_us,
@@ -219,10 +280,21 @@ impl PlayRun {
                 best_ghost: Some(&self.sample.ghost),
                 target: self.target.as_ref(),
                 bga_frames: &BgaFrameCatalog::new(),
-                finish_us: None,
-                fadeout_us: None,
+                finish_us: self.finish_us,
+                fadeout_us: self.fadeout_us,
             },
-        );
+        )
+    }
+
+    /// `scene_us` の時点の描画 snapshot。前回の呼び出しより後のスキンのイベントを渡す。
+    pub(super) fn snapshot(&mut self, scene_us: i64) -> RenderSnapshot {
+        let mut snapshot = self.build(scene_us);
+        let session = &self.session;
+        // 読み込みの時間は、本体と同じく進み具合を出す。
+        if scene_us < self.timing.ready_us {
+            snapshot.resources_loaded = false;
+            snapshot.resource_load_progress = scene_us.max(0) as f32 / self.timing.ready_us as f32;
+        }
         snapshot.player_name = PREVIEW_PLAYER_NAME.to_string();
         snapshot.table_text_primary = "SAMPLE TABLE".to_string();
         snapshot.table_text_secondary = "★12".to_string();
@@ -313,14 +385,23 @@ impl ChartBuilder {
     }
 }
 
-/// 鍵盤数に合わせた、約10秒の譜面。
+fn gcd(a: usize, b: usize) -> usize {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+/// 鍵盤数に合わせた、約14秒の譜面。
 fn sample_chart(key_mode: KeyMode) -> PlayableChart {
     let (scratches, keys): (Vec<Lane>, Vec<Lane>) =
         key_mode.active_lanes().iter().copied().partition(|lane| lane.is_scratch_or_wheel());
     let count = keys.len().max(1);
     let key = |index: usize| keys[index % count];
-    // 鍵盤が多いときは飛ばして置き、幅全体にノーツが出るようにする。
-    let stride = if count > 9 { 5 } else { 1 };
+    // 鍵盤が多いときは飛ばして置き、幅全体にノーツが出るようにする。飛ばし幅は、
+    // すべての鍵盤を回るように鍵盤数と割り切れない数にする。
+    let stride = if count > 9 {
+        [5, 3, 7].into_iter().find(|&stride| gcd(stride, count) == 1).unwrap_or(1)
+    } else {
+        1
+    };
     let mut builder = ChartBuilder {
         chart_notes: std::array::from_fn(|_| Vec::new()),
         long_notes: Vec::new(),
@@ -328,7 +409,14 @@ fn sample_chart(key_mode: KeyMode) -> PlayableChart {
         next_id: 0,
     };
     // 長押しを先に置く。(鍵盤の番号, 始点, 終点)
-    let longs = [(1, 8, 12), (count.saturating_sub(2), 16, 20), (2, 25, 31), (0, 34, 38)];
+    let longs = [
+        (1, 8, 12),
+        (count.saturating_sub(2), 16, 20),
+        (2, 25, 31),
+        (0, 34, 38),
+        (count.saturating_sub(1), 46, 52),
+        (1, 58, 64),
+    ];
     let mut long_lanes = Vec::new();
     for (index, start, end) in longs {
         let lane = key(index);
@@ -352,7 +440,7 @@ fn sample_chart(key_mode: KeyMode) -> PlayableChart {
             held_lane == lane && eighth >= start - 1 && eighth <= end + 1
         })
     };
-    for eighth in 4..=44 {
+    for eighth in 4..=LAST_NOTE_EIGHTH {
         let index = eighth as usize * stride;
         if !blocked(key(index), eighth) {
             builder.tap(key(index), eighth);

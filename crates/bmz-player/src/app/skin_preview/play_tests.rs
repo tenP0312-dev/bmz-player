@@ -463,3 +463,119 @@ fn sample_values_agree_for_every_slot() {
         assert!(!snapshot.autoplay && !snapshot.replay_playback, "{name}");
     }
 }
+
+fn play_target(key_mode: KeyMode, battle: bool) -> SkinPreviewTarget {
+    SkinPreviewTarget::Play { key_mode, battle }
+}
+
+#[test]
+fn play_preview_keys_follow_the_slot_the_play_uses() {
+    let mut profile = ProfileConfig::new_default("default", "Name", 0);
+    let key = |profile: &ProfileConfig, key_mode, battle| {
+        PreviewKey::new(play_target(key_mode, battle), profile, [1280, 720], 0)
+    };
+    let (play7, play5, battle7) =
+        (key(&profile, KeyMode::K7, false), key(&profile, KeyMode::K5, false), {
+            key(&profile, KeyMode::K7, true)
+        });
+    assert_ne!(play7, play5);
+    assert_ne!(play7, battle7);
+    // BATTLE の指定が無ければ、本体と同じくプレイの枠の変更が反映される。
+    profile.skin.play7_options.insert("A".into(), "B".into());
+    assert_ne!(key(&profile, KeyMode::K7, false), play7);
+    assert_ne!(key(&profile, KeyMode::K7, true), battle7);
+    assert_eq!(key(&profile, KeyMode::K5, false), play5);
+    // 指定があれば BATTLE の枠だけに従う。
+    profile.skin.battle7 = "battle.json".into();
+    let battle7 = key(&profile, KeyMode::K7, true);
+    profile.skin.play7_offsets.push(crate::config::profile_config::SkinOffsetConfig {
+        name: Some("offset".into()),
+        x: 1,
+        ..Default::default()
+    });
+    assert_eq!(key(&profile, KeyMode::K7, true), battle7);
+}
+
+#[test]
+fn a_play_preview_load_uses_bundled_skins_and_writes_nothing() {
+    let mut fixture = Fixture::new();
+    let load = |fixture: &Fixture, key_mode, battle| {
+        preview_skin_load(
+            &fixture.paths,
+            &fixture.skin,
+            play_target(key_mode, battle),
+            Default::default(),
+        )
+    };
+    let files = |fixture: &Fixture| {
+        let mut pending = vec![fixture.root.as_ref().to_path_buf()];
+        let mut found = Vec::new();
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    found.push(path);
+                }
+            }
+        }
+        found.sort();
+        found
+    };
+    let before = files(&fixture);
+    for (key_mode, battle) in TARGETS {
+        let load = load(&fixture, key_mode, battle).unwrap();
+        assert!(load.path.is_file(), "{}", load.path.display());
+        // Lua には架空の譜面の値だけを渡す。
+        assert_eq!(load.runtime_state.text_values.get(&2).unwrap(), PREVIEW_PLAYER_NAME);
+        assert_eq!(load.runtime_state.number_values.get(&90), Some(&150));
+    }
+    // 曲 DB・スコア DB・記録のファイルを作らない。
+    assert_eq!(files(&fixture), before);
+    assert!(load(&fixture, KeyMode::K24, true).unwrap().path.ends_with("battle24.json"));
+
+    fixture.skin.play5 = "data:skins/Test/not-a-skin.txt".to_string();
+    assert!(load(&fixture, KeyMode::K5, false).is_none());
+    assert!(load(&fixture, KeyMode::K5, true).is_none());
+    assert!(load(&fixture, KeyMode::K7, false).is_some());
+
+    let skins = fixture.root.as_ref().join("data/skins/Test");
+    std::fs::write(skins.join("broken.json"), "{").unwrap();
+    fixture.skin.play7 = "data:skins/Test/broken.json".to_string();
+    let broken = load(&fixture, KeyMode::K7, false).unwrap();
+    let context = fixture.paths.skin_path_context(&fixture.skin, &broken.path).unwrap();
+    let roots = context.policy().root_paths();
+    let result = decode_skin_request_scoped(
+        BeatorajaSkinDecodeRequest {
+            pinned_sources: None,
+            skin_path: context.entry_file(),
+            kind: SkinKind::Play,
+            options: &broken.options,
+            files: &broken.files,
+            runtime_state: &broken.runtime_state,
+            library_roots: &roots,
+            document_cache: None,
+            source_cache: None,
+            texture_cache: None,
+            font_cache: None,
+            installed_fonts: None,
+        },
+        SkinDecodeScope::Preview,
+        &|| false,
+    );
+    assert!(result.is_err());
+}
+
+#[test]
+fn the_play_sample_is_reused_until_the_key_count_changes_or_the_preview_closes() {
+    let mut runtime = SkinPreviewRuntime::default();
+    let first = runtime.play_sample(KeyMode::K7, false);
+    assert!(Arc::ptr_eq(&first, &runtime.play_sample(KeyMode::K7, false)));
+    let battle = runtime.play_sample(KeyMode::K7, true);
+    assert_eq!(battle.chart.metadata.key_mode, KeyMode::K14);
+    assert_eq!(runtime.play_sample(KeyMode::K5, false).chart.metadata.key_mode, KeyMode::K5);
+    runtime.forget();
+    assert!(runtime.play_sample.is_none());
+    assert!(runtime.play_run.is_none());
+}

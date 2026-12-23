@@ -619,6 +619,7 @@ pub(crate) use arrange_one_bass::source_lane;
 pub(crate) use arrange_one_bass::{
     OneBassBase, OneBassSide, one_bass_seed, pressed_target, seed_permutation, supports_key_mode,
 };
+pub(crate) use arrange_pipeline::apply_battle_double_option;
 pub(crate) use arrange_pipeline::preview_arrange_pattern;
 pub(crate) use arrange_pipeline::second_player_lane_mask;
 pub use arrange_pipeline::{apply_arrange, apply_arrange_pair, generate_arrange_seed};
@@ -649,7 +650,7 @@ pub(crate) use preload::{
     load_play_session_for_chart_with_verified_bytes_and_callbacks,
     load_play_session_reloading_audio_with_progress,
     load_source_chart_for_chart_with_verified_bytes, preload_prepared_play_chart,
-    prepare_play_chart, prepare_preloaded_play_audio,
+    prepare_play_chart, prepare_preloaded_play_audio, session_skin_attempt,
 };
 pub use seven_to_eight::apply_seven_to_eight;
 pub use seven_to_nine::{apply_seven_to_nine, seven_to_nine_replay_lane_projection};

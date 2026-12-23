@@ -42,6 +42,7 @@ mod chart_text;
 mod display;
 mod hispeed_transition;
 mod missed_notes;
+mod offline;
 mod projection;
 mod ready_first_notes;
 mod scroll;
@@ -49,7 +50,12 @@ mod state;
 mod timers;
 mod visuals;
 pub(crate) use hispeed_transition::HispeedTransition;
+pub(crate) use offline::{
+    OfflinePlayFrame, SceneTiming, advance_offline_play_session, build_offline_play_snapshot,
+    offline_output_frame, offline_play_clock, offline_play_fadeout_start,
+};
 pub(crate) use projection::{PlayfieldProjection, ProjectionClock};
+pub(crate) use timers::play_completion_remaining_ms;
 
 pub use bga::{bga_texture_id, display_bga_frame, display_video_bga_frame};
 pub(crate) use bga::{display_duration_ms_for_bpm_hispeed, hispeed_for_green_number_values};
@@ -90,7 +96,6 @@ use chart_text::*;
 use display::*;
 use scroll::*;
 use state::*;
-pub(crate) use timers::play_completion_remaining_ms;
 use timers::*;
 use visuals::*;
 

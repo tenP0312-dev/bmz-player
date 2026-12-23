@@ -1329,7 +1329,6 @@ skin-no-matches = 没有匹配的设置项。
 skin-loading-settings = 正在加载设置项…
 skin-preview-show = 显示预览
 skin-preview-loading = 正在加载预览…
-skin-preview-not-yet = 此画面暂无预览
 skin-preview-playing = 游玩中不显示预览
 skin-preview-builtin = 未指定皮肤，使用 BMZ 画面
 skin-preview-failed = 无法加载预览

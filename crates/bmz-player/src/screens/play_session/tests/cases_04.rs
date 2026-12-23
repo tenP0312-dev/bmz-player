@@ -2330,3 +2330,51 @@ fn build_game_session_keeps_classic_hispeed_unscaled_with_hsfix() {
     assert_eq!(snapshot.hispeed, 3.0);
     assert_eq!(snapshot.hispeed_config_index, 1);
 }
+
+#[test]
+fn practice_replaces_the_preload_skin_attempt_mode_and_double_option() {
+    use crate::skin_extension::{
+        double_option_index, gauge_auto_shift_index, long_note_mode_index, session_mode_index,
+    };
+
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    let mut preloaded = preloaded_play_session(chart());
+    // 通常のプレイとして準備した値を持たせる。
+    preloaded.skin_attempt = bmz_render::snapshot::SkinAttemptState {
+        source_key_mode: Some(KeyMode::K7),
+        session_mode_index: Some(session_mode_index(SessionMode::Normal)),
+        double_option_index: Some(double_option_index(DoubleOption::Off)),
+        has_bga: Some(false),
+        has_random_sequence: Some(true),
+        ..Default::default()
+    };
+    let prepared = build_practice_prepared_from_preloaded(
+        preloaded,
+        &profile,
+        &PracticeProperty { dp_flip: true, ..Default::default() },
+        PlaySessionOptions::default(),
+        Box::new(NullInputBackend),
+    );
+
+    let attempt = prepared.skin_attempt;
+    let session = &prepared.session;
+    assert_eq!(attempt.session_mode_index, Some(session_mode_index(SessionMode::Practice)));
+    assert_eq!(attempt.double_option_index, Some(double_option_index(DoubleOption::Flip)));
+    // 準備の段階の値は残り、セッションで決まる値が入る。
+    assert_eq!(attempt.source_key_mode, Some(KeyMode::K7));
+    assert_eq!(attempt.has_bga, Some(false));
+    assert_eq!(attempt.has_random_sequence, Some(true));
+    assert_eq!(attempt.ghost_display, profile.play.ghost_display.min(3));
+    assert_eq!(attempt.effective_key_mode, Some(session.primary_key_mode));
+    assert_eq!(attempt.hsfix_index, usize::try_from(session.hsfix_index).ok());
+    assert_eq!(
+        attempt.gauge_auto_shift_index,
+        Some(gauge_auto_shift_index(session.gauge.auto_shift_mode))
+    );
+    assert!(attempt.bottom_shiftable_gauge_index.is_some());
+    assert!(attempt.judge_algorithm_index.is_some());
+    assert_eq!(
+        attempt.ln_mode_index,
+        Some(long_note_mode_index(session.chart.metadata.long_note_mode))
+    );
+}

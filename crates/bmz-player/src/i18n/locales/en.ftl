@@ -1338,7 +1338,6 @@ skin-no-matches = No matching settings.
 skin-loading-settings = Loading settings…
 skin-preview-show = Show preview
 skin-preview-loading = Loading preview…
-skin-preview-not-yet = There is no preview for this screen yet
 skin-preview-playing = No preview while playing
 skin-preview-builtin = No skin is selected, so the BMZ screen is used
 skin-preview-failed = Could not load the preview

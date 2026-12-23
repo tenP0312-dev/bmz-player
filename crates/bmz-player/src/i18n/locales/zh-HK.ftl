@@ -1330,7 +1330,6 @@ skin-no-matches = 沒有符合的設定項目。
 skin-loading-settings = 正在載入設定項目…
 skin-preview-show = 顯示預覽
 skin-preview-loading = 正在載入預覽…
-skin-preview-not-yet = 此畫面尚無預覽
 skin-preview-playing = 遊玩中不顯示預覽
 skin-preview-builtin = 未指定介面，使用 BMZ 畫面
 skin-preview-failed = 無法載入預覽

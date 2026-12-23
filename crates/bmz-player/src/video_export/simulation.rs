@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) use crate::screens::play_snapshot::SceneTiming;
 use crate::{
     screens::{play_snapshot::*, result_model::ResultGraphCollector},
     system_sound::{SoundSetCatalog, SoundType},
@@ -9,51 +10,12 @@ use bmz_audio::{
     queue::{ScheduledSound, ScheduledSoundQueue},
 };
 use bmz_core::ids::SoundId;
-use bmz_gameplay::session::{PlayState, advance_offline_session_frame};
+use bmz_gameplay::session::PlayState;
 use std::collections::HashMap;
 
 const PCM_BLOCK_FRAMES: usize = 4096;
 /// 完走後に曲が鳴り終わったかを確かめ直す間隔（10ms）。出力の FPS に依らない。
 const END_CHECK_FRAMES: u64 = 480;
-
-#[derive(Clone, Copy)]
-pub struct SceneTiming {
-    pub ready_us: i64,
-    pub chart_zero_us: i64,
-    /// Skin `playstart`: the chart countdown before chart time 0.
-    pub countdown_us: i64,
-    pub finishmargin_us: i64,
-    pub close_us: i64,
-    pub completion_us: i64,
-}
-impl SceneTiming {
-    pub fn from_document(d: &bmz_render::skin::SkinDocument) -> Self {
-        let ready_us = i64::from(d.loadstart.max(0)) * 1000 + i64::from(d.loadend.max(0)) * 1000;
-        Self {
-            ready_us,
-            chart_zero_us: ready_us + i64::from(d.playstart.max(0)) * 1000,
-            countdown_us: i64::from(d.playstart.max(0)) * 1000,
-            finishmargin_us: i64::from(d.finishmargin.max(0)) * 1000,
-            close_us: i64::from(d.close.max(0)) * 1000,
-            completion_us: 0,
-        }
-    }
-
-    /// Extends Loading and READY for an animated STAGEFILE like live play: READY starts
-    /// after the longer of the skin's load animation and the first cycle, and lasts the
-    /// longer of `playstart` and that cycle.
-    pub fn with_presentation(mut self, loading_us: i64, ready_cycle_us: i64) -> Self {
-        self.ready_us = self.ready_us.max(loading_us);
-        self.chart_zero_us = self.ready_us
-            + crate::play_presentation::ready_wait_us(self.countdown_us, ready_cycle_us);
-        self
-    }
-
-    fn chart_time(&self, scene_us: i64, rate: u16) -> i64 {
-        let elapsed = (scene_us - self.chart_zero_us).max(-self.countdown_us);
-        (i128::from(elapsed) * i128::from(rate) / 100) as i64
-    }
-}
 
 pub struct Simulation {
     pub prepared: prepare::Prepared,
@@ -231,19 +193,12 @@ impl Simulation {
         }
         let session = &mut self.prepared.play.session;
         // Like live play, keep the prepared chart frozen while the STAGEFILE extends READY.
-        if scene_us < self.timing.chart_zero_us - self.timing.countdown_us {
+        if scene_us < self.timing.clock_start_us() {
             return Ok(());
-        }
-        session.audio_clock.current_frame.store(self.cursor, Ordering::Relaxed);
-        if matches!(session.state, PlayState::Finished | PlayState::Failed) {
-            let now = session.audio_clock.now();
-            bmz_gameplay::session::apply_auto_key_release(session, now);
-            bmz_gameplay::session::update_recent_inputs(session, &[], now);
-            bmz_gameplay::session::update_recent_judgements(session, &[], now);
         }
         let previous_chart =
             session.chart.metadata.conditional.is_some().then(|| session.chart.clone());
-        let frame = advance_offline_session_frame(session, &mut self.queue);
+        let frame = advance_offline_play_session(session, self.cursor, &mut self.queue);
         if let Some(graph) = &mut self.result_graph {
             graph.record_runtime_frame(session, &frame);
             if let Some(at) = session.scoring_closed_at {
@@ -316,12 +271,12 @@ impl Simulation {
                 self.skin_audio.trigger_timer(3, self.system_bgm_volume(), self.system_volume());
             } else {
                 let snapshot = self.snapshot(scene_us, &BgaFrameCatalog::new());
-                let remaining = i64::from(play_completion_remaining_ms(
+                self.fadeout_us = Some(offline_play_fadeout_start(
                     &snapshot,
-                    (self.fc_duration_us / 1000).clamp(0, i64::from(i32::MAX)) as i32,
-                    (self.timing.completion_us / 1000).clamp(0, i64::from(i32::MAX)) as i32,
-                )) * 1000;
-                self.fadeout_us = Some(scene_us + self.timing.finishmargin_us.max(remaining));
+                    scene_us,
+                    self.timing,
+                    self.fc_duration_us,
+                ));
                 self.exit_us = self.fadeout_us.map(|start| start + self.fadeout_duration_us);
             }
         }
@@ -474,40 +429,34 @@ impl Simulation {
     ) -> bmz_render::snapshot::RenderSnapshot {
         let play = &self.prepared.play;
         let session = &play.session;
-        let chart_us =
-            self.timing.chart_time(scene_us, session.audio_clock.playback_rate_percent());
         let target = play.resolved_target.clone().or_else(|| {
             play.target_option.resolve_local_target(self.target_note_count, self.prepared.best)
         });
-        let mut snapshot = build_render_snapshot_with_target_and_bga_frames_cached(
+        let mut snapshot = build_offline_play_snapshot(
             session,
-            TimeUs(chart_us),
-            &session.recent_judgements,
-            self.prepared.best,
-            self.prepared.ghost.as_deref(),
-            target.as_ref().map(|target| target.ex_score),
-            catalog,
             &play.render_snapshot_cache,
+            OfflinePlayFrame {
+                scene_us,
+                timing: self.timing,
+                best_ex_score: self.prepared.best,
+                best_ghost: self.prepared.ghost.as_deref(),
+                target: target.as_ref(),
+                bga_frames: catalog,
+                finish_us: self.finish_us,
+                fadeout_us: self.fadeout_us,
+            },
         );
         snapshot.difficulty_tables = self.prepared.difficulty_tables.clone();
         self.play_ir.apply_to_snapshot(&mut snapshot);
-        snapshot.play_elapsed_time = TimeUs(scene_us);
         snapshot.skin_input.freq_semitones = play.applied_arrange.freq_semitones;
         snapshot.audio_spectrum = play.audio.spectrum().bands();
         snapshot.play_note_graphs.clone_from(&self.note_graphs);
-        refresh_play_skin_visuals(&mut snapshot, session);
-        snapshot.operating_time_ms = (scene_us / 1000).min(i64::from(i32::MAX)) as i32;
-        snapshot.ready_elapsed_time =
-            (scene_us >= self.timing.ready_us).then_some(TimeUs(scene_us - self.timing.ready_us));
-        snapshot.resources_loaded = true;
-        snapshot.resource_load_progress = 1.0;
         snapshot.player_name = self.prepared.profile.display_name.clone();
         crate::screens::play_loop::apply_play_arrange_to_snapshot(
             &mut snapshot,
             &play.applied_arrange,
         );
         snapshot.target = play.target_option.as_string();
-        snapshot.effective_target_name = target.map(|target| target.display_name().to_string());
         crate::screens::play_loop::apply_play_mode_to_snapshot(
             &mut snapshot,
             play.skin_attempt,
@@ -517,18 +466,6 @@ impl Simulation {
             session.assist.score_update_enabled(),
         );
         snapshot.skin_events = self.skin_events.clone();
-        snapshot.fadeout_elapsed_ms = self
-            .fadeout_us
-            .filter(|start| scene_us >= *start)
-            .map(|start| ((scene_us - start) / 1000) as i32);
-        snapshot.failed_elapsed_ms = self
-            .finish_us
-            .filter(|_| session.state == PlayState::Failed)
-            .map(|start| ((scene_us - start) / 1000) as i32);
-        snapshot.music_end_elapsed_ms = self
-            .finish_us
-            .filter(|_| session.state != PlayState::Failed)
-            .map(|start| ((scene_us - start) / 1000) as i32);
         apply_fast_slow_display_filter(
             &mut snapshot,
             self.prepared.profile.judge.fast_slow_display_threshold_ms,

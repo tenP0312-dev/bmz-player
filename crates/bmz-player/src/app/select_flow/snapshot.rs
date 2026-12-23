@@ -128,30 +128,6 @@ impl WinitApp {
         let (search_word, search_word_alpha, search_caret_byte_index) = self.display_search_word();
         self.ensure_visible_select_chart_distributions(SELECT_VISIBLE_ROWS);
         let chart_distributions = self.select.select_distribution_cache.borrow();
-        let mode_config = self
-            .selected_play_config_key_mode()
-            .map(|mode| self.boot.profile_config.play_mode_config(mode));
-        let hispeed_config = mode_config.as_ref().map(PlayModeConfig::hispeed_config);
-        let select_floating =
-            mode_config.as_ref().is_some_and(|config| match config.floating_policy {
-                FloatingPolicyConfig::Disabled => false,
-                FloatingPolicyConfig::Locked => true,
-                FloatingPolicyConfig::Toggle => self.select.hs_fix_option != HsFixOption::Off,
-            });
-        let note_display_duration_ms =
-            mode_config.as_ref().map(Self::configured_note_display_duration_ms);
-        let ln_policy_setting = self.boot.profile_config.play.ln_mode_policy;
-        let ln_score_policy = match selected {
-            Some(SelectItem::Chart(row)) => row.chart.as_ref().map(|chart| {
-                crate::ln_policy::score_ln_policy(ln_policy_setting, chart.ln_profile)
-            }),
-            Some(SelectItem::Course(row)) => Some(row.ln_policy),
-            _ => None,
-        };
-        let source_ln_profile = match selected {
-            Some(SelectItem::Chart(row)) => row.chart.as_ref().map(|chart| chart.ln_profile),
-            _ => None,
-        };
         let source_key_mode = self.selected_source_key_mode();
         let selected_chart_id = match selected {
             Some(SelectItem::Chart(row)) => row.chart.as_ref().map(|chart| chart.chart_id),
@@ -161,84 +137,31 @@ impl WinitApp {
             .filter(|mode| self.selected_key_mode_conversion().applies_to(*mode))
             .map(|_| self.selected_key_mode_conversion())
             .unwrap_or(KeyModeConversionConfig::Off);
-        let applied_double_option = if conversion == KeyModeConversionConfig::Off {
-            self.select.double_option
-        } else {
-            DoubleOption::Off
-        };
-        let skin_attempt = bmz_render::snapshot::SkinAttemptState {
-            ghost_display: self.boot.profile_config.play.ghost_display.min(3),
-            display_rule_index: None,
-            best_score_options: match selected {
-                Some(SelectItem::Chart(row)) if !self.select.ir_battle.active => {
-                    row.best_score.as_ref().and_then(|best| best.play_options)
-                }
-                _ => None,
-            },
+        let mode_config = self
+            .selected_play_config_key_mode()
+            .map(|mode| self.boot.profile_config.play_mode_config(mode));
+        let options = select_option_snapshot(SelectOptionInputs {
+            profile: &self.boot.profile_config,
+            selected,
+            ir_battle_active: self.select.ir_battle.active,
             source_key_mode,
-            effective_key_mode: source_key_mode.map(|mode| {
-                crate::skin_extension::select_effective_key_mode(
-                    mode,
-                    applied_double_option,
-                    session_mode,
-                    conversion,
-                )
-            }),
-            seven_to_six: conversion == KeyModeConversionConfig::SevenToSix,
-            seven_to_eight: conversion == KeyModeConversionConfig::SevenToEight,
-            seven_to_nine_pattern: if conversion == KeyModeConversionConfig::SevenToNine {
-                self.boot.profile_config.play.seven_to_nine_pattern.value()
-            } else {
-                0
-            },
-            seven_to_nine_type: self.boot.profile_config.play.seven_to_nine_type.value(),
-            source_ln_profile_bits: source_ln_profile
-                .map(crate::skin_extension::source_ln_profile_bits),
-            // 1970 reports the selected setting. Keep the effective GBattle mode
-            // above for key mode, assist and legacy LR2 compatibility.
-            session_mode_index: Some(crate::skin_extension::session_mode_index(
-                self.select.session_mode,
-            )),
-            double_option_index: Some(crate::skin_extension::double_option_index(
-                applied_double_option,
-            )),
-            hsfix_index: mode_config.as_ref().map(|config| {
-                crate::skin_extension::hsfix_index(hs_fix_option_from_profile(config.hs_fix))
-            }),
-            gauge_auto_shift_index: Some(bmz_render::skin::select_gauge_auto_shift_index(
-                gauge_auto_shift_as_str(self.select.gauge_auto_shift_option),
-            )),
-            bottom_shiftable_gauge_index: Some(
-                bmz_render::skin::select_bottom_shiftable_gauge_index(
-                    bottom_shiftable_gauge_as_str(self.select.bottom_shiftable_gauge_option),
-                ),
-            ),
-            judge_algorithm_index: Some(crate::skin_extension::judge_algorithm_index(
-                crate::screens::play_session::judge_algorithm_from_config(
-                    self.boot.profile_config.judge.judge_algorithm,
-                ),
-            )),
-            ln_mode_index: ln_score_policy.map(|policy| {
-                source_ln_profile.map_or_else(
-                    || {
-                        crate::skin_extension::long_note_mode_index(
-                            crate::skin_extension::ln_score_policy_mode(policy),
-                        )
-                    },
-                    |profile| crate::skin_extension::effective_ln_mode_index(profile, policy),
-                )
-            }),
-            has_bga: match selected {
-                Some(SelectItem::Chart(row)) => row.chart.as_ref().map(|chart| chart.has_bga),
-                _ => None,
-            },
-            has_random_sequence: match selected {
-                Some(SelectItem::Chart(row)) => {
-                    row.chart.as_ref().map(|chart| chart.has_bms_random)
-                }
-                _ => None,
-            },
-        };
+            conversion,
+            mode_config: mode_config.as_ref(),
+            arrange: self.select.arrange_option,
+            arrange_2p: self.select.arrange_option_2p,
+            target: &self.select.target_option,
+            gauge: self.select.gauge_option,
+            gauge_label: self.plugin_gauge_label(),
+            gauge_auto_shift: self.select.gauge_auto_shift_option,
+            bottom_shiftable_gauge: self.select.bottom_shiftable_gauge_option,
+            double_option: self.select.double_option,
+            hs_fix: self.select.hs_fix_option,
+            session_mode: self.select.session_mode,
+            effective_session_mode: session_mode,
+            mode_filter: self.select.select_mode_filter,
+            difficulty_filter: self.select.select_difficulty_filter,
+            sort: self.select.select_sort,
+        });
         let battle_choices = self.select_battle_choices();
         let displayed_index = if self.select.ir_battle.active {
             self.select.ir_battle.cursor
@@ -361,10 +284,6 @@ impl WinitApp {
             current_fps: 0,
             operating_time_ms: 0,
             skin_input: Default::default(),
-            skin_attempt,
-            skin_offsets: skin_offset_values_from_config(
-                &self.boot.profile_config.skin.select_offsets,
-            ),
             selection_time: self.select_bar_time(),
             option_panel_time: self.option_panel_time(),
             option_panel_off_times: self
@@ -413,140 +332,7 @@ impl WinitApp {
             } else {
                 selected.map(|item| item.display_name_for_locale(locale)).unwrap_or_default()
             },
-            hispeed: mode_config.as_ref().map(|config| config.hispeed).unwrap_or(0.0),
-            hispeed_mode_index: i32::from(select_floating),
-            base_hispeed_index: mode_config
-                .as_ref()
-                .map_or(0, |config| i32::from(config.base_hispeed == BaseHispeedConfig::Normal)),
-            normal_hispeed_level: mode_config.as_ref().map_or(18, |config| {
-                crate::config::play::normalize_normal_hispeed_level(config.normal_hispeed_level)
-            }),
-            hispeed_config_index: hispeed_config.map_or(4, HispeedConfigPreset::index),
-            note_display_duration_ms,
             rows,
-            arrange: self.select.arrange_option.as_str().to_string(),
-            arrange_2p: self.select.arrange_option_2p.as_str().to_string(),
-            // 通常のRANDOMはプレイ開始時に抽選する。将来、選曲中に確定した
-            // リプレイ／ライバル配置をここへ渡す。
-            lane_shuffle_pattern: Vec::new(),
-            target: self.select.target_option.as_string(),
-            chart_replication_mode: self
-                .boot
-                .profile_config
-                .rival
-                .chart_replication_mode
-                .as_str()
-                .to_string(),
-            gauge: self
-                .plugin_gauge_label()
-                .unwrap_or_else(|| gauge_option_as_str(self.select.gauge_option).to_string()),
-            gauge_auto_shift: gauge_auto_shift_as_str(self.select.gauge_auto_shift_option)
-                .to_string(),
-            bottom_shiftable_gauge: bottom_shiftable_gauge_as_str(
-                self.select.bottom_shiftable_gauge_option,
-            )
-            .to_string(),
-            double_option: self.select.double_option.as_str().to_string(),
-            hs_fix: mode_config
-                .as_ref()
-                .map(|config| hs_fix_option_from_profile(config.hs_fix).as_str().to_string())
-                .unwrap_or_default(),
-            assist: session_mode.as_str().to_string(),
-            assist_flags: self.boot.profile_config.play.assist.flags(),
-            assist_extra_note_depth: self.boot.profile_config.play.assist.extra_note_depth,
-            assist_mine_mode: self.boot.profile_config.play.assist.mine_mode as i64,
-            assist_scroll_mode: self.boot.profile_config.play.assist.scroll_mode as i64,
-            assist_long_note_mode: self.boot.profile_config.play.assist.long_note_mode as i64,
-            auto_scratch: self.boot.profile_config.play.assist.auto_scratch,
-            key_mode_conversion: self
-                .boot
-                .profile_config
-                .play
-                .key_mode_conversion
-                .as_str()
-                .to_string(),
-            guide_se_enabled: self.boot.profile_config.play.guide_se,
-            constant_enabled: mode_config.as_ref().is_some_and(|config| config.constant_enabled),
-            select_mode: self.select.select_mode_filter.as_str().to_string(),
-            select_difficulty_filter: self.select.select_difficulty_filter.difficulty_code(),
-            random_mix_options: {
-                let mix = self.boot.profile_config.select.random_mix;
-                [
-                    mix.target_level,
-                    mix.max_level,
-                    mix.min_level,
-                    mix.bpm_range,
-                    mix.max_bpm,
-                    mix.min_bpm,
-                    mix.stages,
-                ]
-            },
-            select_sort: self.select.select_sort.as_str().to_string(),
-            select_ln_mode: self
-                .boot
-                .profile_config
-                .play
-                .ln_mode_policy
-                .display_label()
-                .to_string(),
-            rule_mode_index: crate::skin_extension::rule_mode_index(
-                self.boot.profile_config.play.rule_mode,
-            ),
-            judge_plugin_name: self
-                .boot
-                .profile_config
-                .play
-                .active_judge_plugin
-                .as_deref()
-                .map(Into::into),
-            ln_policy_setting_index: crate::skin_extension::ln_policy_setting_index(
-                ln_policy_setting,
-            ),
-            ln_score_policy_index: ln_score_policy
-                .map(crate::skin_extension::ln_score_policy_index),
-            judge_algorithm: self
-                .boot
-                .profile_config
-                .judge
-                .judge_algorithm
-                .beatoraja_name()
-                .to_string(),
-            bga: bga_mode_as_str(self.boot.profile_config.play.bga).to_string(),
-            first_select: !self.select.left_first_select,
-            bga_expanded: self.boot.profile_config.play.bga_expand
-                == crate::config::profile_config::BgaExpandConfig::Full,
-            judge_timing_offset_ms: mode_config
-                .as_ref()
-                .map(|config| {
-                    (config.visual_offset_us / 1_000).clamp(i32::MIN as i64, i32::MAX as i64) as i32
-                })
-                .unwrap_or(i32::MIN),
-            judge_timing_auto_adjust: self.boot.profile_config.judge.visual_offset_auto_adjust,
-            lanecover_enabled: mode_config.as_ref().is_some_and(|config| {
-                matches!(
-                    config.lane_effect,
-                    LaneEffectConfig::Sudden | LaneEffectConfig::HiddenSudden
-                )
-            }),
-            lift_enabled: mode_config.as_ref().is_some_and(|config| config.lift_enabled),
-            hidden_enabled: mode_config.as_ref().is_some_and(|config| {
-                matches!(
-                    config.lane_effect,
-                    LaneEffectConfig::Hidden | LaneEffectConfig::HiddenSudden
-                )
-            }),
-            hispeed_auto_adjust: mode_config
-                .as_ref()
-                .is_some_and(|config| config.hispeed_auto_adjust),
-            master_volume: crate::config::play::volume_unit_to_f32(
-                self.boot.profile_config.audio_mix.master_volume,
-            ),
-            key_volume: crate::config::play::volume_unit_to_f32(
-                self.boot.profile_config.audio_mix.key_volume,
-            ),
-            bgm_volume: crate::config::play::volume_unit_to_f32(
-                self.boot.profile_config.audio_mix.bgm_volume,
-            ),
             current_folder,
             directory,
             current_folder_lamp_counts: current_folder_summary.map(|summary| summary.lamp_counts),
@@ -602,28 +388,11 @@ impl WinitApp {
             rival,
             rival_selected,
             rival_name: active_rival_name.unwrap_or_default(),
-            replay_slot_rule_indices: replay_slot_rule_indices(
-                &self.boot.profile_config.replay.slot_rules,
-            ),
             player_stats: self.select.player_stats.clone(),
-            selected_score_date_sec: match selected {
-                Some(SelectItem::Chart(row)) => {
-                    row.best_score.as_ref().map_or(0, |score| score.played_at)
-                }
-                Some(SelectItem::Course(row)) => {
-                    row.best_score.as_ref().map_or(0, |score| score.played_at)
-                }
-                _ => 0,
-            },
             lr2_skin_settings: self.lr2_skin_settings_snapshot(),
             fail_measure: self.select.last_fail_measure,
-            last_played_at: match selected {
-                Some(SelectItem::Chart(row)) => row.last_played_at,
-                Some(SelectItem::Course(row)) => {
-                    row.best_score.as_ref().and_then(|score| score.last_played_at)
-                }
-                _ => None,
-            },
+            first_select: !self.select.left_first_select,
+            ..options
         }
     }
 
@@ -734,6 +503,246 @@ impl WinitApp {
             in_settings_stack(&self.select.folder_stack),
             Localizer::new(self.boot.profile_config.ui.locale()).text("select-search-placeholder"),
         )
+    }
+}
+
+/// 選曲画面の値のうち、設定（オプション）と選んでいる行から決まるもの。本体と
+/// スキンの見本が同じ組み立てを使う。
+pub(in crate::app) struct SelectOptionInputs<'a> {
+    pub(in crate::app) profile: &'a ProfileConfig,
+    pub(in crate::app) selected: Option<&'a SelectItem>,
+    pub(in crate::app) ir_battle_active: bool,
+    pub(in crate::app) source_key_mode: Option<KeyMode>,
+    pub(in crate::app) conversion: KeyModeConversionConfig,
+    /// 選んでいる譜面のプレイ設定の枠。
+    pub(in crate::app) mode_config: Option<&'a PlayModeConfig>,
+    pub(in crate::app) arrange: ArrangeOption,
+    pub(in crate::app) arrange_2p: ArrangeOption,
+    pub(in crate::app) target: &'a TargetOption,
+    pub(in crate::app) gauge: GaugeTypeConfig,
+    /// 判定プラグインのゲージの名前。
+    pub(in crate::app) gauge_label: Option<String>,
+    pub(in crate::app) gauge_auto_shift: GaugeAutoShiftConfig,
+    pub(in crate::app) bottom_shiftable_gauge: BottomShiftableGaugeConfig,
+    pub(in crate::app) double_option: DoubleOption,
+    pub(in crate::app) hs_fix: HsFixOption,
+    /// 選曲で選んでいる設定。
+    pub(in crate::app) session_mode: SessionMode,
+    /// 実際に使うモード（IR の G-BATTLE 中は G-BATTLE）。
+    pub(in crate::app) effective_session_mode: SessionMode,
+    pub(in crate::app) mode_filter: SelectModeFilter,
+    pub(in crate::app) difficulty_filter: SelectDifficultyFilter,
+    pub(in crate::app) sort: SelectSort,
+}
+
+/// [`SelectOptionInputs`] の値を入れた [`SelectSnapshot`]。残りは既定値。
+pub(in crate::app) fn select_option_snapshot(inputs: SelectOptionInputs<'_>) -> SelectSnapshot {
+    let SelectOptionInputs {
+        profile,
+        selected,
+        ir_battle_active,
+        source_key_mode,
+        conversion,
+        mode_config,
+        arrange,
+        arrange_2p,
+        target,
+        gauge,
+        gauge_label,
+        gauge_auto_shift,
+        bottom_shiftable_gauge,
+        double_option,
+        hs_fix,
+        session_mode: selected_session_mode,
+        effective_session_mode,
+        mode_filter,
+        difficulty_filter,
+        sort,
+    } = inputs;
+    let hispeed_config = mode_config.map(PlayModeConfig::hispeed_config);
+    let select_floating = mode_config.is_some_and(|config| match config.floating_policy {
+        FloatingPolicyConfig::Disabled => false,
+        FloatingPolicyConfig::Locked => true,
+        FloatingPolicyConfig::Toggle => hs_fix != HsFixOption::Off,
+    });
+    let note_display_duration_ms = mode_config.map(WinitApp::configured_note_display_duration_ms);
+    let ln_policy_setting = profile.play.ln_mode_policy;
+    let ln_score_policy = match selected {
+        Some(SelectItem::Chart(row)) => row
+            .chart
+            .as_ref()
+            .map(|chart| crate::ln_policy::score_ln_policy(ln_policy_setting, chart.ln_profile)),
+        Some(SelectItem::Course(row)) => Some(row.ln_policy),
+        _ => None,
+    };
+    let source_ln_profile = match selected {
+        Some(SelectItem::Chart(row)) => row.chart.as_ref().map(|chart| chart.ln_profile),
+        _ => None,
+    };
+    let applied_double_option =
+        if conversion == KeyModeConversionConfig::Off { double_option } else { DoubleOption::Off };
+    let skin_attempt = bmz_render::snapshot::SkinAttemptState {
+        ghost_display: profile.play.ghost_display.min(3),
+        display_rule_index: None,
+        best_score_options: match selected {
+            Some(SelectItem::Chart(row)) if !ir_battle_active => {
+                row.best_score.as_ref().and_then(|best| best.play_options)
+            }
+            _ => None,
+        },
+        source_key_mode,
+        effective_key_mode: source_key_mode.map(|mode| {
+            crate::skin_extension::select_effective_key_mode(
+                mode,
+                applied_double_option,
+                effective_session_mode,
+                conversion,
+            )
+        }),
+        seven_to_six: conversion == KeyModeConversionConfig::SevenToSix,
+        seven_to_eight: conversion == KeyModeConversionConfig::SevenToEight,
+        seven_to_nine_pattern: if conversion == KeyModeConversionConfig::SevenToNine {
+            profile.play.seven_to_nine_pattern.value()
+        } else {
+            0
+        },
+        seven_to_nine_type: profile.play.seven_to_nine_type.value(),
+        source_ln_profile_bits: source_ln_profile
+            .map(crate::skin_extension::source_ln_profile_bits),
+        // 1970 reports the selected setting. Keep the effective GBattle mode
+        // above for key mode, assist and legacy LR2 compatibility.
+        session_mode_index: Some(crate::skin_extension::session_mode_index(selected_session_mode)),
+        double_option_index: Some(crate::skin_extension::double_option_index(
+            applied_double_option,
+        )),
+        hsfix_index: mode_config.map(|config| {
+            crate::skin_extension::hsfix_index(hs_fix_option_from_profile(config.hs_fix))
+        }),
+        gauge_auto_shift_index: Some(bmz_render::skin::select_gauge_auto_shift_index(
+            gauge_auto_shift_as_str(gauge_auto_shift),
+        )),
+        bottom_shiftable_gauge_index: Some(bmz_render::skin::select_bottom_shiftable_gauge_index(
+            bottom_shiftable_gauge_as_str(bottom_shiftable_gauge),
+        )),
+        judge_algorithm_index: Some(crate::skin_extension::judge_algorithm_index(
+            crate::screens::play_session::judge_algorithm_from_config(
+                profile.judge.judge_algorithm,
+            ),
+        )),
+        ln_mode_index: ln_score_policy.map(|policy| {
+            source_ln_profile.map_or_else(
+                || {
+                    crate::skin_extension::long_note_mode_index(
+                        crate::skin_extension::ln_score_policy_mode(policy),
+                    )
+                },
+                |profile| crate::skin_extension::effective_ln_mode_index(profile, policy),
+            )
+        }),
+        has_bga: match selected {
+            Some(SelectItem::Chart(row)) => row.chart.as_ref().map(|chart| chart.has_bga),
+            _ => None,
+        },
+        has_random_sequence: match selected {
+            Some(SelectItem::Chart(row)) => row.chart.as_ref().map(|chart| chart.has_bms_random),
+            _ => None,
+        },
+    };
+    SelectSnapshot {
+        skin_attempt,
+        skin_offsets: skin_offset_values_from_config(&profile.skin.select_offsets),
+        hispeed: mode_config.map(|config| config.hispeed).unwrap_or(0.0),
+        hispeed_mode_index: i32::from(select_floating),
+        base_hispeed_index: mode_config
+            .map_or(0, |config| i32::from(config.base_hispeed == BaseHispeedConfig::Normal)),
+        normal_hispeed_level: mode_config.map_or(18, |config| {
+            crate::config::play::normalize_normal_hispeed_level(config.normal_hispeed_level)
+        }),
+        hispeed_config_index: hispeed_config.map_or(4, HispeedConfigPreset::index),
+        note_display_duration_ms,
+        arrange: arrange.as_str().to_string(),
+        arrange_2p: arrange_2p.as_str().to_string(),
+        // 通常のRANDOMはプレイ開始時に抽選する。将来、選曲中に確定した
+        // リプレイ／ライバル配置をここへ渡す。
+        lane_shuffle_pattern: Vec::new(),
+        target: target.as_string(),
+        chart_replication_mode: profile.rival.chart_replication_mode.as_str().to_string(),
+        gauge: gauge_label.unwrap_or_else(|| gauge_option_as_str(gauge).to_string()),
+        gauge_auto_shift: gauge_auto_shift_as_str(gauge_auto_shift).to_string(),
+        bottom_shiftable_gauge: bottom_shiftable_gauge_as_str(bottom_shiftable_gauge).to_string(),
+        double_option: double_option.as_str().to_string(),
+        hs_fix: mode_config
+            .map(|config| hs_fix_option_from_profile(config.hs_fix).as_str().to_string())
+            .unwrap_or_default(),
+        assist: effective_session_mode.as_str().to_string(),
+        assist_flags: profile.play.assist.flags(),
+        assist_extra_note_depth: profile.play.assist.extra_note_depth,
+        assist_mine_mode: profile.play.assist.mine_mode as i64,
+        assist_scroll_mode: profile.play.assist.scroll_mode as i64,
+        assist_long_note_mode: profile.play.assist.long_note_mode as i64,
+        auto_scratch: profile.play.assist.auto_scratch,
+        key_mode_conversion: profile.play.key_mode_conversion.as_str().to_string(),
+        guide_se_enabled: profile.play.guide_se,
+        constant_enabled: mode_config.is_some_and(|config| config.constant_enabled),
+        select_mode: mode_filter.as_str().to_string(),
+        select_difficulty_filter: difficulty_filter.difficulty_code(),
+        random_mix_options: {
+            let mix = profile.select.random_mix;
+            [
+                mix.target_level,
+                mix.max_level,
+                mix.min_level,
+                mix.bpm_range,
+                mix.max_bpm,
+                mix.min_bpm,
+                mix.stages,
+            ]
+        },
+        select_sort: sort.as_str().to_string(),
+        select_ln_mode: profile.play.ln_mode_policy.display_label().to_string(),
+        rule_mode_index: crate::skin_extension::rule_mode_index(profile.play.rule_mode),
+        judge_plugin_name: profile.play.active_judge_plugin.as_deref().map(Into::into),
+        ln_policy_setting_index: crate::skin_extension::ln_policy_setting_index(ln_policy_setting),
+        ln_score_policy_index: ln_score_policy.map(crate::skin_extension::ln_score_policy_index),
+        judge_algorithm: profile.judge.judge_algorithm.beatoraja_name().to_string(),
+        bga: bga_mode_as_str(profile.play.bga).to_string(),
+        bga_expanded: profile.play.bga_expand
+            == crate::config::profile_config::BgaExpandConfig::Full,
+        judge_timing_offset_ms: mode_config
+            .map(|config| {
+                (config.visual_offset_us / 1_000).clamp(i32::MIN as i64, i32::MAX as i64) as i32
+            })
+            .unwrap_or(i32::MIN),
+        judge_timing_auto_adjust: profile.judge.visual_offset_auto_adjust,
+        lanecover_enabled: mode_config.is_some_and(|config| {
+            matches!(config.lane_effect, LaneEffectConfig::Sudden | LaneEffectConfig::HiddenSudden)
+        }),
+        lift_enabled: mode_config.is_some_and(|config| config.lift_enabled),
+        hidden_enabled: mode_config.is_some_and(|config| {
+            matches!(config.lane_effect, LaneEffectConfig::Hidden | LaneEffectConfig::HiddenSudden)
+        }),
+        hispeed_auto_adjust: mode_config.is_some_and(|config| config.hispeed_auto_adjust),
+        master_volume: crate::config::play::volume_unit_to_f32(profile.audio_mix.master_volume),
+        key_volume: crate::config::play::volume_unit_to_f32(profile.audio_mix.key_volume),
+        bgm_volume: crate::config::play::volume_unit_to_f32(profile.audio_mix.bgm_volume),
+        replay_slot_rule_indices: replay_slot_rule_indices(&profile.replay.slot_rules),
+        selected_score_date_sec: match selected {
+            Some(SelectItem::Chart(row)) => {
+                row.best_score.as_ref().map_or(0, |score| score.played_at)
+            }
+            Some(SelectItem::Course(row)) => {
+                row.best_score.as_ref().map_or(0, |score| score.played_at)
+            }
+            _ => 0,
+        },
+        last_played_at: match selected {
+            Some(SelectItem::Chart(row)) => row.last_played_at,
+            Some(SelectItem::Course(row)) => {
+                row.best_score.as_ref().and_then(|score| score.last_played_at)
+            }
+            _ => None,
+        },
+        ..SelectSnapshot::default()
     }
 }
 

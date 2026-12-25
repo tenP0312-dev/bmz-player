@@ -1076,23 +1076,40 @@ pub(crate) fn offline_skin_load_state(
         resolved_target: play.resolved_target.clone(),
         ..Default::default()
     };
-    let mut runtime = lua_runtime_state_for_play(
+    let selection =
+        crate::skin_loader::play_skin_selection_for_session(&profile.skin, skin_key_mode, mode);
+    play_skin_load_state(
         &options,
-        false,
+        &play.session.chart,
         play.session.chart.metadata.key_mode,
+        &play.render_snapshot_cache.skin_chart,
         best,
         &profile.display_name,
         play.skin_attempt,
-    );
-    apply_play_chart_facts_lua_load_state(&mut runtime, &play.render_snapshot_cache.skin_chart);
+        selection.offsets,
+    )
+}
+
+/// 譜面が決まった状態でプレイスキンを読むときに、Lua へ渡す値。
+fn play_skin_load_state(
+    options: &PlayStartOptions,
+    chart: &bmz_chart::model::PlayableChart,
+    key_mode: KeyMode,
+    facts: &crate::screens::play_snapshot::PlaySkinChartFacts,
+    best: Option<u32>,
+    player_name: &str,
+    skin_attempt: bmz_render::snapshot::SkinAttemptState,
+    offsets: &[crate::config::profile_config::SkinOffsetConfig],
+) -> bmz_skin::LuaLoadRuntimeState {
+    let mut runtime =
+        lua_runtime_state_for_play(options, false, key_mode, best, player_name, skin_attempt);
+    apply_play_chart_facts_lua_load_state(&mut runtime, facts);
     apply_chart_hashes_lua_load_state(
         &mut runtime,
-        Some(play.session.chart.identity.file_md5),
-        Some(play.session.chart.identity.file_sha256),
+        Some(chart.identity.file_md5),
+        Some(chart.identity.file_sha256),
     );
-    let selection =
-        crate::skin_loader::play_skin_selection_for_session(&profile.skin, skin_key_mode, mode);
-    lua_runtime_state_with_skin_offsets(runtime, selection.offsets)
+    lua_runtime_state_with_skin_offsets(runtime, offsets)
 }
 
 pub(crate) fn result_entry_sounds(

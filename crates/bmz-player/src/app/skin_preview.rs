@@ -1,4 +1,4 @@
-//! 設定画面のスキンの見本（選曲・タイトル・モード選択・決定・リザルト・
+//! 設定画面のスキンの見本（選曲・タイトル・モード選択・決定・プレイ・リザルト・
 //! コースリザルト）。
 //!
 //! 本物の画面の読み込み（`SkinPipelineRuntime`）とは別に、見本だけの読み込みの世代・
@@ -10,9 +10,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bmz_render::scene::{AppSceneSnapshot, FrontItemSnapshot, FrontScreenState, FrontSnapshot};
 
+mod play_sample;
 mod result_sample;
 mod select_sample;
 
+use play_sample::{
+    PlayEnding, PlayRun, PlaySample, play_preview_profile, play_preview_session_mode,
+};
 use result_sample::{ResultSample, sample_course_result, sample_profile, sample_result};
 use select_sample::{SelectSample, sample_select};
 
@@ -60,7 +64,7 @@ impl PreviewKey {
         revision: u64,
     ) -> Self {
         let skin = &profile.skin;
-        let (path, options, files, offsets) = match target {
+        let (path, options, files, offsets): (&str, _, _, &[_]) = match target {
             SkinPreviewTarget::Select => {
                 (&skin.select, &skin.select_options, &skin.select_files, &skin.select_offsets)
             }
@@ -85,14 +89,22 @@ impl PreviewKey {
                 &skin.course_result_files,
                 &skin.course_result_offsets,
             ),
+            SkinPreviewTarget::Play { key_mode, battle } => {
+                let selection = crate::skin_loader::play_skin_selection_for_session(
+                    skin,
+                    key_mode,
+                    play_preview_session_mode(battle),
+                );
+                (selection.path, selection.options, selection.files, selection.offsets)
+            }
         };
         Self {
             target,
             profile_id: profile.id.clone(),
-            path: path.clone(),
+            path: path.to_string(),
             options: options.clone(),
             files: files.clone(),
-            offsets: offsets.clone(),
+            offsets: offsets.to_vec(),
             external_access: skin.external_access.clone(),
             screen_size,
             revision,
@@ -108,6 +120,7 @@ fn skin_kind(target: SkinPreviewTarget) -> SkinKind {
         SkinPreviewTarget::Decide => SkinKind::Decide,
         // コースリザルトは本体でもリザルトの画面で描く。
         SkinPreviewTarget::Result | SkinPreviewTarget::CourseResult => SkinKind::Result,
+        SkinPreviewTarget::Play { .. } => SkinKind::Play,
     }
 }
 
@@ -159,6 +172,9 @@ pub(super) struct SkinPreviewRuntime {
     source_cache: SharedSkinSourceAssetCache,
     /// 見本の Lua が書くファイル。本物の置き場とは別。
     file_store: bmz_skin::LuaSkinFileStore,
+    /// 直近に使った鍵盤数の譜面・解析。同じ鍵盤数のスキンを選び直しても作り直さない。
+    play_sample: Option<Arc<PlaySample>>,
+    play_run: Option<PlayRun>,
     started_at: Option<Instant>,
     rendered_at: Option<Instant>,
     image: Option<(egui::TextureId, [u32; 2])>,
@@ -179,6 +195,8 @@ impl SkinPreviewRuntime {
         self.image = None;
         self.started_at = None;
         self.rendered_at = None;
+        self.play_sample = None;
+        self.play_run = None;
         self.document_cache = Arc::new(Mutex::new(SkinDocumentCache::default()));
         self.source_cache = Arc::new(Mutex::new(SkinSourceAssetCache::default()));
         self.file_store = Default::default();
@@ -191,6 +209,19 @@ impl SkinPreviewRuntime {
             && worker.thread.join().is_err()
         {
             tracing::warn!("skin preview worker panicked");
+        }
+    }
+
+    fn play_sample(&mut self, key_mode: KeyMode, battle: bool) -> Arc<PlaySample> {
+        match &self.play_sample {
+            Some(sample) if sample.key_mode == key_mode && sample.battle == battle => {
+                sample.clone()
+            }
+            _ => {
+                let sample = Arc::new(PlaySample::new(key_mode, battle));
+                self.play_sample = Some(sample.clone());
+                sample
+            }
         }
     }
 
@@ -277,6 +308,9 @@ pub(super) fn preview_skin_load(
     target: SkinPreviewTarget,
     lua_runtime_mode: bmz_skin::LuaSkinRuntimeMode,
 ) -> Option<FrontendSkinLoad> {
+    if let SkinPreviewTarget::Play { key_mode, battle } = target {
+        return preview_play_skin_load(paths, skin, key_mode, battle, lua_runtime_mode);
+    }
     if let Some(sample) = result_sample(target) {
         return preview_result_skin_load(paths, skin, target, sample, lua_runtime_mode);
     }
@@ -302,6 +336,61 @@ pub(super) fn preview_skin_load(
         None,
         Some(&chart),
     )
+}
+
+/// プレイの見本の読み込み。スキンの枠の選び方は本体と同じで、指定が無ければ同梱の
+/// プレイスキンを使う。Lua には架空の譜面の値を渡す。
+fn preview_play_skin_load(
+    paths: &crate::paths::AppPaths,
+    skin: &SkinConfig,
+    key_mode: KeyMode,
+    battle: bool,
+    lua_runtime_mode: bmz_skin::LuaSkinRuntimeMode,
+) -> Option<FrontendSkinLoad> {
+    let session_mode = play_preview_session_mode(battle);
+    let selection =
+        crate::skin_loader::play_skin_selection_for_session(skin, key_mode, session_mode);
+    let trimmed = selection.path.trim();
+    let path = if trimmed.is_empty() {
+        crate::skin_loader::default_session_skin_path(paths, key_mode, session_mode)
+    } else {
+        paths.resolve_path_ref(trimmed).ok()?
+    };
+    if !is_decodable_skin_path(&path) {
+        return None;
+    }
+    let (options, files) = if trimmed.is_empty() {
+        Default::default()
+    } else {
+        (selection.options.clone(), selection.files.clone())
+    };
+    let sample = PlaySample::new(key_mode, battle);
+    let mut profile = ProfileConfig::new_default("preview", PREVIEW_PLAYER_NAME, 0);
+    profile.skin = skin.clone();
+    let session = sample.session(&profile);
+    let total_notes = session.scored_total_notes;
+    let start = PlayStartOptions {
+        session_mode,
+        target: TargetOption::RankAaa,
+        resolved_target: sample.target(total_notes),
+        ..Default::default()
+    };
+    let runtime_state = play_skin_load_state(
+        &start,
+        &session.chart,
+        key_mode,
+        sample.skin_chart_facts(),
+        Some(sample.best_ex_score()),
+        PREVIEW_PLAYER_NAME,
+        sample.skin_attempt(&session),
+        selection.offsets,
+    );
+    Some(FrontendSkinLoad {
+        path,
+        options,
+        files,
+        runtime_state: lua_runtime_state_with_mode(runtime_state, lua_runtime_mode),
+    })
 }
 
 /// 選曲の見本で使う、利用者のものではないプロフィール。表示の言語と位置調整だけを
@@ -453,7 +542,7 @@ impl WinitApp {
             || self.play.active_play.is_some()
             || self.play.pending_play_start.is_some()
             || self.play.pending_decide.is_some();
-        let wanted = target.flatten().filter(|_| {
+        let wanted = target.filter(|_| {
             !self.boot.profile_config.skin.hide_preview
                 && !playing
                 && !self.renderer_recovery.pending()
@@ -464,7 +553,7 @@ impl WinitApp {
             Some(target) => Some(self.drive_skin_preview(target, finished)),
             None => {
                 self.release_skin_preview();
-                target.flatten().filter(|_| playing).map(|target| SkinPreviewView {
+                target.filter(|_| playing).map(|target| SkinPreviewView {
                     target,
                     status: SkinPreviewStatus::Playing,
                     image: None,
@@ -522,13 +611,20 @@ impl WinitApp {
             && loaded == key
         {
             match (result, self.skin.default_skin_manifest.clone()) {
-                (Ok(uploaded), Some(manifest)) => {
+                (Ok(mut uploaded), Some(manifest)) => {
+                    // 本体の取り付けと同じく、プレイは Qwilight の位置調整を定義へ反映する。
+                    if matches!(target, SkinPreviewTarget::Play { .. }) {
+                        let values =
+                            qwilight_offset_values_from_config(&loaded.offsets, &uploaded.document);
+                        uploaded.document.apply_qwilight_offsets(&values);
+                    }
                     install_preview_skin(&mut self.renderer, manifest, uploaded);
                     preview.installed = Some(loaded);
                     preview.unavailable = None;
                     preview.image = None;
                     preview.started_at = Some(Instant::now());
                     preview.rendered_at = None;
+                    preview.play_run = None;
                     tracing::debug!(
                         ?target,
                         gpu_bytes = self.renderer.skin_preview_gpu_bytes(),
@@ -607,11 +703,24 @@ impl WinitApp {
         }
         let now = Instant::now();
         let mut elapsed = preview.started_at.map_or(Duration::ZERO, |at| now - at);
+        // プレイは、演奏が終わって画面を抜ける時刻から流し直す。譜面と解析は使い回す。
+        let play_over = preview
+            .play_run
+            .as_ref()
+            .and_then(PlayRun::exit_us)
+            .is_some_and(|exit| elapsed.as_micros() >= u128::from(exit.max(0) as u64));
+        if play_over {
+            preview.play_run = None;
+            preview.started_at = Some(now);
+            elapsed = Duration::ZERO;
+            self.renderer.restart_skin_preview_timers();
+        }
         let loop_after = match target {
             SkinPreviewTarget::Decide => Some(DECIDE_LOOP),
             SkinPreviewTarget::Result | SkinPreviewTarget::CourseResult => Some(RESULT_LOOP),
             SkinPreviewTarget::Select => Some(select_sample().loop_duration()),
             SkinPreviewTarget::Title | SkinPreviewTarget::ModeSelect => None,
+            SkinPreviewTarget::Play { .. } => None,
         };
         if loop_after.is_some_and(|after| elapsed >= after) {
             preview.started_at = Some(now);
@@ -619,6 +728,23 @@ impl WinitApp {
             self.renderer.restart_skin_preview_timers();
         }
         let scene = match target {
+            SkinPreviewTarget::Play { key_mode, battle } => {
+                if preview.play_run.is_none() {
+                    let sample = preview.play_sample(key_mode, battle);
+                    let Some(document) = self.renderer.skin_preview_document() else {
+                        return;
+                    };
+                    let profile = play_preview_profile(&self.boot.profile_config);
+                    let ending = PlayEnding::from_skin(document, |timer| {
+                        self.renderer.skin_preview_timer_animation_duration_ms(timer)
+                    });
+                    preview.play_run = Some(PlayRun::new(sample, profile, document, ending));
+                }
+                let run = preview.play_run.as_mut().expect("created above");
+                let scene_us = i64::try_from(elapsed.as_micros()).unwrap_or(i64::MAX);
+                run.advance_to(scene_us);
+                AppSceneSnapshot::Play(run.snapshot(scene_us))
+            }
             SkinPreviewTarget::Select => {
                 let profile = select_preview_profile(&self.boot.profile_config);
                 let snapshot = select_sample().snapshot(&profile, elapsed);

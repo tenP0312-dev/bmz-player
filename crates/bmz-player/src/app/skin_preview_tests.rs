@@ -874,3 +874,6 @@ fn walk(directory: &Path) -> Vec<String> {
         })
         .collect()
 }
+
+#[path = "skin_preview/play_tests.rs"]
+mod play;

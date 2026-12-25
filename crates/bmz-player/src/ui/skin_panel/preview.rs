@@ -1,8 +1,9 @@
 //! スキン設定ページの見本の枠。見本そのものは `app::skin_preview` が作る。
+use bmz_core::lane::KeyMode;
+
 use super::*;
 
-/// 見本を出せる画面。まだ出せない画面はここに無い（増やすときはここと
-/// `app::skin_preview` の仮データを足す）。
+/// 見本を出す画面。スキンのページで選べる画面はすべて出せる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SkinPreviewTarget {
     Select,
@@ -11,18 +12,37 @@ pub(crate) enum SkinPreviewTarget {
     Decide,
     Result,
     CourseResult,
+    /// `key_mode` は鍵盤数の枠の値。BATTLE は1人分の鍵盤数（5K・7K・24K）。
+    Play {
+        key_mode: KeyMode,
+        battle: bool,
+    },
 }
 
 impl SkinPreviewTarget {
-    fn from_slot(slot: SkinSlot) -> Option<Self> {
+    fn from_slot(slot: SkinSlot) -> Self {
+        let play = |key_mode| Self::Play { key_mode, battle: false };
+        let battle = |key_mode| Self::Play { key_mode, battle: true };
         match slot {
-            SkinSlot::Select => Some(Self::Select),
-            SkinSlot::Title => Some(Self::Title),
-            SkinSlot::ModeSelect => Some(Self::ModeSelect),
-            SkinSlot::Decide => Some(Self::Decide),
-            SkinSlot::Result => Some(Self::Result),
-            SkinSlot::CourseResult => Some(Self::CourseResult),
-            _ => None,
+            SkinSlot::Select => Self::Select,
+            SkinSlot::Title => Self::Title,
+            SkinSlot::ModeSelect => Self::ModeSelect,
+            SkinSlot::Decide => Self::Decide,
+            SkinSlot::Result => Self::Result,
+            SkinSlot::CourseResult => Self::CourseResult,
+            SkinSlot::Play4 => play(KeyMode::K4),
+            SkinSlot::Play5 => play(KeyMode::K5),
+            SkinSlot::Play6 => play(KeyMode::K6),
+            SkinSlot::Play7 => play(KeyMode::K7),
+            SkinSlot::Play8 => play(KeyMode::K8),
+            SkinSlot::Play9 => play(KeyMode::K9),
+            SkinSlot::Play10 => play(KeyMode::K10),
+            SkinSlot::Play14 => play(KeyMode::K14),
+            SkinSlot::Play24 => play(KeyMode::K24),
+            SkinSlot::Play48 => play(KeyMode::K48),
+            SkinSlot::Battle5 => battle(KeyMode::K5),
+            SkinSlot::Battle7 => battle(KeyMode::K7),
+            SkinSlot::Battle24 => battle(KeyMode::K24),
         }
     }
 }
@@ -53,8 +73,7 @@ fn view_id() -> egui::Id {
 
 impl EguiLayer {
     /// スキンのページを開いていれば、選んでいる画面の見本の対象。
-    /// 見本がまだ無い画面なら `Some(None)`。
-    pub(crate) fn skin_preview_target(&self) -> Option<Option<SkinPreviewTarget>> {
+    pub(crate) fn skin_preview_target(&self) -> Option<SkinPreviewTarget> {
         if !self.visible || SettingsNavigation::load(&self.ctx).page != SettingsPage::Skin {
             return None;
         }
@@ -85,10 +104,7 @@ pub(super) fn build_skin_preview(
     if !show {
         return;
     }
-    let Some(target) = SkinPreviewTarget::from_slot(slot) else {
-        ui.weak(tr!(text, "skin-preview-not-yet"));
-        return;
-    };
+    let target = SkinPreviewTarget::from_slot(slot);
     let view = ui
         .ctx()
         .data_mut(|data| data.get_temp::<SkinPreviewView>(view_id()))
@@ -144,7 +160,7 @@ mod tests {
                     && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-')
             })
             .collect();
-        assert_eq!(keys.len(), 6, "{keys:?}");
+        assert_eq!(keys.len(), 5, "{keys:?}");
         for locale in AppLocale::SUPPORTED {
             for key in &keys {
                 assert_ne!(text(locale, key), *key, "{} {key}", locale.code());

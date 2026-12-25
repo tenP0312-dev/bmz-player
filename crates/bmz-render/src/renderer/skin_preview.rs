@@ -73,6 +73,13 @@ impl Renderer {
         self.skin_preview.as_ref()?.context.document().map(|document| [document.w, document.h])
     }
 
+    /// 見本のスキンで、`timer` の演出がかかる長さ。
+    pub fn skin_preview_timer_animation_duration_ms(&self, timer: i32) -> i32 {
+        self.skin_preview
+            .as_ref()
+            .map_or(0, |preview| preview.context.timer_animation_duration_ms(timer))
+    }
+
     /// 見本の動的タイマーを最初からにする。
     pub fn restart_skin_preview_timers(&mut self) {
         if let Some(preview) = &mut self.skin_preview {

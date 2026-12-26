@@ -215,6 +215,8 @@ pub struct JudgementEvent {
     pub affects_score: bool,
     /// Advances the processed-note count and writes one ghost entry.
     pub advances_score: bool,
+    /// 終端まで確定しない LN / HLN の始点の押下。スコアには数えず、スキンの表示だけに使う。
+    pub pending_long_start: bool,
     /// 判定プラグインが答えで上書きした値。内蔵ルールでは常に既定（上書きなし）。
     pub overrides: JudgementOverrides,
 }
@@ -268,6 +270,7 @@ impl JudgementEvent {
             time,
             affects_score: true,
             advances_score: true,
+            pending_long_start: false,
             overrides: JudgementOverrides::default(),
         }
     }
@@ -279,6 +282,11 @@ impl JudgementEvent {
 
     pub fn advancing(mut self, advances_score: bool) -> Self {
         self.advances_score = advances_score;
+        self
+    }
+
+    pub fn pending_long_start(mut self, pending: bool) -> Self {
+        self.pending_long_start = pending;
         self
     }
 

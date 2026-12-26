@@ -68,6 +68,10 @@ pub(super) fn skin_timer_elapsed_ms(timer: Option<i32>, state: &SkinDrawState) -
         Some(SKIN_TIMER_BMZ_CHART_MISS_TEXT) => state.chart_miss_text_ms,
         Some(SKIN_TIMER_BMZ_PLAY_IR_READY) => play_ir_timer(state, PlayIrState::Ready),
         Some(SKIN_TIMER_BMZ_PLAY_IR_FAILED) => play_ir_timer(state, PlayIrState::Failed),
+        Some(SKIN_TIMER_BMZ_LN_PRESS_JUDGE | SKIN_TIMER_BMZ_LN_PRESS_JUDGE_2P) => {
+            let side = usize::from(timer == Some(SKIN_TIMER_BMZ_LN_PRESS_JUDGE_2P));
+            state.ln_press[side].map(|(_, elapsed_ms)| elapsed_ms)
+        }
         Some(150) => state.result_graph_begin_ms,
         Some(151) => state.result_graph_end_ms,
         Some(152) => state.result_update_score_ms,

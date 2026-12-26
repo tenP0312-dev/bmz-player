@@ -194,6 +194,8 @@ pub struct SkinDrawState {
     /// Latest key / scratch judgement per side, for Lua `main_state.play_key_fast`
     /// and friends. Indexed by `[side][scratch as usize]`.
     pub play_key_timing: PlayKeyTimingState,
+    /// Latest unscored LN / HLN head per side: `(1..=5 = PGREAT..POOR, elapsed ms)`.
+    pub ln_press: LnPressState,
     /// BMZ拡張: 判定領域×Scratch/鍵盤別の判定タイマー経過ms。
     /// index は region 0 Scratch/Keys, region 1 Scratch/Keys, region 2 Scratch/Keys。
     pub judge_lane_ms: [Option<i32>; SKIN_BMZ_JUDGE_LANE_COUNT],
@@ -708,6 +710,7 @@ impl Default for SkinDrawState {
             judge_timing_sign: [None; MAX_JUDGE_REGIONS],
             fast_slow_threshold_enabled: false,
             play_key_timing: Default::default(),
+            ln_press: Default::default(),
             judge_lane_ms: [None; SKIN_BMZ_JUDGE_LANE_COUNT],
             judge_lane_index: [None; SKIN_BMZ_JUDGE_LANE_COUNT],
             judge_lane_timing_sign: [None; SKIN_BMZ_JUDGE_LANE_COUNT],

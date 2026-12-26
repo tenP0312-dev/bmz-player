@@ -578,6 +578,7 @@ fn deprecated_select_enter_and_option_bga_bindings_are_ignored() {
             device: "keyboard".to_string(),
             control: "A".to_string(),
             keyboard_slot: None,
+            slot: None,
             lane: None,
             action: Some(action),
             scratch: None,

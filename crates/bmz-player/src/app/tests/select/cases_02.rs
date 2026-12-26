@@ -36,6 +36,7 @@ fn video_export_shortcut_is_opt_in_and_ignores_repeat() {
         action: Some(InputActionConfig::SelectExportVideo),
         lane: None,
         keyboard_slot: None,
+        slot: None,
         scratch: None,
     });
     let keys = SceneInputResolver::from_profile(&input);
@@ -138,6 +139,7 @@ fn key9_select_input_moves_with_controller_lane_buttons() {
         device: "gamepad".to_string(),
         control: control.to_string(),
         keyboard_slot: None,
+        slot: None,
         lane: Some(lane),
         action: None,
         scratch: None,
@@ -525,6 +527,7 @@ fn key9_gamepad_release_stops_select_hold_move() {
         device: "gamepad".to_string(),
         control: "Button24".to_string(),
         keyboard_slot: None,
+        slot: None,
         lane: Some(LaneConfig::Key4),
         action: None,
         scratch: None,

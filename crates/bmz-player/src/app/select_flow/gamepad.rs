@@ -32,6 +32,7 @@ impl WinitApp {
                     timestamp: event.timestamp,
                     synthesized_analog_axis: false,
                 };
+                self.observe_key_config_input(&control);
                 self.route_captured_control(control, event);
             }
         }
@@ -125,6 +126,7 @@ impl WinitApp {
         if self.jobs.profile_change.is_some() {
             return;
         }
+        self.observe_key_config_input(&ControlInputEvent::gamepad_button(event));
         // 画面キーボード表示中は、ほかの操作へ流さない。
         if self.ui.text_input.is_open() {
             let control_event = ControlInputEvent::gamepad_button(event);
@@ -134,6 +136,15 @@ impl WinitApp {
             return;
         }
         if self.route_daily_result_gamepad(event) {
+            return;
+        }
+        // タイトル・モード選択の設定画面でも、入力待ちは先にボタンを受け取る。
+        if self.front_active()
+            && self.ui.egui.as_ref().is_some_and(|egui| egui.key_config_listening())
+        {
+            let control_event = ControlInputEvent::gamepad_button(event);
+            self.input.track_control(&control_event);
+            self.capture_egui_key_config_button(event.device_id, &event.name, event.pressed, false);
             return;
         }
         if self.front_active() {
@@ -194,7 +205,7 @@ impl WinitApp {
             return;
         }
         // キーコンフィグの入力待ちは解決前の生の名前を使い、通常操作へ流さない。
-        if self.capture_egui_key_config_button(name, pressed, midi) {
+        if self.capture_egui_key_config_button(device_event.device, name, pressed, midi) {
             return;
         }
         if pressed
@@ -289,11 +300,7 @@ impl WinitApp {
             .key_config_edit
             .as_ref()
             .is_some_and(|session| session.listening && session.target.slot().is_controller())
-            || self
-                .ui
-                .egui
-                .as_ref()
-                .is_some_and(crate::ui::EguiLayer::key_config_controller_listening)
+            || self.ui.egui.as_ref().is_some_and(crate::ui::EguiLayer::key_config_listening)
     }
 
     fn route_gamepad_axis_tick(&mut self, event: &GamepadAxisTickEvent) {
@@ -314,7 +321,7 @@ impl WinitApp {
         }
         // 待ち受け中は合成 Press を待たず、回り続けている軸の tick も直接捕捉する。
         let control = format!("{axis}{}", if ticks > 0 { "+" } else { "-" });
-        if self.capture_egui_key_config_axis(&control) {
+        if self.capture_egui_key_config_axis(device, &control) {
             return;
         }
         if self.select.key_config_edit.as_ref().is_some_and(|session| session.listening) {

@@ -1,5 +1,6 @@
 use super::*;
-use crate::config::key_config::KeyConfigDeviceKind;
+use crate::config::key_config::key_button_rejection;
+use std::time::Instant;
 use winit::event::ElementState;
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
@@ -451,8 +452,8 @@ impl EguiLayer {
     }
 
     #[cfg(windows)]
-    pub(crate) fn keyboard_target(&self) -> Option<(KeyMode, KeyBindingTarget)> {
-        self.key_config.listening.map(|t| (t.key_mode, t.target))
+    pub(crate) fn keyboard_target(&self) -> Option<EguiKeyConfigSlot> {
+        self.key_config.listening
     }
 
     #[cfg(windows)]
@@ -569,32 +570,47 @@ impl EguiLayer {
     }
 
     #[cfg(all(test, windows))]
-    pub(crate) fn listen_for_test(&mut self, key_mode: KeyMode, target: KeyBindingTarget) {
-        self.key_config.listening = Some(EguiKeyConfigListenTarget { key_mode, target });
+    pub(crate) fn listen_for_test(&mut self, key_mode: KeyMode, button: KeyButton, index: usize) {
+        self.key_config.listening = Some(EguiKeyConfigSlot { key_mode, button, index });
     }
 
     pub fn key_config_listening(&self) -> bool {
         self.key_config.listening.is_some()
     }
 
-    pub fn key_config_controller_listening(&self) -> bool {
-        self.key_config.listening.is_some_and(|active| active.target.slot().is_controller())
-    }
-
-    pub fn key_config_listen_slot(&self) -> Option<crate::config::key_config::KeyBindingSlot> {
-        self.key_config.listening.map(|active| active.target.slot())
-    }
-
     pub fn cancel_key_config_listening(&mut self) {
         self.key_config.listening = None;
+    }
+
+    /// フォーカスを失ったときなど、押下状態を受け取れなくなった場合に捨てる。
+    pub(crate) fn release_key_config_inputs(&mut self) {
+        self.key_config.monitor.release_all();
+    }
+
+    pub(crate) fn observe_key_config_input(
+        &mut self,
+        device: DeviceId,
+        control: PhysicalControl,
+        pressed: bool,
+        player: Option<u32>,
+    ) {
+        self.key_config.monitor.observe(device, control, pressed, player);
     }
 
     pub fn capture_key_config_keyboard(&mut self, control: &str) -> EguiKeyConfigInput {
         self.key_config.capture_keyboard(control)
     }
 
-    pub fn capture_key_config_button(&mut self, control: &str, midi: bool) -> EguiKeyConfigInput {
-        self.key_config.capture_button(control, midi)
+    /// コントローラー / MIDI の押下と軸の回転。回り続けている軸は、止まるまで1回の操作にする。
+    pub(crate) fn capture_key_config_button(
+        &mut self,
+        device: DeviceId,
+        control: &str,
+        midi: bool,
+    ) -> EguiKeyConfigInput {
+        let fresh =
+            midi || self.key_config.monitor.is_new_movement(device, control, Instant::now());
+        self.key_config.capture_button(control, midi, fresh)
     }
 
     pub fn set_key_config_status(&mut self, message: String, error: bool) {
@@ -1469,7 +1485,7 @@ pub(super) fn blocks_game_input_for_modal_state(
 
 impl EguiKeyConfigUiState {
     fn capture_keyboard(&mut self, control: &str) -> EguiKeyConfigInput {
-        let Some(active) = self.listening else {
+        let Some(slot) = self.listening else {
             return EguiKeyConfigInput::NotHandled;
         };
         match control {
@@ -1477,46 +1493,31 @@ impl EguiKeyConfigUiState {
                 self.listening = None;
                 EguiKeyConfigInput::Consumed
             }
+            // 枠は選んだまま、次の入力を待つ。
             "Delete" | "Backspace" => {
-                self.listening = None;
-                EguiKeyConfigInput::Action(EguiKeyConfigAction::Clear {
-                    key_mode: active.key_mode,
-                    target: active.target,
-                })
+                EguiKeyConfigInput::Action(EguiKeyConfigAction::Clear { slot })
             }
-            _ if active.target.slot().is_controller() => {
-                EguiKeyConfigInput::WrongDevice(KeyConfigDeviceKind::Keyboard)
-            }
-            _ if !active.target.slot().is_keyboard() => EguiKeyConfigInput::Consumed,
-            _ => {
-                self.listening = None;
-                EguiKeyConfigInput::Action(EguiKeyConfigAction::Bind {
-                    key_mode: active.key_mode,
-                    target: active.target,
-                    control: control.to_string(),
-                })
-            }
+            _ => Self::capture(slot, CapturedKey::Keyboard(control.to_string())),
         }
     }
 
-    fn capture_button(&mut self, control: &str, midi: bool) -> EguiKeyConfigInput {
-        let Some(active) = self.listening else {
+    fn capture_button(&mut self, control: &str, midi: bool, fresh: bool) -> EguiKeyConfigInput {
+        let Some(slot) = self.listening else {
             return EguiKeyConfigInput::NotHandled;
         };
-        if !active.target.slot().accepts_button(midi) {
-            // アナログ軸の動きでは案内しない（押した時だけ）。
-            return if midi || !active.target.slot().is_keyboard() || control.starts_with("Axis") {
-                EguiKeyConfigInput::Consumed
-            } else {
-                EguiKeyConfigInput::WrongDevice(KeyConfigDeviceKind::Controller)
-            };
+        if !fresh {
+            return EguiKeyConfigInput::Consumed;
         }
-        self.listening = None;
-        EguiKeyConfigInput::Action(EguiKeyConfigAction::Bind {
-            key_mode: active.key_mode,
-            target: active.target,
-            control: control.to_string(),
-        })
+        let control = control.to_string();
+        let key = if midi { CapturedKey::Midi(control) } else { CapturedKey::Controller(control) };
+        Self::capture(slot, key)
+    }
+
+    fn capture(slot: EguiKeyConfigSlot, key: CapturedKey) -> EguiKeyConfigInput {
+        match key_button_rejection(slot.button, &key) {
+            Some(rejection) => EguiKeyConfigInput::Rejected(rejection),
+            None => EguiKeyConfigInput::Action(EguiKeyConfigAction::Assign { slot, key }),
+        }
     }
 }
 
@@ -1560,72 +1561,67 @@ mod key_config_capture_tests {
     use super::*;
     use crate::config::profile_config::{InputActionConfig, LaneConfig};
 
-    fn keyboard_target() -> EguiKeyConfigListenTarget {
-        EguiKeyConfigListenTarget {
-            key_mode: KeyMode::K7,
-            target: KeyBindingTarget::Key {
-                lane: LaneConfig::Key1,
-                slot: KeyBindingSlot::KeyboardPrimary,
-            },
+    fn listening(button: KeyButton) -> EguiKeyConfigUiState {
+        EguiKeyConfigUiState {
+            listening: Some(EguiKeyConfigSlot { key_mode: KeyMode::K7, button, index: 2 }),
+            ..Default::default()
         }
     }
 
-    fn controller_target() -> EguiKeyConfigListenTarget {
-        EguiKeyConfigListenTarget {
-            key_mode: KeyMode::K7,
-            target: KeyBindingTarget::Action {
-                action: InputActionConfig::E1,
-                slot: KeyBindingSlot::Controller,
-            },
+    fn assigned(input: EguiKeyConfigInput) -> Option<CapturedKey> {
+        match input {
+            EguiKeyConfigInput::Action(EguiKeyConfigAction::Assign { key, .. }) => Some(key),
+            _ => None,
         }
     }
 
     #[test]
-    fn keyboard_listener_ignores_gamepad_and_captures_keyboard() {
-        let mut state =
-            EguiKeyConfigUiState { listening: Some(keyboard_target()), ..Default::default() };
+    fn any_device_is_assigned_and_the_slot_stays_selected() {
+        let mut state = listening(KeyButton::Key(LaneConfig::Key1));
+        assert_eq!(assigned(state.capture_keyboard("Q")), Some(CapturedKey::Keyboard("Q".into())));
         assert_eq!(
-            state.capture_button("Button1", false),
-            EguiKeyConfigInput::WrongDevice(KeyConfigDeviceKind::Controller)
+            assigned(state.capture_button("Axis1+", false, true)),
+            Some(CapturedKey::Controller("Axis1+".into()))
         );
-        assert_eq!(state.capture_button("Axis1+", false), EguiKeyConfigInput::Consumed);
-        assert!(state.listening.is_some());
-        assert!(matches!(
-            state.capture_keyboard("Q"),
-            EguiKeyConfigInput::Action(EguiKeyConfigAction::Bind { control, .. }) if control == "Q"
-        ));
-        assert!(state.listening.is_none());
+        assert_eq!(
+            assigned(state.capture_button("Note40", true, true)),
+            Some(CapturedKey::Midi("Note40".into()))
+        );
+        assert_eq!(state.listening.map(|slot| slot.index), Some(2));
     }
 
     #[test]
-    fn controller_listener_supports_axis_clear_and_escape() {
-        let mut state =
-            EguiKeyConfigUiState { listening: Some(controller_target()), ..Default::default() };
-        assert!(matches!(
-            state.capture_button("Axis1+", false),
-            EguiKeyConfigInput::Action(EguiKeyConfigAction::Bind { control, .. }) if control == "Axis1+"
-        ));
-
-        state.listening = Some(controller_target());
-        assert!(matches!(
-            state.capture_keyboard("Delete"),
-            EguiKeyConfigInput::Action(EguiKeyConfigAction::Clear { .. })
-        ));
-
-        state.listening = Some(controller_target());
+    fn delete_clears_escape_stops_and_screen_keys_are_refused() {
+        let mut state = listening(KeyButton::Key(LaneConfig::Key1));
+        assert_eq!(state.capture_button("Axis1+", false, false), EguiKeyConfigInput::Consumed);
+        for name in ["Delete", "Backspace"] {
+            assert!(matches!(
+                state.capture_keyboard(name),
+                EguiKeyConfigInput::Action(EguiKeyConfigAction::Clear { .. })
+            ));
+            assert!(state.listening.is_some());
+        }
+        for name in ["Enter", "ArrowLeft", "F5"] {
+            assert_eq!(
+                state.capture_keyboard(name),
+                EguiKeyConfigInput::Rejected(CaptureRejection::Reserved),
+                "{name}"
+            );
+            assert!(state.listening.is_some());
+        }
         assert_eq!(state.capture_keyboard("Escape"), EguiKeyConfigInput::Consumed);
         assert!(state.listening.is_none());
+        assert_eq!(state.capture_keyboard("Q"), EguiKeyConfigInput::NotHandled);
+        assert_eq!(state.capture_button("Button1", false, true), EguiKeyConfigInput::NotHandled);
     }
 
     #[test]
-    fn controller_listener_hints_on_keyboard_and_keeps_listening() {
-        let mut state =
-            EguiKeyConfigUiState { listening: Some(controller_target()), ..Default::default() };
+    fn play_shortcut_slots_take_the_keyboard_only() {
+        let mut state = listening(KeyButton::Action(InputActionConfig::PlayHispeedUp));
         assert_eq!(
-            state.capture_keyboard("Q"),
-            EguiKeyConfigInput::WrongDevice(KeyConfigDeviceKind::Keyboard)
+            state.capture_button("Button1", false, true),
+            EguiKeyConfigInput::Rejected(CaptureRejection::KeyboardOnly)
         );
-        assert!(state.listening.is_some());
     }
 }
 

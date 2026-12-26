@@ -12,6 +12,7 @@ use std::process::Command;
 
 use bmz_core::input::InputDeviceKind;
 use bmz_core::lane::KeyMode;
+use bmz_gameplay::input::backend::{DeviceId, PhysicalControl};
 use bmz_gameplay::rule::RuleMode;
 use bmz_render::skin::{
     SkinDocument, SkinFilepathDef, SkinOffsetDef, SkinPropertyDef, SkinPropertyLabels,
@@ -29,7 +30,7 @@ use crate::config::app_config::{
     UpdateChannelConfig, VsyncModeConfig, WindowMode,
 };
 use crate::config::app_settings_registry::AppSettingsEntryId;
-use crate::config::key_config::{KeyBindingSlot, KeyBindingTarget};
+use crate::config::key_config::{CaptureRejection, CapturedKey, KeyButton};
 use crate::config::play::{TARGET_GREEN_NUMBER_MAX, TARGET_GREEN_NUMBER_MIN};
 use crate::config::profile_config::{
     AssistLongNoteMode, AssistMineMode, AssistScrollMode, BUILTIN_IR_PROVIDER_COUNT,
@@ -82,6 +83,9 @@ macro_rules! tr {
     }};
 }
 
+#[path = "ui/key_config_monitor.rs"]
+mod key_config_monitor;
+use key_config_monitor::KeyConfigInputMonitor;
 #[path = "ui/auxiliary_panels/arena.rs"]
 mod auxiliary_arena;
 #[path = "ui/auxiliary_panels/course.rs"]
@@ -164,7 +168,7 @@ use model::*;
 pub use model::{
     COURSE_EDITOR_CHART_LIMIT, ChartTitles, CourseEditorAction, CourseEditorChart,
     CourseEditorData, CourseEditorResult, DebugInfo, DownloadUiCommand, EguiKeyConfigAction,
-    EguiKeyConfigInput, EguiKeyConfigSection, EguiLayer, EguiOutput, EguiRunContext,
+    EguiKeyConfigInput, EguiKeyConfigSlot, EguiLayer, EguiOutput, EguiRunContext,
     ProfileManagerAction, SceneSkinDefs, SelectCourseBuilderAction, SelectCourseBuilderData,
     SkinCandidate, SkinCandidateOrigin, SkinCatalog, SkinConfigMeta, SkinLoadErrorMeta,
     SkinReloadRequest, SoftKeyboardPanel, SongScanRequest, UpdateDialog, UpdateDialogAction,

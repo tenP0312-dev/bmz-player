@@ -340,6 +340,9 @@ pub struct BindingConfigEntry {
     /// 従来の配列順へフォールバックする。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyboard_slot: Option<KeyboardBindingSlotConfig>,
+    /// キーコンフィグの8枠の中の位置（0 始まり）。未指定の entry は空いた枠へ順に並べる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane: Option<LaneConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

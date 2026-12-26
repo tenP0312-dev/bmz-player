@@ -1382,3 +1382,52 @@ fn e3_hold_e1_press_toggles_auto_judge_adjust_and_e2_e3_stays_exit() {
     assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Button10", true)), None);
     assert_eq!(judge_adjust(&mut pipeline, pad(LEFT, "Axis1+", true)), None);
 }
+
+/// キーコンフィグの枠に同じ種類の入力を3つずつ入れ、選曲とプレイの両方で解決する。
+#[test]
+fn several_inputs_in_one_button_resolve_in_select_and_play_for_each_side() {
+    use crate::config::key_config::{CapturedKey, KeyButton, assign_key_button_slot};
+
+    let mut input = profile().input;
+    let mut assign = |mode, button, index, key: CapturedKey| {
+        assign_key_button_slot(&mut input, mode, button, index, &key).unwrap();
+    };
+    let pad_key = |name: &str| CapturedKey::Controller(name.to_string());
+    for (index, name) in ["Button21", "Button22", "Button23"].into_iter().enumerate() {
+        assign(KeyMode::K14, KeyButton::Key(LaneConfig::Key1), 2 + index, pad_key(name));
+        assign(KeyMode::K14, KeyButton::Key(LaneConfig::Key8), 2 + index, pad_key(name));
+        // 選曲の 1P は 7K の設定を先に使う。
+        assign(KeyMode::K7, KeyButton::Key(LaneConfig::Key1), 2 + index, pad_key(name));
+    }
+    for (index, name) in ["T", "Y", "U"].into_iter().enumerate() {
+        let replay = KeyButton::Action(InputActionConfig::SelectReplayPlay);
+        assign(KeyMode::K7, replay, index, CapturedKey::Keyboard(name.to_string()));
+    }
+
+    let mut pipeline = Pipeline::new(input, both_slots());
+    for name in ["Button21", "Button22", "Button23"] {
+        for (device, lane, side) in
+            [(LEFT, Lane::Key1, PlayerSide::P1), (RIGHT, Lane::Key8, PlayerSide::P2)]
+        {
+            let resolved = pipeline.press(pad(device, name, true)).lane().unwrap();
+            assert_eq!((resolved.lane, resolved.side), (lane, side), "{name} {device:?}");
+            pipeline.event(pad(device, name, false));
+        }
+    }
+    for code in [KeyCode::KeyT, KeyCode::KeyY, KeyCode::KeyU] {
+        assert!(
+            pipeline.press(key(code, true)).has_shortcut(InputActionConfig::SelectReplayPlay),
+            "{code:?}"
+        );
+        pipeline.event(key(code, false));
+    }
+
+    pipeline.start_play(KeyMode::K14);
+    for name in ["Button21", "Button22", "Button23"] {
+        for (device, lane) in [(LEFT, Lane::Key1), (RIGHT, Lane::Key8)] {
+            let event = pipeline.event(pad(device, name, true));
+            assert_eq!(event.play().unwrap().lane().unwrap().lane, lane, "{name} {device:?}");
+            pipeline.event(pad(device, name, false));
+        }
+    }
+}

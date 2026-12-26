@@ -9,6 +9,11 @@ const TARGET: KeyBindingTarget = KeyBindingTarget::Scratch {
     direction: ScratchDirection::Up,
     slot: KeyBindingSlot::KeyboardPrimary,
 };
+/// BMZ メニューの枠で、[`TARGET`] と同じ皿の上。
+const BUTTON: crate::config::key_config::KeyButton = crate::config::key_config::KeyButton::Scratch(
+    crate::config::profile_config::LaneConfig::Scratch,
+    crate::config::key_config::ScratchDirection::Up,
+);
 
 fn stroke(code: KeyCode, native: bool) -> Stroke {
     Stroke {
@@ -488,7 +493,7 @@ fn both_listeners_use_capture_even_when_gameplay_keyboard_is_disabled() {
         apply_play_binding(&mut app.boot.profile_config.input, KeyMode::K7, TARGET, "RControl")
             .unwrap();
         if egui {
-            app.ui.egui.as_mut().unwrap().listen_for_test(KeyMode::K7, TARGET);
+            app.ui.egui.as_mut().unwrap().listen_for_test(KeyMode::K7, BUTTON, 0);
         } else {
             app.begin_key_config_edit(KeyMode::K7, TARGET);
         }
@@ -500,7 +505,10 @@ fn both_listeners_use_capture_even_when_gameplay_keyboard_is_disabled() {
         delivery.receive(&queue, key.physical_key, false, key.timestamp, true);
         app.poll_keyboard();
         assert_eq!(format_play_binding(&app.boot.profile_config, KeyMode::K7, TARGET), "CapsLock");
-        assert!(!app.ui.egui.as_ref().unwrap().key_config_listening());
+        // BMZ メニューの画面は、割り当てたあとも同じ枠を選んだまま待つ。
+        assert_eq!(app.ui.egui.as_ref().unwrap().key_config_listening(), egui);
+        app.ui.egui.as_mut().unwrap().cancel_key_config_listening();
+        app.sync_keyboard_boundary();
         assert!(app.select.key_config_edit.is_none());
         assert!(!app.input.keyboard_key_held("CapsLock"));
         app.window_search_input(&stroke(KeyCode::Slash, false), None);
@@ -510,7 +518,7 @@ fn both_listeners_use_capture_even_when_gameplay_keyboard_is_disabled() {
     }
     delivery.drained(queue.requests().0);
     app.set_search_mode(true);
-    app.ui.egui.as_mut().unwrap().listen_for_test(KeyMode::K7, TARGET);
+    app.ui.egui.as_mut().unwrap().listen_for_test(KeyMode::K7, BUTTON, 0);
     app.sync_keyboard_boundary();
     delivery.drained(queue.requests().0);
     let bind = stroke(KeyCode::CapsLock, true);
@@ -518,6 +526,8 @@ fn both_listeners_use_capture_even_when_gameplay_keyboard_is_disabled() {
         delivery.receive(&queue, bind.physical_key, pressed, bind.timestamp, true);
     }
     app.poll_keyboard();
+    app.ui.egui.as_mut().unwrap().cancel_key_config_listening();
+    app.sync_keyboard_boundary();
     let mut text = stroke(KeyCode::KeyA, false);
     text.text = Some("a".into());
     app.window_search_input(&text, None);

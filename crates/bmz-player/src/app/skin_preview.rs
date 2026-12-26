@@ -537,13 +537,14 @@ pub(super) fn install_preview_skin(
 impl WinitApp {
     /// 毎フレーム、egui を組み立てる前に呼ぶ。見本が要らなければ解放する。
     pub(super) fn update_skin_preview(&mut self) {
-        let target = self.ui.egui.as_ref().and_then(|egui| egui.skin_preview_target());
+        let skin = &self.boot.profile_config.skin;
+        let target = self.ui.egui.as_ref().and_then(|egui| egui.skin_preview_target(skin));
         let playing = self.current_scene_kind() == AppSceneKind::Play
             || self.play.active_play.is_some()
             || self.play.pending_play_start.is_some()
             || self.play.pending_decide.is_some();
         let wanted = target.filter(|_| {
-            !self.boot.profile_config.skin.hide_preview
+            self.boot.profile_config.skin.show_preview
                 && !playing
                 && !self.renderer_recovery.pending()
         });

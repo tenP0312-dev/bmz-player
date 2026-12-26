@@ -31,8 +31,8 @@
 
 可以在以下位置更改 FREQ。
 
-- 選曲列表中的 **設定 → 遊玩 → 輔助 / 譜面修改 → 音符生成 → FREQ**。使用鍵盤時，按 **Enter** 開始編輯，用 **↑ / ↓** 調整數值，再按 **Enter** 確認。
-- 設定 → **遊玩** 的「Assist」。
+- 選曲列表中的 **設定 → 遊玩 → During play → FREQ**。使用鍵盤時，按 **Enter** 開始編輯，用 **↑ / ↓** 調整數值，再按 **Enter** 確認。
+- 設定 → **遊玩** 的「During play」。
 - 實驗性詳細選項的詳細選項面板。在 設定 → **選曲** 開啟「實驗性詳細選項」後，即可在支援的介面中使用。在選曲畫面按 **E1** 開啟選項面板，再按 **E2** 切換到詳細選項面板，FREQ 位於最後一個項目。
 - LR2 介面的音高滑桿。介面中有此滑桿時，可在選曲畫面拖曳滑桿更改。
 
@@ -59,6 +59,8 @@
 Choose "Save video" on the result screen (the EXPORT VIDEO key in Key Config, or the controller E4 menu) to make a video from that play's replay. If you were using the hand camera, the footage recorded during play is overlaid on the video at the same position and size as in your hand camera settings. If you do not choose it, the recorded footage is discarded. Only normal single-song plays qualify (not autoplay, replays, courses, nonstop mixes, Arena or practice). If the replay is not in a slot yet, it is saved to a free slot first (when all four slots are taken, save the play to a slot yourself first).
 
 用「儲存影片」製作的影片，會在遊玩畫面之後接上 5 秒目前結算外觀的畫面。與個人最佳和目標的比較，與結算畫面上顯示的相同。要更改長度或不加入結算畫面，請使用「工具 → 影片匯出」中的「結算秒數」和「結算畫面」。
+
+在「工具 → 影片匯出」中選擇的解像度、檔案大小等會儲存到設定檔，下次啟動時繼續使用。「Save video」及 EXPORT VIDEO 亦使用相同設定。最初的「檔案大小」為「Discord 免費版（20MB）」，「IR 排名列表」為開啟。要指定位元率或使用 H.265 / AV1 時，請將「檔案大小」設為「不限制」。
 
 攝影機無法使用時（未授予權限、已拔除、不支援的大小或影格率），只有畫面會消失，遊戲會繼續。重新連接後會自動顯示。
 

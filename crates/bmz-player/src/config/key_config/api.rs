@@ -18,67 +18,7 @@ pub fn apply_play_binding(
     }
 
     let mut bindings = resolve_play_bindings_with_markers(input, key_mode)?;
-    match target {
-        KeyBindingTarget::Key { lane, slot } => {
-            let keyboard = read_lane_keyboard_slots(&bindings, lane);
-            let primary = keyboard.primary;
-            let secondary = keyboard.secondary;
-
-            match slot {
-                KeyBindingSlot::KeyboardPrimary => {
-                    remove_lane_device_bindings(&mut bindings, lane, "keyboard");
-                    write_lane_keyboard_bindings(
-                        &mut bindings,
-                        lane,
-                        Some(control),
-                        secondary.as_deref(),
-                    );
-                }
-                KeyBindingSlot::KeyboardSecondary => {
-                    remove_lane_device_bindings(&mut bindings, lane, "keyboard");
-                    write_lane_keyboard_bindings(
-                        &mut bindings,
-                        lane,
-                        primary.as_deref(),
-                        Some(control),
-                    );
-                }
-                KeyBindingSlot::Controller
-                | KeyBindingSlot::Controller1P
-                | KeyBindingSlot::Controller2P
-                | KeyBindingSlot::Midi => {
-                    write_lane_gamepad_bindings_for_device(
-                        &mut bindings,
-                        lane,
-                        slot.device(),
-                        &[control.to_string()],
-                    );
-                }
-            }
-        }
-        KeyBindingTarget::Scratch { lane, direction, slot } => match slot {
-            KeyBindingSlot::KeyboardPrimary | KeyBindingSlot::KeyboardSecondary => {
-                let mut keyboard = read_scratch_keyboard_slots(&bindings, lane);
-                keyboard.set(direction, slot, Some(control.to_string()));
-                write_scratch_keyboard_bindings(&mut bindings, lane, &keyboard);
-            }
-            KeyBindingSlot::Controller
-            | KeyBindingSlot::Controller1P
-            | KeyBindingSlot::Controller2P
-            | KeyBindingSlot::Midi => {
-                let mut gamepad =
-                    read_scratch_gamepad_slots_for_device(&bindings, lane, slot.device());
-                gamepad.set(direction, Some(control.to_string()));
-                write_scratch_gamepad_bindings_for_device(
-                    &mut bindings,
-                    lane,
-                    slot.device(),
-                    &gamepad,
-                );
-            }
-        },
-        KeyBindingTarget::Action { .. } => unreachable!("action binding is handled above"),
-    }
+    set_lane_target(&mut bindings, target, Some(control));
 
     persist_bindings(input, key_mode, bindings)
 }
@@ -110,52 +50,7 @@ pub fn clear_play_binding(
         return persist_bindings(input, key_mode, bindings);
     }
 
-    match target {
-        KeyBindingTarget::Key { lane, slot } => {
-            let keyboard = read_lane_keyboard_slots(&bindings, lane);
-            let primary = keyboard.primary;
-            let secondary = keyboard.secondary;
-
-            match slot {
-                KeyBindingSlot::KeyboardPrimary => {
-                    remove_lane_device_bindings(&mut bindings, lane, "keyboard");
-                    write_lane_keyboard_bindings(&mut bindings, lane, None, secondary.as_deref());
-                }
-                KeyBindingSlot::KeyboardSecondary => {
-                    remove_lane_device_bindings(&mut bindings, lane, "keyboard");
-                    write_lane_keyboard_bindings(&mut bindings, lane, primary.as_deref(), None);
-                }
-                KeyBindingSlot::Controller
-                | KeyBindingSlot::Controller1P
-                | KeyBindingSlot::Controller2P
-                | KeyBindingSlot::Midi => {
-                    write_lane_gamepad_bindings_for_device(&mut bindings, lane, slot.device(), &[]);
-                }
-            }
-        }
-        KeyBindingTarget::Scratch { lane, direction, slot } => match slot {
-            KeyBindingSlot::KeyboardPrimary | KeyBindingSlot::KeyboardSecondary => {
-                let mut keyboard = read_scratch_keyboard_slots(&bindings, lane);
-                keyboard.set(direction, slot, None);
-                write_scratch_keyboard_bindings(&mut bindings, lane, &keyboard);
-            }
-            KeyBindingSlot::Controller
-            | KeyBindingSlot::Controller1P
-            | KeyBindingSlot::Controller2P
-            | KeyBindingSlot::Midi => {
-                let mut gamepad =
-                    read_scratch_gamepad_slots_for_device(&bindings, lane, slot.device());
-                gamepad.set(direction, None);
-                write_scratch_gamepad_bindings_for_device(
-                    &mut bindings,
-                    lane,
-                    slot.device(),
-                    &gamepad,
-                );
-            }
-        },
-        KeyBindingTarget::Action { .. } => unreachable!("action binding is handled above"),
-    }
+    set_lane_target(&mut bindings, target, None);
 
     persist_bindings(input, key_mode, bindings)
 }
@@ -238,6 +133,25 @@ pub fn restore_play_binding_default(
     if matches!(target, KeyBindingTarget::Action { .. }) {
         restore_action_target_default(input, target);
         return Ok(());
+    }
+    // コントローラーと MIDI の行は、表示しているすべての割り当てを既定に置き換える。
+    if !target.slot().is_keyboard() {
+        let lane = lane_for_target(target);
+        let mut bindings = resolve_play_bindings_with_markers(input, key_mode)?;
+        let direction = match target {
+            KeyBindingTarget::Scratch { direction, .. } => Some(match direction {
+                ScratchDirection::Up => ScratchDirectionConfig::Up,
+                ScratchDirection::Down => ScratchDirectionConfig::Down,
+            }),
+            _ => None,
+        };
+        bindings.retain(|entry| {
+            !(entry.lane == Some(lane)
+                && device_matches(&entry.device, target.slot().device())
+                && !entry.control.is_empty()
+                && (direction.is_none() || entry.scratch == direction))
+        });
+        persist_bindings(input, key_mode, bindings)?;
     }
     let default_input = crate::config::play_input::default_profile_input();
     let defaults = resolve_play_bindings(&default_input, key_mode)?;
@@ -337,4 +251,26 @@ pub(super) fn ensure_play_mode_config(
         bindings: default_play_bindings(key_mode),
         ..Default::default()
     })
+}
+
+fn set_lane_target(
+    bindings: &mut Vec<BindingConfigEntry>,
+    target: KeyBindingTarget,
+    control: Option<&str>,
+) {
+    match target {
+        KeyBindingTarget::Key { lane, slot } if slot.is_keyboard() => {
+            set_lane_keyboard_binding(bindings, lane, slot, control);
+        }
+        KeyBindingTarget::Key { lane, slot } => {
+            set_lane_controller_binding(bindings, lane, slot.device(), control);
+        }
+        KeyBindingTarget::Scratch { lane, direction, slot } if slot.is_keyboard() => {
+            set_scratch_keyboard_binding(bindings, lane, direction, slot, control);
+        }
+        KeyBindingTarget::Scratch { lane, direction, slot } => {
+            set_scratch_controller_binding(bindings, lane, direction, slot.device(), control);
+        }
+        KeyBindingTarget::Action { .. } => unreachable!("action binding is handled by the caller"),
+    }
 }

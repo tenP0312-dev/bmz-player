@@ -154,8 +154,11 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                     );
                     !self.input.deliver_to_editor(event.physical_key, event.state, allowed)
                 } else {
-                    let allowed =
-                        !play_owns_keyboard_input || event.state == ElementState::Released;
+                    // 入力待ちの間の押下は割り当てに使い、画面の操作 (移動・決定) へ渡さない。
+                    let listening =
+                        self.ui.egui.as_ref().is_some_and(|ui| ui.key_config_listening());
+                    let allowed = (!play_owns_keyboard_input && !listening)
+                        || event.state == ElementState::Released;
                     if cfg!(windows) {
                         self.input.deliver_to_editor(event.physical_key, event.state, allowed);
                     }
@@ -377,6 +380,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                     self.select.slider_drag = SkinSliderDrag::Idle;
                     if let Some(egui) = self.ui.egui.as_mut() {
                         egui.cancel_key_config_listening();
+                        egui.release_key_config_inputs();
                         #[cfg(windows)]
                         egui.reset_raw_keys();
                     }

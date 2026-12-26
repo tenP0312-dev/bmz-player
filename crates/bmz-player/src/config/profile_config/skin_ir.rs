@@ -8,9 +8,12 @@ use crate::paths::AppPaths;
 /// スキン設定。スキンはプロファイルごとに切り替えられる。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SkinConfig {
-    /// 設定画面のスキンの見本を出さない。
+    /// 設定画面のスキンの見本を出す。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub hide_preview: bool,
+    pub show_preview: bool,
+    /// スキンのページで最後に選んだ画面の種類。空文字列や知らない値は選曲。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_target: String,
     /// Explicit per-entry grants. Legacy path strings alone grant no access.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub external_access: BTreeMap<String, SkinAccessGrant>,
@@ -446,7 +449,8 @@ impl SkinConfig {
 
     pub(super) fn persisted_eq(&self, other: &Self) -> bool {
         let Self {
-            hide_preview,
+            show_preview,
+            last_target,
             external_access,
             select,
             decide,
@@ -527,7 +531,8 @@ impl SkinConfig {
             course_result_files,
             history,
         } = self;
-        *hide_preview == other.hide_preview
+        *show_preview == other.show_preview
+            && *last_target == other.last_target
             && *external_access == other.external_access
             && *select == other.select
             && *decide == other.decide
@@ -909,8 +914,8 @@ impl ProfileConfig {
                 assist: AssistOptionConfig::default(),
                 guide_se: false,
                 note_retention: false,
-                ready_first_notes: false,
-                one_bass_input: false,
+                ready_first_notes: true,
+                one_bass_input: true,
                 session_mode: Some(SessionMode::Normal),
                 auto_play: false,
                 bga: default_bga_mode(),
@@ -974,7 +979,7 @@ impl ProfileConfig {
                 language: AppLocale::system_default().code().to_owned(),
                 theme: "default".to_string(),
                 scale_percent: 100,
-                show_fps: false,
+                show_fps: true,
                 confirm_on_exit: false,
                 ir_connect_hint: true,
             },
@@ -997,6 +1002,7 @@ impl ProfileConfig {
             select: SelectStateConfig::default(),
             statistics: StatisticsConfig::default(),
             daily_result: DailyResultConfig::default(),
+            video_export: VideoExportSettings::default(),
         }
     }
 }

@@ -32,6 +32,57 @@ pub(in crate::ui) enum SkinSlot {
 }
 
 impl SkinSlot {
+    pub(in crate::ui) const ALL: [Self; 19] = [
+        Self::Select,
+        Self::Decide,
+        Self::Title,
+        Self::ModeSelect,
+        Self::Play4,
+        Self::Play5,
+        Self::Play6,
+        Self::Play7,
+        Self::Play8,
+        Self::Play9,
+        Self::Play10,
+        Self::Play14,
+        Self::Play24,
+        Self::Play48,
+        Self::Battle5,
+        Self::Battle7,
+        Self::Battle24,
+        Self::Result,
+        Self::CourseResult,
+    ];
+
+    /// profile.toml に残す値。選曲（既定）は空文字列。
+    pub(in crate::ui) const fn code(self) -> &'static str {
+        match self {
+            Self::Select => "",
+            Self::Decide => "decide",
+            Self::Title => "title",
+            Self::ModeSelect => "mode_select",
+            Self::Play4 => "play4",
+            Self::Play5 => "play5",
+            Self::Play6 => "play6",
+            Self::Play7 => "play7",
+            Self::Play8 => "play8",
+            Self::Play9 => "play9",
+            Self::Play10 => "play10",
+            Self::Play14 => "play14",
+            Self::Play24 => "play24",
+            Self::Play48 => "play48",
+            Self::Battle5 => "battle5",
+            Self::Battle7 => "battle7",
+            Self::Battle24 => "battle24",
+            Self::Result => "result",
+            Self::CourseResult => "course_result",
+        }
+    }
+
+    pub(in crate::ui) fn from_code(code: &str) -> Self {
+        Self::ALL.into_iter().find(|slot| slot.code() == code).unwrap_or(Self::Select)
+    }
+
     /// locale を切り替えても egui の永続 widget ID が変わらないよう、
     /// i18n 前に ID へ使われていた日本語ラベルを固定 salt として維持する。
     pub(in crate::ui) const fn path_combo_id(self) -> &'static str {

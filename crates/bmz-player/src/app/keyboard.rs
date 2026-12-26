@@ -22,7 +22,7 @@ struct Boundary {
     scene: AppSceneKind,
     raw: bool,
     search: bool,
-    egui: Option<(KeyMode, KeyBindingTarget)>,
+    egui: Option<crate::ui::EguiKeyConfigSlot>,
     folder: Option<(KeyMode, KeyBindingTarget)>,
 }
 
@@ -459,6 +459,9 @@ impl WinitApp {
     }
 
     pub(super) fn prepare_keyboard(&mut self, event: &Stroke, synthetic: bool) -> bool {
+        if !event.repeat && !synthetic {
+            self.observe_key_config_input(&ControlInputEvent::keyboard(event));
+        }
         if event.state == ElementState::Released {
             if self.input.keyboard.captured.remove(&event.physical_key) {
                 return true;
@@ -479,11 +482,11 @@ impl WinitApp {
                 if synthetic || event.repeat || self.keyboard_held(event) {
                     return true;
                 }
-                if event.physical_key == PhysicalKey::Code(KeyCode::F1) {
+                // BMZ メニューの入力待ちは F1 も受け取り、メニューを開閉しない。
+                if event.physical_key == PhysicalKey::Code(KeyCode::F1)
+                    && self.select.key_config_edit.is_some()
+                {
                     self.cancel_key_config_edit();
-                    if let Some(ui) = &mut self.ui.egui {
-                        ui.cancel_key_config_listening();
-                    }
                     return false;
                 }
                 if self.capture_egui_key_config_keyboard(event) {

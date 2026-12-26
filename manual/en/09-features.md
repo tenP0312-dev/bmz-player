@@ -31,8 +31,8 @@ FREQ changes the playback speed of the whole song in semitone steps. 0 is normal
 
 You can change FREQ in any of these places:
 
-- **Settings → Play → Assist / Modifiers → Note Generation → FREQ** in the song list. On a keyboard, press **Enter** to edit the value, press **↑ / ↓** to adjust it, then press **Enter** to confirm.
-- **Assist** in Settings → **Gameplay**.
+- **Settings → Gameplay → During play → FREQ** in the song list. On a keyboard, press **Enter** to edit the value, press **↑ / ↓** to adjust it, then press **Enter** to confirm.
+- **During play** in Settings → **Gameplay**.
 - The detail panel of the experimental detail options. Turn on **Experimental detail options** in Settings → **Song Select** to use it with supported skins. On the song select screen, press **E1** to open the option panel, then press **E2** to switch to the detail panel. FREQ is the last item.
 - The pitch slider of an LR2 skin. If the skin has one, move the slider on the song select screen.
 
@@ -59,6 +59,8 @@ While the setting is off, or no camera is chosen, the camera is not opened. Whil
 Choose "Save video" on the result screen (the EXPORT VIDEO key in Key Config, or the controller E4 menu) to make a video from that play's replay. If you were using the hand camera, the footage recorded during play is overlaid on the video at the same position and size as in your hand camera settings. If you do not choose it, the recorded footage is discarded. Only normal single-song plays qualify (not autoplay, replays, courses, nonstop mixes, Arena or practice). If the replay is not in a slot yet, it is saved to a free slot first (when all four slots are taken, save the play to a slot yourself first).
 
 A video made with "Save video" ends with 5 seconds of your Result skin after play. The comparisons with your best and target are the ones shown on the result screen. Change the length, or leave the result screen out, with "Result seconds" and "Result screen" under "Tools → Video export".
+
+The resolution, file size and other choices under "Tools → Video export" are saved in your profile and used again the next time you start BMZ. "Save video" and EXPORT VIDEO use the same settings. At first, "File size" is "Discord Free (20 MB)" and "IR ranking" is on. To set a bitrate or use H.265 / AV1, set "File size" to "No limit".
 
 If the camera cannot be used (permission not granted, unplugged, or an unsupported size or frame rate), only the video disappears and the game continues. When the camera comes back, it appears again on its own.
 

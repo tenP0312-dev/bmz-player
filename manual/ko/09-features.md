@@ -31,8 +31,8 @@ Windows에서는 파일을 더블 클릭하거나 `bmz-player.exe` 위에 끌어
 
 FREQ는 다음 위치에서 바꿀 수 있습니다.
 
-- 선곡 목록의 **설정 → 플레이 → 어시스트 / 변형 → 노트 생성 → FREQ**. 키보드에서는 **Enter**로 편집을 시작하고 **↑ / ↓**로 값을 조절한 다음 **Enter**로 확정합니다.
-- 설정 → **플레이**의 'Assist'.
+- 선곡 목록의 **설정 → 플레이 → During play → FREQ**. 키보드에서는 **Enter**로 편집을 시작하고 **↑ / ↓**로 값을 조절한 다음 **Enter**로 확정합니다.
+- 설정 → **플레이**의 'During play'.
 - 실험적 상세 옵션의 상세 패널. 설정 → **곡 선택**의 '실험적 상세 옵션'을 켜면 지원하는 스킨에서 사용할 수 있습니다. 선곡 화면에서 **E1**을 눌러 옵션 패널을 열고 **E2**로 상세 패널로 전환하면, FREQ는 마지막 항목에 있습니다.
 - LR2 스킨의 피치 슬라이더. 스킨에 있으면 선곡 화면에서 슬라이더를 움직여 바꿀 수 있습니다.
 
@@ -59,6 +59,8 @@ FREQ는 다음 위치에서 바꿀 수 있습니다.
 Choose "Save video" on the result screen (the EXPORT VIDEO key in Key Config, or the controller E4 menu) to make a video from that play's replay. If you were using the hand camera, the footage recorded during play is overlaid on the video at the same position and size as in your hand camera settings. If you do not choose it, the recorded footage is discarded. Only normal single-song plays qualify (not autoplay, replays, courses, nonstop mixes, Arena or practice). If the replay is not in a slot yet, it is saved to a free slot first (when all four slots are taken, save the play to a slot yourself first).
 
 "Save video"로 만든 동영상은 플레이 화면 뒤에 설정 중인 리절트 스킨의 화면을 5초 이어 붙입니다. 자기 베스트·타깃 비교는 리절트에 표시된 값 그대로입니다. 길이를 바꾸거나 리절트를 빼려면 "도구 → 동영상 내보내기"의 "리절트 길이(초)", "리절트"를 사용합니다.
+
+"도구 → 동영상 내보내기"에서 고른 해상도와 파일 크기 등은 프로필에 저장되며 다음에 실행할 때도 사용합니다. "Save video"와 EXPORT VIDEO에도 같은 설정이 적용됩니다. 처음에는 "파일 크기"가 "Discord 무료 (20MB)", "IR 순위 목록"이 켜짐입니다. 비트레이트를 지정하거나 H.265 / AV1을 쓰려면 "파일 크기"를 "제한 없음"으로 설정하세요.
 
 카메라를 사용할 수 없을 때(권한이 없음, 연결이 끊김, 지원하지 않는 크기나 프레임 레이트)는 영상만 사라지고 게임은 계속됩니다. 다시 연결되면 자동으로 표시됩니다.
 

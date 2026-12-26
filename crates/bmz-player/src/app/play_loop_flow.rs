@@ -68,9 +68,15 @@ impl WinitApp {
         let stagefile_background = self.play.play_stagefile_loaded;
         let stagefile_image_size = self.play.play_stagefile_size;
         let backbmp_background = self.play.play_backbmp_loaded;
+        // Read every frame: the Play skin can be installed or reloaded at any time.
+        let ready_first_notes_skin = self
+            .renderer
+            .play_skin_document()
+            .is_some_and(|document| document.bmz_ready_first_notes);
         let Some(active_play) = &mut self.play.active_play else {
             return;
         };
+        active_play.running.gameplay.set_ready_first_notes_skin(ready_first_notes_skin);
 
         let advance_outcome =
             consume_running_play_snapshot(&mut active_play.running, play_elapsed_time);

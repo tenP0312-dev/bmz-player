@@ -31,8 +31,8 @@
 
 可以在以下位置更改 FREQ。
 
-- 选曲列表中的 **设置 → 游玩 → 辅助 / 谱面修改 → 音符生成 → FREQ**。使用键盘时，按 **Enter** 开始编辑，用 **↑ / ↓** 调整数值，再按 **Enter** 确认。
-- 设置 → **游玩** 的“Assist”。
+- 选曲列表中的 **设置 → 游玩 → During play → FREQ**。使用键盘时，按 **Enter** 开始编辑，用 **↑ / ↓** 调整数值，再按 **Enter** 确认。
+- 设置 → **游玩** 的“During play”。
 - 实验性详细选项的详细面板。在 设置 → **选曲** 中开启“实验性详细选项”后，可在支持的皮肤中使用。在选曲画面按 **E1** 打开选项面板，再按 **E2** 切换到详细面板，FREQ 位于最后一项。
 - LR2 皮肤的音高滑块。皮肤中有此滑块时，可在选曲画面拖动滑块更改。
 
@@ -59,6 +59,8 @@
 Choose "Save video" on the result screen (the EXPORT VIDEO key in Key Config, or the controller E4 menu) to make a video from that play's replay. If you were using the hand camera, the footage recorded during play is overlaid on the video at the same position and size as in your hand camera settings. If you do not choose it, the recorded footage is discarded. Only normal single-song plays qualify (not autoplay, replays, courses, nonstop mixes, Arena or practice). If the replay is not in a slot yet, it is saved to a free slot first (when all four slots are taken, save the play to a slot yourself first).
 
 用“保存视频”生成的视频，会在游玩画面之后接上 5 秒当前结算皮肤的画面。与个人最佳和目标的比较，与结算画面上显示的一致。要修改长度或不添加结算画面，请使用“工具 → 导出视频”中的“结算秒数”和“结算画面”。
+
+在“工具 → 导出视频”中选择的分辨率、文件大小等会保存到配置文件中，下次启动时继续使用。“Save video”和 EXPORT VIDEO 也使用同样的设置。最初的“文件大小”为“Discord 免费版（20MB）”，“IR 排名列表”为开启。要指定比特率或使用 H.265 / AV1 时，请将“文件大小”设为“不限制”。
 
 摄像头无法使用时（未授予权限、已拔出、不支持的大小或帧率），只有画面会消失，游戏继续。重新连接后会自动显示。
 

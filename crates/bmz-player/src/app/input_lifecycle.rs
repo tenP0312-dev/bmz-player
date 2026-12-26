@@ -143,6 +143,7 @@ impl WinitApp {
         self.cancel_key_config_edit();
         if let Some(ui) = &mut self.ui.egui {
             ui.cancel_key_config_listening();
+            ui.release_key_config_inputs();
             #[cfg(windows)]
             ui.reset_raw_keys();
         }

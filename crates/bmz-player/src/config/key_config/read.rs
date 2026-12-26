@@ -92,33 +92,6 @@ impl ScratchKeyboardSlots {
             ) => None,
         }
     }
-
-    pub(super) fn set(
-        &mut self,
-        direction: ScratchDirection,
-        slot: KeyBindingSlot,
-        control: Option<String>,
-    ) {
-        match (direction, slot) {
-            (ScratchDirection::Up, KeyBindingSlot::KeyboardPrimary) => self.up_primary = control,
-            (ScratchDirection::Down, KeyBindingSlot::KeyboardPrimary) => {
-                self.down_primary = control
-            }
-            (ScratchDirection::Up, KeyBindingSlot::KeyboardSecondary) => {
-                self.up_secondary = control
-            }
-            (ScratchDirection::Down, KeyBindingSlot::KeyboardSecondary) => {
-                self.down_secondary = control
-            }
-            (
-                _,
-                KeyBindingSlot::Controller
-                | KeyBindingSlot::Controller1P
-                | KeyBindingSlot::Controller2P
-                | KeyBindingSlot::Midi,
-            ) => {}
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -132,13 +105,6 @@ impl ScratchGamepadSlots {
         match direction {
             ScratchDirection::Up => self.up,
             ScratchDirection::Down => self.down,
-        }
-    }
-
-    pub(super) fn set(&mut self, direction: ScratchDirection, control: Option<String>) {
-        match direction {
-            ScratchDirection::Up => self.up = control,
-            ScratchDirection::Down => self.down = control,
         }
     }
 }
@@ -318,14 +284,6 @@ pub(super) fn has_lane_unassigned_marker(
     })
 }
 
-pub(super) fn remove_lane_device_bindings(
-    bindings: &mut Vec<BindingConfigEntry>,
-    lane: LaneConfig,
-    device: &str,
-) {
-    bindings.retain(|entry| !(device_matches(&entry.device, device) && entry.lane == Some(lane)));
-}
-
 /// そのスロットのデバイスに直接書かれた割り当て。1P / 2P は共通設定を含めない。
 /// 明示的な未割り当ての marker (`control = ""`) は含めない。
 pub(super) fn action_controls_for_slot(
@@ -400,17 +358,6 @@ pub(super) fn remove_action_exact_device_bindings(
 
 pub(super) fn is_side_specific_gamepad_device(device: &str) -> bool {
     crate::config::play_input::gamepad_player_index(device).is_some()
-}
-
-pub(super) fn remove_action_device_bindings(
-    input: &mut ProfileInputConfig,
-    action: InputActionConfig,
-    device: &str,
-) {
-    input
-        .ui
-        .bindings
-        .retain(|entry| !(device_matches(&entry.device, device) && entry.action == Some(action)));
 }
 
 pub(super) fn device_matches(entry_device: &str, requested_device: &str) -> bool {

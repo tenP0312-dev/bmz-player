@@ -39,7 +39,7 @@ A sample song is included for testing. Try selecting and playing it.
 - For 7 keys, the keys are **Z S X D C F V** and the turntable is **Left Shift / Left Ctrl**.
 - To quit, hold **Esc** at the top level of the song select screen. Inside a folder, each press of Esc closes the folder.
 
-Press **F1** to open the **BMZ Menu**. Pick an item from the list on the left to show its settings on the right. The list has nine tabs (Gameplay, Video, Audio, Input, Songs & Tables, Song Select, IR, Integrations, and System), plus Key Config, Skins, and Tools. Each tab is a single list divided by headings. The "Application-wide" or "Per profile" label next to a heading shows where those settings are saved.
+Press **F1** to open the **BMZ Menu**. Pick an item from the list on the left to show its settings on the right. The list has ten tabs (Gameplay, Hi-speed & lane, Video, Audio, Input, Songs & Tables, Song Select, IR, Integrations, and System), plus Key Config, Skins, and Tools. Each tab is a single list divided by headings. The "Application-wide" or "Per profile" label next to a heading shows where those settings are saved. Choose Tools, then switch between Chart downloads, Video export and the other tools at the top of the page.
 Settings are saved automatically when you change them, so there is no save button to press.
 
 ## 3. Register your song folders
@@ -96,11 +96,12 @@ E1 to E4 are extra buttons, similar to START and SELECT in beatoraja. They are u
 
 To change bindings, open Settings → **Key Config**.
 
-1. In **Target**, choose the key mode (such as 7K) or screen to change.
-2. In **Input Slot**, choose the keyboard or a controller.
-3. Press the button next to the action, then press the key or button you want to use.
+1. In the top row, choose the key mode (such as 7K).
+2. In the diagram, choose the button to bind (a key, turntable up / down, START or SELECT). E1–E4 and the Select and Play actions are listed below the diagram.
+3. Choose one of the eight slots, then press the key or button you want. Keyboard, controller and MIDI inputs are all accepted.
 
-Press Esc to cancel, or Delete / Backspace to remove a binding.
+The slot stays selected, so you can press again to change it. Delete (or Backspace, or **Empty this slot**) empties the slot, and Esc stops waiting. Esc, Enter, the arrow keys and F1–F12 cannot be assigned.
+Buttons you are holding light up in the diagram, so you can check the current bindings. **Restore defaults** and **Clear all** affect the keys and turntables of the selected key mode.
 If your controller does not respond, check that it is connected in Settings → **Input**.
 
 ## 6. Check the sound

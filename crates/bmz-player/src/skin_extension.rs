@@ -188,7 +188,7 @@ mod tests {
             LnScorePolicy::ForceHcn,
         ];
         for (index, (setting, score_policy)) in
-            LnPolicySetting::ORDER.into_iter().zip(score_policies).enumerate()
+            LnPolicySetting::ALL.into_iter().zip(score_policies).enumerate()
         {
             assert_eq!(ln_policy_setting_index(setting), index);
             assert_eq!(ln_score_policy_index(score_policy), index);

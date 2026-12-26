@@ -255,7 +255,7 @@ fn discover_ffmpeg(
     // Checked here so a missing encoder fails before the whole video is rendered.
     ensure!(
         options.max_size_mb.is_none() || encoder_listed(&encoders, "libx264"),
-        "--max-size needs an FFmpeg with libx264; install one (macOS: brew install ffmpeg) or specify --ffmpeg PATH"
+        "--max-size needs an FFmpeg with libx264; install one (macOS: brew install ffmpeg), specify --ffmpeg PATH, or set no file size limit"
     );
     let version = version.lines().next().unwrap_or_default().to_owned();
     Ok((version, encoders))

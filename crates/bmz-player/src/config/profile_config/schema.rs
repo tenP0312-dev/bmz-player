@@ -40,6 +40,8 @@ pub struct ProfileConfig {
     pub statistics: StatisticsConfig,
     #[serde(default)]
     pub daily_result: DailyResultConfig,
+    #[serde(default, skip_serializing_if = "VideoExportSettings::is_default")]
+    pub video_export: VideoExportSettings,
 }
 
 /// 終了時に出す「今日のリザルト」。
@@ -296,7 +298,8 @@ pub struct PlayDefaultsConfig {
     /// 一覧に無い id（プラグインの更新で消えたなど）は使わず、既定の種類で遊ぶ。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub plugin_gauge_kinds: BTreeMap<String, u16>,
-    #[serde(default)]
+    /// 保存済みの AUTO(CN) / AUTO(HCN) は AUTO(LN) として読みます。
+    #[serde(default, deserialize_with = "LnPolicySetting::deserialize_selectable")]
     pub ln_mode_policy: LnPolicySetting,
     /// Key-mode conversion applied before play. Unsupported source modes leave
     /// the chart unchanged and remain score-eligible.
@@ -362,7 +365,8 @@ pub struct PlayDefaultsConfig {
     #[serde(default)]
     pub ready_first_notes: bool,
     /// 決定画面の終わりに START (E1) と鍵盤を 1 つ押していると、通常の RANDOM の
-    /// 配置のうち元の 1 鍵のノーツをその鍵盤のレーンへ置く（ワンバス）。既定 OFF。
+    /// 配置のうち元の 1 鍵のノーツをその鍵盤のレーンへ置く（ワンバス）。
+    /// 新しく作るプロファイルは ON。項目が無い古いファイルは OFF で読む。
     #[serde(default)]
     pub one_bass_input: bool,
     /// 選曲画面で選んだセッション全体のモード。
@@ -837,7 +841,7 @@ pub const PLAY_EXIT_HOLD_MIN_MS: u32 = 0;
 pub const PLAY_EXIT_HOLD_MAX_MS: u32 = 5_000;
 
 pub fn default_play_exit_hold_ms() -> u32 {
-    1_000
+    300
 }
 
 pub fn default_bga_mode() -> BgaModeConfig {
@@ -1832,6 +1836,7 @@ impl ProfileConfig {
             select,
             statistics,
             daily_result,
+            video_export,
         } = self;
         let play_mode_eq = play_mode.len() == other.play_mode.len()
             && play_mode
@@ -1858,6 +1863,7 @@ impl ProfileConfig {
             && *select == other.select
             && *statistics == other.statistics
             && *daily_result == other.daily_result
+            && *video_export == other.video_export
     }
 }
 

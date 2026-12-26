@@ -1,6 +1,6 @@
 use crate::{
     cli::{self, Command},
-    config::profile_config::ProfileConfig,
+    config::profile_config::{ProfileConfig, VideoExportSettings},
     i18n::Localizer,
     ir::table::RianTableIdentity,
     paths::AppPaths,
@@ -28,6 +28,8 @@ mod page;
 #[derive(Default)]
 pub(crate) struct VideoExportPanel {
     values: HashMap<&'static str, String>,
+    /// 入力へ読み込んだプロファイルの id と、その保存値。
+    loaded: Option<(String, VideoExportSettings)>,
     /// 「ファイルサイズ」で「MB で指定」を選んでいる。
     custom_size: bool,
     profile: Option<String>,
@@ -268,6 +270,107 @@ impl VideoExportPanel {
         args
     }
 
+    /// プロファイルに保存した値を入力へ読み込む。同じプロファイルの同じ値なら、入力中の内容を残す。
+    fn sync(&mut self, paths: &AppPaths, profile: &ProfileConfig) {
+        if self
+            .loaded
+            .as_ref()
+            .is_some_and(|(id, saved)| *id == profile.id && *saved == profile.video_export)
+        {
+            return;
+        }
+        let saved = &profile.video_export;
+        self.loaded = Some((profile.id.clone(), saved.clone()));
+        for field in page::all_fields().filter(|field| field.is_saved()) {
+            let value = match field.flag {
+                "--max-size" => Some(&saved.max_size_mb),
+                flag => saved.options.get(&flag[2..]),
+            };
+            let value = value.filter(|value| field.accepts(value)).cloned().unwrap_or_else(|| {
+                if field.flag == "--max-size" {
+                    VideoExportSettings::default().max_size_mb
+                } else {
+                    String::new()
+                }
+            });
+            self.values.insert(field.flag, value);
+        }
+        // 「MB で指定」で数値が無いと出力できないため、既定へ戻す。
+        self.custom_size = saved.custom_size && cli::parse_max_size_mb(&saved.max_size_mb).is_ok();
+        let size = self.value("--max-size");
+        if saved.custom_size && !self.custom_size {
+            self.values.insert("--max-size", VideoExportSettings::default().max_size_mb);
+        } else if !size.is_empty() && !page::is_size_preset(size) {
+            self.custom_size = true;
+        }
+        self.ir_ranking = saved.ir_ranking;
+        self.metadata = saved.metadata;
+        self.battle = saved.battle;
+        self.profile = saved.profile.clone().filter(|id| {
+            crate::paths::resolve_profile_paths(paths, id)
+                .is_ok_and(|profile| profile.profile_toml.is_file())
+        });
+    }
+
+    /// 入力のうち、プロファイルに残す値。
+    fn settings(&self) -> VideoExportSettings {
+        let options = page::all_fields()
+            .filter(|field| field.is_saved() && field.flag != "--max-size")
+            .filter_map(|field| {
+                let value = self.values.get(field.flag).filter(|value| !value.trim().is_empty())?;
+                Some((field.flag[2..].to_owned(), value.clone()))
+            })
+            .collect();
+        VideoExportSettings {
+            max_size_mb: self.values.get("--max-size").cloned().unwrap_or_default(),
+            custom_size: self.custom_size,
+            ir_ranking: self.ir_ranking,
+            metadata: self.metadata,
+            battle: self.battle,
+            profile: self.profile.clone(),
+            options,
+        }
+    }
+
+    /// 画面で値が変わっていれば、プロファイルへ書き込む。ファイルへの保存は呼び出し側が行う。
+    fn store(&mut self, profile: &mut ProfileConfig) -> bool {
+        let settings = self.settings();
+        if settings == profile.video_export {
+            return false;
+        }
+        profile.video_export = settings.clone();
+        self.loaded = Some((profile.id.clone(), settings));
+        true
+    }
+
+    /// ファイルサイズの指定と同時に使えない指定がある項目の、案内のキー。
+    fn size_conflicts(&self) -> impl Iterator<Item = &'static str> {
+        let limited = !self.value("--max-size").is_empty();
+        [
+            (!self.value("--bitrate").is_empty(), "chart-tools-max-size-conflict-bitrate"),
+            (
+                matches!(self.value("--codec"), "h265" | "av1"),
+                "chart-tools-max-size-conflict-codec",
+            ),
+        ]
+        .into_iter()
+        .filter_map(move |(set, key)| (limited && set).then_some(key))
+    }
+
+    /// 出力を予約する前の入力の確認。
+    fn check_options(&self, profile: &ProfileConfig) -> Result<()> {
+        let text = Localizer::new(profile.ui.locale());
+        let conflicts: Vec<_> = self.size_conflicts().map(|key| text.text(key)).collect();
+        ensure!(conflicts.is_empty(), "{}", conflicts.join("\n"));
+        self.check_size_options()?;
+        for field in &page::FFMPEG_FIELDS {
+            if let Some(value) = self.values.get(field.flag) {
+                cli::parse_ffmpeg_args(field.flag, value)?;
+            }
+        }
+        Ok(())
+    }
+
     fn value(&self, flag: &str) -> &str {
         self.values.get(flag).map_or("", |value| value.trim())
     }
@@ -296,12 +399,8 @@ impl VideoExportPanel {
         inspect: bool,
     ) -> Result<()> {
         let chart = row.chart.as_ref().context("select a chart to export")?;
-        self.check_size_options()?;
-        for field in &page::FFMPEG_FIELDS {
-            if let Some(value) = self.values.get(field.flag) {
-                cli::parse_ffmpeg_args(field.flag, value)?;
-            }
-        }
+        self.sync(paths, profile);
+        self.check_options(profile)?;
         let output = output_path(paths, &self.output);
         let args = self.args(&profile.id, &output, inspect);
         let profile = self.export_profile(paths, profile)?;
@@ -340,12 +439,8 @@ impl VideoExportPanel {
         result_values: cli::ExportResultValues,
     ) -> Result<()> {
         ensure!((1..=4).contains(&replay_slot), "replay slot must be 1..4");
-        self.check_size_options()?;
-        for field in &page::FFMPEG_FIELDS {
-            if let Some(value) = self.values.get(field.flag) {
-                cli::parse_ffmpeg_args(field.flag, value)?;
-            }
-        }
+        self.sync(paths, profile);
+        self.check_options(profile)?;
         let output = output_path(paths, &self.output);
         let mut args = self.args(&profile.id, &output, false);
         // リプレイの出力はBATTLEと併用できない。
@@ -1317,6 +1412,238 @@ mod tests {
         form.custom_size = true;
         form.values.insert("--max-size", " ".into());
         assert!(form.check_size_options().is_err());
+    }
+
+    fn test_paths(root: &Path) -> AppPaths {
+        AppPaths::from_dirs(
+            root.join("res"),
+            root.join("data"),
+            root.join("cache"),
+            root.join("logs"),
+        )
+    }
+
+    fn test_profile(id: &str) -> ProfileConfig {
+        ProfileConfig::new_default(id, "Video export", 0)
+    }
+
+    /// 画面を1フレーム描いて、プロファイルが書き換わったかを返す。
+    fn show_page(
+        panel: &mut VideoExportPanel,
+        paths: &AppPaths,
+        profile: &mut ProfileConfig,
+    ) -> bool {
+        let mut changed = false;
+        let _ = egui::Context::default().run_ui(Default::default(), |ui| {
+            changed |= panel.show(
+                ui,
+                None,
+                paths,
+                profile,
+                &Clone::clone,
+                &mut crate::ui::ProfileSummariesCache::default(),
+                Localizer::new(crate::i18n::AppLocale::En),
+            );
+        });
+        changed
+    }
+
+    #[test]
+    fn untouched_page_limits_the_size_and_fetches_the_ir_ranking_without_writing() {
+        let root = tempfile::tempdir().unwrap();
+        let mut profile = test_profile("default");
+        let mut panel = VideoExportPanel::default();
+        assert!(!show_page(&mut panel, &test_paths(root.path()), &mut profile));
+        assert!(profile.video_export.is_default());
+        let args = panel.args("default", Path::new("a.mp4"), false);
+        assert!(args.contains(&"--max-size=20".into()), "{args:?}");
+        assert!(args.contains(&"--ir-ranking".into()), "{args:?}");
+        // 既定のままの設定は profile.toml に書かない。
+        assert!(!toml::to_string(&profile).unwrap().contains("video_export"));
+        // 画面の既定だけで、CLI の既定は変えない。
+        let Command::Export(cli) = cli::parse_command(["export", "video", "chart.bms"]).unwrap()
+        else {
+            panic!("expected export");
+        };
+        assert_eq!((cli.max_size_mb, cli.ir_ranking), (None, false));
+    }
+
+    #[test]
+    fn saved_settings_return_after_reloading_the_profile_without_chart_values() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = test_paths(root.path());
+        let path = root.path().join("profile.toml");
+        let mut profile = test_profile("default");
+        let mut panel = VideoExportPanel::default();
+        show_page(&mut panel, &paths, &mut profile);
+        for (flag, value) in [
+            ("--resolution", "1280x720"),
+            ("--fps", "30"),
+            ("--codec", "h264"),
+            ("--encoder", "software"),
+            ("--max-size", "33"),
+            ("--result", "off"),
+            ("--result-seconds", "8"),
+            ("--arrange", "mirror"),
+            ("--hispeed", "2.5"),
+            ("--ffmpeg-mux-args", "-metadata title=x"),
+            ("--replay-slot", "2"),
+            ("--seed", "42"),
+        ] {
+            panel.values.insert(flag, value.into());
+        }
+        panel.custom_size = true;
+        panel.output = "song.mp4".into();
+        panel.overwrite = true;
+        panel.metadata = true;
+        panel.battle = true;
+        panel.ir_ranking = false;
+        assert!(show_page(&mut panel, &paths, &mut profile));
+        // 同じ内容のフレームは、書き換えない。
+        assert!(!show_page(&mut panel, &paths, &mut profile));
+        crate::config::save::save_profile_config(&path, &profile).unwrap();
+
+        let mut loaded = crate::config::load::load_profile_config(&path).unwrap();
+        assert_eq!(loaded.video_export, profile.video_export);
+        let mut restarted = VideoExportPanel::default();
+        assert!(!show_page(&mut restarted, &paths, &mut loaded));
+        assert_eq!(restarted.settings(), panel.settings());
+        assert_eq!(restarted.value("--hispeed"), "2.5");
+        assert!(restarted.custom_size && restarted.metadata && restarted.battle);
+        assert!(!restarted.ir_ranking);
+        for flag in ["--replay-slot", "--seed"] {
+            assert_eq!(restarted.value(flag), "", "{flag}");
+        }
+        assert_eq!(restarted.output, "");
+        assert!(!restarted.overwrite);
+
+        // 「指定なし」も、既定の 20MB に戻らず残る。
+        restarted.values.insert("--max-size", String::new());
+        restarted.custom_size = false;
+        assert!(show_page(&mut restarted, &paths, &mut loaded));
+        crate::config::save::save_profile_config(&path, &loaded).unwrap();
+        let mut again = crate::config::load::load_profile_config(&path).unwrap();
+        let mut panel = VideoExportPanel::default();
+        show_page(&mut panel, &paths, &mut again);
+        assert_eq!(panel.value("--max-size"), "");
+    }
+
+    #[test]
+    fn broken_saved_values_fall_back_to_the_defaults() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = test_paths(root.path());
+        let path = root.path().join("profile.toml");
+        let mut text = toml::to_string(&test_profile("default")).unwrap();
+        text.push_str(
+            r#"
+[video_export]
+max_size_mb = "huge"
+custom_size = true
+ir_ranking = "yes"
+metadata = 3
+profile = "deleted"
+
+[video_export.options]
+encoder = "gone-encoder"
+codec = "vp9"
+fps = "0"
+resolution = 1080
+bitrate = "fast"
+result = "maybe"
+ffmpeg-mux-args = "-y"
+unknown-option = "1"
+seed = "7"
+arrange = "mirror"
+"#,
+        );
+        std::fs::write(&path, &text).unwrap();
+        let mut profile = crate::config::load::load_profile_config(&path).unwrap();
+        let mut panel = VideoExportPanel::default();
+        show_page(&mut panel, &paths, &mut profile);
+        let expected = VideoExportSettings {
+            options: [("arrange".to_owned(), "mirror".to_owned())].into(),
+            ..Default::default()
+        };
+        assert_eq!(panel.settings(), expected);
+        assert_eq!(profile.video_export, expected);
+        assert_eq!(panel.value("--seed"), "");
+
+        // 項目がテーブルでなくても、プロファイルは読める。
+        let mut text = toml::to_string(&test_profile("default")).unwrap();
+        text.insert_str(0, "video_export = 5\n");
+        std::fs::write(&path, text).unwrap();
+        let profile = crate::config::load::load_profile_config(&path).unwrap();
+        assert!(profile.video_export.is_default());
+    }
+
+    #[test]
+    fn switching_profiles_replaces_the_saved_inputs() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = test_paths(root.path());
+        let mut first = test_profile("first");
+        let mut second = test_profile("second");
+        second.video_export.options.insert("fps".into(), "120".into());
+        let mut panel = VideoExportPanel::default();
+        show_page(&mut panel, &paths, &mut first);
+        panel.values.insert("--fps", "30".into());
+        panel.output = "kept.mp4".into();
+        show_page(&mut panel, &paths, &mut first);
+        assert!(!show_page(&mut panel, &paths, &mut second));
+        assert_eq!(panel.value("--fps"), "120");
+        assert_eq!(panel.output, "kept.mp4");
+        assert!(!show_page(&mut panel, &paths, &mut first));
+        assert_eq!(panel.value("--fps"), "30");
+    }
+
+    #[test]
+    fn shortcut_and_result_video_use_the_saved_settings_before_the_page_is_opened() {
+        let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+        let mut profile = test_profile("default");
+        profile.video_export.options.insert("fps".into(), "30".into());
+        let mut panel = VideoExportPanel::new(|| {});
+        panel.active = Some(ActiveExport { sha256: [1; 32], title: "Busy".into(), inspect: false });
+        let start = |panel: &mut VideoExportPanel, profile: &ProfileConfig| {
+            panel.start_result_video(
+                [2; 32],
+                "Second".into(),
+                String::new(),
+                &data.paths,
+                profile,
+                1,
+                None,
+                None,
+                Default::default(),
+            )
+        };
+        start(&mut panel, &profile).unwrap();
+        for expected in ["--fps=30", "--max-size=20", "--ir-ranking"] {
+            assert!(panel.pending[0].args.iter().any(|arg| arg == expected), "{expected}");
+        }
+
+        // 衝突する指定は、キューへ入れずに画面の言語で理由を返す。
+        profile.video_export.options.insert("bitrate".into(), "8000".into());
+        profile.ui.set_locale(crate::i18n::AppLocale::Ja);
+        let error = start(&mut panel, &profile).unwrap_err().to_string();
+        assert!(error.contains("ビットレートを空欄"), "{error}");
+        assert_eq!(panel.pending.len(), 1);
+    }
+
+    #[test]
+    fn conflicting_size_settings_name_what_to_remove() {
+        let mut panel = VideoExportPanel::default();
+        panel.values.insert("--bitrate", "8000".into());
+        panel.values.insert("--codec", "h265".into());
+        assert_eq!(panel.size_conflicts().count(), 0);
+        panel.values.insert("--max-size", "20".into());
+        assert_eq!(
+            panel.size_conflicts().collect::<Vec<_>>(),
+            ["chart-tools-max-size-conflict-bitrate", "chart-tools-max-size-conflict-codec"]
+        );
+        for locale in crate::i18n::AppLocale::SUPPORTED {
+            for key in panel.size_conflicts() {
+                assert_ne!(Localizer::new(locale).text(key), key, "{}", locale.code());
+            }
+        }
     }
 
     #[test]

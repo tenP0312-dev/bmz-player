@@ -19,13 +19,11 @@ KaleidBeat拡張のHLNの扱いは[HLN（KaleidBeat拡張）](#hlnkaleidbeat拡�
 設定値:
 
 - `auto_ln`
-- `auto_cn`
-- `auto_hcn`
 - `force_ln`
 - `force_cn`
 - `force_hcn`
 
-`auto_*`は譜面の明示LN種別を尊重し、未定義LNだけをユーザー設定の種別として解釈します。
+`auto_ln`は譜面の明示LN種別を尊重し、未定義LNだけをLNとして解釈します。
 `force_*`は譜面の明示LN種別に関係なく、指定した種別としてプレイします。
 
 ### HLN（KaleidBeat拡張）
@@ -52,6 +50,20 @@ BMSフォルダスキャン時に、各譜面のlong note構成を`library.db`�
 BMZ内部では`ChartLnProfile`として扱います。
 
 `#LNMODE`が明示されていないBMSのlong noteはundefined LNとします。
+### AUTO(CN) / AUTO(HCN)
+
+AUTO(CN) / AUTO(HCN)は設定では選べません。BMZ メニュー、選曲の設定フォルダ、選曲中の切り替え、
+スキンのボタンは、AUTO(LN) → FORCE(LN) → FORCE(CN) → FORCE(HCN)の順に切り替えます。
+保存済みの`ln_mode_policy = "auto_cn"` / `"auto_hcn"`は、読み込みでAUTO(LN)にします。
+
+次の場面では`AutoCn` / `AutoHcn`を引き続き使い、過去の記録はそのまま読めます。
+
+- score policy（score DBの保存キー、IR、リプレイ）
+- コースの制約が未定義LNの種別を決める場合
+- beatorajaからのスコア・リプレイの取り込み
+
+下の表の`auto_cn` / `auto_hcn`の列は、これらの場面で使います。
+
 `#LNMODE`が明示されているBMSのlong noteは、そのモードのdefined LN/CN/HCNとします。
 `#LNMODE`の値は整数として読むため、`01`と`1`は同じ指定です（詳細は[kaleid.md](kaleid.md)）。
 

@@ -59,8 +59,10 @@ use crate::config::app_config::{
     InternalResolutionModeConfig, ObsConfig, PathEntry, WindowMode,
 };
 use crate::config::app_settings_registry::{AppSettingsChoices, AppSettingsEntryId};
+#[cfg(test)]
+use crate::config::key_config::KeyBindingSlot;
 use crate::config::key_config::{
-    KeyBindingSlot, KeyBindingTarget, KeyConfigDeviceKind, apply_play_binding, clear_play_binding,
+    KeyBindingTarget, KeyConfigDeviceKind, apply_play_binding, clear_play_binding,
 };
 use crate::config::load::load_profile_config_with_skin_paths;
 use crate::config::play::{
@@ -175,10 +177,10 @@ use crate::table_cmd::{TableFetchOutcome, TableFetchReport};
 use crate::ui::{
     COURSE_EDITOR_CHART_LIMIT, ChartTitles, CourseEditorAction, CourseEditorChart,
     CourseEditorData, CourseEditorResult, DebugInfo, EguiKeyConfigAction, EguiKeyConfigInput,
-    EguiKeyConfigSection, EguiLayer, EguiRunContext, SceneSkinDefs, SelectCourseBuilderAction,
-    SelectCourseBuilderData, SkinCandidate, SkinCandidateOrigin, SkinCatalog, SkinConfigMeta,
-    SkinLoadErrorMeta, SkinReloadRequest, SongImportMode, SongImportRequest, SongScanRequest,
-    UpdateDialog, UpdateDialogAction,
+    EguiLayer, EguiRunContext, SceneSkinDefs, SelectCourseBuilderAction, SelectCourseBuilderData,
+    SkinCandidate, SkinCandidateOrigin, SkinCatalog, SkinConfigMeta, SkinLoadErrorMeta,
+    SkinReloadRequest, SongImportMode, SongImportRequest, SongScanRequest, UpdateDialog,
+    UpdateDialogAction,
 };
 use crate::update::{DownloadedUpdate, UpdateAssetKind, UpdateCandidate};
 use crate::window_config::{describe_monitors, resolve_monitor};

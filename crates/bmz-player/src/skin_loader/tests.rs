@@ -143,6 +143,8 @@ mod play_layer_order;
 mod pm_chara;
 #[path = "tests/qwilight.rs"]
 mod qwilight;
+#[path = "tests/ready_first_notes.rs"]
+mod ready_first_notes;
 #[path = "tests/select_mode_index.rs"]
 mod select_mode_index;
 #[path = "tests/starseeker_result.rs"]

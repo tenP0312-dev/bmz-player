@@ -1080,7 +1080,7 @@ impl Default for AppConfig {
                 gamepad_backend: GamepadBackendKind::Gilrs,
                 keyboard_enabled: true,
                 gamepad_enabled: true,
-                accept_unfocused_input: false,
+                accept_unfocused_input: true,
                 gamepad_slot_device_ids: [None, None],
                 gamepad_slot_gilrs_ids: default_gamepad_slot_gilrs_ids(),
                 gamepad_slot_runtime_device_ids: [None, None],

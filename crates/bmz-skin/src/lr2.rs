@@ -84,6 +84,8 @@ struct Header {
     playstart: i32,
     judgetimer: i32,
     finishmargin: i32,
+    /// `#BMZ_READY_FIRST_NOTES` (BMZ extension).
+    ready_first_notes: bool,
     builtin_options: [bool; 4],
     options: Vec<CustomOption>,
     files: Vec<CustomFile>,
@@ -117,6 +119,7 @@ impl Default for Header {
             playstart: 0,
             judgetimer: 1,
             finishmargin: 0,
+            ready_first_notes: false,
             builtin_options: [true; 4],
             options: Vec::new(),
             files: Vec::new(),

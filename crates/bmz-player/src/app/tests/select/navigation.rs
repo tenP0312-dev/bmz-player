@@ -37,6 +37,7 @@ fn folder_navigation_locks_input_and_reissues_refresh_after_cancel() {
             device: "gamepad".into(),
             control: "Button24".into(),
             keyboard_slot: None,
+            slot: None,
             lane: Some(LaneConfig::Key4),
             action: None,
             scratch: None,

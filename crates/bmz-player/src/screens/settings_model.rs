@@ -11,7 +11,7 @@ use crate::config::key_config::{
 };
 use crate::config::profile_config::ProfileConfig;
 use crate::config::settings_catalog::{
-    CatalogId, SettingsHeading, SettingsScope, SettingsTab, entries_under,
+    ASSIST_GROUP_LABEL_KEY, CatalogId, SettingsHeading, SettingsScope, SettingsTab, entries_under,
 };
 use crate::config::settings_registry::{SettingsEntryId, format_settings_value};
 use crate::i18n::{AppLocale, Localizer};
@@ -23,6 +23,7 @@ use crate::ui::{Lr2SkinItemChoices, Lr2SkinTarget};
 pub const CONFIG_ROOT_PATH: &str = "bmz-settings:";
 const CONFIG_TAB_PREFIX: &str = "bmz-settings:tab:";
 const CONFIG_HEADING_PREFIX: &str = "bmz-settings:heading:";
+const CONFIG_ASSIST_PATH: &str = "bmz-settings:assist";
 const CONFIG_PROFILE_PATH: &str = "bmz-settings:profile";
 const CONFIG_SKIN_PATH: &str = "bmz-settings:skin";
 const CONFIG_SKIN_PREFIX: &str = "bmz-settings:skin:";
@@ -43,6 +44,8 @@ pub enum SettingsPath<'a> {
     Root,
     Tab(SettingsTab),
     Heading(SettingsHeading),
+    /// 「プレイオプション」の中の「アシスト」。
+    Assist,
     Profile,
     Skin,
     SkinSlot(Lr2SkinTarget),
@@ -71,6 +74,7 @@ pub fn parse_settings_path(path: &str) -> Option<SettingsPath<'_>> {
     match rest {
         "" => Some(SettingsPath::Root),
         "profile" => Some(SettingsPath::Profile),
+        "assist" => Some(SettingsPath::Assist),
         "skin" => Some(SettingsPath::Skin),
         _ if let Some(key) = rest.strip_prefix("tab:") => {
             Some(SettingsTab::from_key(key).map_or(SettingsPath::Unknown(rest), SettingsPath::Tab))
@@ -115,6 +119,14 @@ fn settings_path_names(path: &str, locale: AppLocale) -> Vec<String> {
         Some(SettingsPath::Tab(t)) => vec![tab(t)],
         Some(SettingsPath::Heading(heading)) => {
             vec![tab(heading.tab()), text.text(heading.label_key())]
+        }
+        Some(SettingsPath::Assist) => {
+            let heading = SettingsHeading::PlayOptions;
+            vec![
+                tab(heading.tab()),
+                text.text(heading.label_key()),
+                text.text(ASSIST_GROUP_LABEL_KEY),
+            ]
         }
         Some(SettingsPath::Profile) => {
             vec![tab(SettingsTab::System), text.text("settings-category-profile")]
@@ -173,6 +185,7 @@ pub fn settings_folder_name_for_locale(path: &str, locale: AppLocale) -> String 
 fn folder_scope(path: &str) -> Option<SettingsScope> {
     match parse_settings_path(path)? {
         SettingsPath::Heading(heading) => Some(heading.scope()),
+        SettingsPath::Assist => Some(SettingsHeading::PlayOptions.scope()),
         SettingsPath::LibrarySongs
         | SettingsPath::LibraryTables
         | SettingsPath::LibraryDownloads
@@ -492,10 +505,23 @@ pub fn load_settings_items_for_config(
             items.push(SelectItem::AdvancedSettings);
             items
         }
+        // 見出しが大見出しと同じ1つだけのタブは、開くと項目が直接並ぶ。
+        Some(SettingsPath::Tab(SettingsTab::HispeedLane)) => {
+            heading_items(SettingsHeading::HispeedLane, locale, app_config, profile_config, extras)
+        }
         Some(SettingsPath::Tab(tab)) => tab_items(tab, locale, app_config, profile_config),
         Some(SettingsPath::Heading(heading)) => {
             heading_items(heading, locale, app_config, profile_config, extras)
         }
+        Some(SettingsPath::Assist) => entries_under(SettingsHeading::PlayOptions)
+            .filter(|entry| entry.folder && entry.assist)
+            .filter_map(|entry| match entry.id {
+                CatalogId::Profile(entry_id) => {
+                    Some(SelectItem::Config(ConfigSelectRow { entry_id }))
+                }
+                CatalogId::App(_) => None,
+            })
+            .collect(),
         Some(SettingsPath::Profile) => profile_items(locale, profile_config, extras),
         Some(SettingsPath::Skin) => skin_folder_items(locale),
         Some(SettingsPath::SkinSlot(target)) => {
@@ -616,7 +642,7 @@ fn heading_items(
     let text = Localizer::new(locale);
     let preset = profile_config.lane.hispeed_config();
     let mut items = Vec::new();
-    for entry in entries_under(heading).filter(|entry| entry.folder) {
+    for entry in entries_under(heading).filter(|entry| entry.folder && !entry.assist) {
         match entry.id {
             CatalogId::Profile(SettingsEntryId::RuleMode) => {
                 // 判定プラグインは「プラグイン」モードで選ぶ（Issue #143）。ここは内蔵ルールだけ。
@@ -639,6 +665,10 @@ fn heading_items(
         }
     }
     match heading {
+        SettingsHeading::PlayOptions => items.push(settings_folder(
+            CONFIG_ASSIST_PATH,
+            scoped_name(text, ASSIST_GROUP_LABEL_KEY, heading.scope()),
+        )),
         SettingsHeading::AudioOutput => items.push(SelectItem::ApplyAudioSettings),
         SettingsHeading::InputDevices => items.extend(controller_rows(locale, app_config, extras)),
         _ => {}
@@ -920,7 +950,7 @@ mod tests {
     #[test]
     fn settings_root_lists_the_catalog_tabs_then_keys_and_skin() {
         let items = load_settings_items(CONFIG_ROOT_PATH);
-        // close + 9 tabs + key bindings + skin + advanced settings
+        // close + 10 tabs + key bindings + skin + advanced settings
         assert_eq!(items.len(), 1 + SettingsTab::ALL.len() + 3);
         assert!(matches!(items.first(), Some(SelectItem::SettingsClose)));
         assert!(matches!(
@@ -940,7 +970,7 @@ mod tests {
             SelectItem::Folder { name, .. } if name == "Gameplay"
         ));
         assert!(matches!(
-            &english[10],
+            &english[11],
             SelectItem::Folder { path, .. } if path == CONFIG_KEYS_PATH
         ));
         assert_eq!(
@@ -985,7 +1015,14 @@ mod tests {
 
     #[test]
     fn settings_tab_folders_list_their_headings_in_catalog_order() {
+        // 「ハイスピード・レーン」は、開くと項目が直接並ぶ。
+        let hispeed = load_settings_items(&tab_path(SettingsTab::HispeedLane));
+        assert_eq!(config_ids(&hispeed), config_ids(&items_of(SettingsHeading::HispeedLane)),);
+        assert!(config_ids(&hispeed).contains(&SettingsEntryId::HsFix));
         for tab in SettingsTab::ALL {
+            if tab == SettingsTab::HispeedLane {
+                continue;
+            }
             let items = load_settings_items(&tab_path(tab));
             assert!(matches!(items.first(), Some(SelectItem::SettingsBack)));
             let headings: Vec<_> = items
@@ -1052,8 +1089,9 @@ mod tests {
                     _ => None,
                 })
                 .collect();
+            // 「アシスト」は下のフォルダにある（別のテストで確かめる）。
             let mut expected: Vec<CatalogId> = entries_under(*heading)
-                .filter(|entry| entry.folder)
+                .filter(|entry| entry.folder && !entry.assist)
                 .map(|entry| entry.id)
                 .collect();
             if *heading == SettingsHeading::Judge {
@@ -1489,7 +1527,20 @@ mod tests {
             SelectItem::SettingsChoice(row) if row.target == SettingsChoiceTarget::Judge
         )));
         assert!(!config_ids(&judge).contains(&SettingsEntryId::RuleMode));
-        assert!(config_ids(&items_of(SettingsHeading::Gauge)).contains(&SettingsEntryId::Gauge));
+        let options = config_ids(&items_of(SettingsHeading::PlayOptions));
+        for id in [
+            SettingsEntryId::Gauge,
+            SettingsEntryId::GaugeAutoShift,
+            SettingsEntryId::BottomShiftableGauge,
+            SettingsEntryId::Random,
+            SettingsEntryId::Random2,
+            SettingsEntryId::DoubleOption,
+            SettingsEntryId::Target,
+            SettingsEntryId::Ghost2Target,
+            SettingsEntryId::Ghost3Target,
+        ] {
+            assert!(options.contains(&id), "{id:?}");
+        }
         let layout = config_ids(&items_of(SettingsHeading::Layout));
         for id in [
             SettingsEntryId::LnModePolicy,
@@ -1508,7 +1559,16 @@ mod tests {
 
     #[test]
     fn settings_assist_heading_lists_every_assist_field() {
-        let assist = config_ids(&items_of(SettingsHeading::Assist));
+        // 「プレイオプション」の中のフォルダにまとまる。
+        assert!(items_of(SettingsHeading::PlayOptions).iter().any(|item| matches!(
+            item,
+            SelectItem::Folder { path, .. } if path == CONFIG_ASSIST_PATH
+        )));
+        assert_eq!(
+            settings_breadcrumb_for_locale(CONFIG_ASSIST_PATH, AppLocale::En),
+            "Settings > Gameplay > Play options > Assist"
+        );
+        let assist = config_ids(&load_settings_items(CONFIG_ASSIST_PATH));
         let mut expected = SettingsEntryId::ASSIST_ENTRIES.to_vec();
         expected.extend(SettingsEntryId::ASSIST_NOTE_ENTRIES);
         expected.extend(SettingsEntryId::ASSIST_JUDGE_ENTRIES);
@@ -1622,6 +1682,7 @@ mod tests {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
+            expected.push(SettingsEntryId::HsFix);
             expected.extend(common);
             expected.extend(SettingsEntryId::HISPEED_8K_ENTRIES);
             assert_eq!(actual, expected, "{preset:?}");

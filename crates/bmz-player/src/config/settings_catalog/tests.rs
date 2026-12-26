@@ -112,3 +112,29 @@ fn description_keys_are_not_shared_between_different_entries() {
         }
     }
 }
+
+/// 大見出しと見出しの割り当て（Issue #326）。
+#[test]
+fn play_settings_are_split_as_agreed() {
+    let heading_of = |id| {
+        CATALOG
+            .iter()
+            .find(|entry| entry.id == CatalogId::Profile(id))
+            .map(|entry| (entry.heading, entry.assist))
+            .unwrap()
+    };
+    for id in SettingsEntryId::ASSIST_ENTRIES
+        .iter()
+        .chain(SettingsEntryId::ASSIST_NOTE_ENTRIES)
+        .chain(SettingsEntryId::ASSIST_JUDGE_ENTRIES)
+        .copied()
+    {
+        if !matches!(id, SettingsEntryId::Freq | SettingsEntryId::FreqAudio) {
+            assert_eq!(heading_of(id), (SettingsHeading::PlayOptions, true), "{id:?}");
+        }
+    }
+    assert_eq!(heading_of(SettingsEntryId::HsFix), (SettingsHeading::HispeedLane, false));
+    assert_eq!(heading_of(SettingsEntryId::LnModePolicy), (SettingsHeading::Layout, false));
+    assert_eq!(SettingsHeading::HispeedLane.tab(), SettingsTab::HispeedLane);
+    assert_eq!(SettingsHeading::ALL.first(), Some(&SettingsHeading::PlayOptions));
+}

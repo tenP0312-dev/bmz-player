@@ -138,6 +138,7 @@ fn project(
     snapshot.lane_cover = lane_cover;
     let mut clock = ProjectionClock::default();
     pool[0].project(&mut snapshot, TimeUs(now), &mut clock);
+    pool[0].apply_ready_first_notes(&mut snapshot);
     snapshot
 }
 

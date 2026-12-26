@@ -126,10 +126,10 @@ impl SettingsPage {
         matches!(self, Self::CourseEditor | Self::NonstopEditor | Self::VideoExport | Self::Debug)
     }
 
-    /// 入力をその場で保存するページ。コース作成は「保存」で保存し、
-    /// 動画出力の入力は BMZ Player の終了まで保持するだけなので、自動保存の案内を出さない。
+    /// 入力をその場で保存するページ。コース作成とノンストップミックスは「保存」で保存するので、
+    /// 自動保存の案内を出さない。
     fn saves_automatically(self) -> bool {
-        !matches!(self, Self::CourseEditor | Self::NonstopEditor | Self::VideoExport)
+        !matches!(self, Self::CourseEditor | Self::NonstopEditor)
     }
 
     /// 「ツール」の中で切り替えるページ（左から順）。

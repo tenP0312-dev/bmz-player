@@ -95,6 +95,10 @@ pub struct GameplayClient {
     latest_frame: Option<Arc<FrameOutput<RenderSnapshot>>>,
     projection: Option<Arc<PlayfieldProjection>>,
     projection_clock: ProjectionClock,
+    /// Whether the installed Play skin declares READY first-notes support. The app sets
+    /// it before each poll, because the skin can finish loading after the chart or be
+    /// reloaded during the play.
+    ready_first_notes_skin: bool,
     /// 表示されるまでの遅れの推定値（µs）。描画の時刻にだけ足し、gameplay の時計は変えない。
     present_latency_us: i64,
     snapshot_diagnostics: Box<SnapshotDiagnostics>,
@@ -116,6 +120,7 @@ impl GameplayClient {
             latest_frame: None,
             projection: None,
             projection_clock: ProjectionClock::default(),
+            ready_first_notes_skin: false,
             present_latency_us: 0,
             snapshot_diagnostics: Box::default(),
             result: None,
@@ -306,6 +311,10 @@ impl GameplayClient {
         self.present_latency_us
     }
 
+    pub fn set_ready_first_notes_skin(&mut self, supported: bool) {
+        self.ready_first_notes_skin = supported;
+    }
+
     pub fn poll(&mut self) -> Option<FrameOutput<RenderSnapshot>> {
         let worker = self.worker.as_ref()?;
         worker.snapshot_requested.store(true, Ordering::Release);
@@ -327,11 +336,15 @@ impl GameplayClient {
         let mut frame = self.latest_frame.as_deref()?.clone();
         let published_time = frame.render_snapshot.time;
         let now = self.session.audio_clock.now();
-        self.projection.as_ref()?.project(
+        let projection = self.projection.as_ref()?;
+        projection.project(
             &mut frame.render_snapshot,
             crate::present_latency::compensated_time(now, self.present_latency_us),
             &mut self.projection_clock,
         );
+        if self.ready_first_notes_skin {
+            projection.apply_ready_first_notes(&mut frame.render_snapshot);
+        }
         self.snapshot_diagnostics.record(
             self.generation,
             now,

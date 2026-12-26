@@ -67,7 +67,7 @@ fn select_skin_event_state_cycles_supported_mode_filters() {
     assert_eq!(SelectSort::Title.previous(), SelectSort::Bp);
     assert_eq!(
         crate::ln_policy::LnPolicySetting::AutoLn.next(),
-        crate::ln_policy::LnPolicySetting::AutoCn
+        crate::ln_policy::LnPolicySetting::ForceLn
     );
     assert_eq!(
         crate::ln_policy::LnPolicySetting::AutoLn.previous(),

@@ -116,6 +116,12 @@ If an enabled cover is set to 0, it is set to 150 (15% of the lane) when play st
 
 Turn on **Adjust HS to the current BPM when lane cover changes** to keep the green number the same when you move a cover.
 
+## First notes during READY
+
+During READY, before the song starts, the first notes to hit are shown at the top of the lanes, so you can check which keys you press first. Falling notes are not drawn during this time.
+
+This is shown only with skins that support it. The bundled play skins do. It is on by default; change it with **Show first notes during READY** in Settings → **Gameplay**. An existing profile keeps its saved setting.
+
 ## LN mode
 
 This sets how long notes (notes you hold down) are judged.

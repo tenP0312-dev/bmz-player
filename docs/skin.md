@@ -4685,6 +4685,52 @@ Luaスキンはロード結果のtableに `bmzSystemMessage = { builtin = false 
 スクリーンショットの撮影フレームでは、本体の通知表示と同じ条件で撮影結果などの通知を除いた値を返します。
 FPS・バージョンとBMSの譜面テキストは、それぞれの表示設定に従います。
 
+### BMZ READY First Notes
+
+READYの間に、最初に叩くノーツをレーンの上端へ並べる表示を、スキンが対応していると宣言するためのBMZ拡張です。
+プレイヤーの設定「READYの間に最初のノーツを表示」がONで、**かつ**描画中のプレイスキンに次の印があるときだけ表示します。
+印がないスキンでは、設定がONでも表示しません。プレイスキンの種類だけで有効で、他の種類では無視します。
+
+JSONスキンは最上位に書きます（真偽値、既定`false`）。
+
+```json
+{
+  "type": 0,
+  "bmzReadyFirstNotes": true
+}
+```
+
+Luaスキンは返すtableに書きます。スキンの設定項目で切り替える場合は、次のようにします。
+
+```lua
+local skin = {
+  type = 0,
+  property = {
+    { name = "Ready first notes", item = { { name = "Show", op = 920 }, { name = "Hide", op = 921 } } },
+  },
+}
+if skin_config then
+  skin.bmzReadyFirstNotes = skin_config.option["Ready first notes"] == 920
+end
+return skin
+```
+
+LR2 CSVスキンは`#BMZ_READY_FIRST_NOTES,1`を書きます（`0`は非対応。複数あるときは最後の有効な行が効きます）。
+LR2はこの行を無視します。`#IF`の中にも書けます。
+
+```
+#CUSTOMOPTION,Ready first notes,920,Show,Hide
+#IF,920
+#BMZ_READY_FIRST_NOTES,1
+#ENDIF
+```
+
+`#IF`の条件はスキンの読み込み時に決まります。プレイ中に変わるoptionを条件にした場合は、読み込み時点の値で判断します。
+
+表示の内容は本体が決めます。通常のノーツと同じ`note`の画像を各レーンの上端（SUDDEN+中はカバーのすぐ下）に描き、
+不透明度を1秒周期で変えます。この間は流れてくるノーツを描かないため、ノーツ画像をレーン上端に置いても崩れないスキンだけに印を付けてください。
+ノーツの下端はレーン高さの4%分だけ上端より下に置きます。詳細は[ゲームプレイの実行構造](gameplay-runtime.md#ready-first-notes)を参照してください。
+
 ### BMZ Chart Text Refs
 
 BMSの`#TEXTxx`とチャンネル99（`#xxx99`）で指定した譜面テキストを、既存のtext部品で

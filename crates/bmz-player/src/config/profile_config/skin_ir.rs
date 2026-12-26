@@ -909,7 +909,7 @@ impl ProfileConfig {
                 assist: AssistOptionConfig::default(),
                 guide_se: false,
                 note_retention: false,
-                ready_first_notes: false,
+                ready_first_notes: true,
                 one_bass_input: false,
                 session_mode: Some(SessionMode::Normal),
                 auto_play: false,

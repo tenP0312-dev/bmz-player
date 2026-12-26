@@ -354,11 +354,16 @@ impl PlayfieldProjection {
                 lane_now,
             );
         }
-        // READY (chart time below zero): show only the first hit notes, no falling notes.
-        if chart_now.0 < 0
+    }
+
+    /// READY (chart time below zero): replaces the falling notes of a projected snapshot
+    /// with the first hit notes. The cache holds them only when the player's option is on;
+    /// the caller applies this only while the drawn Play skin declares support.
+    pub(crate) fn apply_ready_first_notes(&self, snapshot: &mut RenderSnapshot) {
+        if snapshot.time.0 < 0
             && let Some(first_notes) = &self.cache.ready_first_notes
         {
-            first_notes.apply(snapshot, chart_now, snapshot.lane_cover, self.lift);
+            first_notes.apply(snapshot, snapshot.time, snapshot.lane_cover, self.lift);
         }
     }
 }

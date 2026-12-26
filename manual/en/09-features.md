@@ -60,6 +60,8 @@ Choose "Save video" on the result screen (the EXPORT VIDEO key in Key Config, or
 
 A video made with "Save video" ends with 5 seconds of your Result skin after play. The comparisons with your best and target are the ones shown on the result screen. Change the length, or leave the result screen out, with "Result seconds" and "Result screen" under "Tools → Video export".
 
+The resolution, file size and other choices under "Tools → Video export" are saved in your profile and used again the next time you start BMZ. "Save video" and EXPORT VIDEO use the same settings. At first, "File size" is "Discord Free (20 MB)" and "IR ranking" is on. To set a bitrate or use H.265 / AV1, set "File size" to "No limit".
+
 If the camera cannot be used (permission not granted, unplugged, or an unsupported size or frame rate), only the video disappears and the game continues. When the camera comes back, it appears again on its own.
 
 Choose a video size and frame rate that your camera supports. Zoom, crop position, display position, and flipping can be changed from Settings and apply immediately. "Show in the BGA frame" is not shown in practice mode.

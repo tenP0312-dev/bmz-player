@@ -73,11 +73,11 @@ fn view_id() -> egui::Id {
 
 impl EguiLayer {
     /// スキンのページを開いていれば、選んでいる画面の見本の対象。
-    pub(crate) fn skin_preview_target(&self) -> Option<SkinPreviewTarget> {
+    pub(crate) fn skin_preview_target(&self, skin: &SkinConfig) -> Option<SkinPreviewTarget> {
         if !self.visible || SettingsNavigation::load(&self.ctx).page != SettingsPage::Skin {
             return None;
         }
-        Some(SkinPreviewTarget::from_slot(SkinEditorState::load(&self.ctx).slot))
+        Some(SkinPreviewTarget::from_slot(SkinSlot::from_code(&skin.last_target)))
     }
 
     pub(crate) fn set_skin_preview_view(&self, view: Option<SkinPreviewView>) {
@@ -93,15 +93,12 @@ impl EguiLayer {
 /// 見本の表示切り替えと、見本の枠。
 pub(super) fn build_skin_preview(
     ui: &mut egui::Ui,
-    hidden: &mut bool,
+    show: &mut bool,
     slot: SkinSlot,
     text: Localizer,
 ) {
-    let mut show = !*hidden;
-    if ui.checkbox(&mut show, tr!(text, "skin-preview-show")).changed() {
-        *hidden = !show;
-    }
-    if !show {
+    ui.checkbox(show, tr!(text, "skin-preview-show"));
+    if !*show {
         return;
     }
     let target = SkinPreviewTarget::from_slot(slot);

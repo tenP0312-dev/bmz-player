@@ -694,6 +694,8 @@ impl<'a> CsvBuilder<'a> {
             "destination": self.destinations,
         });
         value["pmchara"] = JsonValue::Array(pm_charas);
+        // Set outside the macro above, which is at its recursion limit.
+        value["bmzReadyFirstNotes"] = json!(self.header.ready_first_notes);
         (value, self.warnings)
     }
 }

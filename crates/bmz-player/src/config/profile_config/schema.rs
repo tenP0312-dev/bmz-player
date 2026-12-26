@@ -40,6 +40,8 @@ pub struct ProfileConfig {
     pub statistics: StatisticsConfig,
     #[serde(default)]
     pub daily_result: DailyResultConfig,
+    #[serde(default, skip_serializing_if = "VideoExportSettings::is_default")]
+    pub video_export: VideoExportSettings,
 }
 
 /// 終了時に出す「今日のリザルト」。
@@ -1829,6 +1831,7 @@ impl ProfileConfig {
             select,
             statistics,
             daily_result,
+            video_export,
         } = self;
         let play_mode_eq = play_mode.len() == other.play_mode.len()
             && play_mode
@@ -1855,6 +1858,7 @@ impl ProfileConfig {
             && *select == other.select
             && *statistics == other.statistics
             && *daily_result == other.daily_result
+            && *video_export == other.video_export
     }
 }
 

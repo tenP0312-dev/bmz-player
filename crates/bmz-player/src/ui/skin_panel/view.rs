@@ -20,6 +20,16 @@ impl SkinEditorState {
             data.insert_temp(egui::Id::new(("skin_preferences", self.slot)), self.search.clone())
         });
     }
+    /// 対象を切り替え、その対象で最後に使った検索語へ戻す。
+    fn select(&mut self, ctx: &egui::Context, slot: SkinSlot) {
+        if self.slot == slot {
+            return;
+        }
+        self.slot = slot;
+        self.search = ctx.data_mut(|data| {
+            data.get_temp(egui::Id::new(("skin_preferences", slot))).unwrap_or_default()
+        });
+    }
     pub(in crate::ui) fn matches(&self, name: &str) -> bool {
         name.to_lowercase().contains(&self.search.trim().to_lowercase())
     }
@@ -44,7 +54,7 @@ impl EguiLayer {
         if !self.visible || SettingsNavigation::load(&self.ctx).page != SettingsPage::Skin {
             return None;
         }
-        Some(skin_slot_path(skin, SkinEditorState::load(&self.ctx).slot))
+        Some(skin_slot_path(skin, SkinSlot::from_code(&skin.last_target)))
     }
 }
 
@@ -66,6 +76,8 @@ pub(in crate::ui) fn build_skin_panel(
     }
     let show_bundled_origin = show_bundled_skin_origin_cached(app_paths, skin_catalog, path_cache);
     let mut editor = SkinEditorState::load(ui.ctx());
+    // 対象はプロファイルの値。プロファイルを切り替えたときも、そのプロファイルの対象を出す。
+    editor.select(ui.ctx(), SkinSlot::from_code(&skin.last_target));
     let user_root = app_paths.data_dir.join("skins");
     let user_root = std::path::absolute(&user_root).unwrap_or(user_root);
     ui.label(tr!(text, "skin-install-help"));
@@ -142,8 +154,9 @@ pub(in crate::ui) fn build_skin_panel(
             request_skin_reload(&mut reload, editor.slot, true);
         }
     });
-    preview::build_skin_preview(ui, &mut skin.hide_preview, editor.slot, text);
+    preview::build_skin_preview(ui, &mut skin.show_preview, editor.slot, text);
     if editor.slot != previous_slot {
+        editor.slot.code().clone_into(&mut skin.last_target);
         let search = ui.ctx().data_mut(|data| {
             data.get_temp(egui::Id::new(("skin_preferences", editor.slot))).unwrap_or_default()
         });
@@ -470,7 +483,7 @@ mod tests {
     fn editing_one_skin_does_not_initialize_other_slots() {
         let ctx = egui::Context::default();
         SettingsNavigation::select(&ctx, SettingsPage::Skin);
-        SkinEditorState { slot: SkinSlot::Play7, ..Default::default() }.store(&ctx);
+
         let defs = SceneSkinDefs {
             property: vec![SkinPropertyDef {
                 category: String::new(),
@@ -481,7 +494,7 @@ mod tests {
             ..Default::default()
         };
         let meta = SkinConfigMeta { play7: defs.clone(), play14: defs, ..Default::default() };
-        let mut skin = SkinConfig::default();
+        let mut skin = SkinConfig { last_target: "play7".into(), ..Default::default() };
         let paths =
             AppPaths::from_dirs("resources".into(), "data".into(), "cache".into(), "logs".into());
         let mut reload = SkinReloadRequest::default();
@@ -683,5 +696,61 @@ mod tests {
             );
         });
         assert_eq!(path_cache.bundled_origin_checks(), 2);
+    }
+
+    #[test]
+    fn target_and_preview_follow_the_profile_and_survive_a_reload() {
+        for slot in SkinSlot::ALL {
+            assert_eq!(SkinSlot::from_code(slot.code()), slot);
+        }
+        assert_eq!(SkinSlot::from_code("play99"), SkinSlot::Select);
+
+        let paths =
+            AppPaths::from_dirs("resources".into(), "data".into(), "cache".into(), "logs".into());
+        let text = Localizer::new(AppLocale::En);
+        let ctx = egui::Context::default();
+        SettingsNavigation::select(&ctx, SettingsPage::Skin);
+        let shows = |skin: &mut SkinConfig| {
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                build_skin_panel(
+                    ui,
+                    skin,
+                    &SkinConfigMeta::default(),
+                    &SkinCatalog::default(),
+                    &paths,
+                    &mut SkinUiPathCache::default(),
+                    text,
+                );
+            });
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(label) => Some(label.galley.job.text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // 何も保存していないプロファイルは、選曲から始まり、見本を出さない。
+        let mut untouched = SkinConfig::default();
+        assert!(shows(&mut untouched).contains(&skin_scene_label(SkinSlot::Select, text)));
+        assert!(!untouched.show_preview);
+        assert!(!shows(&mut untouched).contains(&text.text("skin-preview-loading")));
+
+        let mut saved =
+            SkinConfig { show_preview: true, last_target: "play7".into(), ..Default::default() };
+        let loaded: SkinConfig = toml::from_str(&toml::to_string(&saved).unwrap()).unwrap();
+        assert!(loaded.show_preview);
+        assert_eq!(loaded.last_target, "play7");
+        let texts = shows(&mut saved);
+        assert!(texts.contains(&skin_scene_label(SkinSlot::Play7, text)), "{texts:?}");
+        assert!(texts.contains(&text.text("skin-preview-loading")), "{texts:?}");
+        // 別のプロファイルへ切り替えると、その対象になる。
+        assert!(shows(&mut untouched).contains(&skin_scene_label(SkinSlot::Select, text)));
+
+        // 以前の設定は読めて、見本は新しい既定（OFF）になる。
+        let old: SkinConfig = toml::from_str("hide_preview = true").unwrap();
+        assert!(!old.show_preview);
+        assert_eq!(old.last_target, "");
     }
 }

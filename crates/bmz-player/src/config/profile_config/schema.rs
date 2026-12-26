@@ -296,7 +296,8 @@ pub struct PlayDefaultsConfig {
     /// 一覧に無い id（プラグインの更新で消えたなど）は使わず、既定の種類で遊ぶ。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub plugin_gauge_kinds: BTreeMap<String, u16>,
-    #[serde(default)]
+    /// 保存済みの AUTO(CN) / AUTO(HCN) は AUTO(LN) として読みます。
+    #[serde(default, deserialize_with = "LnPolicySetting::deserialize_selectable")]
     pub ln_mode_policy: LnPolicySetting,
     /// Key-mode conversion applied before play. Unsupported source modes leave
     /// the chart unchanged and remain score-eligible.
@@ -362,7 +363,8 @@ pub struct PlayDefaultsConfig {
     #[serde(default)]
     pub ready_first_notes: bool,
     /// 決定画面の終わりに START (E1) と鍵盤を 1 つ押していると、通常の RANDOM の
-    /// 配置のうち元の 1 鍵のノーツをその鍵盤のレーンへ置く（ワンバス）。既定 OFF。
+    /// 配置のうち元の 1 鍵のノーツをその鍵盤のレーンへ置く（ワンバス）。
+    /// 新しく作るプロファイルは ON。項目が無い古いファイルは OFF で読む。
     #[serde(default)]
     pub one_bass_input: bool,
     /// 選曲画面で選んだセッション全体のモード。

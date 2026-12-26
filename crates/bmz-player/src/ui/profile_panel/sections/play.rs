@@ -239,7 +239,7 @@ pub(in crate::ui::profile_panel) fn build_profile_layout_section(
         egui::ComboBox::new("profile_ln_mode", tr!(text, "profile-play-ln-mode"))
             .selected_text(profile.play.ln_mode_policy.display_label())
             .show_ui(ui, |ui| {
-                for value in LnPolicySetting::ORDER {
+                for value in LnPolicySetting::SELECTABLE {
                     ui.selectable_value(
                         &mut profile.play.ln_mode_policy,
                         value,

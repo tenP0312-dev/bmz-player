@@ -973,7 +973,7 @@ mod tests {
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::HispeedAutoAdjust, 1));
         assert!(!profile.lane.hispeed_auto_adjust);
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::ShowFps, 1));
-        assert!(profile.ui.show_fps);
+        assert!(!profile.ui.show_fps);
 
         let initial_locale = profile.ui.locale();
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::Language, 1));
@@ -989,7 +989,12 @@ mod tests {
         let mut profile = ProfileConfig::new_default("default", "Default", 0);
         assert_eq!(format_settings_value(&profile, SettingsEntryId::LnModePolicy), "AUTO(LN)");
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::LnModePolicy, 1));
-        assert_eq!(profile.play.ln_mode_policy, crate::ln_policy::LnPolicySetting::AutoCn);
+        // AUTO(CN) / AUTO(HCN) は飛ばして FORCE(LN) へ進む。
+        assert_eq!(profile.play.ln_mode_policy, crate::ln_policy::LnPolicySetting::ForceLn);
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::LnModePolicy, -1));
+        assert_eq!(profile.play.ln_mode_policy, crate::ln_policy::LnPolicySetting::AutoLn);
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::LnModePolicy, -1));
+        assert_eq!(profile.play.ln_mode_policy, crate::ln_policy::LnPolicySetting::ForceHcn);
 
         assert_eq!(
             format_settings_value(&profile, SettingsEntryId::HispeedMode),
@@ -1091,11 +1096,11 @@ mod tests {
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::ReadyFirstNotes, 1));
         assert!(profile.play.ready_first_notes);
         assert_eq!(format_settings_value(&profile, SettingsEntryId::ReadyFirstNotes), "ON");
-        assert!(!profile.play.one_bass_input, "ONE BASS defaults to OFF");
-        assert_eq!(format_settings_value(&profile, SettingsEntryId::OneBassInput), "OFF");
-        assert!(adjust_settings_value(&mut profile, SettingsEntryId::OneBassInput, 1));
-        assert!(profile.play.one_bass_input);
+        assert!(profile.play.one_bass_input, "ONE BASS defaults to ON");
         assert_eq!(format_settings_value(&profile, SettingsEntryId::OneBassInput), "ON");
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::OneBassInput, 1));
+        assert!(!profile.play.one_bass_input);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::OneBassInput), "OFF");
 
         profile.play.misslayer_duration_ms = 4_980;
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::MisslayerDurationMs, 50));

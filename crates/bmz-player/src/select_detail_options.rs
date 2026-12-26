@@ -106,7 +106,7 @@ pub const CATALOG: &[DetailOptionDef] = &[
     number(304, "green-number", 1, SettingsEntryId::TargetGreenNumber, true, 1, 6000),
     item(201, "gas-bottom", 2, SettingsEntryId::BottomShiftableGauge, false, 3),
     item(202, "gas-mode", 2, SettingsEntryId::GaugeAutoShift, false, 5),
-    item(401, "ln-mode", 4, SettingsEntryId::LnModePolicy, false, 6),
+    item(401, "ln-mode", 4, SettingsEntryId::LnModePolicy, false, 4),
     item(601, "bga", 6, SettingsEntryId::BgaMode, false, 3),
     item(501, "scroll-modifier", 5, SettingsEntryId::AssistScrollMode, false, 2),
     item(502, "ln-modifier", 5, SettingsEntryId::AssistLongNoteMode, false, 2),
@@ -200,9 +200,10 @@ impl DetailOptionDef {
             HispeedAutoAdjust => i64::from(p.lane.hispeed_auto_adjust),
             HispeedMode => i64::from(p.lane.hispeed_config().index()),
             Constant => i64::from(p.lane.constant_enabled),
-            LnModePolicy => {
-                crate::skin_extension::ln_policy_setting_index(p.play.ln_mode_policy) as i64
-            }
+            LnModePolicy => crate::ln_policy::LnPolicySetting::SELECTABLE
+                .iter()
+                .position(|value| *value == p.play.ln_mode_policy.selectable())
+                .unwrap_or(0) as i64,
             AssistScrollMode => match p.play.assist.scroll_mode {
                 crate::config::profile_config::AssistScrollMode::Off => 0,
                 crate::config::profile_config::AssistScrollMode::Remove => 1,
@@ -334,7 +335,7 @@ impl DetailOptionDef {
             ),
             SettingsEntryId::HispeedMode => format_hispeed_mode(HispeedConfigPreset::ORDER[index]),
             SettingsEntryId::LnModePolicy => {
-                crate::ln_policy::LnPolicySetting::ORDER[index].display_label().to_string()
+                crate::ln_policy::LnPolicySetting::SELECTABLE[index].display_label().to_string()
             }
             SettingsEntryId::AssistScrollMode
             | SettingsEntryId::AssistLongNoteMode

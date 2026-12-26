@@ -272,7 +272,7 @@ fn play_defaults_uses_default_misslayer_duration_for_old_profiles() {
     assert!(!play.wait_all_notes_result);
     assert!(!play.hide_misslayer_on_good);
     assert!(!play.play_keysound_on_miss);
-    assert_eq!(play.play_exit_hold_ms, 1000);
+    assert_eq!(play.play_exit_hold_ms, 300);
     assert_eq!(play.bottom_shiftable_gauge, BottomShiftableGaugeConfig::AssistEasy);
     assert!(!play.note_retention);
     assert!(!play.pre_start_e3_quick_retry);

@@ -1263,11 +1263,11 @@ mod tests {
         let mut profile = ProfileConfig::new_default("default", "Default", 0);
         let step = settings_adjust_step(SettingsEntryId::PlayExitHoldMs);
         assert_eq!(step, 1);
-        assert_eq!(format_settings_value(&profile, SettingsEntryId::PlayExitHoldMs), "1000 ms");
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::PlayExitHoldMs), "300 ms");
 
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::PlayExitHoldMs, -step));
-        assert_eq!(profile.play.play_exit_hold_ms, 999);
-        assert_eq!(format_settings_value(&profile, SettingsEntryId::PlayExitHoldMs), "999 ms");
+        assert_eq!(profile.play.play_exit_hold_ms, 299);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::PlayExitHoldMs), "299 ms");
 
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::PlayExitHoldMs, -1_000));
         assert_eq!(profile.play.play_exit_hold_ms, PLAY_EXIT_HOLD_MIN_MS);

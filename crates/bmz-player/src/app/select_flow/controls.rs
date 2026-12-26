@@ -557,7 +557,7 @@ impl WinitApp {
             return;
         };
         let target = session.target;
-        if self.persist_key_config_edit_session(&session) {
+        if self.persist_key_config_change(session.snapshot()) {
             self.play_system_sound(crate::system_sound::SoundType::OptionChange);
             tracing::info!(?target, "key config saved");
         } else {
@@ -580,6 +580,10 @@ impl WinitApp {
         }
         let target = session.target;
         let key_mode = session.key_mode;
+        if crate::config::key_config::is_reserved_keyboard_control(control) {
+            self.show_key_config_device_hint("profile-key-config-reserved");
+            return;
+        }
         if let Err(error) =
             apply_play_binding(&mut self.boot.profile_config.input, key_mode, target, control)
         {

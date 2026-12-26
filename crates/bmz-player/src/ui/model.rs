@@ -695,32 +695,20 @@ pub struct EguiLayer {
     pub(super) textures_lost: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum EguiKeyConfigSection {
-    #[default]
-    CommonSelect,
-    Play,
-    Result,
-    KeyMode(KeyMode),
-}
-
-impl EguiKeyConfigSection {
-    pub(crate) fn action_groups(self) -> &'static [crate::config::key_config::KeyBindingGroup] {
-        use crate::config::key_config::{COMMON_SELECT_GROUPS, KeyBindingGroup};
-
-        match self {
-            Self::CommonSelect => COMMON_SELECT_GROUPS,
-            Self::Play => &[KeyBindingGroup::Play],
-            Self::Result => &[KeyBindingGroup::Result],
-            Self::KeyMode(_) => &[],
-        }
-    }
-}
-
+/// キーコンフィグの1つの枠。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct EguiKeyConfigListenTarget {
-    pub(super) key_mode: KeyMode,
-    pub(super) target: KeyBindingTarget,
+pub struct EguiKeyConfigSlot {
+    pub(crate) key_mode: KeyMode,
+    pub(crate) button: KeyButton,
+    pub(crate) index: usize,
+}
+
+/// 実行前に確認する操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EguiKeyConfigConfirm {
+    RestoreKeyMode,
+    ClearKeyMode,
+    RestoreActions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -733,10 +721,14 @@ pub(super) struct EguiKeyConfigStatus {
 pub(super) struct EguiKeyConfigUiState {
     pub(super) midi: crate::input::midi::MidiStatus,
     pub(super) reconnect_midi: bool,
-    pub(super) section: EguiKeyConfigSection,
-    pub(super) slot: KeyBindingSlot,
-    pub(super) listening: Option<EguiKeyConfigListenTarget>,
+    pub(super) key_mode: KeyMode,
+    /// 鍵盤の絵で選んでいるボタン。
+    pub(super) selected: Option<KeyButton>,
+    /// 選んで入力待ちにしている枠。割り当てたあとも同じ枠のまま待つ。
+    pub(super) listening: Option<EguiKeyConfigSlot>,
+    pub(super) confirm: Option<EguiKeyConfigConfirm>,
     pub(super) status: Option<EguiKeyConfigStatus>,
+    pub(super) monitor: KeyConfigInputMonitor,
 }
 
 impl Default for EguiKeyConfigUiState {
@@ -744,28 +736,32 @@ impl Default for EguiKeyConfigUiState {
         Self {
             midi: Default::default(),
             reconnect_midi: false,
-            section: EguiKeyConfigSection::CommonSelect,
-            slot: KeyBindingSlot::KeyboardPrimary,
+            key_mode: KeyMode::K7,
+            selected: None,
             listening: None,
+            confirm: None,
             status: None,
+            monitor: Default::default(),
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EguiKeyConfigAction {
-    Bind { key_mode: KeyMode, target: KeyBindingTarget, control: String },
-    Clear { key_mode: KeyMode, target: KeyBindingTarget },
+    Assign { slot: EguiKeyConfigSlot, key: CapturedKey },
+    Clear { slot: EguiKeyConfigSlot },
     ToggleEightKeyHispeed { entry_id: SettingsEntryId },
-    RestoreDefaults { section: EguiKeyConfigSection, slot: KeyBindingSlot },
+    RestoreKeyMode { key_mode: KeyMode },
+    ClearKeyMode { key_mode: KeyMode },
+    RestoreActions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EguiKeyConfigInput {
     NotHandled,
     Consumed,
-    /// 入力待ちのスロットと違う種類の機器が押された。割り当てず、入力待ちも続ける。
-    WrongDevice(crate::config::key_config::KeyConfigDeviceKind),
+    /// その枠へは割り当てられない。入力待ちは続ける。
+    Rejected(CaptureRejection),
     Action(EguiKeyConfigAction),
 }
 

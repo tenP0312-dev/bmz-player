@@ -6,6 +6,7 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
     section: &mut ProfileSectionContext<'_>,
 ) {
     let profile = &mut *section.profile;
+    let unrestricted = section.unrestricted;
     let text = section.text;
     SettingsSection::for_heading(SettingsHeading::HispeedLane, text)
         .scope(tr!(text, "settings-scope-profile"))
@@ -177,6 +178,23 @@ pub(in crate::ui::profile_panel) fn build_profile_display_section(
                         .clamp(TARGET_GREEN_NUMBER_MIN, TARGET_GREEN_NUMBER_MAX);
                 }
             }
+            ui.add_enabled_ui(unrestricted, |ui| {
+                egui::ComboBox::from_label("HS-FIX")
+                    .selected_text(hs_fix_label(profile.play.hs_fix))
+                    .show_ui(ui, |ui| {
+                        for (value, label) in [
+                            (HsFixConfig::Off, "OFF"),
+                            (HsFixConfig::StartBpm, "START BPM"),
+                            (HsFixConfig::MaxBpm, "MAX BPM"),
+                            (HsFixConfig::MainBpm, "MAIN BPM"),
+                            (HsFixConfig::MinBpm, "MIN BPM"),
+                        ] {
+                            ui.selectable_value(&mut profile.play.hs_fix, value, label);
+                        }
+                    })
+                    .response
+                    .info_entry("HS-FIX", SettingsEntryId::HsFix);
+            });
             let mut sudden_enabled = profile.play.lane_effect.sudden_enabled();
             if ui
                 .checkbox(&mut sudden_enabled, tr!(text, "profile-display-sudden-enabled"))

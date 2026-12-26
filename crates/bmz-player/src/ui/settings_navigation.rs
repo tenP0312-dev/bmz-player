@@ -20,9 +20,9 @@ pub(super) fn open_menu_window(ctx: &egui::Context, visible: &mut bool) {
 
 /// 左の列の選択項目（BMZ メニューのページ）。
 ///
-/// 設定の9つのタブ（[`SettingsTab`]）は、それぞれ1つの代表ページ（[`SettingsPage::tab_page`]）で
+/// 設定の10個のタブ（[`SettingsTab`]）は、それぞれ1つの代表ページ（[`SettingsPage::tab_page`]）で
 /// 表され、そのタブのセクションが1本のリストに並びます。ほかはキー設定・スキン・ライセンス・ツールで、
-/// それぞれ独立したページです。
+/// それぞれ独立したページです。ツールのページは左の列では「ツール」1つにまとまり、本文の上で切り替えます。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum SettingsPage {
     General,
@@ -32,6 +32,7 @@ pub(super) enum SettingsPage {
     KeyConfig,
     #[default]
     Play,
+    HispeedLane,
     Songs,
     Select,
     Ir,
@@ -52,6 +53,7 @@ impl SettingsPage {
     pub(super) fn tab(self) -> Option<SettingsTab> {
         Some(match self {
             Self::Play => SettingsTab::Play,
+            Self::HispeedLane => SettingsTab::HispeedLane,
             Self::Video => SettingsTab::Video,
             Self::Audio => SettingsTab::Audio,
             Self::InputDevices => SettingsTab::Input,
@@ -77,6 +79,7 @@ impl SettingsPage {
     pub(super) const fn tab_page(tab: SettingsTab) -> Self {
         match tab {
             SettingsTab::Play => Self::Play,
+            SettingsTab::HispeedLane => Self::HispeedLane,
             SettingsTab::Video => Self::Video,
             SettingsTab::Audio => Self::Audio,
             SettingsTab::Input => Self::InputDevices,
@@ -104,7 +107,7 @@ impl SettingsPage {
         )
     }
 
-    /// 設定ではなく、サイドバーの「ツール」欄に並べるページ。
+    /// 設定ではなく、左の列の「ツール」にまとめるページ。
     pub(super) fn is_tool(self) -> bool {
         matches!(
             self,
@@ -129,9 +132,22 @@ impl SettingsPage {
         !matches!(self, Self::CourseEditor | Self::NonstopEditor | Self::VideoExport)
     }
 
-    /// 左の列の選択項目（上から順）。ライセンスは列の下に固定して別に出す。
-    pub(super) const ENTRIES: [Self; 19] = [
+    /// 「ツール」の中で切り替えるページ（左から順）。
+    pub(super) const TOOLS: [Self; 7] = [
+        Self::Downloads,
+        Self::SongMerge,
+        Self::RandomTrainer,
+        Self::CourseEditor,
+        Self::NonstopEditor,
+        Self::VideoExport,
+        Self::Debug,
+    ];
+
+    /// 全ページ（左の列の順）。ライセンスは列の下に固定して別に出し、
+    /// ツールのページ（[`Self::TOOLS`]）は「ツール」1つにまとめて出す。
+    pub(super) const ENTRIES: [Self; 20] = [
         Self::Play,
+        Self::HispeedLane,
         Self::Video,
         Self::Audio,
         Self::InputDevices,
@@ -145,9 +161,9 @@ impl SettingsPage {
         Self::Licenses,
         Self::Downloads,
         Self::SongMerge,
+        Self::RandomTrainer,
         Self::CourseEditor,
         Self::NonstopEditor,
-        Self::RandomTrainer,
         Self::VideoExport,
         Self::Debug,
     ];
@@ -175,6 +191,8 @@ impl SettingsPage {
 #[derive(Clone, Default)]
 pub(super) struct SettingsNavigation {
     pub(super) page: SettingsPage,
+    /// 最後に開いたツール。左の列の「ツール」を選んだときに開く。
+    last_tool: Option<SettingsPage>,
 }
 
 #[derive(Clone, Default)]
@@ -393,7 +411,11 @@ impl SettingsNavigation {
     }
 
     pub(super) fn store(&self, ctx: &egui::Context) {
-        ctx.data_mut(|data| data.insert_temp(egui::Id::new("settings_navigation"), self.clone()));
+        let mut state = self.clone();
+        if state.page.is_tool() {
+            state.last_tool = Some(state.page);
+        }
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new("settings_navigation"), state));
     }
 
     pub(super) fn select(ctx: &egui::Context, page: SettingsPage) {
@@ -616,13 +638,7 @@ pub(super) fn build_menu_window_as(
                                         ui.selectable_value(&mut navigation.page, page, label);
                                     }
                                     ui.separator();
-                                    ui.weak(tr!(text, "menu-tools"));
-                                    for page in SettingsPage::ENTRIES {
-                                        if page.is_tool() {
-                                            let label = page.label(text);
-                                            ui.selectable_value(&mut navigation.page, page, label);
-                                        }
-                                    }
+                                    tools_entry(ui, text, &mut navigation);
                                 });
                             ui.separator();
                             build_manual_button(ui, text);
@@ -642,20 +658,42 @@ pub(super) fn build_menu_window_as(
                         if compact {
                             ui.horizontal_wrapped(|ui| {
                                 egui::ComboBox::from_id_salt("settings_category")
-                                    .selected_text(navigation.page.label(text))
+                                    .selected_text(if navigation.page.is_tool() {
+                                        tr!(text, "menu-tools")
+                                    } else {
+                                        navigation.page.label(text)
+                                    })
                                     .show_ui(ui, |ui| {
                                         for page in SettingsPage::ENTRIES {
-                                            ui.selectable_value(
-                                                &mut navigation.page,
-                                                page,
-                                                page.label(text),
-                                            );
+                                            // ツールは「ツール」1つにまとめる。
+                                            if page == SettingsPage::TOOLS[0] {
+                                                tools_entry(ui, text, &mut navigation);
+                                            }
+                                            if !page.is_tool() {
+                                                ui.selectable_value(
+                                                    &mut navigation.page,
+                                                    page,
+                                                    page.label(text),
+                                                );
+                                            }
                                         }
                                     });
                                 build_manual_button(ui, text);
                             });
+                        } else if navigation.page.is_tool() {
+                            ui.heading(tr!(text, "menu-tools"));
                         } else {
                             ui.heading(navigation.page.label(text));
+                        }
+                        // ツールの切り替えは、本文のスクロールや無効化の外に置く。
+                        if navigation.page.is_tool() {
+                            ui.horizontal_wrapped(|ui| {
+                                for page in SettingsPage::TOOLS {
+                                    let label = page.label(text);
+                                    ui.selectable_value(&mut navigation.page, page, label);
+                                }
+                            });
+                            ui.separator();
                         }
                         navigation.store(ctx);
                         // 別のタブへ移ったら、使われなかったスクロール指定は捨てる。
@@ -786,6 +824,15 @@ pub(super) fn build_menu_window_as(
     *open
         && egui::collapsing_header::CollapsingState::load(ctx, menu_collapse_id())
             .is_some_and(|state| state.is_open())
+}
+
+/// 左の列（狭い画面ではカテゴリの一覧）の「ツール」。
+fn tools_entry(ui: &mut egui::Ui, text: Localizer, navigation: &mut SettingsNavigation) {
+    if ui.selectable_label(navigation.page.is_tool(), tr!(text, "menu-tools")).clicked()
+        && !navigation.page.is_tool()
+    {
+        navigation.page = navigation.last_tool.unwrap_or(SettingsPage::TOOLS[0]);
+    }
 }
 
 fn build_manual_button(ui: &mut egui::Ui, text: Localizer) {
@@ -998,7 +1045,7 @@ mod tests {
     #[test]
     fn sections_of_other_tabs_do_not_run_and_the_tab_shows_all_its_sections() {
         let ctx = egui::Context::default();
-        let navigation = SettingsNavigation { page: SettingsPage::KeyConfig };
+        let navigation = SettingsNavigation { page: SettingsPage::KeyConfig, ..Default::default() };
         navigation.store(&ctx);
         assert!(navigation.accepts_key_capture());
         SettingsNavigation::select(&ctx, SettingsPage::Audio);
@@ -1186,14 +1233,13 @@ mod tests {
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
         let keys = [
             "settings-tab-play",
+            "settings-tab-hispeed-lane",
             "settings-tab-system",
             "menu-tools",
-            "downloads-title",
-            "menu-debug",
             "menu-open-manual",
             "menu-licenses",
         ];
-        let mut tops = [None; 7];
+        let mut tops = [None; 6];
         for _ in 0..3 {
             let output = ctx.run_ui(
                 egui::RawInput { screen_rect: Some(rect), ..Default::default() },
@@ -1215,6 +1261,77 @@ mod tests {
             tops.windows(2).all(|pair| pair[0] < pair[1]),
             "unexpected sidebar order: {tops:?}"
         );
+    }
+
+    /// 左の列には「ツール」が1つだけ出て、開くとツールを切り替えられる（Issue #326）。
+    /// 直接ページを開く入口は、そのページと切り替えを出す。
+    #[test]
+    fn tools_are_one_sidebar_entry_with_a_switcher_inside() {
+        let ctx = egui::Context::default();
+        let text = Localizer::new(AppLocale::En);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let frame = |events: Vec<egui::Event>| {
+            let mut shown = None;
+            let output = ctx.run_ui(
+                egui::RawInput { screen_rect: Some(rect), events, ..Default::default() },
+                |ui| {
+                    build_menu_window(ui.ctx(), &mut true, "Default", text, false, |_, page| {
+                        shown = Some(page);
+                    });
+                },
+            );
+            (output, shown)
+        };
+        let find = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(found) if found.galley.job.text == label => {
+                    Some(found.galley.rect.translate(found.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+        };
+        let click = |label: &str| {
+            frame(Vec::new());
+            let pos =
+                find(&frame(Vec::new()).0, label).unwrap_or_else(|| panic!("{label:?} is visible"));
+            for pressed in [true, false] {
+                frame(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+            }
+            frame(Vec::new()).1
+        };
+        let tool_labels: Vec<_> =
+            SettingsPage::TOOLS.into_iter().map(|page| page.label(text)).collect();
+
+        // ツール以外のページでは、ツールのページ名は出ない。
+        frame(Vec::new());
+        let (output, _) = frame(Vec::new());
+        assert!(tool_labels.iter().all(|label| find(&output, label).is_none()));
+
+        assert_eq!(click(&text.text("menu-tools")), Some(SettingsPage::Downloads));
+        let (output, _) = frame(Vec::new());
+        // 左から順に並び、入りきらない分は折り返す。
+        let positions: Vec<_> = tool_labels
+            .iter()
+            .map(|label| find(&output, label).unwrap_or_else(|| panic!("{label:?}")))
+            .map(|pos| (pos.y.round(), pos.x))
+            .collect();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{positions:?}");
+
+        assert_eq!(click(&tool_labels[2]), Some(SettingsPage::RandomTrainer));
+        // ほかのページから戻ると、最後に開いたツールが出る。
+        assert_eq!(click(&text.text("settings-tab-audio")), Some(SettingsPage::Audio));
+        assert_eq!(click(&text.text("menu-tools")), Some(SettingsPage::RandomTrainer));
+        // 直接開く入口（選曲の一覧などから）は、そのページを出す。
+        SettingsNavigation::select(&ctx, SettingsPage::NonstopEditor);
+        assert_eq!(frame(Vec::new()).1, Some(SettingsPage::NonstopEditor));
     }
 
     #[test]

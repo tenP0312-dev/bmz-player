@@ -1279,6 +1279,7 @@ course-editor-discard-confirm = 変更を破棄
 
 ## Settings navigation
 settings-tab-play = プレイ
+settings-tab-hispeed-lane = ハイスピード・レーン
 settings-tab-video = 映像
 settings-tab-audio = 音声
 settings-tab-input = 入力
@@ -1288,7 +1289,7 @@ settings-tab-ir = IR
 settings-tab-integrations = 連携
 settings-tab-system = システム
 settings-heading-judge = 判定
-settings-heading-gauge = ゲージ
+settings-heading-play-options = プレイオプション
 settings-heading-layout = 配置・モード
 settings-heading-hispeed-lane = ハイスピード・レーン
 settings-heading-assist = アシスト

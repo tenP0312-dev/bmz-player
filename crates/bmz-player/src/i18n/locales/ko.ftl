@@ -1279,6 +1279,7 @@ course-editor-discard-confirm = 버리기
 
 ## Settings navigation
 settings-tab-play = 플레이
+settings-tab-hispeed-lane = Hi-speed & lane
 settings-tab-video = 화면
 settings-tab-audio = 소리
 settings-tab-input = 입력
@@ -1288,7 +1289,7 @@ settings-tab-ir = IR
 settings-tab-integrations = 연동
 settings-tab-system = 시스템
 settings-heading-judge = 판정
-settings-heading-gauge = 게이지
+settings-heading-play-options = 플레이 옵션
 settings-heading-layout = Layout & modes
 settings-heading-hispeed-lane = Hi-speed & lane
 settings-heading-assist = Assist

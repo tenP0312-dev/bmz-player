@@ -26,7 +26,7 @@ Features
 - normalizing volume per-chart (譜面ごとの自動音量調整)
 - internet ranking ([BMZ IR](https://bmz-player.hyrorre.workers.dev/) / [rianIR](https://rianir.link/) / [BMS-IR](https://bms-ir.org/) / [Bokutachi score and class submission](docs/bokutachi.md))
 - selectable rule-mode (beatoraja / LR2oraja / DX MODE)
-- advanced selectable ln-mode (AUTO(LN) / AUTO(CN) / AUTO(HCN) / FORCE(LN) / FORCE(CN) / FORCE(HCN))
+- advanced selectable ln-mode (AUTO(LN) / FORCE(LN) / FORCE(CN) / FORCE(HCN))
 - on-demand preview generation
   - #PREVIEW 定義や preview.wav(.ogg) がない曲のプレビューを再生することができます
 - FAST/SLOW 表示ms指定機能

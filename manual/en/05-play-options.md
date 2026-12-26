@@ -1,7 +1,7 @@
 # Play options
 
 These options change how hard a song is and how it looks.
-Change them in the option panel on the song select screen (shown while holding **E1** and similar buttons), or in Settings → **Gameplay**.
+Change them in the option panel on the song select screen (shown while holding **E1** and similar buttons), or in Settings → **Gameplay**. Gauge, arrangement, target and assist options are together under **Play options** in Settings → **Gameplay**.
 
 If you are unsure, you can start playing with the default settings.
 
@@ -95,6 +95,8 @@ FLOATING is useful if you do not want to readjust the speed for every song.
 When the BPM changes during a song, HS-FIX chooses which BPM is used to set the speed.
 For example, "max BPM" sets the speed for the fastest part of the song.
 
+You can change HS-FIX in Settings → **Hi-speed & lane**.
+
 ## Lane covers
 
 Lane covers hide part of the lane to adjust where notes are visible.
@@ -106,7 +108,7 @@ Use them to make fast notes easier to read, or to match where notes appear to yo
 | HIDDEN+ | Hides the bottom of the lane, near the judgement line |
 | LIFT | Raises the judgement line |
 
-Enable the covers you want for each key mode in the **Hi-speed & lane** section of Settings → **Gameplay**.
+Enable the covers you want for each key mode in Settings → **Hi-speed & lane**.
 During play, move them with **Up / Down**, or by **holding E1 and moving the turntable**.
 One press of Up / Down moves the cover by 1% of the lane, and holding the key keeps it moving. **Hold E2** to move it by 0.1% at a time. You can also use the mouse wheel: one notch moves it by 0.5% of the lane (0.1% while holding E2). You can change how far it moves and how long to hold before it keeps moving in the **Input** tab of the BMZ menu (F1), or in **Settings → Input → Lane cover control** in the song list.
 If an enabled cover is set to 0, it is set to 150 (15% of the lane) when play starts.
@@ -124,8 +126,10 @@ This sets how long notes (notes you hold down) are judged.
 | CN | Both the start and the release are judged |
 | HCN | Like CN, and the gauge also rises or drops while you hold the note |
 
-Settings starting with "AUTO" follow the chart if it specifies a type, and use your choice otherwise.
+AUTO(LN) follows the chart if it specifies a type, and plays LN otherwise.
 Settings starting with "FORCE" always use your choice, regardless of the chart.
+
+You can choose AUTO(LN), FORCE(LN), FORCE(CN) or FORCE(HCN). If you had chosen AUTO(CN) or AUTO(HCN) in an earlier version, it becomes AUTO(LN). Your past scores and replays stay as they are.
 
 You can also press **3** on the song select screen to switch. Scores are saved separately for each LN mode.
 
@@ -149,6 +153,8 @@ Set them in the panel shown while holding **E2** on the song select screen.
 When an assist takes effect, a clear is recorded as an ASSIST clear, and your score is neither saved nor submitted to IR.
 Display-only features, such as showing the judgeable area (JUDGE AREA) or marking added notes (MARK NOTE), do not affect your records.
 An assist that has no effect, such as BPM GUIDE on a chart with a constant BPM, does not affect your records either.
+
+In the BMZ Menu, open **Assist** under **Play options** in Settings → **Gameplay**.
 
 ## Target
 

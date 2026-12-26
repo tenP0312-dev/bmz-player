@@ -9,8 +9,8 @@ By default, KEY1 to KEY7 are **Z S X D C F V**, and E1 to E4 are **Q W E R**.
 ## Playing with a MIDI keyboard
 
 1. In Settings → **Input → Input devices**, turn on **MIDI**. Choose the input port and channel with **MIDI PORT** and **MIDI CHANNEL** on the same page.
-2. In **Key Config**, select the key mode you want to play and set **Input Slot** to **MIDI**.
-3. 24K and 48K have bindings ready to use. For other modes such as 7K, choose **Restore defaults** for the standard MIDI layout. To change a binding, select it and press a key or move the pitch bend wheel.
+2. In **Key Config**, select the key mode you want to play.
+3. 24K and 48K have bindings ready to use. For other modes such as 7K, choose **Restore defaults** to get the standard MIDI layout (keyboard and controller bindings also return to their defaults). 4K / 5K / 6K / 10K use the 7K / 14K bindings. To assign notes yourself, choose a slot and press a key or move the pitch bend wheel.
 
 24K uses MIDI notes 48–71. 48K adds notes 72–95.
 For wheel up / down, use positive / negative pitch bend on 1P and notes 99 / 97 on 2P.
@@ -26,7 +26,7 @@ Hold E1 and move the wheel to adjust the lane cover. In FLOATING mode, hold E2 a
 
 Click the triangle on the left of the BMZ Menu title bar to collapse or expand the menu.
 
-Assign a shortcut in Key Config → Common / Song Selection → RANDOM TRAINER to open the tool directly. No key is assigned by default.
+Assign a shortcut in Key Config → Action bindings → RANDOM TRAINER to open the tool directly. No key is assigned by default.
 In Settings → **Song Select**, set **ESC hold time to return to mode select (ms)** to 0 to return to mode select with a single press.
 Register another profile under Rivals on the same page to compare against past scores. Press 7 to cycle rivals and F5 to reload.
 

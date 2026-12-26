@@ -616,12 +616,56 @@ pub fn key_binding_conflict_description(
     key_mode: KeyMode,
     target: KeyBindingTarget,
 ) -> Option<String> {
-    let target_context = binding_context_for_target(target);
-    let target_action = match target {
-        KeyBindingTarget::Action { action, .. } => Some(action),
-        KeyBindingTarget::Key { .. } | KeyBindingTarget::Scratch { .. } => None,
+    conflict_description(
+        profile,
+        key_mode,
+        binding_context_for_target(target),
+        match target {
+            KeyBindingTarget::Action { action, .. } => Some(action),
+            KeyBindingTarget::Key { .. } | KeyBindingTarget::Scratch { .. } => None,
+        },
+        &|entry| target_lane_binding_is_self(target, entry),
+        target_controls(profile, key_mode, target),
+    )
+}
+
+/// キーコンフィグ画面の枠 (`entry`) と同じ入力を使う、ほかの設定を説明する。
+pub fn key_button_conflict_description(
+    profile: &ProfileConfig,
+    key_mode: KeyMode,
+    button: KeyButton,
+    entry: &BindingConfigEntry,
+) -> Option<String> {
+    let (context, action) = match button {
+        KeyButton::Key(_) | KeyButton::Scratch(..) => (BindingContext::KeyMode, None),
+        KeyButton::Action(action) | KeyButton::SideAction(action, _) => {
+            (binding_context_for_action(action), Some(action))
+        }
     };
-    let target_controls = target_controls(profile, key_mode, target);
+    let control = match button {
+        KeyButton::Action(_) | KeyButton::SideAction(..) => {
+            crate::config::play_input::play_action_control(key_mode, entry)
+        }
+        KeyButton::Key(_) | KeyButton::Scratch(..) => &entry.control,
+    };
+    conflict_description(
+        profile,
+        key_mode,
+        context,
+        action,
+        &|other| entry_in_key_button(other, button),
+        vec![(entry.device.clone(), control.to_string())],
+    )
+}
+
+fn conflict_description(
+    profile: &ProfileConfig,
+    key_mode: KeyMode,
+    target_context: BindingContext,
+    target_action: Option<InputActionConfig>,
+    is_self: &dyn Fn(&BindingConfigEntry) -> bool,
+    target_controls: Vec<(String, String)>,
+) -> Option<String> {
     if target_controls.is_empty() {
         return None;
     }
@@ -657,7 +701,7 @@ pub fn key_binding_conflict_description(
                 &control,
                 &separated_numpad,
             ) || entry.lane.is_none()
-                || target_lane_binding_is_self(target, &entry)
+                || is_self(&entry)
             {
                 continue;
             }
@@ -939,12 +983,15 @@ fn format_action_binding(input: &ProfileInputConfig, target: KeyBindingTarget) -
 
 #[path = "key_config/api.rs"]
 mod api;
+#[path = "key_config/buttons.rs"]
+mod buttons;
 #[path = "key_config/read.rs"]
 mod read;
 #[path = "key_config/write.rs"]
 mod write;
 
 pub use api::*;
+pub use buttons::*;
 use read::*;
 pub use read::{ActionControllerBinding, LaneControllerBinding, action_controller_binding};
 use write::*;

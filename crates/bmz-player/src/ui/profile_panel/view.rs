@@ -99,11 +99,10 @@ fn build_profile_settings_part(
         );
         profile_action = manager_action;
         build_profile_volume_section(ui, &mut section);
+        build_profile_play_options_section(ui, &mut section);
         build_profile_judge_section(ui, app_paths, &mut section);
-        build_profile_gauge_section(ui, &mut section);
         build_profile_layout_section(ui, &mut section);
         build_profile_display_section(ui, &mut section);
-        build_profile_assist_section(ui, &mut section);
         build_profile_in_play_section(ui, &mut section);
         build_profile_select_section(ui, &mut section);
         build_profile_rival_section(ui, app_paths, &mut section);
@@ -282,12 +281,14 @@ mod tests {
                 frame(profile, vec![]);
             };
 
+        SettingsNavigation::select(&ctx, SettingsPage::HispeedLane);
         click_checkbox(&mut frame, &mut profile, "profile-display-sudden-enabled");
         assert_eq!(profile.play.lane_effect, LaneEffectConfig::Sudden);
 
         click_checkbox(&mut frame, &mut profile, "profile-display-hidden-enabled");
         assert_eq!(profile.play.lane_effect, LaneEffectConfig::HiddenSudden);
 
+        SettingsNavigation::select(&ctx, SettingsPage::Play);
         click_checkbox(&mut frame, &mut profile, "profile-display-show-hidden-notes");
         assert!(profile.play.show_hidden_notes);
     }

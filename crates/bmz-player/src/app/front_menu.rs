@@ -2640,7 +2640,7 @@ mod tests {
         let ir =
             [CONFIG_ROOT_PATH.to_string(), tab_path(SettingsTab::Ir), CONFIG_IR_PATH.to_string()];
         assert_eq!(folders[1..], ir);
-        assert_eq!(indices, [4, 7, 7, 1]);
+        assert_eq!(indices, [4, 7, 8, 1]);
         // 戻り先の行は、親の一覧の中の次のフォルダを指す。
         for level in 1..3 {
             let items = load_settings_items(&ir[level - 1]);
@@ -2652,7 +2652,7 @@ mod tests {
         // 設定フォルダの中から選び直しても、積み重ならない。
         push_ir_settings_path(&mut folders, &mut indices, 3);
         assert_eq!(folders.len(), 4);
-        assert_eq!(indices, [4, 7, 7, 1]);
+        assert_eq!(indices, [4, 7, 8, 1]);
     }
 
     #[test]

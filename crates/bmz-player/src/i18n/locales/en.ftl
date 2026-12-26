@@ -1289,6 +1289,7 @@ course-editor-discard-confirm = Discard
 
 ## Settings navigation
 settings-tab-play = Gameplay
+settings-tab-hispeed-lane = Hi-speed & lane
 settings-tab-video = Video
 settings-tab-audio = Audio
 settings-tab-input = Input
@@ -1298,7 +1299,7 @@ settings-tab-ir = IR
 settings-tab-integrations = Integrations
 settings-tab-system = System
 settings-heading-judge = Timing
-settings-heading-gauge = Gauge
+settings-heading-play-options = Play options
 settings-heading-layout = Layout & modes
 settings-heading-hispeed-lane = Hi-speed & lane
 settings-heading-assist = Assist

@@ -162,14 +162,15 @@ fn build_additional_plugin_rows(
     });
 }
 
-pub(in crate::ui::profile_panel) fn build_profile_gauge_section(
+/// 「プレイオプション」: ゲージ・配置・ターゲットと、折りたたんだ「アシスト」。
+pub(in crate::ui::profile_panel) fn build_profile_play_options_section(
     ui: &mut egui::Ui,
     section: &mut ProfileSectionContext<'_>,
 ) {
     let profile = &mut *section.profile;
     let unrestricted = section.unrestricted;
     let text = section.text;
-    SettingsSection::for_heading(SettingsHeading::Gauge, text).show(ui, |ui| {
+    SettingsSection::for_heading(SettingsHeading::PlayOptions, text).show(ui, |ui| {
         if !unrestricted {
             ui.disable();
         }
@@ -222,33 +223,7 @@ pub(in crate::ui::profile_panel) fn build_profile_gauge_section(
             })
             .response
             .info_entry(tr!(text, "profile-play-gas-floor"), SettingsEntryId::BottomShiftableGauge);
-    });
-}
-
-pub(in crate::ui::profile_panel) fn build_profile_layout_section(
-    ui: &mut egui::Ui,
-    section: &mut ProfileSectionContext<'_>,
-) {
-    let profile = &mut *section.profile;
-    let unrestricted = section.unrestricted;
-    let text = section.text;
-    SettingsSection::for_heading(SettingsHeading::Layout, text).show(ui, |ui| {
-        if !unrestricted {
-            ui.disable();
-        }
-        egui::ComboBox::new("profile_ln_mode", tr!(text, "profile-play-ln-mode"))
-            .selected_text(profile.play.ln_mode_policy.display_label())
-            .show_ui(ui, |ui| {
-                for value in LnPolicySetting::ORDER {
-                    ui.selectable_value(
-                        &mut profile.play.ln_mode_policy,
-                        value,
-                        value.display_label(),
-                    );
-                }
-            })
-            .response
-            .info_entry(tr!(text, "profile-play-ln-mode"), SettingsEntryId::LnModePolicy);
+        ui.separator();
         egui::ComboBox::new("profile_random", tr!(text, "profile-play-random"))
             .selected_text(random_label(profile.play.random))
             .show_ui(ui, |ui| {
@@ -281,21 +256,7 @@ pub(in crate::ui::profile_panel) fn build_profile_layout_section(
             })
             .response
             .info_entry(tr!(text, "profile-play-dp-option"), SettingsEntryId::DoubleOption);
-        egui::ComboBox::from_label("HS-FIX")
-            .selected_text(hs_fix_label(profile.play.hs_fix))
-            .show_ui(ui, |ui| {
-                for (value, label) in [
-                    (HsFixConfig::Off, "OFF"),
-                    (HsFixConfig::StartBpm, "START BPM"),
-                    (HsFixConfig::MaxBpm, "MAX BPM"),
-                    (HsFixConfig::MainBpm, "MAIN BPM"),
-                    (HsFixConfig::MinBpm, "MIN BPM"),
-                ] {
-                    ui.selectable_value(&mut profile.play.hs_fix, value, label);
-                }
-            })
-            .response
-            .info_entry("HS-FIX", SettingsEntryId::HsFix);
+        ui.separator();
         egui::ComboBox::new("profile_target", tr!(text, "profile-play-target"))
             .selected_text(target_label(profile.play.target))
             .show_ui(ui, |ui| {
@@ -351,6 +312,206 @@ pub(in crate::ui::profile_panel) fn build_profile_layout_section(
                 profile.play.ghost3_target = value;
             }
         }
+        ui.separator();
+        // 使っているアシストがあるときは、最初から開いておく。
+        egui::CollapsingHeader::new(tr!(text, "settings-heading-assist"))
+            .id_salt("settings_assist")
+            .default_open(assist_in_use(profile))
+            .show(ui, |ui| build_assist_rows(ui, profile, text));
+    });
+}
+
+fn assist_in_use(profile: &ProfileConfig) -> bool {
+    let assist = &profile.play.assist;
+    profile.play.hide_auto_scratch_notes
+        || assist.auto_scratch
+        || assist.expand_judge
+        || assist.judge_area
+        || assist.mark_note
+        || assist.bpm_guide
+        || assist.scroll_mode != AssistScrollMode::Off
+        || assist.long_note_mode != AssistLongNoteMode::Off
+        || assist.mine_mode != AssistMineMode::Off
+        || assist.extra_note_depth > 0
+        || assist.extra_note_scratch
+}
+
+fn build_assist_rows(ui: &mut egui::Ui, profile: &mut ProfileConfig, text: Localizer) {
+    ui.horizontal_wrapped(|ui| {
+        let mut auto_scratch = profile.play.assist.auto_scratch;
+        if ui
+            .checkbox(&mut auto_scratch, "AUTO SCRATCH")
+            .info_entry("AUTO SCRATCH", SettingsEntryId::AssistAutoScratch)
+            .changed()
+        {
+            profile.play.set_auto_scratch(auto_scratch);
+        }
+        setting_help(ui, text, "AUTO SCRATCH", "settings-entry-description-assist-auto-scratch");
+    });
+    ui.horizontal_wrapped(|ui| {
+        let label = tr!(text, "profile-play-hide-auto-scratch-notes");
+        ui.checkbox(&mut profile.play.hide_auto_scratch_notes, &label)
+            .info_entry(&label, SettingsEntryId::HideAutoScratchNotes);
+        setting_help(ui, text, &label, "settings-entry-description-hide-auto-scratch-notes");
+    });
+    let assist = &mut profile.play.assist;
+    ui.checkbox(&mut assist.expand_judge, "EXPAND JUDGE")
+        .info_entry("EXPAND JUDGE", SettingsEntryId::AssistExpandJudge);
+    ui.checkbox(&mut assist.judge_area, "JUDGE AREA")
+        .info_entry("JUDGE AREA", SettingsEntryId::AssistJudgeArea);
+    ui.checkbox(&mut assist.mark_note, "MARK NOTE")
+        .info_entry("MARK NOTE", SettingsEntryId::AssistMarkNote);
+    ui.checkbox(&mut assist.bpm_guide, "BPM GUIDE")
+        .info_entry("BPM GUIDE", SettingsEntryId::AssistBpmGuide);
+
+    egui::ComboBox::from_label("SCROLL")
+        .selected_text(match assist.scroll_mode {
+            AssistScrollMode::Off => "OFF",
+            AssistScrollMode::Remove => "REMOVE",
+            AssistScrollMode::Add => "ADD",
+        })
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut assist.scroll_mode, AssistScrollMode::Off, "OFF");
+            ui.selectable_value(
+                &mut assist.scroll_mode,
+                AssistScrollMode::Remove,
+                "REMOVE (CONSTANT)",
+            );
+            ui.selectable_value(&mut assist.scroll_mode, AssistScrollMode::Add, "ADD");
+        })
+        .response
+        .info_entry("SCROLL", SettingsEntryId::AssistScrollMode);
+    if assist.scroll_mode == AssistScrollMode::Add {
+        ui.add(egui::Slider::new(&mut assist.scroll_section, 1..=64).text("SCROLL SECTION"))
+            .info_entry("SCROLL SECTION", SettingsEntryId::AssistScrollSection);
+        ui.add(egui::Slider::new(&mut assist.scroll_rate, 0.0..=1.0).text("SCROLL RATE"))
+            .info_entry("SCROLL RATE", SettingsEntryId::AssistScrollRate);
+    }
+
+    egui::ComboBox::from_label("LONGNOTE")
+        .selected_text(match assist.long_note_mode {
+            AssistLongNoteMode::Off => "OFF",
+            AssistLongNoteMode::Remove => "REMOVE",
+            AssistLongNoteMode::AddLn => "ADD LN",
+            AssistLongNoteMode::AddCn => "ADD CN",
+            AssistLongNoteMode::AddHcn => "ADD HCN",
+            AssistLongNoteMode::AddAll => "ADD ALL",
+        })
+        .show_ui(ui, |ui| {
+            for (value, label) in [
+                (AssistLongNoteMode::Off, "OFF"),
+                (AssistLongNoteMode::Remove, "REMOVE (LEGACY NOTE)"),
+                (AssistLongNoteMode::AddLn, "ADD LN"),
+                (AssistLongNoteMode::AddCn, "ADD CN"),
+                (AssistLongNoteMode::AddHcn, "ADD HCN"),
+                (AssistLongNoteMode::AddAll, "ADD ALL"),
+            ] {
+                ui.selectable_value(&mut assist.long_note_mode, value, label);
+            }
+        })
+        .response
+        .info_entry("LONGNOTE", SettingsEntryId::AssistLongNoteMode);
+    if assist.long_note_mode != AssistLongNoteMode::Off {
+        ui.add(egui::Slider::new(&mut assist.long_note_rate, 0.0..=1.0).text("LONGNOTE RATE"))
+            .info_entry("LONGNOTE RATE", SettingsEntryId::AssistLongNoteRate);
+    }
+
+    egui::ComboBox::from_label("MINE")
+        .selected_text(match assist.mine_mode {
+            AssistMineMode::Off => "OFF",
+            AssistMineMode::Remove => "REMOVE",
+            AssistMineMode::AddRandom => "ADD RANDOM",
+            AssistMineMode::AddNear => "ADD NEAR",
+            AssistMineMode::AddBlank => "ADD BLANK",
+        })
+        .show_ui(ui, |ui| {
+            for (value, label) in [
+                (AssistMineMode::Off, "OFF"),
+                (AssistMineMode::Remove, "REMOVE (NO MINE)"),
+                (AssistMineMode::AddRandom, "ADD RANDOM"),
+                (AssistMineMode::AddNear, "ADD NEAR"),
+                (AssistMineMode::AddBlank, "ADD BLANK"),
+            ] {
+                ui.selectable_value(&mut assist.mine_mode, value, label);
+            }
+        })
+        .response
+        .info_entry("MINE", SettingsEntryId::AssistMineMode);
+
+    ui.horizontal_wrapped(|ui| {
+        ui.add(
+            egui::Slider::new(&mut assist.extra_note_depth, 0..=EXTRA_NOTE_MAX_DEPTH)
+                .text("EXTRA NOTE DEPTH"),
+        )
+        .info_entry("EXTRA NOTE DEPTH", SettingsEntryId::AssistExtraNoteDepth);
+        setting_help(
+            ui,
+            text,
+            "EXTRA NOTE DEPTH",
+            "settings-entry-description-assist-extra-note-depth",
+        );
+    });
+    ui.checkbox(&mut assist.extra_note_scratch, "EXTRA NOTE SCRATCH")
+        .info_entry("EXTRA NOTE SCRATCH", SettingsEntryId::AssistExtraNoteScratch);
+    ui.add(
+        egui::Slider::new(&mut assist.extra_note_type, 0..=2)
+            .text("EXTRA NOTE TYPE (beatoraja reserved)"),
+    )
+    .info_entry("EXTRA NOTE TYPE (beatoraja reserved)", SettingsEntryId::AssistExtraNoteType);
+
+    if assist.expand_judge {
+        ui.separator();
+        ui.label("JUDGE WINDOW RATE (%)");
+        for (value, label, entry) in [
+            (&mut assist.key_pgreat_rate, "KEY PGREAT", SettingsEntryId::AssistKeyPgreatRate),
+            (&mut assist.key_great_rate, "KEY GREAT", SettingsEntryId::AssistKeyGreatRate),
+            (&mut assist.key_good_rate, "KEY GOOD", SettingsEntryId::AssistKeyGoodRate),
+            (
+                &mut assist.scratch_pgreat_rate,
+                "SCRATCH PGREAT",
+                SettingsEntryId::AssistScratchPgreatRate,
+            ),
+            (
+                &mut assist.scratch_great_rate,
+                "SCRATCH GREAT",
+                SettingsEntryId::AssistScratchGreatRate,
+            ),
+            (&mut assist.scratch_good_rate, "SCRATCH GOOD", SettingsEntryId::AssistScratchGoodRate),
+            (
+                &mut assist.long_note_margin_rate,
+                "LN MARGIN",
+                SettingsEntryId::AssistLongNoteMarginRate,
+            ),
+        ] {
+            ui.add(egui::Slider::new(value, 0..=400).text(label)).info_entry(label, entry);
+        }
+    }
+}
+
+pub(in crate::ui::profile_panel) fn build_profile_layout_section(
+    ui: &mut egui::Ui,
+    section: &mut ProfileSectionContext<'_>,
+) {
+    let profile = &mut *section.profile;
+    let unrestricted = section.unrestricted;
+    let text = section.text;
+    SettingsSection::for_heading(SettingsHeading::Layout, text).show(ui, |ui| {
+        if !unrestricted {
+            ui.disable();
+        }
+        egui::ComboBox::new("profile_ln_mode", tr!(text, "profile-play-ln-mode"))
+            .selected_text(profile.play.ln_mode_policy.display_label())
+            .show_ui(ui, |ui| {
+                for value in LnPolicySetting::SELECTABLE {
+                    ui.selectable_value(
+                        &mut profile.play.ln_mode_policy,
+                        value,
+                        value.display_label(),
+                    );
+                }
+            })
+            .response
+            .info_entry(tr!(text, "profile-play-ln-mode"), SettingsEntryId::LnModePolicy);
         let mut session_mode = profile.play.session_mode.unwrap_or(if profile.play.auto_play {
             SessionMode::Autoplay
         } else {
@@ -476,178 +637,6 @@ pub(in crate::ui::profile_panel) fn build_profile_layout_section(
                     "9K judging/gauge; score, lamp, replay and IR are not saved"
                 }
             });
-        }
-    });
-}
-
-pub(in crate::ui::profile_panel) fn build_profile_assist_section(
-    ui: &mut egui::Ui,
-    section: &mut ProfileSectionContext<'_>,
-) {
-    let profile = &mut *section.profile;
-    let unrestricted = section.unrestricted;
-    let text = section.text;
-    SettingsSection::for_heading(SettingsHeading::Assist, text).show(ui, |ui| {
-        if !unrestricted {
-            ui.disable();
-        }
-        ui.horizontal_wrapped(|ui| {
-            let mut auto_scratch = profile.play.assist.auto_scratch;
-            if ui
-                .checkbox(&mut auto_scratch, "AUTO SCRATCH")
-                .info_entry("AUTO SCRATCH", SettingsEntryId::AssistAutoScratch)
-                .changed()
-            {
-                profile.play.set_auto_scratch(auto_scratch);
-            }
-            setting_help(
-                ui,
-                text,
-                "AUTO SCRATCH",
-                "settings-entry-description-assist-auto-scratch",
-            );
-        });
-        ui.horizontal_wrapped(|ui| {
-            let label = tr!(text, "profile-play-hide-auto-scratch-notes");
-            ui.checkbox(&mut profile.play.hide_auto_scratch_notes, &label)
-                .info_entry(&label, SettingsEntryId::HideAutoScratchNotes);
-            setting_help(ui, text, &label, "settings-entry-description-hide-auto-scratch-notes");
-        });
-        let assist = &mut profile.play.assist;
-        ui.checkbox(&mut assist.expand_judge, "EXPAND JUDGE")
-            .info_entry("EXPAND JUDGE", SettingsEntryId::AssistExpandJudge);
-        ui.checkbox(&mut assist.judge_area, "JUDGE AREA")
-            .info_entry("JUDGE AREA", SettingsEntryId::AssistJudgeArea);
-        ui.checkbox(&mut assist.mark_note, "MARK NOTE")
-            .info_entry("MARK NOTE", SettingsEntryId::AssistMarkNote);
-        ui.checkbox(&mut assist.bpm_guide, "BPM GUIDE")
-            .info_entry("BPM GUIDE", SettingsEntryId::AssistBpmGuide);
-
-        egui::ComboBox::from_label("SCROLL")
-            .selected_text(match assist.scroll_mode {
-                AssistScrollMode::Off => "OFF",
-                AssistScrollMode::Remove => "REMOVE",
-                AssistScrollMode::Add => "ADD",
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut assist.scroll_mode, AssistScrollMode::Off, "OFF");
-                ui.selectable_value(
-                    &mut assist.scroll_mode,
-                    AssistScrollMode::Remove,
-                    "REMOVE (CONSTANT)",
-                );
-                ui.selectable_value(&mut assist.scroll_mode, AssistScrollMode::Add, "ADD");
-            })
-            .response
-            .info_entry("SCROLL", SettingsEntryId::AssistScrollMode);
-        if assist.scroll_mode == AssistScrollMode::Add {
-            ui.add(egui::Slider::new(&mut assist.scroll_section, 1..=64).text("SCROLL SECTION"))
-                .info_entry("SCROLL SECTION", SettingsEntryId::AssistScrollSection);
-            ui.add(egui::Slider::new(&mut assist.scroll_rate, 0.0..=1.0).text("SCROLL RATE"))
-                .info_entry("SCROLL RATE", SettingsEntryId::AssistScrollRate);
-        }
-
-        egui::ComboBox::from_label("LONGNOTE")
-            .selected_text(match assist.long_note_mode {
-                AssistLongNoteMode::Off => "OFF",
-                AssistLongNoteMode::Remove => "REMOVE",
-                AssistLongNoteMode::AddLn => "ADD LN",
-                AssistLongNoteMode::AddCn => "ADD CN",
-                AssistLongNoteMode::AddHcn => "ADD HCN",
-                AssistLongNoteMode::AddAll => "ADD ALL",
-            })
-            .show_ui(ui, |ui| {
-                for (value, label) in [
-                    (AssistLongNoteMode::Off, "OFF"),
-                    (AssistLongNoteMode::Remove, "REMOVE (LEGACY NOTE)"),
-                    (AssistLongNoteMode::AddLn, "ADD LN"),
-                    (AssistLongNoteMode::AddCn, "ADD CN"),
-                    (AssistLongNoteMode::AddHcn, "ADD HCN"),
-                    (AssistLongNoteMode::AddAll, "ADD ALL"),
-                ] {
-                    ui.selectable_value(&mut assist.long_note_mode, value, label);
-                }
-            })
-            .response
-            .info_entry("LONGNOTE", SettingsEntryId::AssistLongNoteMode);
-        if assist.long_note_mode != AssistLongNoteMode::Off {
-            ui.add(egui::Slider::new(&mut assist.long_note_rate, 0.0..=1.0).text("LONGNOTE RATE"))
-                .info_entry("LONGNOTE RATE", SettingsEntryId::AssistLongNoteRate);
-        }
-
-        egui::ComboBox::from_label("MINE")
-            .selected_text(match assist.mine_mode {
-                AssistMineMode::Off => "OFF",
-                AssistMineMode::Remove => "REMOVE",
-                AssistMineMode::AddRandom => "ADD RANDOM",
-                AssistMineMode::AddNear => "ADD NEAR",
-                AssistMineMode::AddBlank => "ADD BLANK",
-            })
-            .show_ui(ui, |ui| {
-                for (value, label) in [
-                    (AssistMineMode::Off, "OFF"),
-                    (AssistMineMode::Remove, "REMOVE (NO MINE)"),
-                    (AssistMineMode::AddRandom, "ADD RANDOM"),
-                    (AssistMineMode::AddNear, "ADD NEAR"),
-                    (AssistMineMode::AddBlank, "ADD BLANK"),
-                ] {
-                    ui.selectable_value(&mut assist.mine_mode, value, label);
-                }
-            })
-            .response
-            .info_entry("MINE", SettingsEntryId::AssistMineMode);
-
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::Slider::new(&mut assist.extra_note_depth, 0..=EXTRA_NOTE_MAX_DEPTH)
-                    .text("EXTRA NOTE DEPTH"),
-            )
-            .info_entry("EXTRA NOTE DEPTH", SettingsEntryId::AssistExtraNoteDepth);
-            setting_help(
-                ui,
-                text,
-                "EXTRA NOTE DEPTH",
-                "settings-entry-description-assist-extra-note-depth",
-            );
-        });
-        ui.checkbox(&mut assist.extra_note_scratch, "EXTRA NOTE SCRATCH")
-            .info_entry("EXTRA NOTE SCRATCH", SettingsEntryId::AssistExtraNoteScratch);
-        ui.add(
-            egui::Slider::new(&mut assist.extra_note_type, 0..=2)
-                .text("EXTRA NOTE TYPE (beatoraja reserved)"),
-        )
-        .info_entry("EXTRA NOTE TYPE (beatoraja reserved)", SettingsEntryId::AssistExtraNoteType);
-
-        if assist.expand_judge {
-            ui.separator();
-            ui.label("JUDGE WINDOW RATE (%)");
-            for (value, label, entry) in [
-                (&mut assist.key_pgreat_rate, "KEY PGREAT", SettingsEntryId::AssistKeyPgreatRate),
-                (&mut assist.key_great_rate, "KEY GREAT", SettingsEntryId::AssistKeyGreatRate),
-                (&mut assist.key_good_rate, "KEY GOOD", SettingsEntryId::AssistKeyGoodRate),
-                (
-                    &mut assist.scratch_pgreat_rate,
-                    "SCRATCH PGREAT",
-                    SettingsEntryId::AssistScratchPgreatRate,
-                ),
-                (
-                    &mut assist.scratch_great_rate,
-                    "SCRATCH GREAT",
-                    SettingsEntryId::AssistScratchGreatRate,
-                ),
-                (
-                    &mut assist.scratch_good_rate,
-                    "SCRATCH GOOD",
-                    SettingsEntryId::AssistScratchGoodRate,
-                ),
-                (
-                    &mut assist.long_note_margin_rate,
-                    "LN MARGIN",
-                    SettingsEntryId::AssistLongNoteMarginRate,
-                ),
-            ] {
-                ui.add(egui::Slider::new(value, 0..=400).text(label)).info_entry(label, entry);
-            }
         }
     });
 }

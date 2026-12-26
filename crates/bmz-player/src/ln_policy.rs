@@ -279,8 +279,29 @@ pub fn played_ln_mode(profile: ChartLnProfile, policy: LnScorePolicy) -> Option<
 }
 
 impl LnPolicySetting {
-    pub const ORDER: [Self; 6] =
+    /// すべての値。AUTO(CN) / AUTO(HCN) は設定では選べませんが、過去の記録・リプレイ・
+    /// コースの制約・beatoraja からの取り込みで使います。
+    pub const ALL: [Self; 6] =
         [Self::AutoLn, Self::AutoCn, Self::AutoHcn, Self::ForceLn, Self::ForceCn, Self::ForceHcn];
+
+    /// 設定で選べる値（切り替える順）。
+    pub const SELECTABLE: [Self; 4] = [Self::AutoLn, Self::ForceLn, Self::ForceCn, Self::ForceHcn];
+
+    /// 設定で選べる値への読み替え。AUTO(CN) / AUTO(HCN) は AUTO(LN) になります。
+    pub const fn selectable(self) -> Self {
+        match self {
+            Self::AutoCn | Self::AutoHcn => Self::AutoLn,
+            other => other,
+        }
+    }
+
+    /// 保存済みの設定を読むときの読み替え（`profile.toml` の `ln_mode_policy`）。
+    pub(crate) fn deserialize_selectable<'de, D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Self::deserialize(deserializer).map(Self::selectable)
+    }
 
     pub const fn is_force(self) -> bool {
         matches!(self, Self::ForceLn | Self::ForceCn | Self::ForceHcn)
@@ -346,13 +367,10 @@ impl LnPolicySetting {
 }
 
 fn cycle_ln_policy_setting(current: LnPolicySetting, direction: i32) -> LnPolicySetting {
-    let index = LnPolicySetting::ORDER.iter().position(|value| *value == current).unwrap_or(0);
-    let len = LnPolicySetting::ORDER.len();
-    if direction >= 0 {
-        LnPolicySetting::ORDER[(index + 1) % len]
-    } else {
-        LnPolicySetting::ORDER[(index + len - 1) % len]
-    }
+    let values = LnPolicySetting::SELECTABLE;
+    let index = values.iter().position(|value| *value == current.selectable()).unwrap_or(0);
+    let len = values.len();
+    if direction >= 0 { values[(index + 1) % len] } else { values[(index + len - 1) % len] }
 }
 
 impl LnScorePolicy {
@@ -542,6 +560,43 @@ mod tests {
 
     use super::*;
 
+    /// 保存済みの AUTO(CN) / AUTO(HCN) は、設定としては AUTO(LN) で読む。
+    #[test]
+    fn saved_auto_cn_and_hcn_settings_load_as_auto_ln() {
+        #[derive(Deserialize)]
+        struct Saved {
+            #[serde(deserialize_with = "LnPolicySetting::deserialize_selectable")]
+            ln_mode_policy: LnPolicySetting,
+        }
+        for (saved, expected) in [
+            ("auto_ln", LnPolicySetting::AutoLn),
+            ("auto_cn", LnPolicySetting::AutoLn),
+            ("auto_hcn", LnPolicySetting::AutoLn),
+            ("force_ln", LnPolicySetting::ForceLn),
+            ("force_cn", LnPolicySetting::ForceCn),
+            ("force_hcn", LnPolicySetting::ForceHcn),
+        ] {
+            let loaded: Saved = toml::from_str(&format!("ln_mode_policy = \"{saved}\"")).unwrap();
+            assert_eq!(loaded.ln_mode_policy, expected, "{saved}");
+        }
+    }
+
+    /// 過去の記録・リプレイ・コースが持つ AUTO(CN) / AUTO(HCN) は、読み替えずに使う。
+    #[test]
+    fn recorded_auto_cn_and_hcn_keep_their_identity() {
+        for (policy, setting) in [
+            (LnScorePolicy::AutoCn, LnPolicySetting::AutoCn),
+            (LnScorePolicy::AutoHcn, LnPolicySetting::AutoHcn),
+        ] {
+            assert_eq!(LnScorePolicy::from_str_opt(policy.as_str()), Some(policy));
+            assert_eq!(policy.as_setting(), setting);
+            assert_eq!(score_ln_policy(setting, UNDEFINED_AND_DEFINED_LN), policy);
+            assert_eq!(LnPolicySetting::from_ir_str_opt(setting.as_ir_str()), Some(setting));
+        }
+    }
+
+    const UNDEFINED_AND_DEFINED_LN: ChartLnProfile =
+        ChartLnProfile { has_undefined_ln: true, has_defined_ln: true, ..NONE };
     const NONE: ChartLnProfile = ChartLnProfile {
         has_undefined_ln: false,
         has_defined_ln: false,
@@ -585,7 +640,7 @@ mod tests {
         assert_eq!(LnPolicySetting::ForceLn.as_ir_str(), "ForceLn");
         assert_eq!(LnPolicySetting::ForceCn.as_ir_str(), "ForceCn");
         assert_eq!(LnPolicySetting::ForceHcn.as_ir_str(), "ForceHcn");
-        for setting in LnPolicySetting::ORDER {
+        for setting in LnPolicySetting::ALL {
             assert_eq!(LnPolicySetting::from_ir_str_opt(setting.as_ir_str()), Some(setting));
         }
         assert_eq!(LnPolicySetting::from_ir_str_opt("force_ln"), None);
@@ -797,7 +852,7 @@ mod tests {
                     .collect();
             let chart = chart_with_long_modes(&modes);
             let profile = ChartLnProfile::from_chart(&chart);
-            for (column, setting) in LnPolicySetting::ORDER.into_iter().enumerate() {
+            for (column, setting) in LnPolicySetting::ALL.into_iter().enumerate() {
                 let policy = score_ln_policy(setting, profile);
                 assert_eq!(policy, expected[column], "profile {bits}, {setting:?}");
                 assert_eq!(score_ln_policy(policy.as_setting(), profile), policy);

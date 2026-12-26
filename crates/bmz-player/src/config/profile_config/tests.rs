@@ -1643,3 +1643,45 @@ fn following_site_settings_is_off_by_default_and_bound_to_the_account() {
     ir.providers[0].account_id = "43".into();
     assert!(!ir.follows_site_settings());
 }
+
+/// 保存済みの `ln_mode_policy = "auto_cn"` / `"auto_hcn"` を持つ profile.toml は、
+/// エラーにせず AUTO(LN) として読む。ほかの値はそのまま。
+#[test]
+fn profile_toml_with_retired_ln_mode_loads_as_auto_ln() {
+    let base = toml::to_string(&ProfileConfig::new_default("default", "Default", 1)).unwrap();
+    assert!(base.contains("ln_mode_policy = \"auto_ln\""));
+    for (saved, expected) in [
+        ("auto_cn", LnPolicySetting::AutoLn),
+        ("auto_hcn", LnPolicySetting::AutoLn),
+        ("force_cn", LnPolicySetting::ForceCn),
+    ] {
+        let text =
+            base.replace("ln_mode_policy = \"auto_ln\"", &format!("ln_mode_policy = \"{saved}\""));
+        let profile: ProfileConfig = toml::from_str(&text).unwrap();
+        assert_eq!(profile.play.ln_mode_policy, expected, "{saved}");
+    }
+}
+
+/// 新しく作るプロファイルはワンバス・FPS 表示・HS の自動調整が ON。
+/// 保存済みの値は変えず、項目が無い古いファイルのワンバスは OFF で読む。
+#[test]
+fn new_profile_defaults_do_not_change_saved_values() {
+    let mut profile = ProfileConfig::new_default("default", "Default", 1);
+    assert!(profile.play.one_bass_input);
+    assert!(profile.ui.show_fps);
+    assert!(profile.lane.hispeed_auto_adjust);
+    for mode in [KeyMode::K5, KeyMode::K7, KeyMode::K14] {
+        assert!(profile.play_mode_config(mode).hispeed_auto_adjust, "{mode:?}");
+    }
+
+    let mut legacy = toml::Value::try_from(&profile).unwrap();
+    legacy["play"].as_table_mut().unwrap().remove("one_bass_input");
+    let loaded: ProfileConfig = legacy.try_into().unwrap();
+    assert!(!loaded.play.one_bass_input);
+
+    profile.play.one_bass_input = false;
+    profile.ui.show_fps = false;
+    let reloaded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+    assert!(!reloaded.play.one_bass_input);
+    assert!(!reloaded.ui.show_fps);
+}

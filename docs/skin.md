@@ -3413,6 +3413,10 @@ LN方針のindexとlabelは、設定値と正規化済みScoreKeyで共通の次
 | 4 | `FORCE(CN)` | 19165 | 19155 |
 | 5 | `FORCE(HCN)` | 19166 | 19156 |
 
+設定で選べるのはAUTO(LN)とFORCE(LN / CN / HCN)だけです（[ln.md](ln.md#autocn--autohcn)）。
+setting側のindexは詰めないため、19160は0・3・4・5を返し、19162 / 19163はtrueになりません。
+score policy側は、過去の記録などで1・2も返ります。
+
 `ref=19160`はSelectで現在のprofileに設定された`LnPolicySetting`を返します。譜面内容による
 AUTO解決前の値で、19167はAUTO系、19168はFORCE系のときtrueになります。Select以外では
 settingのnumber / imageset ref / textは値なし、setting optionはすべてfalseになります。

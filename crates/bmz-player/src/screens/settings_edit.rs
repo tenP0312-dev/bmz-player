@@ -395,6 +395,7 @@ mod tests {
     #[test]
     fn accept_unfocused_input_toggles_and_restores_with_the_input_section() {
         let mut config = AppConfig::default();
+        config.input.accept_unfocused_input = false;
         let session = AppSettingsEditSession::capture(
             &config,
             AppSettingsEntryId::InputAcceptUnfocused,

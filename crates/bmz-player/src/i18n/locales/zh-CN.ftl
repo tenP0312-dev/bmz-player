@@ -1280,6 +1280,7 @@ course-editor-discard-confirm = 放弃更改
 
 ## Settings navigation
 settings-tab-play = 游玩
+settings-tab-hispeed-lane = Hi-speed & lane
 settings-tab-video = 画面
 settings-tab-audio = 音频
 settings-tab-input = 输入
@@ -1289,7 +1290,7 @@ settings-tab-ir = IR
 settings-tab-integrations = 联动
 settings-tab-system = 系统
 settings-heading-judge = 判定
-settings-heading-gauge = 血条
+settings-heading-play-options = 游玩选项
 settings-heading-layout = Layout & modes
 settings-heading-hispeed-lane = Hi-speed & lane
 settings-heading-assist = Assist

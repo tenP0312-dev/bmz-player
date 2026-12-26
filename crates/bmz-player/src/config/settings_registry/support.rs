@@ -386,7 +386,7 @@ pub(super) fn cycle_rule_mode(current: RuleMode, forward: bool) -> RuleMode {
 }
 
 pub(super) fn cycle_ln_mode_policy(current: LnPolicySetting, forward: bool) -> LnPolicySetting {
-    cycle_in_slice(&LnPolicySetting::ORDER, current, forward)
+    cycle_in_slice(&LnPolicySetting::SELECTABLE, current.selectable(), forward)
 }
 
 pub(super) fn cycle_gauge(current: GaugeTypeConfig, forward: bool) -> GaugeTypeConfig {

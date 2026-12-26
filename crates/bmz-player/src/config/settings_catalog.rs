@@ -10,10 +10,11 @@
 use super::app_settings_registry::AppSettingsEntryId;
 use super::settings_registry::SettingsEntryId;
 
-/// 設定画面のタブ（oraja の分け方にそろえた9タブ。Issue #209）。
+/// 設定画面のタブ（BMZ メニューの左の列の大見出し。Issue #209 / #326）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsTab {
     Play,
+    HispeedLane,
     Video,
     Audio,
     Input,
@@ -26,8 +27,9 @@ pub enum SettingsTab {
 
 impl SettingsTab {
     /// BMZ メニューの左の列に並べる順。
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Play,
+        Self::HispeedLane,
         Self::Video,
         Self::Audio,
         Self::Input,
@@ -42,6 +44,7 @@ impl SettingsTab {
     pub const fn key(self) -> &'static str {
         match self {
             Self::Play => "play",
+            Self::HispeedLane => "hispeed-lane",
             Self::Video => "video",
             Self::Audio => "audio",
             Self::Input => "input",
@@ -61,6 +64,7 @@ impl SettingsTab {
     pub const fn label_key(self) -> &'static str {
         match self {
             Self::Play => "settings-tab-play",
+            Self::HispeedLane => "settings-tab-hispeed-lane",
             Self::Video => "settings-tab-video",
             Self::Audio => "settings-tab-audio",
             Self::Input => "settings-tab-input",
@@ -95,11 +99,10 @@ impl SettingsScope {
 /// タブの下の見出し。保存先は見出しごとに1つです。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsHeading {
+    PlayOptions,
     Judge,
-    Gauge,
     Layout,
     HispeedLane,
-    Assist,
     InPlay,
     Replay,
     Volume,
@@ -120,11 +123,10 @@ pub enum SettingsHeading {
 
 impl SettingsHeading {
     pub const ALL: &'static [Self] = &[
+        Self::PlayOptions,
         Self::Judge,
-        Self::Gauge,
         Self::Layout,
         Self::HispeedLane,
-        Self::Assist,
         Self::InPlay,
         Self::Replay,
         Self::Volume,
@@ -146,11 +148,10 @@ impl SettingsHeading {
     /// 設定フォルダの経路などに使う短い名前。
     pub const fn key(self) -> &'static str {
         match self {
+            Self::PlayOptions => "play-options",
             Self::Judge => "judge",
-            Self::Gauge => "gauge",
             Self::Layout => "layout",
             Self::HispeedLane => "hispeed-lane",
-            Self::Assist => "assist",
             Self::InPlay => "in-play",
             Self::Replay => "replay",
             Self::Volume => "volume",
@@ -177,11 +178,10 @@ impl SettingsHeading {
     /// 見出し名の Fluent キー。BMZ メニューの見出しに使う。
     pub const fn label_key(self) -> &'static str {
         match self {
+            Self::PlayOptions => "settings-heading-play-options",
             Self::Judge => "settings-heading-judge",
-            Self::Gauge => "settings-heading-gauge",
             Self::Layout => "settings-heading-layout",
             Self::HispeedLane => "settings-heading-hispeed-lane",
-            Self::Assist => "settings-heading-assist",
             Self::InPlay => "settings-heading-in-play",
             Self::Replay => "settings-heading-replay",
             Self::Volume => "settings-heading-volume",
@@ -203,13 +203,10 @@ impl SettingsHeading {
 
     pub const fn tab(self) -> SettingsTab {
         match self {
-            Self::Judge
-            | Self::Gauge
-            | Self::Layout
-            | Self::HispeedLane
-            | Self::Assist
-            | Self::InPlay
-            | Self::Replay => SettingsTab::Play,
+            Self::PlayOptions | Self::Judge | Self::Layout | Self::InPlay | Self::Replay => {
+                SettingsTab::Play
+            }
+            Self::HispeedLane => SettingsTab::HispeedLane,
             Self::Window | Self::Rendering | Self::Bga | Self::LanguageUi => SettingsTab::Video,
             Self::Volume | Self::AudioOutput => SettingsTab::Audio,
             Self::InputDevices
@@ -261,6 +258,9 @@ impl CatalogId {
 pub struct CatalogEntry {
     pub id: CatalogId,
     pub heading: SettingsHeading,
+    /// 見出しの中の「アシスト」のまとまりに入るか。BMZ メニューでは折りたたみ、
+    /// 選曲の設定フォルダでは下のフォルダにする。
+    pub assist: bool,
     /// BMZ メニュー（F1）に出るか。
     pub menu: bool,
     /// 選曲の設定フォルダに出るか。
@@ -278,18 +278,56 @@ impl CatalogEntry {
 }
 
 const fn profile(id: SettingsEntryId, heading: SettingsHeading, menu: bool) -> CatalogEntry {
-    CatalogEntry { id: CatalogId::Profile(id), heading, menu, folder: true }
+    CatalogEntry { id: CatalogId::Profile(id), heading, assist: false, menu, folder: true }
 }
 
 const fn app(id: AppSettingsEntryId, heading: SettingsHeading, menu: bool) -> CatalogEntry {
-    CatalogEntry { id: CatalogId::App(id), heading, menu, folder: true }
+    CatalogEntry { id: CatalogId::App(id), heading, assist: false, menu, folder: true }
 }
+
+const fn assist(id: SettingsEntryId) -> CatalogEntry {
+    CatalogEntry { assist: true, ..profile(id, SettingsHeading::PlayOptions, true) }
+}
+
+/// 「アシスト」のまとまりの名前の Fluent キー。
+pub const ASSIST_GROUP_LABEL_KEY: &str = "settings-heading-assist";
 
 /// registry の全項目の定義。並びは見出し内の表示順（現行のフォルダの並びに近い順）です。
 ///
 /// 旧単一行の `SettingsEntryId::Assist`（LEGACY NOTE だけを切り替える）は、
 /// どの面にも出さないため意図的に含めません。
 pub const CATALOG: &[CatalogEntry] = &[
+    profile(SettingsEntryId::Gauge, SettingsHeading::PlayOptions, true),
+    profile(SettingsEntryId::GaugeAutoShift, SettingsHeading::PlayOptions, true),
+    profile(SettingsEntryId::BottomShiftableGauge, SettingsHeading::PlayOptions, true),
+    profile(SettingsEntryId::Random, SettingsHeading::PlayOptions, true),
+    profile(SettingsEntryId::Random2, SettingsHeading::PlayOptions, true),
+    profile(SettingsEntryId::DoubleOption, SettingsHeading::PlayOptions, true),
+    profile(SettingsEntryId::Target, SettingsHeading::PlayOptions, true),
+    profile(SettingsEntryId::Ghost2Target, SettingsHeading::PlayOptions, true),
+    profile(SettingsEntryId::Ghost3Target, SettingsHeading::PlayOptions, true),
+    assist(SettingsEntryId::AssistExpandJudge),
+    assist(SettingsEntryId::AssistJudgeArea),
+    assist(SettingsEntryId::AssistMarkNote),
+    assist(SettingsEntryId::AssistBpmGuide),
+    assist(SettingsEntryId::AssistScrollMode),
+    assist(SettingsEntryId::AssistLongNoteMode),
+    assist(SettingsEntryId::AssistMineMode),
+    assist(SettingsEntryId::AssistAutoScratch),
+    assist(SettingsEntryId::HideAutoScratchNotes),
+    assist(SettingsEntryId::AssistScrollSection),
+    assist(SettingsEntryId::AssistScrollRate),
+    assist(SettingsEntryId::AssistLongNoteRate),
+    assist(SettingsEntryId::AssistExtraNoteDepth),
+    assist(SettingsEntryId::AssistExtraNoteScratch),
+    assist(SettingsEntryId::AssistExtraNoteType),
+    assist(SettingsEntryId::AssistKeyPgreatRate),
+    assist(SettingsEntryId::AssistKeyGreatRate),
+    assist(SettingsEntryId::AssistKeyGoodRate),
+    assist(SettingsEntryId::AssistScratchPgreatRate),
+    assist(SettingsEntryId::AssistScratchGreatRate),
+    assist(SettingsEntryId::AssistScratchGoodRate),
+    assist(SettingsEntryId::AssistLongNoteMarginRate),
     profile(SettingsEntryId::RuleMode, SettingsHeading::Judge, true),
     profile(SettingsEntryId::JudgeAlgorithm, SettingsHeading::Judge, true),
     profile(SettingsEntryId::InputOffsetMs, SettingsHeading::Judge, true),
@@ -298,13 +336,6 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::VisualOffsetAutoAdjustRestore, SettingsHeading::Judge, true),
     profile(SettingsEntryId::FastSlowDisplayScope, SettingsHeading::Judge, true),
     profile(SettingsEntryId::FastSlowDisplayThresholdMs, SettingsHeading::Judge, true),
-    profile(SettingsEntryId::Gauge, SettingsHeading::Gauge, true),
-    profile(SettingsEntryId::GaugeAutoShift, SettingsHeading::Gauge, true),
-    profile(SettingsEntryId::BottomShiftableGauge, SettingsHeading::Gauge, true),
-    profile(SettingsEntryId::Random, SettingsHeading::Layout, true),
-    profile(SettingsEntryId::Random2, SettingsHeading::Layout, true),
-    profile(SettingsEntryId::DoubleOption, SettingsHeading::Layout, true),
-    profile(SettingsEntryId::HsFix, SettingsHeading::Layout, true),
     profile(SettingsEntryId::SRandomCorrection, SettingsHeading::Layout, true),
     profile(SettingsEntryId::KeyModeConversion, SettingsHeading::Layout, true),
     profile(SettingsEntryId::HRandomThresholdBpm, SettingsHeading::Layout, true),
@@ -312,9 +343,6 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::SevenToNineType, SettingsHeading::Layout, true),
     profile(SettingsEntryId::SevenToNineRuleMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::LnModePolicy, SettingsHeading::Layout, true),
-    profile(SettingsEntryId::Target, SettingsHeading::Layout, true),
-    profile(SettingsEntryId::Ghost2Target, SettingsHeading::Layout, true),
-    profile(SettingsEntryId::Ghost3Target, SettingsHeading::Layout, true),
     profile(SettingsEntryId::ChartReplicationMode, SettingsHeading::Rivals, true),
     profile(SettingsEntryId::SessionMode, SettingsHeading::Layout, true),
     profile(SettingsEntryId::HispeedMode, SettingsHeading::HispeedLane, true),
@@ -327,6 +355,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::TargetGreenNumber, SettingsHeading::HispeedLane, true),
     profile(SettingsEntryId::NoteDisplayDurationMs, SettingsHeading::HispeedLane, true),
     profile(SettingsEntryId::HispeedAutoAdjust, SettingsHeading::HispeedLane, true),
+    profile(SettingsEntryId::HsFix, SettingsHeading::HispeedLane, true),
     profile(SettingsEntryId::SuddenEnabled, SettingsHeading::HispeedLane, true),
     profile(SettingsEntryId::Sudden, SettingsHeading::HispeedLane, true),
     profile(SettingsEntryId::LiftEnabled, SettingsHeading::HispeedLane, true),
@@ -345,28 +374,6 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::Hispeed8Key6, SettingsHeading::HispeedLane, true),
     profile(SettingsEntryId::Hispeed8Key7, SettingsHeading::HispeedLane, true),
     profile(SettingsEntryId::Hispeed8Key8, SettingsHeading::HispeedLane, true),
-    profile(SettingsEntryId::AssistExpandJudge, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistJudgeArea, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistMarkNote, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistBpmGuide, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistScrollMode, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistLongNoteMode, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistMineMode, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistAutoScratch, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::HideAutoScratchNotes, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistScrollSection, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistScrollRate, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistLongNoteRate, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistExtraNoteDepth, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistExtraNoteScratch, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistExtraNoteType, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistKeyPgreatRate, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistKeyGreatRate, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistKeyGoodRate, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistScratchPgreatRate, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistScratchGreatRate, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistScratchGoodRate, SettingsHeading::Assist, true),
-    profile(SettingsEntryId::AssistLongNoteMarginRate, SettingsHeading::Assist, true),
     profile(SettingsEntryId::WaitAllNotesResult, SettingsHeading::InPlay, true),
     profile(SettingsEntryId::PlayKeysoundOnMiss, SettingsHeading::InPlay, true),
     profile(SettingsEntryId::EndPlayAtLastNote, SettingsHeading::InPlay, true),

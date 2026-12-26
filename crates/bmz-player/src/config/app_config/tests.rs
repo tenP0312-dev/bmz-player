@@ -573,9 +573,9 @@ fn macos_keyboard_backend_round_trip_preserves_opt_in() {
 }
 
 #[test]
-fn accept_unfocused_input_defaults_off_and_round_trips() {
+fn accept_unfocused_input_is_on_for_new_configs_and_off_for_existing_ones() {
     let config = AppConfig::default();
-    assert!(!config.input.accept_unfocused_input);
+    assert!(config.input.accept_unfocused_input);
 
     // 既存の設定ファイルにキーが無くても OFF で読み込む。
     let mut legacy = toml::Value::try_from(&config).unwrap();
@@ -583,10 +583,13 @@ fn accept_unfocused_input_defaults_off_and_round_trips() {
     let loaded: AppConfig = legacy.try_into().unwrap();
     assert!(!loaded.input.accept_unfocused_input);
 
-    let mut enabled = AppConfig::default();
-    enabled.input.accept_unfocused_input = true;
-    let reloaded: AppConfig = toml::from_str(&toml::to_string(&enabled).unwrap()).unwrap();
-    assert!(reloaded.input.accept_unfocused_input);
+    // 保存済みの値は変えない。
+    for saved in [false, true] {
+        let mut config = AppConfig::default();
+        config.input.accept_unfocused_input = saved;
+        let reloaded: AppConfig = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(reloaded.input.accept_unfocused_input, saved);
+    }
 }
 
 #[test]

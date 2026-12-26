@@ -43,7 +43,7 @@ E1 hold=通常、E2 hold=Assist、E1+E2 hold=旧詳細で、短押し固定表�
 |8|304 / green-number|LANE / HI-SPEED|TargetGreenNumber|1..6000、刻み1|キーモード|
 |9|201 / gas-bottom|GAUGE|BottomShiftableGauge|ASSIST EASY / EASY / NORMAL|profile共通|
 |10|202 / gas-mode|GAUGE|GaugeAutoShift|OFF / CONTINUE / HARD TO GROOVE / BEST CLEAR / SELECT TO UNDER|profile共通|
-|11|401 / ln-mode|LONG NOTE|LnModePolicy|AUTO(LN/CN/HCN) / FORCE(LN/CN/HCN)|profile共通|
+|11|401 / ln-mode|LONG NOTE|LnModePolicy|AUTO(LN) / FORCE(LN/CN/HCN)|profile共通|
 |12|601 / bga|BGA|BgaMode|ON / AUTO / OFF|profile共通|
 |13|501 / scroll-modifier|ASSIST / MODIFIER|AssistScrollMode|OFF / REMOVE|profile共通|
 |14|502 / ln-modifier|ASSIST / MODIFIER|AssistLongNoteMode|OFF / REMOVE|profile共通|
@@ -230,7 +230,7 @@ slot 7は選択項目の4つ前、slot 8は4つ後で、静止時にはマスク
 同じsnapshotとイベント経路を使い、見えている補助列もクリックできます。
 候補外の既存ADD値は選択肢へ追加せず、現在値を列内に補足します。
 選択肢ラベルはregistryのformatter / i18nから本体が供給します。スキン内にenum表は置きません。
-追加APIは19500..20075の選択肢セル（8枠/項目、現在の最大はLN MODEの6個）です。
+追加APIは19500..20075の選択肢セル（8枠/項目、現在の最大はLANE COVERの8個）です。
 補助列追加時に19470..19489、19948..20075、event 19317/19318を現行定数・resolver・
 LR2変換・beatoraja SkinPropertyと照合しました。同じ名前空間に既存定義はなく、
 custom timer上限19999や負のruntime event -20000帯とも意味を共有しません。

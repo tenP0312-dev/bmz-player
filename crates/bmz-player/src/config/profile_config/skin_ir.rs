@@ -996,6 +996,7 @@ impl ProfileConfig {
             select: SelectStateConfig::default(),
             statistics: StatisticsConfig::default(),
             daily_result: DailyResultConfig::default(),
+            video_export: VideoExportSettings::default(),
         }
     }
 }

@@ -323,6 +323,31 @@ pub(super) static PLAY_FIELDS: [Field; 17] = [
     ),
 ];
 
+impl Field {
+    /// その譜面だけの値は、プロファイルに残さない。
+    pub(super) fn is_saved(&self) -> bool {
+        !matches!(self.flag, "--replay-slot" | "--seed")
+    }
+
+    /// 保存してあった値を、この項目で使えるか。
+    pub(super) fn accepts(&self, value: &str) -> bool {
+        if value.is_empty() {
+            return true;
+        }
+        match self.input {
+            Input::Choice { choices, .. } => choices.iter().any(|(choice, _)| *choice == value),
+            Input::Text { .. } | Input::Size { .. } => {
+                let option = format!("{}={value}", self.flag);
+                cli::parse_command(["export", "video", "chart.bms", &option]).is_ok()
+            }
+        }
+    }
+}
+
+pub(super) fn is_size_preset(value: &str) -> bool {
+    [cli::DISCORD_FREE_MAX_SIZE_MB, cli::DISCORD_NITRO_BASIC_MAX_SIZE_MB].contains(&value)
+}
+
 /// Every option the page passes to `export video`.
 pub(super) fn all_fields() -> impl Iterator<Item = &'static Field> {
     VIDEO_FIELDS
@@ -355,11 +380,12 @@ impl VideoExportPanel {
         ui: &mut egui::Ui,
         chart: Option<&SelectChartRow>,
         paths: &AppPaths,
-        profile: &ProfileConfig,
+        profile: &mut ProfileConfig,
         snapshot: &dyn Fn(&ProfileConfig) -> ProfileConfig,
         profile_summaries: &mut crate::ui::ProfileSummariesCache,
         text: Localizer,
-    ) {
+    ) -> bool {
+        self.sync(paths, profile);
         let target = chart.filter(|row| row.chart.is_some());
         match target {
             Some(row) => target_card(ui, row, text),
@@ -397,6 +423,7 @@ impl VideoExportPanel {
                 );
             });
 
+        let changed = self.store(profile);
         ui.separator();
         let actions = self.action_bar(ui, target.is_some(), text);
         if (actions.start || actions.inspect)
@@ -421,6 +448,7 @@ impl VideoExportPanel {
             self.pending.remove(index);
         }
         self.inspect_dialog(ui.ctx(), text);
+        changed
     }
 
     /// The running export's percent and detail line.
@@ -538,13 +566,9 @@ impl VideoExportPanel {
                         }
                     }
                 });
-            if self.custom_size || !self.value("--max-size").is_empty() {
-                let conflict = !self.value("--bitrate").is_empty()
-                    || matches!(self.value("--codec"), "h265" | "av1");
-                if conflict {
-                    let color = ui.visuals().warn_fg_color;
-                    widgets::notice(ui, &text.text("chart-tools-max-size-conflict"), color);
-                }
+            for key in self.size_conflicts() {
+                let color = ui.visuals().warn_fg_color;
+                widgets::notice(ui, &text.text(key), color);
             }
             let count = self.count_set(&FFMPEG_FIELDS);
             let title = if count == 0 {
@@ -813,13 +837,19 @@ impl VideoExportPanel {
                 let busy = self.is_running();
                 let label =
                     if busy { "chart-tools-queue-export" } else { "chart-tools-start-export" };
+                // 出力してから失敗しないように、衝突している間は押せない。
+                let conflict = self.size_conflicts().next();
+                let blocked = conflict.filter(|_| has_target);
                 actions.start = ui
-                    .add_enabled(has_target, widgets::primary_button(ui, &text.text(label)))
-                    .on_disabled_hover_text(text.text("chart-tools-need-chart"))
+                    .add_enabled(
+                        has_target && conflict.is_none(),
+                        widgets::primary_button(ui, &text.text(label)),
+                    )
+                    .on_disabled_hover_text(text.text(blocked.unwrap_or("chart-tools-need-chart")))
                     .clicked();
                 actions.inspect = ui
                     .add_enabled(
-                        has_target && !busy,
+                        has_target && !busy && conflict.is_none(),
                         egui::Button::new(text.text("chart-tools-inspect")),
                     )
                     .on_hover_text(text.text("chart-tools-inspect-help"))
@@ -873,6 +903,10 @@ impl VideoExportPanel {
         }
         if let Some((summary, detail)) = &self.action_error {
             ui.colored_label(error, format!("⚠ {}", text.text(summary))).on_hover_text(detail);
+        } else if let Some(key) = self.size_conflicts().next().filter(|_| has_target) {
+            let message = text.text(key);
+            ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {message}"))
+                .on_hover_text(message);
         } else if has_target {
             ui.weak(text.text("chart-tools-requires-ffmpeg"));
         } else {
@@ -1035,7 +1069,7 @@ mod tests {
         };
         *panel.status.lock().unwrap() = ExportStatus::Exported("first.mp4".into(), None);
         let paths = AppPaths::from_dirs("res".into(), "data".into(), "cache".into(), "logs".into());
-        let profile = ProfileConfig::new_default("default", "Default", 0);
+        let mut profile = ProfileConfig::new_default("default", "Default", 0);
         let text = Localizer::new(crate::i18n::AppLocale::En);
         let ctx = egui::Context::default();
         let mut frame = || {
@@ -1044,7 +1078,7 @@ mod tests {
                     ui,
                     None,
                     &paths,
-                    &profile,
+                    &mut profile,
                     &Clone::clone,
                     &mut crate::ui::ProfileSummariesCache::default(),
                     text,
@@ -1104,7 +1138,7 @@ mod tests {
     #[test]
     fn video_export_profile_combo_loads_profiles_only_when_open_and_caches_them() {
         let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
-        let boot = data.boot();
+        let mut boot = data.boot();
         crate::profile_cmd::create_profile(&data.paths, "other", Some("Other"), false).unwrap();
 
         let mut panel = VideoExportPanel::default();
@@ -1112,6 +1146,7 @@ mod tests {
         let text = Localizer::new(crate::i18n::AppLocale::En);
         let ctx = egui::Context::default();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 1200.0));
+        let current_id = boot.profile_config.id.clone();
         let mut frame = |summaries: &mut crate::ui::ProfileSummariesCache, events| {
             ctx.run_ui(
                 egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
@@ -1120,7 +1155,7 @@ mod tests {
                         ui,
                         None,
                         &data.paths,
-                        &boot.profile_config,
+                        &mut boot.profile_config,
                         &Clone::clone,
                         summaries,
                         text,
@@ -1133,7 +1168,7 @@ mod tests {
         let output = frame(&mut summaries, Vec::new());
         assert_eq!(summaries.load_count(), 0);
 
-        let expected = tr!(text, "chart-tools-profile", "id" => boot.profile_config.id.as_str());
+        let expected = tr!(text, "chart-tools-profile", "id" => current_id.as_str());
         let combo_pos = output
             .shapes
             .iter()

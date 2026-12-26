@@ -20,6 +20,8 @@ mod preferences;
 mod schema;
 #[path = "profile_config/skin_ir.rs"]
 mod skin_ir;
+#[path = "profile_config/video_export.rs"]
+mod video_export;
 
 pub use bindings::*;
 pub use input::*;
@@ -27,6 +29,7 @@ pub use play_mode::*;
 pub use preferences::*;
 pub use schema::*;
 pub use skin_ir::*;
+pub use video_export::*;
 
 impl ProfileConfig {
     pub fn migrate_legacy_key_mode_conversion(&mut self) {

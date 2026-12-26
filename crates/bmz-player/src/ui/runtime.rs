@@ -1026,7 +1026,7 @@ impl EguiLayer {
                     }
                     match page {
                         SettingsPage::VideoExport => {
-                            video_export.show(
+                            let changed = video_export.show(
                                 ui,
                                 chart_tool_target,
                                 app_paths,
@@ -1035,6 +1035,7 @@ impl EguiLayer {
                                 &mut self.profile_manager.summaries,
                                 text,
                             );
+                            SettingsFeedback::changed(ui.ctx(), false, changed);
                         }
                         SettingsPage::SongMerge => self.merge_folders.show(
                             ui,

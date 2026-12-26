@@ -416,6 +416,36 @@ fn runtime_publishes_target_id_and_resolved_name_from_the_first_frame() {
 }
 
 #[test]
+fn ready_first_notes_need_both_the_option_and_the_skin_mark_in_either_order() {
+    for option in [false, true] {
+        let mut session = prepared(SharedInputBackend::default());
+        session.audio_clock =
+            AudioClock::with_position(1_000_000, 0, -1_000_000, Arc::new(AtomicU64::new(0)), true);
+        session.hispeed = 1.0;
+        let mut render_config = config(&session, Arc::new(RuntimeProbe::default()));
+        if option {
+            render_config.cache.enable_ready_first_notes(&session.chart);
+        }
+        let mut client = GameplayClient::new(session);
+        client.start(AudioEngineHandle::new(AudioEngine::new(1_000_000)), render_config).unwrap();
+        let published = client.worker.as_ref().unwrap().latest.clone();
+        wait_until(|| published.lock().unwrap().is_some());
+
+        // The chart and the option are ready before the skin; then the skin is installed,
+        // reloaded without the mark, and reloaded with it again.
+        for mark in [false, true, false, true] {
+            client.set_ready_first_notes_skin(mark);
+            let snapshot = client.poll().unwrap().render_snapshot;
+            assert!(snapshot.time.0 < 0);
+            let shown = snapshot.visible_notes[Lane::Key1.index()].len();
+            // Without the preview, this READY time draws no note yet.
+            assert_eq!(shown, usize::from(option && mark), "option={option} mark={mark}");
+        }
+        client.shutdown();
+    }
+}
+
+#[test]
 fn present_latency_shifts_only_the_projected_render_time() {
     let session = prepared(SharedInputBackend::default());
     let audio = AudioEngineHandle::new(AudioEngine::new(1_000_000));

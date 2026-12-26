@@ -141,6 +141,14 @@ impl Processor {
                 self.set_option(line, Some(builder))?;
                 continue;
             }
+            // A skin-wide flag has no draw-time condition: inside a deferred #IF it
+            // follows the values known at load time, like #IMAGE.
+            if line.command == "BMZ_READY_FIRST_NOTES" {
+                if self.matches_snapshot(&self.active_runtime_condition()) {
+                    builder.header.ready_first_notes = parse_i32(line.fields.get(1)) != 0;
+                }
+                continue;
+            }
             // IMAGE allocates a permanent slot even when DSTs remain dynamic.
             if line.command == "IMAGE" {
                 if !self.matches_snapshot(&self.active_runtime_condition()) {

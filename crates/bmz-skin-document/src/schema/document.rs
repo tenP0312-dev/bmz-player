@@ -52,6 +52,10 @@ pub struct SkinDocument {
     /// Other skins start the fade after `finishmargin`, as in beatoraja.
     #[serde(default, rename = "bmzPlayClearCompletion")]
     pub bmz_play_clear_completion: bool,
+    /// BMZ play extension: the skin supports the READY first-notes preview. The host
+    /// shows it only when this is set and the player's option is on.
+    #[serde(default, rename = "bmzReadyFirstNotes")]
+    pub bmz_ready_first_notes: bool,
     /// BMZ play extension: preview window for upcoming BPM changes.
     #[serde(default, rename = "bmzBpmChangePreview")]
     pub bmz_bpm_change_preview: Option<SkinBpmChangePreviewDef>,

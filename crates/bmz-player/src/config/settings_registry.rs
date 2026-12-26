@@ -1086,11 +1086,11 @@ mod tests {
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::NoteRetention, 1));
         assert!(profile.play.note_retention);
         assert_eq!(format_settings_value(&profile, SettingsEntryId::NoteRetention), "ON");
-        assert!(!profile.play.ready_first_notes, "READY FIRST NOTES defaults to OFF");
-        assert_eq!(format_settings_value(&profile, SettingsEntryId::ReadyFirstNotes), "OFF");
-        assert!(adjust_settings_value(&mut profile, SettingsEntryId::ReadyFirstNotes, 1));
-        assert!(profile.play.ready_first_notes);
+        assert!(profile.play.ready_first_notes, "READY FIRST NOTES defaults to ON");
         assert_eq!(format_settings_value(&profile, SettingsEntryId::ReadyFirstNotes), "ON");
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::ReadyFirstNotes, 1));
+        assert!(!profile.play.ready_first_notes);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::ReadyFirstNotes), "OFF");
         assert!(!profile.play.one_bass_input, "ONE BASS defaults to OFF");
         assert_eq!(format_settings_value(&profile, SettingsEntryId::OneBassInput), "OFF");
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::OneBassInput, 1));

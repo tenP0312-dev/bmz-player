@@ -321,10 +321,13 @@ cacheは不変で、時刻の巻き戻しにも対応し、フレームごとの
 <a id="ready-first-notes"></a>
 ### READYの最初のノーツ表示
 
-`play.ready_first_notes`がONのとき、READY（譜面時刻が負の間）のsnapshotだけを差し替えます。
+`play.ready_first_notes`がONで、描画中のプレイスキンが`bmzReadyFirstNotes`
+（[skin.md](skin.md#bmz-ready-first-notes)）を宣言しているとき、READY（譜面時刻が負の間）のsnapshotだけを差し替えます。
 `PlayRenderSnapshotCache.ready_first_notes`に、配置適用後の譜面から最初に叩くノーツ
 （Tap・LNの開始。地雷・INVISIBLE・LNの終端は除く）の時刻を1度だけ求めて保持します。
-`PlayfieldProjection::project_at`が、譜面時刻が負の間だけ通常のノーツ・地雷・ポーション・LN・フリーゾーンをこの一覧で置き換えます（対戦相手側も含みます）。
+スキンの宣言は、appが毎フレーム、rendererに入っているプレイスキンから`GameplayClient`へ渡します。
+スキンの読み込みが譜面の準備より後に終わる場合も、プレイ中に読み直した場合も、次のフレームから切り替わります。
+`PlayfieldProjection::apply_ready_first_notes`が、譜面時刻が負の間だけ通常のノーツ・地雷・ポーション・LN・フリーゾーンをこの一覧で置き換えます（対戦相手側も含みます）。
 位置はSUDDEN+を出していなければレーン上端、出していればカバーの下端（LIFTを含む）で、
 不透明度は1秒周期で65%〜100%です。gameplay threadのsessionは変更せず、Viewer・動画の書き出し・
 プラクティスは`cache`に一覧を持たないため従来どおりです。叩くノーツがない譜面は一覧を作らず、通常の描画のままです。

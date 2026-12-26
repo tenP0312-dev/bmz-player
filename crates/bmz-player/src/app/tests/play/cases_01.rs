@@ -802,8 +802,11 @@ fn play_analog_green_number_uses_opposite_direction_from_lane_cover() {
 }
 
 #[test]
-fn play_exit_hold_timer_uses_beatoraja_default_duration() {
-    let default_hold = Duration::from_millis(1_000);
+fn play_exit_hold_timer_uses_default_duration() {
+    let default_hold = Duration::from_millis(u64::from(
+        crate::config::profile_config::default_play_exit_hold_ms(),
+    ));
+    assert_eq!(default_hold, Duration::from_millis(300));
     let start = Instant::now();
     let mut held_since = None;
 

@@ -320,6 +320,7 @@ pub(in crate::plan) fn build_play_skin_state(
             ]
         }),
         course_stage: snapshot.course_stage,
+        player_stats: snapshot.player_stats.as_deref().cloned().unwrap_or_default(),
         hit_error_ring: snapshot.hit_error_ring.values,
         hit_error_ring_index: snapshot.hit_error_ring.index,
         average_timing_ms: snapshot.play_note_graphs.timing_stats.map(|s| s.0),

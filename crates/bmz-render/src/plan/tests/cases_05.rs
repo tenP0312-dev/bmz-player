@@ -201,3 +201,25 @@ fn fallback_bga_shows_only_the_cropped_part() {
     assert_eq!((uv.x, uv.y, uv.width, uv.height), (0.0, 0.125, 1.0, 0.75));
     assert_eq!((cover.y, cover.width, cover.height), (0.125, 0.5625, 0.75));
 }
+
+#[test]
+fn play_skin_state_carries_player_stats() {
+    use crate::scene::{DailyPlayerStatsSnapshot, PlayerStatsSnapshot};
+    let skin = SkinContext::from_manifest_and_document(
+        SkinManifest::default(),
+        serde_json::from_str("{}").unwrap(),
+        Vec::new(),
+    );
+    let number = |snapshot: &RenderSnapshot, id| {
+        crate::skin::lua_main_state_number(id, &build_play_skin_state(snapshot, &skin, 0))
+    };
+    let mut snapshot = RenderSnapshot::default();
+    assert_eq!((number(&snapshot, 30), number(&snapshot, 1930)), (0, 0));
+
+    snapshot.player_stats = Some(std::sync::Arc::new(PlayerStatsSnapshot {
+        play_count: 1234,
+        daily: DailyPlayerStatsSnapshot { play_count: 6, ..Default::default() },
+        ..Default::default()
+    }));
+    assert_eq!((number(&snapshot, 30), number(&snapshot, 1930)), (1234, 6));
+}

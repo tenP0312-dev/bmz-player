@@ -24,8 +24,8 @@ pub(super) struct SelectRuntimeState {
     pub(super) applied_ir_roots: Vec<PathEntry>,
     /// LR2-style temporary IR ranking list used to choose a G-BATTLE ghost.
     pub(super) ir_battle: crate::app::select_ir_battle::SelectIrBattleRuntime,
-    /// profile 全体の player statistics。Select / Result skin の NUMBER_TOTAL* 系に渡す。
-    pub(super) player_stats: PlayerStatsSnapshot,
+    /// profile 全体の player statistics。各画面の skin の NUMBER_TOTAL* 系に渡す。
+    pub(super) player_stats: Arc<PlayerStatsSnapshot>,
     /// 直前のプレイでゲージが 0 になった小節位置（skin number 379）。
     /// Select に戻った後も保持し、次のプレイ開始（決定）で消す。
     pub(super) last_fail_measure: Option<u32>,

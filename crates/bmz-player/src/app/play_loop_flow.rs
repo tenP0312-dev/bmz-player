@@ -62,6 +62,7 @@ impl WinitApp {
         }
         let course_titles = self.current_course_titles();
         let course_stage = self.current_course_stage_marker();
+        let player_stats = Arc::clone(&self.select.player_stats);
         let play_elapsed_time = self.play_elapsed_time();
         let ready_elapsed_time = self.play_ready_animation_elapsed_time();
         let seamless_play_entry = self.play.play_entry_presentation.is_seamless();
@@ -105,6 +106,7 @@ impl WinitApp {
                 snapshot.backbmp_background = backbmp_background;
                 snapshot.course_stage = course_stage;
                 snapshot.course_titles = course_titles.clone();
+                snapshot.player_stats = Some(Arc::clone(&player_stats));
                 self.apply_play_table_text(&mut snapshot);
                 self.play.last_play_snapshot = Some(snapshot);
                 if save_settled {
@@ -146,6 +148,7 @@ impl WinitApp {
                     snapshot.backbmp_background = backbmp_background;
                     snapshot.course_stage = course_stage;
                     snapshot.course_titles = course_titles.clone();
+                    snapshot.player_stats = Some(Arc::clone(&player_stats));
                     if let Err(error) = active_play.running.pause_audio() {
                         tracing::warn!(%error, "failed to stop practice audio at round end");
                     }
@@ -251,6 +254,7 @@ impl WinitApp {
                 snapshot.backbmp_background = backbmp_background;
                 snapshot.course_stage = course_stage;
                 snapshot.course_titles = course_titles.clone();
+                snapshot.player_stats = Some(Arc::clone(&player_stats));
                 let completion_remaining_ms =
                     self.natural_finish_completion_remaining_ms(&snapshot);
                 let result_settled_elapsed_at_finish_ms = snapshot.result_settled_elapsed_ms;

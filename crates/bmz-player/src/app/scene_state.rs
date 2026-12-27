@@ -290,7 +290,7 @@ impl WinitApp {
                             })
                             .map(|state| state.skin_snapshot_for_binding(result_ir_scope_binding))
                             .unwrap_or_default(),
-                        player_stats: self.select.player_stats.clone(),
+                        player_stats: (*self.select.player_stats).clone(),
                     },
                 ))
             }

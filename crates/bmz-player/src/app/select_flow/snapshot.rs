@@ -388,7 +388,7 @@ impl WinitApp {
             rival,
             rival_selected,
             rival_name: active_rival_name.unwrap_or_default(),
-            player_stats: self.select.player_stats.clone(),
+            player_stats: (*self.select.player_stats).clone(),
             lr2_skin_settings: self.lr2_skin_settings_snapshot(),
             fail_measure: self.select.last_fail_measure,
             first_select: !self.select.left_first_select,

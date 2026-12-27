@@ -270,6 +270,7 @@ pub(super) fn play_skin_video_draw_state(
         practice_mode: snapshot.practice_mode,
         score_save_enabled: Some(snapshot.score_save_enabled),
         course_stage: snapshot.course_stage,
+        player_stats: snapshot.player_stats.as_deref().cloned().unwrap_or_default(),
         hit_error_ring: snapshot.hit_error_ring.values,
         hit_error_ring_index: snapshot.hit_error_ring.index,
         average_timing_ms: snapshot.play_note_graphs.timing_stats.map(|s| s.0),

@@ -236,7 +236,7 @@ impl WinitApp {
         }
         self.apply_saved_score_to_select(&finished);
         record_skin_session_play(
-            &mut self.select.player_stats,
+            Arc::make_mut(&mut self.select.player_stats),
             &finished.result,
             finished.score_data_changed,
             finished.replay_playback,

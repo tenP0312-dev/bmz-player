@@ -5045,6 +5045,12 @@ Selectの`RIVAL`も`self_and_rivals`を指します。既存の`STRING_RIVAL`等
 | 1944..1946 | number | score / clear / miss countの更新回数 |
 | 1950..1959 | text | 当日の直近曲名 (新しい順、連続重複を除外) |
 
+Select / Decide / Play / Resultの描画時に参照できます（1950..1959はSelect / Resultのみ）。
+プロファイル全体の統計（17..19 / 30..37 / 333）もDecide / Playの描画時に同じ値を返します。
+プレイ中の値はそのプレイを保存する前のものなので、当日何曲目かは`1930`の値 + 1です。
+Play skinのLua読み込み時には渡らないため、runtime callbackか部品の`ref`で読みます。
+動画出力とスキンプレビューのPlay画面では0です。
+
 event `-10100`は表示上の日次集計を現在時刻でリセットします。score history自体は削除しません。
 MILLIONDOLLAR / m-selectの既存オブジェクトID特例と仮想ファイル互換経路も継続します。
 m-selectのID特例は、今日の成果を`constantText`で埋め込む旧版向けです。現行版はLua callbackで

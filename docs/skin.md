@@ -932,6 +932,24 @@ skin.note = {
 - [AUTO SCRATCHのノーツを非表示](settings.md#auto-scratchのノーツ表示)にした場合は描画しません。
 - beatorajaはJSON / Luaとも`note`内の未知のキーを無視するため、beatorajaでの読み込みには影響しません。
 
+## スキンプロファイル
+
+選曲（type 5）のLua / JSONで`bmzSkinProfiles = true`を指定すると、BMZに保存した
+[プレイスキンのスキンプロファイル](settings.md#スキン)を選曲スキンに表示できます。
+指定した選曲スキンでは、[START中のKEY4](controls.md#スキンプロファイルの切り替え)が「GAUGE前」からプロファイルの切り替えに変わります。
+`keysfilter = "owned"`と併用した場合も、START中の鍵の割り当てはKaleidBeatのものではなく通常の並びになります。
+対象は、選択中の曲と現在のオプションで使うプレイスキンです。曲以外の行では7Kのプレイスキンを使います。
+
+| 種類 | ID | 名前 | 内容 |
+| --- | --- | --- | --- |
+| number | 20760 | `bmz_skin_profile_count` | 保存した数（0〜6） |
+| number | 20761 | `bmz_skin_profile_index` | 選んでいる番号（1始まり）。選んでいないときは0 |
+| text | 20760 | `bmz_skin_profile` | 選んでいるプロファイルの名前 |
+| text | 20761〜20766 | `bmz_skin_profile_1`〜`bmz_skin_profile_6` | 各プロファイルの名前。無い番号は空文字 |
+| act | 20760 | — | 次へ切り替える。負の引数では前へ |
+
+指定しない選曲スキンでは、numberは値なし、textは空文字です。beatorajaでは未知の項目として無視されます。
+
 ## KaleidBeat同梱スキンの互換機能
 
 Lua / JSONの定義を読みます。フォルダ名やファイル名は判定に使いません。

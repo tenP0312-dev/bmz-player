@@ -52,3 +52,21 @@ fn battle_info_dp_flip_tiles_keep_the_source_sides_key_numbers() {
     assert_eq!(refs[0], 7);
     assert_eq!(refs[10], 7);
 }
+
+#[test]
+fn skin_profiles_reach_numbers_and_texts_only_when_present() {
+    let mut state = SkinDrawState { select_screen: true, ..Default::default() };
+    let text_state = SkinTextState::default();
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_SKIN_PROFILE_COUNT, &state), None);
+    state.select_skin_profiles =
+        Some(std::sync::Arc::new(crate::scene::SelectSkinProfilesSnapshot {
+            names: vec!["SCORE".into(), "CLEAR".into()],
+            active: Some(1),
+        }));
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_SKIN_PROFILE_COUNT, &state), Some(2));
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_SKIN_PROFILE_INDEX, &state), Some(2));
+    let text = |id| skin_main_state_text(id, Some(&state), &text_state);
+    assert_eq!(text(SKIN_TEXT_BMZ_SKIN_PROFILE), "CLEAR");
+    assert_eq!(text(SKIN_TEXT_BMZ_SKIN_PROFILE_1), "SCORE");
+    assert_eq!(text(SKIN_TEXT_BMZ_SKIN_PROFILE_6), "");
+}

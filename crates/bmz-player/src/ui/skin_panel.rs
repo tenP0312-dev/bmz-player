@@ -5,6 +5,7 @@ mod definitions;
 mod lr2;
 mod paths;
 mod preview;
+mod profiles;
 mod qwilight;
 mod slots;
 mod view;

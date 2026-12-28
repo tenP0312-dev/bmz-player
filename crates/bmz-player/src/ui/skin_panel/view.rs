@@ -185,6 +185,13 @@ pub(in crate::ui) fn build_skin_panel(
         ui.label(tr!(text, "skin-load-error-options"));
         ui.separator();
     }
+    let target = Lr2SkinTarget::from_slot(editor.slot);
+    if target.is_play() && !selected_path.is_empty() {
+        if profiles::build_skin_profiles(ui, skin, editor.slot, app_paths, text) {
+            request_skin_reload(&mut reload, editor.slot, true);
+        }
+        ui.separator();
+    }
     ui.add(
         egui::TextEdit::singleline(&mut editor.search)
             .hint_text(tr!(text, "skin-search"))

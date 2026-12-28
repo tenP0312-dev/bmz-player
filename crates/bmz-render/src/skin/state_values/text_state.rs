@@ -236,6 +236,16 @@ fn skin_text_with_window(
                 }
             })
             .unwrap_or_default(),
+        SKIN_TEXT_BMZ_SKIN_PROFILE..=SKIN_TEXT_BMZ_SKIN_PROFILE_6 => draw_state
+            .and_then(|state| state.select_skin_profiles.as_ref())
+            .and_then(|profiles| {
+                let index = match ref_id {
+                    SKIN_TEXT_BMZ_SKIN_PROFILE => profiles.active?,
+                    _ => (ref_id - SKIN_TEXT_BMZ_SKIN_PROFILE_1) as usize,
+                };
+                profiles.names.get(index).cloned()
+            })
+            .unwrap_or_default(),
         SKIN_TEXT_BMZ_SELECT_BATTLE_NAME..=SKIN_TEXT_BMZ_SELECT_BATTLE_DOUBLE => draw_state
             .filter(|state| state.select_screen)
             .and_then(|state| state.select_battle.as_ref())
@@ -526,6 +536,9 @@ pub(super) fn lua_main_state_text_values(
     refs.extend(SKIN_TEXT_BMZ_SELECT_BATTLE_NAME..=SKIN_TEXT_BMZ_SELECT_BATTLE_DOUBLE);
     refs.extend(SKIN_REF_BMZ_BEST_SCORE_ARRANGE_1P..=SKIN_REF_BMZ_BEST_SCORE_DOUBLE_OPTION);
     refs.extend(150..=159);
+    if draw_state.select_skin_profiles.is_some() {
+        refs.extend(SKIN_TEXT_BMZ_SKIN_PROFILE..=SKIN_TEXT_BMZ_SKIN_PROFILE_6);
+    }
     refs.extend(190..=196);
     refs.extend(200..=219);
     refs.extend(SKIN_TEXT_BMZ_DAILY_RECENT_BASE..=SKIN_TEXT_BMZ_DAILY_RECENT_LAST);

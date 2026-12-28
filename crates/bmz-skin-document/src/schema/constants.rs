@@ -546,6 +546,16 @@ pub const SKIN_REF_BMZ_BGA_HEIGHT: i32 = 20_731;
 /// note ends. 0 = none yet, 1..5 = PGREAT..POOR. Second side: `_2P`.
 pub const SKIN_REF_BMZ_LN_PRESS_JUDGE: i32 = 20_740;
 pub const SKIN_REF_BMZ_LN_PRESS_JUDGE_2P: i32 = 20_741;
+/// BMZ extension (Select): saved profiles of the play skin the selected chart uses.
+/// Number of profiles, and the active one (1-based, 0 = none).
+pub const SKIN_REF_BMZ_SKIN_PROFILE_COUNT: i32 = 20_760;
+pub const SKIN_REF_BMZ_SKIN_PROFILE_INDEX: i32 = 20_761;
+/// Name of the active profile, then the names of profiles 1..=6.
+pub const SKIN_TEXT_BMZ_SKIN_PROFILE: i32 = 20_760;
+pub const SKIN_TEXT_BMZ_SKIN_PROFILE_1: i32 = 20_761;
+pub const SKIN_TEXT_BMZ_SKIN_PROFILE_6: i32 = 20_766;
+/// Steps the active profile forward, or back with a negative argument.
+pub const SKIN_EVENT_BMZ_SKIN_PROFILE: i32 = 20_760;
 /// Names of the ghost 2 / ghost 3 targets.
 pub const SKIN_TEXT_BMZ_GHOST2_NAME: i32 = 20_700;
 pub const SKIN_TEXT_BMZ_GHOST3_NAME: i32 = 20_701;

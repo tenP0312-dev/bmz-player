@@ -13,6 +13,14 @@ impl Default for Lr2SkinTarget {
 }
 
 impl Lr2SkinTarget {
+    pub(super) const fn from_slot(slot: SkinSlot) -> Self {
+        Self(slot)
+    }
+
+    pub(super) const fn slot(self) -> SkinSlot {
+        self.0
+    }
+
     /// Every BMZ skin slot, in the BMZ menu's order. The select screen's settings
     /// folder lists these; LR2 buttons reach only those with a button id.
     pub(crate) const ALL: [Self; 17] = [

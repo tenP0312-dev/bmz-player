@@ -616,6 +616,7 @@ macro_rules! skin_document_render_select_render_methods {
                 constant_enabled: snapshot.constant_enabled,
                 select_session_mode_index: select_session_mode_index(&snapshot.assist),
                 select_battle: snapshot.battle.clone(),
+                select_skin_profiles: snapshot.skin_profiles.clone(),
                 select_battle_lane_refs: snapshot
                     .battle
                     .as_ref()

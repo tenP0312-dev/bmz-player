@@ -6,6 +6,57 @@ impl WinitApp {
         self.renderer.select_skin_document().is_some_and(|d| d.uses_owned_key_filter())
     }
 
+    pub(super) fn select_skin_uses_skin_profiles(&self) -> bool {
+        self.renderer.select_skin_document().is_some_and(|document| document.bmz_skin_profiles)
+    }
+
+    /// 選択中の曲で使うプレイスキンの設定枠。曲以外の行では7K。
+    fn selected_play_skin_target(&self) -> crate::ui::Lr2SkinTarget {
+        let session = self.select.session_mode;
+        let chart = self
+            .selected_chart_row()
+            .and_then(|row| row.chart.as_ref())
+            .map_or(KeyMode::K7, |chart| self.key_mode_for_chart(chart.chart_id));
+        let key_mode = play_skin_key_mode_for_options(
+            chart,
+            self.select.double_option,
+            session,
+            self.boot.profile_config.play.key_mode_conversion,
+            false,
+        );
+        crate::ui::Lr2SkinTarget::for_play(
+            &self.boot.profile_config.skin,
+            key_mode,
+            session.uses_battle_skin(),
+        )
+    }
+
+    pub(super) fn select_skin_profiles_snapshot(
+        &self,
+    ) -> Option<Arc<bmz_render::scene::SelectSkinProfilesSnapshot>> {
+        self.select_skin_uses_skin_profiles().then(|| {
+            Arc::new(
+                self.selected_play_skin_target()
+                    .skin_profiles(&self.boot.profile_config.skin, &self.boot.app_paths),
+            )
+        })
+    }
+
+    /// プレイスキンは曲の開始時に設定を比べて読むので、選曲中は読み直さない。
+    pub(super) fn cycle_select_skin_profile(&mut self, direction: i32) -> bool {
+        let target = self.selected_play_skin_target();
+        if !target.cycle_skin_profile(
+            &mut self.boot.profile_config.skin,
+            &self.boot.app_paths,
+            direction,
+        ) {
+            return false;
+        }
+        self.boot.profile_config.updated_at = now_unix_seconds();
+        self.queue_profile_config_save("skin profile");
+        true
+    }
+
     /// 選んでいる行がまとめた行なら、代表を `next` の譜面へ入れ替える。
     /// 選曲の一覧は組み直さず、行だけを差し替える（oraja の難易度切替と同じ動き）。
     /// 代表の難易度が BEGINNER〜INSANE のときは、難易度段階（`select.difficulty_stage`）も更新し、
@@ -136,6 +187,11 @@ impl WinitApp {
             return;
         }
         match event_id {
+            bmz_render::skin::SKIN_EVENT_BMZ_SKIN_PROFILE => {
+                if self.cycle_select_skin_profile(arg) {
+                    self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+                }
+            }
             1..=3 | 56 if self.owned_key_filter_active() => {
                 self.execute_lr2_select_button(event_id, arg);
             }

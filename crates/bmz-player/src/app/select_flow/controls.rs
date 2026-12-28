@@ -944,7 +944,8 @@ impl WinitApp {
     /// 選曲 PLAY OPTION パネルの操作。KEY1 / KEY2 は入力元の側の配置、KEY3〜KEY7 は
     /// 側に依存しない共通操作。
     pub(super) fn apply_play_option_input(&mut self, control: &ResolvedControl) -> bool {
-        if self.owned_key_filter_active() {
+        // `bmzSkinProfiles` panels keep the standard key legends of this screen.
+        if self.owned_key_filter_active() && !self.select_skin_uses_skin_profiles() {
             // Match the panel's key legends. The skin event plays the change sound.
             let (event, direction) = match control.ui_key() {
                 Some(1) => (42, 1),
@@ -974,6 +975,9 @@ impl WinitApp {
                 (PlayerSide::P2, false) => Lane::Key9,
             };
             return self.apply_arrange_option_lane(lane);
+        }
+        if control.ui_key() == Some(4) && self.select_skin_uses_skin_profiles() {
+            return self.cycle_select_skin_profile(1);
         }
         match control.ui_key() {
             Some(3) => {

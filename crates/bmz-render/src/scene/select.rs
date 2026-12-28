@@ -12,6 +12,14 @@ pub struct SelectBattleSnapshot {
     pub loading: bool,
 }
 
+/// Saved profiles of the play skin the selected chart uses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SelectSkinProfilesSnapshot {
+    pub names: Vec<String>,
+    /// 0-based.
+    pub active: Option<usize>,
+}
+
 /// 譜面傾向レーダーの 6 軸（各 0〜200）。順に NOTES / PEAK / SCRATCH / SOFLAN / CHARGE / CHORD。
 pub type ChartRadar = [u16; 6];
 
@@ -62,6 +70,8 @@ pub struct SelectSnapshot {
     pub selected_title: String,
     /// Present only while the opponent list is open, including its OFF row.
     pub battle: Option<Arc<SelectBattleSnapshot>>,
+    /// Present only for select skins that opt in with `bmzSkinProfiles`.
+    pub skin_profiles: Option<Arc<SelectSkinProfilesSnapshot>>,
     /// Current profile hispeed shown to select skins (NUMBER_HISPEED=310/311).
     pub hispeed: f32,
     pub hispeed_mode_index: i32,
@@ -331,6 +341,7 @@ impl Default for SelectSnapshot {
             selected_replay_slot: None,
             selected_title: String::new(),
             battle: None,
+            skin_profiles: None,
             hispeed: 0.0,
             hispeed_mode_index: 0,
             base_hispeed_index: 0,

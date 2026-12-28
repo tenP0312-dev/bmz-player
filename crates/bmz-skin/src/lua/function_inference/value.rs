@@ -221,6 +221,10 @@ pub(in crate::lua) fn infer_remain_rate_scaled(
     Some(expr)
 }
 
+/// Inputs that a proportional replacement must reproduce. Small ones alone do
+/// not separate `n` from its first digit, nor from a clamped value.
+const LINEARITY_SAMPLES: [i32; 8] = [-1, 1, 2, 3, 5, 7, 37, 1000];
+
 pub(in crate::lua) fn infer_number_scalar_multiply(
     function: &Function,
     main_state_probe: &Arc<Mutex<MainStateProbe>>,
@@ -230,17 +234,25 @@ pub(in crate::lua) fn infer_number_scalar_multiply(
         return None;
     }
     let ref_id = refs[0];
+    // The replacement has no constant term, so a function with one stays a callback.
     let baseline = call_number_float_with_values(function, main_state_probe, BTreeMap::new())?;
-    let at_one =
+    if baseline.abs() >= f64::EPSILON {
+        return None;
+    }
+    let coefficient =
         call_number_float_with_values(function, main_state_probe, BTreeMap::from([(ref_id, 1)]))?;
-    let coefficient = at_one - baseline;
     if coefficient.abs() < f64::EPSILON {
         return None;
     }
-    let at_three =
-        call_number_float_with_values(function, main_state_probe, BTreeMap::from([(ref_id, 3)]))?;
-    if !approx_float_eq(at_three - baseline, coefficient * 3.0) {
-        return None;
+    for sample in LINEARITY_SAMPLES {
+        let actual = call_number_float_with_values(
+            function,
+            main_state_probe,
+            BTreeMap::from([(ref_id, sample)]),
+        )?;
+        if !approx_float_eq(actual, coefficient * f64::from(sample)) {
+            return None;
+        }
     }
     Some(format!("{coefficient}*number({ref_id})"))
 }
@@ -295,7 +307,7 @@ pub(in crate::lua) fn infer_option_weighted_number_sum(
 
     for option_id in &options {
         let option_values = BTreeMap::from([(*option_id, true)]);
-        for sample in [1, 3, 7] {
+        for sample in LINEARITY_SAMPLES {
             let values = refs.iter().copied().map(|ref_id| (ref_id, sample)).collect();
             let actual = call_number_float_with_values_and_options(
                 function,
@@ -325,7 +337,7 @@ pub(in crate::lua) fn infer_option_weighted_number_sum_with_all_off(
 ) -> Option<String> {
     let expr = infer_option_weighted_number_sum(function, main_state_probe)?;
     let refs = collect_number_refs(function, main_state_probe)?;
-    for sample in [1, 3, 7] {
+    for sample in LINEARITY_SAMPLES {
         let values = refs.iter().copied().map(|ref_id| (ref_id, sample)).collect();
         let actual = call_number_float_with_values_and_options(
             function,

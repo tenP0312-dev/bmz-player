@@ -2059,6 +2059,8 @@ runtime callback内でだけ読むskinは再decodeせず、closure stateを維�
 対応済みfieldだけ永続Lua VMのruntime callbackへ残します。推論用VMの`main_state.option`は
 falseを返すため、数字の`value`がoptionの真偽で戻り値を変える場合は、OFF側の経路だけを
 式にしません。1つのoptionだけがONになる重み付き和（全option OFFで0）として表せる場合を除き、
+runtime callbackで評価します。「numberの定数倍」への置き換えも、負数・複数桁を含む確認値で
+元の戻り値と一致する場合だけ行います。特定の桁の取り出し、上限・下限、定数の加算を含む`value`は
 runtime callbackで評価します。スキン開発・beatoraja比較では
 `--lua-skin-runtime compat`を指定すると、次のfunction fieldを推論せず実行時に評価します。
 

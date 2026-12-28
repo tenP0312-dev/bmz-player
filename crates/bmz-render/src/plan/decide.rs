@@ -79,6 +79,7 @@ pub(super) fn plan_decide(
             score_save_enabled: Some(snapshot.score_save_enabled),
             course_stage: snapshot.course_stage,
             player_stats: snapshot.player_stats.as_deref().cloned().unwrap_or_default(),
+            ir_ranking: snapshot.decide_ir.as_deref().cloned().unwrap_or_default(),
             ..crate::skin::SkinDrawState::default()
         };
         advance_skin_dynamic_timers(skin, dynamic_timers, &mut state, play_elapsed_ms);

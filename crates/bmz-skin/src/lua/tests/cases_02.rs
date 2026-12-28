@@ -641,3 +641,21 @@ fn number_values_that_only_look_proportional_at_small_inputs_stay_callbacks() {
         Some("0.5*option(19064)*number(19061)")
     );
 }
+
+#[test]
+fn draw_conditions_that_mix_numbers_with_other_state_are_not_reduced_to_numbers() {
+    let lua = Lua::new();
+    let probe = Arc::new(Mutex::new(MainStateProbe::default()));
+    lua.globals().set("main_state", create_main_state_stub(&lua, probe.clone()).unwrap()).unwrap();
+    for body in [
+        "return main_state.timer(2) == main_state.timer_off_value and main_state.number(96) > 0",
+        "return main_state.number(96) > 0 and main_state.timer(2) == main_state.timer_off_value",
+        "return main_state.text(1002) == '' and main_state.number(96) > 0",
+        "return not main_state.option(150) and main_state.number(96) > 0",
+    ] {
+        let function: Function = lua.load(body).into_function().unwrap();
+        assert_eq!(infer_main_state_draw_condition(&function, &probe), None, "{body}");
+    }
+    let plain: Function = lua.load("return main_state.number(96) > 0").into_function().unwrap();
+    assert_eq!(infer_main_state_draw_condition(&plain, &probe).as_deref(), Some("number(96) > 0"));
+}

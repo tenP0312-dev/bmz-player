@@ -808,6 +808,9 @@ pub struct RenderSnapshot {
     pub course_stage: Option<CourseStageMarker>,
     /// プロファイル全体と当日のプレイ統計（ref 17..37 / 333 / 1930..1946）。未設定なら 0 扱い。
     pub player_stats: Option<Arc<crate::scene::PlayerStatsSnapshot>>,
+    /// Decide で使う、選曲画面で取得済みの IR ランキング（number 179 / 180 / 380..389 等）。
+    /// Play の描画には渡さない。
+    pub decide_ir: Option<Arc<crate::scene::ResultIrSnapshot>>,
     /// beatoraja STRING_COURSE1_TITLE..10_TITLE (150..159) 用。
     pub course_titles: [String; 10],
     /// beatoraja `TEXT_TABLE1` (1001): 難易度表名 (例: `Insane`)。

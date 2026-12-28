@@ -344,13 +344,22 @@ pub(in crate::lua) fn call_draw_with_numbers(
     values: BTreeMap<i32, i32>,
 ) -> Option<bool> {
     {
-        main_state_probe.lock().ok()?.begin_number_recording_with_values(values);
+        let mut probe = main_state_probe.lock().ok()?;
+        probe.clear_aux_calls();
+        probe.begin_number_recording_with_values(values);
     }
     let result = function.call::<Value>(()).ok();
     let mut probe = main_state_probe.lock().ok()?;
-    let read_option = !probe.option_calls.is_empty();
+    // number 以外も読む関数は、number だけの式に置き換えると他の条件が消える。
+    let read_other = !probe.option_calls.is_empty()
+        || !probe.timer_calls.is_empty()
+        || !probe.event_index_calls.is_empty()
+        || !probe.float_number_calls.is_empty()
+        || !probe.text_calls.is_empty()
+        || probe.gauge_type_calls > 0
+        || probe.os_clock_calls > 0;
     probe.end_recording();
-    if read_option {
+    if read_other {
         return None;
     }
     match result? {

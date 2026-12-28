@@ -223,3 +223,24 @@ fn play_skin_state_carries_player_stats() {
     }));
     assert_eq!((number(&snapshot, 30), number(&snapshot, 1930)), (1234, 6));
 }
+
+#[test]
+fn decide_skin_draws_the_ir_rank_only_when_the_ranking_is_known() {
+    use crate::scene::ResultIrSnapshot;
+    let document: crate::skin::SkinDocument = serde_json::from_str(
+        r#"{"type":6,"w":100,"h":100,"text":[{"id":"rank","numberRef":179,"size":20}],
+            "destination":[{"id":"rank","dst":[{"x":0,"y":0,"w":50,"h":20}]}]}"#,
+    )
+    .unwrap();
+    let skin =
+        SkinContext::from_manifest_and_document(SkinManifest::default(), document, Vec::new());
+    let drawn = |ir: Option<ResultIrSnapshot>| {
+        let snapshot =
+            RenderSnapshot { decide_ir: ir.map(std::sync::Arc::new), ..RenderSnapshot::default() };
+        let plan = plan_decide(&snapshot, &skin, &mut Default::default());
+        format!("{:?}", plan.commands).contains("\"57\"")
+    };
+    assert!(drawn(Some(ResultIrSnapshot { rank: Some(57), ..Default::default() })));
+    assert!(!drawn(Some(ResultIrSnapshot::default())));
+    assert!(!drawn(None));
+}

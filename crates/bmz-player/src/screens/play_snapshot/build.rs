@@ -488,6 +488,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
             && session.assist.score_update_enabled(),
         course_stage: None,
         player_stats: None,
+        decide_ir: None,
         course_titles: Default::default(),
         table_text_primary: String::new(),
         table_text_secondary: String::new(),

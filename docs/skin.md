@@ -1274,6 +1274,8 @@ JSON / Luaの `value` と `text` では直近の参照ごとに `windowLength` �
 プレイ中のIR順位と、設定で選んだ対象に対するペース差をスキンへ渡します（Issue #264）。
 beatoraja / LR2 / Arena orajaにPlay用の同等のrefは無く、既存IDの意味は変えません。
 beatorajaのIR順位（number 179 / 180）はSelect / Resultだけで、Playでは値なしのままです。
+BMZはDecideにも、選曲画面で取得済みの順位（number 179 / 180 / 181 / 380..389、option 50 / 51等）を渡します。
+未取得のとき、コースの各曲、カーソルの譜面と違う曲（直接起動等）では値なしです。
 Arena orajaはプレイ中の対戦相手のEXを通常のターゲット（number 121 / 151）へ書き込む方式で、
 ゴースト2・3とは独立です。
 
@@ -2061,7 +2063,8 @@ falseを返すため、数字の`value`がoptionの真偽で戻り値を変え�
 式にしません。1つのoptionだけがONになる重み付き和（全option OFFで0）として表せる場合を除き、
 runtime callbackで評価します。「numberの定数倍」への置き換えも、負数・複数桁を含む確認値で
 元の戻り値と一致する場合だけ行います。特定の桁の取り出し、上限・下限、定数の加算を含む`value`は
-runtime callbackで評価します。スキン開発・beatoraja比較では
+runtime callbackで評価します。`draw`を`number`だけの条件へ置き換えるのは、timer・option・text等を
+一緒に読んでいない場合だけです。スキン開発・beatoraja比較では
 `--lua-skin-runtime compat`を指定すると、次のfunction fieldを推論せず実行時に評価します。
 
 - destination `draw`

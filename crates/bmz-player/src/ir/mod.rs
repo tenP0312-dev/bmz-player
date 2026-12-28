@@ -25,4 +25,5 @@ pub(crate) mod score_accepted;
 pub mod secret_store;
 pub mod sync;
 pub mod table;
+pub(crate) mod token_exchange;
 pub mod types;

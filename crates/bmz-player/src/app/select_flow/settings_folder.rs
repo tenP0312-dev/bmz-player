@@ -214,7 +214,7 @@ impl WinitApp {
             | SettingsActionKind::SongRootAdd
             | SettingsActionKind::TableAdd
             | SettingsActionKind::IrSetId
-            | SettingsActionKind::IrSetToken
+            | SettingsActionKind::IrSetPassword
             | SettingsActionKind::IrRegName
             | SettingsActionKind::IrRegPassword
             | SettingsActionKind::IrRegConfirm => {
@@ -335,7 +335,7 @@ impl WinitApp {
         let mut extras = SettingsFolderExtras {
             gamepads,
             ir_login_id: self.ui.text_input.ir_login_id.clone(),
-            ir_token_typed: !self.ui.text_input.ir_login_token.is_empty(),
+            ir_password_typed: !self.ui.text_input.ir_login_password.is_empty(),
             ir_login_rejected: crate::ir::login_rejection::profile_rejected(
                 &self.boot.profile_config.ir,
                 &self.boot.profile_paths.root_dir,
@@ -465,7 +465,7 @@ pub(super) fn apply_gamepad_assignment_action(
         | SettingsActionKind::SongRootAdd
         | SettingsActionKind::TableAdd
         | SettingsActionKind::IrSetId
-        | SettingsActionKind::IrSetToken
+        | SettingsActionKind::IrSetPassword
         | SettingsActionKind::IrLogin
         | SettingsActionKind::IrOpenSite
         | SettingsActionKind::IrRegName

@@ -519,6 +519,10 @@ impl WinitApp {
         self.boot.activate_prepared_profile(prepared.profile)?;
         self.select.list_loader.cancel();
         self.jobs.ir_manual.reset_for_profile();
+        // 前のプロファイルの引きかえの結果と、入力中のログインは捨てる。
+        self.jobs.ir_token_exchange = Default::default();
+        self.ui.text_input.ir_login_id.clear();
+        self.ui.text_input.ir_login_password.clear();
         // ここから先は失敗しないruntimeの入れ替え。非同期結果はreceiverごと破棄する。
         self.clear_scene_input();
         self.stop_select_preview();

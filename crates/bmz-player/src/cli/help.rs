@@ -147,7 +147,7 @@ Commands:
                                                  (default TO: the current data folder)
 
   ir login --email <EMAIL> [--password PASS] [--base-url URL]
-  ir login --provider bms-ir --id <BMS_IR_ID> [--password GAME_TOKEN]
+  ir login --provider bms-ir --id <BMS_IR_ID>    (the password is prompted)
   ir login --provider bokutachi  (prompts for an API key with submit_score permission)
   ir register --name NAME [--agree-terms]        Register a new BMS-IR account and log in
                                                  (the password is prompted twice, never an argument)

@@ -718,6 +718,13 @@ fn parse_command_accepts_rian_login_id() {
 }
 
 #[test]
+fn parse_command_refuses_the_bms_ir_password_as_an_argument() {
+    let error = parse_command(["ir", "login", "--id", "1", "--password", "secret-pw"]).unwrap_err();
+    assert!(!format!("{error:#}").contains("secret-pw"));
+    assert!(parse_command(["ir", "login", "--id", "1"]).is_ok());
+}
+
+#[test]
 fn parse_command_rejects_invalid_ir_upload_local_flags() {
     assert!(parse_command(["ir", "upload-local", "--limit", "0"]).is_err());
     assert!(parse_command(["ir", "upload-local", "--limit", "abc"]).is_err());

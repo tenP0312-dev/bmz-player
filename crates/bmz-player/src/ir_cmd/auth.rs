@@ -38,19 +38,32 @@ pub(super) async fn register(
     let password = rpassword::prompt_password("password: ")?;
     let confirm = rpassword::prompt_password("password (again): ")?;
     anyhow::ensure!(password == confirm, "the passwords do not match");
+    drop(confirm);
     let registration = client.register(name, &password, &terms.version).await?;
-    drop((password, confirm));
     println!("Registered as {} (ID {}).", registration.player_name, registration.player_id);
-    // 登録のトークンは応答にしか出ない。通常のログインと同じ保存のしかたで保存する。
-    login(
-        profile_paths,
-        profile,
-        crate::ir::bms_ir::BMS_IR_PROVIDER,
-        &registration.player_id.to_string(),
-        Some(registration.game_token.clone()),
-        None,
-    )
-    .await
+    let player_id = registration.player_id.to_string();
+    let tokens = client.issue_token(&player_id, &password).await;
+    drop(password);
+    let tokens = match tokens {
+        Ok(tokens) => tokens,
+        Err(error) => {
+            // 登録のトークンは応答にしか出ないので保存する（後で引きかえる）。
+            tracing::warn!(%error, "no BMZ key right after register; saving the registered token");
+            crate::ir::types::IrAuthTokens {
+                provider_key: crate::ir::bms_ir::BMS_IR_PROVIDER.to_string(),
+                access_token: registration.game_token.clone(),
+                refresh_token: String::new(),
+                expires_at: None,
+                player: crate::ir::types::IrPlayerInfo {
+                    id: player_id.clone(),
+                    email: None,
+                    display_name: Some(registration.player_name.clone()),
+                },
+            }
+        }
+    };
+    let provider = crate::ir::bms_ir::BMS_IR_PROVIDER;
+    save_login(profile_paths, profile, provider, &player_id, base_url, tokens).await
 }
 
 pub(super) async fn login(
@@ -69,23 +82,40 @@ pub(super) async fn login(
     let is_bokutachi = false;
     let is_rian_ir = false;
     let base_url = resolve_login_base_url(profile, provider, base_url.as_deref())?;
-    let origin = credential_origin(&base_url)?;
 
     let password = match password {
         Some(password) => password,
         None if is_bokutachi => prompt_api_key()?,
+        None if is_bms_ir => rpassword::prompt_password("password: ")?,
         None => prompt_password()?,
     };
 
     let tokens = if is_bokutachi {
         crate::ir::bokutachi::BokutachiClient::new(&base_url)?.validate_key(&password).await?
     } else if is_bms_ir {
-        crate::ir::bms_ir::BmsIrClient::new(&base_url)?.login(email, &password).await?
+        crate::ir::bms_ir::BmsIrClient::new(&base_url)?.issue_token(email, &password).await?
     } else if is_rian_ir {
         crate::ir::rian_ir::RianIrClient::new(&base_url)?.login(email, &password).await?
     } else {
         BmzOfficialIrClient::anonymous(&base_url)?.login(email, &password).await?
     };
+    drop(password);
+    save_login(profile_paths, profile, provider, email, base_url, tokens).await
+}
+
+/// 受け取ったログイン情報をプロファイルへ保存する。
+async fn save_login(
+    profile_paths: &ProfilePaths,
+    profile: &mut ProfileConfig,
+    provider: &str,
+    email: &str,
+    base_url: String,
+    tokens: crate::ir::types::IrAuthTokens,
+) -> Result<()> {
+    let is_bms_ir = true;
+    let is_bokutachi = false;
+    let is_rian_ir = false;
+    let origin = credential_origin(&base_url)?;
     let provider_key = tokens.provider_key.clone();
     let account_id = tokens.player.id.clone();
     let display_name = tokens.player.display_name.clone().unwrap_or_default();
@@ -243,6 +273,15 @@ pub(super) async fn logout(
     let removed = commit_logout(profile_paths, &next, &profile.ir.providers[index])?;
     *profile = next;
 
+    // ログアウトした BMS-IR の鍵は無効にするよう1回だけ知らせる。
+    if let Some(credentials) = &removed
+        && crate::ir::bms_ir::is_bms_ir_config(&profile.ir.providers[index])
+        && crate::ir::bms_ir::is_bmz_key(&credentials.access_token)
+    {
+        let client = crate::ir::bms_ir::BmsIrClient::new(&profile.ir.providers[index].base_url);
+        revoke_bms_ir_key(client, credentials).await;
+    }
+
     let Some(credentials) = removed else {
         println!("No stored credentials for {provider}.");
         return Ok(());
@@ -262,6 +301,21 @@ pub(super) async fn logout(
     }
     println!("Signed out from {provider}.");
     Ok(())
+}
+
+/// 失敗してもログアウトは終える。
+async fn revoke_bms_ir_key(
+    client: Result<crate::ir::bms_ir::BmsIrClient>,
+    credentials: &crate::ir::credentials::IrStoredCredentials,
+) {
+    let result = async {
+        client?.revoke_token(&credentials.account_id, &credentials.access_token).await?;
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(error) = result {
+        eprintln!("warning: failed to revoke the BMS-IR key: {error:#}");
+    }
 }
 
 pub(super) fn canonical_provider_protocol(provider: &str) -> &'static str {

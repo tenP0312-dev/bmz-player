@@ -375,7 +375,7 @@ where
 }
 
 /// `/api/v1/auth/login` / `/api/v1/auth/refresh` のレスポンス。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct IrAuthTokens {
     pub provider_key: String,
     pub access_token: String,
@@ -383,6 +383,19 @@ pub struct IrAuthTokens {
     #[serde(default)]
     pub expires_at: Option<i64>,
     pub player: IrPlayerInfo,
+}
+
+impl std::fmt::Debug for IrAuthTokens {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("IrAuthTokens")
+            .field("provider_key", &self.provider_key)
+            .field("access_token", &"<redacted>")
+            .field("refresh_token", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .field("player", &self.player)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

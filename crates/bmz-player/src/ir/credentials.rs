@@ -13,7 +13,7 @@ use crate::paths::ProfilePaths;
 ///
 /// 保存先は `secret_store` 経由で、profile.toml の `[ir] credential_store`
 /// により File (既定) / OS credential store を切り替える。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct IrStoredCredentials {
     pub provider: String,
     #[serde(default)]
@@ -26,6 +26,21 @@ pub struct IrStoredCredentials {
     /// access_token の失効時刻 (unix 秒)。不明なら None。
     #[serde(default)]
     pub expires_at: Option<i64>,
+}
+
+impl std::fmt::Debug for IrStoredCredentials {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("IrStoredCredentials")
+            .field("provider", &self.provider)
+            .field("origin", &self.origin)
+            .field("account_id", &self.account_id)
+            .field("display_name", &self.display_name)
+            .field("access_token", &"<redacted>")
+            .field("refresh_token", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 pub fn credential_origin(base_url: &str) -> Result<String> {

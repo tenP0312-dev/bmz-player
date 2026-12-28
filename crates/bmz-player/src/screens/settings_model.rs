@@ -348,10 +348,10 @@ pub enum SettingsActionKind {
     ProfileRename,
     SongRootAdd,
     TableAdd,
-    /// BMS-IR login id and game token (kept in memory until the login runs).
+    /// BMS-IR login id and password (kept in memory until the login runs).
     IrSetId,
-    IrSetToken,
-    /// Log in to BMS-IR with the id and token typed above.
+    IrSetPassword,
+    /// Log in to BMS-IR with the id and password typed above.
     IrLogin,
     /// Shown instead of the login rows while logged in: opens the BMS-IR site.
     IrOpenSite,
@@ -377,7 +377,7 @@ impl SettingsActionKind {
                 | Self::SongRootAdd
                 | Self::TableAdd
                 | Self::IrSetId
-                | Self::IrSetToken
+                | Self::IrSetPassword
                 | Self::IrRegName
                 | Self::IrRegPassword
                 | Self::IrRegConfirm
@@ -406,9 +406,9 @@ pub struct SettingsFolderExtras {
     pub skin: Option<SkinFolderExtras>,
     /// Fetched difficulty tables as `(source url, name)`.
     pub table_names: Vec<(String, String)>,
-    /// The BMS-IR id typed in the IR folder (not yet logged in), and whether a token is typed.
+    /// The BMS-IR id typed in the IR folder (not yet logged in), and whether a password is typed.
     pub ir_login_id: String,
-    pub ir_token_typed: bool,
+    pub ir_password_typed: bool,
     /// BMS-IR refused the stored login (401): ask to log in again.
     pub ir_login_rejected: bool,
     /// The "register a new account" rows of the IR folder.
@@ -457,7 +457,7 @@ impl SettingsFolderExtras {
         skin: None,
         table_names: Vec::new(),
         ir_login_id: String::new(),
-        ir_token_typed: false,
+        ir_password_typed: false,
         ir_login_rejected: false,
         ir_register: IrRegisterExtras::EMPTY,
     };

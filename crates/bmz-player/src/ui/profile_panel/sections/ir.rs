@@ -172,7 +172,7 @@ fn build_ir_login_fields(
         ui.text_edit_singleline(&mut form.email);
     });
     ui.horizontal_wrapped(|ui| {
-        ui.label(tr!(text, "profile-ir-game-token"));
+        ui.label(tr!(text, "profile-ir-password"));
         ui.add(egui::TextEdit::singleline(&mut form.password).password(true));
     });
     let ready = !form.email.is_empty() && !form.password.is_empty();
@@ -184,6 +184,7 @@ fn build_ir_login_fields(
                 profile_root.to_path_buf(),
                 account.provider.clone(),
                 account.base_url.clone(),
+                text,
             );
         }
         let login_busy = ir_login.busy_form_index == Some(account.index)

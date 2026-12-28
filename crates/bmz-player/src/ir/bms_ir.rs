@@ -36,6 +36,7 @@ mod register;
 pub(crate) mod site_settings;
 #[cfg(test)]
 pub(crate) mod test_server;
+mod token;
 
 pub(crate) use ranking_list::RankingListSupport;
 pub use register::{
@@ -43,6 +44,8 @@ pub use register::{
     REGISTER_PASSWORD_MAX_CHARS, REGISTER_PASSWORD_MIN_CHARS, register_error_from,
     validate_register_name, validate_register_password,
 };
+pub use token::BmsIrTokenError;
+pub(crate) use token::is_bmz_key;
 
 pub const BMS_IR_PROVIDER: &str = "bms-ir";
 pub const BMS_IR_PRODUCTION_BASE_URL: &str = "https://www.bms-ir.org";

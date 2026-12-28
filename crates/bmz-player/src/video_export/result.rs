@@ -21,6 +21,8 @@ use bmz_render::{
 
 /// 終わりの暗転と音のフェードの最短時間。
 const MIN_FADE_US: i64 = 500_000;
+/// スキンが自分で退場を描くときに、最後に重ねる黒の長さ。
+const SKIN_EXIT_FADE_US: i64 = 250_000;
 
 /// リザルトを足すときの長さ。指定が無ければ、リプレイの出力だけに足す。
 pub(super) fn duration_us(options: &VideoExportOptions) -> Option<i64> {
@@ -33,6 +35,13 @@ pub(super) fn duration_us(options: &VideoExportOptions) -> Option<i64> {
 /// 終わりの暗転を始める時刻と長さ。長さはスキンの `fadeout` に合わせ、画面の半分までにする。
 fn fade_window(duration_us: i64, skin_fadeout_ms: i32) -> (i64, i64) {
     let fade = (i64::from(skin_fadeout_ms) * 1000).max(MIN_FADE_US).min(duration_us / 2);
+    (duration_us - fade, fade)
+}
+
+/// 重ねる黒を始める時刻と長さ。スキンが timer 2 の退場を持つときは、それを隠さないように
+/// 最後だけにする。
+fn picture_fade_window(duration_us: i64, fade_us: i64, skin_exit_animation_ms: i32) -> (i64, i64) {
+    let fade = if skin_exit_animation_ms > 0 { fade_us.min(SKIN_EXIT_FADE_US) } else { fade_us };
     (duration_us - fade, fade)
 }
 
@@ -372,6 +381,11 @@ impl ResultStage {
             self.system_sounds.play(sound, volume);
         }
 
+        let (picture_fade_start_us, picture_fade_us) = picture_fade_window(
+            self.duration_us,
+            self.fade_us,
+            renderer.result_skin_timer_animation_duration_ms(2),
+        );
         let frame_us = fps.time_us(1);
         let mut fading = false;
         let mut count = 0;
@@ -405,8 +419,8 @@ impl ResultStage {
             self.videos.update(time_us, renderer, |index, _| visible[index])?;
             renderer.fade_last_plan(fade_alpha(
                 time_us,
-                self.fade_start_us,
-                self.fade_us,
+                picture_fade_start_us,
+                picture_fade_us,
                 frame_us,
             ));
             renderer.render_last_plan()?;
@@ -515,6 +529,8 @@ mod tests {
         assert_eq!(fade_window(5_000_000, 0), (4_500_000, 500_000));
         assert_eq!(fade_window(5_000_000, 1_000), (4_000_000, 1_000_000));
         assert_eq!(fade_window(1_000_000, 3_000), (500_000, 500_000));
+        assert_eq!(picture_fade_window(5_000_000, 1_000_000, 0), (4_000_000, 1_000_000));
+        assert_eq!(picture_fade_window(5_000_000, 1_000_000, 1_050), (4_750_000, 250_000));
         assert_eq!(fade_alpha(4_000_000, 4_500_000, 500_000, 16_666), 0.0);
         assert_eq!(fade_alpha(4_983_334, 4_500_000, 500_000, 16_666), 1.0);
     }

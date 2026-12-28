@@ -91,6 +91,37 @@ fn kaleid_owned_select_routes_buttons_and_sibling_jumps_through_the_app() {
             .find(|control| control.is_ui_key(index))
             .expect("default select key")
     };
+    // Only a select skin that opts in turns KEY4 into the skin profile step.
+    let target = crate::ui::Lr2SkinTarget::for_play(
+        &app.boot.profile_config.skin,
+        KeyMode::K7,
+        app.select.session_mode.uses_battle_skin(),
+    );
+    app.boot.profile_config.skin.play7 = "data:skins/a/play7.luaskin".into();
+    for (name, graph) in [("score", "On"), ("clear", "Off")] {
+        app.boot.profile_config.skin.play7_options.insert("Graph".into(), graph.into());
+        target.add_skin_profile(
+            &mut app.boot.profile_config.skin,
+            &app.boot.app_paths,
+            name.into(),
+        );
+    }
+    let gauge = app.select.gauge_option;
+    app.renderer.set_select_skin_context(SkinContext::from_manifest_and_document(
+        default_skin_manifest(),
+        serde_json::from_str(r#"{"type":5,"keysfilter":"owned","bmzSkinProfiles":true}"#).unwrap(),
+        [],
+    ));
+    assert!(app.apply_play_option_input(&key(&app, 4)));
+    assert_eq!(app.select.gauge_option, gauge);
+    assert_eq!(app.boot.profile_config.skin.play7_options["Graph"], "On");
+    assert_eq!(app.select_snapshot().skin_profiles.unwrap().active, Some(0));
+    set_skin(&mut app, "");
+    assert!(app.apply_play_option_input(&key(&app, 4)));
+    assert_ne!(app.select.gauge_option, gauge);
+    assert_eq!(app.boot.profile_config.skin.play7_options["Graph"], "On");
+    assert!(app.select_snapshot().skin_profiles.is_none());
+    set_skin(&mut app, "owned");
     let initial_gauge = app.select.gauge_option;
     app.select.double_option = DoubleOption::Off;
     app.apply_play_option_input(&key(&app, 4));

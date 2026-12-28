@@ -555,6 +555,8 @@ CSVの引用符はフィールド先頭で開きます。引用されていな�
 選曲は`BAR_BODY_ON/OFF`、`BAR_TITLE`、`BAR_LEVEL`、`BAR_LAMP`、
 `BAR_MY_LAMP`、`BAR_RIVAL_LAMP`、`BAR_RIVAL`、`BAR_FLASH`、`BAR_CENTER`、`BAR_AVAILABLE`を変換します。
 `BAR_LABEL`は0=LN、1=ランダム分岐、2=地雷、3=CN、4=HCNです。
+JSON / Luaの`songlist.label`では、BMZ拡張として5=HLN、6=BGAありも使えます。
+5の画像がなければLN画像を使い、6の画像がなければ何も出しません。
 譜面の宣言と未定義LNのユーザー設定からHCN / CN / LNの順で選び、専用画像がなければ
 LN画像を使います。これは譜面の特性表示であり、BMZのFORCE設定による判定変更とは区別します。
 コースは所持している全構成譜面の特性を集約し、未所持の曲・コースにはラベルを出しません。
@@ -930,6 +932,75 @@ skin.note = {
 - [AUTO SCRATCHのノーツを非表示](settings.md#auto-scratchのノーツ表示)にした場合は描画しません。
 - beatorajaはJSON / Luaとも`note`内の未知のキーを無視するため、beatorajaでの読み込みには影響しません。
 
+## スキンプロファイル
+
+選曲（type 5）のLua / JSONで`bmzSkinProfiles = true`を指定すると、BMZに保存した
+[プレイスキンのスキンプロファイル](settings.md#スキン)を選曲スキンに表示できます。
+指定した選曲スキンでは、[START中のKEY4](controls.md#スキンプロファイルの切り替え)が「GAUGE前」からプロファイルの切り替えに変わります。
+`keysfilter = "owned"`と併用した場合も、START中の鍵の割り当てはKaleidBeatのものではなく通常の並びになります。
+対象は、選択中の曲と現在のオプションで使うプレイスキンです。曲以外の行では7Kのプレイスキンを使います。
+
+| 種類 | ID | 名前 | 内容 |
+| --- | --- | --- | --- |
+| number | 20760 | `bmz_skin_profile_count` | 保存した数（0〜6） |
+| number | 20761 | `bmz_skin_profile_index` | 選んでいる番号（1始まり）。選んでいないときは0 |
+| text | 20760 | `bmz_skin_profile` | 選んでいるプロファイルの名前 |
+| text | 20761〜20766 | `bmz_skin_profile_1`〜`bmz_skin_profile_6` | 各プロファイルの名前。無い番号は空文字 |
+| act | 20760 | — | 次へ切り替える。負の引数では前へ |
+
+指定しない選曲スキンでは、numberは値なし、textは空文字です。beatorajaでは未知の項目として無視されます。
+
+## ターゲットの一覧にライバルを加える
+
+選曲（type 5）のLua / JSONで`bmzTargetRivals = true`を指定すると、START中のスクラッチ等で回すTARGETの一覧が、
+固定の13種類（NO TARGET〜RIVAL NEXT）のあとに、選べるライバルの名前へ続きます。
+選んだライバルは[7キーのライバル](controls.md#irとライバル)と同じ相手になり、固定の目標へ戻すと解除します。
+その相手のスコアがない曲では、RIVAL NEXTと比べます。
+7キーで選んだときと同じく、IRライバルのスコアがある曲では`CHART REPLICATION`の設定で相手の譜面オプションも使います。
+
+| 種類 | ID | 名前 | 内容 |
+| --- | --- | --- | --- |
+| number | 20770 | `bmz_target_list_index` | 一覧での位置（0始まり）。0〜12は固定の目標、13からはライバル |
+| number | 20771 | `bmz_target_list_count` | 一覧の行数 |
+| text | 3 | — | 選んでいる行の名前 |
+| text | 200〜209 / 210〜219 | — | 選んでいる行の10〜1つ前 / 1〜10つ後の名前。端は反対側へ続く |
+
+指定しない選曲スキンでは、numberは値なしで、一覧とtextは固定の13種類のままです。
+
+## 詳細設定の画面を作る
+
+選曲（type 5）のLua / JSONで`bmzSettingMenu`に項目を並べると、SELECT（E2）を押している間に、
+その項目の値を変えられます。[操作](controls.md#スキンの詳細設定)が、アシストから詳細設定に変わります。
+並び順・名前・説明・見た目はスキンが決め、BMZは値の読み書きと保存を受け持ちます。先頭の64項目まで使います。
+
+```lua
+bmzSettingMenu = { "skin:Ghost", "play:green-number", "play:sudden" }
+```
+
+- `skin:<名前>`: プレイスキンの`property`の`name`。対象は、選択中の曲と現在のオプションで使うプレイスキンです。
+  曲以外の行では7Kのプレイスキンを使います。変えた値は、選んでいるスキンプロファイルにも入ります。
+- `play:<名前>`: 次のBMZの設定。
+  - 数値: `green-number`、`visual-offset`、`sudden`、`lift`、`hidden`（この3つは10刻み）、`fast-slow-threshold`
+  - 選択肢: `lane-cover`、`hs-auto`、`hs-config`、`constant`、`gas-bottom`、`gas-mode`、`ln-mode`、`bga`、`bga-expand`、
+    `judge-auto`、`fast-slow-scope`、`end-at-last-note`、`replay-auto-save`
+  - ほかに、[詳細プレイオプション](select-detail-options.md)の項目の内部名も使えます。
+
+知らない名前や、今のプレイスキンに無い項目は、変えられない行として残ります。行の番号はずれません。
+
+| 種類 | ID | 名前 | 内容 |
+| --- | --- | --- | --- |
+| number | 20780 | `bmz_setting_menu_index` | 選んでいる項目（0始まり） |
+| number | 20781 | `bmz_setting_menu_count` | 項目の数 |
+| number | 20782 | `bmz_setting_menu_choice` | 選んでいる項目の値。選択肢なら0始まりの番号、数値なら値 |
+| number | 20783 | `bmz_setting_menu_choices` | 選択肢の数。数値の項目では0 |
+| number | 20784 | `bmz_setting_menu_editable` | 変えられるなら1 |
+| number | 20800〜20863 | — | 各項目の値。内容は20782と同じ |
+| text | 20800〜20863 | — | 各項目の値の表示名 |
+| text | 20870〜20893 | — | 選んでいる項目の、各選択肢の表示名 |
+
+開閉のtimerは、パネル2の22 / 32です。値は、一度開くまでnumberは値なし、textは空文字です。閉じた後も残るので、閉じる動きの間も表示できます。
+指定しない選曲スキンの動きは変わりません。
+
 ## KaleidBeat同梱スキンの互換機能
 
 Lua / JSONの定義を読みます。フォルダ名やファイル名は判定に使いません。
@@ -1292,7 +1363,9 @@ Arena orajaはプレイ中の対戦相手のEXを通常のターゲット（numb
 
 一覧の取得状態は[取得状態](#取得状態)の値で分かります。
 
-Playだけで値を持ち、Select / Decide / Resultでは値なし（非表示、option はfalse、Luaでは0）です。
+PlayとそのプレイのResultで値を持ち、Select / Decideとコース総合Resultでは値なし（非表示、option はfalse、Luaでは0）です。
+Resultは、プレイの終わりに出していた一覧と取得状態をそのまま使います。推定順位は最終EXの順位で、
+IRへ送信した後の順位（number 179）とは別です。ゴースト2・3の対象はPlayだけです。
 Playでも、対象や一覧が無いときのnumberは非表示ではなく0です。
 
 ### 取得状態
@@ -1403,7 +1476,7 @@ end
 `is_self`は1行だけです。IRが返すスコアIDか自分のアカウントIDで決め、どちらでも分からないときは
 自分の順位の先頭の行にします（同じ順位の行はEXが同じなので、推定順位は変わりません）。
 ロード時は件数0・空の表・nilで、runtime callbackで現在の一覧を読みます（ロード時の推論には使えません）。
-Play以外の画面では空です。
+PlayとそのプレイのResult以外の画面では空です。
 
 ```lua
 for i = 1, main_state.ir_ranking_count() do
@@ -1499,7 +1572,7 @@ BGAの縦横比に枠を合わせるための値です。beatoraja / LR2に同�
 - BGAなし・BGA表示OFF・読めないBGA・測定中は、どちらも0です。測定は開始時に別スレッドで行うため、
   プレイ画面に入ってから少しの間も0になることがあります。スキンは0の間、既定の枠を描いてください。
 - 動画はファイルに書かれた映像の大きさです。画素の縦横比は考慮しません。
-- 設定「動画BGAの黒帯を切り取る」（`play.bga_crop_black_bars`、既定OFF）で黒帯を切り取った動画は、残った映像の大きさです。
+- 設定「動画BGAの黒帯を切り取る」（`play.bga_crop_black_bars`、既定ON）で黒帯を切り取った動画は、残った映像の大きさです。
   BGAの描画も同じ範囲だけを使うため、スキン側の対応は不要です。条件は [settings.md](settings.md#動画bgaの黒帯の切り取り) を参照してください。
 - 縦横とも256以下の画像は、表示と同じく余白を足した256×256になります。
 - 手元カメラをBGA枠に表示している間も、譜面のBGAの大きさのままです。
@@ -1602,7 +1675,7 @@ Selectのトップレベルの `graph` に `distribution = "currentFolderLamp"` 
 
 | `graph.angle` | 上位ランプから未プレーへの並び |
 |---|---|
-| `1`（既定） | 下から上へ |
+| `1`（既定） | 下から上へ。`dst.h` が負の場合は上から下へ |
 | `0` | 左から右へ。`dst.w` が負の場合は右から左へ |
 
 `src` の切り出し範囲と `divx` / `divy` は `songlist.graph` と同じです。
@@ -1634,6 +1707,36 @@ JSONでも `graph` と `destination` に同じフィールドを指定できま�
 既存のランプ分布と同じ `angle` と `destination` を使い、上位ランクからスコアなしの順に積み上げます。
 スコアランクは選曲画面と同じ EX スコア率の境界で計算し、100%もAAAに含めます。
 クリアランプだけが保存されている譜面はスコアなし、記録済みの0点はFです。
+
+### 選択中の曲が入る区間
+
+ランプ・スコアランク分布の `graph.segments` で、描く区間を選べます。
+
+| `segments` | 描く区間 |
+|---|---|
+| `"all"`（既定） | すべて |
+| `"selected"` | 選択中の曲のランプ・スコアランクと同じ区間だけ |
+| `"others"` | それ以外の区間 |
+
+- 曲以外の行を選んでいる間は、`"selected"` は何も描かず、`"others"` はすべて描きます。
+- 区間の位置と長さは、どれを指定しても `"all"` と同じです。
+- `outset` を指定すると、描く区間を上下左右へその分（px）だけ広げます。縁取りに使えます。
+
+次の例では、ほかの区間を暗くし、選択中の曲の区間に2pxの白い縁を付けます。
+
+```lua
+local function lamps(id, y, segments, outset)
+    table.insert(skin.graph, {
+        id = id, src = "lamp_parts", x = 0, y = y, w = 44, h = 4, divx = 11,
+        distribution = "currentFolderLamp", segments = segments, outset = outset
+    })
+end
+lamps("others", 0, "others"); lamps("edge", 4, "selected", 2); lamps("selected", 0, "selected")
+local place = { x = 1230, y = 130, w = 12, h = 420 }
+table.insert(skin.destination, { id = "others", dst = {{ x = 1230, y = 130, w = 12, h = 420, r = 120, g = 120, b = 120 }} })
+table.insert(skin.destination, { id = "edge", dst = { place } })
+table.insert(skin.destination, { id = "selected", dst = { place } })
+```
 
 ### 分布グラフのテキストラベル
 
@@ -2756,7 +2859,7 @@ BMZ独自typeは`30`から割り当てます。
   - 設定は利用者のものではなく既定値です（表示の言語と、選んでいるプレイの枠の位置調整だけを受け取ります）。
   - BGA・STAGEFILE・BACKBMP、IRのランキング、ライバル、キー音・システム音はありません。
     判定プラグイン、手元カメラ、OBS、リプレイの保存は使いません。
-- 動画は最初の絵だけを描きます。`deferredSources`の画像とAmbient背景は描きません。
+- 動画は最初の絵だけを描きます。`deferredSources`の画像は、本物の画面と同じく描くときだけGPUへ送ります。Ambient背景は描きません。
 - スキンがロード時と描画時に読む画面の大きさには、見本の大きさではなく実際の描画先の大きさを渡します。
 
 ## タイトル・モード選択スキン（BMZ拡張）

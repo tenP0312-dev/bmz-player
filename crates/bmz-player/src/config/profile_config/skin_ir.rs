@@ -258,6 +258,9 @@ pub struct SkinConfig {
     /// option / filepath / offset を前回値へ戻せるように保持する。
     #[serde(default)]
     pub history: BTreeMap<String, SkinHistoryEntryConfig>,
+    /// プレイスキンごとに名前を付けて保存した設定（スキンプロファイル）。キーは [`history`] と同じ。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, SkinProfilesConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -530,6 +533,7 @@ impl SkinConfig {
             result_files,
             course_result_files,
             history,
+            profiles,
         } = self;
         *show_preview == other.show_preview
             && *last_target == other.last_target
@@ -611,6 +615,7 @@ impl SkinConfig {
             && *result_files == other.result_files
             && *course_result_files == other.course_result_files
             && *history == other.history
+            && *profiles == other.profiles
     }
 }
 
@@ -622,6 +627,26 @@ pub struct SkinHistoryEntryConfig {
     pub files: BTreeMap<String, String>,
     #[serde(default)]
     pub offsets: Vec<SkinOffsetConfig>,
+}
+
+/// 1つのスキンに保存できるスキンプロファイルの数。
+pub const MAX_SKIN_PROFILES: usize = 6;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct SkinProfilesConfig {
+    /// 選んでいる項目（0始まり）。その中身はスロットの現在の設定が正で、`items` 側は
+    /// 別の項目へ切り替えるときに更新する。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<usize>,
+    #[serde(default)]
+    pub items: Vec<SkinProfileConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct SkinProfileConfig {
+    pub name: String,
+    #[serde(flatten)]
+    pub settings: SkinHistoryEntryConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -920,7 +945,7 @@ impl ProfileConfig {
                 auto_play: false,
                 bga: default_bga_mode(),
                 bga_expand: default_bga_expand(),
-                bga_crop_black_bars: false,
+                bga_crop_black_bars: default_bga_crop_black_bars(),
                 ghost_display: 0,
                 misslayer_duration_ms: default_misslayer_duration_ms(),
                 wait_all_notes_result: false,

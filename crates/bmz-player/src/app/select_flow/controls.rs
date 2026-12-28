@@ -315,7 +315,13 @@ impl WinitApp {
             self.select.option_session.lr2_panel_for_holds(start_held, select_held)
         } else {
             self.reset_option_session_for_modal();
-            select_option_panel_for_holds(start_held, select_held)
+            match select_option_panel_for_holds(start_held, select_held) {
+                // These skins have no third panel: the one opened first stays.
+                3 if self.select_skin_has_setting_menu() => {
+                    self.select.select_option_panel.clamp(1, 2)
+                }
+                panel => panel,
+            }
         };
         let previous_panel = self.select.select_option_panel;
         let closing = if panel == 2 || !self.detail_options_available() {
@@ -340,6 +346,9 @@ impl WinitApp {
             }
             if panel == 2 || previous_panel == 2 {
                 self.sync_selected_play_mode();
+            }
+            if panel == 2 && self.select_skin_has_setting_menu() {
+                self.open_setting_menu();
             }
             if let Some(sound_type) = select_option_panel_sound_for_scene_transition(
                 self.current_scene_kind(),
@@ -944,7 +953,8 @@ impl WinitApp {
     /// 選曲 PLAY OPTION パネルの操作。KEY1 / KEY2 は入力元の側の配置、KEY3〜KEY7 は
     /// 側に依存しない共通操作。
     pub(super) fn apply_play_option_input(&mut self, control: &ResolvedControl) -> bool {
-        if self.owned_key_filter_active() {
+        // `bmzSkinProfiles` panels keep the standard key legends of this screen.
+        if self.owned_key_filter_active() && !self.select_skin_uses_skin_profiles() {
             // Match the panel's key legends. The skin event plays the change sound.
             let (event, direction) = match control.ui_key() {
                 Some(1) => (42, 1),
@@ -974,6 +984,9 @@ impl WinitApp {
                 (PlayerSide::P2, false) => Lane::Key9,
             };
             return self.apply_arrange_option_lane(lane);
+        }
+        if control.ui_key() == Some(4) && self.select_skin_uses_skin_profiles() {
+            return self.cycle_select_skin_profile(1);
         }
         match control.ui_key() {
             Some(3) => {
@@ -1072,6 +1085,10 @@ impl WinitApp {
     }
 
     pub(super) fn apply_target_option_cycle(&mut self, cycle: TargetCycle) {
+        if self.select_skin_lists_rival_targets() {
+            self.step_target_list(cycle == TargetCycle::Next);
+            return;
+        }
         self.select.target_option = match cycle {
             TargetCycle::Previous => self.select.target_option.cycle_prev(),
             TargetCycle::Next => self.select.target_option.cycle(),

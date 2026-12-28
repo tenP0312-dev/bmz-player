@@ -313,6 +313,7 @@ impl WinitApp {
         // 同じ chart hash の前回スコアを次の Result で表示し得るため、Play へ
         // 入る時点で直ちに手放す（バックグラウンド送信自体は継続する）。
         self.result.result_ir = None;
+        self.result.finished_play_ir = None;
         self.discard_skin_prewarm(SkinKind::Result);
         self.discard_skin_prewarm(SkinKind::Select);
         self.clear_result_ir_scroll_input();

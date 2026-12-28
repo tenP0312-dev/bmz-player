@@ -103,6 +103,7 @@ pub(super) struct SelectRuntimeState {
     pub(super) button_gestures: super::select_flow_button_action::SelectButtonGestures,
     pub(super) option_session: super::select_flow_panel_session::OptionPanelSession,
     pub(super) detail_options: super::select_flow_detail_options::DetailOptionsState,
+    pub(super) setting_menu: super::select_flow_setting_menu::SettingMenuState,
     /// 選曲画面でESCを長押し中の開始時刻。離されたり画面を抜けると None になる。
     pub(super) select_exit_hold_started_at: Option<Instant>,
     pub(super) select_exit_requested: bool,
@@ -274,6 +275,8 @@ pub(super) struct ResultRuntimeState {
     /// リザルト画面の IR 送信・ランキング表示状態。
     /// 通常プレイでは play ending 中に早期起動し、Result 画面まで保持する。
     pub(super) result_ir: Option<crate::screens::result_ir::ResultIrState>,
+    /// 終わったプレイが最後に出していた IR の一覧と取得状態。単曲・コース曲間のリザルトへ渡す。
+    pub(super) finished_play_ir: Option<bmz_render::scene::ResultPlayIr>,
     /// 直近に開始したプレイのsession mode。Play / Resultの常時表示に使う。
     pub(super) last_play_session_mode: SessionMode,
     /// 直近に開始したプレイのFREQ。course Resultのように `finished_play` が

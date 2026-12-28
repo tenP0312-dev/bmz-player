@@ -67,6 +67,11 @@ pub struct SkinDrawState {
     /// 固定レーン配置を画面共通で公開する。
     pub random_lane_refs: [u8; SKIN_RANDOM_LANE_REF_COUNT],
     pub select_battle: Option<std::sync::Arc<crate::scene::SelectBattleSnapshot>>,
+    pub select_skin_profiles: Option<std::sync::Arc<crate::scene::SelectSkinProfilesSnapshot>>,
+    /// Fixed part of the TARGET list row, used with `select_target_rivals`.
+    pub select_target_row: usize,
+    pub select_target_rivals: Option<std::sync::Arc<crate::scene::SelectTargetRivalsSnapshot>>,
+    pub select_setting_menu: Option<std::sync::Arc<crate::scene::SettingMenuSnapshot>>,
     pub select_battle_lane_refs: [u8; SKIN_RANDOM_LANE_REF_COUNT],
     /// 現在対象の譜面にLNが含まれるか。Noneは譜面未選択・未確定。
     pub chart_has_long_notes: Option<bool>,
@@ -320,6 +325,8 @@ pub struct SkinDrawState {
     pub target_ex_score: Option<u32>,
     /// プレイ開始前に取得済みのIR一覧（BMZ拡張）。
     pub play_ir_ranking: Option<std::sync::Arc<crate::snapshot::PlayIrRanking>>,
+    /// The single-song Result keeps the finished play's `play_ir_ranking` and `play_ir_status`.
+    pub result_play_ir: bool,
     /// ゴースト2 / ゴースト3の対象（BMZ拡張）。
     pub play_ghost_targets: [Option<crate::snapshot::PlayGhostTarget>; 2],
     pub play_ir_status: crate::snapshot::PlayIrStatus,
@@ -367,6 +374,8 @@ pub struct SkinDrawState {
     pub note_judge_window: Option<bmz_gameplay::judge::model::JudgeWindow>,
     /// 選択中曲のベストEXスコア。
     pub select_ex_score: Option<u32>,
+    /// False when only the clear lamp of the selected chart is recorded.
+    pub select_numeric_score_available: bool,
     /// 選択中曲のリプレイスロット有無。
     pub select_replay_slots: [bool; 4],
     /// 選択中リプレイスロット。Noneなら未選択。
@@ -623,6 +632,10 @@ impl Default for SkinDrawState {
             result_extended_arrange_2p_index: 0,
             random_lane_refs: [0; SKIN_RANDOM_LANE_REF_COUNT],
             select_battle: None,
+            select_skin_profiles: None,
+            select_target_row: 0,
+            select_target_rivals: None,
+            select_setting_menu: None,
             select_battle_lane_refs: [0; SKIN_RANDOM_LANE_REF_COUNT],
             chart_has_long_notes: None,
             result_ln_mode_index: None,
@@ -770,6 +783,7 @@ impl Default for SkinDrawState {
             best_clear_index: None,
             target_ex_score: None,
             play_ir_ranking: None,
+            result_play_ir: false,
             play_ghost_targets: [None, None],
             play_ir_status: Default::default(),
             judge_timing_offset_ms: 0,
@@ -797,6 +811,7 @@ impl Default for SkinDrawState {
             judge_rank: None,
             note_judge_window: None,
             select_ex_score: None,
+            select_numeric_score_available: false,
             select_replay_slots: [false; 4],
             select_replay_index: None,
             select_clear_index: 0,

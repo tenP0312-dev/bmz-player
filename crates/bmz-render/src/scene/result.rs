@@ -342,7 +342,16 @@ pub struct ResultSnapshot {
     pub overlay: OverlaySnapshot,
     /// IR ランキング表示状態 (NUMBER_IR_* / OPTION_IR_*)。
     pub ir: ResultIrSnapshot,
+    /// The IR list and its fetch state as the finished play last showed them. `None` when the
+    /// Result is not of a single play (course total, preview).
+    pub play_ir: Option<ResultPlayIr>,
     pub player_stats: PlayerStatsSnapshot,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ResultPlayIr {
+    pub ranking: Option<Arc<crate::snapshot::PlayIrRanking>>,
+    pub status: crate::snapshot::PlayIrStatus,
 }
 
 impl ResultSnapshot {

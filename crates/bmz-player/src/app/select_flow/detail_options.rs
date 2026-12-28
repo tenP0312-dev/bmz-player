@@ -240,6 +240,12 @@ impl WinitApp {
             && self.detail_options_enabled()
     }
 
+    /// Whether the open panel edits the settings of `detail_options_mode`.
+    pub(in crate::app) fn detail_edit_panel_open(&self) -> bool {
+        self.select.select_option_panel == 2
+            && (self.detail_options_enabled() || self.select_skin_has_setting_menu())
+    }
+
     pub(super) fn detail_options_enabled(&self) -> bool {
         self.boot.app_config.select.experimental_detail_options
             && self

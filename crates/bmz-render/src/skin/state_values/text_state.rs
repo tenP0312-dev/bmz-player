@@ -236,6 +236,20 @@ fn skin_text_with_window(
                 }
             })
             .unwrap_or_default(),
+        SKIN_REF_BMZ_SETTING_MENU_ROW..=SKIN_REF_BMZ_SETTING_MENU_ROW_LAST
+        | SKIN_TEXT_BMZ_SETTING_MENU_CHOICE..=SKIN_TEXT_BMZ_SETTING_MENU_CHOICE_LAST => {
+            draw_state.and_then(|state| setting_menu_text(ref_id, state)).unwrap_or_default()
+        }
+        SKIN_TEXT_BMZ_SKIN_PROFILE..=SKIN_TEXT_BMZ_SKIN_PROFILE_6 => draw_state
+            .and_then(|state| state.select_skin_profiles.as_ref())
+            .and_then(|profiles| {
+                let index = match ref_id {
+                    SKIN_TEXT_BMZ_SKIN_PROFILE => profiles.active?,
+                    _ => (ref_id - SKIN_TEXT_BMZ_SKIN_PROFILE_1) as usize,
+                };
+                profiles.names.get(index).cloned()
+            })
+            .unwrap_or_default(),
         SKIN_TEXT_BMZ_SELECT_BATTLE_NAME..=SKIN_TEXT_BMZ_SELECT_BATTLE_DOUBLE => draw_state
             .filter(|state| state.select_screen)
             .and_then(|state| state.select_battle.as_ref())
@@ -250,7 +264,9 @@ fn skin_text_with_window(
             .unwrap_or_default(),
         1 => state.rival_or_target_name.unwrap_or_default().to_string(),
         2 => state.player_name.to_string(),
-        3 => target_setting_name(state.target),
+        3 => draw_state
+            .and_then(|state| target_list_name(state, 0))
+            .unwrap_or_else(|| target_setting_name(state.target)),
         60 if draw_state.is_some_and(|s| s.select_owned_keys) => state.select_mode.to_string(),
         10 | 12 => {
             let title = if ref_id == 10 {
@@ -394,8 +410,12 @@ fn skin_text_with_window(
         1021 => state.ir_ranking.user_name.as_str().to_string(),
         1030 => skin_chart_hash_text(state.chart_md5),
         1031 => skin_chart_hash_text(state.chart_sha256),
-        200..=209 => select_target_name_by_offset(state.target, ref_id - 210),
-        210..=219 => select_target_name_by_offset(state.target, ref_id - 209),
+        200..=219 => {
+            let offset = if ref_id < 210 { ref_id - 210 } else { ref_id - 209 };
+            draw_state
+                .and_then(|state| target_list_name(state, offset))
+                .unwrap_or_else(|| select_target_name_by_offset(state.target, offset))
+        }
         1000 => state.directory.to_string(),
         _ => String::new(),
     }
@@ -526,6 +546,13 @@ pub(super) fn lua_main_state_text_values(
     refs.extend(SKIN_TEXT_BMZ_SELECT_BATTLE_NAME..=SKIN_TEXT_BMZ_SELECT_BATTLE_DOUBLE);
     refs.extend(SKIN_REF_BMZ_BEST_SCORE_ARRANGE_1P..=SKIN_REF_BMZ_BEST_SCORE_DOUBLE_OPTION);
     refs.extend(150..=159);
+    if draw_state.select_skin_profiles.is_some() {
+        refs.extend(SKIN_TEXT_BMZ_SKIN_PROFILE..=SKIN_TEXT_BMZ_SKIN_PROFILE_6);
+    }
+    if draw_state.select_setting_menu.is_some() {
+        refs.extend(SKIN_REF_BMZ_SETTING_MENU_ROW..=SKIN_REF_BMZ_SETTING_MENU_ROW_LAST);
+        refs.extend(SKIN_TEXT_BMZ_SETTING_MENU_CHOICE..=SKIN_TEXT_BMZ_SETTING_MENU_CHOICE_LAST);
+    }
     refs.extend(190..=196);
     refs.extend(200..=219);
     refs.extend(SKIN_TEXT_BMZ_DAILY_RECENT_BASE..=SKIN_TEXT_BMZ_DAILY_RECENT_LAST);

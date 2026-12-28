@@ -268,6 +268,19 @@ pub(in crate::skin) fn skin_number_with_window(
         104 => Some(state.combo as i64),
         107 => Some(state.gauge.floor() as i64),
         id if is_play_ir_number(id) => play_ir_number(id, state),
+        SKIN_REF_BMZ_SKIN_PROFILE_COUNT => {
+            state.select_skin_profiles.as_ref().map(|profiles| profiles.names.len() as i64)
+        }
+        SKIN_REF_BMZ_SKIN_PROFILE_INDEX => state
+            .select_skin_profiles
+            .as_ref()
+            .map(|profiles| profiles.active.map_or(0, |index| index as i64 + 1)),
+        SKIN_REF_BMZ_SETTING_MENU_INDEX..=SKIN_REF_BMZ_SETTING_MENU_EDITABLE
+        | SKIN_REF_BMZ_SETTING_MENU_ROW..=SKIN_REF_BMZ_SETTING_MENU_ROW_LAST => {
+            setting_menu_number(ref_id, state)
+        }
+        SKIN_REF_BMZ_TARGET_LIST_INDEX => target_list_index(state).map(|index| index as i64),
+        SKIN_REF_BMZ_TARGET_LIST_COUNT => target_list_len(state).map(|len| len as i64),
         SKIN_REF_BMZ_BGA_WIDTH | SKIN_REF_BMZ_BGA_HEIGHT => state.play_screen.then(|| {
             let size = state.bga_main_size.filter(|_| state.bga_enabled).unwrap_or_default();
             i64::from(size[usize::from(ref_id == SKIN_REF_BMZ_BGA_HEIGHT)])

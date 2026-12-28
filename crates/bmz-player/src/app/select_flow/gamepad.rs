@@ -251,7 +251,7 @@ impl WinitApp {
         if device_event.is_none() {
             return;
         }
-        if self.route_detail_options_input(&input) {
+        if self.route_detail_options_input(&input) || self.route_setting_menu_input(&input) {
             return;
         }
         if self.detail_options_enabled() && self.select.select_option_panel == 1 {
@@ -625,6 +625,10 @@ impl WinitApp {
         }
         if self.detail_options_active() {
             self.move_detail_options_with_scroll(mov, select_analog_scroll_duration(mov));
+            return;
+        }
+        if self.setting_menu_active() {
+            self.move_setting_menu(mov);
             return;
         }
         if self.select.select_option_panel > 1 {

@@ -299,6 +299,11 @@ impl WinitApp {
                             })
                             .map(|state| state.skin_snapshot_for_binding(result_ir_scope_binding))
                             .unwrap_or_default(),
+                        play_ir: self
+                            .result
+                            .finished_play_ir
+                            .clone()
+                            .filter(|_| self.result.finished_course.is_none()),
                         player_stats: (*self.select.player_stats).clone(),
                     },
                 ))

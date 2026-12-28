@@ -67,6 +67,9 @@ pub fn sample_select_scene() -> AppSceneSnapshot {
         selected_replay_slot: Some(0),
         selected_title: "Sample BMS".to_string(),
         battle: None,
+        skin_profiles: None,
+        target_rivals: None,
+        setting_menu: None,
         hispeed: 2.0,
         hispeed_mode_index: 0,
         base_hispeed_index: 0,
@@ -351,6 +354,7 @@ pub fn sample_result_scene() -> AppSceneSnapshot {
         graph: std::sync::Arc::new(crate::snapshot::ResultGraphSnapshot::default()),
         overlay: OverlaySnapshot::default(),
         ir: crate::scene::ResultIrSnapshot::default(),
+        play_ir: None,
         player_stats: PlayerStatsSnapshot::default(),
     })
 }

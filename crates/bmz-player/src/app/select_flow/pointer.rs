@@ -40,6 +40,12 @@ impl WinitApp {
             }
             return;
         }
+        if self.setting_menu_active() {
+            if let Some(movement) = select_wheel_move(delta) {
+                self.move_setting_menu(if movement == SelectMove::Previous { -1 } else { 1 });
+            }
+            return;
+        }
         if self.detail_options_enabled() && self.select.select_option_panel == 1 {
             if let Some(movement) = select_wheel_move(delta) {
                 self.cycle_select_target(if movement == SelectMove::Previous { -1 } else { 1 });

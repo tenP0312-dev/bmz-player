@@ -430,6 +430,7 @@ impl ResultSample {
                 course_levels: course.map_or([None; 10], course_stage_levels),
                 course_result: course.map(course_result_skin_snapshot).unwrap_or_default(),
                 ir: Default::default(),
+                play_ir: None,
                 player_stats: Default::default(),
             },
         );

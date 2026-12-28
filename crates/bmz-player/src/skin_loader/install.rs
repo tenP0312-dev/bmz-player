@@ -189,8 +189,9 @@ impl LuaMainState for RenderLuaMainState<'_> {
     }
 
     fn ir_ranking(&self, limit: usize) -> Vec<bmz_skin::LuaIrRankingEntry<'_>> {
-        // The list exists only on Play. It may be replaced once while the chart plays.
-        if !self.state.play_screen {
+        // The list exists on Play and on the Result of that play. It may be replaced once
+        // while the chart plays.
+        if !self.state.has_play_ir() {
             return Vec::new();
         }
         self.state.play_ir_ranking.as_ref().map_or_else(Vec::new, |ranking| {
@@ -209,14 +210,14 @@ impl LuaMainState for RenderLuaMainState<'_> {
     }
 
     fn ir_ranking_len(&self) -> usize {
-        if !self.state.play_screen {
+        if !self.state.has_play_ir() {
             return 0;
         }
         self.state.play_ir_ranking.as_ref().map_or(0, |ranking| ranking.entries.len())
     }
 
     fn ir_ranking_at(&self, index: usize) -> Option<bmz_skin::LuaIrRankingEntry<'_>> {
-        if !self.state.play_screen {
+        if !self.state.has_play_ir() {
             return None;
         }
         let entry = self.state.play_ir_ranking.as_ref()?.entries.get(index)?;

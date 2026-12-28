@@ -24,6 +24,60 @@ pub(super) fn select_target_name_by_offset(target: &str, offset: i32) -> String 
     SELECT_TARGET_NAMES[shifted].to_string()
 }
 
+pub(super) fn setting_menu_number(ref_id: i32, state: &SkinDrawState) -> Option<i64> {
+    let menu = state.select_setting_menu.as_ref()?;
+    let selected = menu.rows.get(menu.index);
+    match ref_id {
+        SKIN_REF_BMZ_SETTING_MENU_INDEX => Some(menu.index as i64),
+        SKIN_REF_BMZ_SETTING_MENU_COUNT => Some(menu.rows.len() as i64),
+        SKIN_REF_BMZ_SETTING_MENU_CHOICE => selected.map(|row| row.value),
+        SKIN_REF_BMZ_SETTING_MENU_CHOICES => selected.map(|row| row.choices.len() as i64),
+        SKIN_REF_BMZ_SETTING_MENU_EDITABLE => selected.map(|row| i64::from(row.editable)),
+        _ => {
+            let row = usize::try_from(ref_id - SKIN_REF_BMZ_SETTING_MENU_ROW).ok()?;
+            menu.rows.get(row).map(|row| row.value)
+        }
+    }
+}
+
+pub(super) fn setting_menu_text(ref_id: i32, state: &SkinDrawState) -> Option<String> {
+    let menu = state.select_setting_menu.as_ref()?;
+    if ref_id >= SKIN_TEXT_BMZ_SETTING_MENU_CHOICE {
+        let choice = (ref_id - SKIN_TEXT_BMZ_SETTING_MENU_CHOICE) as usize;
+        return menu.rows.get(menu.index)?.choices.get(choice).cloned();
+    }
+    let row = usize::try_from(ref_id - SKIN_REF_BMZ_SETTING_MENU_ROW).ok()?;
+    menu.rows.get(row).map(|row| row.label.clone())
+}
+
+/// Row of a fixed target in the TARGET list. `RIVAL_n` has no row of its own.
+pub(super) fn target_list_row(target: &str) -> usize {
+    match select_rival_index(target) {
+        Some(_) => SELECT_TARGET_NAMES.len() - 1,
+        None => select_target_index_for_name(target).unwrap_or(0),
+    }
+}
+
+/// The TARGET list of `bmzTargetRivals` skins: the fixed targets, then the rivals.
+pub(super) fn target_list_len(state: &SkinDrawState) -> Option<usize> {
+    Some(SELECT_TARGET_NAMES.len() + state.select_target_rivals.as_ref()?.names.len())
+}
+
+pub(super) fn target_list_index(state: &SkinDrawState) -> Option<usize> {
+    let rivals = state.select_target_rivals.as_ref()?;
+    Some(rivals.active.map_or(state.select_target_row, |index| SELECT_TARGET_NAMES.len() + index))
+}
+
+pub(super) fn target_list_name(state: &SkinDrawState, offset: i32) -> Option<String> {
+    let len = target_list_len(state)? as i32;
+    let row = (target_list_index(state)? as i32 + offset).rem_euclid(len) as usize;
+    let rivals = &state.select_target_rivals.as_ref()?.names;
+    Some(match SELECT_TARGET_NAMES.get(row) {
+        Some(name) => name.to_string(),
+        None => rivals.get(row - SELECT_TARGET_NAMES.len()).cloned().unwrap_or_default(),
+    })
+}
+
 pub(super) fn select_target_index_for_name(target: &str) -> Option<usize> {
     SELECT_TARGET_IDS.iter().position(|id| *id == target).or(match target {
         "RIVAL" => Some(11),
@@ -229,6 +283,10 @@ pub(super) fn select_row_trophy_index(row: &SelectRowSnapshot) -> Option<usize> 
     row.achieved_trophy_names.iter().filter_map(|name| medal_index(name)).max()
 }
 
+/// BMZ extensions of the songlist `label` slots, after 0=LN 1=random 2=mine 3=CN 4=HCN.
+pub(super) const SELECT_ROW_LABEL_HLN: usize = 5;
+pub(super) const SELECT_ROW_LABEL_BGA: usize = 6;
+
 pub(super) fn select_row_label_indices(
     row: &SelectRowSnapshot,
     undefined_ln_mode: usize,
@@ -244,13 +302,17 @@ pub(super) fn select_row_label_indices(
         if bits & SKIN_SOURCE_LN_DEFINED_HCN_BIT != 0 {
             mode = 2;
         }
-        indices.push([0, 3, 4][mode]);
+        let hln = mode == 0 && bits & SKIN_SOURCE_LN_DEFINED_HLN_BIT != 0;
+        indices.push(if hln { SELECT_ROW_LABEL_HLN } else { [0, 3, 4][mode] });
     }
     if row.has_mines {
         indices.push(2);
     }
     if row.has_random {
         indices.push(1);
+    }
+    if row.has_bga {
+        indices.push(SELECT_ROW_LABEL_BGA);
     }
     indices
 }

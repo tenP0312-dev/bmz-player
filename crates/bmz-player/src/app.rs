@@ -327,6 +327,8 @@ mod select_flow_panel_session;
 mod select_flow_pointer;
 #[path = "app/select_flow/preview.rs"]
 mod select_flow_preview;
+#[path = "app/select_flow/setting_menu.rs"]
+mod select_flow_setting_menu;
 #[path = "app/select_flow/settings_folder.rs"]
 mod select_flow_settings_folder;
 #[path = "app/select_flow/settings_text.rs"]

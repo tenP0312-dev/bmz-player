@@ -534,6 +534,57 @@ fn result_previews_render_and_leave_the_real_result_untouched() {
     assert_eq!(read_real_frame(&mut renderer), real_frame);
 }
 
+/// `deferredSources` に入れた画像も、読み込みから見本の描画まで通る。
+#[test]
+#[ignore = "requires a GPU"]
+fn a_result_preview_draws_deferred_sources() {
+    let mut fixture = Fixture::new();
+    let directory = fixture.root.as_ref().join("data/skins/Test");
+    image::save_buffer(
+        directory.join("green.png"),
+        &[0, 255, 0, 255],
+        1,
+        1,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("result.json"),
+        r#"{"type":7,"w":1280,"h":720,"deferredSources":["green"],
+            "source":[{"id":"green","path":"green.png"}],
+            "image":[{"id":"a","src":"green","x":0,"y":0,"w":1,"h":1}],
+            "destination":[{"id":"a","dst":[{"x":0,"y":0,"w":1280,"h":720}]}]}"#,
+    )
+    .unwrap();
+    fixture.skin.result = "data:skins/Test/result.json".to_string();
+    let mut renderer = Renderer::default();
+    renderer.attach_offscreen(SurfaceSize { width: 1280, height: 720 }).unwrap();
+    let target = SkinPreviewTarget::Result;
+    let runtime = SkinPreviewRuntime::default();
+    let mut profile = ProfileConfig::new_default("p", "Name", 0);
+    profile.skin = fixture.skin.clone();
+    let worker = spawn_preview_worker(
+        &runtime,
+        PreviewKey::new(target, &profile, [1280, 720], 0),
+        preview_skin_load(&fixture.paths, &fixture.skin, target, Default::default()).unwrap(),
+        &fixture.paths,
+        &fixture.skin,
+        renderer.gpu_uploader().unwrap(),
+    )
+    .unwrap();
+    let uploaded = worker.results.recv().unwrap().result.unwrap();
+    assert!(uploaded.prepared.iter().any(|source| source.deferred.is_some()));
+    install_preview_skin(&mut renderer, bmz_render::skin::default_skin_manifest(), uploaded);
+    let scene = AppSceneSnapshot::Result(result_sample(target).unwrap().snapshot(
+        &sample_profile(&fixture.skin, false),
+        renderer.skin_preview_document(),
+        Duration::from_secs(1),
+    ));
+    assert!(renderer.render_skin_preview(scene, preview_size(1280, 720)).unwrap().is_some());
+    let (_, rgba) = renderer.read_skin_preview_rgba().unwrap().unwrap();
+    assert!(rgba.chunks_exact(4).all(|pixel| pixel == [0, 255, 0, 255]));
+}
+
 #[test]
 fn an_unreadable_result_skin_is_reported() {
     let mut fixture = Fixture::new();

@@ -52,3 +52,76 @@ fn battle_info_dp_flip_tiles_keep_the_source_sides_key_numbers() {
     assert_eq!(refs[0], 7);
     assert_eq!(refs[10], 7);
 }
+
+#[test]
+fn skin_profiles_reach_numbers_and_texts_only_when_present() {
+    let mut state = SkinDrawState { select_screen: true, ..Default::default() };
+    let text_state = SkinTextState::default();
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_SKIN_PROFILE_COUNT, &state), None);
+    state.select_skin_profiles =
+        Some(std::sync::Arc::new(crate::scene::SelectSkinProfilesSnapshot {
+            names: vec!["SCORE".into(), "CLEAR".into()],
+            active: Some(1),
+        }));
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_SKIN_PROFILE_COUNT, &state), Some(2));
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_SKIN_PROFILE_INDEX, &state), Some(2));
+    let text = |id| skin_main_state_text(id, Some(&state), &text_state);
+    assert_eq!(text(SKIN_TEXT_BMZ_SKIN_PROFILE), "CLEAR");
+    assert_eq!(text(SKIN_TEXT_BMZ_SKIN_PROFILE_1), "SCORE");
+    assert_eq!(text(SKIN_TEXT_BMZ_SKIN_PROFILE_6), "");
+}
+
+#[test]
+fn target_list_goes_on_with_the_rivals_only_when_present() {
+    let text_state = SkinTextState { target: "RANK_AAA", ..Default::default() };
+    let mut state = SkinDrawState {
+        select_screen: true,
+        select_target_row: target_list_row("RANK_AAA"),
+        ..Default::default()
+    };
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_TARGET_LIST_INDEX, &state), None);
+    assert_eq!(skin_main_state_text(3, Some(&state), &text_state), "RANK AAA");
+    let rivals = |active| {
+        Some(std::sync::Arc::new(crate::scene::SelectTargetRivalsSnapshot {
+            names: vec!["ALPHA".into(), "BETA".into()],
+            active,
+        }))
+    };
+    state.select_target_rivals = rivals(None);
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_TARGET_LIST_INDEX, &state), Some(5));
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_TARGET_LIST_COUNT, &state), Some(15));
+    assert_eq!(skin_main_state_text(210, Some(&state), &text_state), "RANK MAX-");
+    state.select_target_rivals = rivals(Some(1));
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_TARGET_LIST_INDEX, &state), Some(14));
+    let text = |id| skin_main_state_text(id, Some(&state), &text_state);
+    assert_eq!([text(3), text(209), text(210)], ["BETA", "ALPHA", "NO TARGET"]);
+}
+
+#[test]
+fn setting_menu_rows_and_selected_choices_reach_numbers_and_texts() {
+    use crate::scene::{SettingMenuRow, SettingMenuSnapshot};
+    let text_state = SkinTextState::default();
+    let mut state = SkinDrawState { select_screen: true, ..Default::default() };
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_SETTING_MENU_COUNT, &state), None);
+    let ghost = SettingMenuRow {
+        label: "AAA".into(),
+        value: 1,
+        choices: vec!["OFF".into(), "AAA".into()],
+        editable: true,
+    };
+    let green = SettingMenuRow { label: "300".into(), value: 300, editable: true, ..ghost.clone() };
+    let green = SettingMenuRow { choices: Vec::new(), ..green };
+    state.select_setting_menu =
+        Some(std::sync::Arc::new(SettingMenuSnapshot { index: 0, rows: vec![ghost, green] }));
+    let number = |id| skin_state_number(id, &state);
+    assert_eq!(
+        [20_780, 20_781, 20_782, 20_783, 20_784, 20_801].map(number),
+        [Some(0), Some(2), Some(1), Some(2), Some(1), Some(300)]
+    );
+    assert_eq!(number(20_802), None);
+    let text = |id| skin_main_state_text(id, Some(&state), &text_state);
+    assert_eq!(
+        [20_800, 20_801, 20_870, 20_871, 20_872].map(text),
+        ["AAA", "300", "OFF", "AAA", ""]
+    );
+}

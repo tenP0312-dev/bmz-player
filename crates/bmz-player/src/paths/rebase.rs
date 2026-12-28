@@ -469,13 +469,15 @@ pub(crate) fn rebase_profile_text(
             skin.insert(key.to_owned(), toml::Value::String(next));
         }
 
-        if let Some(toml::Value::Table(history)) = skin.get_mut("history") {
-            rebase_skin_keys(
-                history,
-                report,
-                |key| rebase_skin_history_key(key, rebaser, &history_path),
-                |_, _| Ok(()),
-            )?;
+        for field in ["history", "profiles"] {
+            if let Some(toml::Value::Table(entries)) = skin.get_mut(field) {
+                rebase_skin_keys(
+                    entries,
+                    report,
+                    |key| rebase_skin_history_key(key, rebaser, &history_path),
+                    |_, _| Ok(()),
+                )?;
+            }
         }
         if let Some(grants) = grants {
             skin.insert("external_access".to_owned(), grants);

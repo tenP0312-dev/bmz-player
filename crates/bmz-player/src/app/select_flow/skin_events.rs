@@ -6,6 +6,116 @@ impl WinitApp {
         self.renderer.select_skin_document().is_some_and(|d| d.uses_owned_key_filter())
     }
 
+    pub(super) fn select_skin_uses_skin_profiles(&self) -> bool {
+        self.renderer.select_skin_document().is_some_and(|document| document.bmz_skin_profiles)
+    }
+
+    pub(super) fn select_skin_lists_rival_targets(&self) -> bool {
+        self.renderer.select_skin_document().is_some_and(|document| document.bmz_target_rivals)
+    }
+
+    /// TARGET の一覧に続ける、選べるライバルの id。
+    fn target_list_rivals(&self) -> (Vec<String>, Option<usize>) {
+        let ids = crate::screens::select_ir::selectable_rival_ids(&self.boot.profile_config);
+        let active = self.boot.profile_config.rival.active_rival.trim();
+        let index = ids.iter().position(|id| id == active);
+        (ids, index)
+    }
+
+    pub(super) fn select_target_rivals_snapshot(
+        &self,
+    ) -> Option<Arc<bmz_render::scene::SelectTargetRivalsSnapshot>> {
+        self.select_skin_lists_rival_targets().then(|| {
+            let (ids, active) = self.target_list_rivals();
+            let entries = &self.boot.profile_config.rival.entries;
+            let names = ids
+                .into_iter()
+                .map(|id| match entries.iter().find(|entry| entry.id == id) {
+                    Some(entry) if !entry.display_name.is_empty() => entry.display_name.clone(),
+                    _ => id,
+                })
+                .collect();
+            Arc::new(bmz_render::scene::SelectTargetRivalsSnapshot { names, active })
+        })
+    }
+
+    /// 固定の目標とライバルを1つの一覧として進める。ライバルは7キーの選択と同じ相手で、
+    /// 固定の目標へ戻ると解除する。相手のスコアがない曲では RIVAL NEXT と比べる。
+    pub(super) fn step_target_list(&mut self, forward: bool) {
+        use crate::select_options::TargetListRow;
+        let (ids, active) = self.target_list_rivals();
+        let row = active.map_or(TargetListRow::Fixed(self.select.target_option), |index| {
+            TargetListRow::Rival(index)
+        });
+        let (option, rival) = match row.step(ids.len(), forward) {
+            TargetListRow::Fixed(option) => (option, String::new()),
+            TargetListRow::Rival(index) => (TargetOption::RivalNext, ids[index].clone()),
+        };
+        self.select.target_option = option;
+        if active.is_some() || !rival.is_empty() {
+            self.boot.profile_config.rival.active_rival = rival;
+            self.boot.profile_config.updated_at = now_unix_seconds();
+            self.queue_profile_config_save("target rival");
+            let target = crate::screens::select_ir::SelectRivalFetchTarget::from_profile(
+                &self.boot.profile_config,
+            );
+            self.select.select_ir.update_rival(target, &self.boot.profile_paths.root_dir);
+            self.update_local_rival();
+        }
+        tracing::info!(
+            target = self.select.target_option.as_str(),
+            rival = %self.boot.profile_config.rival.active_rival,
+            "target list changed"
+        );
+    }
+
+    /// 選択中の曲で使うプレイスキンの設定枠。曲以外の行では7K。
+    pub(super) fn selected_play_skin_target(&self) -> crate::ui::Lr2SkinTarget {
+        let session = self.select.session_mode;
+        let chart = self
+            .selected_chart_row()
+            .and_then(|row| row.chart.as_ref())
+            .map_or(KeyMode::K7, |chart| self.key_mode_for_chart(chart.chart_id));
+        let key_mode = play_skin_key_mode_for_options(
+            chart,
+            self.select.double_option,
+            session,
+            self.boot.profile_config.play.key_mode_conversion,
+            false,
+        );
+        crate::ui::Lr2SkinTarget::for_play(
+            &self.boot.profile_config.skin,
+            key_mode,
+            session.uses_battle_skin(),
+        )
+    }
+
+    pub(super) fn select_skin_profiles_snapshot(
+        &self,
+    ) -> Option<Arc<bmz_render::scene::SelectSkinProfilesSnapshot>> {
+        self.select_skin_uses_skin_profiles().then(|| {
+            Arc::new(
+                self.selected_play_skin_target()
+                    .skin_profiles(&self.boot.profile_config.skin, &self.boot.app_paths),
+            )
+        })
+    }
+
+    /// プレイスキンは曲の開始時に設定を比べて読むので、選曲中は読み直さない。
+    pub(super) fn cycle_select_skin_profile(&mut self, direction: i32) -> bool {
+        let target = self.selected_play_skin_target();
+        if !target.cycle_skin_profile(
+            &mut self.boot.profile_config.skin,
+            &self.boot.app_paths,
+            direction,
+        ) {
+            return false;
+        }
+        self.boot.profile_config.updated_at = now_unix_seconds();
+        self.queue_profile_config_save("skin profile");
+        true
+    }
+
     /// 選んでいる行がまとめた行なら、代表を `next` の譜面へ入れ替える。
     /// 選曲の一覧は組み直さず、行だけを差し替える（oraja の難易度切替と同じ動き）。
     /// 代表の難易度が BEGINNER〜INSANE のときは、難易度段階（`select.difficulty_stage`）も更新し、
@@ -136,6 +246,11 @@ impl WinitApp {
             return;
         }
         match event_id {
+            bmz_render::skin::SKIN_EVENT_BMZ_SKIN_PROFILE => {
+                if self.cycle_select_skin_profile(arg) {
+                    self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+                }
+            }
             1..=3 | 56 if self.owned_key_filter_active() => {
                 self.execute_lr2_select_button(event_id, arg);
             }

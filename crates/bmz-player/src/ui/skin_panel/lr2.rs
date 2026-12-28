@@ -13,6 +13,14 @@ impl Default for Lr2SkinTarget {
 }
 
 impl Lr2SkinTarget {
+    pub(super) const fn from_slot(slot: SkinSlot) -> Self {
+        Self(slot)
+    }
+
+    pub(super) const fn slot(self) -> SkinSlot {
+        self.0
+    }
+
     /// Every BMZ skin slot, in the BMZ menu's order. The select screen's settings
     /// folder lists these; LR2 buttons reach only those with a button id.
     pub(crate) const ALL: [Self; 17] = [
@@ -154,6 +162,24 @@ impl Lr2SkinTarget {
                 | SkinSlot::Title
                 | SkinSlot::ModeSelect
         )
+    }
+
+    /// Labels of every choice of one skin option, and the current one. None when the
+    /// skin has no such option.
+    pub(crate) fn option_choices(
+        self,
+        defs: &SceneSkinDefs,
+        skin: &SkinConfig,
+        name: &str,
+        locale: AppLocale,
+    ) -> Option<(Vec<String>, usize)> {
+        let prop = defs.property.iter().find(|prop| prop.name == name)?;
+        let saved = slot_options(skin, self.0).get(name).cloned();
+        let current = saved.unwrap_or_else(|| property_default(prop));
+        let index = prop.item.iter().position(|item| item.name == current).unwrap_or(0);
+        let labels =
+            prop.item.iter().map(|item| defs.item_label(name, &item.name, locale).to_string());
+        Some((labels.collect(), index))
     }
 
     /// The slot's path, options and files; the customize list changes with them.

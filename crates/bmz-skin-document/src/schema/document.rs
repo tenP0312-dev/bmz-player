@@ -39,6 +39,16 @@ pub struct SkinDocument {
     pub bmz_detail_menu: Option<JsonValue>,
     #[serde(skip)]
     pub detail_menu_layout: Option<DetailMenuLayout>,
+    /// BMZ select extension: the START panel shows the play skin's saved profiles, and
+    /// KEY4 steps through them instead of the previous gauge.
+    #[serde(default, rename = "bmzSkinProfiles")]
+    pub bmz_skin_profiles: bool,
+    /// BMZ select extension: the TARGET list goes on with every selectable rival by name.
+    #[serde(default, rename = "bmzTargetRivals")]
+    pub bmz_target_rivals: bool,
+    /// BMZ select extension: holding SELECT edits these items instead of Assist.
+    #[serde(default, rename = "bmzSettingMenu")]
+    pub bmz_setting_menu: Vec<String>,
     /// BMZ play extension: screen-space black-to-clear entry fade in milliseconds.
     /// Scene elapsed time is used; seamless retries skip the fade.
     #[serde(default, rename = "bmzPlayFadein")]

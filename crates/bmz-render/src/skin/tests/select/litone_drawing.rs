@@ -215,3 +215,27 @@ fn select_labels_fall_back_only_when_the_cn_image_is_absent() {
         .is_empty()
     );
 }
+
+#[test]
+fn select_labels_add_hln_and_bga_only_for_skins_that_have_the_images() {
+    let row = SelectRowSnapshot {
+        kind: SelectRowKind::Song,
+        in_library: true,
+        has_long_notes: true,
+        has_bga: true,
+        source_ln_profile_bits: Some(SKIN_SOURCE_LN_DEFINED_HLN_BIT),
+        ..Default::default()
+    };
+    assert_eq!(select_row_label_indices(&row, 0), [5, 6]);
+    // CN / HCN in the same chart still win, as before.
+    for (bit, expected) in [(SKIN_SOURCE_LN_DEFINED_CN_BIT, 3), (SKIN_SOURCE_LN_DEFINED_HCN_BIT, 4)]
+    {
+        let row = SelectRowSnapshot {
+            source_ln_profile_bits: Some(bit | SKIN_SOURCE_LN_DEFINED_HLN_BIT),
+            ..row.clone()
+        };
+        assert_eq!(select_row_label_indices(&row, 0), [expected, 6]);
+    }
+    // A skin with the five classic labels keeps showing its LN image.
+    assert_eq!(rendered_labels(&label_document(true, false), row, 0), [0]);
+}

@@ -271,7 +271,7 @@ fn play_defaults_uses_default_misslayer_duration_for_old_profiles() {
     assert_eq!(play.misslayer_duration_ms, 500);
     assert!(!play.wait_all_notes_result);
     assert!(!play.hide_misslayer_on_good);
-    assert!(!play.bga_crop_black_bars);
+    assert!(play.bga_crop_black_bars);
     assert!(!play.play_keysound_on_miss);
     assert_eq!(play.play_exit_hold_ms, 300);
     assert_eq!(play.bottom_shiftable_gauge, BottomShiftableGaugeConfig::AssistEasy);
@@ -305,6 +305,20 @@ fn note_retention_defaults_off_and_roundtrips() {
 }
 
 #[test]
+fn black_bar_crop_is_on_unless_the_profile_turned_it_off() {
+    let mut play = ProfileConfig::new_default("default", "Default", 0).play;
+    assert!(play.bga_crop_black_bars);
+    let mut table: toml::Table = toml::from_str(&toml::to_string(&play).unwrap()).unwrap();
+    table.remove("bga_crop_black_bars");
+    let old: PlayDefaultsConfig = table.try_into().unwrap();
+    assert!(old.bga_crop_black_bars);
+
+    play.bga_crop_black_bars = false;
+    let saved: PlayDefaultsConfig = toml::from_str(&toml::to_string(&play).unwrap()).unwrap();
+    assert!(!saved.bga_crop_black_bars);
+}
+
+#[test]
 fn optional_play_behaviors_are_independent_and_roundtrip() {
     use crate::config::settings_registry::{
         SettingsEntryId, adjust_settings_value, format_settings_value,
@@ -313,7 +327,6 @@ fn optional_play_behaviors_are_independent_and_roundtrip() {
     for entry in [
         SettingsEntryId::WaitAllNotesResult,
         SettingsEntryId::HideMisslayerOnGood,
-        SettingsEntryId::BgaCropBlackBars,
         SettingsEntryId::PlayKeysoundOnMiss,
     ] {
         let mut profile = defaults.clone();
@@ -326,7 +339,6 @@ fn optional_play_behaviors_are_independent_and_roundtrip() {
             decoded.play.wait_all_notes_result,
             entry == SettingsEntryId::WaitAllNotesResult
         );
-        assert_eq!(decoded.play.bga_crop_black_bars, entry == SettingsEntryId::BgaCropBlackBars);
         assert_eq!(
             decoded.play.hide_misslayer_on_good,
             entry == SettingsEntryId::HideMisslayerOnGood

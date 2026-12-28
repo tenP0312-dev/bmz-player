@@ -94,3 +94,58 @@ fn preview_draws_only_its_own_textures_and_leaves_the_screen_alone() {
     renderer.render_last_plan().unwrap();
     assert_eq!(&renderer.read_offscreen_rgba().unwrap()[..4], &[255, 0, 0, 255]);
 }
+
+/// `deferredSources` の画像は見本でも描き、描いている間だけ GPU に置く。本物の画面が
+/// 持つ分とは互いに追い出さない。
+#[test]
+#[ignore = "requires a GPU"]
+fn preview_draws_deferred_images_apart_from_the_real_ones() {
+    use crate::assets::deferred::DeferredImage;
+    let deferred = |pixels: [u8; 4]| {
+        let image = RgbaImageAsset { width: 1, height: 1, pixels: pixels.to_vec() };
+        Arc::new(DeferredImage::encode(&image).unwrap())
+    };
+    let scene = || {
+        AppSceneSnapshot::Front(FrontSnapshot {
+            screen: FrontScreenState { skinned: true, ..Default::default() },
+            ..Default::default()
+        })
+    };
+    let resident = |renderer: &Renderer, id: TextureId| {
+        renderer.gpu.as_ref().unwrap().image_textures.contains_key(&id)
+    };
+    let mut renderer = Renderer::default();
+    renderer.attach_offscreen(SurfaceSize { width: 64, height: 36 }).unwrap();
+    let real = TextureId(45_000);
+    renderer.upsert_deferred_image(real, deferred([255, 0, 0, 255]));
+    renderer.set_title_skin_context(context(TITLE, Some(real)));
+    renderer.render_scene(scene()).unwrap();
+    assert!(resident(&renderer, real));
+
+    let size = SurfaceSize { width: 32, height: 18 };
+    let id = renderer.insert_skin_preview_deferred_image(deferred([0, 255, 0, 255]));
+    assert!(is_skin_preview_texture(id));
+    assert!(!resident(&renderer, id));
+    renderer.set_skin_preview_context(context(TITLE, Some(id)));
+    renderer.render_skin_preview(scene(), size).unwrap();
+    let (_, pixels) = renderer.read_skin_preview_rgba().unwrap().unwrap();
+    assert_eq!(&pixels[..4], &[0, 255, 0, 255]);
+    assert!(resident(&renderer, id) && resident(&renderer, real));
+
+    // 本物の画面を描いても、見本の画像は残る。
+    renderer.render_scene(scene()).unwrap();
+    assert_eq!(&renderer.read_offscreen_rgba().unwrap()[..4], &[255, 0, 0, 255]);
+    assert!(resident(&renderer, id));
+
+    // 描かなくなった見本の画像だけを GPU から外す。
+    renderer.set_skin_preview_context(context(r#"{"type":30,"w":64,"h":36}"#, Some(id)));
+    renderer.render_skin_preview(scene(), size).unwrap();
+    assert!(!resident(&renderer, id) && resident(&renderer, real));
+
+    renderer.set_skin_preview_context(context(TITLE, Some(id)));
+    renderer.render_skin_preview(scene(), size).unwrap();
+    assert!(resident(&renderer, id));
+    renderer.release_skin_preview();
+    assert!(!resident(&renderer, id) && resident(&renderer, real));
+    assert_eq!(renderer.skin_preview_gpu_bytes(), 0);
+}

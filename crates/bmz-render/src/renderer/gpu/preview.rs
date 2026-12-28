@@ -40,11 +40,16 @@ fn retain_commands(commands: &mut Vec<DrawCommand>, available: &dyn Fn(TextureId
 impl WgpuRenderer {
     /// 見本の描画から、見本のもの以外のテクスチャ（本物の画面の画像や、読み込んで
     /// いない画像）を使う命令を取り除く。`TextureId(0)` は白の代替テクスチャ。
-    pub(in crate::renderer) fn retain_preview_commands(&self, commands: &mut Vec<DrawCommand>) {
+    /// `deferred` は、この後で GPU へ送る見本の画像か。
+    pub(in crate::renderer) fn retain_preview_commands(
+        &self,
+        commands: &mut Vec<DrawCommand>,
+        deferred: &dyn Fn(TextureId) -> bool,
+    ) {
         retain_commands(commands, &|id| {
             id == TextureId(0)
                 || (crate::renderer::is_skin_preview_texture(id)
-                    && self.image_textures.contains_key(&id))
+                    && (self.image_textures.contains_key(&id) || deferred(id)))
         });
     }
 

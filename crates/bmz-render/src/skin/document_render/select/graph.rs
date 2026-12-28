@@ -50,6 +50,28 @@ pub(in crate::skin::document_render) fn distribution_label_render_item(
     })
 }
 
+/// The bucket of the selected chart, counted the same way as the folder summary.
+pub(in crate::skin::document_render) fn selected_distribution_bucket(
+    distribution: SkinGraphDistribution,
+    state: &SkinDrawState,
+) -> Option<usize> {
+    if state.select_row_kind != SelectRowKind::Song {
+        return None;
+    }
+    match distribution {
+        SkinGraphDistribution::CurrentFolderLamp => usize::try_from(state.select_clear_index).ok(),
+        SkinGraphDistribution::CurrentFolderScoreRank => Some(
+            state
+                .select_ex_score
+                .filter(|_| state.select_numeric_score_available)
+                .and_then(|ex_score| {
+                    bmz_core::score::score_rank_index(ex_score, state.select_total_notes)
+                })
+                .map_or(0, |rank| 8 - rank),
+        ),
+    }
+}
+
 macro_rules! skin_document_render_select_graph_methods {
     () => {
         fn select_folder_distribution_graph_render_items(
@@ -233,7 +255,21 @@ macro_rules! skin_document_render_select_graph_methods {
 
             let vertical = standalone && graph.angle == 1;
             let from_right = standalone && frame.w < 0;
+            let from_top = vertical && frame.h < 0;
             let labels = graph.labels.as_ref().filter(|_| standalone);
+            let selected = graph
+                .distribution
+                .and_then(|distribution| select::selected_distribution_bucket(distribution, state));
+            let shown = |bucket: usize| match graph.segments {
+                SkinGraphSegments::All => true,
+                SkinGraphSegments::Selected => selected == Some(bucket),
+                SkinGraphSegments::Others => selected != Some(bucket),
+            };
+            let (outset_x, outset_y) = if standalone {
+                (graph.outset as f32 / self.w as f32, graph.outset as f32 / self.h as f32)
+            } else {
+                (0.0, 0.0)
+            };
             let mut items = Vec::new();
             let mut filled = 0u64;
             for (bucket, &count) in counts.iter().enumerate().rev() {
@@ -243,9 +279,13 @@ macro_rules! skin_document_render_select_graph_methods {
                 let start = filled as f32 / total as f32;
                 filled += u64::from(count);
                 let end = filled as f32 / total as f32;
+                if !shown(bucket) {
+                    continue;
+                }
                 let rect = if vertical {
+                    let offset = if from_top { start } else { 1.0 - end };
                     Rect {
-                        y: dst.y + dst.height * (1.0 - end),
+                        y: dst.y + dst.height * offset,
                         height: dst.height * (end - start),
                         ..dst
                     }
@@ -254,6 +294,12 @@ macro_rules! skin_document_render_select_graph_methods {
                     Rect { x: dst.x + dst.width * offset, width: dst.width * (end - start), ..dst }
                 };
                 if rect.width > 0.0 && rect.height > 0.0 {
+                    let rect = Rect {
+                        x: rect.x - outset_x,
+                        y: rect.y - outset_y,
+                        width: rect.width + 2.0 * outset_x,
+                        height: rect.height + 2.0 * outset_y,
+                    };
                     items.push(cell(bucket, rect));
                     if let Some(labels) = labels
                         && let Some(label) = labels.items.iter().find(|label| label.index == bucket)

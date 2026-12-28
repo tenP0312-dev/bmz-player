@@ -477,6 +477,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                         self.advance_select_ir_battle_hold();
                         self.advance_select_analog_scroll();
                         self.advance_detail_value_repeat();
+                        self.advance_setting_menu_repeat();
                     }
                     self.flush_lr2_freq_slider_save();
                 }

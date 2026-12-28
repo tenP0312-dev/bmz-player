@@ -616,6 +616,10 @@ macro_rules! skin_document_render_select_render_methods {
                 constant_enabled: snapshot.constant_enabled,
                 select_session_mode_index: select_session_mode_index(&snapshot.assist),
                 select_battle: snapshot.battle.clone(),
+                select_skin_profiles: snapshot.skin_profiles.clone(),
+                select_target_row: target_list_row(&snapshot.target),
+                select_target_rivals: snapshot.target_rivals.clone(),
+                select_setting_menu: snapshot.setting_menu.clone(),
                 select_battle_lane_refs: snapshot
                     .battle
                     .as_ref()
@@ -675,6 +679,8 @@ macro_rules! skin_document_render_select_render_methods {
                 difficulty: selected_row.map(select_row_difficulty_code).unwrap_or(0),
                 judge_rank: selected_row.and_then(|row| row.judge_rank),
                 select_ex_score: selected_row.and_then(|row| row.ex_score),
+                select_numeric_score_available: selected_row
+                    .is_some_and(|row| row.numeric_score_available),
                 select_replay_slots: selected_row.map(|row| row.replay_slots).unwrap_or([false; 4]),
                 select_replay_index: selected_row
                     .and_then(|row| select_row_replay_index(row, snapshot.selected_replay_slot)),

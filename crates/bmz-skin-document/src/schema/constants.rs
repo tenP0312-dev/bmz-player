@@ -546,6 +546,36 @@ pub const SKIN_REF_BMZ_BGA_HEIGHT: i32 = 20_731;
 /// note ends. 0 = none yet, 1..5 = PGREAT..POOR. Second side: `_2P`.
 pub const SKIN_REF_BMZ_LN_PRESS_JUDGE: i32 = 20_740;
 pub const SKIN_REF_BMZ_LN_PRESS_JUDGE_2P: i32 = 20_741;
+/// BMZ extension (Select): saved profiles of the play skin the selected chart uses.
+/// Number of profiles, and the active one (1-based, 0 = none).
+pub const SKIN_REF_BMZ_SKIN_PROFILE_COUNT: i32 = 20_760;
+pub const SKIN_REF_BMZ_SKIN_PROFILE_INDEX: i32 = 20_761;
+/// 0-based row of the TARGET list that ends with the rivals, and its number of rows.
+pub const SKIN_REF_BMZ_TARGET_LIST_INDEX: i32 = 20_770;
+pub const SKIN_REF_BMZ_TARGET_LIST_COUNT: i32 = 20_771;
+/// The `bmzSettingMenu` panel: selected row, number of rows, the selected row's choice,
+/// number of choices (0 for a number) and whether it can be changed.
+pub const SKIN_REF_BMZ_SETTING_MENU_INDEX: i32 = 20_780;
+pub const SKIN_REF_BMZ_SETTING_MENU_COUNT: i32 = 20_781;
+pub const SKIN_REF_BMZ_SETTING_MENU_CHOICE: i32 = 20_782;
+pub const SKIN_REF_BMZ_SETTING_MENU_CHOICES: i32 = 20_783;
+pub const SKIN_REF_BMZ_SETTING_MENU_EDITABLE: i32 = 20_784;
+/// Number: choice index or numeric value of each row. Text: its label.
+pub const SKIN_REF_BMZ_SETTING_MENU_ROW: i32 = 20_800;
+pub const SKIN_REF_BMZ_SETTING_MENU_ROW_LAST: i32 =
+    SKIN_REF_BMZ_SETTING_MENU_ROW + SETTING_MENU_ROWS as i32 - 1;
+/// Text: every choice of the selected row.
+pub const SKIN_TEXT_BMZ_SETTING_MENU_CHOICE: i32 = 20_870;
+pub const SKIN_TEXT_BMZ_SETTING_MENU_CHOICE_LAST: i32 =
+    SKIN_TEXT_BMZ_SETTING_MENU_CHOICE + SETTING_MENU_CHOICES as i32 - 1;
+pub const SETTING_MENU_ROWS: usize = 64;
+pub const SETTING_MENU_CHOICES: usize = 24;
+/// Name of the active profile, then the names of profiles 1..=6.
+pub const SKIN_TEXT_BMZ_SKIN_PROFILE: i32 = 20_760;
+pub const SKIN_TEXT_BMZ_SKIN_PROFILE_1: i32 = 20_761;
+pub const SKIN_TEXT_BMZ_SKIN_PROFILE_6: i32 = 20_766;
+/// Steps the active profile forward, or back with a negative argument.
+pub const SKIN_EVENT_BMZ_SKIN_PROFILE: i32 = 20_760;
 /// Names of the ghost 2 / ghost 3 targets.
 pub const SKIN_TEXT_BMZ_GHOST2_NAME: i32 = 20_700;
 pub const SKIN_TEXT_BMZ_GHOST3_NAME: i32 = 20_701;

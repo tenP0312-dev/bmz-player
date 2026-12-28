@@ -268,6 +268,16 @@ pub(in crate::skin) fn skin_number_with_window(
         104 => Some(state.combo as i64),
         107 => Some(state.gauge.floor() as i64),
         id if is_play_ir_number(id) => play_ir_number(id, state),
+        SKIN_REF_BMZ_BGA_WIDTH | SKIN_REF_BMZ_BGA_HEIGHT => state.play_screen.then(|| {
+            let size = state.bga_main_size.filter(|_| state.bga_enabled).unwrap_or_default();
+            i64::from(size[usize::from(ref_id == SKIN_REF_BMZ_BGA_HEIGHT)])
+        }),
+        SKIN_REF_BMZ_LN_PRESS_JUDGE | SKIN_REF_BMZ_LN_PRESS_JUDGE_2P => {
+            state.play_screen.then(|| {
+                let side = usize::from(ref_id == SKIN_REF_BMZ_LN_PRESS_JUDGE_2P);
+                state.ln_press[side].map_or(0, |(judge, _)| i64::from(judge))
+            })
+        }
         SKIN_REF_BMZ_RECENT_TIMING..=SKIN_REF_BMZ_RECENT_STDDEV_FRACTION => {
             let (mean, deviation) = recent_timing_stats(state, window)?;
             Some(match ref_id {

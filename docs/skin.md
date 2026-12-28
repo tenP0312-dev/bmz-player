@@ -1274,6 +1274,8 @@ JSON / Luaの `value` と `text` では直近の参照ごとに `windowLength` �
 プレイ中のIR順位と、設定で選んだ対象に対するペース差をスキンへ渡します（Issue #264）。
 beatoraja / LR2 / Arena orajaにPlay用の同等のrefは無く、既存IDの意味は変えません。
 beatorajaのIR順位（number 179 / 180）はSelect / Resultだけで、Playでは値なしのままです。
+BMZはDecideにも、選曲画面で取得済みの順位（number 179 / 180 / 181 / 380..389、option 50 / 51等）を渡します。
+未取得のとき、コースの各曲、カーソルの譜面と違う曲（直接起動等）では値なしです。
 Arena orajaはプレイ中の対戦相手のEXを通常のターゲット（number 121 / 151）へ書き込む方式で、
 ゴースト2・3とは独立です。
 
@@ -1481,6 +1483,43 @@ IRの一覧のEXはBMZ内蔵ルールの記録で、プラグインのEXと比�
 - TARGETの写し（`Target`）はnumber 121 / 151と同じ値のままです
 
 スコアを保存しないプレイ（オート、練習等）でも、MY BESTは通常のMY BESTターゲットと同じく出しません。
+
+## プレイ中のBGAの大きさ（BMZ拡張）
+
+BGAの縦横比に枠を合わせるための値です。beatoraja / LR2に同等のrefは無く、Playだけで値を持ちます。
+
+| 種類 | ID | 名前 | 内容 |
+|---|---|---|---|
+| number | 20730 | `bmz_bga_width` | 主なBGAの幅（ピクセル） |
+| number | 20731 | `bmz_bga_height` | 主なBGAの高さ（ピクセル） |
+
+- 主なBGAは、通常のBGA（BASE）で表示時間の合計が最も長い大きさです。冒頭のタイトル画像より、本編の動画を優先します。
+  BASEに読めるファイルが無ければLAYERで調べます。POOR画像は数えません。各層で調べるのは、表示時間の長い順に32ファイルまでです。
+- 値は1回のプレイ中に変わりません。曲の途中で違う大きさのBGAに切り替わっても、枠を動かさないためです。
+- BGAなし・BGA表示OFF・読めないBGA・測定中は、どちらも0です。測定は開始時に別スレッドで行うため、
+  プレイ画面に入ってから少しの間も0になることがあります。スキンは0の間、既定の枠を描いてください。
+- 動画はファイルに書かれた映像の大きさです。画素の縦横比は考慮しません。
+- 設定「動画BGAの黒帯を切り取る」（`play.bga_crop_black_bars`、既定OFF）で黒帯を切り取った動画は、残った映像の大きさです。
+  BGAの描画も同じ範囲だけを使うため、スキン側の対応は不要です。条件は [settings.md](settings.md#動画bgaの黒帯の切り取り) を参照してください。
+- 縦横とも256以下の画像は、表示と同じく余白を足した256×256になります。
+- 手元カメラをBGA枠に表示している間も、譜面のBGAの大きさのままです。
+- 動画出力でも同じ値です。
+
+## LNを押した瞬間の判定（BMZ拡張）
+
+LN / HLNの判定は終端で確定するため、通常の判定表示は押した瞬間には出ません。
+始点を何の判定で押したかを、確定前に表示するための値です。beatoraja / LR2に同等のrefは無く、Playだけで値を持ちます。
+
+| 種類 | ID | 名前 | 内容 |
+|---|---|---|---|
+| number | 20740 / 20741 | `bmz_ln_press_judge` / `bmz_ln_press_judge_2p` | 1P側 / 2P側で最後に押した始点の判定。0 = まだ無い、1 = PGREAT、2 = GREAT、3 = GOOD、4 = BAD、5 = POOR |
+| timer | 20740 / 20741 | — | その始点を押してからの時間。まだ無いときはOFF |
+
+- 仮の判定です。スコア・コンボ・ゲージ・FAST/SLOW・通常の判定表示（timer 46 / 47、lane別の判定ref）は変わりません。
+- 終端で確定した判定は、離し方によってこの値より悪くなることがあります。
+- CN / HCNの始点は押した瞬間に確定し、通常の判定表示が出るため、この値は変わりません。
+- 値と時間は、次の始点を押すまで残ります。表示を消す時刻はスキンが決めます。やり直すと0 / OFFに戻ります。
+- 動画出力でも同じ値です。
 
 ## Playのヒットエラービジュアライザー
 
@@ -2022,7 +2061,10 @@ runtime callback内でだけ読むskinは再decodeせず、closure stateを維�
 対応済みfieldだけ永続Lua VMのruntime callbackへ残します。推論用VMの`main_state.option`は
 falseを返すため、数字の`value`がoptionの真偽で戻り値を変える場合は、OFF側の経路だけを
 式にしません。1つのoptionだけがONになる重み付き和（全option OFFで0）として表せる場合を除き、
-runtime callbackで評価します。スキン開発・beatoraja比較では
+runtime callbackで評価します。「numberの定数倍」への置き換えも、負数・複数桁を含む確認値で
+元の戻り値と一致する場合だけ行います。特定の桁の取り出し、上限・下限、定数の加算を含む`value`は
+runtime callbackで評価します。`draw`を`number`だけの条件へ置き換えるのは、timer・option・text等を
+一緒に読んでいない場合だけです。スキン開発・beatoraja比較では
 `--lua-skin-runtime compat`を指定すると、次のfunction fieldを推論せず実行時に評価します。
 
 - destination `draw`
@@ -5007,6 +5049,12 @@ Selectの`RIVAL`も`self_and_rivals`を指します。既存の`STRING_RIVAL`等
 | 1943 | number / text | rank index (`0=AAA` .. `7=F`) / rank label |
 | 1944..1946 | number | score / clear / miss countの更新回数 |
 | 1950..1959 | text | 当日の直近曲名 (新しい順、連続重複を除外) |
+
+Select / Decide / Play / Resultの描画時に参照できます（1950..1959はSelect / Resultのみ）。
+プロファイル全体の統計（17..19 / 30..37 / 333）もDecide / Playの描画時に同じ値を返します。
+プレイ中の値はそのプレイを保存する前のものなので、当日何曲目かは`1930`の値 + 1です。
+Play skinのLua読み込み時には渡らないため、runtime callbackか部品の`ref`で読みます。
+動画出力とスキンプレビューのPlay画面では0です。
 
 event `-10100`は表示上の日次集計を現在時刻でリセットします。score history自体は削除しません。
 MILLIONDOLLAR / m-selectの既存オブジェクトID特例と仮想ファイル互換経路も継続します。

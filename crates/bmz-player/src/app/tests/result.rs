@@ -2544,7 +2544,7 @@ fn result_and_select_entries_reuse_skin_decodes_started_ahead() {
     app.prewarm_select_skin_for_result_exit();
     let select = app.skin.select_skin_prewarm.as_ref().map(|p| p.generation).unwrap();
     assert!(app.hold_prewarmed_upload(upload(SkinKind::Select, select)).is_none());
-    app.select.player_stats.play_count += 1;
+    Arc::make_mut(&mut app.select.player_stats).play_count += 1;
     app.reload_skin_for_scene_entry(SkinKind::Select);
     assert!(app.skin.skin_pipeline.generation(SkinKind::Select) > select);
 

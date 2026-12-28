@@ -920,6 +920,7 @@ impl ProfileConfig {
                 auto_play: false,
                 bga: default_bga_mode(),
                 bga_expand: default_bga_expand(),
+                bga_crop_black_bars: false,
                 ghost_display: 0,
                 misslayer_duration_ms: default_misslayer_duration_ms(),
                 wait_all_notes_result: false,

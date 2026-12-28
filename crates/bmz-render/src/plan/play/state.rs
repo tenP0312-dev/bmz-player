@@ -281,6 +281,7 @@ pub(in crate::plan) fn build_play_skin_state(
         bga_layer2: snapshot.bga_layer2.map(skin_bga_frame_from_display),
         bga_poor: snapshot.bga_poor.map(skin_bga_frame_from_display),
         bga_stretch: snapshot.bga_stretch,
+        bga_main_size: snapshot.bga_main_size,
         hand_camera: snapshot.hand_camera_part,
         hand_camera_bga_stretch: snapshot.hand_camera_bga_stretch,
         judge_timing_ms: judge_region_state.judge_timing_ms,
@@ -319,6 +320,7 @@ pub(in crate::plan) fn build_play_skin_state(
             ]
         }),
         course_stage: snapshot.course_stage,
+        player_stats: snapshot.player_stats.as_deref().cloned().unwrap_or_default(),
         hit_error_ring: snapshot.hit_error_ring.values,
         hit_error_ring_index: snapshot.hit_error_ring.index,
         average_timing_ms: snapshot.play_note_graphs.timing_stats.map(|s| s.0),

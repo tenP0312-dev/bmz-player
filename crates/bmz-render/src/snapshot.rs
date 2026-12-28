@@ -734,6 +734,8 @@ pub struct RenderSnapshot {
     pub bga_layer2: Option<DisplayBgaFrame>,
     pub bga_poor: Option<DisplayBgaFrame>,
     pub bga_stretch: i32,
+    /// Size of the chart's main BGA (BMZ extension). None while unknown.
+    pub bga_main_size: Option<[u32; 2]>,
     pub best_ex_score: Option<u32>,
     pub projected_best_ex_score: Option<u32>,
     pub target_ex_score: Option<u32>,
@@ -804,6 +806,11 @@ pub struct RenderSnapshot {
     pub score_save_enabled: bool,
     /// OPTION_MODE_COURSE (290) とステージ別 op (280..283 / 289) 用。未対応時は None。
     pub course_stage: Option<CourseStageMarker>,
+    /// プロファイル全体と当日のプレイ統計（ref 17..37 / 333 / 1930..1946）。未設定なら 0 扱い。
+    pub player_stats: Option<Arc<crate::scene::PlayerStatsSnapshot>>,
+    /// Decide で使う、選曲画面で取得済みの IR ランキング（number 179 / 180 / 380..389 等）。
+    /// Play の描画には渡さない。
+    pub decide_ir: Option<Arc<crate::scene::ResultIrSnapshot>>,
     /// beatoraja STRING_COURSE1_TITLE..10_TITLE (150..159) 用。
     pub course_titles: [String; 10],
     /// beatoraja `TEXT_TABLE1` (1001): 難易度表名 (例: `Insane`)。
@@ -1089,6 +1096,8 @@ pub struct DisplayBgaFrame {
     /// `layer.frag` (黒クロマキー) ではなく `ffmpeg.frag` を使うため、
     /// Layer/Layer2 でも動画ならクロマキーを適用しない。
     pub is_video: bool,
+    /// Part of the texture that is shown. `width` / `height` stay the full size.
+    pub crop: crate::skin::TextureRegion,
 }
 
 impl DisplayBgaFrame {
@@ -1102,6 +1111,7 @@ impl DisplayBgaFrame {
             tint_b: 1.0,
             tint_a: 1.0,
             is_video: false,
+            crop: crate::skin::TextureRegion::default(),
         }
     }
 

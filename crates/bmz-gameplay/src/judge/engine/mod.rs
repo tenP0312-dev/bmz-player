@@ -932,6 +932,11 @@ impl JudgeEngine {
             &mut lane_state.next_note_index,
             &self.judged_notes,
         );
+        // LN / HLN の始点は終端で確定する。
+        let pending_long_start = note_vanishes
+            && note.kind == NoteKind::LongStart
+            && !unheld_long_start
+            && !active_long_scores_on_start(chart, note.id);
         events.push(
             JudgementEvent::new(
                 Some(note_id),
@@ -941,12 +946,8 @@ impl JudgeEngine {
                 candidate.delta,
                 input.time,
             )
-            .scored(
-                !note_vanishes
-                    || note.kind != NoteKind::LongStart
-                    || unheld_long_start
-                    || active_long_scores_on_start(chart, note.id),
-            )
+            .scored(!pending_long_start)
+            .pending_long_start(pending_long_start)
             .advancing(
                 note_vanishes
                     && (note.kind != NoteKind::LongStart

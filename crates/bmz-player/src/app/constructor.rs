@@ -381,7 +381,7 @@ impl WinitApp {
                 select_ir: crate::screens::select_ir::SelectIrRanking::default(),
                 applied_ir_roots,
                 ir_battle: crate::app::select_ir_battle::SelectIrBattleRuntime::default(),
-                player_stats,
+                player_stats: Arc::new(player_stats),
                 last_fail_measure: None,
                 course_builder: None,
                 delete_score_dialog: None,

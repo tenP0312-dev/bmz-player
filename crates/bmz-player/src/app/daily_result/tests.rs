@@ -1,13 +1,6 @@
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-
-use winit::event_loop::EventLoop;
-
-use super::super::select_flow_controls::SelectExitAction;
 use super::*;
 use crate::i18n::AppLocale;
 use crate::storage::daily_result::DailyRule;
-use crate::storage::score_db::{ScoreDatabase, ScoreRecord, ScoreRecordMetadata};
 
 fn row(lamp: Option<(ClearType, ClearType)>, gain: Option<u32>, is_new: bool) -> DailyChart {
     DailyChart {
@@ -93,8 +86,15 @@ fn every_daily_result_text_exists_in_every_language() {
 /// 実際の入力経路。1プロセスに winit のイベントループは1つだけなので、これだけを走らせる。
 /// Linux では `xvfb-run` の下で実行する。
 #[test]
+#[cfg(any(windows, target_os = "linux"))]
 #[ignore = "creates a Winit event loop; run alone with --ignored"]
 fn confirming_the_exit_shows_the_daily_result_and_escape_returns() {
+    use crate::app::select_flow_controls::SelectExitAction;
+    use crate::storage::score_db::{ScoreDatabase, ScoreRecord, ScoreRecordMetadata};
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use winit::event_loop::EventLoop;
+
     #[cfg(windows)]
     use winit::platform::windows::EventLoopBuilderExtWindows;
     #[cfg(target_os = "linux")]

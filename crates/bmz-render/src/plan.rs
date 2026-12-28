@@ -650,6 +650,7 @@ fn skin_bga_frame_from_display(frame: DisplayBgaFrame) -> crate::skin::SkinBgaFr
         tint_b: frame.tint_b,
         tint_a: frame.tint_a,
         is_video: frame.is_video,
+        crop: frame.crop,
     }
 }
 
@@ -659,7 +660,15 @@ fn push_bga_fullscreen(
     stretch: i32,
     blend: BlendMode,
 ) {
-    let (rect, uv) = bga_fullscreen_geometry(frame.width, frame.height, stretch);
+    let crop = frame.crop;
+    let (rect, uv) =
+        bga_fullscreen_geometry(frame.width * crop.width, frame.height * crop.height, stretch);
+    let uv = UvRect {
+        x: crop.x + uv.x * crop.width,
+        y: crop.y + uv.y * crop.height,
+        width: uv.width * crop.width,
+        height: uv.height * crop.height,
+    };
     commands.push(DrawCommand::Image {
         rect,
         uv,

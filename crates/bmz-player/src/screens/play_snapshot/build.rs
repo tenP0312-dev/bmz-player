@@ -427,6 +427,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
             })
             .flatten(),
         bga_stretch: session.bga_stretch,
+        bga_main_size: None,
         best_ex_score,
         projected_best_ex_score,
         target_ex_score,
@@ -486,6 +487,8 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
             || session.replay_player.is_some() && session.replay_lane_mask.is_none())
             && session.assist.score_update_enabled(),
         course_stage: None,
+        player_stats: None,
+        decide_ir: None,
         course_titles: Default::default(),
         table_text_primary: String::new(),
         table_text_secondary: String::new(),

@@ -271,6 +271,7 @@ fn play_defaults_uses_default_misslayer_duration_for_old_profiles() {
     assert_eq!(play.misslayer_duration_ms, 500);
     assert!(!play.wait_all_notes_result);
     assert!(!play.hide_misslayer_on_good);
+    assert!(!play.bga_crop_black_bars);
     assert!(!play.play_keysound_on_miss);
     assert_eq!(play.play_exit_hold_ms, 300);
     assert_eq!(play.bottom_shiftable_gauge, BottomShiftableGaugeConfig::AssistEasy);
@@ -312,6 +313,7 @@ fn optional_play_behaviors_are_independent_and_roundtrip() {
     for entry in [
         SettingsEntryId::WaitAllNotesResult,
         SettingsEntryId::HideMisslayerOnGood,
+        SettingsEntryId::BgaCropBlackBars,
         SettingsEntryId::PlayKeysoundOnMiss,
     ] {
         let mut profile = defaults.clone();
@@ -324,6 +326,7 @@ fn optional_play_behaviors_are_independent_and_roundtrip() {
             decoded.play.wait_all_notes_result,
             entry == SettingsEntryId::WaitAllNotesResult
         );
+        assert_eq!(decoded.play.bga_crop_black_bars, entry == SettingsEntryId::BgaCropBlackBars);
         assert_eq!(
             decoded.play.hide_misslayer_on_good,
             entry == SettingsEntryId::HideMisslayerOnGood

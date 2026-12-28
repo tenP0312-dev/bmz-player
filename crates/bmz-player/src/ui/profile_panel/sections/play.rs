@@ -796,6 +796,14 @@ pub(in crate::ui::profile_panel) fn build_profile_bga_body(
             })
             .response
             .info_entry(tr!(text, "profile-play-bga-display"), SettingsEntryId::BgaExpand);
+        ui.checkbox(
+            &mut profile.play.bga_crop_black_bars,
+            tr!(text, "profile-play-bga-crop-black-bars"),
+        )
+        .info_entry(
+            tr!(text, "profile-play-bga-crop-black-bars"),
+            SettingsEntryId::BgaCropBlackBars,
+        );
         ui.add(
             egui::Slider::new(&mut profile.play.misslayer_duration_ms, 0..=5000)
                 .text(tr!(text, "profile-play-miss-layer-duration")),

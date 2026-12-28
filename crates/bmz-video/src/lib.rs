@@ -9,7 +9,10 @@ use std::time::Duration;
 
 use anyhow::Result;
 
+mod black_bars;
 mod retirement;
+
+pub use black_bars::{PictureArea, detect_black_bars};
 
 const CLOCKED_FRAME_PUBLISH_LEAD_US: i64 = 8_000;
 const CLOCKED_FRAME_CATCH_UP_TOLERANCE_US: i64 = 8_000;
@@ -68,6 +71,16 @@ pub(crate) fn open_input(path: &Path) -> Result<ffmpeg_next::format::context::In
         }
         None => Ok(ffmpeg_next::format::input(path)?),
     }
+}
+
+/// Picture size of the stream BGA playback selects, without decoding a frame.
+pub fn video_frame_size(path: &Path) -> Result<[u32; 2]> {
+    bmz_ffmpeg::ensure_init().map_err(|e| anyhow::anyhow!(e))?;
+    let input = open_input(path)?;
+    let selected = select_video_stream(&input)?;
+    // SAFETY: codec_params owns the AVCodecParameters for this shared read.
+    let params = unsafe { &*selected.codec_params.as_ptr() };
+    Ok([u32::try_from(params.width)?, u32::try_from(params.height)?])
 }
 
 /// Container/stream duration used as an exact loop period during offline export.

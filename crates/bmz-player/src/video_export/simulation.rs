@@ -44,6 +44,7 @@ pub struct Simulation {
     target_note_count: u32,
     /// `--ir-ranking` の一覧と取得状態。指定しなければ空（IRを使わない）。
     pub play_ir: bmz_render::snapshot::PlayIrDisplay,
+    bga_picture: crate::bga_size::BgaPicture,
     /// 動画 BGA の長さ。最後まで流してから終了演出に入る。
     pub bga_videos: HashMap<bmz_chart::model::BgaAssetId, i64>,
     /// BGM とキー音が鳴り終わる譜面時刻の見積もり。
@@ -64,6 +65,8 @@ impl Simulation {
         skin_audio: crate::skin_audio::SkinAudioRuntime,
         paths: &AppPaths,
     ) -> Result<Self> {
+        let bga_picture =
+            crate::bga_size::measure(&prepared.play.session.chart, prepared.play.crop_black_bars);
         let rate = prepared.play.session.audio_clock.playback_rate_percent();
         prepared.play.session.audio_clock = offline_play_clock(timing, rate);
         prepared.play.audio.set_playback_rate_percent(rate);
@@ -133,6 +136,7 @@ impl Simulation {
             note_graphs,
             target_note_count,
             play_ir: Default::default(),
+            bga_picture,
             bga_videos: Default::default(),
             sound_end_us,
             end_checked: false,
@@ -435,6 +439,7 @@ impl Simulation {
         );
         snapshot.difficulty_tables = self.prepared.difficulty_tables.clone();
         self.play_ir.apply_to_snapshot(&mut snapshot);
+        self.bga_picture.apply_to_snapshot(&mut snapshot);
         snapshot.skin_input.freq_semitones = play.applied_arrange.freq_semitones;
         snapshot.audio_spectrum = play.audio.spectrum().bands();
         snapshot.play_note_graphs.clone_from(&self.note_graphs);

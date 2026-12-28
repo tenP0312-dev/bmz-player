@@ -1,13 +1,6 @@
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-
-use bmz_gameplay::input::backend::{DeviceTimestamp, PhysicalControl};
-use winit::event_loop::EventLoop;
+use bmz_gameplay::input::backend::PhysicalControl;
 
 use super::*;
-use crate::app::front_menu::FrontMode;
-use crate::app::system_button::SystemButtonScreen;
-use crate::input::gamepad::GamepadButtonEvent;
 
 const DELAY: Duration = Duration::from_millis(180);
 const INTERVAL: Duration = Duration::from_millis(60);
@@ -56,8 +49,17 @@ fn releasing_or_leaving_ends_the_hold_for_good() {
 /// 実際の入力経路。1プロセスに winit のイベントループは1つだけなので、1本にまとめる。
 /// Linux では `xvfb-run` の下で実行する。
 #[test]
+#[cfg(any(windows, target_os = "linux"))]
 #[ignore = "creates a Winit event loop; run alone with --ignored"]
 fn front_screens_repeat_held_inputs_and_exit_on_a_held_even_key() {
+    use crate::app::front_menu::FrontMode;
+    use crate::app::system_button::SystemButtonScreen;
+    use crate::input::gamepad::GamepadButtonEvent;
+    use bmz_gameplay::input::backend::DeviceTimestamp;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use winit::event_loop::EventLoop;
+
     #[cfg(windows)]
     use winit::platform::windows::EventLoopBuilderExtWindows;
     #[cfg(target_os = "linux")]

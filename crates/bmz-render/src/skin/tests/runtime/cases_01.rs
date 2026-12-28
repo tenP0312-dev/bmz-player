@@ -168,6 +168,48 @@ fn play_key_timing_keeps_sides_and_scratches_apart_until_a_new_attempt() {
 }
 
 #[test]
+fn ln_press_judge_reports_only_unscored_long_heads_per_side() {
+    let document: SkinDocument = serde_json::from_str("{}").unwrap();
+    let mut runtime = DynamicTimerRuntime::default();
+    let mut state = SkinDrawState { play_screen: true, ..Default::default() };
+    let mut read = |events: &[SkinRuntimeEvent], now_us: i64| {
+        runtime.ingest_skin_events(Some(&document), events, KeyMode::K14, now_us);
+        runtime.advance(&document, &mut state, 0);
+        let number = [SKIN_REF_BMZ_LN_PRESS_JUDGE, SKIN_REF_BMZ_LN_PRESS_JUDGE_2P]
+            .map(|id| skin_state_number(id, &state));
+        let timer = [SKIN_TIMER_BMZ_LN_PRESS_JUDGE, SKIN_TIMER_BMZ_LN_PRESS_JUDGE_2P]
+            .map(|id| skin_timer_elapsed_ms(Some(id), &state));
+        (number, timer)
+    };
+    let head = |sequence, lane, judge, time_us| {
+        let mut event = timing_judgement(sequence, lane, judge, 0, time_us);
+        let SkinRuntimeEventKind::Judgement(judgement) = &mut event.kind else { unreachable!() };
+        judgement.affects_score = false;
+        judgement.pending_long_start = true;
+        event
+    };
+
+    // A scored note, and an unscored event that is not a head, change nothing.
+    let mut display_only = timing_judgement(2, Lane::Key2, Judge::Good, 0, 1_000_000);
+    let SkinRuntimeEventKind::Judgement(judgement) = &mut display_only.kind else { unreachable!() };
+    judgement.affects_score = false;
+    let other = [timing_judgement(1, Lane::Key1, Judge::Bad, 0, 1_000_000), display_only];
+    assert_eq!(read(&other, 1_000_000), ([Some(0), Some(0)], [None, None]));
+
+    let heads = [
+        head(3, Lane::Key1, Judge::PGreat, 1_100_000),
+        head(4, Lane::Scratch, Judge::Great, 1_150_000),
+        head(5, Lane::Key8, Judge::Bad, 1_120_000),
+    ];
+    assert_eq!(read(&heads, 1_200_000), ([Some(2), Some(4)], [Some(50), Some(80)]));
+    // Republished events do not restart it, and it stays until the next head.
+    assert_eq!(read(&heads, 1_300_000), ([Some(2), Some(4)], [Some(150), Some(180)]));
+
+    // A retry rewinds the play clock.
+    assert_eq!(read(&[], -1_000_000), ([Some(0), Some(0)], [None, None]));
+}
+
+#[test]
 fn play_key_timing_assigns_lanes_to_the_side_of_the_key_mode() {
     let document: SkinDocument = serde_json::from_str("{}").unwrap();
     for (key_mode, lane, side, scratch) in [

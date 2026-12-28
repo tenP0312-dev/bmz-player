@@ -194,6 +194,8 @@ pub struct SkinDrawState {
     /// Latest key / scratch judgement per side, for Lua `main_state.play_key_fast`
     /// and friends. Indexed by `[side][scratch as usize]`.
     pub play_key_timing: PlayKeyTimingState,
+    /// Latest unscored LN / HLN head per side: `(1..=5 = PGREAT..POOR, elapsed ms)`.
+    pub ln_press: LnPressState,
     /// BMZ拡張: 判定領域×Scratch/鍵盤別の判定タイマー経過ms。
     /// index は region 0 Scratch/Keys, region 1 Scratch/Keys, region 2 Scratch/Keys。
     pub judge_lane_ms: [Option<i32>; SKIN_BMZ_JUDGE_LANE_COUNT],
@@ -298,6 +300,8 @@ pub struct SkinDrawState {
     pub bga_poor: Option<SkinBgaFrame>,
     /// BGA destination に stretch 指定が無い場合に使う拡大設定。
     pub bga_stretch: i32,
+    /// Main BGA size for the BMZ size numbers. None while unknown.
+    pub bga_main_size: Option<[u32; 2]>,
     /// スキンの `camera` 部品へ渡す手元カメラの映像（映らない間は `None`）。
     pub hand_camera: Option<crate::hand_camera::HandCameraPart>,
     /// BGA 枠に手元カメラを映している間の映像の伸縮。
@@ -706,6 +710,7 @@ impl Default for SkinDrawState {
             judge_timing_sign: [None; MAX_JUDGE_REGIONS],
             fast_slow_threshold_enabled: false,
             play_key_timing: Default::default(),
+            ln_press: Default::default(),
             judge_lane_ms: [None; SKIN_BMZ_JUDGE_LANE_COUNT],
             judge_lane_index: [None; SKIN_BMZ_JUDGE_LANE_COUNT],
             judge_lane_timing_sign: [None; SKIN_BMZ_JUDGE_LANE_COUNT],
@@ -756,6 +761,7 @@ impl Default for SkinDrawState {
             bga_layer2: None,
             bga_poor: None,
             bga_stretch: 1,
+            bga_main_size: None,
             hand_camera: None,
             hand_camera_bga_stretch: None,
             judge_timing_ms: [None; MAX_JUDGE_REGIONS],

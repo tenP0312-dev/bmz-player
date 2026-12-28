@@ -382,6 +382,9 @@ pub struct PlayDefaultsConfig {
     pub bga: BgaModeConfig,
     #[serde(default = "default_bga_expand")]
     pub bga_expand: BgaExpandConfig,
+    /// Cut black bars baked into video BGA and fit the remaining picture.
+    #[serde(default)]
+    pub bga_crop_black_bars: bool,
     /// Skin ghost display choice (OFF / A / B / C), independent of score ghosts.
     #[serde(default)]
     pub ghost_display: u8,
@@ -1896,6 +1899,7 @@ impl PlayDefaultsConfig {
             auto_play,
             bga,
             bga_expand,
+            bga_crop_black_bars,
             ghost_display,
             misslayer_duration_ms,
             wait_all_notes_result,
@@ -1948,6 +1952,7 @@ impl PlayDefaultsConfig {
             && *auto_play == other.auto_play
             && *bga == other.bga
             && *bga_expand == other.bga_expand
+            && *bga_crop_black_bars == other.bga_crop_black_bars
             && *ghost_display == other.ghost_display
             && *misslayer_duration_ms == other.misslayer_duration_ms
             && *wait_all_notes_result == other.wait_all_notes_result

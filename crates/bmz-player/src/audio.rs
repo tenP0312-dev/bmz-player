@@ -154,6 +154,8 @@ pub struct RunningPlaySession {
     /// IR一覧とゴースト2 / 3の対象。プレイ開始時に決め、一覧だけは開始時に取得中だった全件が
     /// 届いたら1回差し替える。表示はここを読む（判定スレッドの持つ写しは上書きされる）。
     pub play_ir: bmz_render::snapshot::PlayIrDisplay,
+    /// 主なBGAの大きさと、切り取る黒帯。別スレッドで1回だけ調べ、プレイ中は変えない。
+    pub bga_picture: crate::bga_size::SharedBgaPicture,
     /// 開始時に取得中だった全件要求の世代。届くか失敗したら `None`。
     pub awaited_play_ir: Option<u64>,
     /// 実譜面と実スコアキーが確定してから EX 目標値を解決するための設定値。
@@ -574,7 +576,12 @@ pub fn open_prepared_play_audio(
         session.scored_total_notes,
     );
 
+    let bga_picture = crate::bga_size::measure_in_background(
+        Arc::clone(&session.chart),
+        prepared.crop_black_bars,
+    );
     Ok(RunningPlaySession {
+        bga_picture,
         replay_seek_cache: ReplaySeekCache::default(),
         render_snapshot_cache: prepared.render_snapshot_cache,
         archive_resources: prepared.archive_resources,

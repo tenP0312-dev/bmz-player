@@ -603,3 +603,59 @@ fn selected_numeric_option_must_exist_in_items() {
     assert_eq!(option_value_to_op(&items, "923"), Some(923));
     assert_eq!(option_value_to_op(&items, "999"), None);
 }
+
+#[test]
+fn number_values_that_only_look_proportional_at_small_inputs_stay_callbacks() {
+    let lua = Lua::new();
+    let probe = Arc::new(Mutex::new(MainStateProbe::default()));
+    lua.globals().set("main_state", create_main_state_stub(&lua, probe.clone()).unwrap()).unwrap();
+    // Each of these equals its input (or a plain multiple of it) at 0, 1, 3 and 7.
+    for body in [
+        "return tonumber(tostring(main_state.number(19061)):sub(1, 1)) or 0",
+        "return math.min(main_state.number(19061), 100) * 0.5",
+        "return math.max(main_state.number(19061), 0) * 0.5",
+        "return main_state.number(19061) * 0.5 + 2.25",
+        "if not main_state.option(19064) then return 0 end
+         return tonumber(tostring(main_state.number(19061)):sub(1, 1)) or 0",
+        "if not main_state.option(19064) then return 0 end
+         return math.min(main_state.number(19061), 100)",
+    ] {
+        let function: Function = lua.load(body).into_function().unwrap();
+        assert_eq!(infer_value_float_expr(&function, &probe), None, "{body}");
+        assert_eq!(
+            infer_option_weighted_number_sum_with_all_off(&function, &probe),
+            None,
+            "{body}"
+        );
+    }
+
+    let scaled: Function =
+        lua.load("return main_state.number(19061) * 0.5").into_function().unwrap();
+    assert_eq!(infer_value_float_expr(&scaled, &probe).as_deref(), Some("0.5*number(19061)"));
+    let gated: Function = lua
+        .load("return main_state.option(19064) and main_state.number(19061) * 0.5 or 0")
+        .into_function()
+        .unwrap();
+    assert_eq!(
+        infer_option_weighted_number_sum_with_all_off(&gated, &probe).as_deref(),
+        Some("0.5*option(19064)*number(19061)")
+    );
+}
+
+#[test]
+fn draw_conditions_that_mix_numbers_with_other_state_are_not_reduced_to_numbers() {
+    let lua = Lua::new();
+    let probe = Arc::new(Mutex::new(MainStateProbe::default()));
+    lua.globals().set("main_state", create_main_state_stub(&lua, probe.clone()).unwrap()).unwrap();
+    for body in [
+        "return main_state.timer(2) == main_state.timer_off_value and main_state.number(96) > 0",
+        "return main_state.number(96) > 0 and main_state.timer(2) == main_state.timer_off_value",
+        "return main_state.text(1002) == '' and main_state.number(96) > 0",
+        "return not main_state.option(150) and main_state.number(96) > 0",
+    ] {
+        let function: Function = lua.load(body).into_function().unwrap();
+        assert_eq!(infer_main_state_draw_condition(&function, &probe), None, "{body}");
+    }
+    let plain: Function = lua.load("return main_state.number(96) > 0").into_function().unwrap();
+    assert_eq!(infer_main_state_draw_condition(&plain, &probe).as_deref(), Some("number(96) > 0"));
+}

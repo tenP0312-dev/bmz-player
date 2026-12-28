@@ -416,6 +416,7 @@ pub struct PreparedPlaySession {
     pub practice_mode: bool,
     pub score_save_disabled: bool,
     pub playback_rate_percent: u16,
+    pub crop_black_bars: bool,
     /// In-memory entries of an archive chart. Held for the whole play so video BGA, which
     /// opens at its event, and retry read the same generation without touching the archive.
     pub archive_resources: Option<Arc<bmz_song_resource::SongResourceSet>>,

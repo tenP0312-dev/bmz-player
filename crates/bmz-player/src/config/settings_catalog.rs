@@ -406,6 +406,7 @@ pub const CATALOG: &[CatalogEntry] = &[
     profile(SettingsEntryId::AutoKeysoundMine, SettingsHeading::Volume, true),
     profile(SettingsEntryId::BgaMode, SettingsHeading::Bga, true),
     profile(SettingsEntryId::BgaExpand, SettingsHeading::Bga, true),
+    profile(SettingsEntryId::BgaCropBlackBars, SettingsHeading::Bga, true),
     profile(SettingsEntryId::MisslayerDurationMs, SettingsHeading::Bga, true),
     profile(SettingsEntryId::HideMisslayerOnGood, SettingsHeading::Bga, true),
     profile(SettingsEntryId::Language, SettingsHeading::LanguageUi, true),

@@ -538,6 +538,14 @@ pub const SKIN_REF_BMZ_GHOST2_TARGET_EX: i32 = 20_712;
 pub const SKIN_REF_BMZ_GHOST3_EX: i32 = 20_720;
 pub const SKIN_REF_BMZ_GHOST3_DIFF: i32 = 20_721;
 pub const SKIN_REF_BMZ_GHOST3_TARGET_EX: i32 = 20_722;
+/// BMZ extension (Play): size in pixels of the chart's main BGA, fixed for the whole play.
+/// 0 while it is not known and when no BGA is shown.
+pub const SKIN_REF_BMZ_BGA_WIDTH: i32 = 20_730;
+pub const SKIN_REF_BMZ_BGA_HEIGHT: i32 = 20_731;
+/// BMZ extension (Play): judgement of the latest LN / HLN head, which is not scored until the
+/// note ends. 0 = none yet, 1..5 = PGREAT..POOR. Second side: `_2P`.
+pub const SKIN_REF_BMZ_LN_PRESS_JUDGE: i32 = 20_740;
+pub const SKIN_REF_BMZ_LN_PRESS_JUDGE_2P: i32 = 20_741;
 /// Names of the ghost 2 / ghost 3 targets.
 pub const SKIN_TEXT_BMZ_GHOST2_NAME: i32 = 20_700;
 pub const SKIN_TEXT_BMZ_GHOST3_NAME: i32 = 20_701;
@@ -562,6 +570,9 @@ pub const SKIN_OPTION_BMZ_PLAY_IR_EMPTY: i32 = 20_709;
 pub const SKIN_TIMER_BMZ_PLAY_IR_READY: i32 = 20_700;
 /// Started when the fetch failed.
 pub const SKIN_TIMER_BMZ_PLAY_IR_FAILED: i32 = 20_701;
+/// Started by the head that `SKIN_REF_BMZ_LN_PRESS_JUDGE` describes.
+pub const SKIN_TIMER_BMZ_LN_PRESS_JUDGE: i32 = 20_740;
+pub const SKIN_TIMER_BMZ_LN_PRESS_JUDGE_2P: i32 = 20_741;
 
 /// BMZ skin type: title screen (before the mode select). beatoraja has no such type.
 pub const SKIN_TYPE_BMZ_TITLE: i32 = 30;

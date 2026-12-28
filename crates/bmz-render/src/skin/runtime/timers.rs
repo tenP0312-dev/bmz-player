@@ -23,6 +23,7 @@ pub struct DynamicTimerRuntime {
     key_logger: KeyLoggerRuntime,
     judge_lane: JudgeLaneRuntime,
     play_key_timing: PlayKeyTimingRuntime,
+    ln_press: LnPressRuntime,
     gauge_animation: GaugeAnimationRuntime,
     hit_error: HitErrorVisualizerRuntime,
     qwilight: crate::skin::qwilight_animation::KeyAnimationRuntime,
@@ -196,6 +197,59 @@ impl PlayKeyTimingRuntime {
     }
 }
 
+/// 側ごとの `(1..=5 = PGREAT..POOR, 押下からの経過 ms)`。
+pub type LnPressState = [Option<(u8, i32)>; 2];
+
+/// 終端まで確定しない LN / HLN の始点の、側ごとの最後の判定。
+#[derive(Debug, Clone, Default)]
+struct LnPressRuntime {
+    last_now_us: Option<i64>,
+    last_sequence: Option<u64>,
+    /// `(judge, chart time)`.
+    last: [Option<(u8, i64)>; 2],
+}
+
+impl LnPressRuntime {
+    fn ingest(&mut self, events: &[SkinRuntimeEvent], key_mode: KeyMode, now_us: i64) {
+        // The play clock only goes back when a new attempt starts.
+        if self.last_now_us.is_some_and(|last| now_us < last) {
+            *self = Self::default();
+        }
+        self.last_now_us = Some(now_us);
+        for event in events {
+            if self.last_sequence.is_some_and(|last| event.sequence <= last) {
+                continue;
+            }
+            self.last_sequence = Some(event.sequence);
+            let SkinRuntimeEventKind::Judgement(judgement) = &event.kind else {
+                continue;
+            };
+            if !judgement.pending_long_start {
+                continue;
+            }
+            let judge = match judgement.judge {
+                Judge::PGreat => 1,
+                Judge::Great => 2,
+                Judge::Good => 3,
+                Judge::Bad => 4,
+                Judge::Poor | Judge::EmptyPoor => 5,
+            };
+            let side = usize::from(is_second_side_lane(judgement.lane, key_mode));
+            self.last[side] = Some((judge, judgement.time.0));
+        }
+    }
+
+    fn state(&self) -> LnPressState {
+        let now_us = self.last_now_us.unwrap_or_default();
+        self.last.map(|slot| {
+            slot.map(|(judge, time_us)| {
+                let elapsed_ms = now_us.saturating_sub(time_us) / 1_000;
+                (judge, elapsed_ms.clamp(0, i64::from(i32::MAX)) as i32)
+            })
+        })
+    }
+}
+
 fn is_second_side_lane(lane: Lane, key_mode: KeyMode) -> bool {
     if key_mode.is_keyboard() {
         // 24 keys and 2 wheels per side.
@@ -266,6 +320,7 @@ impl Default for DynamicTimerRuntime {
             key_logger: KeyLoggerRuntime::default(),
             judge_lane: JudgeLaneRuntime::default(),
             play_key_timing: PlayKeyTimingRuntime::default(),
+            ln_press: LnPressRuntime::default(),
             gauge_animation: GaugeAnimationRuntime::default(),
             hit_error: HitErrorVisualizerRuntime::default(),
             qwilight: Default::default(),
@@ -336,6 +391,7 @@ impl DynamicTimerRuntime {
         self.key_logger.write_state(state);
         self.judge_lane.write_state(state);
         state.play_key_timing = self.play_key_timing.state();
+        state.ln_press = self.ln_press.state();
         state.keylogger_exclude_cool = !document.graph.iter().any(|graph| {
             graph.id.starts_with("keylogger-graph-judge-") && graph.id.ends_with("-cool")
         });
@@ -421,6 +477,7 @@ impl DynamicTimerRuntime {
         now_us: i64,
     ) {
         self.play_key_timing.ingest(events, key_mode, now_us);
+        self.ln_press.ingest(events, key_mode, now_us);
         self.key_logger.ingest(
             events,
             key_mode,

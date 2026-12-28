@@ -199,6 +199,7 @@ fn bga_destination_is_hidden_when_bga_is_disabled() {
                 tint_b: 1.0,
                 tint_a: 1.0,
                 is_video: false,
+                crop: TextureRegion::default(),
             }),
             ..SkinDrawState::default()
         },
@@ -449,6 +450,7 @@ fn bga_destination_renders_current_bga_images() {
                 tint_b: 1.0,
                 tint_a: 1.0,
                 is_video: false,
+                crop: TextureRegion::default(),
             }),
             bga_layer: Some(SkinBgaFrame {
                 texture: SkinTextureId(20001),
@@ -458,6 +460,7 @@ fn bga_destination_renders_current_bga_images() {
                 tint_b: 1.0,
                 tint_a: 1.0,
                 is_video: false,
+                crop: TextureRegion::default(),
             }),
             ..SkinDrawState::default()
         },
@@ -511,6 +514,7 @@ fn bga_destination_renders_poor_bga_instead_of_base_and_layer() {
                 tint_b: 1.0,
                 tint_a: 1.0,
                 is_video: false,
+                crop: TextureRegion::default(),
             }),
             bga_layer: Some(SkinBgaFrame {
                 texture: SkinTextureId(20001),
@@ -520,6 +524,7 @@ fn bga_destination_renders_poor_bga_instead_of_base_and_layer() {
                 tint_b: 1.0,
                 tint_a: 1.0,
                 is_video: false,
+                crop: TextureRegion::default(),
             }),
             bga_poor: Some(SkinBgaFrame {
                 texture: SkinTextureId(20002),
@@ -529,6 +534,7 @@ fn bga_destination_renders_poor_bga_instead_of_base_and_layer() {
                 tint_b: 1.0,
                 tint_a: 1.0,
                 is_video: false,
+                crop: TextureRegion::default(),
             }),
             ..SkinDrawState::default()
         },
@@ -570,6 +576,7 @@ fn bga_destination_uses_profile_stretch_when_destination_omits_stretch() {
                 tint_b: 1.0,
                 tint_a: 1.0,
                 is_video: false,
+                crop: TextureRegion::default(),
             }),
             bga_stretch: 1,
             ..SkinDrawState::default()
@@ -632,6 +639,7 @@ fn bga_destination_stretch_overrides_profile_stretch() {
                 tint_b: 1.0,
                 tint_a: 1.0,
                 is_video: false,
+                crop: TextureRegion::default(),
             }),
             bga_stretch: 1,
             ..SkinDrawState::default()
@@ -796,4 +804,61 @@ fn lift_judge_line_at_note_origin_follows_destination_order() {
                     && approx_eq(rect.height, 8.0 / 720.0)
         ));
     }
+}
+
+#[test]
+fn main_bga_size_numbers_exist_only_while_a_bga_is_shown_in_play() {
+    let shown = SkinDrawState {
+        play_screen: true,
+        bga_enabled: true,
+        bga_main_size: Some([1280, 720]),
+        ..SkinDrawState::default()
+    };
+    let size = |state: &SkinDrawState| {
+        [SKIN_REF_BMZ_BGA_WIDTH, SKIN_REF_BMZ_BGA_HEIGHT].map(|id| skin_state_number(id, state))
+    };
+    assert_eq!(size(&shown), [Some(1280), Some(720)]);
+    assert_eq!(size(&SkinDrawState { bga_enabled: false, ..shown.clone() }), [Some(0); 2]);
+    assert_eq!(size(&SkinDrawState { bga_main_size: None, ..shown.clone() }), [Some(0); 2]);
+    assert_eq!(size(&SkinDrawState { play_screen: false, ..shown }), [None; 2]);
+}
+
+#[test]
+fn bga_object_fits_the_cropped_part_of_the_video() {
+    let document: SkinDocument = serde_json::from_str(
+        r#"
+            {
+                "type": 0,
+                "w": 100,
+                "h": 100,
+                "bga": { "id": "bga" },
+                "destination": [
+                    { "id": "bga", "stretch": 1, "dst": [{ "x": 0, "y": 0, "w": 80, "h": 80 }] }
+                ]
+            }
+            "#,
+    )
+    .unwrap();
+    let crop = TextureRegion { x: 0.0, y: 0.125, width: 1.0, height: 0.75 };
+    let items = document.static_render_items(
+        &HashMap::new(),
+        &SkinDrawState {
+            has_bga: true,
+            bga_enabled: true,
+            bga_base: Some(SkinBgaFrame {
+                crop,
+                ..SkinBgaFrame::opaque(
+                    SkinTextureId(20000),
+                    SkinImageSize { width: 640.0, height: 480.0 },
+                )
+            }),
+            ..SkinDrawState::default()
+        },
+        &SkinTextState::default(),
+    );
+    let [SkinRenderItem::Image { rect, uv, .. }] = items.as_slice() else {
+        panic!("one image");
+    };
+    assert_eq!(*uv, crop);
+    assert!((rect.width / rect.height - 640.0 / 360.0).abs() < 1.0e-4);
 }

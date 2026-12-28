@@ -133,6 +133,20 @@ pub fn load_chart_bga_frames(path: &Path, limits: &AnimatedImageLimits) -> Resul
     }
 }
 
+/// Size [`load_chart_bga_frames`] gives this image, read from the file header alone.
+pub fn chart_bga_image_size(path: &Path) -> Result<[u32; 2]> {
+    let bytes = read_image_bytes(path)?;
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    if reader.format().is_none() {
+        reader.set_format(image::ImageFormat::from_path(path)?);
+    }
+    let (width, height) = reader
+        .into_dimensions()
+        .with_context(|| format!("failed to read image size: {}", path.display()))?;
+    let (width, height) = FrameLayout::BeatorajaBgaPad.stored_size(width, height);
+    Ok([width, height])
+}
+
 fn load_image_rgba(path: &Path) -> Result<RgbaImageAsset> {
     load_image_rgba_with_color_key(path, None)
 }

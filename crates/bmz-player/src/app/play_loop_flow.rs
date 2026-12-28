@@ -62,6 +62,7 @@ impl WinitApp {
         }
         let course_titles = self.current_course_titles();
         let course_stage = self.current_course_stage_marker();
+        let player_stats = Arc::clone(&self.select.player_stats);
         let play_elapsed_time = self.play_elapsed_time();
         let ready_elapsed_time = self.play_ready_animation_elapsed_time();
         let seamless_play_entry = self.play.play_entry_presentation.is_seamless();
@@ -105,6 +106,7 @@ impl WinitApp {
                 snapshot.backbmp_background = backbmp_background;
                 snapshot.course_stage = course_stage;
                 snapshot.course_titles = course_titles.clone();
+                snapshot.player_stats = Some(Arc::clone(&player_stats));
                 self.apply_play_table_text(&mut snapshot);
                 self.play.last_play_snapshot = Some(snapshot);
                 if save_settled {
@@ -146,6 +148,7 @@ impl WinitApp {
                     snapshot.backbmp_background = backbmp_background;
                     snapshot.course_stage = course_stage;
                     snapshot.course_titles = course_titles.clone();
+                    snapshot.player_stats = Some(Arc::clone(&player_stats));
                     if let Err(error) = active_play.running.pause_audio() {
                         tracing::warn!(%error, "failed to stop practice audio at round end");
                     }
@@ -251,6 +254,7 @@ impl WinitApp {
                 snapshot.backbmp_background = backbmp_background;
                 snapshot.course_stage = course_stage;
                 snapshot.course_titles = course_titles.clone();
+                snapshot.player_stats = Some(Arc::clone(&player_stats));
                 let completion_remaining_ms =
                     self.natural_finish_completion_remaining_ms(&snapshot);
                 let result_settled_elapsed_at_finish_ms = snapshot.result_settled_elapsed_ms;
@@ -650,7 +654,10 @@ impl WinitApp {
         let play_ir = self.pending_play_ir();
         if let Some(snapshot) = &mut self.play.last_play_snapshot {
             match (&self.play.active_play, play_ir) {
-                (Some(active), _) => active.running.play_ir.apply_to_snapshot(snapshot),
+                (Some(active), _) => {
+                    active.running.play_ir.apply_to_snapshot(snapshot);
+                    crate::bga_size::apply_to_snapshot(&active.running.bga_picture, snapshot);
+                }
                 (None, status) => snapshot.play_ir_status = status.unwrap_or_default(),
             }
             snapshot.play_elapsed_time = play_elapsed_time;
@@ -1414,6 +1421,7 @@ impl WinitApp {
 
         let mut snapshot = refresh_play_ending_snapshot(&mut active_play.running, timers);
         crate::video_bga::resolve_snapshot_textures(&mut snapshot, &active_play.running.bga_frames);
+        crate::bga_size::apply_to_snapshot(&active_play.running.bga_picture, &mut snapshot);
         crate::animated_bga::apply_channel_textures(&mut snapshot, &channel_textures);
         snapshot.seamless_play_entry = seamless_play_entry;
         snapshot.stagefile_background = stagefile_background;
@@ -1435,5 +1443,6 @@ pub(super) fn update_play_snapshot_bga(
     crate::video_bga::update_video_bga_frames(renderer, running, now);
     let channel_textures = crate::animated_bga::update_animated_bga_frames(renderer, running, now);
     crate::video_bga::resolve_snapshot_textures(snapshot, &running.bga_frames);
+    crate::bga_size::apply_to_snapshot(&running.bga_picture, snapshot);
     crate::animated_bga::apply_channel_textures(snapshot, &channel_textures);
 }

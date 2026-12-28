@@ -911,9 +911,31 @@ fn ln_start_defers_scoring_until_end() {
     assert_eq!(press.events[0].note_id, Some(NoteId(1)));
     assert_eq!(press.events[0].judge, Judge::PGreat);
     assert!(!press.events[0].affects_score);
+    assert!(press.events[0].pending_long_start);
+    assert!(!end.events[0].pending_long_start);
     assert_eq!(end.events[0].note_id, Some(NoteId(1)));
     assert_eq!(end.events[0].judge, Judge::PGreat);
     assert!(end.events[0].affects_score);
+}
+
+#[test]
+fn only_ln_and_hln_heads_are_pending_until_the_end() {
+    for (mode, pending) in [
+        (LongNoteMode::Ln, true),
+        (LongNoteMode::Hln, true),
+        (LongNoteMode::Cn, false),
+        (LongNoteMode::Hcn, false),
+    ] {
+        let mut chart = chart_with_long_start(TimeUs(1_000_000), TimeUs(2_000_000));
+        chart.metadata.long_note_mode = mode;
+        for pair in &mut chart.long_notes {
+            pair.mode = Some(mode);
+        }
+        let mut engine = JudgeEngine::new(windows());
+        let press = engine.process_input(&chart, press_at(TimeUs(1_000_000)));
+        assert_eq!(press.events[0].pending_long_start, pending, "{mode:?}");
+        assert_eq!(press.events[0].affects_score, !pending, "{mode:?}");
+    }
 }
 
 #[test]

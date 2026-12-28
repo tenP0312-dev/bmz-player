@@ -45,6 +45,7 @@ impl WinitApp {
     pub(super) fn apply_course_skin_context(&self, snapshot: &mut RenderSnapshot) {
         snapshot.course_stage = self.current_course_stage_marker();
         snapshot.course_titles = self.current_course_titles();
+        snapshot.player_stats = Some(Arc::clone(&self.select.player_stats));
     }
 
     pub(super) fn start_course(&mut self, course_id: i64) {

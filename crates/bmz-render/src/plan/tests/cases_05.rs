@@ -182,3 +182,65 @@ fn miss_poor_does_not_flash_lane() {
     with_hit.recent_judgements[0].is_miss = false;
     assert!(judgement_lane_flash_color(&with_hit, Lane::Key3).is_some());
 }
+
+#[test]
+fn fallback_bga_shows_only_the_cropped_part() {
+    use crate::snapshot::DisplayBgaFrame;
+    // 4:3 の動画に焼き込まれた 16:9 の映像。
+    let crop = crate::skin::TextureRegion { x: 0.0, y: 0.125, width: 1.0, height: 0.75 };
+    let frame = DisplayBgaFrame { crop, ..DisplayBgaFrame::opaque_video(200, 640.0, 480.0) };
+    let mut commands = Vec::new();
+    push_bga_fullscreen(&mut commands, frame, 1, BlendMode::Normal);
+    push_bga_fullscreen(&mut commands, frame, 0, BlendMode::Normal);
+    let [DrawCommand::Image { rect, uv, .. }, DrawCommand::Image { uv: cover, .. }] =
+        commands.as_slice()
+    else {
+        panic!("two images");
+    };
+    assert_eq!((rect.width, rect.height), (1.0, 0.5625));
+    assert_eq!((uv.x, uv.y, uv.width, uv.height), (0.0, 0.125, 1.0, 0.75));
+    assert_eq!((cover.y, cover.width, cover.height), (0.125, 0.5625, 0.75));
+}
+
+#[test]
+fn play_skin_state_carries_player_stats() {
+    use crate::scene::{DailyPlayerStatsSnapshot, PlayerStatsSnapshot};
+    let skin = SkinContext::from_manifest_and_document(
+        SkinManifest::default(),
+        serde_json::from_str("{}").unwrap(),
+        Vec::new(),
+    );
+    let number = |snapshot: &RenderSnapshot, id| {
+        crate::skin::lua_main_state_number(id, &build_play_skin_state(snapshot, &skin, 0))
+    };
+    let mut snapshot = RenderSnapshot::default();
+    assert_eq!((number(&snapshot, 30), number(&snapshot, 1930)), (0, 0));
+
+    snapshot.player_stats = Some(std::sync::Arc::new(PlayerStatsSnapshot {
+        play_count: 1234,
+        daily: DailyPlayerStatsSnapshot { play_count: 6, ..Default::default() },
+        ..Default::default()
+    }));
+    assert_eq!((number(&snapshot, 30), number(&snapshot, 1930)), (1234, 6));
+}
+
+#[test]
+fn decide_skin_draws_the_ir_rank_only_when_the_ranking_is_known() {
+    use crate::scene::ResultIrSnapshot;
+    let document: crate::skin::SkinDocument = serde_json::from_str(
+        r#"{"type":6,"w":100,"h":100,"text":[{"id":"rank","numberRef":179,"size":20}],
+            "destination":[{"id":"rank","dst":[{"x":0,"y":0,"w":50,"h":20}]}]}"#,
+    )
+    .unwrap();
+    let skin =
+        SkinContext::from_manifest_and_document(SkinManifest::default(), document, Vec::new());
+    let drawn = |ir: Option<ResultIrSnapshot>| {
+        let snapshot =
+            RenderSnapshot { decide_ir: ir.map(std::sync::Arc::new), ..RenderSnapshot::default() };
+        let plan = plan_decide(&snapshot, &skin, &mut Default::default());
+        format!("{:?}", plan.commands).contains("\"57\"")
+    };
+    assert!(drawn(Some(ResultIrSnapshot { rank: Some(57), ..Default::default() })));
+    assert!(!drawn(Some(ResultIrSnapshot::default())));
+    assert!(!drawn(None));
+}

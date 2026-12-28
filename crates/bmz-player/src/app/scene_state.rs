@@ -145,6 +145,15 @@ impl WinitApp {
                     .unwrap_or_default();
                 snapshot.skin_offsets =
                     skin_offset_values_from_config(&self.boot.profile_config.skin.decide_offsets);
+                // カーソルの譜面と違う曲（コースの各曲・直接起動等）では、別の曲の順位を渡さない。
+                if snapshot.chart_sha256.is_some()
+                    && snapshot.chart_sha256 == self.selected_chart_sha256()
+                {
+                    snapshot.decide_ir = Some(Arc::new(self.select.select_ir.snapshot_for(
+                        &self.boot.profile_config.ir,
+                        self.selected_chart_ir_sha256(),
+                    )));
+                }
                 AppSceneSnapshot::Decide(snapshot)
             }
             AppViewState::Play => {
@@ -290,7 +299,7 @@ impl WinitApp {
                             })
                             .map(|state| state.skin_snapshot_for_binding(result_ir_scope_binding))
                             .unwrap_or_default(),
-                        player_stats: self.select.player_stats.clone(),
+                        player_stats: (*self.select.player_stats).clone(),
                     },
                 ))
             }

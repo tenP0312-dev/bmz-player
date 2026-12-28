@@ -383,7 +383,7 @@ pub struct PlayDefaultsConfig {
     #[serde(default = "default_bga_expand")]
     pub bga_expand: BgaExpandConfig,
     /// Cut black bars baked into video BGA and fit the remaining picture.
-    #[serde(default)]
+    #[serde(default = "default_bga_crop_black_bars")]
     pub bga_crop_black_bars: bool,
     /// Skin ghost display choice (OFF / A / B / C), independent of score ghosts.
     #[serde(default)]
@@ -846,6 +846,10 @@ pub fn default_play_exit_hold_ms() -> u32 {
 
 pub fn default_bga_mode() -> BgaModeConfig {
     BgaModeConfig::On
+}
+
+pub fn default_bga_crop_black_bars() -> bool {
+    true
 }
 
 pub fn default_bga_expand() -> BgaExpandConfig {

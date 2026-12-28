@@ -77,6 +77,7 @@ pub mod replay_cmd;
 pub mod screens;
 pub mod select_detail_options;
 pub mod select_options;
+pub mod setting_menu;
 pub mod skin_audio;
 pub(crate) mod skin_extension;
 pub mod skin_loader;

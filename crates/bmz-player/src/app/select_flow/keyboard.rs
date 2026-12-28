@@ -342,7 +342,7 @@ impl WinitApp {
             self.reset_detail_options_input();
             return;
         }
-        if self.route_detail_options_input(input) {
+        if self.route_detail_options_input(input) || self.route_setting_menu_input(input) {
             return;
         }
         if self.detail_options_enabled() && self.select.select_option_panel == 1 {

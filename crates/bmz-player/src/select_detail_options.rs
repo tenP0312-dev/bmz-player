@@ -308,7 +308,7 @@ impl DetailOptionDef {
         unreachable!("registry cycle must contain the catalog choice")
     }
 
-    fn choice_label(self, index: usize, text: &Localizer) -> String {
+    pub(crate) fn choice_label(self, index: usize, text: &Localizer) -> String {
         use crate::config::settings_registry::{
             format_bottom_shiftable_gauge, format_hispeed_mode,
         };

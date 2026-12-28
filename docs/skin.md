@@ -967,6 +967,40 @@ skin.note = {
 
 指定しない選曲スキンでは、numberは値なしで、一覧とtextは固定の13種類のままです。
 
+## 詳細設定の画面を作る
+
+選曲（type 5）のLua / JSONで`bmzSettingMenu`に項目を並べると、SELECT（E2）を押している間に、
+その項目の値を変えられます。[操作](controls.md#スキンの詳細設定)が、アシストから詳細設定に変わります。
+並び順・名前・説明・見た目はスキンが決め、BMZは値の読み書きと保存を受け持ちます。先頭の64項目まで使います。
+
+```lua
+bmzSettingMenu = { "skin:Ghost", "play:green-number", "play:sudden" }
+```
+
+- `skin:<名前>`: プレイスキンの`property`の`name`。対象は、選択中の曲と現在のオプションで使うプレイスキンです。
+  曲以外の行では7Kのプレイスキンを使います。変えた値は、選んでいるスキンプロファイルにも入ります。
+- `play:<名前>`: 次のBMZの設定。
+  - 数値: `green-number`、`visual-offset`、`sudden`、`lift`、`hidden`（この3つは10刻み）、`fast-slow-threshold`
+  - 選択肢: `lane-cover`、`hs-auto`、`hs-config`、`constant`、`gas-bottom`、`gas-mode`、`ln-mode`、`bga`、`bga-expand`、
+    `judge-auto`、`fast-slow-scope`、`end-at-last-note`、`replay-auto-save`
+  - ほかに、[詳細プレイオプション](select-detail-options.md)の項目の内部名も使えます。
+
+知らない名前や、今のプレイスキンに無い項目は、変えられない行として残ります。行の番号はずれません。
+
+| 種類 | ID | 名前 | 内容 |
+| --- | --- | --- | --- |
+| number | 20780 | `bmz_setting_menu_index` | 選んでいる項目（0始まり） |
+| number | 20781 | `bmz_setting_menu_count` | 項目の数 |
+| number | 20782 | `bmz_setting_menu_choice` | 選んでいる項目の値。選択肢なら0始まりの番号、数値なら値 |
+| number | 20783 | `bmz_setting_menu_choices` | 選択肢の数。数値の項目では0 |
+| number | 20784 | `bmz_setting_menu_editable` | 変えられるなら1 |
+| number | 20800〜20863 | — | 各項目の値。内容は20782と同じ |
+| text | 20800〜20863 | — | 各項目の値の表示名 |
+| text | 20870〜20893 | — | 選んでいる項目の、各選択肢の表示名 |
+
+開閉のtimerは、パネル2の22 / 32です。値は、一度開くまでnumberは値なし、textは空文字です。閉じた後も残るので、閉じる動きの間も表示できます。
+指定しない選曲スキンの動きは変わりません。
+
 ## KaleidBeat同梱スキンの互換機能
 
 Lua / JSONの定義を読みます。フォルダ名やファイル名は判定に使いません。

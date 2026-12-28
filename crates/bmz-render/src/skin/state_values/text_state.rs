@@ -236,6 +236,10 @@ fn skin_text_with_window(
                 }
             })
             .unwrap_or_default(),
+        SKIN_REF_BMZ_SETTING_MENU_ROW..=SKIN_REF_BMZ_SETTING_MENU_ROW_LAST
+        | SKIN_TEXT_BMZ_SETTING_MENU_CHOICE..=SKIN_TEXT_BMZ_SETTING_MENU_CHOICE_LAST => {
+            draw_state.and_then(|state| setting_menu_text(ref_id, state)).unwrap_or_default()
+        }
         SKIN_TEXT_BMZ_SKIN_PROFILE..=SKIN_TEXT_BMZ_SKIN_PROFILE_6 => draw_state
             .and_then(|state| state.select_skin_profiles.as_ref())
             .and_then(|profiles| {
@@ -544,6 +548,10 @@ pub(super) fn lua_main_state_text_values(
     refs.extend(150..=159);
     if draw_state.select_skin_profiles.is_some() {
         refs.extend(SKIN_TEXT_BMZ_SKIN_PROFILE..=SKIN_TEXT_BMZ_SKIN_PROFILE_6);
+    }
+    if draw_state.select_setting_menu.is_some() {
+        refs.extend(SKIN_REF_BMZ_SETTING_MENU_ROW..=SKIN_REF_BMZ_SETTING_MENU_ROW_LAST);
+        refs.extend(SKIN_TEXT_BMZ_SETTING_MENU_CHOICE..=SKIN_TEXT_BMZ_SETTING_MENU_CHOICE_LAST);
     }
     refs.extend(190..=196);
     refs.extend(200..=219);

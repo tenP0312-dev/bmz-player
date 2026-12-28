@@ -70,7 +70,7 @@ impl WinitApp {
     }
 
     /// 選択中の曲で使うプレイスキンの設定枠。曲以外の行では7K。
-    fn selected_play_skin_target(&self) -> crate::ui::Lr2SkinTarget {
+    pub(super) fn selected_play_skin_target(&self) -> crate::ui::Lr2SkinTarget {
         let session = self.select.session_mode;
         let chart = self
             .selected_chart_row()

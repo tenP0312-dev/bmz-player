@@ -96,3 +96,32 @@ fn target_list_goes_on_with_the_rivals_only_when_present() {
     let text = |id| skin_main_state_text(id, Some(&state), &text_state);
     assert_eq!([text(3), text(209), text(210)], ["BETA", "ALPHA", "NO TARGET"]);
 }
+
+#[test]
+fn setting_menu_rows_and_selected_choices_reach_numbers_and_texts() {
+    use crate::scene::{SettingMenuRow, SettingMenuSnapshot};
+    let text_state = SkinTextState::default();
+    let mut state = SkinDrawState { select_screen: true, ..Default::default() };
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_SETTING_MENU_COUNT, &state), None);
+    let ghost = SettingMenuRow {
+        label: "AAA".into(),
+        value: 1,
+        choices: vec!["OFF".into(), "AAA".into()],
+        editable: true,
+    };
+    let green = SettingMenuRow { label: "300".into(), value: 300, editable: true, ..ghost.clone() };
+    let green = SettingMenuRow { choices: Vec::new(), ..green };
+    state.select_setting_menu =
+        Some(std::sync::Arc::new(SettingMenuSnapshot { index: 0, rows: vec![ghost, green] }));
+    let number = |id| skin_state_number(id, &state);
+    assert_eq!(
+        [20_780, 20_781, 20_782, 20_783, 20_784, 20_801].map(number),
+        [Some(0), Some(2), Some(1), Some(2), Some(1), Some(300)]
+    );
+    assert_eq!(number(20_802), None);
+    let text = |id| skin_main_state_text(id, Some(&state), &text_state);
+    assert_eq!(
+        [20_800, 20_801, 20_870, 20_871, 20_872].map(text),
+        ["AAA", "300", "OFF", "AAA", ""]
+    );
+}

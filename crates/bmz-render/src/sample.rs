@@ -69,6 +69,7 @@ pub fn sample_select_scene() -> AppSceneSnapshot {
         battle: None,
         skin_profiles: None,
         target_rivals: None,
+        setting_menu: None,
         hispeed: 2.0,
         hispeed_mode_index: 0,
         base_hispeed_index: 0,

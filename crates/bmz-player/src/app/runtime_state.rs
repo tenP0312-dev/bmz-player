@@ -103,6 +103,7 @@ pub(super) struct SelectRuntimeState {
     pub(super) button_gestures: super::select_flow_button_action::SelectButtonGestures,
     pub(super) option_session: super::select_flow_panel_session::OptionPanelSession,
     pub(super) detail_options: super::select_flow_detail_options::DetailOptionsState,
+    pub(super) setting_menu: super::select_flow_setting_menu::SettingMenuState,
     /// 選曲画面でESCを長押し中の開始時刻。離されたり画面を抜けると None になる。
     pub(super) select_exit_hold_started_at: Option<Instant>,
     pub(super) select_exit_requested: bool,

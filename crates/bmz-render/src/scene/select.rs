@@ -28,6 +28,24 @@ pub struct SelectTargetRivalsSnapshot {
     pub active: Option<usize>,
 }
 
+/// One item of the `bmzSettingMenu` panel.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingMenuRow {
+    pub label: String,
+    /// Choice index, or the value of a number. -1 without a known choice.
+    pub value: i64,
+    /// Empty for a number.
+    pub choices: Vec<String>,
+    /// False when the current play skin or this version has no such item.
+    pub editable: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingMenuSnapshot {
+    pub index: usize,
+    pub rows: Vec<SettingMenuRow>,
+}
+
 /// 譜面傾向レーダーの 6 軸（各 0〜200）。順に NOTES / PEAK / SCRATCH / SOFLAN / CHARGE / CHORD。
 pub type ChartRadar = [u16; 6];
 
@@ -82,6 +100,8 @@ pub struct SelectSnapshot {
     pub skin_profiles: Option<Arc<SelectSkinProfilesSnapshot>>,
     /// Present only for select skins that opt in with `bmzTargetRivals`.
     pub target_rivals: Option<Arc<SelectTargetRivalsSnapshot>>,
+    /// Present only for select skins that declare `bmzSettingMenu`, once it was opened.
+    pub setting_menu: Option<Arc<SettingMenuSnapshot>>,
     /// Current profile hispeed shown to select skins (NUMBER_HISPEED=310/311).
     pub hispeed: f32,
     pub hispeed_mode_index: i32,
@@ -353,6 +373,7 @@ impl Default for SelectSnapshot {
             battle: None,
             skin_profiles: None,
             target_rivals: None,
+            setting_menu: None,
             hispeed: 0.0,
             hispeed_mode_index: 0,
             base_hispeed_index: 0,

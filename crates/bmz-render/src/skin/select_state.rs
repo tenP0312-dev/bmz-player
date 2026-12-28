@@ -24,6 +24,32 @@ pub(super) fn select_target_name_by_offset(target: &str, offset: i32) -> String 
     SELECT_TARGET_NAMES[shifted].to_string()
 }
 
+pub(super) fn setting_menu_number(ref_id: i32, state: &SkinDrawState) -> Option<i64> {
+    let menu = state.select_setting_menu.as_ref()?;
+    let selected = menu.rows.get(menu.index);
+    match ref_id {
+        SKIN_REF_BMZ_SETTING_MENU_INDEX => Some(menu.index as i64),
+        SKIN_REF_BMZ_SETTING_MENU_COUNT => Some(menu.rows.len() as i64),
+        SKIN_REF_BMZ_SETTING_MENU_CHOICE => selected.map(|row| row.value),
+        SKIN_REF_BMZ_SETTING_MENU_CHOICES => selected.map(|row| row.choices.len() as i64),
+        SKIN_REF_BMZ_SETTING_MENU_EDITABLE => selected.map(|row| i64::from(row.editable)),
+        _ => {
+            let row = usize::try_from(ref_id - SKIN_REF_BMZ_SETTING_MENU_ROW).ok()?;
+            menu.rows.get(row).map(|row| row.value)
+        }
+    }
+}
+
+pub(super) fn setting_menu_text(ref_id: i32, state: &SkinDrawState) -> Option<String> {
+    let menu = state.select_setting_menu.as_ref()?;
+    if ref_id >= SKIN_TEXT_BMZ_SETTING_MENU_CHOICE {
+        let choice = (ref_id - SKIN_TEXT_BMZ_SETTING_MENU_CHOICE) as usize;
+        return menu.rows.get(menu.index)?.choices.get(choice).cloned();
+    }
+    let row = usize::try_from(ref_id - SKIN_REF_BMZ_SETTING_MENU_ROW).ok()?;
+    menu.rows.get(row).map(|row| row.label.clone())
+}
+
 /// Row of a fixed target in the TARGET list. `RIVAL_n` has no row of its own.
 pub(super) fn target_list_row(target: &str) -> usize {
     match select_rival_index(target) {

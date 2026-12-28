@@ -619,6 +619,7 @@ macro_rules! skin_document_render_select_render_methods {
                 select_skin_profiles: snapshot.skin_profiles.clone(),
                 select_target_row: target_list_row(&snapshot.target),
                 select_target_rivals: snapshot.target_rivals.clone(),
+                select_setting_menu: snapshot.setting_menu.clone(),
                 select_battle_lane_refs: snapshot
                     .battle
                     .as_ref()

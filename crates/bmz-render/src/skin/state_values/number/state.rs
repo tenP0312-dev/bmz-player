@@ -275,6 +275,10 @@ pub(in crate::skin) fn skin_number_with_window(
             .select_skin_profiles
             .as_ref()
             .map(|profiles| profiles.active.map_or(0, |index| index as i64 + 1)),
+        SKIN_REF_BMZ_SETTING_MENU_INDEX..=SKIN_REF_BMZ_SETTING_MENU_EDITABLE
+        | SKIN_REF_BMZ_SETTING_MENU_ROW..=SKIN_REF_BMZ_SETTING_MENU_ROW_LAST => {
+            setting_menu_number(ref_id, state)
+        }
         SKIN_REF_BMZ_TARGET_LIST_INDEX => target_list_index(state).map(|index| index as i64),
         SKIN_REF_BMZ_TARGET_LIST_COUNT => target_list_len(state).map(|len| len as i64),
         SKIN_REF_BMZ_BGA_WIDTH | SKIN_REF_BMZ_BGA_HEIGHT => state.play_screen.then(|| {

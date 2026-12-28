@@ -315,7 +315,13 @@ impl WinitApp {
             self.select.option_session.lr2_panel_for_holds(start_held, select_held)
         } else {
             self.reset_option_session_for_modal();
-            select_option_panel_for_holds(start_held, select_held)
+            match select_option_panel_for_holds(start_held, select_held) {
+                // These skins have no third panel: the one opened first stays.
+                3 if self.select_skin_has_setting_menu() => {
+                    self.select.select_option_panel.clamp(1, 2)
+                }
+                panel => panel,
+            }
         };
         let previous_panel = self.select.select_option_panel;
         let closing = if panel == 2 || !self.detail_options_available() {
@@ -340,6 +346,9 @@ impl WinitApp {
             }
             if panel == 2 || previous_panel == 2 {
                 self.sync_selected_play_mode();
+            }
+            if panel == 2 && self.select_skin_has_setting_menu() {
+                self.open_setting_menu();
             }
             if let Some(sound_type) = select_option_panel_sound_for_scene_transition(
                 self.current_scene_kind(),

@@ -96,7 +96,10 @@ impl WinitApp {
         ) else {
             return;
         };
-        if matches!(hold_move, SelectHoldMove::DetailOption(_)) && !self.detail_options_active() {
+        if matches!(hold_move, SelectHoldMove::DetailOption(_))
+            && !self.detail_options_active()
+            && !self.setting_menu_active()
+        {
             self.clear_select_hold();
             return;
         }
@@ -111,6 +114,9 @@ impl WinitApp {
             match hold_move {
                 SelectHoldMove::List(select_move) => {
                     self.move_selection_with_duration(select_move, duration);
+                }
+                SelectHoldMove::DetailOption(direction) if self.setting_menu_active() => {
+                    self.move_setting_menu(direction);
                 }
                 SelectHoldMove::DetailOption(direction) => {
                     self.move_detail_options_with_scroll(direction, duration);

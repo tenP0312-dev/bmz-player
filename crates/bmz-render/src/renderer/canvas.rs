@@ -11,8 +11,7 @@ pub struct Renderer {
     pub(super) last_plan_canvas_policy: CanvasRenderPolicy,
     pub(super) pending_textures: Vec<PendingTexture>,
     pub(super) pending_sprite_sheets: Vec<PendingSpriteSheet>,
-    pub(super) deferred_images:
-        HashMap<TextureId, std::sync::Arc<crate::assets::deferred::DeferredImage>>,
+    pub(super) deferred_images: super::deferred::DeferredImages,
     pub(super) deferred: super::deferred::DeferredState,
     pub(super) fonts: HashMap<String, TextFace>,
     pub(super) bitmap_fonts: HashMap<String, BitmapFont>,

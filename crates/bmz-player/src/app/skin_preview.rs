@@ -514,11 +514,15 @@ pub(super) fn install_preview_skin(
         debug_assert!(font.stored_id.starts_with(bmz_render::renderer::SKIN_PREVIEW_FONT_PREFIX));
         install_decoded_font(renderer, font);
     }
-    // 動画は最初の絵だけ（decoder は作らない）。GPU へ送っていない画像は描かない。
+    // 動画は最初の絵だけ（decoder は作らない）。読み込めなかった画像は描かない。
     let textures: Vec<_> = prepared
         .into_iter()
         .filter_map(|source| {
-            let id = renderer.insert_skin_preview_texture(source.prepared?)?;
+            let id = match (source.prepared, source.deferred) {
+                (Some(prepared), _) => renderer.insert_skin_preview_texture(prepared)?,
+                (None, Some(image)) => renderer.insert_skin_preview_deferred_image(image),
+                (None, None) => return None,
+            };
             Some(SkinDocumentTexture {
                 source_id: source.source_id,
                 texture: bmz_render::skin::SkinTextureId(id.0),

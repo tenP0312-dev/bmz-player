@@ -24,6 +24,10 @@ pub(super) struct SkinPreviewState {
     timers: DynamicTimerRuntime,
     /// このスキンのためにアップロードしたテクスチャ。
     textures: Vec<TextureId>,
+    /// 圧縮したまま持ち、描くときだけ GPU へ送る画像（`deferredSources`）。本物の画面の
+    /// 分とは別に管理するので、互いの画像を追い出さない。
+    deferred_images: deferred::DeferredImages,
+    deferred: deferred::DeferredState,
     target: Option<gpu::PreviewTarget>,
 }
 
@@ -37,15 +41,31 @@ impl Renderer {
     /// 見本のスキンが使うテクスチャを登録し、見本専用の ID を返す。
     /// GPU が無い、または別の device で作ったテクスチャなら `None`。
     pub fn insert_skin_preview_texture(&mut self, prepared: PreparedTexture) -> Option<TextureId> {
-        let next = self.skin_preview_next_texture;
-        let id = TextureId(SKIN_PREVIEW_TEXTURE_BASE + next);
+        let id = TextureId(SKIN_PREVIEW_TEXTURE_BASE + self.skin_preview_next_texture);
         if !self.insert_prepared_texture(id, prepared) {
             return None;
         }
-        self.skin_preview_next_texture =
-            (next + 1) % (SKIN_PREVIEW_TEXTURE_END - SKIN_PREVIEW_TEXTURE_BASE);
-        self.skin_preview.get_or_insert_default().textures.push(id);
+        self.register_skin_preview_texture(id);
         Some(id)
+    }
+
+    /// 見本のスキンの `deferredSources` の画像を圧縮したまま登録し、見本専用の ID を返す。
+    pub fn insert_skin_preview_deferred_image(
+        &mut self,
+        image: Arc<crate::assets::deferred::DeferredImage>,
+    ) -> TextureId {
+        let id = TextureId(SKIN_PREVIEW_TEXTURE_BASE + self.skin_preview_next_texture);
+        self.remove_image_texture(id);
+        self.register_skin_preview_texture(id).deferred_images.insert(id, image);
+        id
+    }
+
+    fn register_skin_preview_texture(&mut self, id: TextureId) -> &mut SkinPreviewState {
+        self.skin_preview_next_texture = (self.skin_preview_next_texture + 1)
+            % (SKIN_PREVIEW_TEXTURE_END - SKIN_PREVIEW_TEXTURE_BASE);
+        let preview = self.skin_preview.get_or_insert_default();
+        preview.textures.push(id);
+        preview
     }
 
     /// 見本のスキンを入れる。動的タイマーは最初から始まる。
@@ -56,6 +76,7 @@ impl Renderer {
         let preview = self.skin_preview.get_or_insert_default();
         preview.timers.reset_for_document(context.document());
         preview.context = context;
+        preview.deferred.forget_sequences();
     }
 
     /// 見本に入っているスキンがあるか。GPU を作り直すと `false` に戻る。
@@ -95,6 +116,8 @@ impl Renderer {
         };
         preview.context = SkinContext::default();
         preview.timers.reset();
+        preview.deferred_images.clear();
+        preview.deferred = Default::default();
         for id in std::mem::take(&mut preview.textures) {
             self.remove_image_texture(id);
         }
@@ -155,7 +178,15 @@ impl Renderer {
         let mut plan =
             DrawPlan::from_scene_with_skin(&scene, &preview.context, &mut preview.timers);
         drop(preview.context.take_lua_effects());
-        gpu.retain_preview_commands(&mut plan.commands);
+        gpu.retain_preview_commands(&mut plan.commands, &|id| {
+            preview.deferred_images.contains_key(&id)
+        });
+        preview.deferred.prepare(
+            &preview.deferred_images,
+            &[&preview.context],
+            gpu,
+            &mut plan.commands,
+        );
         let policy =
             preview.context.document().map(CanvasRenderPolicy::skin_document).unwrap_or_default();
         if preview.target.as_ref().is_none_or(|target| target.size != size) {

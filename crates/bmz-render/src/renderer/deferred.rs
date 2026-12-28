@@ -257,47 +257,70 @@ impl Renderer {
         self.deferred.forget_sequences();
     }
 
-    fn deferred_successors(&self) -> HashMap<TextureId, Vec<TextureId>> {
-        let mut successors = HashMap::new();
-        for context in [
+    /// Uploads the deferred frames the current plan draws. Never fails the frame:
+    /// a frame over the visible budget or failing to decode/upload is skipped.
+    pub(super) fn prepare_deferred_images(&mut self) {
+        let (Some(gpu), Some(plan)) = (self.gpu.as_mut(), self.last_plan.as_mut()) else {
+            return;
+        };
+        let contexts = [
             &self.play_skin_context,
             &self.select_skin_context,
             &self.decide_skin_context,
             &self.title_skin_context,
             &self.mode_select_skin_context,
             &self.result_skin_context,
-        ] {
-            for (textures, wraps) in context.qwilight_animation_texture_sequences() {
-                let mut frames: Vec<_> = textures
-                    .into_iter()
-                    .map(|texture| TextureId(texture.0))
-                    .filter(|id| self.deferred_images.contains_key(id))
-                    .collect();
-                // Sparse frames repeat the previous image.
-                frames.dedup();
-                sequence_successors(&frames, wraps, PREFETCH_FRAMES, &mut successors);
-            }
-        }
-        successors
+        ];
+        self.deferred.prepare(&self.deferred_images, &contexts, gpu, &mut plan.commands);
     }
+}
 
-    /// Uploads the deferred frames the current plan draws. Never fails the frame:
-    /// a frame over the visible budget or failing to decode/upload is skipped.
-    pub(super) fn prepare_deferred_images(&mut self) {
-        if self.deferred_images.is_empty() || self.gpu.is_none() {
+/// Compressed frames by the texture ID the plan refers to.
+pub(super) type DeferredImages = HashMap<TextureId, Arc<DeferredImage>>;
+
+fn deferred_successors(
+    images: &DeferredImages,
+    contexts: &[&SkinContext],
+) -> HashMap<TextureId, Vec<TextureId>> {
+    let mut successors = HashMap::new();
+    for context in contexts {
+        for (textures, wraps) in context.qwilight_animation_texture_sequences() {
+            let mut frames: Vec<_> = textures
+                .into_iter()
+                .map(|texture| TextureId(texture.0))
+                .filter(|id| images.contains_key(id))
+                .collect();
+            // Sparse frames repeat the previous image.
+            frames.dedup();
+            sequence_successors(&frames, wraps, PREFETCH_FRAMES, &mut successors);
+        }
+    }
+    successors
+}
+
+impl DeferredState {
+    /// Uploads the frames of `images` that `commands` draw and evicts unused ones.
+    /// Commands whose frame is unavailable are removed. `contexts` are the skins
+    /// that own `images`; their animations are decoded ahead.
+    pub(super) fn prepare(
+        &mut self,
+        images: &DeferredImages,
+        contexts: &[&SkinContext],
+        gpu: &mut WgpuRenderer,
+        commands: &mut Vec<DrawCommand>,
+    ) {
+        if images.is_empty() {
             return;
         }
         let mut drawn = Vec::new();
-        if let Some(plan) = &self.last_plan {
-            collect_textures(&plan.commands, &mut drawn);
-        }
-        drawn.retain(|id| self.deferred_images.contains_key(id));
+        collect_textures(commands, &mut drawn);
+        drawn.retain(|id| images.contains_key(id));
         let mut unavailable: HashSet<_> =
-            drawn.iter().copied().filter(|id| self.deferred.failed.contains(id)).collect();
+            drawn.iter().copied().filter(|id| self.failed.contains(id)).collect();
         let mut required = Vec::with_capacity(drawn.len());
         let mut visible_bytes = 0u64;
-        for id in drawn.iter().copied().filter(|id| !self.deferred.failed.contains(id)) {
-            let bytes = frame_bytes(&self.deferred_images[&id]);
+        for id in drawn.iter().copied().filter(|id| !self.failed.contains(id)) {
+            let bytes = frame_bytes(&images[&id]);
             if visible_bytes.saturating_add(bytes) > RESIDENT_BUDGET_BYTES {
                 unavailable.insert(id);
             } else {
@@ -305,41 +328,34 @@ impl Renderer {
                 required.push(id);
             }
         }
-        if unavailable.iter().any(|id| !self.deferred.failed.contains(id))
-            && !self.deferred.reported_budget
-        {
-            self.deferred.reported_budget = true;
+        if unavailable.iter().any(|id| !self.failed.contains(id)) && !self.reported_budget {
+            self.reported_budget = true;
             tracing::warn!(
                 budget_mib = RESIDENT_BUDGET_BYTES / 1024 / 1024,
                 "visible deferred skin frames exceed the GPU budget; skipping the rest"
             );
         }
 
-        if self.deferred.successors.is_none() {
-            self.deferred.successors = Some(self.deferred_successors());
+        if self.successors.is_none() {
+            self.successors = Some(deferred_successors(images, contexts));
         }
-        if self.deferred.decoder.is_none()
-            && !self.deferred.decoder_unavailable
-            && !required.is_empty()
-        {
-            self.deferred.decoder = DeferredDecoder::spawn();
-            if self.deferred.decoder.is_none() {
-                self.deferred.decoder_unavailable = true;
+        if self.decoder.is_none() && !self.decoder_unavailable && !required.is_empty() {
+            self.decoder = DeferredDecoder::spawn();
+            if self.decoder.is_none() {
+                self.decoder_unavailable = true;
                 tracing::warn!("deferred skin frames are decoded on the window thread");
             }
         }
 
-        self.deferred.tick += 1;
-        let tick = self.deferred.tick;
-        let gpu = self.gpu.as_mut().expect("checked above");
+        self.tick += 1;
+        let tick = self.tick;
         for &id in &required {
-            if let Some(last_used) = self.deferred.resident.get_mut(&id) {
+            if let Some(last_used) = self.resident.get_mut(&id) {
                 *last_used = tick;
                 continue;
             }
-            let image = self.deferred_images[&id].clone();
+            let image = images[&id].clone();
             let decoded = self
-                .deferred
                 .decoder
                 .as_mut()
                 .and_then(|decoder| decoder.take(id, &image))
@@ -348,7 +364,7 @@ impl Renderer {
                 gpu.upsert_rgba_texture(id, frame.width, frame.height, &frame.pixels)
             }) {
                 Ok(()) => {
-                    self.deferred.resident.insert(id, tick);
+                    self.resident.insert(id, tick);
                 }
                 Err(error) => {
                     tracing::warn!(
@@ -356,31 +372,28 @@ impl Renderer {
                         error = %format!("{error:#}"),
                         "skipping deferred skin frame"
                     );
-                    self.deferred.failed.insert(id);
+                    self.failed.insert(id);
                     unavailable.insert(id);
                 }
             }
         }
 
         let required: HashSet<_> =
-            required.into_iter().filter(|id| !self.deferred.failed.contains(id)).collect();
-        let images = &self.deferred_images;
+            required.into_iter().filter(|id| !self.failed.contains(id)).collect();
         let bytes = |id: TextureId| images.get(&id).map_or(0, |image| frame_bytes(image));
-        for id in
-            deferred_evictions(&self.deferred.resident, &required, bytes, RESIDENT_BUDGET_BYTES)
-        {
-            self.deferred.resident.remove(&id);
+        for id in deferred_evictions(&self.resident, &required, bytes, RESIDENT_BUDGET_BYTES) {
+            self.resident.remove(&id);
             gpu.image_textures.remove(&id);
             gpu.image_bind_group_cache.retain(|(texture, _, _), _| *texture != id);
         }
 
         // Decode the next frames of each visible animation off the window thread.
-        let successors = self.deferred.successors.as_ref().expect("built above");
+        let successors = self.successors.as_ref().expect("built above");
         let mut upcoming = Vec::new();
         for id in &required {
             for next in successors.get(id).into_iter().flatten() {
-                if !self.deferred.resident.contains_key(next)
-                    && !self.deferred.failed.contains(next)
+                if !self.resident.contains_key(next)
+                    && !self.failed.contains(next)
                     && !required.contains(next)
                     && !upcoming.contains(next)
                 {
@@ -388,7 +401,7 @@ impl Renderer {
                 }
             }
         }
-        if let Some(decoder) = &mut self.deferred.decoder {
+        if let Some(decoder) = &mut self.decoder {
             decoder.drain();
             decoder.retain_ready(|id| upcoming.contains(id));
             let mut stopped = false;
@@ -407,15 +420,13 @@ impl Renderer {
             }
             if stopped {
                 tracing::warn!("deferred skin frame decoder stopped");
-                self.deferred.decoder = None;
-                self.deferred.decoder_unavailable = true;
+                self.decoder = None;
+                self.decoder_unavailable = true;
             }
         }
 
-        if !unavailable.is_empty()
-            && let Some(plan) = &mut self.last_plan
-        {
-            drop_textures(&mut plan.commands, &unavailable);
+        if !unavailable.is_empty() {
+            drop_textures(commands, &unavailable);
         }
     }
 }

@@ -1,9 +1,20 @@
+/// IR のページの3つのタブ。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum IrTab {
+    #[default]
+    Account,
+    InGame,
+    Send,
+}
+
 /// プロファイル設定パネルの IR ログインフォーム状態。
 ///
 /// ログインはネットワーク I/O なので tokio タスクで実行し、
 /// 結果は channel 経由で次フレーム以降に反映する。
 #[derive(Default)]
 pub(super) struct IrLoginUiState {
+    /// 開いているタブ。BMZ メニューを開き直すと「アカウント」に戻る。
+    pub(super) tab: IrTab,
     provider_forms: Vec<IrLoginForm>,
     pub(super) pending_logout: Option<(usize, IrProviderUiTarget)>,
     pub(super) busy: bool,
@@ -44,6 +55,8 @@ pub(super) struct IrLoginForm {
     pub(super) email: String,
     pub(super) password: String,
     credential_status: Option<IrCredentialStatus>,
+    /// 断られたときに、ID の欄へ一度だけ今の ID を入れる。
+    pub(super) id_prefilled: bool,
 }
 
 struct IrCredentialStatus {
@@ -51,6 +64,8 @@ struct IrCredentialStatus {
     base_url: String,
     store: IrCredentialStoreConfig,
     signed_in: bool,
+    /// 保存してあるログイン情報を [`crate::ir::login_rejection`] で照合する値。
+    rejection_key: Option<u64>,
 }
 
 /// `profiles/` のディレクトリ走査と `profile.toml` 読み込みを毎フレーム
@@ -150,150 +165,6 @@ pub(super) struct IrLoginOutcome {
     credentials: IrStoredCredentials,
 }
 
-/// プロファイル設定パネルの IR device key 操作状態。
-#[derive(Default)]
-pub(super) struct IrDeviceKeyUiState {
-    pub(super) busy_provider: Option<String>,
-    pub(super) busy_provider_index: Option<usize>,
-    pub(super) busy_target: Option<IrProviderUiTarget>,
-    pub(super) message: Option<IrProviderUiMessage>,
-    pub(super) receiver: Option<std::sync::mpsc::Receiver<Result<IrDeviceKeyOutcome, String>>>,
-}
-
-pub(super) struct IrDeviceKeyOutcome {
-    pub(super) provider: String,
-    pub(super) base_url: String,
-    pub(super) public_key: String,
-    pub(super) key_id: String,
-}
-
-impl IrDeviceKeyUiState {
-    pub(super) fn is_busy_for(
-        &self,
-        index: usize,
-        provider_key: Option<&str>,
-        provider: &str,
-        base_url: &str,
-    ) -> bool {
-        self.busy_provider_index == Some(index)
-            && self
-                .busy_provider
-                .as_deref()
-                .is_some_and(|busy_provider| Some(busy_provider) == provider_key)
-            && self.busy_target.as_ref().is_some_and(|target| target.matches(provider, base_url))
-    }
-
-    pub(super) fn poll(&mut self, text: Localizer) {
-        let Some(receiver) = &self.receiver else {
-            return;
-        };
-        let result = match receiver.try_recv() {
-            Ok(result) => result,
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(error @ std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.receiver = None;
-                self.busy_provider = None;
-                let provider_index = self.busy_provider_index.take();
-                self.message = self.busy_target.take().and_then(|target| {
-                    provider_index.map(|provider_index| IrProviderUiMessage {
-                        provider_index: Some(provider_index),
-                        target,
-                        ok: false,
-                        text: error.to_string(),
-                    })
-                });
-                return;
-            }
-        };
-        self.receiver = None;
-        let target = self.busy_target.take();
-        self.busy_provider = None;
-        let provider_index = self.busy_provider_index.take();
-        self.message = match result {
-            Ok(outcome) => provider_index.map(|provider_index| IrProviderUiMessage {
-                provider_index: Some(provider_index),
-                target: IrProviderUiTarget::new(outcome.provider.clone(), outcome.base_url),
-                ok: true,
-                text: tr!(
-                    text,
-                    "profile-ir-device-key-rotated",
-                    "provider" => outcome.provider,
-                    "public_key" => short_public_key(&outcome.public_key),
-                    "key_id" => outcome.key_id,
-                ),
-            }),
-            Err(error) => target.and_then(|target| {
-                provider_index.map(|provider_index| IrProviderUiMessage {
-                    provider_index: Some(provider_index),
-                    target,
-                    ok: false,
-                    text: error,
-                })
-            }),
-        };
-    }
-
-    pub(super) fn start_rotate(
-        &mut self,
-        provider_index: usize,
-        profile_root: std::path::PathBuf,
-        provider: String,
-        provider_key: String,
-        base_url: String,
-    ) {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        self.receiver = Some(receiver);
-        self.busy_provider = Some(provider_key.clone());
-        self.busy_provider_index = Some(provider_index);
-        self.busy_target = Some(IrProviderUiTarget::new(provider.clone(), base_url.clone()));
-        self.message = None;
-        tokio::spawn(async move {
-            let outcome = async {
-                anyhow::ensure!(
-                    !crate::ir::bokutachi::is_provider(&provider)
-                        && !crate::ir::bokutachi::is_provider(&provider_key),
-                    "{}",
-                    crate::ir::bokutachi::unsupported()
-                );
-                let credentials = crate::ir::sync::ensure_fresh_credentials(
-                    &profile_root,
-                    &provider_key,
-                    &base_url,
-                    now_unix_seconds(),
-                )
-                .await?;
-                let client = crate::ir::bmz_official::BmzOfficialIrClient::new(
-                    &base_url,
-                    credentials.access_token,
-                )?;
-                let key = crate::ir::device_key::rotate_registered_device_key(
-                    &profile_root,
-                    &provider_key,
-                    &client,
-                )
-                .await?;
-                anyhow::Ok(IrDeviceKeyOutcome {
-                    provider,
-                    base_url,
-                    public_key: key.public_key,
-                    key_id: key.key_id.unwrap_or_default(),
-                })
-            }
-            .await
-            .map_err(|error| format!("{error:#}"));
-            let _ = sender.send(outcome);
-        });
-    }
-
-    pub(super) fn remove_provider(&mut self, index: usize) {
-        self.busy_provider_index = shifted_index_after_removal(self.busy_provider_index, index);
-        self.message = self.message.take().and_then(|mut message| {
-            message.provider_index = shifted_index_after_removal(message.provider_index, index);
-            message.provider_index.map(|_| message)
-        });
-    }
-}
-
 impl EguiLayer {
     pub(crate) fn finish_ir_auth(
         &mut self,
@@ -323,20 +194,40 @@ impl IrLoginUiState {
         {
             return status.signed_in;
         }
-        let signed_in = match load_credentials(profile_root, provider_key, base_url) {
-            Ok(credentials) => credentials.is_some(),
-            Err(error) => {
-                tracing::warn!(%error, "failed to check IR sign-in status");
-                false
-            }
-        };
+        let (signed_in, rejection_key) =
+            match load_credentials(profile_root, provider_key, base_url) {
+                Ok(Some(credentials)) => (
+                    true,
+                    Some(crate::ir::login_rejection::key(
+                        base_url,
+                        &credentials.account_id,
+                        &credentials.access_token,
+                    )),
+                ),
+                Ok(None) => (false, None),
+                Err(error) => {
+                    tracing::warn!(%error, "failed to check IR sign-in status");
+                    (false, None)
+                }
+            };
         form.credential_status = Some(IrCredentialStatus {
             provider_key: provider_key.to_owned(),
             base_url: base_url.to_owned(),
             store,
             signed_in,
+            rejection_key,
         });
         signed_in
+    }
+
+    /// 保存してあるログイン情報が 401 で断られているか。
+    /// [`Self::is_signed_in`] を呼んだ後に使う。
+    pub(super) fn login_rejected(&self, index: usize) -> bool {
+        self.provider_forms
+            .get(index)
+            .and_then(|form| form.credential_status.as_ref())
+            .and_then(|status| status.rejection_key)
+            .is_some_and(crate::ir::login_rejection::is_rejected)
     }
 
     pub(super) fn invalidate_credential_status(&mut self) {
@@ -350,25 +241,6 @@ impl IrLoginUiState {
             self.provider_forms.resize_with(index + 1, IrLoginForm::default);
         }
         &mut self.provider_forms[index]
-    }
-
-    pub(super) fn remove_provider_form(&mut self, index: usize) {
-        if index < self.provider_forms.len() {
-            self.provider_forms.remove(index);
-        }
-        self.busy_form_index = self.busy_form_index.and_then(|busy_index| {
-            if busy_index == index {
-                None
-            } else if busy_index > index {
-                Some(busy_index - 1)
-            } else {
-                Some(busy_index)
-            }
-        });
-        self.message = self.message.take().and_then(|mut message| {
-            message.provider_index = shifted_index_after_removal(message.provider_index, index);
-            message.provider_index.map(|_| message)
-        });
     }
 
     fn finish_logout(
@@ -470,7 +342,9 @@ impl IrLoginUiState {
             let entry = &mut next.ir.providers[index];
             let was_primary = entry.role == IrProviderRoleConfig::Primary
                 && next.ir.primary_provider == entry.provider_key;
-            entry.enabled = true;
+            // ログインしたまま送信を止めている人の入れ直しでは、送信を再開しない。
+            let keeps_off = !entry.enabled && !entry.provider_key.is_empty();
+            entry.enabled = !keeps_off;
             entry.provider_key = credentials.provider.clone();
             entry.account_id = credentials.account_id.clone();
             entry.account_display_name = credentials.display_name.clone();
@@ -490,8 +364,11 @@ impl IrLoginUiState {
         match result {
             Ok((index, outcome)) => {
                 self.invalidate_credential_status();
+                // サイトの設定は、新しいログインで読み直す。
+                self.site = Default::default();
                 if let Some(form) = self.provider_forms.get_mut(index) {
                     form.password.clear();
+                    form.id_prefilled = false;
                 }
                 if registering {
                     self.register.clear_after_success();
@@ -823,18 +700,6 @@ async fn register_and_login(
     })
 }
 
-fn shifted_index_after_removal(current: Option<usize>, removed: usize) -> Option<usize> {
-    current.and_then(|current| {
-        if current == removed {
-            None
-        } else if current > removed {
-            Some(current - 1)
-        } else {
-            Some(current)
-        }
-    })
-}
-
 pub(super) fn now_unix_seconds() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -842,12 +707,6 @@ pub(super) fn now_unix_seconds() -> i64 {
         .unwrap_or(0)
 }
 
-pub(super) fn short_public_key(public_key: &str) -> String {
-    if public_key.len() <= 16 {
-        return public_key.to_string();
-    }
-    format!("{}…{}", &public_key[..8], &public_key[public_key.len() - 8..])
-}
 use super::*;
 use std::path::{Path, PathBuf};
 
@@ -889,6 +748,51 @@ mod tests {
             receiver: Some(receiver),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn logging_in_again_does_not_turn_sending_back_on() {
+        let data = ProfileTestDir::new();
+        let mut boot = data.boot();
+        let paths = &boot.profile_paths;
+        let profile = &mut boot.profile_config;
+        let text = Localizer::new(profile.ui.locale());
+
+        // 初めてのログインは送る。
+        assert!(completed_login(paths, "1").poll(profile, paths, text, || {}));
+        assert!(profile.ir.providers[0].enabled);
+
+        // OFF にした人が入れ直しても OFF のまま。
+        profile.ir.providers[0].enabled = false;
+        assert!(completed_login(paths, "1").poll(profile, paths, text, || {}));
+        assert!(!profile.ir.providers[0].enabled);
+        assert_eq!(profile.ir.providers[0].account_id, "1");
+    }
+
+    #[test]
+    fn only_a_refused_stored_token_asks_to_log_in_again() {
+        let data = ProfileTestDir::new();
+        let mut boot = data.boot();
+        let paths = &boot.profile_paths;
+        let profile = &mut boot.profile_config;
+        let text = Localizer::new(profile.ui.locale());
+        // ほかのテストの記録と当たらない ID にする。
+        assert!(completed_login(paths, "90210").poll(profile, paths, text, || {}));
+        let entry = profile.ir.providers[0].clone();
+        let store = profile.ir.credential_store;
+        let mut state = IrLoginUiState::default();
+        let signed_in =
+            state.is_signed_in(0, &paths.root_dir, &entry.provider_key, &entry.base_url, store);
+        assert!(signed_in && !state.login_rejected(0));
+
+        let note = crate::ir::login_rejection::note;
+        note(&entry.base_url, "90210", "test", 503);
+        assert!(!state.login_rejected(0));
+        note(&entry.base_url, "90210", "test", 401);
+        assert!(state.login_rejected(0));
+        assert!(crate::ir::login_rejection::profile_rejected(&profile.ir, &paths.root_dir));
+        note(&entry.base_url, "90210", "test", 200);
+        assert!(!state.login_rejected(0));
     }
 
     #[test]

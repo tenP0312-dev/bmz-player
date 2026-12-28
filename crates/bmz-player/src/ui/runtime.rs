@@ -81,7 +81,6 @@ impl EguiLayer {
             obs_scene_picker: ObsScenePickerState::default(),
             hand_camera_picker: HandCameraPickerState::default(),
             ir_login: IrLoginUiState::default(),
-            ir_device_key: IrDeviceKeyUiState::default(),
             ir_manual: IrManualUi::new(ir_manual),
             profile_manager: ProfileManagerUiState::default(),
             directory_open_status: None,
@@ -105,6 +104,10 @@ impl EguiLayer {
     }
 
     fn open_bmz_menu(&mut self) {
+        // IR のページのタブは、メニューを開いている間だけ覚える。
+        if !self.visible {
+            self.ir_login.tab = Default::default();
+        }
         open_menu_window(&self.ctx, &mut self.visible);
         self.last_menu_page = None;
         self.profile_manager.summaries.invalidate();
@@ -187,6 +190,7 @@ impl EguiLayer {
     fn open_ir_settings(&mut self) {
         self.open_bmz_menu();
         SettingsNavigation::select(&self.ctx, SettingsPage::Ir);
+        self.ir_login.tab = IrTab::Account;
         tracing::info!("egui IR settings opened from the connect hint");
     }
 
@@ -877,7 +881,6 @@ impl EguiLayer {
         let mut table_sources_changed = false;
         let mut save_app_config = false;
         let mut save_profile_config = false;
-        self.ir_device_key.poll(text);
         let ir_site_settings_saved = self.ir_login.site.poll();
         let mut key_config_action = None;
         let mut profile_action = None;
@@ -1125,7 +1128,6 @@ impl EguiLayer {
                                     app_config,
                                     show_fps,
                                     ir_login,
-                                    ir_device_key: &mut self.ir_device_key,
                                     ir_manual: &mut self.ir_manual,
                                     profile_manager: &mut self.profile_manager,
                                     key_config: &mut self.key_config,
@@ -1210,7 +1212,6 @@ impl EguiLayer {
                                     app_config,
                                     show_fps,
                                     ir_login,
-                                    ir_device_key: &mut self.ir_device_key,
                                     ir_manual: &mut self.ir_manual,
                                     profile_manager: &mut self.profile_manager,
                                     key_config: &mut self.key_config,
@@ -1224,12 +1225,14 @@ impl EguiLayer {
                             // Decide / Play 中は IR 設定と同様に、一括操作・再送信を開かない。
                             if settings_editable {
                                 build_arena_section(ui, arena, profile_config, profile_root, text);
-                                build_ir_queue_section(
-                                    ui,
-                                    &profile_config.ir,
-                                    &mut self.ir_manual,
-                                    text,
-                                );
+                                if ir_login.tab == IrTab::Send {
+                                    build_ir_queue_section(
+                                        ui,
+                                        &profile_config.ir,
+                                        &mut self.ir_manual,
+                                        text,
+                                    );
+                                }
                             }
                             SettingsSection::new(
                                 SettingsPage::Ir,
@@ -1337,7 +1340,11 @@ impl EguiLayer {
                     build_ir_confirm_modal(ctx, &profile_config.ir, &mut self.ir_manual, text);
                 }
                 let navigation = SettingsNavigation::load(ctx);
-                if !menu_expanded || navigation.page != SettingsPage::Ir || !settings_editable {
+                if !menu_expanded
+                    || navigation.page != SettingsPage::Ir
+                    || !settings_editable
+                    || ir_login.tab != IrTab::Send
+                {
                     self.ir_manual.queue_hidden();
                 }
                 if !menu_expanded || !navigation.accepts_key_capture() {

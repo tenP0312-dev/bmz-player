@@ -353,6 +353,8 @@ pub enum SettingsActionKind {
     IrSetToken,
     /// Log in to BMS-IR with the id and token typed above.
     IrLogin,
+    /// Shown instead of the login rows while logged in: opens the BMS-IR site.
+    IrOpenSite,
     /// Register a new BMS-IR account (name and password are typed with the keyboard).
     IrRegName,
     IrRegPassword,
@@ -407,6 +409,8 @@ pub struct SettingsFolderExtras {
     /// The BMS-IR id typed in the IR folder (not yet logged in), and whether a token is typed.
     pub ir_login_id: String,
     pub ir_token_typed: bool,
+    /// BMS-IR refused the stored login (401): ask to log in again.
+    pub ir_login_rejected: bool,
     /// The "register a new account" rows of the IR folder.
     pub ir_register: IrRegisterExtras,
 }
@@ -454,6 +458,7 @@ impl SettingsFolderExtras {
         table_names: Vec::new(),
         ir_login_id: String::new(),
         ir_token_typed: false,
+        ir_login_rejected: false,
         ir_register: IrRegisterExtras::EMPTY,
     };
 }

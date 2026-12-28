@@ -147,19 +147,17 @@ In BMZ Menu, open Library → Song folders and enable **Disable IR communication
 
 With an IR account, your scores are registered in an online ranking where you can compare them with other players. This is optional.
 
-While you are not logged in to BMS-IR, "Connect to IR" appears at the bottom right of song select and results. Press it to open Settings → **IR**. Close it with "×" to hide it until the next start. To hide it for good, turn off "Show a hint while not connected" in Settings → **IR**.
+While you are not logged in to BMS-IR, "Connect to IR" appears at the bottom right of song select and results. Press it to open the **Account** tab of Settings → **IR**. Close it with "×" to hide it until the next start. To hide it for good, turn off "Show a hint while not connected" in Settings → **IR**.
 
-1. Create an account with **Register** on [BMZ IR](https://bmz-player.hyrorre.workers.dev/en).
-2. In BMZ Player, open Settings → **IR**, enter your email and password in the BMZ IR section, and press **Log in**.
+Settings → **IR** has three tabs: **Account**, **In game** and **Sending & sync**. The IR service is BMS-IR.
 
-After you log in, your scores are submitted automatically.
-BMZ Player also supports rianIR and BMS-IR, and you can log in to them on the same page.
+If you already have an account, enter your ID and game token on the **Account** tab and press **Log in**.
 
-You can also register a new BMS-IR account from the game and be logged in right away.
+If you do not have an account, you can register one in the game and log in right away.
 
-1. Open "Register a new account" in the BMS-IR box under Settings → **IR**. The same items are in the IR folder of the settings on the song select screen, so a controller alone is enough. Type the name and password with the on-screen keyboard.
-2. Enter a player name, a password, and the password again to confirm. The name and password are the same as for registering on the web. The password must be at least 6 characters.
-3. Press "Load the terms" and read the summary. The full terms open from the link. When you agree, check "I agree to the terms".
+1. Open "Register a new account" on the **Account** tab. The same items are in the IR folder of the settings on the song select screen, so a controller alone is enough. Type the name and password with the on-screen keyboard.
+2. Enter a player name, a password and the password again. The name and password are the same as for registering on the web. The password needs at least 6 characters.
+3. Press "Load the terms" and read the summary. The full text opens from the link. If you accept them, check "I agree to the terms".
 4. Press "Register and log in".
 
 When the registration succeeds you are logged in right away and stay logged in, even after restarting, until you log out. The password is not saved in the game, so type it again for each registration.
@@ -168,27 +166,16 @@ If the registration fails, the reason is shown. When there are too many registra
 
 From the command line, `bmz-player ir register --name NAME` registers an account. The password is typed twice in the terminal, never as an argument.
 
-For Bokutachi, enter an API key with `submit_score` permission and select “Validate and save key”. Use “Check connection” to validate it again or “Delete API key” to remove it.
+Once you are logged in, scores from later plays are sent automatically. When "Please log in again." appears, enter your ID and game token again.
 
-Bokutachi supports new normal singles and course stages: 7K/14K with LR2oraja and 9K with beatoraja, saved with LN-only scoring. AUTO(LN) is eligible when it produces that saved scoring mode. Key conversions, original RANDOM/SWITCH branches and past-history uploads are excluded. RANDOM lane arrangements are allowed. A display-only 7K G-BATTLE is eligible when your scoring lanes can be verified.
-
-Each course stage submits its own single-chart result. Lamps are NO PLAY except full-combo results, which use FULL COMBO. COMPLETE SONG uses that stage's actual completion; UPDATE SCORE compares its individual metrics, using the same saved input-device division for PMS. A later failure does not cancel earlier submissions. Stages of unregistered, three-chart or five-chart courses can also qualify.
-
-Eligible registered four-chart BMS 7K/14K courses update your class after a complete LN-only, LR2oraja dan-gauge clear. The course must permit IR submission. Class updates are independent of stage submissions and single-chart or course-total personal bests. The current API excludes 14K 2P MIRROR, both-side MIRROR, FLIP and arrangements that differ between stages. CN/HCN and non-LR2 gauge constraints are also excluded.
-
-Class results distinguish updated, unchanged, not updated, ineligible and failed. Retries after restarting retain the original chart order and conditions. 9K supports stage scores only. Arbitrary course totals, personal bests and rankings are not registered.
-
-PMS uses the input device division saved with the play: Controller or Keyboard. Tachi's Controller division assumes an arcade-size controller; BMZ does not measure its physical size. UPDATE SCORE compares past local results from the same device division.
-
-Unregistered charts or scoring note-count mismatches stop submission with a reason. Accepted imports await registration confirmation, which resumes after restarting. “No new score confirmed” is a final outcome and does not prove a duplicate. Select Bokutachi in the send queue and use the Completed filter to see final outcomes. Ranking, rival and battle-data downloads and replay uploads are unsupported.
-
-To check an ineligible Bokutachi chart again, select its score in the send queue and resend it individually. An individual resend can also restart registration after a confirmed server-side import failure. Ordinary network failures resume confirmation of the accepted import. Bulk sync does not recheck ineligible charts or restart failed imports. PMS UPDATE SCORE excludes external scores imported from beatoraja and other players from its comparison.
+- **In game**: the site settings for what is shown in the game. "Follow site settings", folders, rival folder contents, LAMP recommend and which clients count in rankings.
+- **Sending & sync**: when to send scores, fetching ranks after sending, rival notices, the last time a score was sent and bulk score operations.
 
 ### Uploading and downloading past scores
 
-Settings → **IR** → "Bulk score operations" offers two actions.
+Settings → **IR** → **Sending & sync** → "Bulk score operations" offers two actions.
 
-- "Upload all local scores": sends the scores stored on this PC to your Primary IR. Use it to put scores imported from LR2 or beatoraja on IR.
+- "Upload all local scores": sends the scores stored on this PC to IR. Use it to put scores imported from LR2 or beatoraja on IR.
 - "Download scores from IR": imports your own scores stored on IR into this PC. Use it to bring scores played on another PC up to date.
 
 Pressing a button opens a confirmation window. For the upload, it shows how many scores will be sent and a rough minimum time. Press "Start" to begin.
@@ -196,7 +183,7 @@ Pressing a button opens a confirmation window. For the upload, it shows how many
 - With many scores, it can take from a few minutes to well over half an hour. Progress is shown on the same page, and the work continues even if you close the settings window.
 - Press "Cancel" to stop at any time. Running it again continues where it stopped.
 - You cannot switch profiles while it is running.
-- Bulk operations work only for your Primary IR. Uploading local scores is available for BMZ IR only, and downloading is available for BMZ IR and BMS-IR. The buttons are disabled when you are not logged in.
+- Bulk operations work while you are logged in to BMS-IR with score sending on. BMS-IR supports downloading scores; uploading all local scores is not available.
 
 You are notified when it finishes.
 

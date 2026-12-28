@@ -431,18 +431,20 @@ pub(super) fn build_ir_queue_section(
         .show(ui, |ui| {
             let previous = target.provider_key.clone();
             ir_manual.queue_provider = previous.clone();
-            egui::ComboBox::from_id_salt("ir_queue_provider").selected_text(&target.label).show_ui(
-                ui,
-                |ui| {
-                    for candidate in ir.providers.iter().filter_map(target_for_provider) {
-                        ui.selectable_value(
-                            &mut ir_manual.queue_provider,
-                            candidate.provider_key,
-                            candidate.label,
-                        );
-                    }
-                },
-            );
+            // 送り先が1つだけのときは、選ぶ欄を出さない。
+            if ir.providers.iter().filter_map(target_for_provider).count() > 1 {
+                egui::ComboBox::from_id_salt("ir_queue_provider")
+                    .selected_text(&target.label)
+                    .show_ui(ui, |ui| {
+                        for candidate in ir.providers.iter().filter_map(target_for_provider) {
+                            ui.selectable_value(
+                                &mut ir_manual.queue_provider,
+                                candidate.provider_key,
+                                candidate.label,
+                            );
+                        }
+                    });
+            }
             if ir_manual.queue_provider != previous {
                 ir_manual.queue_page = 0;
                 ir_manual.queue_requested = None;

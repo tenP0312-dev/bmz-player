@@ -376,7 +376,6 @@ mod tests {
             let mut app_config = AppConfig::default();
             let mut show_fps = false;
             let mut ir_login = IrLoginUiState::default();
-            let mut ir_device_key = IrDeviceKeyUiState::default();
             let mut ir_manual = IrManualUi::new(Default::default());
             let mut profile_manager = ProfileManagerUiState::default();
             let mut key_config = EguiKeyConfigUiState::default();
@@ -391,7 +390,6 @@ mod tests {
                             app_config: &mut app_config,
                             show_fps: &mut show_fps,
                             ir_login: &mut ir_login,
-                            ir_device_key: &mut ir_device_key,
                             ir_manual: &mut ir_manual,
                             profile_manager: &mut profile_manager,
                             key_config: &mut key_config,
@@ -409,7 +407,6 @@ mod tests {
                             app_config: &mut app_config,
                             show_fps: &mut show_fps,
                             ir_login: &mut ir_login,
-                            ir_device_key: &mut ir_device_key,
                             ir_manual: &mut ir_manual,
                             profile_manager: &mut profile_manager,
                             key_config: &mut key_config,

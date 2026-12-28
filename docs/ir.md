@@ -138,7 +138,7 @@ GET    /api/v1/admin/moderation/audit-logs     # 管理者: 監査ログ（?targ
 
 ## BMS-IRのサイトの設定
 
-BMS-IR の「ゲーム内に出すもの」を、BMZ の「IR」の設定から見て変えられます。どの API も HTTPS の POST で、本文に `player_id` と `game_token` を入れます。
+BMS-IR の「ゲーム内に出すもの」を、BMZ の「IR」の「ゲーム内表示」タブから見て変えられます。どの API も HTTPS の POST で、本文に `player_id` と `game_token` を入れます。
 
 | API | 内容 |
 |---|---|
@@ -149,7 +149,7 @@ BMS-IR の「ゲーム内に出すもの」を、BMZ の「IR」の設定から�
 
 - `settings` は `folders`、`rivals`、`lamp_recommend`、`client_rank_view` です。選べる値と上限は `options` から作ります。知らない項目は読み飛ばし、欠けた項目は画面に出しません。
 - 「ランキングに含める機種」（`client_rank_view`）はサイトと共通で、サイトの表示や LR2 系のランキングにも効きます。
-- 読むのは画面の「サイトの設定（BMS-IR）」を開いたときと「読み直す」を押したとき、送るのは「保存」を押したときだけです。自動では送り直しません。
+- 読むのは「ゲーム内表示」タブを開いたときと「読み直す」を押したとき、送るのは「保存」を押したときだけです。自動では送り直しません。
 - `409 version_conflict` のときは、サイトの今の値と自分の変更を並べて、利用者が選びます。`401`、`429`（`Retry-After`）、`503` は画面に理由を出し、入力した変更は残します。
 - 「サイトの設定に合わせる」は既定 OFF で、OFF の間は表の取得で送る内容は変わりません。ON にする前に、サイトで OFF になっていて BMZ から消えるフォルダを表示します。段位コースは手元のコースも消えます。OFF に戻すと取り直して元に戻ります。ON にしたアカウント ID をプロファイルに保存するので、別のアカウントでは OFF です。
 - 保存に成功すると表を取り直します。`pending` があるときは、30秒後にもう1回だけ取り直します。取り直しは選曲・タイトル・モード選択で行い、プレイ中は始めません。
@@ -169,7 +169,7 @@ BMS-IR の「ゲーム内に出すもの」を、BMZ の「IR」の設定から�
 
 ## BMS-IRのライバルのお知らせ
 
-ライバルにスコア・BP・ランプを抜かれたことを、BMZ の中で知らせます。「IR」の設定で ON にします（`profile.toml` の `[ir] notify_rival_beats`、既定 OFF）。OFF の間は何も送りません。
+ライバルにスコア・BP・ランプを抜かれたことを、BMZ の中で知らせます。「IR」の「送信・同期」タブで ON にします（`profile.toml` の `[ir] notify_rival_beats`、既定 OFF）。OFF の間は何も送りません。
 
 ON にすると、起動ごと（ログインし直したとき）に `/api/bmz-player/v1/login` を1回送り、応答の `capabilities.notices` が `true` のサーバーだけに聞きます。それ以外は、設定に「この IR では使えません」と出します。
 
@@ -243,6 +243,8 @@ role = "submit_only"
 ```
 
 - **BMS-IRフォークでは、providerはBMS-IRの1枠のみです**（[BMS-IR専用化](bmsir/BMSIR_ONLY.md)）。以下は本家の説明です。
+- フォークの画面には、IRの選択・providerのチェック・URL・署名鍵・最終ログインの欄はありません。`primary_provider` が空でも、ログイン中のBMS-IRを使います。`enabled = false` でログイン中のプロファイルは送らず、画面の「スコアを送る」で戻します。項目と保存する値は変えていません。
+- 認証情報を付けた要求に BMS-IR が `401` を返すと、その起動の間、画面で「もう一度ログインしてください」と案内します。
 - 先頭の4枠は、BMZ IR / rianIR / BMS-IR / Bokutachiの固定枠です。無効にしてもプロファイルに残し、BMZ メニューでは削除・種別の変更ができません。
 - 5枠目以降は、BMZ / rianIR互換のプロトコルを選ぶカスタムURL用です。プロトコルと`base_url`はログイン前に設定します。
 - 保存するのは、`provider`、`provider_key`、`base_url`、`enabled`、`account_display_name`、`account_id`、`send_policy`、`role`、`last_login_at`、`last_success_at`です。token・client secret・署名用の秘密鍵は保存しません。

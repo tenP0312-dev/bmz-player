@@ -476,4 +476,21 @@ mod tests {
             assert!(requests.try_recv().is_err());
         }
     }
+
+    #[tokio::test]
+    async fn only_a_401_marks_the_stored_login_as_rejected() {
+        use crate::ir::login_rejection::{is_rejected, key};
+        for (status, rejected) in [
+            ("429 Too Many Requests", false),
+            ("503 Service Unavailable", false),
+            ("500 Internal Server Error", false),
+            ("403 Forbidden", false),
+            ("401 Unauthorized", true),
+        ] {
+            let (url, _requests) = spawn_server(vec![reply(status, "{}")]);
+            let client = BmsIrClient::for_test(&url).unwrap();
+            let _ = client.update_site_settings("42", "token", "v1", &serde_json::json!({})).await;
+            assert_eq!(is_rejected(key(&url, "42", "token")), rejected, "{status}");
+        }
+    }
 }

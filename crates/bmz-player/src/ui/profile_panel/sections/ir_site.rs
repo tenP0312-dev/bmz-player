@@ -1,4 +1,4 @@
-//! IR の設定の中の「サイトの設定（BMS-IR）」。
+//! IR の設定の「ゲーム内表示」のタブ（BMS-IR のサイトの設定）とお知らせの行。
 
 use serde_json::Value;
 
@@ -45,110 +45,103 @@ pub(super) fn build_ir_notices_row(
     changed
 }
 
-/// ログイン中の BMS-IR の下に出す。開いたときに1回だけ読む。
+/// 「ゲーム内表示」のタブ。開いたときに1回だけ読む。
 /// 戻り値はプロファイルの保存が必要か。
-pub(super) fn build_ir_site_section(
+pub(super) fn build_ir_site_tab(
     ui: &mut egui::Ui,
     text: Localizer,
     ir_login: &mut IrLoginUiState,
     ir: &mut IrConfig,
-    profile_root: &Path,
+    account: IrSiteAccount,
     unrestricted: bool,
 ) -> bool {
-    let Some(account) = signed_in_account(ir_login, ir, profile_root) else { return false };
     let mut save_profile = false;
-    ui.separator();
-    egui::CollapsingHeader::new(tr!(text, "profile-ir-site")).id_salt("ir_site_settings").show(
-        ui,
-        |ui| {
-            let site = &mut ir_login.site;
-            site.sync_account(&account);
-            // プレイ中は通信を始めない。
-            if unrestricted && matches!(site.phase, IrSitePhase::NotLoaded) {
-                site.start_load();
+    let site = &mut ir_login.site;
+    site.sync_account(&account);
+    // プレイ中は通信を始めない。
+    if unrestricted && matches!(site.phase, IrSitePhase::NotLoaded) {
+        site.start_load();
+    }
+    let follows = ir.follows_site_settings();
+    let loaded = matches!(site.phase, IrSitePhase::Loaded(_));
+    if follows || loaded {
+        let mut checked = follows || site.confirm_follow;
+        if ui.checkbox(&mut checked, tr!(text, "profile-ir-site-follow")).changed() {
+            site.confirm_follow = checked && !follows;
+            if !checked && follows {
+                ir.follow_site_settings_account.clear();
+                save_profile = true;
             }
-            ui.small(tr!(text, "profile-ir-site-help"));
-            let follows = ir.follows_site_settings();
-            let loaded = matches!(site.phase, IrSitePhase::Loaded(_));
-            if follows || loaded {
-                let mut checked = follows || site.confirm_follow;
-                if ui.checkbox(&mut checked, tr!(text, "profile-ir-site-follow")).changed() {
-                    site.confirm_follow = checked && !follows;
-                    if !checked && follows {
-                        ir.follow_site_settings_account.clear();
-                        save_profile = true;
-                    }
+        }
+    }
+    if site.confirm_follow
+        && let IrSitePhase::Loaded(form) = &site.phase
+    {
+        let missing: Vec<_> = disappearing_folders(&form.server.settings).collect();
+        ui.group(|ui| {
+            if missing.is_empty() {
+                ui.label(tr!(text, "profile-ir-site-follow-none"));
+            } else {
+                ui.label(tr!(text, "profile-ir-site-follow-missing"));
+                for key in &missing {
+                    ui.label(format!("・{}", folder_label(text, key)));
                 }
+                if missing.contains(&"dan") {
+                    ui.small(tr!(text, "profile-ir-site-follow-dan"));
+                }
+                ui.small(tr!(text, "profile-ir-site-follow-restore"));
             }
-            if site.confirm_follow
-                && let IrSitePhase::Loaded(form) = &site.phase
-            {
-                let missing: Vec<_> = disappearing_folders(&form.server.settings).collect();
-                ui.group(|ui| {
-                    if missing.is_empty() {
-                        ui.label(tr!(text, "profile-ir-site-follow-none"));
-                    } else {
-                        ui.label(tr!(text, "profile-ir-site-follow-missing"));
-                        for key in &missing {
-                            ui.label(format!("・{}", folder_label(text, key)));
-                        }
-                        if missing.contains(&"dan") {
-                            ui.small(tr!(text, "profile-ir-site-follow-dan"));
-                        }
-                        ui.small(tr!(text, "profile-ir-site-follow-restore"));
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button(tr!(text, "profile-ir-site-follow-confirm")).clicked() {
-                            ir.follow_site_settings_account = account.account_id.clone();
-                            site.confirm_follow = false;
-                            save_profile = true;
-                        }
-                        if ui.button(tr!(text, "profile-ir-site-cancel")).clicked() {
-                            site.confirm_follow = false;
-                        }
-                    });
-                });
-            }
+            ui.horizontal(|ui| {
+                if ui.button(tr!(text, "profile-ir-site-follow-confirm")).clicked() {
+                    ir.follow_site_settings_account = account.account_id.clone();
+                    site.confirm_follow = false;
+                    save_profile = true;
+                }
+                if ui.button(tr!(text, "profile-ir-site-cancel")).clicked() {
+                    site.confirm_follow = false;
+                }
+            });
+        });
+    }
+    ui.small(tr!(text, "profile-ir-site-help"));
 
-            let mut reload = false;
-            let mut save = false;
-            let busy = site.busy();
-            match &mut site.phase {
-                IrSitePhase::NotLoaded => {}
-                IrSitePhase::Loading => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(tr!(text, "profile-ir-site-loading"));
-                    });
-                }
-                IrSitePhase::Unsupported => {
-                    ui.label(tr!(text, "profile-ir-site-unsupported"));
-                    reload = ui.button(tr!(text, "profile-ir-site-retry")).clicked();
-                }
-                IrSitePhase::Failed(error) => {
-                    ui.colored_label(egui::Color32::LIGHT_RED, error_text(text, error));
-                    reload = ui.button(tr!(text, "profile-ir-site-retry")).clicked();
-                }
-                IrSitePhase::Loaded(form) => {
-                    reload = ui
-                        .add_enabled(!busy, egui::Button::new(tr!(text, "profile-ir-site-reload")))
-                        .clicked();
-                    ui.add_enabled_ui(!busy && !form.conflict, |ui| build_form(ui, text, form));
-                    save = build_save_row(ui, text, form);
-                }
-            }
-            if unrestricted && reload {
-                site.start_load();
-            }
-            if unrestricted && save {
-                site.start_save();
-            }
-        },
-    );
+    let mut reload = false;
+    let mut save = false;
+    let busy = site.busy();
+    match &mut site.phase {
+        IrSitePhase::NotLoaded => {}
+        IrSitePhase::Loading => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(tr!(text, "profile-ir-site-loading"));
+            });
+        }
+        IrSitePhase::Unsupported => {
+            ui.label(tr!(text, "profile-ir-site-unsupported"));
+            reload = ui.button(tr!(text, "profile-ir-site-retry")).clicked();
+        }
+        IrSitePhase::Failed(error) => {
+            ui.colored_label(egui::Color32::LIGHT_RED, error_text(text, error));
+            reload = ui.button(tr!(text, "profile-ir-site-retry")).clicked();
+        }
+        IrSitePhase::Loaded(form) => {
+            reload = ui
+                .add_enabled(!busy, egui::Button::new(tr!(text, "profile-ir-site-reload")))
+                .clicked();
+            ui.add_enabled_ui(!busy && !form.conflict, |ui| build_form(ui, text, form));
+            save = build_save_row(ui, text, form);
+        }
+    }
+    if unrestricted && reload {
+        site.start_load();
+    }
+    if unrestricted && save {
+        site.start_save();
+    }
     save_profile
 }
 
-fn signed_in_account(
+pub(super) fn signed_in_account(
     ir_login: &mut IrLoginUiState,
     ir: &IrConfig,
     profile_root: &Path,

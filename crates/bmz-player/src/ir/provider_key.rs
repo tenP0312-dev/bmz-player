@@ -83,6 +83,26 @@ mod tests {
     }
 
     #[test]
+    fn empty_primary_uses_the_logged_in_bms_ir() {
+        let mut provider = IrProviderConfig::bms_ir();
+        provider.provider_key = crate::ir::bms_ir::BMS_IR_PROVIDER.to_string();
+        provider.account_id = "42".into();
+        provider.enabled = true;
+        let mut config = IrConfig {
+            primary_provider: String::new(),
+            providers: vec![provider],
+            ..IrConfig::default()
+        };
+
+        let selected = primary_provider_config(&config).expect("BMS-IR");
+        assert!(crate::ir::bms_ir::is_bms_ir_config(selected));
+
+        // 送信を止めている人は、勝手に使わない。
+        config.providers[0].enabled = false;
+        assert!(primary_provider_config(&config).is_none());
+    }
+
+    #[test]
     fn legacy_empty_primary_uses_the_first_usable_provider() {
         let mut provider = IrProviderConfig::rian_ir();
         provider.provider_key = crate::ir::rian_ir::RIAN_IR_PROVIDER.to_string();

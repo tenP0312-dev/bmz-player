@@ -109,6 +109,11 @@ impl BmsIrClient {
             .await
             .with_context(|| format!("failed to send {LABEL} request"))?;
         let status = response.status();
+        if let (Some(player_id), Some(game_token)) =
+            (body["player_id"].as_u64(), body["game_token"].as_str())
+        {
+            self.note_login(player_id, game_token, status);
+        }
         let retry_after = retry_after_header(&response);
         let encoding = response
             .headers()

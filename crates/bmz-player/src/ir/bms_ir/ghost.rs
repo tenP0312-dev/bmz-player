@@ -51,6 +51,7 @@ impl BmsIrClient {
             .send()
             .await
             .context("failed to request BMS-IR battle ghost")?;
+        self.note_login(player_id.trim(), game_token, response.status());
         if !response.status().is_success() {
             bail!("BMS-IR battle ghost request failed: {}", response.status());
         }

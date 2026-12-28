@@ -1,18 +1,22 @@
-use super::ir_site::{build_ir_notices_row, build_ir_site_section};
+use super::ir_site::{build_ir_notices_row, build_ir_site_tab, signed_in_account};
 use super::*;
+
+/// BMS-IR の枠の、このフレームの状態。BMS-IR fork: つなぐ IR は BMS-IR だけ。
+struct IrAccount {
+    index: usize,
+    provider: String,
+    base_url: String,
+    signed_in: bool,
+    /// サイトの設定などで 401 が返った。
+    rejected: bool,
+}
 
 pub(in crate::ui::profile_panel) fn build_profile_ir_section(
     ui: &mut egui::Ui,
     section: &mut ProfileSectionContext<'_>,
 ) {
-    let profile = &mut *section.profile;
     let unrestricted = section.unrestricted;
     let text = section.text;
-    let ir_login = &mut *section.ir_login;
-    let ir_device_key = &mut *section.ir_device_key;
-    let ir_manual = &mut *section.ir_manual;
-    let profile_root = section.profile_root;
-    let locale_is_ja = profile.ui.locale() == crate::i18n::AppLocale::Ja;
     SettingsSection::new(SettingsPage::Ir, tr!(text, "profile-ir-title"))
         .info(tr!(text, "profile-ir-title"), "settings-info-ir")
         .scope(tr!(text, "settings-scope-profile"))
@@ -21,382 +25,251 @@ pub(in crate::ui::profile_panel) fn build_profile_ir_section(
             if !unrestricted {
                 ui.disable();
             }
-            if profile.ir.normalize_builtin_providers() {
+            if section.profile.ir.normalize_builtin_providers() {
                 section.save_clicked = true;
             }
-            sync_ir_provider_roles(&mut profile.ir);
-            let primary_options: Vec<_> = profile
-                .ir
-                .providers
-                .iter()
-                .filter_map(|provider| {
-                    crate::ir::provider_key::configured_provider_key(provider).map(|provider_key| {
-                        (
-                            provider_key.to_string(),
-                            ir_primary_provider_label(provider, provider_key),
-                        )
-                    })
+            sync_ir_provider_roles(&mut section.profile.ir);
+            ui.horizontal_wrapped(|ui| {
+                for (tab, key) in [
+                    (IrTab::Account, "profile-ir-tab-account"),
+                    (IrTab::InGame, "profile-ir-tab-ingame"),
+                    (IrTab::Send, "profile-ir-tab-send"),
+                ] {
+                    ui.selectable_value(&mut section.ir_login.tab, tab, text.text(key));
+                }
+            });
+            ui.separator();
+            let Some(account) = ir_account(section) else { return };
+            match section.ir_login.tab {
+                IrTab::Account => build_account_tab(ui, section, &account),
+                IrTab::InGame => build_ingame_tab(ui, section, &account),
+                IrTab::Send => build_send_tab(ui, section, &account),
+            }
+        });
+}
+
+fn ir_account(section: &mut ProfileSectionContext<'_>) -> Option<IrAccount> {
+    let ir = &section.profile.ir;
+    let (index, provider) = ir
+        .providers
+        .iter()
+        .enumerate()
+        .find(|(_, provider)| crate::ir::bms_ir::is_bms_ir_config(provider))?;
+    let signed_in = crate::ir::provider_key::configured_provider_key(provider).is_some_and(|key| {
+        section.ir_login.is_signed_in(
+            index,
+            section.profile_root,
+            key,
+            &provider.base_url,
+            ir.credential_store,
+        )
+    });
+    Some(IrAccount {
+        index,
+        provider: provider.provider.clone(),
+        base_url: provider.base_url.clone(),
+        signed_in,
+        rejected: signed_in && section.ir_login.login_rejected(index),
+    })
+}
+
+fn build_account_tab(
+    ui: &mut egui::Ui,
+    section: &mut ProfileSectionContext<'_>,
+    account: &IrAccount,
+) {
+    let text = section.text;
+    let profile = &mut *section.profile;
+    let ir_login = &mut *section.ir_login;
+    let profile_root = section.profile_root;
+    if account.signed_in {
+        let account_id = profile.ir.providers[account.index].account_id.clone();
+        if account.rejected {
+            ui.colored_label(egui::Color32::YELLOW, tr!(text, "profile-ir-login-again"));
+            let form = ir_login.provider_form_mut(account.index);
+            if !form.id_prefilled {
+                form.id_prefilled = true;
+                if form.email.is_empty() {
+                    form.email = account_id;
+                }
+            }
+            build_ir_login_fields(ui, text, ir_login, account, profile_root);
+        } else {
+            let name = profile.ir.bms_ir_account_name().unwrap_or_default();
+            ui.label(tr!(text, "profile-ir-logged-in", "display_name" => name));
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(!ir_login.busy, egui::Button::new(tr!(text, "profile-ir-logout")))
+                .clicked()
+            {
+                let target =
+                    IrProviderUiTarget::new(account.provider.clone(), account.base_url.clone());
+                ir_login.pending_logout = Some((account.index, target));
+            }
+            ui.hyperlink_to(tr!(text, "profile-ir-open-site"), account.base_url.clone());
+        });
+    } else {
+        ui.small(tr!(text, "profile-ir-bms-ir-help"));
+        build_ir_login_fields(ui, text, ir_login, account, profile_root);
+        show_register_section(
+            ui,
+            text,
+            ir_login,
+            account.index,
+            profile_root,
+            &account.provider,
+            &account.base_url,
+            profile.ui.locale() == crate::i18n::AppLocale::Ja,
+        );
+    }
+    if let Some(message) = &ir_login.message
+        && message.matches(account.index, &account.provider, &account.base_url)
+        && (!account.signed_in || !message.ok)
+    {
+        let color = if message.ok { egui::Color32::LIGHT_GREEN } else { egui::Color32::LIGHT_RED };
+        ui.colored_label(color, message.text.clone());
+    }
+    ui.checkbox(&mut profile.ui.ir_connect_hint, tr!(text, "profile-ir-connect-hint"))
+        .info(tr!(text, "profile-ir-connect-hint"), "profile-ir-connect-hint-help");
+    egui::CollapsingHeader::new(tr!(text, "profile-ir-details")).id_salt("ir_details").show(
+        ui,
+        |ui| {
+            let store = &mut profile.ir.credential_store;
+            ui.label(tr!(text, "profile-ir-credential-store"));
+            egui::ComboBox::from_id_salt("profile_ir_credential_store")
+                .selected_text(match store {
+                    IrCredentialStoreConfig::File => tr!(text, "profile-ir-credential-file"),
+                    IrCredentialStoreConfig::Os => tr!(text, "profile-ir-credential-os"),
                 })
-                .collect();
-            let mut selected_primary = profile.ir.primary_provider.clone();
-            let selected_primary_text = primary_options
-                .iter()
-                .find(|(provider_key, _)| provider_key == &profile.ir.primary_provider)
-                .map(|(_, label)| label.clone())
-                .unwrap_or_else(|| {
-                    if profile.ir.primary_provider.is_empty() {
-                        tr!(text, "profile-ir-unset")
-                    } else {
-                        profile.ir.primary_provider.clone()
-                    }
-                });
-            egui::ComboBox::new("profile_primary_ir", tr!(text, "profile-ir-primary"))
-                .selected_text(selected_primary_text)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
-                        &mut selected_primary,
-                        String::new(),
-                        tr!(text, "profile-ir-unset"),
+                        store,
+                        IrCredentialStoreConfig::File,
+                        tr!(text, "profile-ir-credential-file"),
                     );
-                    for (provider_key, label) in &primary_options {
-                        ui.selectable_value(&mut selected_primary, provider_key.clone(), label);
-                    }
-                });
-            if selected_primary != profile.ir.primary_provider {
-                profile.ir.primary_provider = selected_primary;
-                sync_ir_provider_roles(&mut profile.ir);
-                section.save_clicked = true;
-            }
-            ui.checkbox(
-                &mut profile.ir.prefetch_global_ranking_on_score_submit,
-                tr!(text, "profile-ir-prefetch-global"),
-            );
-            egui::ComboBox::new(
-                "profile_ir_credential_store",
-                tr!(text, "profile-ir-credential-store"),
-            )
-            .selected_text(match profile.ir.credential_store {
-                IrCredentialStoreConfig::File => tr!(text, "profile-ir-credential-file"),
-                IrCredentialStoreConfig::Os => tr!(text, "profile-ir-credential-os"),
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut profile.ir.credential_store,
-                    IrCredentialStoreConfig::File,
-                    tr!(text, "profile-ir-credential-file"),
-                );
-                ui.selectable_value(
-                    &mut profile.ir.credential_store,
-                    IrCredentialStoreConfig::Os,
-                    tr!(text, "profile-ir-credential-os"),
-                );
-            });
-            ui.checkbox(
-                &mut profile.ir.prefetch_rival_ranking_on_score_submit,
-                tr!(text, "profile-ir-prefetch-rival"),
-            );
-            ui.checkbox(&mut profile.ui.ir_connect_hint, tr!(text, "profile-ir-connect-hint"))
-                .info(tr!(text, "profile-ir-connect-hint"), "profile-ir-connect-hint-help");
-            let mut remove_index = None;
-            let credential_store = profile.ir.credential_store;
-            for (index, provider) in profile.ir.providers.iter_mut().enumerate() {
-                ui.push_id(("ir_provider", index), |ui| {
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut provider.enabled, "");
-                        ui.label(tr!(text, "profile-ir-provider", "number" => index + 1));
-                        // Kept from upstream; no deletable provider exists in this fork.
-                        if index >= BUILTIN_IR_PROVIDER_COUNT
-                            && ui.button(tr!(text, "common-delete")).clicked()
-                        {
-                            remove_index = Some(index);
-                        }
-                    });
-                    let provider_key = crate::ir::provider_key::configured_provider_key(provider)
-                        .map(str::to_string);
-                    let logged_in = provider_key.as_deref().is_some_and(|key| {
-                        ir_login.is_signed_in(
-                            index,
-                            profile_root,
-                            key,
-                            &provider.base_url,
-                            credential_store,
-                        )
-                    });
-                    // BMS-IR fork: the only provider is BMS-IR with a fixed endpoint.
-                    ui.horizontal(|ui| {
-                        ui.label(tr!(text, "profile-ir-provider-kind"));
-                        ui.label(tr!(text, "profile-ir-provider-bms-ir"));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(tr!(text, "profile-ir-base-url"));
-                        ui.add_enabled(
-                            false,
-                            egui::TextEdit::singleline(&mut provider.base_url).desired_width(300.0),
-                        );
-                        ui.hyperlink_to(
-                            tr!(text, "profile-ir-open-browser"),
-                            provider.base_url.clone(),
-                        );
-                    });
-                    let row_target = IrProviderUiTarget::new(
-                        provider.provider.clone(),
-                        provider.base_url.clone(),
+                    ui.selectable_value(
+                        store,
+                        IrCredentialStoreConfig::Os,
+                        tr!(text, "profile-ir-credential-os"),
                     );
-                    let is_bms_ir = crate::ir::bms_ir::is_bms_ir_config(provider);
-                    let is_bokutachi = crate::ir::bokutachi::is_config(provider);
-                    if is_bokutachi {
-                        ui.small(tr!(text, "profile-ir-bokutachi-help"));
-                    }
-                    let is_rian = crate::ir::rian_ir::is_rian_ir_config(provider);
-                    if index >= BUILTIN_IR_PROVIDER_COUNT {
-                        let provider_key_text = provider_key
-                            .clone()
-                            .unwrap_or_else(|| tr!(text, "profile-ir-key-after-login"));
-                        ui.horizontal(|ui| {
-                            ui.label("Key");
-                            ui.monospace(&provider_key_text);
-                        });
-                    }
-                    if logged_in {
-                        let display_name = if !provider.account_display_name.trim().is_empty() {
-                            provider.account_display_name.trim()
-                        } else if !provider.account_id.trim().is_empty() {
-                            provider.account_id.trim()
-                        } else {
-                            provider_key.as_deref().unwrap_or_default()
-                        };
-                        ui.label(tr!(
-                            text,
-                            "profile-ir-logged-in",
-                            "display_name" => display_name,
-                        ));
-                        if is_bokutachi
-                            && ui
-                                .add_enabled(
-                                    !ir_login.busy,
-                                    egui::Button::new(tr!(text, "profile-ir-check-key")),
-                                )
-                                .clicked()
-                        {
-                            let loaded = crate::ir::credentials::load_credentials(
-                                profile_root,
-                                provider_key.as_deref().unwrap_or_default(),
-                                &provider.base_url,
-                            );
-                            match loaded {
-                                Ok(Some(credentials)) => {
-                                    ir_login.provider_form_mut(index).api_key =
-                                        credentials.access_token;
-                                    ir_login.start_login(
-                                        index,
-                                        profile_root.to_path_buf(),
-                                        provider.provider.clone(),
-                                        provider.base_url.clone(),
-                                    );
-                                }
-                                error => {
-                                    ir_login.message = Some(IrProviderUiMessage {
-                                        provider_index: Some(index),
-                                        target: row_target.clone(),
-                                        ok: false,
-                                        text: error
-                                            .err()
-                                            .map(|e| e.to_string())
-                                            .unwrap_or_else(|| tr!(text, "profile-ir-api-key")),
-                                    });
-                                }
-                            }
-                        }
-                        let label = if is_bokutachi {
-                            tr!(text, "profile-ir-delete-key")
-                        } else {
-                            tr!(text, "profile-ir-logout")
-                        };
-                        if ui.add_enabled(!ir_login.busy, egui::Button::new(label)).clicked() {
-                            ir_login.pending_logout = Some((index, row_target.clone()));
-                        }
-                    } else {
-                        let form = ir_login.provider_form_mut(index);
-                        if is_bokutachi {
-                            ui.horizontal(|ui| {
-                                ui.label(tr!(text, "profile-ir-api-key"));
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut form.api_key).password(true),
-                                );
-                            });
-                        } else {
-                            ui.horizontal(|ui| {
-                                ui.label(if is_rian || is_bms_ir {
-                                    tr!(text, "profile-ir-login-id")
-                                } else {
-                                    tr!(text, "profile-ir-email")
-                                });
-                                ui.text_edit_singleline(&mut form.email);
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(if is_bms_ir {
-                                    tr!(text, "profile-ir-game-token")
-                                } else {
-                                    tr!(text, "profile-ir-password")
-                                });
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut form.password).password(true),
-                                );
-                            });
-                        }
-                        if is_bms_ir {
-                            ui.small(tr!(text, "profile-ir-bms-ir-help"));
-                        }
-                        if is_bms_ir {
-                            show_register_section(
-                                ui,
-                                text,
-                                ir_login,
-                                index,
-                                profile_root,
-                                &provider.provider,
-                                &provider.base_url,
-                                locale_is_ja,
-                            );
-                        }
-                        let form = ir_login.provider_form_mut(index);
-                        let credentials_ready = if is_bokutachi {
-                            !form.api_key.trim().is_empty()
-                        } else {
-                            !form.email.is_empty() && !form.password.is_empty()
-                        };
-                        let can_login = !ir_login.busy
-                            && normalized_ir_base_url(&provider.base_url).is_some()
-                            && credentials_ready;
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(
-                                    can_login,
-                                    egui::Button::new(if is_bokutachi {
-                                        tr!(text, "profile-ir-validate-key")
-                                    } else {
-                                        tr!(text, "profile-ir-login")
-                                    }),
-                                )
-                                .clicked()
-                            {
-                                ir_login.start_login(
-                                    index,
-                                    profile_root.to_path_buf(),
-                                    provider.provider.clone(),
-                                    provider.base_url.clone(),
-                                );
-                            }
-                            let login_busy = ir_login.busy_form_index == Some(index)
-                                && ir_login.busy_target.as_ref().is_some_and(|target| {
-                                    target.matches(&provider.provider, &provider.base_url)
-                                });
-                            if login_busy {
-                                ui.spinner();
-                            }
-                        });
-                    }
-                    if let Some(message) = &ir_login.message
-                        && message.matches(index, &provider.provider, &provider.base_url)
-                        && (is_bokutachi || !logged_in || !message.ok)
-                    {
-                        let color = if message.ok {
-                            egui::Color32::LIGHT_GREEN
-                        } else {
-                            egui::Color32::LIGHT_RED
-                        };
-                        ui.colored_label(color, message.text.clone());
-                    }
-                    if logged_in {
-                        ui.horizontal(|ui| {
-                            let busy = ir_device_key.is_busy_for(
-                                index,
-                                provider_key.as_deref(),
-                                &provider.provider,
-                                &provider.base_url,
-                            );
-                            let can_rotate = !busy
-                                && !provider.base_url.is_empty()
-                                && provider_key.is_some()
-                                && !is_rian
-                                && !is_bokutachi
-                                && !is_bms_ir;
-                            if ui
-                                .add_enabled(
-                                    can_rotate,
-                                    egui::Button::new(tr!(text, "profile-ir-device-key-rotate")),
-                                )
-                                .clicked()
-                            {
-                                ir_device_key.start_rotate(
-                                    index,
-                                    profile_root.to_path_buf(),
-                                    provider.provider.clone(),
-                                    provider_key.clone().unwrap_or_default(),
-                                    provider.base_url.clone(),
-                                );
-                            }
-                            if busy {
-                                ui.spinner();
-                            }
-                        });
-                        if let Some(message) = &ir_device_key.message
-                            && message.matches(index, &provider.provider, &provider.base_url)
-                        {
-                            let color = if message.ok {
-                                egui::Color32::LIGHT_GREEN
-                            } else {
-                                egui::Color32::LIGHT_RED
-                            };
-                            ui.colored_label(color, message.text.clone());
-                        }
-                        egui::ComboBox::new(
-                            ("profile_ir_send_policy", index),
-                            tr!(text, "profile-ir-send-policy"),
-                        )
-                        .selected_text(ir_send_policy_label(provider.send_policy))
-                        .show_ui(ui, |ui| {
-                            for value in [
-                                IrSendPolicyConfig::UpdateScore,
-                                IrSendPolicyConfig::Always,
-                                IrSendPolicyConfig::CompleteSong,
-                            ] {
-                                ui.selectable_value(
-                                    &mut provider.send_policy,
-                                    value,
-                                    ir_send_policy_label(value),
-                                );
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(tr!(text, "profile-ir-last-login"));
-                            ui.monospace(format_optional_timestamp(provider.last_login_at));
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(tr!(text, "profile-ir-last-success"));
-                            ui.monospace(format_optional_timestamp(provider.last_success_at));
-                        });
-                    }
                 });
-            }
-            if let Some(index) = remove_index {
-                profile.ir.providers.remove(index);
-                ir_login.remove_provider_form(index);
-                ir_device_key.remove_provider(index);
-            }
+        },
+    );
+}
+
+/// ログイン欄。ログイン前と、ログイン情報を断られたときの入れ直しで使う。
+fn build_ir_login_fields(
+    ui: &mut egui::Ui,
+    text: Localizer,
+    ir_login: &mut IrLoginUiState,
+    account: &IrAccount,
+    profile_root: &Path,
+) {
+    let form = ir_login.provider_form_mut(account.index);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr!(text, "profile-ir-login-id"));
+        ui.text_edit_singleline(&mut form.email);
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr!(text, "profile-ir-game-token"));
+        ui.add(egui::TextEdit::singleline(&mut form.password).password(true));
+    });
+    let ready = !form.email.is_empty() && !form.password.is_empty();
+    let can_login = !ir_login.busy && normalized_ir_base_url(&account.base_url).is_some() && ready;
+    ui.horizontal(|ui| {
+        if ui.add_enabled(can_login, egui::Button::new(tr!(text, "profile-ir-login"))).clicked() {
+            ir_login.start_login(
+                account.index,
+                profile_root.to_path_buf(),
+                account.provider.clone(),
+                account.base_url.clone(),
+            );
+        }
+        let login_busy = ir_login.busy_form_index == Some(account.index)
+            && ir_login
+                .busy_target
+                .as_ref()
+                .is_some_and(|target| target.matches(&account.provider, &account.base_url));
+        if login_busy {
+            ui.spinner();
+        }
+    });
+}
+
+fn build_ingame_tab(
+    ui: &mut egui::Ui,
+    section: &mut ProfileSectionContext<'_>,
+    account: &IrAccount,
+) {
+    let text = section.text;
+    let ir = &mut section.profile.ir;
+    let ir_login = &mut *section.ir_login;
+    let site_account = signed_in_account(ir_login, ir, section.profile_root);
+    match site_account {
+        Some(site_account) if !account.rejected => {
             section.save_clicked |=
-                build_ir_notices_row(ui, text, ir_login, &mut profile.ir, profile_root);
-            section.save_clicked |= build_ir_site_section(
-                ui,
-                text,
-                ir_login,
-                &mut profile.ir,
-                profile_root,
-                unrestricted,
-            );
-            build_ir_bulk_operations(ui, &profile.ir, ir_manual, text);
+                build_ir_site_tab(ui, text, ir_login, ir, site_account, section.unrestricted);
+        }
+        _ => {
+            ui.label(if account.rejected {
+                tr!(text, "profile-ir-login-again")
+            } else {
+                tr!(text, "profile-ir-ingame-signed-out")
+            });
+            if ui.button(tr!(text, "profile-ir-open-account")).clicked() {
+                ir_login.tab = IrTab::Account;
+            }
+        }
+    }
+}
+
+fn build_send_tab(ui: &mut egui::Ui, section: &mut ProfileSectionContext<'_>, account: &IrAccount) {
+    let text = section.text;
+    let ir = &mut section.profile.ir;
+    let provider = &mut ir.providers[account.index];
+    // 前に provider を OFF にした人にだけ出す。勝手には ON に戻さない。
+    if !provider.enabled && !provider.provider_key.is_empty() {
+        ui.checkbox(&mut provider.enabled, tr!(text, "profile-ir-send-scores"));
+        ui.small(tr!(text, "profile-ir-send-scores-help"));
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr!(text, "profile-ir-send-policy"));
+        egui::ComboBox::from_id_salt("profile_ir_send_policy")
+            .selected_text(text.text(ir_send_policy_key(provider.send_policy)))
+            .width(ui.available_width().min(320.0))
+            .show_ui(ui, |ui| {
+                for value in [
+                    IrSendPolicyConfig::UpdateScore,
+                    IrSendPolicyConfig::Always,
+                    IrSendPolicyConfig::CompleteSong,
+                ] {
+                    ui.selectable_value(
+                        &mut provider.send_policy,
+                        value,
+                        text.text(ir_send_policy_key(value)),
+                    );
+                }
+            });
+    });
+    let last_success_at = provider.last_success_at;
+    ui.checkbox(
+        &mut ir.prefetch_global_ranking_on_score_submit,
+        tr!(text, "profile-ir-prefetch-global"),
+    );
+    ui.checkbox(
+        &mut ir.prefetch_rival_ranking_on_score_submit,
+        tr!(text, "profile-ir-prefetch-rival"),
+    );
+    section.save_clicked |=
+        build_ir_notices_row(ui, text, section.ir_login, ir, section.profile_root);
+    if account.signed_in {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!(text, "profile-ir-last-success"));
+            ui.monospace(format_optional_timestamp(last_success_at));
         });
+    }
+    build_ir_bulk_operations(ui, ir, section.ir_manual, text);
 }
 
 /// BMS-IR に新しく登録して、そのままログインする入力。ログインしていない間だけ出す。

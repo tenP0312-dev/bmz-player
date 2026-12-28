@@ -11,6 +11,7 @@ pub(crate) mod http_error;
 pub use http_error::IrModerationCode;
 pub(crate) mod folder_privacy;
 pub mod kaleid;
+pub(crate) mod login_rejection;
 pub mod manual;
 pub mod manual_job;
 pub mod nonstop_mix;

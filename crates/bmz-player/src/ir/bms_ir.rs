@@ -278,6 +278,7 @@ impl BmsIrClient {
             .send()
             .await
             .context("failed to send BMS-IR login request")?;
+        self.note_login(player_id, game_token, response.status());
         let decoded: BmsIrLoginResponse = decode_response(response, "BMS-IR login").await?;
         if !decoded.ok || decoded.player_id != player_id {
             bail!("BMS-IR login response did not confirm the requested player ID");
@@ -316,6 +317,7 @@ impl BmsIrClient {
             .send()
             .await
             .context("failed to send BMS-IR score request")?;
+        self.note_login(player_id, game_token, response.status());
         let decoded: IrSubmitResponse =
             decode_response(response, "BMS-IR score submission").await?;
         if !decoded.accepted {
@@ -344,6 +346,7 @@ impl BmsIrClient {
             .send()
             .await
             .context("failed to send BMS-IR course score request")?;
+        self.note_login(player_id, game_token, response.status());
         let decoded: Value = decode_response(response, "BMS-IR course score submission").await?;
         if decoded.get("accepted").and_then(Value::as_bool) != Some(true) {
             bail!("BMS-IR did not accept the course score");
@@ -575,7 +578,8 @@ impl BmsIrClient {
         payload: Value,
         label: &str,
     ) -> Result<T> {
-        let request = authenticated_fields_value(parse_player_id(player_id)?, game_token, payload)?;
+        let player_id = parse_player_id(player_id)?;
+        let request = authenticated_fields_value(player_id, game_token, payload)?;
         let endpoint = self.endpoint(path)?;
         const MAX_ATTEMPTS: usize = 3;
         for attempt in 0..MAX_ATTEMPTS {
@@ -595,6 +599,7 @@ impl BmsIrClient {
                     return Err(error).with_context(|| format!("failed to send {label} request"));
                 }
             };
+            self.note_login(player_id, game_token, response.status());
             match decode_response(response, label).await {
                 Ok(decoded) => return Ok(decoded),
                 Err(error) if attempt + 1 < MAX_ATTEMPTS => {
@@ -607,6 +612,16 @@ impl BmsIrClient {
             }
         }
         unreachable!("bounded BMS-IR retry loop always returns")
+    }
+
+    /// 認証情報を付けた要求の状態コードを覚える。401 なら画面が入れ直しを案内する。
+    fn note_login(&self, player_id: impl ToString, game_token: &str, status: StatusCode) {
+        crate::ir::login_rejection::note(
+            self.base_url.as_str(),
+            &player_id.to_string(),
+            game_token,
+            status.as_u16(),
+        );
     }
 
     fn endpoint(&self, path: &str) -> Result<Url> {

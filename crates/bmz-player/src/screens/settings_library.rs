@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::config::app_config::{AppConfig, LogLevel, ScreenshotFormat};
 use crate::config::profile_config::{IrSendPolicyConfig, ProfileConfig};
-use crate::i18n::{AppLocale, Localizer};
+use crate::i18n::{AppLocale, FluentArgs, Localizer};
 use crate::screens::select_model::SelectItem;
 use crate::screens::settings_model::{
     IrRegisterExtras, SettingsActionKind, SettingsActionRow, SettingsChoice, SettingsChoiceRow,
@@ -36,6 +36,8 @@ pub enum SettingsToggle {
     IrPrefetchGlobal,
     IrPrefetchRival,
     IrConnectHint,
+    /// Shown only while the send check of the BMS-IR slot is OFF.
+    IrSendScores,
 }
 
 /// Which config file a confirmed choice changed.
@@ -67,6 +69,7 @@ impl SettingsToggle {
             Self::IrPrefetchGlobal => "profile-ir-prefetch-global",
             Self::IrPrefetchRival => "profile-ir-prefetch-rival",
             Self::IrConnectHint => "profile-ir-connect-hint",
+            Self::IrSendScores => "profile-ir-send-scores",
         }
     }
 
@@ -83,6 +86,7 @@ impl SettingsToggle {
             Self::DiscordEnabled => "settings-discord-rich-presence-help",
             Self::DiscordSongDetails => "settings-info-discord-song-details",
             Self::IrConnectHint => "profile-ir-connect-hint-help",
+            Self::IrSendScores => "profile-ir-send-scores-help",
             _ => "settings-folder-toggle-help",
         }
     }
@@ -108,6 +112,11 @@ impl SettingsToggle {
             Self::IrPrefetchGlobal => profile.ir.prefetch_global_ranking_on_score_submit,
             Self::IrPrefetchRival => profile.ir.prefetch_rival_ranking_on_score_submit,
             Self::IrConnectHint => profile.ui.ir_connect_hint,
+            Self::IrSendScores => profile
+                .ir
+                .providers
+                .iter()
+                .any(|p| crate::ir::bms_ir::is_bms_ir_config(p) && p.enabled),
         }
     }
 
@@ -132,11 +141,17 @@ impl SettingsToggle {
             Self::IrPrefetchGlobal => profile.ir.prefetch_global_ranking_on_score_submit = value,
             Self::IrPrefetchRival => profile.ir.prefetch_rival_ranking_on_score_submit = value,
             Self::IrConnectHint => profile.ui.ir_connect_hint = value,
+            Self::IrSendScores => {
+                if let Some(provider) = bms_ir_provider_mut(profile) {
+                    provider.enabled = value;
+                }
+            }
         }
         match self {
             Self::IrPrefetchGlobal
             | Self::IrPrefetchRival
             | Self::IrConnectHint
+            | Self::IrSendScores
             | Self::DailyResult => ChangedConfig::Profile,
             _ => ChangedConfig::App,
         }
@@ -151,10 +166,10 @@ const LOG_LEVELS: [(LogLevel, &str); 5] = [
     (LogLevel::Error, "error"),
 ];
 
-const SEND_POLICIES: [(IrSendPolicyConfig, &str, &str); 3] = [
-    (IrSendPolicyConfig::UpdateScore, "update_score", "UPDATE SCORE"),
-    (IrSendPolicyConfig::Always, "always", "ALWAYS"),
-    (IrSendPolicyConfig::CompleteSong, "complete_song", "COMPLETE SONG"),
+const SEND_POLICIES: [(IrSendPolicyConfig, &str); 3] = [
+    (IrSendPolicyConfig::UpdateScore, "update_score"),
+    (IrSendPolicyConfig::Always, "always"),
+    (IrSendPolicyConfig::CompleteSong, "complete_song"),
 ];
 
 /// The BMS-IR provider is the fork's only IR slot.
@@ -223,7 +238,7 @@ pub fn apply_choice_to_config(
             Some(ChangedConfig::Profile)
         }
         SettingsChoiceTarget::IrSendPolicy => {
-            let policy = SEND_POLICIES.iter().find(|(_, name, _)| *name == key)?.0;
+            let policy = SEND_POLICIES.iter().find(|(_, name)| *name == key)?.0;
             let provider = bms_ir_provider_mut(profile)?;
             (provider.send_policy != policy).then(|| provider.send_policy = policy)?;
             Some(ChangedConfig::Profile)
@@ -451,13 +466,61 @@ pub fn ir_folder_items(
 ) -> Vec<SelectItem> {
     let text = Localizer::new(locale);
     let mut items = Vec::new();
-    // The only provider is BMS-IR. Without its config there is no policy to edit.
-    if let Some(provider) =
-        profile.ir.providers.iter().find(|provider| crate::ir::bms_ir::is_bms_ir_config(provider))
-    {
-        let choices =
-            SEND_POLICIES.iter().map(|(_, key, label)| SettingsChoice::new(*key, *label)).collect();
-        let current = SEND_POLICIES.iter().position(|(policy, ..)| *policy == provider.send_policy);
+    // Same order as the three tabs of the BMZ menu: account, in game, sending.
+    let provider =
+        profile.ir.providers.iter().find(|provider| crate::ir::bms_ir::is_bms_ir_config(provider));
+    if let Some(provider) = provider {
+        // Login: the id and the game token are typed with the on-screen keyboard.
+        // The token is never shown, only whether one is typed.
+        let signed_in = !provider.provider_key.is_empty() && !provider.account_id.is_empty();
+        let account = profile.ir.bms_ir_account_name().unwrap_or_default();
+        if signed_in && !extras.ir_login_rejected {
+            let mut args = FluentArgs::new();
+            args.set("display_name", account);
+            items.push(text_row(
+                text,
+                SettingsActionKind::IrOpenSite,
+                "profile-ir-open-site",
+                "settings-ir-open-site-help",
+                text.format("profile-ir-logged-in", &args),
+            ));
+        } else {
+            items.push(text_row(
+                text,
+                SettingsActionKind::IrSetId,
+                "profile-ir-login-id",
+                "settings-ir-login-id-help",
+                extras.ir_login_id.clone(),
+            ));
+            items.push(text_row(
+                text,
+                SettingsActionKind::IrSetToken,
+                "profile-ir-game-token",
+                "settings-ir-game-token-help",
+                if extras.ir_token_typed { "********".to_string() } else { String::new() },
+            ));
+            items.push(text_row(
+                text,
+                SettingsActionKind::IrLogin,
+                "profile-ir-login",
+                "settings-ir-login-help",
+                if signed_in { text.text("profile-ir-login-again") } else { String::new() },
+            ));
+            if !signed_in {
+                items.extend(ir_register_rows(text, &extras.ir_register));
+            }
+        }
+    }
+    items.push(toggle_row(text, SettingsToggle::IrConnectHint, app, profile));
+    if let Some(provider) = provider {
+        if !provider.enabled && !provider.provider_key.is_empty() {
+            items.push(toggle_row(text, SettingsToggle::IrSendScores, app, profile));
+        }
+        let choices = SEND_POLICIES
+            .iter()
+            .map(|(policy, key)| SettingsChoice::new(*key, text.text(ir_send_policy_key(*policy))))
+            .collect();
+        let current = SEND_POLICIES.iter().position(|(policy, _)| *policy == provider.send_policy);
         items.push(choice_row(
             SettingsChoiceTarget::IrSendPolicy,
             text.text("profile-ir-send-policy"),
@@ -465,43 +528,18 @@ pub fn ir_folder_items(
             choices,
             current.unwrap_or(0),
         ));
-        // Login: the id and the game token are typed with the on-screen keyboard.
-        // The token is never shown, only whether one is typed.
-        let signed_in = !provider.provider_key.is_empty() && !provider.account_id.is_empty();
-        let account = if provider.account_display_name.trim().is_empty() {
-            provider.account_id.clone()
-        } else {
-            provider.account_display_name.clone()
-        };
-        items.push(text_row(
-            text,
-            SettingsActionKind::IrSetId,
-            "profile-ir-login-id",
-            "settings-ir-login-id-help",
-            extras.ir_login_id.clone(),
-        ));
-        items.push(text_row(
-            text,
-            SettingsActionKind::IrSetToken,
-            "profile-ir-game-token",
-            "settings-ir-game-token-help",
-            if extras.ir_token_typed { "********".to_string() } else { String::new() },
-        ));
-        items.push(text_row(
-            text,
-            SettingsActionKind::IrLogin,
-            "profile-ir-login",
-            "settings-ir-login-help",
-            if signed_in { account } else { String::new() },
-        ));
-        if !signed_in {
-            items.extend(ir_register_rows(text, &extras.ir_register));
-        }
     }
     items.push(toggle_row(text, SettingsToggle::IrPrefetchGlobal, app, profile));
     items.push(toggle_row(text, SettingsToggle::IrPrefetchRival, app, profile));
-    items.push(toggle_row(text, SettingsToggle::IrConnectHint, app, profile));
     items
+}
+
+fn ir_send_policy_key(policy: IrSendPolicyConfig) -> &'static str {
+    match policy {
+        IrSendPolicyConfig::UpdateScore => "profile-ir-send-policy-update-score",
+        IrSendPolicyConfig::Always => "profile-ir-send-policy-always",
+        IrSendPolicyConfig::CompleteSong => "profile-ir-send-policy-complete-song",
+    }
 }
 
 /// Rows to register a new BMS-IR account from the controller. Passwords are never shown.
@@ -923,9 +961,12 @@ mod tests {
         assert_eq!(
             ir.len(),
             13,
-            "send policy, id, token, login, six register rows, two prefetch toggles, the hint"
+            "id, token, login, six register rows, the hint, send policy, two prefetch toggles"
         );
-        assert_eq!(choices(&ir)[0].value_text(), "ALWAYS");
+        assert_eq!(
+            choices(&ir).iter().map(|row| row.value_text()).find(|value| value == "Every play"),
+            Some("Every play".into())
+        );
         assert_eq!(
             apply_choice_to_config(
                 &mut app,
@@ -976,7 +1017,45 @@ mod tests {
         profile.ir.providers[0].provider_key = "bms-ir".into();
         profile.ir.providers[0].account_id = "42".into();
         profile.ir.providers[0].account_display_name = "Taro".into();
-        assert_eq!(rows(&extras, &profile)[2].1, "Taro", "the login row shows the account");
+        let logged_in = rows(&extras, &profile);
+        assert_eq!(logged_in.len(), 1, "no login or register rows once logged in");
+        assert_eq!(logged_in[0].0, SettingsActionKind::IrOpenSite);
+        assert!(logged_in[0].1.contains("Taro"), "{}", logged_in[0].1);
+
+        extras.ir_login_rejected = true;
+        let rejected = rows(&extras, &profile);
+        assert_eq!(
+            rejected.iter().map(|row| row.0).collect::<Vec<_>>(),
+            [
+                SettingsActionKind::IrSetId,
+                SettingsActionKind::IrSetToken,
+                SettingsActionKind::IrLogin
+            ]
+        );
+        assert_eq!(rejected[2].1, "Please log in again.");
+    }
+
+    #[test]
+    fn send_toggle_appears_only_while_sending_is_off() {
+        let (mut app, mut profile) = configs();
+        profile.ir.providers = vec![crate::config::profile_config::IrProviderConfig::bms_ir()];
+        let extras = SettingsFolderExtras::EMPTY;
+        let target = SettingsChoiceTarget::Toggle(SettingsToggle::IrSendScores);
+        let shown = |app: &AppConfig, profile: &ProfileConfig| {
+            choices(&ir_folder_items(AppLocale::En, app, profile, &extras))
+                .iter()
+                .any(|row| row.target == target)
+        };
+        assert!(!shown(&app, &profile), "never logged in");
+        profile.ir.providers[0].provider_key = "bms-ir".into();
+        profile.ir.providers[0].account_id = "42".into();
+        assert!(shown(&app, &profile));
+        assert_eq!(
+            apply_choice_to_config(&mut app, &mut profile, target, "on"),
+            Some(ChangedConfig::Profile)
+        );
+        assert!(profile.ir.providers[0].enabled);
+        assert!(!shown(&app, &profile));
     }
 
     #[test]

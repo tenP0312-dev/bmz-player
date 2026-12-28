@@ -237,6 +237,17 @@ impl WinitApp {
                 self.start_settings_ir_login();
                 return;
             }
+            SettingsActionKind::IrOpenSite => {
+                let url = crate::ir::bms_ir::BMS_IR_DEFAULT_BASE_URL.to_string();
+                self.open_url_from_window(url, |app, result| {
+                    if let Err(error) = result {
+                        tracing::warn!(%error, "failed to open the BMS-IR site");
+                        let text = Localizer::new(app.boot.profile_config.ui.locale());
+                        app.show_left_overlay_toast(text.text("toast-primary-ir-open-failed"));
+                    }
+                });
+                return;
+            }
             SettingsActionKind::OpenDataMigration => {
                 if let Some(egui) = self.ui.egui.as_mut() {
                     egui.open_data_migration();
@@ -325,6 +336,10 @@ impl WinitApp {
             gamepads,
             ir_login_id: self.ui.text_input.ir_login_id.clone(),
             ir_token_typed: !self.ui.text_input.ir_login_token.is_empty(),
+            ir_login_rejected: crate::ir::login_rejection::profile_rejected(
+                &self.boot.profile_config.ir,
+                &self.boot.profile_paths.root_dir,
+            ),
             ir_register: self
                 .ui
                 .egui
@@ -452,6 +467,7 @@ pub(super) fn apply_gamepad_assignment_action(
         | SettingsActionKind::IrSetId
         | SettingsActionKind::IrSetToken
         | SettingsActionKind::IrLogin
+        | SettingsActionKind::IrOpenSite
         | SettingsActionKind::IrRegName
         | SettingsActionKind::IrRegPassword
         | SettingsActionKind::IrRegConfirm

@@ -125,6 +125,7 @@ impl BmsIrClient {
             .send()
             .await
             .map_err(|_| SiteSettingsError::Network)?;
+        self.note_login(player_id, game_token, response.status());
         let status = response.status().as_u16();
         let retry_after_seconds =
             retry_after_header(&response).as_deref().and_then(parse_retry_after_seconds);

@@ -288,24 +288,12 @@ pub(in crate::ui) fn system_sound_path_row(
     });
 }
 
-pub(in crate::ui) fn ir_send_policy_label(value: IrSendPolicyConfig) -> &'static str {
+/// 「送るタイミング」の選択肢の文言キー。
+pub(in crate::ui) fn ir_send_policy_key(value: IrSendPolicyConfig) -> &'static str {
     match value {
-        IrSendPolicyConfig::UpdateScore => "UPDATE SCORE",
-        IrSendPolicyConfig::Always => "ALWAYS",
-        IrSendPolicyConfig::CompleteSong => "COMPLETE SONG",
-    }
-}
-
-pub(in crate::ui) fn ir_primary_provider_label(
-    provider: &IrProviderConfig,
-    provider_key: &str,
-) -> String {
-    let label = if crate::ir::bokutachi::is_config(provider) { "Bokutachi" } else { provider_key };
-    let account = provider.account_display_name.trim();
-    if account.is_empty() {
-        format!("{label} ({})", provider.base_url)
-    } else {
-        format!("{label} - {account} ({})", provider.base_url)
+        IrSendPolicyConfig::UpdateScore => "profile-ir-send-policy-update-score",
+        IrSendPolicyConfig::Always => "profile-ir-send-policy-always",
+        IrSendPolicyConfig::CompleteSong => "profile-ir-send-policy-complete-song",
     }
 }
 

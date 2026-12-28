@@ -2,7 +2,7 @@ use super::*;
 
 impl EguiLayer {
     pub(crate) fn profile_operations_busy(&self) -> bool {
-        self.ir_login.busy || self.ir_device_key.receiver.is_some() || self.course_editor_visible()
+        self.ir_login.busy || self.course_editor_visible()
     }
 
     pub(crate) fn set_profile_change_available(&mut self, available: bool) {
@@ -18,7 +18,6 @@ impl EguiLayer {
 
     pub(crate) fn reset_for_profile(&mut self, profile: &ProfileConfig) {
         self.ir_login = IrLoginUiState::default();
-        self.ir_device_key = IrDeviceKeyUiState::default();
         self.ir_manual.reset();
         self.key_config = EguiKeyConfigUiState::default();
         self.skin_ui_path_cache = SkinUiPathCache::default();

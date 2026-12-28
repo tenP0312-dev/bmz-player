@@ -43,6 +43,9 @@ pub struct SkinDocument {
     /// KEY4 steps through them instead of the previous gauge.
     #[serde(default, rename = "bmzSkinProfiles")]
     pub bmz_skin_profiles: bool,
+    /// BMZ select extension: the TARGET list goes on with every selectable rival by name.
+    #[serde(default, rename = "bmzTargetRivals")]
+    pub bmz_target_rivals: bool,
     /// BMZ play extension: screen-space black-to-clear entry fade in milliseconds.
     /// Scene elapsed time is used; seamless retries skip the fade.
     #[serde(default, rename = "bmzPlayFadein")]

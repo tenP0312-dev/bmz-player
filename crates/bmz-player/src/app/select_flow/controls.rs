@@ -1076,6 +1076,10 @@ impl WinitApp {
     }
 
     pub(super) fn apply_target_option_cycle(&mut self, cycle: TargetCycle) {
+        if self.select_skin_lists_rival_targets() {
+            self.step_target_list(cycle == TargetCycle::Next);
+            return;
+        }
         self.select.target_option = match cycle {
             TargetCycle::Previous => self.select.target_option.cycle_prev(),
             TargetCycle::Next => self.select.target_option.cycle(),

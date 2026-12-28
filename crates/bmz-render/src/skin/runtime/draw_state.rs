@@ -68,6 +68,9 @@ pub struct SkinDrawState {
     pub random_lane_refs: [u8; SKIN_RANDOM_LANE_REF_COUNT],
     pub select_battle: Option<std::sync::Arc<crate::scene::SelectBattleSnapshot>>,
     pub select_skin_profiles: Option<std::sync::Arc<crate::scene::SelectSkinProfilesSnapshot>>,
+    /// Fixed part of the TARGET list row, used with `select_target_rivals`.
+    pub select_target_row: usize,
+    pub select_target_rivals: Option<std::sync::Arc<crate::scene::SelectTargetRivalsSnapshot>>,
     pub select_battle_lane_refs: [u8; SKIN_RANDOM_LANE_REF_COUNT],
     /// 現在対象の譜面にLNが含まれるか。Noneは譜面未選択・未確定。
     pub chart_has_long_notes: Option<bool>,
@@ -629,6 +632,8 @@ impl Default for SkinDrawState {
             random_lane_refs: [0; SKIN_RANDOM_LANE_REF_COUNT],
             select_battle: None,
             select_skin_profiles: None,
+            select_target_row: 0,
+            select_target_rivals: None,
             select_battle_lane_refs: [0; SKIN_RANDOM_LANE_REF_COUNT],
             chart_has_long_notes: None,
             result_ln_mode_index: None,

@@ -68,6 +68,7 @@ pub fn sample_select_scene() -> AppSceneSnapshot {
         selected_title: "Sample BMS".to_string(),
         battle: None,
         skin_profiles: None,
+        target_rivals: None,
         hispeed: 2.0,
         hispeed_mode_index: 0,
         base_hispeed_index: 0,

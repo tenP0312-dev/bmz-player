@@ -70,3 +70,29 @@ fn skin_profiles_reach_numbers_and_texts_only_when_present() {
     assert_eq!(text(SKIN_TEXT_BMZ_SKIN_PROFILE_1), "SCORE");
     assert_eq!(text(SKIN_TEXT_BMZ_SKIN_PROFILE_6), "");
 }
+
+#[test]
+fn target_list_goes_on_with_the_rivals_only_when_present() {
+    let text_state = SkinTextState { target: "RANK_AAA", ..Default::default() };
+    let mut state = SkinDrawState {
+        select_screen: true,
+        select_target_row: target_list_row("RANK_AAA"),
+        ..Default::default()
+    };
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_TARGET_LIST_INDEX, &state), None);
+    assert_eq!(skin_main_state_text(3, Some(&state), &text_state), "RANK AAA");
+    let rivals = |active| {
+        Some(std::sync::Arc::new(crate::scene::SelectTargetRivalsSnapshot {
+            names: vec!["ALPHA".into(), "BETA".into()],
+            active,
+        }))
+    };
+    state.select_target_rivals = rivals(None);
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_TARGET_LIST_INDEX, &state), Some(5));
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_TARGET_LIST_COUNT, &state), Some(15));
+    assert_eq!(skin_main_state_text(210, Some(&state), &text_state), "RANK MAX-");
+    state.select_target_rivals = rivals(Some(1));
+    assert_eq!(skin_state_number(SKIN_REF_BMZ_TARGET_LIST_INDEX, &state), Some(14));
+    let text = |id| skin_main_state_text(id, Some(&state), &text_state);
+    assert_eq!([text(3), text(209), text(210)], ["BETA", "ALPHA", "NO TARGET"]);
+}

@@ -10,6 +10,65 @@ impl WinitApp {
         self.renderer.select_skin_document().is_some_and(|document| document.bmz_skin_profiles)
     }
 
+    pub(super) fn select_skin_lists_rival_targets(&self) -> bool {
+        self.renderer.select_skin_document().is_some_and(|document| document.bmz_target_rivals)
+    }
+
+    /// TARGET の一覧に続ける、選べるライバルの id。
+    fn target_list_rivals(&self) -> (Vec<String>, Option<usize>) {
+        let ids = crate::screens::select_ir::selectable_rival_ids(&self.boot.profile_config);
+        let active = self.boot.profile_config.rival.active_rival.trim();
+        let index = ids.iter().position(|id| id == active);
+        (ids, index)
+    }
+
+    pub(super) fn select_target_rivals_snapshot(
+        &self,
+    ) -> Option<Arc<bmz_render::scene::SelectTargetRivalsSnapshot>> {
+        self.select_skin_lists_rival_targets().then(|| {
+            let (ids, active) = self.target_list_rivals();
+            let entries = &self.boot.profile_config.rival.entries;
+            let names = ids
+                .into_iter()
+                .map(|id| match entries.iter().find(|entry| entry.id == id) {
+                    Some(entry) if !entry.display_name.is_empty() => entry.display_name.clone(),
+                    _ => id,
+                })
+                .collect();
+            Arc::new(bmz_render::scene::SelectTargetRivalsSnapshot { names, active })
+        })
+    }
+
+    /// 固定の目標とライバルを1つの一覧として進める。ライバルは7キーの選択と同じ相手で、
+    /// 固定の目標へ戻ると解除する。相手のスコアがない曲では RIVAL NEXT と比べる。
+    pub(super) fn step_target_list(&mut self, forward: bool) {
+        use crate::select_options::TargetListRow;
+        let (ids, active) = self.target_list_rivals();
+        let row = active.map_or(TargetListRow::Fixed(self.select.target_option), |index| {
+            TargetListRow::Rival(index)
+        });
+        let (option, rival) = match row.step(ids.len(), forward) {
+            TargetListRow::Fixed(option) => (option, String::new()),
+            TargetListRow::Rival(index) => (TargetOption::RivalNext, ids[index].clone()),
+        };
+        self.select.target_option = option;
+        if active.is_some() || !rival.is_empty() {
+            self.boot.profile_config.rival.active_rival = rival;
+            self.boot.profile_config.updated_at = now_unix_seconds();
+            self.queue_profile_config_save("target rival");
+            let target = crate::screens::select_ir::SelectRivalFetchTarget::from_profile(
+                &self.boot.profile_config,
+            );
+            self.select.select_ir.update_rival(target, &self.boot.profile_paths.root_dir);
+            self.update_local_rival();
+        }
+        tracing::info!(
+            target = self.select.target_option.as_str(),
+            rival = %self.boot.profile_config.rival.active_rival,
+            "target list changed"
+        );
+    }
+
     /// 選択中の曲で使うプレイスキンの設定枠。曲以外の行では7K。
     fn selected_play_skin_target(&self) -> crate::ui::Lr2SkinTarget {
         let session = self.select.session_mode;

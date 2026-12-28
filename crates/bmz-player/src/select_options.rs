@@ -223,6 +223,34 @@ pub enum TargetOption {
     RivalIndex(u8),
 }
 
+/// A row of the TARGET list that goes on with the selectable rivals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TargetListRow {
+    Fixed(TargetOption),
+    /// 0-based.
+    Rival(usize),
+}
+
+impl TargetListRow {
+    /// Steps through the fixed targets, then the rivals, wrapping around.
+    pub(crate) fn step(self, rivals: usize, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Fixed(TargetOption::RivalNext | TargetOption::RivalIndex(_)), true)
+                if rivals > 0 =>
+            {
+                Self::Rival(0)
+            }
+            (Self::Fixed(TargetOption::None), false) if rivals > 0 => Self::Rival(rivals - 1),
+            (Self::Fixed(option), true) => Self::Fixed(option.cycle()),
+            (Self::Fixed(option), false) => Self::Fixed(option.cycle_prev()),
+            (Self::Rival(index), true) if index + 1 < rivals => Self::Rival(index + 1),
+            (Self::Rival(_), true) => Self::Fixed(TargetOption::None),
+            (Self::Rival(0), false) => Self::Fixed(TargetOption::RivalNext),
+            (Self::Rival(index), false) => Self::Rival(index - 1),
+        }
+    }
+}
+
 impl TargetOption {
     pub fn cycle(self) -> Self {
         match self {
@@ -594,6 +622,29 @@ mod rival_target_tests {
         );
         assert_eq!(TargetOption::RivalTop.target_ex_score_with_best(1000, Some(1500)), None);
         assert_eq!(TargetOption::Max.target_ex_score_with_best(1000, Some(1)), Some(2000));
+    }
+
+    #[test]
+    fn target_list_steps_through_every_rival_and_back() {
+        let start = TargetListRow::Fixed(TargetOption::None);
+        for (rivals, len) in [(0, 13), (3, 16)] {
+            for forward in [true, false] {
+                let mut row = start;
+                let mut seen = Vec::new();
+                for _ in 0..len {
+                    assert!(!seen.contains(&row));
+                    seen.push(row);
+                    let next = row.step(rivals, forward);
+                    assert_eq!(next.step(rivals, !forward), row);
+                    row = next;
+                }
+                assert_eq!(row, start);
+                assert_eq!(
+                    seen.iter().filter(|row| matches!(row, TargetListRow::Rival(_))).count(),
+                    rivals
+                );
+            }
+        }
     }
 
     #[test]

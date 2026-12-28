@@ -325,6 +325,7 @@ impl WinitApp {
             },
             battle: self.select_battle_preview(&battle_choices),
             skin_profiles: self.select_skin_profiles_snapshot(),
+            target_rivals: self.select_target_rivals_snapshot(),
             selected_title: if self.select.ir_battle.active {
                 battle_choices
                     .get(self.select.ir_battle.cursor)

@@ -550,6 +550,9 @@ pub const SKIN_REF_BMZ_LN_PRESS_JUDGE_2P: i32 = 20_741;
 /// Number of profiles, and the active one (1-based, 0 = none).
 pub const SKIN_REF_BMZ_SKIN_PROFILE_COUNT: i32 = 20_760;
 pub const SKIN_REF_BMZ_SKIN_PROFILE_INDEX: i32 = 20_761;
+/// 0-based row of the TARGET list that ends with the rivals, and its number of rows.
+pub const SKIN_REF_BMZ_TARGET_LIST_INDEX: i32 = 20_770;
+pub const SKIN_REF_BMZ_TARGET_LIST_COUNT: i32 = 20_771;
 /// Name of the active profile, then the names of profiles 1..=6.
 pub const SKIN_TEXT_BMZ_SKIN_PROFILE: i32 = 20_760;
 pub const SKIN_TEXT_BMZ_SKIN_PROFILE_1: i32 = 20_761;

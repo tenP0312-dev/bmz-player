@@ -24,6 +24,34 @@ pub(super) fn select_target_name_by_offset(target: &str, offset: i32) -> String 
     SELECT_TARGET_NAMES[shifted].to_string()
 }
 
+/// Row of a fixed target in the TARGET list. `RIVAL_n` has no row of its own.
+pub(super) fn target_list_row(target: &str) -> usize {
+    match select_rival_index(target) {
+        Some(_) => SELECT_TARGET_NAMES.len() - 1,
+        None => select_target_index_for_name(target).unwrap_or(0),
+    }
+}
+
+/// The TARGET list of `bmzTargetRivals` skins: the fixed targets, then the rivals.
+pub(super) fn target_list_len(state: &SkinDrawState) -> Option<usize> {
+    Some(SELECT_TARGET_NAMES.len() + state.select_target_rivals.as_ref()?.names.len())
+}
+
+pub(super) fn target_list_index(state: &SkinDrawState) -> Option<usize> {
+    let rivals = state.select_target_rivals.as_ref()?;
+    Some(rivals.active.map_or(state.select_target_row, |index| SELECT_TARGET_NAMES.len() + index))
+}
+
+pub(super) fn target_list_name(state: &SkinDrawState, offset: i32) -> Option<String> {
+    let len = target_list_len(state)? as i32;
+    let row = (target_list_index(state)? as i32 + offset).rem_euclid(len) as usize;
+    let rivals = &state.select_target_rivals.as_ref()?.names;
+    Some(match SELECT_TARGET_NAMES.get(row) {
+        Some(name) => name.to_string(),
+        None => rivals.get(row - SELECT_TARGET_NAMES.len()).cloned().unwrap_or_default(),
+    })
+}
+
 pub(super) fn select_target_index_for_name(target: &str) -> Option<usize> {
     SELECT_TARGET_IDS.iter().position(|id| *id == target).or(match target {
         "RIVAL" => Some(11),

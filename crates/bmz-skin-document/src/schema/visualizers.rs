@@ -30,6 +30,18 @@ pub enum SkinGraphDistribution {
     CurrentFolderScoreRank,
 }
 
+/// Which segments of a `distribution` graph are drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SkinGraphSegments {
+    #[default]
+    All,
+    /// Only the segment that contains the selected chart.
+    Selected,
+    /// Every segment except the one that contains the selected chart.
+    Others,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SkinGraphLabelsDef {
     #[serde(deserialize_with = "deserialize_skin_id")]
@@ -84,6 +96,11 @@ pub struct SkinGraphDef {
     pub distribution: Option<SkinGraphDistribution>,
     #[serde(default)]
     pub labels: Option<SkinGraphLabelsDef>,
+    #[serde(default)]
+    pub segments: SkinGraphSegments,
+    /// Canvas pixels added on every side of each segment of a `distribution` graph.
+    #[serde(default)]
+    pub outset: i32,
     /// Lua `value = function()` から変換した fill 比率式 (0.0–1.0)。空なら `graph_type` を使う。
     #[serde(default)]
     pub value_expr: String,

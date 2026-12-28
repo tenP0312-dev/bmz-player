@@ -659,6 +659,8 @@ fn graph_fill_dimensions_scales_lua_chart_graph_by_dst_multiplier() {
         graph_type: 0,
         distribution: None,
         labels: None,
+        segments: SkinGraphSegments::All,
+        outset: 0,
         is_ref_num: false,
     };
     let state = SkinDrawState {

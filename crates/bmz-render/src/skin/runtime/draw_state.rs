@@ -369,6 +369,8 @@ pub struct SkinDrawState {
     pub note_judge_window: Option<bmz_gameplay::judge::model::JudgeWindow>,
     /// 選択中曲のベストEXスコア。
     pub select_ex_score: Option<u32>,
+    /// False when only the clear lamp of the selected chart is recorded.
+    pub select_numeric_score_available: bool,
     /// 選択中曲のリプレイスロット有無。
     pub select_replay_slots: [bool; 4],
     /// 選択中リプレイスロット。Noneなら未選択。
@@ -800,6 +802,7 @@ impl Default for SkinDrawState {
             judge_rank: None,
             note_judge_window: None,
             select_ex_score: None,
+            select_numeric_score_available: false,
             select_replay_slots: [false; 4],
             select_replay_index: None,
             select_clear_index: 0,

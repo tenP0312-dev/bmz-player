@@ -229,6 +229,10 @@ pub(super) fn select_row_trophy_index(row: &SelectRowSnapshot) -> Option<usize> 
     row.achieved_trophy_names.iter().filter_map(|name| medal_index(name)).max()
 }
 
+/// BMZ extensions of the songlist `label` slots, after 0=LN 1=random 2=mine 3=CN 4=HCN.
+pub(super) const SELECT_ROW_LABEL_HLN: usize = 5;
+pub(super) const SELECT_ROW_LABEL_BGA: usize = 6;
+
 pub(super) fn select_row_label_indices(
     row: &SelectRowSnapshot,
     undefined_ln_mode: usize,
@@ -244,13 +248,17 @@ pub(super) fn select_row_label_indices(
         if bits & SKIN_SOURCE_LN_DEFINED_HCN_BIT != 0 {
             mode = 2;
         }
-        indices.push([0, 3, 4][mode]);
+        let hln = mode == 0 && bits & SKIN_SOURCE_LN_DEFINED_HLN_BIT != 0;
+        indices.push(if hln { SELECT_ROW_LABEL_HLN } else { [0, 3, 4][mode] });
     }
     if row.has_mines {
         indices.push(2);
     }
     if row.has_random {
         indices.push(1);
+    }
+    if row.has_bga {
+        indices.push(SELECT_ROW_LABEL_BGA);
     }
     indices
 }

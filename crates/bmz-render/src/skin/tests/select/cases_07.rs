@@ -1258,3 +1258,60 @@ fn current_folder_distribution_text_uses_the_lower_edge() {
     assert!(approx_eq(style.max_width, 0.23));
     assert_eq!(style.color, Color::rgba(0.0, 0.0, 0.0, 128.0 / 255.0));
 }
+
+#[test]
+fn distribution_segments_pick_the_band_of_the_selected_chart() {
+    let graph = |id: &str, kind: &str, segments: &str, outset: i32| {
+        serde_json::json!({"id": id, "src": "colors", "w": 11, "h": 1, "divx": 11,
+            "distribution": kind, "angle": 1, "segments": segments, "outset": outset})
+    };
+    let document: SkinDocument = serde_json::from_value(serde_json::json!({
+        "type": 5, "w": 100, "h": 100,
+        "graph": [
+            graph("others", "currentFolderLamp", "others", 0),
+            graph("edge", "currentFolderLamp", "selected", 2),
+            graph("rank", "currentFolderScoreRank", "selected", 0)
+        ],
+        "destination": [
+            {"id": "others", "dst": [{"x": 10, "y": 0, "w": 10, "h": 100}]},
+            {"id": "edge", "dst": [{"x": 10, "y": 0, "w": 10, "h": 100}]},
+            {"id": "rank", "dst": [{"x": 30, "y": 100, "w": 10, "h": -100}]}
+        ]
+    }))
+    .unwrap();
+    let sources = mock_source("colors", 11.0, 1.0);
+    let drawn = |snapshot: &SelectSnapshot| -> Vec<(i32, Rect)> {
+        document
+            .select_render_items(&sources, snapshot)
+            .iter()
+            .map(|item| {
+                let SkinRenderItem::Image { rect, uv, .. } = item else { panic!("{item:?}") };
+                ((uv.x * 11.0).round() as i32, *rect)
+            })
+            .collect()
+    };
+    // Hard clear (6): 20%, clear (5): 30%, no play: 50%. AA (7): 20%, A (6): 30%, none: 50%.
+    let mut snapshot = SelectSnapshot {
+        current_folder_lamp_counts: Some([5, 0, 0, 0, 0, 3, 2, 0, 0, 0, 0]),
+        current_folder_score_rank_counts: Some([5, 0, 0, 0, 0, 0, 3, 2, 0]),
+        rows: vec![SelectRowSnapshot {
+            clear_type: "Hard".to_string(),
+            ex_score: Some(1400),
+            total_notes: 1000,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let items = drawn(&snapshot);
+    assert_eq!(items.iter().map(|(cell, _)| *cell).collect::<Vec<_>>(), [5, 0, 6, 6]);
+    let (edge, rank) = (items[2].1, items[3].1);
+    assert!(approx_eq(edge.x, 0.08) && approx_eq(edge.width, 0.14), "{edge:?}");
+    assert!(approx_eq(edge.y, 0.78) && approx_eq(edge.height, 0.24), "{edge:?}");
+    // A negative height stacks from the top: AA first, then A.
+    assert!(approx_eq(rank.y, 0.20) && approx_eq(rank.height, 0.30), "{rank:?}");
+
+    // No chart selected: nothing stands out and every band stays.
+    snapshot.rows[0].kind = SelectRowKind::Folder;
+    let cells: Vec<_> = drawn(&snapshot).iter().map(|(cell, _)| *cell).collect();
+    assert_eq!(cells, [6, 5, 0]);
+}

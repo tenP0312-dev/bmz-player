@@ -26,8 +26,8 @@ use crate::skin_offset::{
 };
 use crate::snapshot::{
     CourseStageMarker, DisplayJudgeCounts, LongBodyState, SKIN_SOURCE_LN_DEFINED_CN_BIT,
-    SKIN_SOURCE_LN_DEFINED_HCN_BIT, SKIN_SOURCE_LN_DEFINED_LN_BIT, SKIN_SOURCE_LN_UNDEFINED_BIT,
-    SkinAttemptState,
+    SKIN_SOURCE_LN_DEFINED_HCN_BIT, SKIN_SOURCE_LN_DEFINED_HLN_BIT, SKIN_SOURCE_LN_DEFINED_LN_BIT,
+    SKIN_SOURCE_LN_UNDEFINED_BIT, SkinAttemptState,
 };
 use bmz_chart::model::LongNoteMode;
 

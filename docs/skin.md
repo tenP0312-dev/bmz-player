@@ -555,6 +555,8 @@ CSVの引用符はフィールド先頭で開きます。引用されていな�
 選曲は`BAR_BODY_ON/OFF`、`BAR_TITLE`、`BAR_LEVEL`、`BAR_LAMP`、
 `BAR_MY_LAMP`、`BAR_RIVAL_LAMP`、`BAR_RIVAL`、`BAR_FLASH`、`BAR_CENTER`、`BAR_AVAILABLE`を変換します。
 `BAR_LABEL`は0=LN、1=ランダム分岐、2=地雷、3=CN、4=HCNです。
+JSON / Luaの`songlist.label`では、BMZ拡張として5=HLN、6=BGAありも使えます。
+5の画像がなければLN画像を使い、6の画像がなければ何も出しません。
 譜面の宣言と未定義LNのユーザー設定からHCN / CN / LNの順で選び、専用画像がなければ
 LN画像を使います。これは譜面の特性表示であり、BMZのFORCE設定による判定変更とは区別します。
 コースは所持している全構成譜面の特性を集約し、未所持の曲・コースにはラベルを出しません。
@@ -1604,7 +1606,7 @@ Selectのトップレベルの `graph` に `distribution = "currentFolderLamp"` 
 
 | `graph.angle` | 上位ランプから未プレーへの並び |
 |---|---|
-| `1`（既定） | 下から上へ |
+| `1`（既定） | 下から上へ。`dst.h` が負の場合は上から下へ |
 | `0` | 左から右へ。`dst.w` が負の場合は右から左へ |
 
 `src` の切り出し範囲と `divx` / `divy` は `songlist.graph` と同じです。
@@ -1636,6 +1638,36 @@ JSONでも `graph` と `destination` に同じフィールドを指定できま�
 既存のランプ分布と同じ `angle` と `destination` を使い、上位ランクからスコアなしの順に積み上げます。
 スコアランクは選曲画面と同じ EX スコア率の境界で計算し、100%もAAAに含めます。
 クリアランプだけが保存されている譜面はスコアなし、記録済みの0点はFです。
+
+### 選択中の曲が入る区間
+
+ランプ・スコアランク分布の `graph.segments` で、描く区間を選べます。
+
+| `segments` | 描く区間 |
+|---|---|
+| `"all"`（既定） | すべて |
+| `"selected"` | 選択中の曲のランプ・スコアランクと同じ区間だけ |
+| `"others"` | それ以外の区間 |
+
+- 曲以外の行を選んでいる間は、`"selected"` は何も描かず、`"others"` はすべて描きます。
+- 区間の位置と長さは、どれを指定しても `"all"` と同じです。
+- `outset` を指定すると、描く区間を上下左右へその分（px）だけ広げます。縁取りに使えます。
+
+次の例では、ほかの区間を暗くし、選択中の曲の区間に2pxの白い縁を付けます。
+
+```lua
+local function lamps(id, y, segments, outset)
+    table.insert(skin.graph, {
+        id = id, src = "lamp_parts", x = 0, y = y, w = 44, h = 4, divx = 11,
+        distribution = "currentFolderLamp", segments = segments, outset = outset
+    })
+end
+lamps("others", 0, "others"); lamps("edge", 4, "selected", 2); lamps("selected", 0, "selected")
+local place = { x = 1230, y = 130, w = 12, h = 420 }
+table.insert(skin.destination, { id = "others", dst = {{ x = 1230, y = 130, w = 12, h = 420, r = 120, g = 120, b = 120 }} })
+table.insert(skin.destination, { id = "edge", dst = { place } })
+table.insert(skin.destination, { id = "selected", dst = { place } })
+```
 
 ### 分布グラフのテキストラベル
 

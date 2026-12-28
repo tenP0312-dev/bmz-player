@@ -272,7 +272,7 @@ macro_rules! skin_document_render_select_songlist_methods {
                     for mut label_index in
                         select_row_label_indices(row, snapshot.ln_policy_setting_index % 3)
                     {
-                        if label_index >= 3
+                        if (3..=SELECT_ROW_LABEL_HLN).contains(&label_index)
                             && !songlist.label.get(label_index).is_some_and(|entry| match entry {
                                 DestinationListEntry::Single(destination) => images
                                     .get(&destination.id)

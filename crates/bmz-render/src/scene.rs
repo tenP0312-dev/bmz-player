@@ -148,6 +148,7 @@ mod tests {
     #[test]
     fn result_snapshot_detects_full_combo() {
         let snapshot = ResultSnapshot {
+            play_ir: None,
             chart_md5: None,
             chart_sha256: None,
             screen_size: [0, 0],
@@ -258,6 +259,7 @@ mod tests {
     #[test]
     fn zero_note_result_is_not_full_combo() {
         let snapshot = ResultSnapshot {
+            play_ir: None,
             chart_md5: None,
             chart_sha256: None,
             screen_size: [0, 0],

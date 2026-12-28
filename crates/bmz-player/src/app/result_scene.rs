@@ -39,6 +39,7 @@ pub(crate) struct ResultSceneState {
     pub course_levels: [Option<u16>; 10],
     pub course_result: bmz_render::scene::CourseResultSkinSnapshot,
     pub ir: bmz_render::scene::ResultIrSnapshot,
+    pub play_ir: Option<bmz_render::scene::ResultPlayIr>,
     pub player_stats: bmz_render::scene::PlayerStatsSnapshot,
 }
 
@@ -173,6 +174,7 @@ pub(crate) fn result_snapshot(
         graph: summary.graph.clone(),
         overlay: OverlaySnapshot::default(),
         ir: state.ir,
+        play_ir: state.play_ir,
         player_stats: state.player_stats,
     }
 }

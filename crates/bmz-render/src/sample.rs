@@ -351,6 +351,7 @@ pub fn sample_result_scene() -> AppSceneSnapshot {
         graph: std::sync::Arc::new(crate::snapshot::ResultGraphSnapshot::default()),
         overlay: OverlaySnapshot::default(),
         ir: crate::scene::ResultIrSnapshot::default(),
+        play_ir: None,
         player_stats: PlayerStatsSnapshot::default(),
     })
 }

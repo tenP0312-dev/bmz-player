@@ -1292,7 +1292,9 @@ Arena orajaはプレイ中の対戦相手のEXを通常のターゲット（numb
 
 一覧の取得状態は[取得状態](#取得状態)の値で分かります。
 
-Playだけで値を持ち、Select / Decide / Resultでは値なし（非表示、option はfalse、Luaでは0）です。
+PlayとそのプレイのResultで値を持ち、Select / Decideとコース総合Resultでは値なし（非表示、option はfalse、Luaでは0）です。
+Resultは、プレイの終わりに出していた一覧と取得状態をそのまま使います。推定順位は最終EXの順位で、
+IRへ送信した後の順位（number 179）とは別です。ゴースト2・3の対象はPlayだけです。
 Playでも、対象や一覧が無いときのnumberは非表示ではなく0です。
 
 ### 取得状態
@@ -1403,7 +1405,7 @@ end
 `is_self`は1行だけです。IRが返すスコアIDか自分のアカウントIDで決め、どちらでも分からないときは
 自分の順位の先頭の行にします（同じ順位の行はEXが同じなので、推定順位は変わりません）。
 ロード時は件数0・空の表・nilで、runtime callbackで現在の一覧を読みます（ロード時の推論には使えません）。
-Play以外の画面では空です。
+PlayとそのプレイのResult以外の画面では空です。
 
 ```lua
 for i = 1, main_state.ir_ranking_count() do

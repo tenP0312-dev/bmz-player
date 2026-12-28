@@ -15,7 +15,7 @@ use crate::{
 use bmz_audio::{command::AudioEngineHandle, engine::AudioEngine};
 use bmz_render::{
     renderer::SkinRuntimeScene,
-    scene::{ResultLaneScore, ResultSnapshot},
+    scene::{ResultLaneScore, ResultPlayIr, ResultSnapshot},
     skin::{SkinLuaEffect, SkinTextureId},
 };
 
@@ -313,6 +313,10 @@ impl ResultStage {
                 course_levels: [None; 10],
                 course_result: Default::default(),
                 ir: Default::default(),
+                play_ir: Some(ResultPlayIr {
+                    ranking: simulation.play_ir.ranking.clone(),
+                    status: simulation.play_ir.status.clone(),
+                }),
                 player_stats: Default::default(),
             },
         );

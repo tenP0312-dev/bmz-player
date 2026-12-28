@@ -230,6 +230,10 @@ impl WinitApp {
             }
             FinishedPlayAction::ShowResult => {}
         }
+        self.result.finished_play_ir = Some(bmz_render::scene::ResultPlayIr {
+            ranking: started.running.play_ir.ranking.clone(),
+            status: started.running.play_ir.status.clone(),
+        });
         if finished.stored.replay_save_failed {
             let text = Localizer::new(self.boot.profile_config.ui.locale());
             self.show_left_overlay_toast(text.text("toast-result-replay-save-failed"));

@@ -320,6 +320,8 @@ pub struct SkinDrawState {
     pub target_ex_score: Option<u32>,
     /// プレイ開始前に取得済みのIR一覧（BMZ拡張）。
     pub play_ir_ranking: Option<std::sync::Arc<crate::snapshot::PlayIrRanking>>,
+    /// The single-song Result keeps the finished play's `play_ir_ranking` and `play_ir_status`.
+    pub result_play_ir: bool,
     /// ゴースト2 / ゴースト3の対象（BMZ拡張）。
     pub play_ghost_targets: [Option<crate::snapshot::PlayGhostTarget>; 2],
     pub play_ir_status: crate::snapshot::PlayIrStatus,
@@ -770,6 +772,7 @@ impl Default for SkinDrawState {
             best_clear_index: None,
             target_ex_score: None,
             play_ir_ranking: None,
+            result_play_ir: false,
             play_ghost_targets: [None, None],
             play_ir_status: Default::default(),
             judge_timing_offset_ms: 0,

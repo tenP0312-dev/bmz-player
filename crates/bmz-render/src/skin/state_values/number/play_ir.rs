@@ -16,7 +16,7 @@ use bmz_skin_document::{
     SKIN_TEXT_BMZ_GHOST3_NAME, SKIN_TEXT_BMZ_PLAY_IR_MESSAGE,
 };
 
-/// True for the numbers of this block. Outside Play they have no value.
+/// True for the numbers of this block. Outside Play and the single-song Result they have no value.
 pub(in crate::skin) fn is_play_ir_number(ref_id: i32) -> bool {
     matches!(
         ref_id,
@@ -26,9 +26,16 @@ pub(in crate::skin) fn is_play_ir_number(ref_id: i32) -> bool {
     )
 }
 
+impl SkinDrawState {
+    /// Play, or the Result of the play whose IR list it keeps.
+    pub fn has_play_ir(&self) -> bool {
+        self.play_screen || self.result_play_ir
+    }
+}
+
 /// Without a list or a target the numbers are 0, not hidden.
 pub(in crate::skin) fn play_ir_number(ref_id: i32, state: &SkinDrawState) -> Option<i64> {
-    if !state.play_screen {
+    if !state.has_play_ir() {
         return None;
     }
     let (ghost, offset) = match ref_id {
@@ -82,7 +89,7 @@ pub(in crate::skin) fn play_ir_text(ref_id: i32, state: &SkinDrawState) -> Strin
 }
 
 pub(in crate::skin) fn play_ir_option(op: i32, state: &SkinDrawState) -> bool {
-    if !state.play_screen {
+    if !state.has_play_ir() {
         return false;
     }
     let status = state.play_ir_status.state;

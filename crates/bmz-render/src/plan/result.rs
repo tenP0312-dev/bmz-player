@@ -219,6 +219,13 @@ pub(super) fn build_result_skin_draw_state(
         result_bp: Some(snapshot.bp),
         result_cb: Some(snapshot.cb),
         ir_ranking: snapshot.ir.clone(),
+        result_play_ir: snapshot.play_ir.is_some(),
+        play_ir_ranking: snapshot.play_ir.as_ref().and_then(|play| play.ranking.clone()),
+        play_ir_status: snapshot
+            .play_ir
+            .as_ref()
+            .map(|play| play.status.clone())
+            .unwrap_or_default(),
         previous_best_ex_score: snapshot.previous_best_ex_score,
         previous_best_clear_index: snapshot.previous_best_clear_type.map(|c| c as i64),
         previous_best_max_combo: snapshot.previous_best_max_combo,

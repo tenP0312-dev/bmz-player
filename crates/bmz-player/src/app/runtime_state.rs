@@ -274,6 +274,8 @@ pub(super) struct ResultRuntimeState {
     /// リザルト画面の IR 送信・ランキング表示状態。
     /// 通常プレイでは play ending 中に早期起動し、Result 画面まで保持する。
     pub(super) result_ir: Option<crate::screens::result_ir::ResultIrState>,
+    /// 終わったプレイが最後に出していた IR の一覧と取得状態。単曲・コース曲間のリザルトへ渡す。
+    pub(super) finished_play_ir: Option<bmz_render::scene::ResultPlayIr>,
     /// 直近に開始したプレイのsession mode。Play / Resultの常時表示に使う。
     pub(super) last_play_session_mode: SessionMode,
     /// 直近に開始したプレイのFREQ。course Resultのように `finished_play` が

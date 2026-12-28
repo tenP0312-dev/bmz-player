@@ -522,6 +522,7 @@ impl WinitApp {
                 result_favorite_chart: false,
                 result_favorite_song: false,
                 result_ir: None,
+                finished_play_ir: None,
                 last_play_session_mode: SessionMode::Normal,
                 last_play_freq_semitones: 0,
                 result_scene_started_at: now,

@@ -175,7 +175,32 @@ fn exactly_one_fetch_state_option_is_on_during_play() {
         let off_play = SkinDrawState { play_screen: false, ..draw };
         assert!(STATES.iter().all(|&op| !test_skin_op(op, &[], &off_play)));
         assert_eq!(number(SKIN_REF_BMZ_PLAY_IR_STATE, &off_play), None);
+        let result = SkinDrawState { result_play_ir: true, ..off_play };
+        let on: Vec<bool> = STATES.iter().map(|&op| test_skin_op(op, &[], &result)).collect();
+        assert_eq!(on, (0..4).map(|i| i == index).collect::<Vec<_>>(), "{state:?}");
     }
+}
+
+#[test]
+fn the_result_keeps_the_list_and_ranks_the_final_score() {
+    let crate::scene::AppSceneSnapshot::Result(mut snapshot) = crate::sample::sample_result_scene()
+    else {
+        panic!("sample result scene");
+    };
+    (snapshot.ex_score, snapshot.total_notes) = (185, 100);
+    let state = |snapshot: &_| crate::plan::result_skin_draw_state(snapshot, 0);
+    assert_eq!(number(SKIN_REF_BMZ_PLAY_IR_RANK, &state(&snapshot)), None);
+    snapshot.play_ir = Some(crate::scene::ResultPlayIr {
+        ranking: Some(Arc::new(PlayIrRanking::new(
+            vec![entry(1, "Alpha", 190, false), entry(2, "Me", 180, true)],
+            2,
+            true,
+        ))),
+        status: Default::default(),
+    });
+    let draw = state(&snapshot);
+    assert_eq!(number(SKIN_REF_BMZ_PLAY_IR_RANK, &draw), Some(2));
+    assert_eq!(number(SKIN_REF_BMZ_PLAY_IR_TOTAL, &draw), Some(2));
 }
 
 #[test]

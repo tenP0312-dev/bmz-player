@@ -1,4 +1,5 @@
 use super::*;
+use bmz_core::key_mode::InputKeyMode;
 
 #[test]
 fn active_lane_state_keeps_green_number_captured_when_switching_to_fhs() {
@@ -17,7 +18,7 @@ fn active_lane_state_keeps_green_number_captured_when_switching_to_fhs() {
         &mut session,
         PlayOptionControl::ToggleHispeedMode,
         false,
-        PlayHispeedSteps::uniform(0.25),
+        profile.editable_mode_adjustments(),
     ));
     assert_eq!(session.hispeed_mode, HispeedMode::Floating);
     assert_eq!(session.target_green_number, expected_target);
@@ -28,7 +29,7 @@ fn active_lane_state_keeps_green_number_captured_when_switching_to_fhs() {
         &mut session,
         PlayOptionControl::ToggleHispeedMode,
         false,
-        PlayHispeedSteps::uniform(0.25),
+        profile.editable_mode_adjustments(),
     ));
     let state = active_lane_state_for_session(&session);
 
@@ -232,8 +233,8 @@ fn play_option_control_distinguishes_two_player_gamepads() {
         Some(DeviceId(22)),
     ]);
     let play_input = PlayOptionInput::new(
-        KeyMode::K14,
-        crate::config::play::lane_binding_for_chart_with_slots(&input, KeyMode::K14, slots),
+        InputKeyMode::K14,
+        crate::config::play::lane_binding_for_chart_with_slots(&input, InputKeyMode::K14, slots),
         &input,
         slots,
     );
@@ -278,7 +279,7 @@ fn bounce_bypass_requires_synthesized_axis_bound_to_profile_scratch_lane() {
     );
     let slots = crate::input::gamepad::GamepadSlotMap::from_device_ids([Some(DeviceId(11)), None]);
     let binding =
-        crate::config::play::lane_binding_for_chart_with_slots(&input, KeyMode::K14, slots);
+        crate::config::play::lane_binding_for_chart_with_slots(&input, InputKeyMode::K14, slots);
     let event = |name: &str, device_id, synthesized_analog_axis| {
         crate::input::gamepad::GamepadButtonEvent {
             name: name.to_string(),
@@ -361,8 +362,8 @@ fn play_option_control_prioritizes_two_player_lane_over_other_devices_e2_button(
         Some(DeviceId(22)),
     ]);
     let play_input = PlayOptionInput::new(
-        KeyMode::K14,
-        crate::config::play::lane_binding_for_chart_with_slots(&input, KeyMode::K14, slots),
+        InputKeyMode::K14,
+        crate::config::play::lane_binding_for_chart_with_slots(&input, InputKeyMode::K14, slots),
         &input,
         slots,
     );
@@ -591,14 +592,14 @@ fn hsfix_session(
 
 #[test]
 fn lr2_hsfix_hispeed_change_steps_bpm150_value() {
-    let (_, mut session) = hsfix_session(BaseHispeedConfig::Lr2, 3.0);
+    let (profile, mut session) = hsfix_session(BaseHispeedConfig::Lr2, 3.0);
     assert!((session.hispeed - 1.5).abs() < 0.000_01, "hispeed={}", session.hispeed);
 
     assert!(apply_play_option_control_to_session(
         &mut session,
         PlayOptionControl::Hispeed(HispeedChange::Up),
         false,
-        PlayHispeedSteps::uniform(0.25),
+        profile.editable_mode_adjustments(),
     ));
 
     assert!((session.hispeed - 1.625).abs() < 0.000_01, "hispeed={}", session.hispeed);
@@ -654,6 +655,9 @@ fn pending_lr2_hsfix_hispeed_tracks_chart_base_bpm() {
         lane_target: PlayLaneTarget::Lift,
         lane_cover_changing: false,
         hsfix_base_bpm: 300.0,
+        scroll_multiplier: 1.0,
+        hsfix_scroll_multiplier: 1.0,
+        display_scroll_multiplier: 1.0,
         lr2_hispeed: true,
         classic_hsfix_scale: 0.5,
         hispeed_auto_adjust: false,
@@ -663,7 +667,7 @@ fn pending_lr2_hsfix_hispeed_tracks_chart_base_bpm() {
     assert!(apply_pending_play_lane_action_to_state(
         &mut lane,
         PlayLaneAction::Hispeed(HispeedChange::Up),
-        &profile,
+        profile.editable_mode_adjustments(),
         300.0,
         false,
     ));
@@ -685,13 +689,16 @@ fn pending_lr2_hsfix_hispeed_tracks_chart_base_bpm() {
         lift: 0.0,
         lane_cover: 0.0,
         hsfix_base_bpm: 150.0,
+        scroll_multiplier: 1.0,
+        display_bpm: 150.0,
+        display_scroll_multiplier: 1.0,
         classic_hsfix_scale: 1.0,
     };
     lane.rebase_to_prepared_chart(&snapshot, &mode_config, HsFixOption::MaxBpm, initial, |lane| {
         assert!(apply_pending_play_lane_action_to_state(
             lane,
             PlayLaneAction::Hispeed(HispeedChange::Up),
-            &profile,
+            profile.editable_mode_adjustments(),
             150.0,
             false,
         ));
@@ -709,7 +716,7 @@ fn classic_hispeed_ignores_hsfix_for_change_and_save() {
         &mut session,
         PlayOptionControl::Hispeed(HispeedChange::Up),
         false,
-        PlayHispeedSteps::uniform(0.25),
+        profile.editable_mode_adjustments(),
     ));
     assert_eq!(session.hispeed, 3.25);
 

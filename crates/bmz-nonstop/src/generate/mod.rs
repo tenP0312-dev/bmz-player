@@ -328,8 +328,9 @@ pub fn generate(
     while i < plan.tracks.len() {
         check()?;
         let track = &plan.tracks[i];
-        let loaded =
-            provider.chart(&track.sha256).filter(|chart| chart.metadata.key_mode == plan.key_mode);
+        let loaded = provider
+            .chart(&track.sha256)
+            .filter(|chart| chart.metadata.key_modes.source().raw() == plan.key_mode);
         match loaded {
             Some(chart) => {
                 charts.push(chart);

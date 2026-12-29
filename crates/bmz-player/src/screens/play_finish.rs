@@ -4,12 +4,14 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use bmz_chart::model::PlayableChart;
-use bmz_core::clear::ClearType;
+use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::ids::NoteId;
 use bmz_core::input::InputDeviceKind;
-use bmz_core::lane::{KeyMode, LANE_COUNT};
+#[cfg(test)]
+use bmz_core::lane::KeyMode;
+use bmz_core::lane::LANE_COUNT;
 use bmz_core::replay::ReplayEvent;
 use bmz_core::time::TimeUs;
 use bmz_gameplay::gauge::{GaugeCarryValue, GaugeState};
@@ -21,7 +23,7 @@ use bmz_gameplay::session::{
     AssistLevel, AssistRuntime, GameSession, PlayState, ResultJudgementDetail,
 };
 
-use crate::config::profile_config::{IrConfig, KeyModeConversionConfig, ReplayConfig};
+use crate::config::profile_config::{IrConfig, ReplayConfig};
 use crate::ir::payload::{IrSubmissionContext, build_score_submission};
 use crate::ln_policy::ChartLnProfile;
 use crate::paths::ProfilePaths;
@@ -31,6 +33,7 @@ use crate::storage::network_db::{IrJobKind, NetworkDatabase, NewIrScoreJob};
 use crate::storage::play_result::{
     StorePlayResultMode, StorePlayResultRequest, StoredPlayResult, course_stage_clear_type,
 };
+use crate::storage::replay::RecordedGaugeAutoShift;
 use crate::storage::score_db::{ScoreDatabase, ScoreKey};
 
 #[derive(Debug, Clone)]
@@ -76,7 +79,6 @@ pub struct FinishedPlaySession {
     pub display_index: usize,
     /// Initial DEFAULT count, for replacing this stage's course-wide estimate.
     pub conditional_reference_total: Option<u32>,
-    pub bokutachi_dan_stage: Option<crate::ir::bokutachi::dan::StageEvidence>,
     pub kaleid: bmz_chart::kaleid::KaleidProvenance,
     pub result: PlayResult,
     pub stored: StoredPlayResult,
@@ -256,6 +258,14 @@ impl FinishedPlaySession {
         )
     }
 
+    pub(crate) fn ranking_total_notes(&self) -> Option<u32> {
+        crate::ir::ranking::play_total_notes(
+            &self.assist,
+            self.applied_arrange.key_mode_conversion,
+            self.result.total_notes,
+        )
+    }
+
     pub(crate) fn summaries_mut(&mut self) -> impl Iterator<Item = &mut ResultSummary> {
         std::iter::once(&mut self.summary)
             .chain(self.comparisons.iter_mut().map(|c| &mut c.summary))
@@ -270,6 +280,17 @@ impl FinishedPlaySession {
             summary.target = target;
             summary.apply_effective_target(effective);
         }
+    }
+
+    /// Index zero is the saved primary attempt. A skin argument selects direction only.
+    pub(crate) fn cycle_displayed_rule(&mut self, direction: i32) -> bool {
+        if self.comparisons.is_empty() {
+            return false;
+        }
+        let count = self.comparisons.len() + 1;
+        let step = if direction < 0 { count - 1 } else { 1 };
+        self.display_index = (self.display_index + step) % count;
+        true
     }
 
     pub fn comparison(&self) -> Option<&ComparisonResult> {
@@ -308,7 +329,6 @@ pub trait FinishSessionSource {
         &self,
         profile: ChartLnProfile,
         arrange: &AppliedArrange,
-        settled_at: Option<TimeUs>,
     ) -> Result<FinishSessionSnapshot>;
     fn ensure_result_ready(&self, settled_at: Option<TimeUs>) -> Result<()>;
     fn result_graph(
@@ -327,9 +347,8 @@ impl FinishSessionSource for GameSession {
         &self,
         profile: ChartLnProfile,
         arrange: &AppliedArrange,
-        settled_at: Option<TimeUs>,
     ) -> Result<FinishSessionSnapshot> {
-        Ok(FinishSessionSnapshot::from_session(self, profile, arrange, settled_at))
+        Ok(FinishSessionSnapshot::from_session(self, profile, arrange))
     }
     fn ensure_result_ready(&self, settled_at: Option<TimeUs>) -> Result<()> {
         ensure_storable_session(
@@ -357,14 +376,13 @@ impl FinishSessionSource for crate::gameplay_runtime::GameplayClient {
         &self,
         profile: ChartLnProfile,
         arrange: &AppliedArrange,
-        settled_at: Option<TimeUs>,
     ) -> Result<FinishSessionSnapshot> {
         if let Some(result) = &self.result {
             return Ok(result.snapshot.clone());
         }
         self.prepared_session()
             .ok_or_else(|| anyhow::anyhow!("gameplay result is pending"))?
-            .capture_result(profile, arrange, settled_at)
+            .capture_result(profile, arrange)
     }
     fn ensure_result_ready(&self, settled_at: Option<TimeUs>) -> Result<()> {
         if self.result.is_some() {
@@ -420,6 +438,7 @@ pub fn play_result_from_session(session: &GameSession) -> PlayResult {
         session.scored_total_notes,
         session.state,
         session.autoplay.as_ref().is_some_and(|autoplay| autoplay.is_full()),
+        session.rule_mode,
     );
     if !matches!(result.clear_type, ClearType::NoPlay | ClearType::Failed) {
         result.clear_type = match session.assist.level {
@@ -485,31 +504,39 @@ pub struct FinishSessionResultRequest<'a> {
 
 #[derive(Debug, Clone)]
 pub struct FinishSessionSnapshot {
-    comparisons: Vec<ComparisonResult>,
+    /// 中断せず、最後のノーツまで採点が終わったか。
     completed: bool,
+    comparisons: Vec<ComparisonResult>,
     chart: Arc<PlayableChart>,
     playtime_seconds: u32,
     skin_attempt: bmz_render::snapshot::SkinAttemptState,
     result: PlayResult,
-    result_lane_key_mode: KeyMode,
     auto_scratch_lanes: [bool; LANE_COUNT],
-    primary_key_mode: KeyMode,
     replay_events: Vec<ReplayEvent>,
+    late_batch_starts: Vec<usize>,
+    input_grace: Vec<bmz_core::replay::ReplayScorePosition>,
+    post_settlement_events: Vec<ReplayEvent>,
+    ready_holds: Vec<bmz_core::replay::ReplayReadyHold>,
     judge_algorithm: JudgeAlgorithm,
     judge_window_rates: Option<bmz_gameplay::judge::window::JudgeWindowRates>,
+    configured_judge_window_rates: Option<bmz_gameplay::judge::window::JudgeWindowRates>,
     branch_decisions: Option<Vec<bmz_core::replay::BranchDecision>>,
     reference_total: Option<u32>,
     kaleid: bmz_chart::kaleid::KaleidPlayEvidence,
     replay_playback: bool,
     replay_lane_mask: bool,
-    bokutachi_scoring_scope: Option<crate::ir::bokutachi::ScoringScope>,
     rule_mode: bmz_gameplay::rule::RuleMode,
     /// どの判定で遊んだか。判定プラグインのプレイは `score.db` にも IR にも入れない。
     judge_id: bmz_gameplay::judge_id::JudgeId,
     /// 判定プラグインのプレイの印（記録先の `meta` とリプレイに残す）。内蔵ルールでは `None`。
     judge_plugin: Option<crate::storage::judge_plugin_records::PluginRecordMeta>,
+    judge_percent: i32,
     note_judge_window: bmz_gameplay::judge::model::JudgeWindow,
     gauge_carry: Vec<GaugeCarryValue>,
+    /// Gauge selected for the play; `result.gauge_type` may differ after auto-shift.
+    start_gauge: GaugeType,
+    gauge_auto_shift: RecordedGaugeAutoShift,
+    assist_easy_equal_damage: bool,
     course_combo: u32,
     course_max_combo: u32,
     result_judgements: HashMap<NoteId, ResultJudgementDetail>,
@@ -534,6 +561,10 @@ struct IrBackingSnapshot {
 }
 
 impl FinishSessionSnapshot {
+    fn key_modes(&self) -> bmz_core::key_mode::PlayKeyModes {
+        self.chart.metadata.key_modes
+    }
+
     pub(crate) fn helper_result(&self) -> &PlayResult {
         &self.result
     }
@@ -542,56 +573,18 @@ impl FinishSessionSnapshot {
         session: &GameSession,
         source_ln_profile: ChartLnProfile,
         applied_arrange: &AppliedArrange,
-        settled_at: Option<TimeUs>,
     ) -> Self {
-        Self::from_session_with_graphs(session, source_ln_profile, applied_arrange, settled_at, &[])
+        Self::from_session_with_graphs(session, source_ln_profile, applied_arrange, &[])
     }
 
     pub(crate) fn from_session_with_graphs(
         session: &GameSession,
         source_ln_profile: ChartLnProfile,
         applied_arrange: &AppliedArrange,
-        settled_at: Option<TimeUs>,
         graphs: &[ResultGraphCollector],
     ) -> Self {
-        let source_key_mode = match applied_arrange.key_mode_conversion {
-            KeyModeConversionConfig::SpToDp => session
-                .chart
-                .metadata
-                .key_mode
-                .battle_source()
-                .unwrap_or(session.chart.metadata.key_mode),
-            KeyModeConversionConfig::SevenToNine
-            | KeyModeConversionConfig::SevenToSix
-            | KeyModeConversionConfig::SevenToEight => KeyMode::K7,
-            KeyModeConversionConfig::Off
-                if matches!(
-                    applied_arrange.double_option,
-                    crate::select_options::DoubleOption::Battle
-                        | crate::select_options::DoubleOption::BattleAutoScratch
-                ) =>
-            {
-                session
-                    .chart
-                    .metadata
-                    .key_mode
-                    .battle_source()
-                    .unwrap_or(session.chart.metadata.key_mode)
-            }
-            KeyModeConversionConfig::Off => session.primary_key_mode,
-        };
         let session_mode_index = usize::from(session.session_mode_index);
-        let chart = if applied_arrange.key_mode_conversion == KeyModeConversionConfig::SevenToNine
-            && matches!(
-                applied_arrange.seven_to_nine_rule_mode,
-                crate::config::profile_config::SevenToNineRuleMode::Keys7
-            ) {
-            let mut source_rule_chart = (*session.chart).clone();
-            source_rule_chart.metadata.key_mode = KeyMode::K7;
-            Arc::new(source_rule_chart)
-        } else {
-            Arc::clone(&session.chart)
-        };
+        let chart = Arc::clone(&session.chart);
         // End the presentation at the recorded audio time, even if scoring lagged behind it.
         let recorded_stop = session.finished_early || session.manually_stopped;
         let settled_time = session.result_settled_at();
@@ -618,24 +611,25 @@ impl FinishSessionSnapshot {
                             &comparison.session,
                             source_ln_profile,
                             applied_arrange,
-                            settled_at,
                             &[],
                         );
                         // 入力の記録は主判定のセッションだけが持つ。裏の判定も同じ入力で採点した。
-                        backing.replay_events.clone_from(&session.replay_recorder.events);
+                        let recorder = &session.replay_recorder;
+                        backing.replay_events.clone_from(&recorder.events);
+                        backing.late_batch_starts.clone_from(&recorder.late_batch_starts);
+                        backing.input_grace.clone_from(&recorder.input_grace);
+                        backing.post_settlement_events.clone_from(&recorder.post_settlement_events);
+                        backing.ready_holds.clone_from(&recorder.ready_holds);
                         backing.assist = session.assist;
                         Box::new(backing)
                     },
                 ),
             });
         Self {
-            ir_backing,
             completed: !session.manually_stopped
                 && (session.state == PlayState::Finished
-                    || (session.state == PlayState::Playing
-                        && settled_at.is_some_and(|at| {
-                            bmz_gameplay::session::result_is_settled(session, at)
-                        }))),
+                    || (session.state == PlayState::Playing && settled_time.is_some())),
+            ir_backing,
             comparisons: session
                 .comparisons
                 .iter()
@@ -647,12 +641,12 @@ impl FinishSessionSnapshot {
                         &result,
                         &StoredPlayResult::default(),
                         &other.chart,
+                        other.skin_judge_percent(),
                     );
-                    summary.note_judge_window = Some(other.judge.window_set.note);
-                    summary.key_mode = other.primary_key_mode;
-                    summary.total_gauge = bmz_gameplay::gauge::gauge_total_for_play(
-                        &other.chart.metadata,
-                        session.conditional.reference_total.unwrap_or(result.total_notes),
+                    summary.note_judge_window = Some(other.judge.core.window_set.note);
+                    summary.total_gauge = bmz_gameplay::gauge::gauge_total_for_comparison(
+                        &other.chart,
+                        other.conditional.reference_total.unwrap_or(result.total_notes),
                         other.rule_mode,
                     ) as f32;
                     summary.arrange = applied_arrange.arrange.as_str().to_owned();
@@ -688,7 +682,6 @@ impl FinishSessionSnapshot {
                             &other.chart,
                             &result,
                             applied_arrange,
-                            other.chart.metadata.key_mode,
                             &other.auto_scratch_lanes,
                         ),
                         interrupted: comparison.interrupted,
@@ -701,25 +694,11 @@ impl FinishSessionSnapshot {
                 ghost_display: 0,
                 display_rule_index: None,
                 best_score_options: None,
-                source_key_mode: Some(source_key_mode),
-                effective_key_mode: Some(session.primary_key_mode),
-                seven_to_six: applied_arrange.seven_to_six(),
-                seven_to_eight: applied_arrange.seven_to_eight(),
-                seven_to_nine_pattern: if applied_arrange.key_mode_conversion
-                    == KeyModeConversionConfig::SevenToNine
-                {
-                    applied_arrange.seven_to_nine_pattern.value()
-                } else {
-                    0
-                },
-                seven_to_nine_type: applied_arrange.seven_to_nine_type.value(),
+                keys: applied_arrange.skin_keys(session.key_modes()),
                 source_ln_profile_bits: Some(crate::skin_extension::source_ln_profile_bits(
                     source_ln_profile,
                 )),
                 session_mode_index: Some(session_mode_index),
-                double_option_index: Some(crate::skin_extension::double_option_index(
-                    applied_arrange.double_option,
-                )),
                 hsfix_index: usize::try_from(session.hsfix_index).ok(),
                 gauge_auto_shift_index: Some(crate::skin_extension::gauge_auto_shift_index(
                     session.gauge.auto_shift_mode,
@@ -730,7 +709,7 @@ impl FinishSessionSnapshot {
                     ),
                 ),
                 judge_algorithm_index: Some(crate::skin_extension::judge_algorithm_index(
-                    session.judge.algorithm,
+                    session.judge.core.algorithm,
                 )),
                 ln_mode_index: Some(crate::skin_extension::long_note_mode_index(
                     session.chart.metadata.long_note_mode,
@@ -738,42 +717,16 @@ impl FinishSessionSnapshot {
                 has_bga: Some(session.chart.metadata.has_bga),
                 has_random_sequence: Some(session.chart.metadata.has_bms_random),
             },
-            bokutachi_scoring_scope: {
-                use crate::ir::bokutachi::ScoringScope;
-                let mask = session.display_only_lane_mask;
-                let notes_match =
-                    bmz_gameplay::score::scored_note_count_excluding_lanes(&session.chart, &mask)
-                        == session.scored_total_notes;
-                if !notes_match {
-                    None
-                } else if mask.iter().all(|v| !v)
-                    && session.chart.metadata.key_mode == session.primary_key_mode
-                {
-                    Some(ScoringScope::Native)
-                } else if session.primary_key_mode == KeyMode::K7
-                    && applied_arrange.source_key_mode == Some(KeyMode::K7)
-                    && session.chart.metadata.key_mode == KeyMode::K14
-                    && mask == crate::screens::play_session::second_player_lane_mask(KeyMode::K14)
-                    && session.replay_lane_mask.is_none_or(|replay_mask| replay_mask == mask)
-                {
-                    Some(ScoringScope::DisplayBattle7k)
-                } else {
-                    None
-                }
-            },
             result: play_result_from_session(session),
-            // Battle presentation only scores the SP side of a DP-shaped chart.
-            // 7K-to-9K can keep 7K rules on nine physical lanes.
-            result_lane_key_mode: if session.display_only_lane_mask.iter().any(|&masked| masked) {
-                session.primary_key_mode
-            } else {
-                session.chart.metadata.key_mode
-            },
             auto_scratch_lanes: session.auto_scratch_lanes,
-            primary_key_mode: session.primary_key_mode,
             replay_events: session.replay_recorder.events.clone(),
-            judge_algorithm: session.judge.algorithm,
-            judge_window_rates: Some(session.judge.window_rates),
+            late_batch_starts: session.replay_recorder.late_batch_starts.clone(),
+            input_grace: session.replay_recorder.input_grace.clone(),
+            post_settlement_events: session.replay_recorder.post_settlement_events.clone(),
+            ready_holds: session.replay_recorder.ready_holds.clone(),
+            judge_algorithm: session.judge.core.algorithm,
+            judge_window_rates: Some(session.judge.core.window_rates),
+            configured_judge_window_rates: session.replay_recorder.configured_judge_window_rates,
             branch_decisions: session
                 .chart
                 .metadata
@@ -821,8 +774,15 @@ impl FinishSessionSnapshot {
             judge_plugin: session.judge.plugin().map(|rule| {
                 crate::storage::judge_plugin_records::PluginRecordMeta::from_rule(rule.as_ref())
             }),
-            note_judge_window: session.judge.window_set.note,
+            judge_percent: session.skin_judge_percent(),
+            note_judge_window: session.judge.core.window_set.note,
             gauge_carry: session.gauge.carry_values(),
+            start_gauge: session.gauge.original,
+            gauge_auto_shift: RecordedGaugeAutoShift {
+                mode: session.gauge.auto_shift_mode,
+                bottom_shiftable_gauge: session.gauge.bottom_shiftable_gauge,
+            },
+            assist_easy_equal_damage: session.gauge.configured_assist_easy_equal_damage,
             course_combo: session.display_combo(),
             course_max_combo: session.display_max_combo(),
             result_judgements: session.result_judgements.clone(),
@@ -852,10 +812,11 @@ fn store_request(
 ) -> StorePlayResultRequest {
     let arrange = applied_arrange.arrange;
     let arrange_seed = applied_arrange.seed;
-    let random_seed = applied_arrange.packed_beatoraja_seed(snapshot.primary_key_mode);
+    let random_seed = applied_arrange.packed_beatoraja_seed(snapshot.key_modes().rule());
     let arrange_pattern = applied_arrange.pattern.clone();
     StorePlayResultRequest {
         ir_privacy: ir_privacy.clone(),
+        source_key_mode: applied_arrange.source_key_mode,
         played_at,
         playtime_seconds: snapshot.playtime_seconds,
         ln_policy: score_key.ln_policy,
@@ -863,11 +824,20 @@ fn store_request(
         applied_double_option: applied_arrange.double_option,
         random_seed,
         gauge_option,
+        start_gauge: snapshot.start_gauge,
+        gauge_auto_shift: snapshot.gauge_auto_shift,
+        assist_easy_equal_damage: snapshot.assist_easy_equal_damage,
+        bmz_chart_modifiers: applied_arrange.bmz_chart_modifiers,
         rule_mode: rule_mode.as_str().to_string(),
         assist_mask: crate::assist::recorded_mask(snapshot.assist),
         replay_events: snapshot.replay_events.clone(),
+        late_batch_starts: snapshot.late_batch_starts.clone(),
+        input_grace: snapshot.input_grace.clone(),
+        post_settlement_events: snapshot.post_settlement_events.clone(),
+        ready_holds: snapshot.ready_holds.clone(),
         judge_algorithm: snapshot.judge_algorithm,
         judge_window_rates: snapshot.judge_window_rates,
+        configured_judge_window_rates: snapshot.configured_judge_window_rates,
         branch_decisions: snapshot.branch_decisions.clone(),
         kaleid: Some(snapshot.kaleid.clone()),
         arrange,
@@ -1028,7 +998,7 @@ fn finish_session_result_when(
         FinishSessionReadiness::SettledAt(at) => Some(at),
     };
     session.ensure_result_ready(settled_at)?;
-    let snapshot = session.capture_result(source_ln_profile, applied_arrange, settled_at)?;
+    let snapshot = session.capture_result(source_ln_profile, applied_arrange)?;
     finish_session_snapshot_result(
         score_db,
         network_db,
@@ -1051,57 +1021,37 @@ fn finish_session_result_when(
     )
 }
 
-/// Result 画面に出す値のうち、保存した記録や自己ベストを読まずに決まる部分。
-/// 保存の経路と動画出力で共有する。
-fn result_summary_for_play(
-    snapshot: &FinishSessionSnapshot,
-    applied_arrange: &AppliedArrange,
-    stored: &StoredPlayResult,
-    finish_mode: FinishResultMode,
-) -> ResultSummary {
-    let result = &snapshot.result;
-    let mut summary = ResultSummary::from_play_result(result, stored, &snapshot.chart);
-    summary.total_gauge = bmz_gameplay::gauge::gauge_total_for_play(
-        &snapshot.chart.metadata,
-        snapshot.reference_total.unwrap_or(result.total_notes),
-        snapshot.rule_mode,
-    ) as f32;
-    summary.judge_plugin = snapshot.judge_plugin.as_ref().map(|meta| meta.plugin_id.clone());
-    summary.skin_attempt = snapshot.skin_attempt;
-    summary.fail_measure = snapshot.fail_measure;
-    summary.key_mode = snapshot.primary_key_mode;
-    summary.note_judge_window = Some(snapshot.note_judge_window);
-    summary.clear_type = finish_mode.summary_clear_type(result.clear_type);
-    summary.arrange = applied_arrange.arrange.as_str().to_string();
-    summary.arrange_2p = applied_arrange.arrange_2p.as_str().to_string();
-    summary.lane_shuffle_pattern = applied_arrange.pattern.clone().unwrap_or_default();
-    summary.battle_opponent = snapshot.battle_opponent.clone();
-    summary.saved_replay_slots = stored.slot_paths.each_ref().map(Option::is_some);
-    summary
-}
+impl FinishSessionSnapshot {
+    /// Shared result data, independent of database updates and IR submission.
+    pub(crate) fn summary(
+        &self,
+        stored: &StoredPlayResult,
+        applied_arrange: &AppliedArrange,
+    ) -> ResultSummary {
+        let snapshot = self;
+        let result = &self.result;
+        let mut summary =
+            ResultSummary::from_play_result(result, stored, &self.chart, snapshot.judge_percent);
+        summary.total_gauge = bmz_gameplay::gauge::gauge_total_for_play(
+            &snapshot.chart.metadata,
+            snapshot.reference_total.unwrap_or(result.total_notes),
+            snapshot.rule_mode,
+        ) as f32;
+        summary.judge_plugin = snapshot.judge_plugin.as_ref().map(|meta| meta.plugin_id.clone());
+        summary.skin_attempt = snapshot.skin_attempt;
+        summary.fail_measure = snapshot.fail_measure;
+        summary.note_judge_window = Some(snapshot.note_judge_window);
+        summary.arrange = applied_arrange.arrange.as_str().to_string();
+        summary.arrange_2p = applied_arrange.arrange_2p.as_str().to_string();
+        summary.lane_shuffle_pattern = applied_arrange.pattern.clone().unwrap_or_default();
+        summary.battle_opponent = snapshot.battle_opponent.clone();
+        summary.saved_replay_slots = stored.slot_paths.each_ref().map(Option::is_some);
+        summary
+    }
 
-/// 記録を読まず書かずに、終わったプレイの Result の値を作る（動画出力用）。
-pub(crate) fn unsaved_result(
-    session: &GameSession,
-    source_ln_profile: ChartLnProfile,
-    applied_arrange: &AppliedArrange,
-) -> (ResultSummary, ResultLaneDetails) {
-    let snapshot =
-        FinishSessionSnapshot::from_session(session, source_ln_profile, applied_arrange, None);
-    let summary = result_summary_for_play(
-        &snapshot,
-        applied_arrange,
-        &StoredPlayResult::default(),
-        FinishResultMode::Normal,
-    );
-    let lanes = ResultLaneDetails::new(
-        &snapshot.chart,
-        &snapshot.result,
-        applied_arrange,
-        snapshot.result_lane_key_mode,
-        &snapshot.auto_scratch_lanes,
-    );
-    (summary, lanes)
+    pub(crate) fn lane_details(&self, applied_arrange: &AppliedArrange) -> ResultLaneDetails {
+        ResultLaneDetails::new(&self.chart, &self.result, applied_arrange, &self.auto_scratch_lanes)
+    }
 }
 
 fn finish_session_snapshot_result(
@@ -1127,6 +1077,19 @@ fn finish_session_snapshot_result(
     } = request;
     // 主判定がプラグインのとき、IR に送る裏の判定は、プラグインの記録先ではなく元の `score.db` に書く。
     let original_score_db: &mut ScoreDatabase = score_db;
+    // Skin and same-layout retry can show a duplicate of the player's arrangement
+    // on 2P. Only independent scoring sides belong in history, replays and IR.
+    // The 2P option OpenLR2 drew for belongs to the placement of 1P: it is kept, as in a play
+    // without an opponent.
+    let mut recorded_arrange = applied_arrange.clone();
+    if snapshot.key_modes().has_display_only_opponent() && !applied_arrange.draws_for_2p {
+        recorded_arrange.arrange_2p = crate::select_options::ArrangeOption::Normal;
+        recorded_arrange.seed_2p = None;
+        recorded_arrange.s_random_scheme_2p = None;
+    }
+    // The history row, previous best and manual replay slots must all use
+    // the rule that actually judged this attempt.
+    let score_key = score_key.with_rule_mode(snapshot.rule_mode);
     let mut ir_privacy = ir_privacy.cloned().unwrap_or_default();
     let sha256 = crate::storage::common::hash_to_hex(&snapshot.result.chart_sha256);
     ir_privacy.disabled |=
@@ -1171,6 +1134,10 @@ fn finish_session_snapshot_result(
         .then(|| score_db.best_scores_for_charts(&[score_key]).ok())
         .flatten()
         .and_then(|mut bests| bests.pop());
+    // 比較結果は表示専用。将来、複数ルールの同時保存に対応しても、
+    // LR2主→他ルール、他ルール主→LR2の比較成績は保存・IR送信の対象外とする。
+    // 主ルールの譜面を共有するため、比較側の単独プレイと時刻や配置が異なり得る。
+    // 主ルール自身の保存条件は比較ルールの有無に左右されない。
     // 判定プラグインの追加ルールの比較は、内蔵ルールの `score.db` の自己ベストを見ない。
     let comparison_keys: Vec<_> = snapshot
         .comparisons
@@ -1216,7 +1183,7 @@ fn finish_session_snapshot_result(
             &result,
             store_request(
                 snapshot,
-                applied_arrange,
+                &recorded_arrange,
                 score_key,
                 played_at,
                 finish_mode,
@@ -1256,13 +1223,14 @@ fn finish_session_snapshot_result(
         stored.replay_path = String::new();
         stored.slot_paths = [None, None, None, None];
     }
-    let mut summary = result_summary_for_play(snapshot, applied_arrange, &stored, finish_mode);
+    let mut summary = snapshot.summary(&stored, applied_arrange);
     summary.folder_ir_disabled = ir_privacy.disabled;
     summary.last_played_at =
         score_data_changed.then_some(stored.played_at).filter(|date| *date > 0);
     // Result refers to the same pre-save record as its MYBEST score display.
     summary.skin_attempt.best_score_options =
         previous_best.as_ref().and_then(|best| best.play_options);
+    summary.clear_type = finish_mode.summary_clear_type(result.clear_type);
     summary.target_ex_score = target_ex_score;
     if let Some(best) = &previous_best {
         summary.previous_best_ex_score = Some(best.ex_score);
@@ -1303,7 +1271,6 @@ fn finish_session_snapshot_result(
         && snapshot.judge_id.ir_eligible()
     {
         enqueue_ir_jobs(
-            score_db,
             network_db,
             ir_config,
             EnqueueIrJobsRequest {
@@ -1311,7 +1278,7 @@ fn finish_session_snapshot_result(
                 stored: &stored,
                 played_at,
                 score_key,
-                applied_arrange,
+                applied_arrange: &recorded_arrange,
                 source_ln_profile,
                 finish_mode,
                 chart_length_ms,
@@ -1331,13 +1298,7 @@ fn finish_session_snapshot_result(
         }
     }
 
-    let lane_details = ResultLaneDetails::new(
-        &snapshot.chart,
-        &result,
-        applied_arrange,
-        snapshot.result_lane_key_mode,
-        &snapshot.auto_scratch_lanes,
-    );
+    let lane_details = snapshot.lane_details(applied_arrange);
     let mut comparisons = snapshot.comparisons.clone();
     for (comparison, key) in comparisons.iter_mut().zip(comparison_keys) {
         let other = &mut comparison.summary;
@@ -1464,35 +1425,6 @@ fn finish_session_snapshot_result(
         display_index: 0,
         conditional_reference_total: snapshot.reference_total,
         kaleid: snapshot.kaleid.provenance.clone(),
-        bokutachi_dan_stage: (finish_mode == FinishResultMode::CourseStage).then(|| {
-            crate::ir::bokutachi::dan::StageEvidence {
-                chart_md5: crate::storage::common::hash_to_hex(&snapshot.chart.identity.file_md5),
-                chart_sha256: crate::storage::common::hash_to_hex(&result.chart_sha256),
-                score_history_id: stored.score_history_id,
-                played_at: stored.played_at,
-                source_key_mode: applied_arrange.source_key_mode,
-                primary_key_mode: snapshot.primary_key_mode,
-                conversion: applied_arrange.key_mode_conversion,
-                native_scoring: snapshot.bokutachi_scoring_scope
-                    == Some(crate::ir::bokutachi::ScoringScope::Native),
-                ln_policy: score_key.ln_policy,
-                rule_mode: snapshot.rule_mode,
-                gauge: result.gauge_type,
-                clear: result.clear_type,
-                gauge_value: result.gauge_value,
-                gauge_carry: snapshot.gauge_carry.iter().map(|g| (g.gauge_type, g.value)).collect(),
-                completed: snapshot.completed,
-                normal_score: score_data_changed
-                    && snapshot.assist.score_update_enabled()
-                    && stored.score_history_id > 0,
-                has_bms_random: snapshot.chart.metadata.has_bms_random,
-                kaleid: snapshot.chart.metadata.kaleid.clone(),
-                scored_notes: result.total_notes,
-                arrange: applied_arrange.arrange,
-                arrange_2p: applied_arrange.arrange_2p,
-                double_option: applied_arrange.double_option,
-            }
-        }),
         result,
         stored,
         summary,
@@ -1501,8 +1433,8 @@ fn finish_session_snapshot_result(
         course_combo: snapshot.course_combo,
         course_max_combo: snapshot.course_max_combo,
         replay_playback,
-        arrange: applied_arrange.arrange,
-        applied_arrange: applied_arrange.clone(),
+        arrange: recorded_arrange.arrange,
+        applied_arrange: recorded_arrange,
         ln_policy: score_key.ln_policy,
         double_option: score_key.double_option,
         rule_mode: saved_rule_mode,
@@ -1519,7 +1451,7 @@ fn finish_session_snapshot_result(
     })
 }
 
-fn clear_type_from_name(name: &str) -> Option<ClearType> {
+pub(crate) fn clear_type_from_name(name: &str) -> Option<ClearType> {
     match name {
         "NoPlay" => Some(ClearType::NoPlay),
         "Failed" => Some(ClearType::Failed),
@@ -1534,6 +1466,83 @@ fn clear_type_from_name(name: &str) -> Option<ClearType> {
         "Max" => Some(ClearType::Max),
         _ => None,
     }
+}
+
+/// 1 プレイの IR 送信値の組み立てに使う入力。
+pub(crate) struct PlayScoreSubmissionRequest<'a> {
+    /// IR に送れる判定であることを、呼び出し側が確かめた印。
+    pub(crate) ir_rule_mode: bmz_gameplay::judge_id::IrRuleMode,
+    pub(crate) snapshot: &'a FinishSessionSnapshot,
+    pub(crate) played_at: i64,
+    pub(crate) score_key: ScoreKey,
+    pub(crate) applied_arrange: &'a AppliedArrange,
+    pub(crate) source_ln_profile: ChartLnProfile,
+    pub(crate) finish_mode: FinishResultMode,
+    pub(crate) chart_length_ms: Option<u64>,
+    pub(crate) play_duration_ms: Option<u64>,
+    pub(crate) device_type: InputDeviceKind,
+    pub(crate) idempotency_key: String,
+    pub(crate) replay_hash: Option<String>,
+}
+
+/// 1 プレイの IR 送信値を組み立てる。OpenLR2 との比較 (`scripts/legacy-compare`) も
+/// この関数を通すので、比較する値は実際に queue へ入る値と同じになる。
+pub(crate) fn play_score_submission(
+    request: PlayScoreSubmissionRequest<'_>,
+) -> crate::ir::types::IrScoreSubmission {
+    let PlayScoreSubmissionRequest {
+        ir_rule_mode,
+        snapshot,
+        played_at,
+        score_key,
+        applied_arrange,
+        source_ln_profile,
+        finish_mode,
+        chart_length_ms,
+        play_duration_ms,
+        device_type,
+        idempotency_key,
+        replay_hash,
+    } = request;
+    let result = &snapshot.result;
+    let mut payload = build_score_submission(
+        &snapshot.chart,
+        result,
+        IrSubmissionContext {
+            played_at,
+            play_duration_ms,
+            chart_length_ms,
+            ln_policy: score_key.ln_policy,
+            source_ln_profile,
+            gauge_option: result.gauge_type.as_str().to_string(),
+            device_type,
+            idempotency_key,
+            arrange: applied_arrange.arrange,
+            arrange_2p: if snapshot.replay_lane_mask {
+                crate::select_options::ArrangeOption::Normal
+            } else {
+                applied_arrange.arrange_2p
+            },
+            double_option: score_key.double_option,
+            applied_double_option: applied_arrange.double_option,
+            arrange_seed: applied_arrange.packed_beatoraja_seed(snapshot.key_modes().rule()),
+            random_seed: applied_arrange.packed_beatoraja_seed(snapshot.key_modes().rule()),
+            seed_scheme: if applied_arrange.legacy_seed {
+                crate::storage::replay::SEED_SCHEME_LEGACY_SHARED_V3.to_string()
+            } else {
+                crate::storage::replay::SEED_SCHEME_BEATORAJA_24BIT_V1.to_string()
+            },
+            bms_random_choices: applied_arrange.bms_random_choices.clone(),
+            bms_switch_choices: applied_arrange.bms_switch_choices.clone(),
+            rule_mode: ir_rule_mode,
+            course_stage: finish_mode == FinishResultMode::CourseStage,
+            floating_hispeed_used: snapshot.floating_hispeed_used,
+            replay_hash,
+        },
+    );
+    // play_options is signed and persisted; `evidence` is reserved for the signature envelope.
+    payload.play_options.insert("kaleid".into(), serde_json::json!(snapshot.kaleid));
+    payload
 }
 
 struct EnqueueIrJobsRequest<'a> {
@@ -1551,7 +1560,6 @@ struct EnqueueIrJobsRequest<'a> {
 }
 
 fn enqueue_ir_jobs(
-    score_db: &ScoreDatabase,
     network_db: &mut NetworkDatabase,
     ir_config: &IrConfig,
     request: EnqueueIrJobsRequest<'_>,
@@ -1572,7 +1580,7 @@ fn enqueue_ir_jobs(
     if stored.score_history_id <= 0 {
         return;
     }
-    // 第 1 の門：IR に送れない判定（プラグイン・DX MODE）ではジョブを作らない。
+    // 第 1 の門：IR に送れない判定（プラグイン・DX MODE・LR2）ではジョブを作らない。
     let Some(ir_rule_mode) = snapshot.judge_id.ir_rule_mode() else {
         return;
     };
@@ -1581,24 +1589,14 @@ fn enqueue_ir_jobs(
         .providers
         .iter()
         .filter(|provider| {
-            let bokutachi = crate::ir::bokutachi::is_config(provider);
-            let complete_song = if bokutachi && finish_mode == FinishResultMode::CourseStage {
-                snapshot.completed
-            } else {
-                !snapshot.manually_stopped
-            };
             provider.enabled
-                && ((bokutachi
-                    && snapshot.primary_key_mode == KeyMode::K9
-                    && provider.send_policy
-                        == crate::config::profile_config::IrSendPolicyConfig::UpdateScore)
-                    || should_send_ir_score(
-                        provider.send_policy,
-                        result,
-                        summary.clear_type,
-                        complete_song,
-                        previous_best,
-                    ))
+                && should_send_ir_score(
+                    provider.send_policy,
+                    result,
+                    summary.clear_type,
+                    !snapshot.manually_stopped,
+                    previous_best,
+                )
         })
         .collect();
     if enabled.is_empty() {
@@ -1623,43 +1621,20 @@ fn enqueue_ir_jobs(
             None
         }
     };
-    let mut payload = build_score_submission(
-        &snapshot.chart,
-        result,
-        IrSubmissionContext {
-            played_at,
-            play_duration_ms,
-            chart_length_ms,
-            ln_policy: score_key.ln_policy,
-            source_ln_profile,
-            gauge_option: result.gauge_type.as_str().to_string(),
-            device_type: stored.device_type,
-            idempotency_key,
-            arrange: applied_arrange.arrange,
-            arrange_2p: if snapshot.replay_lane_mask {
-                crate::select_options::ArrangeOption::Normal
-            } else {
-                applied_arrange.arrange_2p
-            },
-            double_option: score_key.double_option,
-            applied_double_option: applied_arrange.double_option,
-            arrange_seed: applied_arrange.packed_beatoraja_seed(snapshot.primary_key_mode),
-            random_seed: applied_arrange.packed_beatoraja_seed(snapshot.primary_key_mode),
-            seed_scheme: if applied_arrange.legacy_seed {
-                crate::storage::replay::SEED_SCHEME_LEGACY_SHARED_V3.to_string()
-            } else {
-                crate::storage::replay::SEED_SCHEME_BEATORAJA_24BIT_V1.to_string()
-            },
-            bms_random_choices: applied_arrange.bms_random_choices.clone(),
-            bms_switch_choices: applied_arrange.bms_switch_choices.clone(),
-            rule_mode: ir_rule_mode,
-            course_stage: finish_mode == FinishResultMode::CourseStage,
-            floating_hispeed_used: snapshot.floating_hispeed_used,
-            replay_hash,
-        },
-    );
-    // play_options is signed and persisted; `evidence` is reserved for the signature envelope.
-    payload.play_options.insert("kaleid".into(), serde_json::json!(snapshot.kaleid));
+    let payload = play_score_submission(PlayScoreSubmissionRequest {
+        ir_rule_mode,
+        snapshot,
+        played_at,
+        score_key,
+        applied_arrange,
+        source_ln_profile,
+        finish_mode,
+        chart_length_ms,
+        play_duration_ms,
+        device_type: stored.device_type,
+        idempotency_key,
+        replay_hash,
+    });
     let Ok(payload_json) = serde_json::to_string(&payload) else {
         summary.ir_last_error = Some("failed to serialize IR payload".to_string());
         return;
@@ -1684,74 +1659,6 @@ fn enqueue_ir_jobs(
             tracing::info!(provider = %provider.provider, %error, "IR submission unavailable; local result retained");
             continue;
         }
-        let bokutachi_payload = if crate::ir::bokutachi::is_config(provider) {
-            let prepared = (|| -> anyhow::Result<String> {
-                use crate::ir::bokutachi::{CourseStageContext, Game, PlayContext};
-                let ctx = PlayContext {
-                    version: 2,
-                    origin: crate::ir::credentials::credential_origin(&provider.base_url)?,
-                    new_normal_single: finish_mode == FinishResultMode::Normal,
-                    course_stage: (finish_mode == FinishResultMode::CourseStage).then_some(
-                        CourseStageContext {
-                            source_clear: snapshot.result.clear_type,
-                            completed: snapshot.completed,
-                        },
-                    ),
-                    normal_score_and_effective_assist_passed: snapshot
-                        .assist
-                        .score_update_enabled(),
-                    source_key_mode: applied_arrange
-                        .source_key_mode
-                        .context("Bokutachi: original chart mode is unavailable")?,
-                    primary_key_mode: snapshot.primary_key_mode,
-                    conversion: applied_arrange.key_mode_conversion,
-                    scoring_scope: snapshot
-                        .bokutachi_scoring_scope
-                        .context("Bokutachi: cannot verify the player's scoring lanes")?,
-                    game: Game::for_play(
-                        snapshot.primary_key_mode,
-                        snapshot.rule_mode.as_str(),
-                        stored.device_type.as_str(),
-                    )?,
-                };
-                let mut dedicated = payload.clone();
-                dedicated.play_options.insert("bokutachi".into(), serde_json::to_value(ctx)?);
-                crate::ir::bokutachi::context(&dedicated)?;
-                serde_json::to_string(&dedicated).map_err(Into::into)
-            })();
-            match prepared {
-                Ok(json) => {
-                    if snapshot.primary_key_mode == KeyMode::K9
-                        && provider.send_policy
-                            == crate::config::profile_config::IrSendPolicyConfig::UpdateScore
-                    {
-                        match score_db.improves_device_best_with_lamp(
-                            score_key,
-                            stored.device_type,
-                            stored.score_history_id,
-                            result,
-                            summary.clear_type,
-                        ) {
-                            Ok(true) => {}
-                            Ok(false) => continue,
-                            Err(error) => {
-                                summary.ir_last_error = Some(format!(
-                                    "Bokutachi: could not compare previous scores: {error}"
-                                ));
-                                continue;
-                            }
-                        }
-                    }
-                    Some(json)
-                }
-                Err(error) => {
-                    record_ir_ineligible(summary, provider, error.to_string());
-                    continue;
-                }
-            }
-        } else {
-            None
-        };
         if crate::ir::rian_ir::is_rian_ir_config(provider)
             && !crate::ir::rian_ir::score_duration_plausible(
                 &payload.result.clear,
@@ -1784,7 +1691,7 @@ fn enqueue_ir_jobs(
             local_score_id: stored.score_history_id,
             chart_sha256: result.chart_sha256,
             ln_policy: score_key.ln_policy,
-            payload_json: bokutachi_payload.unwrap_or_else(|| payload_json.clone()),
+            payload_json: payload_json.clone(),
             now: played_at,
         }) {
             Ok(_) => summary.ir_queued_jobs += 1,
@@ -1820,8 +1727,7 @@ fn record_ir_ineligible(
 ///
 /// - `Always`: 常に送る
 /// - `CompleteSong`: `complete_song` が真で、最終ゲージが 0 より大きい場合だけ送る。
-///   呼び出し側は通常、手動中断していないことを渡す。Bokutachiのコース中の単曲では、
-///   全ノーツを処理したこと (`snapshot.completed`) を渡す。
+///   呼び出し側は手動中断していないことを渡す。
 ///   ASSIST EASY / EASY / NORMAL はゲージ下限が 2% で 0 にならないため、
 ///   ゲージだけでは Esc などによる中断を区別できない
 /// - `UpdateScore`: EX / clear / max combo / BP / CB のいずれかが
@@ -2022,11 +1928,9 @@ pub fn spawn_settled_session_result(
         profile_paths: request.profile_paths.clone(),
         replay_config: request.replay_config.clone(),
         ir_config: request.ir_config.clone(),
-        snapshot: request.session.capture_result(
-            request.source_ln_profile,
-            request.applied_arrange,
-            Some(settled_at),
-        )?,
+        snapshot: request
+            .session
+            .capture_result(request.source_ln_profile, request.applied_arrange)?,
         played_at: request.played_at,
         applied_arrange: request.applied_arrange.clone(),
         source_ln_profile: request.source_ln_profile,
@@ -2105,5 +2009,5 @@ fn ensure_storable_session(session: &GameSession, readiness: FinishSessionReadin
 #[cfg(test)]
 #[path = "play_finish/tests.rs"]
 mod tests;
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(test)]
 pub(crate) use tests::session as fixture_finished_session;

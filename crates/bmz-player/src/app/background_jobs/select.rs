@@ -8,7 +8,7 @@ fn apply_saved_score_to_rows(
     lr2_cache: &mut Lr2SelectCache,
     finished: &FinishedPlaySession,
     ln_policy: LnPolicySetting,
-    rule_mode: RuleMode,
+    rule_mode: impl Into<crate::config::profile_config::ScoreModes> + Copy,
 ) -> bool {
     if !finished.score_data_changed {
         return false;
@@ -63,10 +63,11 @@ impl WinitApp {
             self.select.lr2_select_cache.get_mut(),
             finished,
             self.boot.profile_config.play.ln_mode_policy,
-            self.boot.profile_config.play.rule_mode,
+            self.boot.profile_config.score_modes(),
         ) {
             return;
         }
+        self.select.details.get_mut().invalidate();
         self.select.replay_slot_cache.replace(None);
         self.select.select_folder_summaries.scores_changed();
         self.invalidate_select_distributions();
@@ -109,10 +110,12 @@ impl WinitApp {
         let score_source = crate::judge_plugins::select_score_source(
             &self.boot.app_paths,
             &self.boot.profile_paths,
-            &self.boot.profile_config.play,
+            &self.boot.profile_config,
         );
         let mut profile_config = self.boot.profile_config.clone();
-        profile_config.play.rule_mode = score_source.rule_mode;
+        if score_source.plugin.is_some() {
+            profile_config.force_score_rule(RuleMode::Beatoraja);
+        }
         let mut profile_paths = self.boot.profile_paths.clone();
         profile_paths.score_db = score_source.score_db;
         self.select.list_loader.request(super::super::select_list_loader::SelectListRequest {
@@ -307,6 +310,7 @@ impl WinitApp {
         } else if folder_changed {
             self.select.search.clear_message();
         }
+        self.select.details.get_mut().invalidate();
         self.select.replay_slot_cache.replace(None);
         self.select.selected_index = restored_select_index(
             &self.select.select_items,
@@ -375,13 +379,12 @@ impl WinitApp {
             self.select.selected_index,
             SELECT_VISIBLE_ROWS,
         );
-        let ln_policy = self.boot.profile_config.play.ln_mode_policy;
-        let rule_mode = crate::judge_plugins::select_score_source(
+        let score_source = crate::judge_plugins::select_score_source(
             &self.boot.app_paths,
             &self.boot.profile_paths,
-            &self.boot.profile_config.play,
-        )
-        .rule_mode;
+            &self.boot.profile_config,
+        );
+        let (ln_policy, rule_mode) = (score_source.ln, score_source.modes);
         let active_song_roots = enabled_root_paths(&self.boot.app_config);
         let current_folder = self.select.folder_stack.last().filter(|_| {
             !self.select.ir_battle.active

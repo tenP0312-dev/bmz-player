@@ -13,7 +13,9 @@ use crate::config::profile_config::ProfileConfig;
 use crate::config::settings_catalog::{
     ASSIST_GROUP_LABEL_KEY, CatalogId, SettingsHeading, SettingsScope, SettingsTab, entries_under,
 };
-use crate::config::settings_registry::{SettingsEntryId, format_settings_value};
+use crate::config::settings_registry::{
+    SettingsAvailability, SettingsEntryId, format_settings_value,
+};
 use crate::i18n::{AppLocale, Localizer};
 use crate::screens::select_model::SelectItem;
 use crate::screens::settings_library as library;
@@ -232,8 +234,18 @@ impl ConfigSelectRow {
         format_settings_value(profile, self.entry_id)
     }
 
+    pub fn availability(self, profile: &ProfileConfig) -> SettingsAvailability {
+        self.entry_id.availability(profile)
+    }
+
     pub fn description_text(self, profile: &ProfileConfig) -> String {
-        Localizer::new(profile.ui.locale()).text(self.entry_id.description_key())
+        let text = Localizer::new(profile.ui.locale());
+        // 1行の説明欄では適用範囲の補足や操作できない理由を優先する。
+        text.text(
+            self.availability(profile)
+                .message_key()
+                .unwrap_or_else(|| self.entry_id.description_key()),
+        )
     }
 }
 
@@ -918,6 +930,51 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn judge_algorithm_row_explains_lr2_and_stays_listed() {
+        use bmz_gameplay::rule::RuleMode;
+
+        let mut profile = ProfileConfig::new_default("default", "Default", 0);
+        profile.play.rule_mode = RuleMode::Lr2;
+        let items = load_settings_items_for_config(
+            &heading_path(SettingsHeading::Judge),
+            AppLocale::DEFAULT,
+            &AppConfig::default(),
+            &profile,
+            &Default::default(),
+        );
+        assert!(items.iter().any(|item| matches!(
+            item,
+            SelectItem::Config(row) if row.entry_id == SettingsEntryId::JudgeAlgorithm
+        )));
+        let row = ConfigSelectRow { entry_id: SettingsEntryId::JudgeAlgorithm };
+        let reason_key = "settings-entry-unavailable-judge-algorithm-lr2";
+        let note_key = "settings-entry-note-judge-algorithm-lr2";
+        for locale in AppLocale::SUPPORTED {
+            profile.ui.language = locale.code().to_string();
+            profile.play.rule_mode = RuleMode::Dx;
+            let normal = row.description_text(&profile);
+            profile.play.rule_mode = RuleMode::Lr2;
+            let description = row.description_text(&profile);
+            assert_eq!(description, Localizer::new(locale).text(reason_key));
+            assert!(description.contains("LR2"), "{}", locale.code());
+            assert_ne!(description, normal, "{}", locale.code());
+            profile.play.additional_rules.push(RuleMode::Dx.into());
+            let note = row.description_text(&profile);
+            assert_eq!(note, Localizer::new(locale).text(note_key));
+            assert!(note.contains("LR2"), "{}", locale.code());
+            assert_ne!(note, description, "{}", locale.code());
+            profile.play.additional_rules.clear();
+        }
+        profile.ui.language = AppLocale::Ja.code().to_string();
+        assert!(row.description_text(&profile).contains("LR2のみ"));
+        profile.play.rule_mode = RuleMode::Dx;
+        assert_eq!(
+            row.description_text(&profile),
+            Localizer::new(AppLocale::Ja).text(SettingsEntryId::JudgeAlgorithm.description_key())
+        );
     }
 
     #[test]
@@ -1733,7 +1790,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_ui_lists_language_and_fps() {
+    fn settings_ui_lists_language_fps_and_mouse_cursor() {
         let items = items_of(SettingsHeading::LanguageUi);
         assert_eq!(items.len(), SettingsEntryId::UI_ENTRIES.len() + 1);
         assert!(items.iter().any(|item| matches!(
@@ -1743,6 +1800,10 @@ mod tests {
         assert!(items.iter().any(|item| matches!(
             item,
             SelectItem::Config(row) if row.entry_id == SettingsEntryId::ShowFps
+        )));
+        assert!(items.iter().any(|item| matches!(
+            item,
+            SelectItem::Config(row) if row.entry_id == SettingsEntryId::MouseCursorMode
         )));
     }
 

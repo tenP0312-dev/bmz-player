@@ -75,7 +75,7 @@ use crate::config::profile_config::{
     HispeedChangeTypeConfig, HispeedConfigPreset, HispeedDirectionConfig, HsFixConfig,
     InputActionConfig, JudgeAlgorithmConfig, KeyModeConversionConfig, LaneEffectConfig,
     LaneViewConfig, PlayDefaultsConfig, PlayModeConfig, ProfileConfig, ProfileInputConfig,
-    RandomOptionConfig, SkinConfig, SkinOffsetConfig, TargetOptionConfig,
+    RandomOptionConfig, SkinConfig, SkinOffsetConfig, SkinSlot, TargetOptionConfig,
     normalize_classic_hispeed_step, normalize_floating_hispeed_step,
     normalize_hispeed_change_ratio, replay_slot_rule_indices,
 };
@@ -160,7 +160,6 @@ use crate::skin_loader::{decode_beatoraja_skin_request, install_decoded_skin};
 use crate::song_download::{
     ChartDownloadRequest, MissingChartAction, choose_missing_chart_action, open_browser_urls,
 };
-use crate::songs_cmd::scan_songs_with_pause;
 use crate::storage::collection_db::FavoriteHints;
 use crate::storage::common::hash_to_hex;
 use crate::storage::difficulty_table_db::DifficultyTableRecord;
@@ -170,6 +169,7 @@ use crate::storage::replay_import::{
     ImportBeatorajaReplaysRequest, ReplayImportProgress, ReplayImportReport,
     import_beatoraja_replays_with_progress, write_replay_import_details,
 };
+use crate::storage::scan::scan_before_cleanup;
 use crate::storage::scan::{ScanPhase, ScanProgress, ScanReport, SongScanScope};
 use crate::storage::score_db::{DailyPlayerStats, PlayerStats, ScoreDatabase, ScoreKey};
 use crate::storage::score_import::{ScoreImportRequest, import_profile_data};
@@ -195,6 +195,7 @@ use bmz_render::skin::{
 };
 
 mod app_support;
+mod arena_flow;
 mod bmsir_arena_flow;
 mod daily_result;
 mod front_hold;
@@ -207,6 +208,8 @@ use startup_diagnostics::StartupPhase;
 mod background_jobs;
 mod bga_runtime;
 mod chart_assets;
+mod chart_query;
+mod companion;
 mod config_saver;
 #[path = "app/course_editor.rs"]
 mod course_editor;
@@ -352,6 +355,7 @@ mod select_same_folder;
 mod select_search;
 mod select_support;
 mod skin_catalog;
+mod skin_display_events;
 #[path = "app/skin_flow/entry.rs"]
 mod skin_flow_entry;
 #[path = "app/skin_flow/prewarm.rs"]
@@ -416,15 +420,16 @@ use input_runtime::{
 };
 use integration_support::*;
 use play_control::{
-    GreenNumberChange, HispeedChange, LaneCoverChange, LaneCoverKeyHold, PlayAnalogOptionMode,
-    PlayLaneAction, PlayLaneTarget, PlayOptionControl, keyboard_lane_action_with_fine,
-    keyboard_lane_cover_direction, lane_action_from_option, lane_cover_press_step_units,
-    lane_cover_units_to_delta, lane_cover_wheel_step_units, resolved_play_lane_target,
+    GreenNumberChange, HispeedChange, LaneCoverChange, LaneCoverKeyHold, LaneCoverStep,
+    PlayAnalogOptionMode, PlayLaneAction, PlayLaneTarget, PlayOptionControl,
+    keyboard_lane_action_with_fine, keyboard_lane_cover_direction, lane_action_from_option,
+    resolved_play_lane_target,
 };
 #[cfg(test)]
 use play_control::{
     LANE_COVER_HOLD_TICK_US, LaneCoverWheelAccumulator, WHEEL_PIXELS_PER_NOTCH,
-    keyboard_lane_action,
+    keyboard_lane_action, lane_cover_press_step_units, lane_cover_units_to_delta,
+    lane_cover_wheel_step_units,
 };
 use play_support::*;
 use result_flow_favorites::*;
@@ -472,11 +477,14 @@ use crate::input::winit::physical_key_to_device_input;
 #[cfg(test)]
 use crate::screens::result_model::ResultFastSlowJudgeCounts;
 #[cfg(test)]
-use bmz_audio::sample::DecodedSample;
-#[cfg(test)]
 use result_runtime::debug_boot_result_summary;
+
 #[cfg(test)]
-use select_assets::{SELECT_PREVIEW_FADE_DURATION, SelectPreviewLoadQueue, prepare_select_preview};
+pub(crate) fn video_export_test_play() -> FinishedPlaySession {
+    debug_boot_finished_play_session()
+}
+#[cfg(test)]
+use select_assets::{SELECT_PREVIEW_FADE_DURATION, SelectPreviewLoadQueue};
 #[cfg(test)]
 use skin_pipeline::MAX_PENDING_SKIN_UPLOADS;
 
@@ -486,6 +494,7 @@ const SAMPLE_PLAYABLE_TITLE: &str = "BMZ Sample Playable";
 type ShellOpenCompletion = Box<dyn FnOnce(&mut WinitApp) + Send>;
 
 enum AppUserEvent {
+    ChartQuery(chart_query::Request),
     LatencyProbe(event_loop_probe::Ticket),
     ProfileChangeReady,
     SkinUpload {
@@ -681,6 +690,7 @@ pub async fn run_with_options_log_buffer_paths_and_profile(
         raw_input_bridge,
     )?;
     let phase = StartupPhase::begin(startup_started_at, "event_loop_handoff");
+    let companion = companion::connect(&app);
     app.restart_profile_ir_sync();
     phase.complete();
     tracing::info!(
@@ -688,6 +698,9 @@ pub async fn run_with_options_log_buffer_paths_and_profile(
         "starting winit event loop"
     );
     let result = event_loop.run_app(app.as_mut()).context("winit event loop failed");
+    if let Some(task) = companion {
+        task.abort();
+    }
     let startup_error = app.startup_error.take();
     let surface_error = app.surface_error.take();
     if let Some(obs) = app.integrations.obs_controller.take() {
@@ -696,6 +709,8 @@ pub async fn run_with_options_log_buffer_paths_and_profile(
     }
     // 開いていれば Arena のスレッドを止めて待つ（閉じていれば何もしない）。
     app.integrations.arena.shutdown();
+    // Gives the arena seat back before the runtime goes away.
+    app.arena_shutdown().await;
     drop(app);
     drop(viewer_cleanup);
     result?;
@@ -950,6 +965,7 @@ struct WinitApp {
     midi: crate::input::midi::MidiCapture,
     /// worker 完了時に main thread の redraw を起こすための winit user event proxy。
     event_proxy: EventLoopProxy<AppUserEvent>,
+    chart_queries: chart_query::Worker,
     event_loop_probe: Option<event_loop_probe::Probe>,
     /// frame pacing、確定FPS、scene別profile集計をまとめた描画runtime。
     frame: FrameRuntime,
@@ -991,6 +1007,7 @@ struct WinitApp {
     /// プレイ中の手元の一時録画。結果画面を出るまで持つ。
     hand_camera_recording: crate::hand_camera_recording::HandCameraRecording,
     course_editor_cache: course_editor::CourseEditorDataCache,
+    arena: arena_flow::state::ArenaState,
 }
 
 #[path = "app/audio_helpers.rs"]
@@ -1024,6 +1041,51 @@ use runtime_helpers::*;
 #[cfg(test)]
 #[path = "app/tests.rs"]
 mod tests;
+
+pub(crate) fn result_video_export_profile(
+    profile: &ProfileConfig,
+    play: &FinishedPlaySession,
+) -> ProfileConfig {
+    let mut snapshot = profile.clone();
+    snapshot.clear_cli_play();
+    let applied = &play.applied_arrange;
+    if let Some(modes) = play.summary.skin_attempt.keys.modes() {
+        // A branch or OpenLR2's second pass may have changed the layout.
+        // Play entry keeps the source used to select the scoring settings.
+        let source = if play.rule_mode == RuleMode::Lr2
+            || !applied.bms_random_choices.is_empty()
+            || !applied.bms_switch_choices.is_empty()
+        {
+            snapshot.active_source_mode
+        } else {
+            modes.source()
+        };
+        // Keep the queued profile's mirror consistent with the played layout.
+        let hs_fix = snapshot.play_mode_config(modes.input()).hs_fix;
+        snapshot.activate_play_mode(bmz_core::key_mode::PlayKeyModes::native(source).input());
+        snapshot.play.hs_fix = hs_fix;
+    }
+    snapshot.play.rule_mode = play.rule_mode;
+    snapshot.play.ln_mode_policy = play.ln_policy.as_setting();
+    snapshot.play.key_mode_conversion = applied.key_mode_conversion;
+    snapshot.play.seven_to_nine_pattern = applied.seven_to_nine_pattern;
+    snapshot.play.seven_to_nine_type = applied.seven_to_nine_type;
+    snapshot.play.seven_to_nine_rule_mode = applied.seven_to_nine_rule_mode;
+    snapshot
+}
+
+/// The final input layout can differ from the imported chart after conversion
+/// or a branch. Resolve HS-FIX without changing the source scoring settings.
+pub(crate) fn apply_preloaded_hs_fix(
+    profile: &crate::config::profile_config::ProfileConfig,
+    preloaded: &mut crate::screens::play_session::PreloadedPlaySession,
+    options: &mut crate::screens::play_session::PlaySessionOptions,
+) {
+    let input = preloaded.chart.metadata.key_modes.input();
+    options.hs_fix = hs_fix_option_from_profile(profile.play_mode_config(input).hs_fix);
+    preloaded.skin_attempt.hsfix_index = Some(crate::skin_extension::hsfix_index(options.hs_fix));
+}
+
 /// Shared profile option mapping for a noninteractive export session.
 pub(crate) fn offline_play_options(
     profile: &crate::config::profile_config::ProfileConfig,
@@ -1058,6 +1120,8 @@ pub(crate) fn offline_play_options(
         assist: profile.play.assist,
         ln_policy_setting: profile.play.ln_mode_policy,
         rule_mode: profile.play.rule_mode,
+        // A new play, as AUTO is; an export of a replay sets `Recorded` again.
+        lr2_placement: crate::screens::play_session::Lr2PlacementMode::Auto,
         ..Default::default()
     }
 }
@@ -1066,7 +1130,6 @@ pub(crate) fn offline_skin_load_state(
     play: &crate::screens::play_session::PreparedPlaySession,
     profile: &crate::config::profile_config::ProfileConfig,
     best: Option<u32>,
-    skin_key_mode: KeyMode,
     mode: SessionMode,
 ) -> bmz_skin::LuaLoadRuntimeState {
     let replay = play.session.replay_player.clone();
@@ -1080,17 +1143,20 @@ pub(crate) fn offline_skin_load_state(
         resolved_target: play.resolved_target.clone(),
         ..Default::default()
     };
-    let selection =
-        crate::skin_loader::play_skin_selection_for_session(&profile.skin, skin_key_mode, mode);
+    let selection = crate::skin_loader::play_skin_selection_for_session(
+        &profile.skin,
+        play.session.key_modes().input(),
+        mode,
+    );
     play_skin_load_state(
         &options,
         &play.session.chart,
-        play.session.chart.metadata.key_mode,
         &play.render_snapshot_cache.skin_chart,
         best,
         &profile.display_name,
         play.skin_attempt,
         selection.offsets,
+        selection.numeric,
     )
 }
 
@@ -1098,22 +1164,24 @@ pub(crate) fn offline_skin_load_state(
 fn play_skin_load_state(
     options: &PlayStartOptions,
     chart: &bmz_chart::model::PlayableChart,
-    key_mode: KeyMode,
     facts: &crate::screens::play_snapshot::PlaySkinChartFacts,
     best: Option<u32>,
     player_name: &str,
     skin_attempt: bmz_render::snapshot::SkinAttemptState,
     offsets: &[crate::config::profile_config::SkinOffsetConfig],
+    numeric: &bmz_skin::SkinNumericConfig,
 ) -> bmz_skin::LuaLoadRuntimeState {
-    let mut runtime =
-        lua_runtime_state_for_play(options, false, key_mode, best, player_name, skin_attempt);
+    let mut runtime = lua_runtime_state_for_play(options, false, best, player_name, skin_attempt);
+    runtime
+        .event_index_values
+        .extend(bmz_render::snapshot::SkinDisplayOptions::default().button_indices());
     apply_play_chart_facts_lua_load_state(&mut runtime, facts);
     apply_chart_hashes_lua_load_state(
         &mut runtime,
         Some(chart.identity.file_md5),
         Some(chart.identity.file_sha256),
     );
-    lua_runtime_state_with_skin_offsets(runtime, offsets)
+    lua_runtime_state_with_skin_settings(runtime, offsets, numeric)
 }
 
 pub(crate) fn result_entry_sounds(
@@ -1151,6 +1219,23 @@ pub(crate) fn skin_video_texture_visible_in_plan(
     texture: bmz_render::skin::SkinTextureId,
 ) -> bool {
     skin_video::skin_video_texture_visible_in_plan(plan, texture)
+}
+
+pub(crate) fn offline_decide_state(
+    profile: &ProfileConfig,
+    snapshot: &mut RenderSnapshot,
+) -> bmz_skin::LuaLoadRuntimeState {
+    snapshot.skin_offsets = skin_offset_values_from_config(&profile.skin.decide_offsets);
+    let mut state = lua_runtime_state_for_frontend_last_play(&profile.display_name, None, None);
+    state.freq_semitones = snapshot.skin_input.freq_semitones;
+    state.event_index_values.extend(snapshot.skin_input.display.button_indices());
+    apply_skin_attempt_lua_load_state(&mut state, snapshot.skin_attempt);
+    apply_decide_chart_lua_load_state(&mut state, snapshot);
+    lua_runtime_state_with_skin_settings(
+        state,
+        &profile.skin.decide_offsets,
+        profile.skin.numeric(SkinSlot::Decide),
+    )
 }
 
 pub(crate) fn offline_skin_video_gating(

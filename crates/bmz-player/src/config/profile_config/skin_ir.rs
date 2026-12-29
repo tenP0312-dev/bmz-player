@@ -4,6 +4,45 @@ use super::schema::{
 };
 use super::*;
 use crate::paths::AppPaths;
+use bmz_skin::SkinNumericConfig;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkinSlot {
+    Select,
+    Decide,
+    Title,
+    ModeSelect,
+    Play4,
+    Play5,
+    Play6,
+    Play7,
+    Play8,
+    Play9,
+    Play10,
+    Play14,
+    Play24,
+    Play48,
+    Battle5,
+    Battle7,
+    Battle24,
+    Result,
+    CourseResult,
+}
+
+impl SkinSlot {
+    pub fn is_play(self) -> bool {
+        !matches!(
+            self,
+            Self::Select
+                | Self::Decide
+                | Self::Title
+                | Self::ModeSelect
+                | Self::Result
+                | Self::CourseResult
+        )
+    }
+}
 
 /// スキン設定。スキンはプロファイルごとに切り替えられる。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -252,6 +291,9 @@ pub struct SkinConfig {
     /// コースリザルトスキンのファイル選択。
     #[serde(default)]
     pub course_result_files: BTreeMap<String, String>,
+    /// 数値項目とノーツの拡縮基準。未設定のスロットはスキン側の定義に従う。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub numeric: BTreeMap<SkinSlot, SkinNumericConfig>,
     /// スキンスロットとファイル path ごとのカスタマイズ履歴。
     ///
     /// beatoraja の `skinHistory` 相当。スキンを切り替えても、各スキンの
@@ -270,7 +312,7 @@ pub struct SkinAccessGrant {
     pub roots: Vec<String>,
 }
 
-pub(crate) fn migrate_lr2_play_all_offset(
+pub(crate) fn migrate_lr2_play_slot_offsets(
     paths: &AppPaths,
     access: &BTreeMap<String, SkinAccessGrant>,
     path: &str,
@@ -281,14 +323,58 @@ pub(crate) fn migrate_lr2_play_all_offset(
         return;
     }
 
-    let migrate_unnamed = offsets.iter().any(|offset| offset.id == 1 && offset.name.is_none())
-        && paths
+    const NOTES: &str = "Notes offset";
+    let legacy_notes =
+        |offset: &SkinOffsetConfig| offset.id == 31 && offset.name.as_deref() == Some(NOTES);
+    let header = if offsets
+        .iter()
+        .any(|offset| (offset.id == 1 && offset.name.is_none()) || legacy_notes(offset))
+    {
+        paths
             .resolve_optional_path_ref(path)
             .ok()
             .flatten()
             .and_then(|entry| paths.skin_path_context_with_access(access, &entry).ok())
             .and_then(|context| bmz_skin::load_lr2_csv_skin_info_with_context(&context).ok())
-            .is_some_and(|info| info.has_legacy_all_offset);
+    } else {
+        None
+    };
+
+    // Without the header a named 31 may be a separate, user-defined
+    // adjustment. Defer migration until we can resolve both bindings.
+    if let Some(info) = &header
+        && let Some(index) = offsets.iter().position(legacy_notes)
+    {
+        let keep_31 = info.declares_notes_offset_31;
+        let current = offsets.iter().position(|o| {
+            o.id == 30
+                && (o.name.as_deref() == Some(NOTES)
+                    || (o.name.is_none() && !info.custom_offset_30_only))
+        });
+        if let Some(current) = current {
+            if keep_31 {
+                // The settings UI shares the first saved value with the same name.
+                offsets[current].name.get_or_insert_with(|| NOTES.into());
+                let shared = SkinOffsetConfig { id: 31, ..offsets[current].clone() };
+                if current > index && offsets[index] != shared {
+                    // Move only 31, preserving the order of any distinct 30s.
+                    offsets[index..=current].rotate_left(1);
+                }
+            }
+        } else if !offsets.iter().any(|offset| offset.id == 30) {
+            // A differently named ID 30 already drives this lane when saved.
+            if !keep_31 {
+                offsets[index].id = 30;
+            } else if !info.custom_offset_30_only {
+                offsets.insert(index, SkinOffsetConfig { id: 30, ..offsets[index].clone() });
+            }
+        }
+        if !keep_31 {
+            offsets.retain(|offset| !legacy_notes(offset));
+        }
+    }
+
+    let migrate_unnamed = header.is_some_and(|info| info.has_legacy_all_offset);
 
     const NAME: &str = "All offset(%)";
     let has_named_legacy =
@@ -313,6 +399,20 @@ pub(crate) fn migrate_lr2_play_all_offset(
 }
 
 impl SkinConfig {
+    pub fn numeric(&self, slot: SkinSlot) -> &SkinNumericConfig {
+        static EMPTY: std::sync::LazyLock<SkinNumericConfig> =
+            std::sync::LazyLock::new(SkinNumericConfig::default);
+        self.numeric.get(&slot).unwrap_or(&EMPTY)
+    }
+
+    pub fn set_numeric(&mut self, slot: SkinSlot, values: SkinNumericConfig) {
+        if values.is_default() {
+            self.numeric.remove(&slot);
+        } else {
+            self.numeric.insert(slot, values);
+        }
+    }
+
     pub(crate) fn migrate_lr2_play_offsets(&mut self, paths: &AppPaths) {
         for (path, offsets) in [
             (&self.play4, &mut self.play4_offsets),
@@ -329,7 +429,7 @@ impl SkinConfig {
             (&self.battle7, &mut self.battle7_offsets),
             (&self.battle24, &mut self.battle24_offsets),
         ] {
-            migrate_lr2_play_all_offset(paths, &self.external_access, path, offsets);
+            migrate_lr2_play_slot_offsets(paths, &self.external_access, path, offsets);
         }
     }
 
@@ -532,6 +632,7 @@ impl SkinConfig {
             play9_files,
             result_files,
             course_result_files,
+            numeric,
             history,
             profiles,
         } = self;
@@ -614,6 +715,7 @@ impl SkinConfig {
             && *play9_files == other.play9_files
             && *result_files == other.result_files
             && *course_result_files == other.course_result_files
+            && *numeric == other.numeric
             && *history == other.history
             && *profiles == other.profiles
     }
@@ -621,6 +723,8 @@ impl SkinConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct SkinHistoryEntryConfig {
+    #[serde(default, skip_serializing_if = "SkinNumericConfig::is_default")]
+    pub numeric: SkinNumericConfig,
     #[serde(default)]
     pub options: BTreeMap<String, String>,
     #[serde(default)]
@@ -741,9 +845,17 @@ impl IrConfig {
     /// from the in-memory config (and from the file on the next save). Their stored
     /// credentials are left untouched on disk but are never read.
     pub fn normalize_builtin_providers(&mut self) -> bool {
+        use crate::ir::provider_key::is_retired_provider;
+
         let previous = self.providers.clone();
         let previous_primary = self.primary_provider.clone();
         let mut remaining = std::mem::take(&mut self.providers);
+        remaining
+            .retain(|p| !is_retired_provider(&p.provider) && !is_retired_provider(&p.provider_key));
+        let retired_primary = is_retired_provider(&self.primary_provider);
+        if retired_primary {
+            self.primary_provider.clear();
+        }
 
         let mut bms_ir = take_matching_provider(&mut remaining, is_bms_ir_builtin)
             .unwrap_or_else(IrProviderConfig::bms_ir);
@@ -820,10 +932,6 @@ impl IrProviderConfig {
     #[cfg(test)]
     pub fn custom() -> Self {
         Self::new(crate::ir::bmz_official::BMZ_IR_PROVIDER, "")
-    }
-
-    pub fn bokutachi() -> Self {
-        Self::new(crate::ir::bokutachi::PROVIDER, crate::ir::bokutachi::DEFAULT_BASE_URL)
     }
 
     fn new(provider: &str, base_url: &str) -> Self {
@@ -918,6 +1026,7 @@ impl ProfileConfig {
                 plugin_gauge_kinds: BTreeMap::new(),
                 ln_mode_policy: LnPolicySetting::AutoLn,
                 key_mode_conversion: KeyModeConversionConfig::Off,
+                double_mirror_auto_scratch: false,
                 seven_to_nine_pattern: SevenToNinePattern::default(),
                 seven_to_nine_type: SevenToNineType::default(),
                 seven_to_nine_rule_mode: SevenToNineRuleMode::default(),
@@ -953,11 +1062,13 @@ impl ProfileConfig {
                 play_keysound_on_miss: false,
                 h_random_threshold_bpm: default_h_random_threshold_bpm(),
                 end_play_at_last_note: false,
+                assist_easy_equal_damage: false,
                 play_exit_hold_ms: default_play_exit_hold_ms(),
                 show_ln_tail_cap: false,
                 playback_seek_controls: false,
                 pre_start_e3_quick_retry: false,
                 show_hidden_notes: false,
+                show_replay_inputs: false,
                 hide_auto_scratch_notes: false,
             },
             judge: JudgeConfig {
@@ -989,7 +1100,9 @@ impl ProfileConfig {
                 constant_fade_ms: default_constant_fade_ms(),
             },
             play_mode: BTreeMap::new(),
-            active_play_mode: KeyMode::K7,
+            source_options: BTreeMap::new(),
+            active_source_mode: bmz_core::key_mode::SourceKeyMode::K7,
+            active_play_mode: bmz_core::key_mode::InputKeyMode::K7,
             disk_revision: Default::default(),
             cli_play: None,
             input: crate::config::play_input::default_profile_input(),
@@ -1005,10 +1118,12 @@ impl ProfileConfig {
                 theme: "default".to_string(),
                 scale_percent: 100,
                 show_fps: true,
+                mouse_cursor_mode: MouseCursorMode::default(),
                 confirm_on_exit: false,
                 ir_connect_hint: true,
             },
             audio_mix: AudioMixConfig {
+                mixer: Default::default(),
                 normalize_chart_volume: true,
                 normalize_system_bgm_volume: true,
                 master_volume: 50,

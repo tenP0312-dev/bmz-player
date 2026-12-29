@@ -1,8 +1,8 @@
 use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::judge::Judge;
-use bmz_core::lane::KeyMode;
+use bmz_core::key_mode::RuleKeyMode;
 
-use crate::rule::{GaugeTable, RuleMode, TotalFormula};
+use crate::rule::RuleMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GaugeAutoShiftMode {
@@ -32,13 +32,17 @@ pub enum GaugeProperty {
 
 impl GaugeProperty {
     /// Resolves a course override or the selected rule's default property.
-    pub fn for_rule_mode(key_mode: KeyMode, rule_mode: RuleMode, explicit: Option<Self>) -> Self {
+    pub fn for_rule_mode(
+        key_mode: RuleKeyMode,
+        rule_mode: RuleMode,
+        explicit: Option<Self>,
+    ) -> Self {
         explicit.unwrap_or_else(|| {
-            rule_mode.profile().fixed_gauge_property.unwrap_or_else(|| Self::from_keymode(key_mode))
+            if rule_mode == RuleMode::Lr2Oraja { Self::Lr2 } else { Self::from_keymode(key_mode) }
         })
     }
 
-    /// チャートの `KeyMode` から beatoraja 既定の `GaugeProperty` を決める。
+    /// チャートの `RuleKeyMode` から beatoraja 既定の `GaugeProperty` を決める。
     /// `BMSPlayerRule.Beatoraja_5/7/9` 準拠：
     /// - K5 / K10 → FiveKeys (BEAT_5K / BEAT_10K)
     /// - K7 / K14 → SevenKeys (BEAT_7K / BEAT_14K)
@@ -46,12 +50,16 @@ impl GaugeProperty {
     /// - K4 / K6 / K8 は beatoraja に対応モードがないため、`Beatoraja_Other`
     ///   と同じ SevenKeys にフォールバック（Qwilight 系の派生キーモード）。
     /// - K24 / K48 → Keyboard
-    pub fn from_keymode(key_mode: KeyMode) -> Self {
+    pub fn from_keymode(key_mode: RuleKeyMode) -> Self {
         match key_mode {
-            KeyMode::K5 | KeyMode::K10 => Self::FiveKeys,
-            KeyMode::K9 => Self::Pms,
-            KeyMode::K24 | KeyMode::K48 => Self::Keyboard,
-            KeyMode::K4 | KeyMode::K6 | KeyMode::K7 | KeyMode::K8 | KeyMode::K14 => Self::SevenKeys,
+            RuleKeyMode::K5 | RuleKeyMode::K10 => Self::FiveKeys,
+            RuleKeyMode::K9 => Self::Pms,
+            RuleKeyMode::K24 | RuleKeyMode::K48 => Self::Keyboard,
+            RuleKeyMode::K4
+            | RuleKeyMode::K6
+            | RuleKeyMode::K7
+            | RuleKeyMode::K8
+            | RuleKeyMode::K14 => Self::SevenKeys,
         }
     }
 }
@@ -108,6 +116,22 @@ pub struct GaugeRuntimeDefinition {
     pub fail_on_floor: Option<bool>,
     /// 表示する値の丸めの刻み（ゲージの % 単位）。0 = 丸めない。スキンへ出す値だけに使う。
     pub display_step: f32,
+    /// LR2 only: OpenLR2's double-precision gauge arithmetic.
+    pub legacy: Option<LegacyGaugeRule>,
+}
+
+/// OpenLR2 single-song gauge arithmetic (`judge_damage` and `ApplyJudgeNote`),
+/// used for the LR2 GROOVE / HARD / DEATH / EASY gauges.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LegacyGaugeRule {
+    /// `judge_damage` in LR2 judge order: EMPTY POOR, POOR, BAD, GOOD, GREAT,
+    /// PGREAT.
+    pub damage: [f64; 6],
+    /// BAD / POOR / EMPTY POOR damage is scaled by 0.6 while the even-floored
+    /// HP is 30 or less (all LR2 gauges except GROOVE and EASY).
+    pub guts: bool,
+    /// GROOVE and EASY never go below 2 in a single song.
+    pub floor_two: bool,
 }
 
 /// First transition to zero from actual scoring, before any auto shift.
@@ -122,12 +146,32 @@ pub struct SingleGaugeState {
     pub definition: GaugeRuntimeDefinition,
     pub death_point: Option<GaugeDeathPoint>,
     pub value: f32,
+    /// LR2 only: the exact OpenLR2 HP. `value` mirrors it for display, and
+    /// is 0 once a closing gauge falls below 2 (where LR2 stops play).
+    pub legacy_hp: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GaugeCarryValue {
     pub gauge_type: GaugeType,
     pub value: f32,
+}
+
+/// The selected rule, effective key mode and optional course override can
+/// differ between the player and a recorded opponent on the same chart.
+#[derive(Debug, Clone, Copy)]
+pub struct GaugeRules {
+    pub property: GaugeProperty,
+    pub rule_mode: RuleMode,
+    pub key_mode: RuleKeyMode,
+    pub legacy_beatoraja_gauge: bool,
+    pub assist_easy_equal_damage: bool,
+}
+
+impl GaugeRules {
+    fn applies_assist_easy_equal_damage(self) -> bool {
+        self.rule_mode == RuleMode::Beatoraja && self.assist_easy_equal_damage
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +181,10 @@ pub struct GaugeState {
     pub auto_shift: bool,
     pub auto_shift_mode: GaugeAutoShiftMode,
     pub bottom_shiftable_gauge: GaugeType,
+    /// Preserve the setting for replays even when only a later comparison uses beatoraja.
+    pub configured_assist_easy_equal_damage: bool,
+    /// Effective option for this rule, including the parallel ASSIST EASY gauge.
+    pub assist_easy_equal_damage: bool,
     pub gauges: Vec<SingleGaugeState>,
     /// 0 で落ちるゲージが 0 になったことが一度でもあるか（skin number 379 用）。
     ///
@@ -180,7 +228,7 @@ impl GaugeState {
             total_notes,
             property,
             rule_mode,
-            KeyMode::K7,
+            RuleKeyMode::K7,
         )
     }
 
@@ -190,30 +238,17 @@ impl GaugeState {
         total_notes: u32,
         property: GaugeProperty,
         rule_mode: RuleMode,
-        key_mode: KeyMode,
+        key_mode: RuleKeyMode,
     ) -> Self {
-        let gauges = gauge_definitions_for_rule_mode_and_keymode(property, rule_mode, key_mode)
-            .into_iter()
-            .map(|definition| {
-                let definition = compile::compile_gauge_definition_for_rule(
-                    &definition,
-                    total,
-                    total_notes,
-                    rule_mode,
-                );
-                SingleGaugeState { value: definition.init, definition, death_point: None }
-            })
-            .collect();
-
-        Self {
+        Self::new_with_auto_shift_property_and_rule_mode_and_keymode(
             selected,
-            original: selected,
-            auto_shift: false,
-            auto_shift_mode: GaugeAutoShiftMode::Off,
-            bottom_shiftable_gauge: GaugeType::AssistEasy,
-            gauges,
-            reached_zero: false,
-        }
+            GaugeAutoShiftMode::Off,
+            total,
+            total_notes,
+            property,
+            rule_mode,
+            key_mode,
+        )
     }
 
     pub fn new_auto_shift(total: f64, total_notes: u32) -> Self {
@@ -272,7 +307,7 @@ impl GaugeState {
             total_notes,
             property,
             rule_mode,
-            KeyMode::K7,
+            RuleKeyMode::K7,
         )
     }
 
@@ -283,7 +318,29 @@ impl GaugeState {
         total_notes: u32,
         property: GaugeProperty,
         rule_mode: RuleMode,
-        key_mode: KeyMode,
+        key_mode: RuleKeyMode,
+    ) -> Self {
+        Self::for_play(
+            selected,
+            mode,
+            total,
+            total_notes,
+            GaugeRules {
+                property,
+                rule_mode,
+                key_mode,
+                legacy_beatoraja_gauge: false,
+                assist_easy_equal_damage: false,
+            },
+        )
+    }
+
+    pub fn for_play(
+        selected: GaugeType,
+        mode: GaugeAutoShiftMode,
+        total: f64,
+        total_notes: u32,
+        rules: GaugeRules,
     ) -> Self {
         let start = match mode {
             GaugeAutoShiftMode::BestClear => {
@@ -298,18 +355,36 @@ impl GaugeState {
             | GaugeAutoShiftMode::HardToGroove
             | GaugeAutoShiftMode::SelectToUnder => selected,
         };
-        let mut state = Self::new_with_property_and_rule_mode_and_keymode(
-            start,
-            total,
-            total_notes,
-            property,
-            rule_mode,
-            key_mode,
-        );
-        state.original = selected;
-        state.auto_shift = mode != GaugeAutoShiftMode::Off;
-        state.auto_shift_mode = mode;
-        state
+        let gauges = rules
+            .definitions()
+            .into_iter()
+            .map(|base| {
+                let definition = compile::compile_gauge_definition_for_rule(
+                    &base,
+                    total,
+                    total_notes,
+                    rules.rule_mode,
+                    rules.legacy_beatoraja_gauge,
+                );
+                SingleGaugeState {
+                    value: definition.init,
+                    legacy_hp: definition.legacy.map(|_| f64::from(definition.init)),
+                    definition,
+                    death_point: None,
+                }
+            })
+            .collect();
+        Self {
+            selected: start,
+            original: selected,
+            auto_shift: mode != GaugeAutoShiftMode::Off,
+            auto_shift_mode: mode,
+            bottom_shiftable_gauge: GaugeType::AssistEasy,
+            configured_assist_easy_equal_damage: rules.assist_easy_equal_damage,
+            assist_easy_equal_damage: rules.applies_assist_easy_equal_damage(),
+            gauges,
+            reached_zero: false,
+        }
     }
 
     pub fn set_bottom_shiftable_gauge(&mut self, gauge_type: GaugeType) {
@@ -322,6 +397,9 @@ impl GaugeState {
     pub fn set_initial_value(&mut self, value: f32) {
         for gauge in &mut self.gauges {
             gauge.value = value.clamp(gauge.definition.min, gauge.definition.max);
+            if gauge.legacy_hp.is_some() {
+                gauge.legacy_hp = Some(f64::from(gauge.value));
+            }
         }
     }
 
@@ -341,6 +419,9 @@ impl GaugeState {
                 self.gauges.iter_mut().find(|gauge| gauge.definition.gauge_type == value.gauge_type)
             {
                 gauge.value = value.value.clamp(gauge.definition.min, gauge.definition.max);
+                if gauge.legacy_hp.is_some() {
+                    gauge.legacy_hp = Some(f64::from(gauge.value));
+                }
             }
         }
         self.auto_shift_if_needed();

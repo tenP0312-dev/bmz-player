@@ -3,7 +3,7 @@ use std::sync::Arc;
 pub mod detail_options;
 
 use bmz_core::clear::ClearType;
-use bmz_core::lane::{KeyMode, LANE_COUNT};
+use bmz_core::lane::LANE_COUNT;
 use bmz_core::time::TimeUs;
 
 use crate::chart_graph::BpmGraphSegment;
@@ -197,7 +197,6 @@ mod tests {
             total_gauge: 0.0,
             judge_rank: None,
             note_judge_window: None,
-            key_mode: KeyMode::default(),
             has_long_notes: false,
             ln_mode_index: 0,
             rule_mode_index: 0,
@@ -308,7 +307,6 @@ mod tests {
             total_gauge: 0.0,
             judge_rank: None,
             note_judge_window: None,
-            key_mode: KeyMode::default(),
             has_long_notes: false,
             ln_mode_index: 0,
             rule_mode_index: 0,

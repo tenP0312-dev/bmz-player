@@ -1,11 +1,37 @@
-use bmz_chart::model::{LongNoteMode, PlayableChart};
+use bmz_chart::model::{ChartNoteCounts, LongNoteMode, NoteKind, PlayableChart};
 use bmz_core::clear::ClearType;
 use bmz_core::judge::{Judge, TimingSide};
-use bmz_core::lane::{KeyMode, LANE_COUNT, Lane};
+use bmz_core::key_mode::RuleKeyMode;
+use bmz_core::lane::{LANE_COUNT, Lane};
 
 use crate::gauge::GaugeState;
 use crate::judge::model::{ComboOverride, JudgementEvent};
 use crate::rule::RuleMode;
+
+/// Note breakdown on the current chart, including the selected LN policy.
+/// Capture this before an assist or a layout transformation changes the notes.
+pub fn chart_note_counts(chart: &PlayableChart) -> ChartNoteCounts {
+    let mut notes = ChartNoteCounts {
+        total: chart.total_notes,
+        mine: chart.lane_notes.iter().flatten().filter(|note| note.kind == NoteKind::Mine).count()
+            as u32,
+        ..Default::default()
+    };
+    for (pair, dummy) in chart.long_notes.iter().zip(chart.dummy_long_flags()) {
+        if dummy || chart.is_free_zone_inner(pair.start_note_id) {
+            continue;
+        }
+        if long_end_is_scored(pair.mode.unwrap_or(chart.metadata.long_note_mode)) {
+            notes.total = notes.total.saturating_add(1);
+        }
+        notes.ln += 1;
+        notes.cn += u32::from(pair.mode == Some(LongNoteMode::Cn));
+        notes.hcn += u32::from(pair.mode == Some(LongNoteMode::Hcn));
+        notes.hln +=
+            u32::from(pair.mode.unwrap_or(chart.metadata.long_note_mode) == LongNoteMode::Hln);
+    }
+    notes
+}
 
 /// Returns the number of judgement events that contribute to score for an
 /// already-resolved chart.
@@ -15,6 +41,39 @@ use crate::rule::RuleMode;
 /// each effective CN/HCN pair contributes one additional scored note.
 pub fn scored_note_count(chart: &PlayableChart) -> u32 {
     scored_note_count_excluding_lanes(chart, &[false; LANE_COUNT])
+}
+
+/// Keep the same denominator at play start and after a branch replaces the chart.
+/// Only a copy of the primary lanes doubles the LR2 loader's count. Adding a
+/// separately loaded opponent leaves it unchanged.
+pub fn scored_note_count_for_play(
+    chart: &PlayableChart,
+    rule: RuleMode,
+    display_only: &[bool; LANE_COUNT],
+    independent_opponent: bool,
+) -> u32 {
+    if rule != RuleMode::Lr2 && chart.metadata.legacy_note_ms.is_some() {
+        // OpenLR2 can subtract a replaced mine from its cap or keep 2P notes
+        // on a single-player layout. Other judges score the active lanes.
+        let counts = scored_notes_by_lane(chart);
+        chart
+            .layout_key_mode()
+            .active_lanes()
+            .iter()
+            .filter(|lane| !display_only[lane.index()])
+            .map(|lane| counts[lane.index()])
+            .sum()
+    } else if rule == RuleMode::Lr2 && chart.metadata.key_modes.has_display_only_opponent() {
+        let primary = if independent_opponent {
+            chart.total_notes
+        } else {
+            // A plain copy built without the play transform has no saved total.
+            chart.metadata.battle_first_player_total.unwrap_or(chart.total_notes / 2)
+        };
+        scored_note_count_from_total(chart, primary, display_only)
+    } else {
+        scored_note_count_excluding_lanes(chart, display_only)
+    }
 }
 
 /// Returns the score denominator after omitting presentation-only lanes.
@@ -31,8 +90,7 @@ pub fn scored_note_count_excluding_lanes(
         // Count the included resolved notes directly only when lanes are
         // actually excluded.
         chart
-            .metadata
-            .key_mode
+            .layout_key_mode()
             .active_lanes()
             .iter()
             .copied()
@@ -48,10 +106,35 @@ pub fn scored_note_count_excluding_lanes(
     base_notes.saturating_add(long_ends.count() as u32)
 }
 
+/// The score denominator of the first player of a battle chart whose second player's lanes only
+/// show the opponent: `base_total` (the first player's loaded note count) plus the ends of the
+/// first player's CN / HCN. The notes are not counted again, so a count the loader adjusted
+/// (a long note replacing a mine) is kept.
+pub fn scored_note_count_from_total(
+    chart: &PlayableChart,
+    base_total: u32,
+    excluded_lanes: &[bool; LANE_COUNT],
+) -> u32 {
+    let long_ends = scored_long_end_lanes(chart).filter(|lane| !excluded_lanes[lane.index()]);
+    base_total.saturating_add(long_ends.count() as u32)
+}
+
+/// The scored heads (notes and long note starts, not the ends of CN / HCN) outside `excluded_lanes`.
+pub fn scored_head_count_excluding_lanes(
+    chart: &PlayableChart,
+    excluded_lanes: &[bool; LANE_COUNT],
+) -> u32 {
+    Lane::ALL
+        .into_iter()
+        .filter(|lane| !excluded_lanes[lane.index()])
+        .map(|lane| scored_heads_in_lane(chart, lane))
+        .sum()
+}
+
 /// Score denominator by physical lane in an already-resolved chart.
 pub fn scored_notes_by_lane(chart: &PlayableChart) -> [u32; LANE_COUNT] {
     let mut counts =
-        chart.metadata.key_mode.map_active_lanes(|i| scored_heads_in_lane(chart, Lane::ALL[i]));
+        chart.layout_key_mode().map_active_lanes(|i| scored_heads_in_lane(chart, Lane::ALL[i]));
     for lane in scored_long_end_lanes(chart) {
         counts[lane.index()] = counts[lane.index()].saturating_add(1);
     }
@@ -66,10 +149,14 @@ fn scored_heads_in_lane(chart: &PlayableChart, lane: Lane) -> u32 {
         .count() as u32
 }
 
+fn long_end_is_scored(mode: LongNoteMode) -> bool {
+    matches!(mode, LongNoteMode::Cn | LongNoteMode::Hcn)
+}
+
 fn scored_long_end_lanes(chart: &PlayableChart) -> impl Iterator<Item = Lane> + '_ {
     chart.long_notes.iter().filter_map(|pair| {
         let mode = pair.mode.unwrap_or(chart.metadata.long_note_mode);
-        (matches!(mode, LongNoteMode::Cn | LongNoteMode::Hcn)
+        (long_end_is_scored(mode)
             && !chart.is_dummy_long(pair)
             && !chart.is_free_zone_inner(pair.start_note_id))
         .then_some(pair.lane)
@@ -120,7 +207,16 @@ pub struct LaneScore {
 }
 
 impl ScoreState {
-    pub fn for_rule_mode(key_mode: KeyMode, rule_mode: RuleMode) -> Self {
+    /// A 9K board can still score with 7K rules.
+    ///
+    /// ```compile_fail,E0308
+    /// use bmz_core::key_mode::PlayKeyModes;
+    /// use bmz_gameplay::{rule::RuleMode, score::ScoreState};
+    /// fn new_score(modes: PlayKeyModes) -> ScoreState {
+    ///     ScoreState::for_rule_mode(modes.input(), RuleMode::Beatoraja)
+    /// }
+    /// ```
+    pub fn for_rule_mode(key_mode: RuleKeyMode, rule_mode: RuleMode) -> Self {
         Self {
             empty_poor_breaks_combo: empty_poor_breaks_combo_for_rule_mode(key_mode, rule_mode),
             lane_scores: Some(Box::new([LaneScore::default(); LANE_COUNT])),
@@ -199,6 +295,15 @@ impl ScoreState {
         }
     }
 
+    /// OpenLR2's `ApplyJudgeMine` adds a hit mine to the POOR total (shared with the empty POORs),
+    /// and so to BP, but not to the early / late POOR counts, the combo break count, the combo,
+    /// the EX score or the processed notes. beatoraja's LR2 judge counts it as an early empty
+    /// POOR. BMZ keeps it with the empty POORs, early: BP counts it, CB, the late POOR and the
+    /// SLOW total do not.
+    pub fn record_legacy_mine_hit(&mut self) {
+        self.judges.fast_empty_poor += 1;
+    }
+
     pub fn ex_score(&self) -> u32 {
         (self.judges.fast_pgreat + self.judges.slow_pgreat) * 2
             + self.judges.fast_great
@@ -214,7 +319,12 @@ impl ScoreState {
     }
 
     pub fn bp(&self) -> u32 {
-        self.cb() + self.judges.fast_empty_poor + self.judges.slow_empty_poor
+        self.judges.fast_bad
+            + self.judges.slow_bad
+            + self.judges.fast_poor
+            + self.judges.slow_poor
+            + self.judges.fast_empty_poor
+            + self.judges.slow_empty_poor
     }
 
     pub fn cb(&self) -> u32 {
@@ -262,8 +372,14 @@ fn judge_bucket_index(judge: Judge) -> usize {
     }
 }
 
-pub fn empty_poor_breaks_combo_for_rule_mode(key_mode: KeyMode, rule_mode: RuleMode) -> bool {
-    rule_mode.profile().empty_poor_breaks_combo(key_mode)
+pub fn empty_poor_breaks_combo_for_rule_mode(key_mode: RuleKeyMode, rule_mode: RuleMode) -> bool {
+    match rule_mode {
+        RuleMode::Beatoraja => {
+            matches!(key_mode, RuleKeyMode::K5 | RuleKeyMode::K10 | RuleKeyMode::K9)
+        }
+        RuleMode::Dx => key_mode == RuleKeyMode::K9,
+        RuleMode::Lr2Oraja | RuleMode::Lr2 => false,
+    }
 }
 
 fn ghost_judge_code(judge: Judge) -> u8 {
@@ -283,23 +399,74 @@ pub fn compute_clear_type(failed_state: bool, score: &ScoreState, gauge: &GaugeS
     }
 
     if score.past_notes == score.combo {
-        if score.total_good() == 0 {
-            if score.total_great() == 0 {
-                return ClearType::Max;
-            }
-            return ClearType::Perfect;
-        }
-        return ClearType::FullCombo;
+        return full_combo_clear_type(score);
     }
 
     result_gauge.definition.clear_type.unwrap_or(ClearType::Failed)
+}
+
+/// The stage of a full combo: no GOOD and no GREAT is MAX, no GOOD is PERFECT.
+fn full_combo_clear_type(score: &ScoreState) -> ClearType {
+    if score.total_good() == 0 {
+        if score.total_great() == 0 {
+            return ClearType::Max;
+        }
+        return ClearType::Perfect;
+    }
+    ClearType::FullCombo
+}
+
+/// The clear type of a play under `rule_mode`. OpenLR2's `CheckClear` takes FULL COMBO before the
+/// gauge: the maximum combo equals the note count, whatever the gauge, the BP or the notes
+/// processed. Otherwise the notes processed must equal the note count before the gauge counts. A
+/// closed play (`failed_state`) stays FAILED, and the other rules are unchanged.
+pub fn compute_clear_type_for_rule(
+    rule_mode: RuleMode,
+    scored_total_notes: u32,
+    failed_state: bool,
+    score: &ScoreState,
+    gauge: &GaugeState,
+) -> ClearType {
+    if rule_mode == RuleMode::Lr2
+        && !failed_state
+        && scored_total_notes > 0
+        && score.max_combo == scored_total_notes
+    {
+        // beatoraja's LR2 judge and OpenLR2 both give FULL COMBO to a full combo whose gauge
+        // missed the border. PERFECT and MAX are BMZ's stages of a cleared one.
+        if !gauge.result_gauge().is_qualified() {
+            return ClearType::FullCombo;
+        }
+        return full_combo_clear_type(score);
+    }
+    // Without a full combo, `CheckClear` clears only a play that processed exactly the notes
+    // there are (more or fewer, as with an LN that overlaps a note, is FAILED), then by the gauge.
+    if rule_mode == RuleMode::Lr2
+        && !failed_state
+        && scored_total_notes > 0
+        && score.past_notes != scored_total_notes
+    {
+        return ClearType::Failed;
+    }
+    compute_clear_type(failed_state, score, gauge)
+}
+
+/// OpenLR2's normal SCORE (`ApplyJudgeNote`): `(GOOD + (GREAT + PGREAT * 2) * 2) * 50000 / notes`,
+/// in unsigned 64 bits and rounded down, for every key mode. 0 without notes.
+pub fn lr2_point_score(pgreat: u32, great: u32, good: u32, total_notes: u32) -> u32 {
+    if total_notes == 0 {
+        return 0;
+    }
+    let points = u64::from(good) + (u64::from(great) + u64::from(pgreat) * 2) * 2;
+    (points * 50_000 / u64::from(total_notes)).min(u64::from(u32::MAX)) as u32
 }
 
 #[cfg(test)]
 mod tests {
     use bmz_core::ids::NoteId;
     use bmz_core::judge::{Judge, TimingSide};
-    use bmz_core::lane::{KeyMode, Lane};
+    use bmz_core::key_mode::RuleKeyMode;
+    use bmz_core::lane::Lane;
     use bmz_core::time::TimeUs;
 
     use super::*;
@@ -360,7 +527,7 @@ mod tests {
 
     #[test]
     fn fivekey_empty_poor_breaks_combo() {
-        let mut score = ScoreState::for_rule_mode(KeyMode::K5, RuleMode::Beatoraja);
+        let mut score = ScoreState::for_rule_mode(RuleKeyMode::K5, RuleMode::Beatoraja);
 
         score.apply(&event(Judge::PGreat, TimingSide::Slow, Some(NoteId(1))));
         score.apply(&event(Judge::EmptyPoor, TimingSide::Slow, None));
@@ -370,13 +537,13 @@ mod tests {
 
     #[test]
     fn beatoraja_empty_poor_combo_policy_matches_keymode() {
-        assert!(empty_poor_breaks_combo_for_rule_mode(KeyMode::K5, RuleMode::Beatoraja));
-        assert!(empty_poor_breaks_combo_for_rule_mode(KeyMode::K10, RuleMode::Beatoraja));
-        assert!(empty_poor_breaks_combo_for_rule_mode(KeyMode::K9, RuleMode::Beatoraja));
-        assert!(!empty_poor_breaks_combo_for_rule_mode(KeyMode::K7, RuleMode::Beatoraja));
-        assert!(!empty_poor_breaks_combo_for_rule_mode(KeyMode::K6, RuleMode::Beatoraja));
-        assert!(!empty_poor_breaks_combo_for_rule_mode(KeyMode::K5, RuleMode::Lr2Oraja));
-        assert!(empty_poor_breaks_combo_for_rule_mode(KeyMode::K9, RuleMode::Dx));
-        assert!(!empty_poor_breaks_combo_for_rule_mode(KeyMode::K7, RuleMode::Dx));
+        assert!(empty_poor_breaks_combo_for_rule_mode(RuleKeyMode::K5, RuleMode::Beatoraja));
+        assert!(empty_poor_breaks_combo_for_rule_mode(RuleKeyMode::K10, RuleMode::Beatoraja));
+        assert!(empty_poor_breaks_combo_for_rule_mode(RuleKeyMode::K9, RuleMode::Beatoraja));
+        assert!(!empty_poor_breaks_combo_for_rule_mode(RuleKeyMode::K7, RuleMode::Beatoraja));
+        assert!(!empty_poor_breaks_combo_for_rule_mode(RuleKeyMode::K6, RuleMode::Beatoraja));
+        assert!(!empty_poor_breaks_combo_for_rule_mode(RuleKeyMode::K5, RuleMode::Lr2Oraja));
+        assert!(empty_poor_breaks_combo_for_rule_mode(RuleKeyMode::K9, RuleMode::Dx));
+        assert!(!empty_poor_breaks_combo_for_rule_mode(RuleKeyMode::K7, RuleMode::Dx));
     }
 }

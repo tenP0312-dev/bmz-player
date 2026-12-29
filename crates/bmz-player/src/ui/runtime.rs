@@ -37,6 +37,8 @@ impl EguiLayer {
         Self {
             ctx,
             state,
+            last_cursor_icon: None,
+            cursor_icon_changed: false,
             text_focus: false,
             #[cfg(windows)]
             deferred_editor: Vec::new(),
@@ -59,23 +61,10 @@ impl EguiLayer {
             skin_ui_path_cache: SkinUiPathCache::default(),
             license_notice_text: None,
             update_dialog_active: false,
-            delete_score_dialog_active: false,
+            select_modal_dialog_active: false,
+            arena_panel: Default::default(),
+            library_settings: LibrarySettingsState::default(),
             ir_hint: IrConnectHint::default(),
-            settings_new_root_path: String::new(),
-            settings_add_root_error: String::new(),
-            settings_new_table_url: String::new(),
-            settings_add_table_error: String::new(),
-            score_import_path: String::new(),
-            score_import_kind: ScoreImportKind::default(),
-            score_import_device_type: InputDeviceKind::Keyboard,
-            score_import_status: String::new(),
-            score_import_error: String::new(),
-            replay_import_path: String::new(),
-            replay_import_device_type: InputDeviceKind::Keyboard,
-            replay_import_overwrite: false,
-            replay_import_status: String::new(),
-            replay_import_error: String::new(),
-            replay_import_progress: None,
             song_import: SongImportUi::default(),
             audio_device_picker: AudioDevicePickerState::default(),
             obs_scene_picker: ObsScenePickerState::default(),
@@ -114,6 +103,7 @@ impl EguiLayer {
     }
 
     fn reset_menu_session_caches(&mut self) {
+        self.library_settings.score.deletion.dismiss_preview();
         self.last_menu_page = None;
         self.profile_manager.summaries.invalidate();
         self.settings_diff.clear();
@@ -391,28 +381,33 @@ impl EguiLayer {
         self.show_fps = show_fps;
     }
 
+    pub(crate) fn import_deletion_blocks_input(&self) -> bool {
+        self.library_settings.score.deletion.blocks_game_input()
+    }
+
+    pub(crate) fn begin_import_deletion(&mut self, request: &ImportDeleteRequest) {
+        self.library_settings.score.deletion.begin(request);
+    }
+
+    pub(crate) fn finish_import_deletion(
+        &mut self,
+        preview: Option<Box<crate::storage::score_db::delete_imports::ImportDeletion>>,
+        message: String,
+        error: bool,
+    ) {
+        self.library_settings.score.deletion.finish(preview, ImportFeedback { message, error });
+    }
+
     pub fn set_score_import_status(&mut self, status: String, error: bool) {
-        if error {
-            self.score_import_error = status;
-            self.score_import_status.clear();
-        } else {
-            self.score_import_status = status;
-            self.score_import_error.clear();
-        }
+        self.library_settings.score.feedback = ImportFeedback { message: status, error };
     }
 
     pub fn set_replay_import_status(&mut self, status: String, error: bool) {
-        if error {
-            self.replay_import_error = status;
-            self.replay_import_status.clear();
-        } else {
-            self.replay_import_status = status;
-            self.replay_import_error.clear();
-        }
+        self.library_settings.replay.feedback = ImportFeedback { message: status, error };
     }
 
     pub fn set_replay_import_progress(&mut self, progress: Option<ReplayImportProgress>) {
-        self.replay_import_progress = progress;
+        self.library_settings.replay.progress = progress;
     }
 
     pub fn begin_song_import(&mut self, mode: SongImportMode) {
@@ -557,7 +552,7 @@ impl EguiLayer {
             self.visible,
             practice,
             course,
-            self.update_dialog_active || self.delete_score_dialog_active,
+            self.modal_dialog_active(),
             self.profile_manager.busy,
             self.ctx.egui_wants_keyboard_input()
                 || event.physical_key == PhysicalKey::Code(KeyCode::Tab),
@@ -635,6 +630,17 @@ impl EguiLayer {
         self.menu_or_modal_open() || self.ctx.egui_wants_pointer_input()
     }
 
+    pub(crate) fn take_cursor_icon_changed(&mut self) -> bool {
+        std::mem::take(&mut self.cursor_icon_changed)
+    }
+
+    fn handle_platform_output(&mut self, window: &Window, output: egui::PlatformOutput) {
+        let icon = output.cursor_icon;
+        self.cursor_icon_changed |= self.last_cursor_icon != Some(icon);
+        self.last_cursor_icon = Some(icon);
+        self.state.handle_platform_output(window, output);
+    }
+
     pub fn course_editor_visible(&self) -> bool {
         self.visible && SettingsNavigation::load(&self.ctx).page == SettingsPage::CourseEditor
     }
@@ -678,7 +684,7 @@ impl EguiLayer {
                 self.visible,
                 practice_overlay,
                 select_course_builder,
-                self.update_dialog_active || self.delete_score_dialog_active,
+                self.modal_dialog_active(),
                 self.profile_manager.busy,
                 response.consumed,
             );
@@ -710,13 +716,20 @@ impl EguiLayer {
         (consumed, paste)
     }
 
+    fn modal_dialog_active(&self) -> bool {
+        // A preview can arrive between frames, and a confirmed write outlives the menu.
+        self.update_dialog_active
+            || self.select_modal_dialog_active
+            || self.import_deletion_blocks_input()
+    }
+
     /// egui のモーダル状態が、画面側の入力を専有するか。
     ///
     /// F1 メニューは表示中でも入力を一律には専有せず、各 window event の consumed 状態で伝播を決める。
     pub fn blocks_game_input(&self, practice_overlay: bool) -> bool {
         blocks_game_input_for_modal_state(
             practice_overlay,
-            self.update_dialog_active || self.delete_score_dialog_active,
+            self.modal_dialog_active(),
             self.profile_manager.busy,
         )
     }
@@ -778,13 +791,13 @@ impl EguiLayer {
             self.font_coverage = font_coverage;
         }
         self.update_dialog_active = false;
-        self.delete_score_dialog_active = false;
+        self.select_modal_dialog_active = false;
         self.ir_hint.hide();
         self.reset_menu_session_caches();
         let raw_input = self.state.take_egui_input(window);
         let full_output = self.ctx.run_ui(raw_input, |_| {});
         self.text_focus = full_output.platform_output.ime.is_some();
-        self.state.handle_platform_output(window, full_output.platform_output);
+        self.handle_platform_output(window, full_output.platform_output);
         let primitives = self.ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
         let mut textures_delta = full_output.textures_delta;
         self.resend_lost_textures(&mut textures_delta);
@@ -824,51 +837,37 @@ impl EguiLayer {
     }
 
     /// 1 フレーム分の UI を構築し、描画データと要求されたアクションを返す。
-    pub fn run(&mut self, window: &Window, context: EguiRunContext<'_, '_>) -> EguiOutput {
+    pub fn run(&mut self, window: &Window, context: EguiRunContext<'_>) -> EguiOutput {
         let EguiRunContext {
-            downloads,
-            download_preview,
-            download_scope,
             info,
             log_buffer,
-            app_config,
-            profile_config,
-            random_trainer,
-            skin_meta,
-            skin_catalog,
-            course_result,
-            play_result,
-            result_started_at,
-            course_stage_result,
-            course_preview,
-            chart_tool_target,
-            chart_tool_profile,
-            video_export,
-            course_editor,
-            nonstop_editor,
-            mut select_course_builder,
+            settings:
+                EguiSettingsInput {
+                    app_config,
+                    profile_config,
+                    app_paths,
+                    profile_root,
+                    skin_meta,
+                    skin_catalog,
+                },
+            devices,
+            library: library_input,
+            mut select,
+            mut result,
             mut practice,
-            quick_menu,
-            front_menu,
-            front_exit_hold,
-            ir_hint_allowed,
-            soft_keyboard,
-            mut result_ir,
-            profile_root,
-            app_paths,
-            difficulty_tables,
-            song_scan_status,
-            non_recursive_empty_roots,
-            table_fetch_status,
             update_dialog,
-            mut delete_score_dialog,
-            obs_connection_status,
+            chart_tools,
+            arena,
             bmsir_arena,
-            connected_gamepads,
-            active_keyboard_backend,
-            active_gamepad_backend,
-            audio_stream_info,
-            audio_open_error,
+            nonstop_editor,
+            overlays:
+                EguiOverlayInput {
+                    quick_menu,
+                    front_menu,
+                    front_exit_hold,
+                    ir_hint_allowed,
+                    soft_keyboard,
+                },
         } = context;
         let font_coverage = profile_config.ui.locale().font_coverage();
         if font_coverage != self.font_coverage {
@@ -880,24 +879,15 @@ impl EguiLayer {
         let raw_input = self.state.take_egui_input(window);
         let ctx = self.ctx.clone();
         SettingsFeedback::profile_changed(&ctx, &profile_config.id);
-        let mut download_commands = Vec::new();
+        let mut settings = EguiSettingsActions::default();
+        let mut library = EguiLibraryActions::default();
+        let mut scene = EguiSceneActions::default();
         let show_fps = &mut self.show_fps;
         let license_notice_text = &mut self.license_notice_text;
-        let mut obs_enabled_changed = false;
-        let mut table_sources_changed = false;
-        let mut save_app_config = false;
-        let mut save_profile_config = false;
-        let ir_site_settings_saved = self.ir_login.site.poll();
-        let mut key_config_action = None;
-        let mut profile_action = None;
+        settings.ir_site_settings_saved = self.ir_login.site.poll();
         let profile_change_busy = self.profile_manager.busy;
-        let mut reset_skin_config = false;
-        let mut skin_reload_request = SkinReloadRequest::default();
-        let mut trigger_song_rescan = false;
-        let mut trigger_full_song_rescan = false;
-        let mut song_scan_requests = Vec::new();
         if let Some(path) = self.merge_folders.poll() {
-            song_scan_requests.push(SongScanRequest {
+            library.song_scans.push(SongScanRequest {
                 roots: vec![PathEntry {
                     disable_ir: false,
                     path: crate::paths::normalize_library_path(&path.to_string_lossy()),
@@ -908,25 +898,9 @@ impl EguiLayer {
                 label: text.text("merge-title"),
             });
         }
-        let mut table_fetch_urls = Vec::new();
-        let mut score_import_request = None;
-        let mut replay_import_request = None;
-        let mut cancel_replay_import = false;
-        let mut song_import_request = None;
-        let mut cancel_song_import = false;
-        let mut cancel_song_scan = false;
-        let mut apply_audio_output = false;
-        let mut check_for_update = false;
-        let mut update_dialog_action = None;
-        let mut request_open_delete_score_dialog = false;
-        let mut delete_score_dialog_action = None;
-        let mut practice_start = false;
-        let mut soft_keyboard_actions = Vec::new();
-        let mut front_menu_output = crate::front_menu_ui::FrontMenuUiOutput::default();
-        let mut practice_leave = false;
-        let mut course_editor_action = None;
-        let mut select_course_builder_action = None;
-        let settings_editable = !course_stage_result && !scene_restricts_settings(info.scene);
+        let settings_editable = !result.course_stage && !scene_restricts_settings(info.scene);
+        SettingsNavigation::show_arena(&ctx, arena.is_some());
+        let arena_panel = &mut self.arena_panel;
         let fullscreen_menu = self.fullscreen_menu;
         let show_ir_hint = ir_hint_allowed && !self.visible && self.ir_hint.wanted(profile_config);
         if !show_ir_hint {
@@ -940,8 +914,12 @@ impl EguiLayer {
         let update_dialog_allowed =
             update_dialog.is_some() && (info.scene == "Select" || *visible_flag);
         self.update_dialog_active = update_dialog_allowed;
-        let delete_score_dialog_allowed = delete_score_dialog.is_some() && info.scene == "Select";
-        self.delete_score_dialog_active = delete_score_dialog_allowed;
+        let delete_score_dialog_allowed =
+            select.delete_score_dialog.is_some() && info.scene == "Select";
+        let removal_review = select.removal_review.filter(|_| {
+            info.scene == "Select" && !update_dialog_allowed && !delete_score_dialog_allowed
+        });
+        self.select_modal_dialog_active = delete_score_dialog_allowed || removal_review.is_some();
         let full_output = ctx.run_ui(raw_input, |ui| {
             if crate::cli::latency_validation_enabled() {
                 egui::Area::new(egui::Id::new("latency_test_banner"))
@@ -954,7 +932,9 @@ impl EguiLayer {
                     });
             }
             // Next to the scan progress shown at the top left of Select.
-            if info.scene == "Select" && song_scan_status.is_some_and(|status| !status.is_empty()) {
+            if info.scene == "Select"
+                && library_input.song_scan_status.is_some_and(|status| !status.is_empty())
+            {
                 egui::Area::new(egui::Id::new("song_scan_cancel"))
                     .anchor(egui::Align2::LEFT_TOP, egui::vec2(12.0, 36.0))
                     .show(ui.ctx(), |ui| {
@@ -962,7 +942,7 @@ impl EguiLayer {
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 if ui.button(tr!(text, "settings-song-scan-cancel")).clicked() {
-                                    cancel_song_scan = true;
+                                    library.cancel_scan = true;
                                 }
                             });
                         });
@@ -983,20 +963,44 @@ impl EguiLayer {
                 return;
             }
             if update_dialog_allowed && let Some(dialog) = update_dialog {
-                update_dialog_action =
+                settings.update_dialog =
                     build_update_dialog(ui.ctx(), dialog, &app_paths.data_dir, text);
             }
-            if delete_score_dialog_allowed && let Some(dialog) = delete_score_dialog.as_deref_mut()
+            if let Some(count) = removal_review {
+                let modal =
+                    egui::Modal::new(egui::Id::new("review_song_removals")).show(ui.ctx(), |ui| {
+                        ui.set_max_width(480.0);
+                        ui.heading(tr!(text, "library-review-title"));
+                        let mut args = FluentArgs::new();
+                        args.set("count", count as i64);
+                        ui.label(text.format("library-review-message", &args));
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(tr!(text, "library-review-keep")).clicked() {
+                                scene.removal_action = Some(RemovalAction::Keep);
+                            }
+                            if ui.button(tr!(text, "library-review-rescan")).clicked() {
+                                scene.removal_action = Some(RemovalAction::Rescan);
+                            }
+                            if ui.button(tr!(text, "library-review-remove")).clicked() {
+                                scene.removal_action = Some(RemovalAction::Remove);
+                            }
+                        });
+                    });
+                if modal.should_close() {
+                    scene.removal_action = Some(RemovalAction::Keep);
+                }
+            }
+            if delete_score_dialog_allowed
+                && let Some(dialog) = select.delete_score_dialog.as_deref_mut()
             {
-                delete_score_dialog_action = build_delete_score_dialog(ui.ctx(), dialog, text);
+                scene.delete_score_dialog = build_delete_score_dialog(ui.ctx(), dialog, text);
             }
             if let Some(practice_ctx) = practice.as_mut() {
-                let panel = build_practice_panel(ui.ctx(), practice_ctx, text);
-                practice_start |= panel.start_play;
-                practice_leave |= panel.leave;
+                scene.record_practice(build_practice_panel(ui.ctx(), practice_ctx, text));
             }
             if let Some(panel) = front_menu {
-                front_menu_output = crate::front_menu_ui::build_front_menu_panel(ui.ctx(), panel);
+                scene.front_menu = crate::front_menu_ui::build_front_menu_panel(ui.ctx(), panel);
             }
             if let Some(panel) = front_exit_hold {
                 crate::front_menu_ui::build_front_exit_hold(ui.ctx(), panel);
@@ -1005,7 +1009,7 @@ impl EguiLayer {
                 build_quick_menu_panel(ui.ctx(), panel);
             }
             if let Some(panel) = soft_keyboard {
-                soft_keyboard_actions = super::soft_keyboard::draw_soft_keyboard(
+                scene.soft_keyboard = super::soft_keyboard::draw_soft_keyboard(
                     ui.ctx(),
                     &panel.keyboard,
                     panel.e1_held,
@@ -1013,9 +1017,8 @@ impl EguiLayer {
                 )
                 .actions;
             }
-            if let Some(builder) = select_course_builder.as_mut() {
-                select_course_builder_action =
-                    build_select_course_builder_panel(ui.ctx(), builder, text);
+            if let Some(builder) = select.course_builder.as_mut() {
+                scene.course_builder = build_select_course_builder_panel(ui.ctx(), builder, text);
             }
             if info.scene == "Select"
                 && let Some(plugin) = profile_config.play.active_judge_plugin.as_deref()
@@ -1034,11 +1037,12 @@ impl EguiLayer {
                 build_arena_select_panel(ui.ctx(), bmsir_arena, text, info.scene == "Result");
             }
             if !*visible_flag && info.scene != "Play" {
-                video_export.progress_overlay(ui.ctx(), text);
+                chart_tools.video_export.progress_overlay(ui.ctx(), text);
             }
+            let mut import_page_active = false;
             if *visible_flag {
                 let ctx = ui.ctx();
-                if let Some(preview) = course_preview {
+                if let Some(preview) = select.course_preview {
                     build_course_preview_panel(ctx, preview, text);
                 }
                 let profile_name = profile_config.display_name.clone();
@@ -1046,17 +1050,18 @@ impl EguiLayer {
                 let build_contents = |ui: &mut egui::Ui, page| {
                     if *last_menu_page != Some(page) {
                         *last_menu_page = Some(page);
+                        self.skin_ui_path_cache.clear();
                         self.storage_description = None;
                         self.profile_manager.summaries.invalidate();
                     }
                     match page {
                         SettingsPage::VideoExport => {
-                            let changed = video_export.show(
+                            let changed = chart_tools.video_export.show(
                                 ui,
-                                chart_tool_target,
+                                chart_tools.target,
                                 app_paths,
                                 profile_config,
-                                chart_tool_profile,
+                                chart_tools.profile,
                                 &mut self.profile_manager.summaries,
                                 text,
                             );
@@ -1066,40 +1071,40 @@ impl EguiLayer {
                             ui,
                             app_paths,
                             app_config,
-                            info.scene == "Select" && song_scan_status.is_none(),
+                            info.scene == "Select" && library_input.song_scan_status.is_none(),
                             text,
                         ),
                         SettingsPage::Downloads => {
                             ui.add_enabled_ui(settings_editable, |ui| {
-                                save_app_config |= ui
+                                settings.save_app |= ui
                                     .checkbox(
                                         &mut app_config.downloads.merge_existing,
                                         text.text("merge-download-setting"),
                                     )
                                     .changed();
-                                save_app_config |= downloads::build_archive_setting(
+                                settings.save_app |= downloads::build_archive_setting(
                                     ui,
                                     &mut app_config.downloads.http_keep_archive,
                                     text,
                                 );
                             });
                             ui.separator();
-                            download_commands.extend(downloads::build_download_page(
+                            library.downloads.extend(downloads::build_download_page(
                                 ui,
-                                downloads,
+                                library_input.downloads,
                                 &mut self.download_list,
-                                download_preview,
-                                download_scope.as_ref(),
+                                library_input.download_preview,
+                                library_input.download_scope.as_ref(),
                                 info.scene == "Select",
-                                difficulty_tables,
+                                library_input.difficulty_tables,
                                 text,
                             ));
                         }
                         SettingsPage::CourseEditor => {
-                            course_editor_action = build_course_editor_page(
+                            scene.course_editor = build_course_editor_page(
                                 ui,
                                 &mut self.course_editor,
-                                course_editor,
+                                select.course_editor,
                                 profile_root,
                                 info.scene == "Select",
                                 text,
@@ -1114,7 +1119,18 @@ impl EguiLayer {
                             );
                         }
                         SettingsPage::RandomTrainer => {
-                            build_random_trainer_page(ui, random_trainer, text);
+                            build_random_trainer_page(ui, select.random_trainer, text);
+                        }
+                        SettingsPage::Arena => {
+                            if let Some(view) = &arena {
+                                super::arena_panel::build_arena_page(
+                                    ui,
+                                    arena_panel,
+                                    view,
+                                    text,
+                                    &mut scene.arena,
+                                );
+                            }
                         }
                         SettingsPage::Debug => build_debug_page(
                             ui,
@@ -1142,64 +1158,28 @@ impl EguiLayer {
                                     text,
                                 },
                             );
-                            save_profile_config |= profile_settings_actions.save;
-                            save_app_config |= profile_settings_actions.save_app_config;
-                            key_config_action = profile_settings_actions.key_config_action;
-                            profile_action = profile_settings_actions.profile_action;
-                            let settings_actions = build_settings_panel(
+                            settings.record_profile(profile_settings_actions);
+                            build_settings_panel(
                                 ui,
-                                window,
                                 app_config,
                                 settings_editable,
-                                difficulty_tables,
                                 text,
                                 SettingsPanelState {
-                                    new_root_path: &mut self.settings_new_root_path,
-                                    add_root_error: &mut self.settings_add_root_error,
-                                    new_table_url: &mut self.settings_new_table_url,
-                                    add_table_error: &mut self.settings_add_table_error,
-                                    score_import_path: &mut self.score_import_path,
-                                    score_import_kind: &mut self.score_import_kind,
-                                    score_import_device_type: &mut self.score_import_device_type,
-                                    score_import_status: &self.score_import_status,
-                                    score_import_error: &self.score_import_error,
-                                    replay_import_path: &mut self.replay_import_path,
-                                    replay_import_device_type: &mut self.replay_import_device_type,
-                                    replay_import_overwrite: &mut self.replay_import_overwrite,
-                                    replay_import_status: &self.replay_import_status,
-                                    replay_import_error: &self.replay_import_error,
-                                    replay_import_progress: self.replay_import_progress,
+                                    window,
+                                    library_input: &library_input,
+                                    library: &mut self.library_settings,
                                     song_import: &mut self.song_import,
-                                    song_scan_status,
-                                    non_recursive_empty_roots,
-                                    table_fetch_status,
+                                    mixer: &mut profile_config.audio_mix.mixer,
+                                    devices: &devices,
                                     audio_device_picker: &mut self.audio_device_picker,
                                     obs_scene_picker: &mut self.obs_scene_picker,
-                                    obs_connection_status,
-                                    connected_gamepads,
-                                    active_keyboard_backend,
-                                    active_gamepad_backend,
                                     key_config: &mut self.key_config,
-                                    audio_stream_info,
-                                    audio_open_error,
                                     data_dir: &app_paths.data_dir,
+                                    profile_root,
                                 },
+                                &mut settings,
+                                &mut library,
                             );
-                            obs_enabled_changed |= settings_actions.obs_enabled_changed;
-                            save_app_config |= settings_actions.save;
-                            save_profile_config |= settings_actions.save_profile;
-                            check_for_update |= settings_actions.check_update;
-                            trigger_song_rescan |= settings_actions.rescan;
-                            trigger_full_song_rescan |= settings_actions.full_rescan;
-                            song_scan_requests.extend(settings_actions.song_scan_requests);
-                            table_fetch_urls.extend(settings_actions.table_fetch_urls);
-                            apply_audio_output |= settings_actions.apply_audio;
-                            score_import_request = settings_actions.score_import_request;
-                            replay_import_request = settings_actions.replay_import_request;
-                            cancel_replay_import = settings_actions.cancel_replay_import;
-                            song_import_request = settings_actions.song_import_request;
-                            cancel_song_import = settings_actions.cancel_song_import;
-                            cancel_song_scan |= settings_actions.cancel_song_scan;
                             // 映像タブは、描画の後に BGA・手元カメラ、その後に言語と UI の順。
                             build_profile_bga_section(ui, profile_config, settings_editable, text);
                             build_hand_camera_section(
@@ -1226,8 +1206,8 @@ impl EguiLayer {
                                     text,
                                 },
                             );
-                            save_profile_config |= late_actions.save;
-                            save_app_config |= late_actions.save_app_config;
+                            settings.save_profile |= late_actions.save;
+                            settings.save_app |= late_actions.save_app_config;
                             // Decide / Play 中は IR 設定と同様に、一括操作・再送信を開かない。
                             if settings_editable {
                                 build_arena_section(
@@ -1255,10 +1235,13 @@ impl EguiLayer {
                             .show(ui, |ui| {
                                 ui.small(tr!(text, "delete-score-section-help"));
                                 ui.add_space(4.0);
-                                let selected_chart = (info.scene == "Select")
-                                    .then_some(chart_tool_target)
-                                    .flatten()
-                                    .filter(|row| row.score_sha256().is_some());
+                                let selected_chart =
+                                    match chart_tools.target {
+                                        Some(super::chart_tools::VideoExportTarget::Select(
+                                            row,
+                                        )) if row.score_sha256().is_some() => Some(row),
+                                        _ => None,
+                                    };
                                 if let Some(row) = selected_chart {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.strong(tr!(text, "delete-score-target-chart"));
@@ -1267,7 +1250,7 @@ impl EguiLayer {
                                     ui.add_space(4.0);
                                     let button_label = text.text("delete-score-open-button");
                                     if ui.add(widgets::danger_button(ui, &button_label)).clicked() {
-                                        request_open_delete_score_dialog = true;
+                                        scene.open_delete_score_dialog = true;
                                     }
                                 } else {
                                     ui.small(tr!(text, "delete-score-chart-required"));
@@ -1303,13 +1286,11 @@ impl EguiLayer {
                                 &mut self.skin_ui_path_cache,
                                 text,
                             );
-                            save_profile_config |= skin_actions.save;
-                            reset_skin_config |= skin_actions.reset;
-                            skin_reload_request.union(skin_actions.reload);
+                            settings.record_skin(skin_actions);
                             let diff = self.settings_diff.finish(app_config, profile_config);
                             SettingsFeedback::changed(ctx, diff.app, diff.profile);
-                            obs_enabled_changed |= diff.obs;
-                            table_sources_changed |= diff.table_sources;
+                            settings.devices.sync_obs |= diff.obs;
+                            library.refresh_select |= diff.table_sources;
                         }
                     }
                 };
@@ -1319,7 +1300,7 @@ impl EguiLayer {
                     fullscreen_menu,
                     &profile_name,
                     text,
-                    course_stage_result,
+                    result.course_stage,
                     build_contents,
                 );
                 if !*visible_flag {
@@ -1328,8 +1309,8 @@ impl EguiLayer {
                     self.profile_manager.summaries.invalidate();
                     self.settings_diff.clear();
                 }
-                let result_details = course_result.map(ResultPanelDetails::Course).or_else(|| {
-                    play_result.map(|play| match &play.nonstop {
+                let result_details = result.course.map(ResultPanelDetails::Course).or_else(|| {
+                    result.play.map(|play| match &play.nonstop {
                         Some(mix) => ResultPanelDetails::Mix(mix, play.displayed_lanes()),
                         None => ResultPanelDetails::Play(play.displayed_lanes()),
                     })
@@ -1338,13 +1319,15 @@ impl EguiLayer {
                     self.result_panel.show(
                         ctx,
                         details,
-                        result_ir
+                        result
+                            .ir
                             .as_deref_mut()
-                            .filter(|_| play_result.is_none_or(|play| play.comparison().is_none())),
-                        play_result
+                            .filter(|_| result.play.is_none_or(|play| play.comparison().is_none())),
+                        result
+                            .play
                             .and_then(|play| play.displayed_summary().judge_plugin.as_deref()),
-                        play_result.and_then(|play| play.ir_backing.as_ref()),
-                        result_started_at,
+                        result.play.and_then(|play| play.ir_backing.as_ref()),
+                        result.started_at,
                         text,
                     );
                 }
@@ -1352,6 +1335,15 @@ impl EguiLayer {
                     build_ir_confirm_modal(ctx, &profile_config.ir, &mut self.ir_manual, text);
                 }
                 let navigation = SettingsNavigation::load(ctx);
+                import_page_active = menu_expanded
+                    && library_input.can_delete_imports
+                    && settings_editable
+                    && navigation.score_import_selected();
+                self.select_modal_dialog_active |= *visible_flag
+                    && menu_expanded
+                    && settings_editable
+                    && matches!(navigation.page, SettingsPage::Play | SettingsPage::HispeedLane)
+                    && PlayModeTab::copying(ctx);
                 if !menu_expanded
                     || navigation.page != SettingsPage::Ir
                     || !settings_editable
@@ -1363,57 +1355,30 @@ impl EguiLayer {
                     self.key_config.listening = None;
                 }
             }
+            if !import_page_active {
+                self.library_settings.score.deletion.dismiss_preview();
+                library.imports.delete = None;
+            }
         });
         if open_ir_settings {
             self.open_ir_settings();
         }
-        SettingsFeedback::changed(&self.ctx, save_app_config, save_profile_config);
-        let pending = SettingsFeedback::autosave(&self.ctx, !self.visible);
-        save_app_config = pending.0;
-        save_profile_config = pending.1;
+        settings.resolve_autosave(&self.ctx, !self.visible);
+        library.refresh_select |= std::mem::take(&mut self.merge_folders.batch_changed);
         self.text_focus = full_output.platform_output.ime.is_some();
-        self.state.handle_platform_output(window, full_output.platform_output);
+        self.handle_platform_output(window, full_output.platform_output);
         let primitives = self.ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
         let mut textures_delta = full_output.textures_delta;
         self.resend_lost_textures(&mut textures_delta);
         EguiOutput {
-            download_commands,
-            profile_action,
             frame: EguiFrame {
                 primitives,
                 textures_delta,
                 pixels_per_point: full_output.pixels_per_point,
             },
-            obs_enabled_changed,
-            save_app_config,
-            save_profile_config,
-            key_config_action,
-            reset_skin_config,
-            skin_reload_request,
-            trigger_song_rescan,
-            trigger_full_song_rescan,
-            song_scan_requests,
-            merged_songs_changed: std::mem::take(&mut self.merge_folders.batch_changed),
-            table_sources_changed,
-            table_fetch_urls,
-            ir_site_settings_saved,
-            score_import_request,
-            replay_import_request,
-            cancel_replay_import,
-            song_import_request,
-            cancel_song_import,
-            cancel_song_scan,
-            apply_audio_output,
-            check_for_update,
-            update_dialog_action,
-            request_open_delete_score_dialog,
-            delete_score_dialog_action,
-            practice_start,
-            practice_leave,
-            course_editor_action,
-            select_course_builder_action,
-            soft_keyboard_actions,
-            front_menu: front_menu_output,
+            settings,
+            library,
+            scene,
         }
     }
 }

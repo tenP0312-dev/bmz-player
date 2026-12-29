@@ -195,15 +195,14 @@ pub struct JudgeRegionState {
     pub judge_timing_ms: [Option<i32>; MAX_JUDGE_REGIONS],
 }
 
-/// レーンから判定領域 index へ (beatoraja `JudgeManager.updateMicro` 同式)。
-/// beatoraja はキーモード内のレーン番号を `レーン数 / 領域数` で割る。
+/// beatoraja の AbstractJudgeManager と同じく、領域数を掛けてから割る。
 /// 9KEYS の3領域は KEY1-3 / KEY4-6 / KEY7-9 になる。
-pub fn lane_judge_region(lane: Lane, key_mode: KeyMode, region_count: usize) -> usize {
+pub fn lane_judge_region(lane: Lane, key_mode: LayoutKeyMode, region_count: usize) -> usize {
     if region_count == 0 {
         return 0;
     }
-    let lanes_per_region = (key_mode.lane_count() / region_count).max(1);
-    let region = crate::skin::beatoraja_note_index(lane, key_mode) / lanes_per_region;
+    let region =
+        crate::skin::beatoraja_note_index(lane, key_mode) * region_count / key_mode.lane_count();
     region.min(region_count - 1)
 }
 
@@ -211,7 +210,7 @@ pub fn lane_judge_region(lane: Lane, key_mode: KeyMode, region_count: usize) -> 
 pub fn build_judge_region_state(
     recent_judgements: &[crate::snapshot::DisplayJudgement],
     render_now_us: i64,
-    key_mode: KeyMode,
+    key_mode: LayoutKeyMode,
     region_count: usize,
 ) -> JudgeRegionState {
     let mut judge_ms = [None; MAX_JUDGE_REGIONS];
@@ -271,6 +270,7 @@ pub struct SkinSliderHit {
 pub struct SkinContext {
     pub(super) manifest: SkinManifest,
     pub(super) document: Option<SkinDocument>,
+    pub(crate) judge_region_count: usize,
     pub(super) lua_draw_runtime: Option<Arc<dyn SkinLuaDrawRuntime>>,
     pub(super) document_sources: HashMap<String, SkinDocumentTexture>,
     pub(super) runtime_document_sources: Arc<Mutex<HashMap<String, SkinDocumentTexture>>>,
@@ -281,10 +281,9 @@ pub struct SkinContext {
     /// Whether any option branch has a clipped `notes` destination. Destinations are
     /// fixed at load, so skins without one skip the per-frame playfield clip lookup.
     pub(in crate::skin) playfield_clip_candidate: bool,
-    /// Whether an image, imageset or destination has a Lua `act`.
-    pub(in crate::skin) lua_act_clicks: bool,
-    /// The last drawn state of a skin with Lua `act`s, for Play / Decide clicks.
-    pub(in crate::skin) lua_act_frame_state: Arc<Mutex<Option<SkinDrawState>>>,
+    /// Whether Play / Decide needs the last drawn state to resolve clicks.
+    pub(in crate::skin) frame_clicks: bool,
+    pub(in crate::skin) click_frame_state: Arc<Mutex<Option<SkinDrawState>>>,
 }
 
 impl PartialEq for SkinContext {
@@ -639,7 +638,7 @@ pub(in crate::skin) struct ResultRectBatchCacheKey {
     pub(in crate::skin) destination_index: usize,
     pub(in crate::skin) kind: ResultRectBatchKind,
     pub(in crate::skin) frame: ResolvedSkinFrame,
-    pub(in crate::skin) key_mode: KeyMode,
+    pub(in crate::skin) key_mode: RuleKeyMode,
     pub(in crate::skin) judge_rank: Option<i32>,
     pub(in crate::skin) visible_len: usize,
     pub(in crate::skin) data_hash: u64,

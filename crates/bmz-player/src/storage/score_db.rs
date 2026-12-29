@@ -25,17 +25,53 @@ use crate::config::profile_config::ReplaySlotRule;
 use crate::ln_policy::LnScorePolicy;
 use crate::select_options::{DoubleOption, DoubleOptionScoreBucket};
 
+// Empty rules in old score_history rows mean Beatoraja. For deletion and import
+// identity, never merge unknown non-empty rule names into an existing bucket.
+const HISTORY_RULE_SQL: &str = "CASE rule_mode WHEN '' THEN 'Beatoraja' ELSE rule_mode END";
+
 mod codec;
 mod database_course;
 mod database_delete;
 mod database_history;
 mod database_import;
+mod database_key_presses;
 mod database_query;
+pub(crate) mod delete_imports;
 pub(crate) use database_query::BestBattleGhost;
+
+/// LR2 replay data needed for a native nine-key MYBEST without a replay file.
+pub(crate) struct Lr2PmsLayout {
+    pub seed: u32,
+    pub pattern: Option<Vec<u8>>,
+}
+
+/// Extra data that belongs to a single EX attempt. Its two options, applied
+/// double option and seed format already live in the parent history row.
+pub(crate) enum Lr2HistoryLayout {
+    Pms(Lr2PmsLayout),
+    Placement(Lr2BattleLayout),
+}
+
+/// Schema 55 stores the played mode, branches and lanes for S-RANDOM and fixed
+/// DP FLIP. The LR2 branch seed does not identify the per-note algorithm.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Lr2BattleLayout {
+    pub source_key_mode: bmz_core::lane::KeyMode,
+    pub lr2_seed: Option<u32>,
+    pub arrange_seed: Option<i64>,
+    pub arrange_seed_2p: Option<i64>,
+    pub s_random_scheme: String,
+    pub s_random_scheme_2p: Option<String>,
+    pub h_random_threshold_ms: Option<u32>,
+    pub lane_shuffle_pattern: Option<Vec<u8>>,
+    pub bms_random_choices: Vec<i32>,
+    pub bms_switch_choices: Vec<u64>,
+    pub bmz_chart_modifiers: Option<super::replay::RecordedBmzModifiers>,
+}
+
 mod database_replay;
 pub(super) use database_replay::CourseStageReplay;
 mod database_stats;
-mod device_best;
 mod reconcile;
 pub(crate) use reconcile::{migrate_battle_as_bests, rebuild_bests_from_history};
 mod rows;
@@ -281,6 +317,8 @@ pub struct ScoreRecord {
     pub device_type: InputDeviceKind,
     pub replay_path: String,
     pub source_kind: ScoreSourceKind,
+    /// Applied FREQ in semitones. Missing for histories without a known rate.
+    pub freq_semitones: Option<i8>,
     /// Source DB's minbp, independent of the representative judgement counts.
     /// Local plays and sources without this information leave it unknown.
     pub source_min_bp: Option<u32>,
@@ -405,6 +443,7 @@ impl ScoreRecord {
             device_type,
             replay_path,
             source_kind,
+            freq_semitones: None,
             source_min_bp: None,
         }
     }
@@ -510,6 +549,13 @@ struct SourceScoreHistoryMatch {
     device_type: InputDeviceKind,
     source_min_bp: Option<u32>,
     is_aggregate: bool,
+    played_at: i64,
+}
+
+pub(super) enum DeviceCorrection<'a> {
+    Preserve,
+    RecordedPlay { previous_id: i64, matched: &'a mut std::collections::HashSet<i64> },
+    Replace,
 }
 
 enum SourceScoreHistoryLookup {
@@ -579,6 +625,7 @@ pub struct ScoreHistoryEntry {
     pub device_type: InputDeviceKind,
     pub replay_path: String,
     pub source_kind: ScoreSourceKind,
+    pub freq_semitones: Option<i8>,
     /// `score.db`'s `course_scores.id` if this chart play happened as part
     /// of a course attempt, otherwise `None`.
     pub course_score_id: Option<i64>,

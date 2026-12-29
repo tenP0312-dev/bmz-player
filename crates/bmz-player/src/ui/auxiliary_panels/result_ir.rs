@@ -11,13 +11,8 @@ pub(super) fn build_result_ir_content(
         ui.separator();
     }
     for submission in &state.provider_submissions {
-        let bokutachi = crate::ir::bokutachi::is_provider(&submission.provider_key);
-        let dan = state.is_course() && bokutachi;
         ui.horizontal(|ui| {
             ui.strong(&submission.display_name);
-            if dan {
-                ui.small(text.text("ir-bokutachi-dan"));
-            }
             if submission.primary {
                 ui.small(tr!(text, "result-ir-primary"));
             }
@@ -29,47 +24,14 @@ pub(super) fn build_result_ir_content(
             ui.add_space(4.0);
             continue;
         }
-        if dan {
-            match &submission.state {
-                IrSubmitState::Sending | IrSubmitState::BokutachiAccepted => {
-                    ui.spinner();
-                    ui.label(text.text("ir-bokutachi-dan-pending"));
-                }
-                IrSubmitState::Done { failed, message, status, .. } => {
-                    if status.is_some() || message.is_some() {
-                        ui.label(crate::ui::ir_manual_ui::bokutachi_dan_status(
-                            status.map(|s| s.as_str()).unwrap_or(if *failed > 0 {
-                                "failed"
-                            } else {
-                                "pending"
-                            }),
-                            text,
-                        ));
-                        if let Some(message) = message {
-                            ui.small(message);
-                        }
-                    } else {
-                        ui.label(text.text("result-ir-nothing-to-submit"));
-                    }
-                }
-            }
-            ui.add_space(4.0);
-            continue;
-        }
         match &submission.state {
-            IrSubmitState::BokutachiAccepted => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(tr!(text, "ir-bokutachi-accepted"));
-                });
-            }
             IrSubmitState::Sending => {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(tr!(text, "result-ir-submitting"));
                 });
             }
-            IrSubmitState::Done { submitted, failed, message, status } => {
+            IrSubmitState::Done { submitted, failed, message } => {
                 if *failed > 0 {
                     ui.colored_label(
                         egui::Color32::LIGHT_RED,
@@ -84,28 +46,11 @@ pub(super) fn build_result_ir_content(
                         ui.small(message.clone());
                     }
                 } else if *submitted > 0 {
-                    let label = if bokutachi {
-                        tr!(text, "ir-queue-registered")
-                    } else {
-                        tr!(text, "result-ir-submitted", "submitted" => *submitted)
-                    };
-                    ui.colored_label(egui::Color32::LIGHT_GREEN, label);
+                    ui.colored_label(
+                        egui::Color32::LIGHT_GREEN,
+                        tr!(text, "result-ir-submitted", "submitted" => *submitted),
+                    );
                 } else if let Some(message) = message {
-                    if bokutachi {
-                        ui.label(
-                            if *status
-                                == Some(crate::storage::network_db::IrScoreJobStatus::NoChange)
-                            {
-                                tr!(text, "ir-bokutachi-no-change")
-                            } else if *status
-                                == Some(crate::storage::network_db::IrScoreJobStatus::Ineligible)
-                            {
-                                tr!(text, "ir-bokutachi-ineligible")
-                            } else {
-                                tr!(text, "ir-bokutachi-pending")
-                            },
-                        );
-                    }
                     ui.small(message);
                 } else {
                     ui.label(tr!(text, "result-ir-nothing-to-submit"));
@@ -122,8 +67,8 @@ pub(super) fn build_result_ir_content(
     }
 
     ui.separator();
-    if !state.supports_tab(ResultRankingTab::Global) {
-        ui.label(tr!(text, "ir-bokutachi-no-ranking"));
+    if state.is_lr2_local_only() {
+        ui.label(tr!(text, "ir-lr2-local-only"));
         return;
     }
     let mut selected_tab = None;
@@ -160,6 +105,13 @@ pub(super) fn build_result_ir_content(
             ui.small(error.clone());
         }
         RankingLoadState::Loaded(ranking) => {
+            if let Some(view) = &ranking.all_rules {
+                if !view.applied {
+                    ui.small(tr!(text, "result-ir-same-rule"));
+                } else if !view.clients.is_empty() {
+                    ui.small(tr!(text, "result-ir-clients", "clients" => view.client_names()));
+                }
+            }
             if ranking.entries.is_empty() {
                 ui.label(tr!(text, "result-ir-empty"));
             } else {
@@ -174,7 +126,14 @@ pub(super) fn build_result_ir_content(
                         ui.end_row();
                         for entry in &ranking.entries {
                             ui.monospace(entry.rank.to_string());
-                            ui.label(&entry.player_name);
+                            if let Some(origin) = &entry.origin {
+                                ui.vertical(|ui| {
+                                    ui.label(&entry.player_name);
+                                    ui.small(origin);
+                                });
+                            } else {
+                                ui.label(&entry.player_name);
+                            }
                             ui.monospace(entry.ex_score.to_string());
                             ui.label(&entry.clear);
                             ui.monospace(entry.bp.to_string());
@@ -202,9 +161,7 @@ mod tests {
     };
     use crate::select_options::DoubleOptionScoreBucket;
 
-    #[test]
-    fn result_ranking_stays_selected_and_scrolls_to_last_entry() {
-        let mut provider = IrProviderConfig::bmz_ir();
+    fn ranking_state(mut provider: IrProviderConfig) -> ResultIrState {
         provider.provider_key = provider.provider.clone();
         provider.enabled = true;
         let config = IrConfig {
@@ -212,22 +169,77 @@ mod tests {
             providers: vec![provider],
             ..IrConfig::default()
         };
-        let mut state = cached_result_ir_state(
+        cached_result_ir_state(
             std::path::PathBuf::new(),
             &config,
             "chart".to_string(),
             None,
+            None,
             LnScorePolicy::AutoLn,
             DoubleOptionScoreBucket::Off,
             bmz_gameplay::rule::RuleMode::Beatoraja,
-            None,
             bmz_chart::kaleid::KaleidProvenance::imported(),
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn bms_ir_panel_shows_the_web_filter_and_the_record_origin_in_a_narrow_window() {
+        let mut state = ranking_state(IrProviderConfig::bms_ir());
+        let response = serde_json::from_str(r#"{
+            "chart":{"sha256":"chart"},
+            "all_rules":{"applied":true,"clients":["lr2","bmz-oraja"]},
+            "ranking":{"scope":"global","entries":[{
+                "rank":1,"name_prefix":"[O/s]","player":{"id":"1","display_name":"Player"},
+                "record":{"client_kind":"lr2","rule_mode":"Lr2Oraja","ghost_available":false,"seed_replayable":true},
+                "score":{"ex_score":1400,"clear":"Hard","max_combo":800,"min_bp":2,"min_cb":0}
+            }]}
+        }"#).unwrap();
+        let mut ranking = crate::screens::result_ir::chart_ranking_to_result_ir_ranking(&response);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(440.0, 260.0));
+        let ctx = egui::Context::default();
+        let mut render = |ranking| {
+            state.global = RankingLoadState::Loaded(ranking);
+            let output = ctx
+                .run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                    build_result_ir_content(ui, &mut state, Localizer::new(AppLocale::En))
+                });
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|shape| {
+                    if let egui::Shape::Text(text) = shape.shape
+                        && screen.contains_rect(text.galley.rect.translate(text.pos.to_vec2()))
+                    {
+                        return Some(text.galley.text().to_string());
+                    }
+                    None
+                })
+                .collect::<Vec<_>>()
+        };
+        render(ranking.clone());
+        let labels = render(ranking.clone());
+        for expected in
+            ["LR2, BMZ (beatoraja)", "[O/s]Player", "LR2 / LR2oraja", "1400", "Hard", "2"]
+        {
+            assert!(labels.iter().any(|label| label.contains(expected)), "{expected}: {labels:?}");
+        }
+        ranking.all_rules.as_mut().unwrap().applied = false;
+        ranking.entries.clear();
+        let labels = render(ranking);
+        assert!(labels.iter().any(|label| label.contains("same rule")));
+        assert!(!labels.iter().any(|label| label.contains("Included clients")));
+    }
+
+    #[test]
+    fn result_ranking_stays_selected_and_scrolls_to_last_entry() {
+        let mut state = ranking_state(IrProviderConfig::bmz_ir());
         state.global = RankingLoadState::Loaded(ResultIrRanking {
+            all_rules: None,
             scope: IrRankingScope::Global,
             entries: (1..=100)
                 .map(|rank| ResultIrRankingEntry {
+                    origin: None,
                     rank,
                     player_name: format!("Player {rank}"),
                     ex_score: 1000 - rank,

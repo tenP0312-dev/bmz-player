@@ -22,8 +22,50 @@ fn audio_mix_toggle_preserves_chart_normalization_gain() {
 }
 
 #[test]
+fn chart_volume_sliders_scale_independently_for_attenuation_and_boost() {
+    use bmz_audio::loudness::{LoudnessAnalysis, play_normalization_gain_for_analysis};
+
+    let base = session_with_autoplay(chart_with_keysound()).audio_mix;
+    for analysis in [
+        LoudnessAnalysis { loudness_lufs: -2.0, short_term_lufs: -1.0, peak_abs: 2.0 },
+        LoudnessAnalysis { loudness_lufs: -7.0, short_term_lufs: -1.0, peak_abs: 3.0 },
+        LoudnessAnalysis { loudness_lufs: -18.0, short_term_lufs: -15.0, peak_abs: 6.0 },
+        LoudnessAnalysis { loudness_lufs: -21.0, short_term_lufs: -16.0, peak_abs: 0.9 },
+    ] {
+        let gain = play_normalization_gain_for_analysis(analysis);
+        for level in 0..=100 {
+            let volume = level as f32 / 100.0;
+            let mix =
+                PlayAudioMix { master_volume: 1.0, key_volume: volume, bgm_volume: 0.5, ..base }
+                    .with_chart_normalization_gain(gain);
+            assert_eq!(mix.key_gain(), gain * volume);
+            assert_eq!(mix.bgm_gain(), gain * 0.5);
+            let mix = PlayAudioMix { key_volume: 0.5, bgm_volume: volume, ..mix };
+            assert_eq!(mix.key_gain(), gain * 0.5);
+            assert_eq!(mix.bgm_gain(), gain * volume);
+            let mix = PlayAudioMix { master_volume: volume, bgm_volume: 1.0, ..mix };
+            assert_eq!(mix.key_gain(), gain * 0.5 * volume);
+            assert_eq!(mix.bgm_gain(), gain * volume);
+        }
+    }
+}
+
+const DISPLAY_TAP: NoteId = NoteId(3);
+
+fn with_display_tap(mut chart: PlayableChart) -> PlayableChart {
+    // Both players use SoundId(7), but each note owns its own voice.
+    let mut tap = chart_with_keysound().lane_notes[Lane::Key1.index()].pop().unwrap();
+    tap.id = DISPLAY_TAP;
+    tap.lane = Lane::Key8;
+    tap.time = TimeUs(500_000);
+    tap.tick = ChartTick(96);
+    chart.lane_notes[Lane::Key8.index()].push(tap);
+    with_opponent_layout(chart)
+}
+
+#[test]
 fn display_only_opponent_judgement_does_not_change_primary_score_or_gauge() {
-    let mut session = session_with_autoplay(chart_with_keysound());
+    let mut session = session_with_autoplay(with_display_tap(chart_with_keysound()));
     session.autoplay = None;
     session.display_only_lane_mask[Lane::Key8.index()] = true;
     session.opponent.score = Some(ScoreState::default());
@@ -33,15 +75,19 @@ fn display_only_opponent_judgement_does_not_change_primary_score_or_gauge() {
     let events = apply_judge_outcome(
         &mut session,
         JudgeOutcome {
-            events: vec![JudgementEvent::new(
-                Some(NoteId(1)),
-                Lane::Key8,
-                Judge::PGreat,
-                TimingSide::Fast,
-                TimeUs(0),
-                TimeUs(1_000_000),
-            )],
-            keysound_volumes: vec![(NoteId(1), 0.0)],
+            events: vec![JudgementEvent {
+                note_id: Some(DISPLAY_TAP),
+                lane: Lane::Key8,
+                judge: Judge::PGreat,
+                side: TimingSide::Fast,
+                delta: TimeUs(0),
+                time: TimeUs(1_000_000),
+                affects_score: true,
+                advances_score: true,
+                overrides: Default::default(),
+                pending_long_start: false,
+            }],
+            keysound_volumes: vec![(DISPLAY_TAP, 0.0)],
             ..JudgeOutcome::default()
         },
     );
@@ -62,13 +108,12 @@ fn display_only_opponent_judgement_does_not_change_primary_score_or_gauge() {
 fn independent_battle_opponent_replay_advances_without_taking_primary_lanes() {
     let opponent_chart = Arc::new(chart_with_keysound());
     let window = JudgeWindow::symmetric(16_000, 40_000, 80_000, 120_000, 500_000, 200_000);
-    let mut session = session_with_autoplay(chart_with_keysound());
+    let mut session = session_with_autoplay(with_display_tap(chart_with_keysound()));
     session.autoplay = None;
     session.opponent.independent = Some(BattleOpponentSession {
         ghost: None,
         conditional: Default::default(),
         chart: Arc::clone(&opponent_chart),
-        key_mode: opponent_chart.metadata.key_mode,
         scored_total_notes: 1,
         judge: JudgeEngine::new(window),
         base_judge_windows: JudgeWindows::uniform(window),
@@ -99,20 +144,25 @@ fn independent_battle_opponent_replay_advances_without_taking_primary_lanes() {
         lane_key_hold: std::array::from_fn(|_| Default::default()),
         lane_hcn_timer: std::array::from_fn(|_| Default::default()),
         last_hcn_gauge_at: None,
+        lane_hcn_gauge_at: std::array::from_fn(|_| None),
     });
     session.display_only_lane_mask[Lane::Key8.index()] = true;
     let synthetic = apply_judge_outcome(
         &mut session,
         JudgeOutcome {
-            events: vec![JudgementEvent::new(
-                Some(NoteId(99)),
-                Lane::Key8,
-                Judge::Poor,
-                TimingSide::Slow,
-                TimeUs(500_000),
-                TimeUs(0),
-            )],
-            keysound_volumes: vec![(NoteId(1), 0.0)],
+            events: vec![JudgementEvent {
+                note_id: Some(DISPLAY_TAP),
+                lane: Lane::Key8,
+                judge: Judge::Poor,
+                side: TimingSide::Slow,
+                delta: TimeUs(500_000),
+                time: TimeUs(0),
+                affects_score: true,
+                advances_score: true,
+                overrides: Default::default(),
+                pending_long_start: false,
+            }],
+            keysound_volumes: vec![(DISPLAY_TAP, 0.0)],
             ..JudgeOutcome::default()
         },
     );
@@ -137,21 +187,12 @@ fn independent_battle_opponent_replay_advances_without_taking_primary_lanes() {
         .any(|event| event.judgement.lane == Lane::Key8 && event.judgement.judge == Judge::Poor));
 }
 
-#[test]
-fn independent_battle_opponent_without_replay_uses_autoplay() {
-    let mut opponent_chart = chart_with_keysound();
-    opponent_chart.lane_notes[Lane::Key1.index()]
-        .extend(chart_with_mine(TimeUs(100_000), 8.0).lane_notes[Lane::Key1.index()].clone());
-    let opponent_chart = Arc::new(opponent_chart);
+fn independent_auto_opponent(opponent_chart: PlayableChart) -> BattleOpponentSession {
     let window = JudgeWindow::symmetric(16_000, 40_000, 80_000, 120_000, 500_000, 200_000);
-    let mut session = session_with_autoplay(chart_with_keysound());
-    session.autoplay = None;
-    session.display_only_lane_mask[Lane::Key8.index()] = true;
-    session.opponent.independent = Some(BattleOpponentSession {
+    BattleOpponentSession {
         ghost: None,
         conditional: Default::default(),
-        chart: Arc::clone(&opponent_chart),
-        key_mode: opponent_chart.metadata.key_mode,
+        chart: Arc::new(opponent_chart),
         scored_total_notes: 1,
         judge: JudgeEngine::new(window),
         base_judge_windows: JudgeWindows::uniform(window),
@@ -170,7 +211,69 @@ fn independent_battle_opponent_without_replay_uses_autoplay() {
         lane_key_hold: std::array::from_fn(|_| Default::default()),
         lane_hcn_timer: std::array::from_fn(|_| Default::default()),
         last_hcn_gauge_at: None,
-    });
+        lane_hcn_gauge_at: std::array::from_fn(|_| None),
+    }
+}
+
+#[test]
+fn battle_miss_keeps_the_players_early_release_mute_in_the_same_outcome() {
+    for mode in [LongNoteMode::Ln, LongNoteMode::Cn] {
+        for independent in [false, true] {
+            let mut chart = with_display_tap(ln_chart_with_start_sound_and_end_sound(None));
+            chart.metadata.long_note_mode = mode;
+            chart.long_notes[0].mode = Some(mode);
+            let mut session = session_with_autoplay(chart);
+            session.autoplay = None;
+            session.display_only_lane_mask[Lane::Key8.index()] = true;
+            if independent {
+                session.opponent.independent =
+                    Some(independent_auto_opponent(chart_with_keysound()));
+            } else {
+                session.opponent.score = Some(ScoreState::default());
+                session.opponent.gauge = Some(session.gauge.clone());
+            }
+            // The 1P early release expires in the same poll as the 2P miss.
+            session.base_judge_windows.long_note_release_margin_us = 50_000;
+            session.judge.set_window_set(session.base_judge_windows);
+            for input in [human_press(TimeUs(0)), human_release(TimeUs(600_000))] {
+                let outcome = session.judge.process_input(&session.chart, input);
+                apply_judge_outcome(&mut session, outcome);
+            }
+            assert!(session.pending_keysound_volumes.is_empty());
+            let outcome = session.judge.process_misses(&session.chart, TimeUs(700_000));
+            assert!(
+                outcome
+                    .events
+                    .iter()
+                    .any(|event| event.lane == Lane::Key8 && event.judge == Judge::Poor)
+            );
+            assert!(outcome.events.iter().any(|event| event.lane == Lane::Key1));
+            assert_eq!(outcome.keysound_volumes, [(NoteId(1), 0.0)]);
+            apply_judge_outcome(&mut session, outcome);
+            assert_eq!(
+                session.pending_keysound_volumes,
+                [(NoteId(1), 0.0)],
+                "{mode:?} independent={independent}"
+            );
+            // A volume command can arrive separately from its judgement (ordered effects).
+            apply_judge_outcome(
+                &mut session,
+                JudgeOutcome { keysound_volumes: vec![(DISPLAY_TAP, 0.0)], ..Default::default() },
+            );
+            assert_eq!(session.pending_keysound_volumes, [(NoteId(1), 0.0)]);
+        }
+    }
+}
+
+#[test]
+fn independent_battle_opponent_without_replay_uses_autoplay() {
+    let mut opponent_chart = chart_with_keysound();
+    opponent_chart.lane_notes[Lane::Key1.index()]
+        .extend(chart_with_mine(TimeUs(100_000), 8.0).lane_notes[Lane::Key1.index()].clone());
+    let mut session = session_with_autoplay(with_opponent_layout(chart_with_keysound()));
+    session.autoplay = None;
+    session.display_only_lane_mask[Lane::Key8.index()] = true;
+    session.opponent.independent = Some(independent_auto_opponent(opponent_chart));
     let mut audio = TestAudio::default();
 
     advance_session_frame(&mut session, &mut audio);
@@ -206,7 +309,6 @@ fn independent_battle_opponent_applies_hcn_hold_and_release_ticks() {
             ghost: None,
             conditional: Default::default(),
             chart: Arc::clone(&chart),
-            key_mode: chart.metadata.key_mode,
             scored_total_notes: 2,
             judge: JudgeEngine::new(session.base_judge_window),
             base_judge_windows: session.base_judge_windows,
@@ -240,6 +342,7 @@ fn independent_battle_opponent_applies_hcn_hold_and_release_ticks() {
             lane_key_hold: std::array::from_fn(|_| Default::default()),
             lane_hcn_timer: std::array::from_fn(|_| Default::default()),
             last_hcn_gauge_at: None,
+            lane_hcn_gauge_at: std::array::from_fn(|_| None),
         });
         let mut audio = TestAudio::default();
         let mut baseline = 0.0;
@@ -352,8 +455,12 @@ fn display_only_opponent_hcn_updates_only_opponent_gauge() {
     session.gauge.set_initial_value(50.0);
     session.opponent.gauge = Some(session.gauge.clone());
     session.display_only_lane_mask[Lane::Key8.index()] = true;
-    session.lane_hcn_timer[Lane::Key8.index()] =
-        Some(HcnLaneTimer { inclease: true, since: TimeUs(0), passing_count_us: 0 });
+    session.lane_hcn_timer[Lane::Key8.index()] = Some(HcnLaneTimer {
+        source: HoldTimerSource::Hcn(NoteId(1)),
+        inclease: true,
+        since: TimeUs(0),
+        passing_count_us: 0,
+    });
     session.last_hcn_gauge_at = Some(TimeUs(0));
 
     apply_hcn_gauge(&mut session, TimeUs(500_000));
@@ -448,6 +555,68 @@ fn session_frame_drains_ordered_skin_input_and_judgement_events() {
 }
 
 #[test]
+fn skin_press_judgements_follow_their_own_outcomes_in_a_simultaneous_group() {
+    use crate::replay::TimedInput;
+
+    let mut chart = chart_with_keysound();
+    let mut second = chart.lane_notes[Lane::Key1.index()][0].clone();
+    second.id = NoteId(2);
+    second.lane = Lane::Key2;
+    second.time = TimeUs(50_000);
+    chart.lane_notes[Lane::Key2.index()].push(second);
+    chart.total_notes = 2;
+    chart.end_time = TimeUs(50_000);
+    let mut session = session_with_autoplay(chart);
+    session.autoplay = None;
+    session.state = PlayState::Playing;
+    let press = InputEvent { source: InputSource::Replay, ..human_press(TimeUs(0)) };
+    let inputs = [
+        press,
+        InputEvent { lane: Lane::Key2, ..press },
+        InputEvent { kind: InputKind::Release, ..press },
+        press,
+        InputEvent { lane: Lane::Key3, ..press },
+    ];
+    let judged = super::super::input::apply_timed_inputs(
+        &mut session,
+        inputs.into_iter().map(|input| TimedInput::new(input, None)).collect(),
+        TimeUs(0),
+    );
+    assert_eq!(judged.len(), 3, "{judged:?}");
+    assert_eq!(judged[0].judge, Judge::PGreat);
+    assert_eq!(judged[1].side, TimingSide::Fast);
+    assert_ne!(judged[1].judge, Judge::PGreat);
+    assert_eq!(judged[2].judge, Judge::EmptyPoor, "{judged:?}");
+    let events = &session.pending_skin_events;
+    assert_eq!(events.len(), 8);
+    for (event, input) in events.iter().zip(inputs) {
+        assert_eq!(event.kind, SkinRuntimeEventKind::Input(input));
+    }
+    assert_eq!(events[0].press_judgement, Some((judged[0].judge, judged[0].side)));
+    assert_eq!(events[1].press_judgement, Some((judged[1].judge, judged[1].side)));
+    assert_eq!(events[2].press_judgement, None);
+    assert_eq!(events[3].press_judgement, Some((judged[2].judge, judged[2].side)));
+    assert!(events[4..].iter().all(|event| event.press_judgement.is_none()));
+}
+
+#[test]
+fn skin_press_judgements_distinguish_empty_poor_from_a_deferred_ln() {
+    let mut session = session_with_autoplay(chart_with_keysound());
+    session.autoplay = None;
+    process_session_input(&mut session, human_press(TimeUs(150_000)));
+    assert_eq!(
+        session.pending_skin_events[0].press_judgement,
+        Some((Judge::EmptyPoor, TimingSide::Slow))
+    );
+
+    let mut session = session_with_autoplay(ln_chart_with_start_sound_and_end_sound(None));
+    session.autoplay = None;
+    process_session_input(&mut session, human_press(TimeUs(0)));
+    process_session_input(&mut session, human_release(TimeUs(1_000_000)));
+    assert!(session.pending_skin_events.iter().all(|event| event.press_judgement.is_none()));
+}
+
+#[test]
 fn auto_key_release_emits_skin_release_event() {
     let mut session = session_with_autoplay(chart_with_keysound());
     session.lane_keyon_started_at[Lane::Key1.index()] = Some(TimeUs(0));
@@ -459,6 +628,7 @@ fn auto_key_release_emits_skin_release_event() {
         session.pending_skin_events.as_slice(),
         [SkinRuntimeEvent {
             sequence: 0,
+            press_judgement: None,
             kind: SkinRuntimeEventKind::Input(InputEvent {
                 lane: Lane::Key1,
                 kind: InputKind::Release,
@@ -532,7 +702,7 @@ fn suppressed_bss_reverse_press_does_not_play_fallback_keysound() {
     chart.lane_notes[Lane::Scratch.index()].push(note);
     let mut session = session_with_autoplay(chart);
     session.autoplay = None;
-    session.judge.lanes[Lane::Scratch.index()].scratch_press_suppression =
+    session.judge.core.lanes[Lane::Scratch.index()].scratch_press_suppression =
         Some(ScratchPressSuppression {
             direction: ScratchDirection::Up,
             started_at: TimeUs(0),
@@ -769,40 +939,89 @@ fn early_release_does_not_mute_bgm_sharing_the_long_note_sample() {
 }
 
 #[test]
-fn input_offset_auto_adjust_increases_after_ten_late_judgements() {
+fn input_offset_auto_adjust_uses_average_thresholds_in_both_directions() {
     let mut session = session_with_autoplay(chart_with_keysound());
+    assert_eq!(session.scored_total_notes, 1); // Ten samples per batch.
+    session.input_offset_auto_adjust = Some(InputOffsetAutoAdjustState::default());
+    session.offsets.input_offset_us = 3_000;
+
+    for (mean_us, step_us) in [(1_999, 0), (2_000, 1_000), (4_000, 1_000)] {
+        for direction in [-1, 1] {
+            session.offsets.visual_offset_us = 0;
+            for _ in 0..10 {
+                input::apply_input_offset_auto_adjust(&mut session, TimeUs(direction * mean_us));
+            }
+
+            assert_eq!(session.offsets.visual_offset_us, direction * step_us, "{mean_us}us");
+            assert_eq!(session.offsets.input_offset_us, 3_000);
+            assert_eq!(
+                session.input_offset_auto_adjust,
+                Some(InputOffsetAutoAdjustState::default())
+            );
+        }
+    }
+}
+
+#[test]
+fn input_offset_auto_adjust_clips_each_error_in_a_chart_sized_batch() {
+    let mut session = session_with_autoplay(chart_with_keysound());
+    session.scored_total_notes = 1_549;
     session.input_offset_auto_adjust = Some(InputOffsetAutoAdjustState::default());
 
-    let events = vec![judgement_event(Judge::Great, 2_000); 10];
-    apply_input_offset_auto_adjust(&mut session, &events);
+    input::apply_input_offset_auto_adjust(&mut session, TimeUs(-100_000));
+    input::apply_input_offset_auto_adjust(&mut session, TimeUs(90_000));
+    input::apply_input_offset_auto_adjust(&mut session, TimeUs(80_000));
+    for _ in 3..39 {
+        input::apply_input_offset_auto_adjust(&mut session, TimeUs(0));
+    }
 
-    assert_eq!(session.offsets.visual_offset_us, 1_000);
-    assert_eq!(session.offsets.input_offset_us, 0);
+    assert_eq!(session.offsets.visual_offset_us, 0);
+    assert_eq!(
+        session.input_offset_auto_adjust,
+        Some(InputOffsetAutoAdjustState { sum_delta_us: 20_000, count: 39 })
+    );
+
+    input::apply_input_offset_auto_adjust(&mut session, TimeUs(0));
+    assert_eq!(session.offsets.visual_offset_us, 0);
     assert_eq!(session.input_offset_auto_adjust, Some(InputOffsetAutoAdjustState::default()));
 }
 
 #[test]
-fn input_offset_auto_adjust_decreases_after_ten_early_judgements() {
-    let mut session = session_with_autoplay(chart_with_keysound());
-    session.input_offset_auto_adjust = Some(InputOffsetAutoAdjustState::default());
+fn timing_auto_adjust_uses_only_successful_player_owned_presses() {
+    let empty = InputOffsetAutoAdjustState::default();
+    let success = InputOffsetAutoAdjustState { sum_delta_us: 20_000, count: 1 };
+    for (source, display_only, error, judge, expected) in [
+        (InputSource::Human, false, 30_000, Judge::Great, success),
+        (InputSource::Human, false, 100_000, Judge::Bad, empty),
+        (InputSource::Human, true, 30_000, Judge::Great, empty),
+        (InputSource::Replay, false, 30_000, Judge::Great, empty),
+        (InputSource::Auto, false, 30_000, Judge::Great, empty),
+    ] {
+        let mut session = session_with_autoplay(chart_with_keysound());
+        session.autoplay = None;
+        session.input_offset_auto_adjust = Some(empty);
+        session.display_only_lane_mask[Lane::Key1.index()] = display_only;
 
-    let events = vec![judgement_event(Judge::Good, -2_000); 10];
-    apply_input_offset_auto_adjust(&mut session, &events);
-
-    assert_eq!(session.offsets.visual_offset_us, -1_000);
-    assert_eq!(session.offsets.input_offset_us, 0);
+        let press = InputEvent { source, ..human_press(TimeUs(error)) };
+        let events = process_session_input(&mut session, press);
+        assert_eq!(events[0].judge, judge);
+        assert_eq!(session.input_offset_auto_adjust, Some(expected));
+    }
 }
 
 #[test]
-fn input_offset_auto_adjust_ignores_poor_and_empty_poor() {
+fn input_offset_auto_adjust_stops_at_both_visual_offset_limits() {
     let mut session = session_with_autoplay(chart_with_keysound());
+    assert_eq!(session.scored_total_notes, 1);
     session.input_offset_auto_adjust = Some(InputOffsetAutoAdjustState::default());
 
-    let mut events = vec![judgement_event(Judge::Poor, 30_000); 10];
-    events.extend(vec![judgement_event(Judge::EmptyPoor, 30_000); 10]);
-    apply_input_offset_auto_adjust(&mut session, &events);
-
-    assert_eq!(session.offsets.visual_offset_us, 0);
-    assert_eq!(session.offsets.input_offset_us, 0);
-    assert_eq!(session.input_offset_auto_adjust.unwrap().count, 0);
+    for (limit, direction) in
+        [(INPUT_OFFSET_AUTO_ADJUST_MIN_US, -1), (INPUT_OFFSET_AUTO_ADJUST_MAX_US, 1)]
+    {
+        session.offsets.visual_offset_us = limit - direction * 500;
+        for _ in 0..10 {
+            input::apply_input_offset_auto_adjust(&mut session, TimeUs(direction * 4_000));
+        }
+        assert_eq!(session.offsets.visual_offset_us, limit);
+    }
 }

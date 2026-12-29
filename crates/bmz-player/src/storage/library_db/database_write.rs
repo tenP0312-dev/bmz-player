@@ -62,7 +62,26 @@ impl LibraryDatabase {
         &mut self,
         index: &mut ChartPathIndex,
         request: &PruneRequest<'_>,
+        moved_paths: &HashSet<String>,
     ) -> Result<usize> {
+        let mut report = crate::storage::scan::ScanReport::default();
+        self.collect_missing_chart_files(index, request, &mut report.removals)?;
+        // Only the revalidated merge inventory proves an intentional move.
+        // Never extend that authorization to unrelated missing registrations.
+        let approved = (report.pending_removal_count()
+            >= crate::storage::scan::REMOVAL_CONFIRMATION_LIMIT
+            && report.removals.values().all(|path| moved_paths.contains(path)))
+        .then(|| report.removals.clone());
+        self.finish_song_scan(&mut report, None, approved.as_ref())?;
+        Ok(report.into_completed_summary()?.removed_files)
+    }
+
+    pub(crate) fn collect_missing_chart_files(
+        &self,
+        index: &mut ChartPathIndex,
+        request: &PruneRequest<'_>,
+        candidates: &mut crate::storage::scan::RemovalCandidates,
+    ) -> Result<()> {
         use rayon::prelude::*;
 
         let root_path = library_path_key(request.root);
@@ -166,16 +185,18 @@ impl LibraryDatabase {
                 .map(|(id, _)| *id)
                 .collect::<Vec<_>>(),
         );
-        if missing.is_empty() {
-            return Ok(0);
+        if !missing.is_empty() {
+            let removed: HashSet<i64> = missing.into_iter().collect();
+            index.rows.retain(|row| {
+                if removed.contains(&row.id) {
+                    candidates.insert(row.id, row.path.clone());
+                    false
+                } else {
+                    true
+                }
+            });
         }
-        let tx = self.conn.transaction()?;
-        inherit_first_seen_at(&tx, &missing)?;
-        delete_chart_files(&tx, &missing)?;
-        tx.commit()?;
-        let removed: std::collections::HashSet<i64> = missing.iter().copied().collect();
-        index.rows.retain(|row| !removed.contains(&row.id));
-        Ok(missing.len())
+        Ok(())
     }
 
     pub fn open(path: &Path) -> Result<Self> {
@@ -243,17 +264,13 @@ impl LibraryDatabase {
             None
         };
 
-        let chart_id = if let Some(existing_id) = existing_chart_id {
-            update_chart(conn, existing_id, source, prepared)?;
-            existing_id
-        } else {
-            let new_id = insert_chart(conn, source, prepared)?;
+        let chart_id = write_chart(conn, existing_chart_id, source, prepared)?;
+        if existing_chart_id.is_none() {
             conn.prepare_cached(
                 "INSERT INTO chart_file_links (chart_id, chart_file_id) VALUES (?1, ?2)",
             )?
-            .execute(params![new_id, chart_file_id])?;
-            new_id
-        };
+            .execute(params![chart_id, chart_file_id])?;
+        }
 
         write_chart_analysis(conn, chart_id, prepared)?;
         if let Some((old_sha256, old_md5)) = previous_hashes
@@ -336,7 +353,7 @@ fn hidden_by_song_folder(
 /// A chart that moved, or whose alias path was replaced by the chosen one, keeps its
 /// place in "new songs": remaining files with the same hash take the earliest
 /// `first_seen_at` of the removed ones.
-fn inherit_first_seen_at(tx: &Connection, removed_file_ids: &[i64]) -> Result<()> {
+pub(super) fn inherit_first_seen_at(tx: &Connection, removed_file_ids: &[i64]) -> Result<()> {
     let mut stmt = tx.prepare_cached(
         "UPDATE chart_files
          SET first_seen_at = removed.first_seen_at

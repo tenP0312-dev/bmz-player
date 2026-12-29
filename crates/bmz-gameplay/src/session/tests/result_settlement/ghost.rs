@@ -1,7 +1,7 @@
 use super::*;
 
 fn with_ghost(chart: PlayableChart, judges: &[Judge]) -> GameSession {
-    let mut session = dx_human_session(tap_chart(TimeUs(2_000_000)), 0).0;
+    let mut session = dx_human_session(with_opponent_layout(tap_chart(TimeUs(2_000_000))), 0).0;
     session.display_only_lane_mask[Lane::Key8.index()] = true;
     session.display_only_lane_mask[Lane::Key9.index()] = true;
     let mut opponent = independent_replay(session_with_autoplay(chart), ReplayPlayer::default());
@@ -20,6 +20,32 @@ fn rejects_missing_mismatched_or_conditional_history() {
     }
     chart.metadata.kaleid.source.conditional = true;
     assert!(BattleGhost::new(&chart, vec![Judge::PGreat].into()).is_none());
+}
+
+#[test]
+fn practice_ghost_keeps_the_right_judges_when_a_hold_crosses_the_start() {
+    let mut chart = chart_with_hcn_long_note();
+    let mut tap = tap_chart(TimeUs(1_000_000)).lane_notes[Lane::Key1.index()][0].clone();
+    tap.id = NoteId(3);
+    tap.lane = Lane::Key2;
+    chart.lane_notes[Lane::Key2.index()].push(tap);
+    chart.total_notes += 1;
+    let ghost = BattleGhost::new(
+        &chart,
+        Arc::from([
+            Judge::Poor,
+            Judge::EmptyPoor,
+            Judge::Great,
+            Judge::EmptyPoor,
+            Judge::Good,
+            Judge::EmptyPoor,
+        ]),
+    )
+    .unwrap();
+    bmz_chart::practice::apply_practice_section(&mut chart, TimeUs(500_000), TimeUs(1_500_000));
+    let judges = ghost.judges_for_section(&chart);
+    assert_eq!(&*judges, &[Judge::EmptyPoor, Judge::Good, Judge::EmptyPoor]);
+    assert!(BattleGhost::new(&chart, judges).is_some());
 }
 
 #[test]

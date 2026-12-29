@@ -1,7 +1,75 @@
 use super::*;
+use crate::audio::RunningPlaySession;
+use crate::screens::play_finish::{FinishResultMode, FinishSessionResultOnceRequest};
 use crate::screens::select_ir::{FullRankingStatus, play_ir_status};
 use bmz_gameplay::session::PlayEndRequest;
 use bmz_render::snapshot::{PlayIrError, PlayIrState, PlayIrStatus};
+
+// Split the cache from the fields borrowed by the request. The background
+// worker publishes its result later, while a terminal save uses the cache now.
+fn play_result_request<'a>(
+    running: &'a mut RunningPlaySession,
+    paths: &'a crate::paths::ProfilePaths,
+    profile: &'a ProfileConfig,
+    in_course: bool,
+    play_duration_ms: u64,
+) -> (FinishSessionResultOnceRequest<'a>, &'a mut Option<FinishedPlaySession>) {
+    let request = FinishSessionResultOnceRequest {
+        ir_privacy: Some(&running.ir_privacy),
+        profile_paths: paths,
+        replay_config: &profile.replay,
+        ir_config: &profile.ir,
+        session: &running.gameplay,
+        played_at: now_unix_seconds(),
+        applied_arrange: &running.applied_arrange,
+        source_ln_profile: running.source_ln_profile,
+        chart_length_ms: Some(running.chart_length_ms),
+        play_duration_ms: Some(play_duration_ms),
+        effective_target: running.effective_target.as_ref(),
+        target: running.target_option,
+        score_key: running.score_key,
+        practice_mode: running.practice_mode || running.score_save_disabled,
+        finish_mode: if in_course {
+            FinishResultMode::CourseStage
+        } else {
+            FinishResultMode::Normal
+        },
+    };
+    (request, &mut running.finished)
+}
+
+pub(super) fn finish_terminal_play(
+    boot: &mut BootstrappedApp,
+    running: &mut RunningPlaySession,
+    in_course: bool,
+    play_duration_ms: u64,
+    free_space: impl FnOnce(&anyhow::Error, &Path) -> bool,
+) -> Result<FinishedPlaySession> {
+    let played_at = now_unix_seconds();
+    let root = boot.profile_paths.root_dir.clone();
+    let mut finished = crate::hand_camera_recording::save_with_space_retry(
+        || {
+            let (mut request, cached) = play_result_request(
+                running,
+                &boot.profile_paths,
+                &boot.profile_config,
+                in_course,
+                play_duration_ms,
+            );
+            request.played_at = played_at;
+            crate::screens::play_finish::finish_session_result_once(
+                cached,
+                &mut boot.score_db,
+                &mut boot.network_db,
+                request,
+            )
+        },
+        |error| free_space(error, &root),
+    )?;
+    finished.summary.skin_attempt = running.skin_attempt;
+    finished.summary.graph = Arc::new(running.result_graph.snapshot_for_source(&running.gameplay));
+    Ok(finished)
+}
 
 /// プレイ中の E1〜E3 の押下状態を更新した結果。
 #[derive(Debug, Clone, Copy)]
@@ -174,12 +242,6 @@ impl WinitApp {
                     self.update_play_ending_snapshot();
                     return;
                 }
-                let finish_mode = if self.play.active_course.is_some() {
-                    crate::screens::play_finish::FinishResultMode::CourseStage
-                } else {
-                    crate::screens::play_finish::FinishResultMode::Normal
-                };
-                let chart_length_ms = active_play.running.chart_length_ms;
                 let play_duration_ms = active_play.running.finish_play_duration_ms();
                 let finish_requested = active_play.running.gameplay.finish_requested();
                 let failed = frame.state == bmz_gameplay::session::PlayState::Failed;
@@ -192,51 +254,19 @@ impl WinitApp {
                 } else if requested_fade || active_play.running.pending_finished.is_some() {
                     None
                 } else {
-                    let played_at = now_unix_seconds();
-                    let saved = crate::hand_camera_recording::save_with_space_retry(
-                        || {
-                            crate::screens::play_finish::finish_session_result_once(
-                                &mut active_play.running.finished,
-                                &mut self.boot.score_db,
-                                &mut self.boot.network_db,
-                                crate::screens::play_finish::FinishSessionResultOnceRequest {
-                                    ir_privacy: Some(&active_play.running.ir_privacy),
-                                    profile_paths: &self.boot.profile_paths,
-                                    replay_config: &self.boot.profile_config.replay,
-                                    ir_config: &self.boot.profile_config.ir,
-                                    session: &active_play.running.gameplay,
-                                    played_at,
-                                    applied_arrange: &active_play.running.applied_arrange,
-                                    source_ln_profile: active_play.running.source_ln_profile,
-                                    chart_length_ms: Some(chart_length_ms),
-                                    play_duration_ms: Some(play_duration_ms),
-                                    effective_target: active_play.running.effective_target.as_ref(),
-                                    target: active_play.running.target_option,
-                                    score_key: active_play.running.score_key,
-                                    practice_mode: active_play.running.practice_mode
-                                        || active_play.running.score_save_disabled,
-                                    finish_mode,
-                                },
-                            )
+                    match finish_terminal_play(
+                        &mut self.boot,
+                        &mut active_play.running,
+                        self.play.active_course.is_some(),
+                        play_duration_ms,
+                        |error, root| {
+                            crate::disk_space::failed_for_space(error, root)
+                                && (self.hand_camera_recording.discard_for_space()
+                                    | self.ui.video_export.release_pending_hand_cameras())
                         },
-                        |error| {
-                            crate::disk_space::failed_for_space(
-                                error,
-                                &self.boot.profile_paths.root_dir,
-                            ) && (self.hand_camera_recording.discard_for_space()
-                                | self.ui.video_export.release_pending_hand_cameras())
-                        },
-                    );
-                    match saved {
-                        Ok(mut finished) => {
-                            finished.summary.skin_attempt = active_play.running.skin_attempt;
+                    ) {
+                        Ok(finished) => {
                             self.select.last_fail_measure = finished.summary.fail_measure;
-                            finished.summary.graph = Arc::new(
-                                active_play
-                                    .running
-                                    .result_graph
-                                    .snapshot_for_source(&active_play.running.gameplay),
-                            );
                             Some(finished)
                         }
                         Err(error) => {
@@ -315,52 +345,36 @@ impl WinitApp {
         if self.select.autoplay_folder.is_some() {
             return;
         }
-        let finish_mode = if self.play.active_course.is_some() {
-            crate::screens::play_finish::FinishResultMode::CourseStage
-        } else {
-            crate::screens::play_finish::FinishResultMode::Normal
-        };
         let Some(active_play) = &mut self.play.active_play else {
             return;
         };
-        if active_play.running.finished.is_some()
-            || active_play.running.pending_finished.is_some()
-            || active_play.running.finish_error.is_some()
+        let running = &mut active_play.running;
+        if running.finished.is_some()
+            || running.pending_finished.is_some()
+            || running.finish_error.is_some()
         {
             return;
         }
-        let chart_length_ms = active_play.running.chart_length_ms;
-        let Some(result) = &active_play.running.gameplay.result else { return };
-        // 保存値は判定確定時刻を使うが、RunningPlaySession の terminal duration は
-        // 従来どおり実際に Finished/Failed へ入った時点まで凍結しない。
-        let play_duration_ms = active_play.running.play_duration_ms.unwrap_or_else(|| {
-            (active_play.running.audio.clock().elapsed_since(TimeUs(0)).0.max(0) / 1_000) as u64
-        });
-        match crate::screens::play_finish::spawn_settled_session_result(
-            crate::screens::play_finish::FinishSessionResultOnceRequest {
-                ir_privacy: Some(&active_play.running.ir_privacy),
-                profile_paths: &self.boot.profile_paths,
-                replay_config: &self.boot.profile_config.replay,
-                ir_config: &self.boot.profile_config.ir,
-                session: &active_play.running.gameplay,
-                played_at: now_unix_seconds(),
-                applied_arrange: &active_play.running.applied_arrange,
-                source_ln_profile: active_play.running.source_ln_profile,
-                chart_length_ms: Some(chart_length_ms),
-                play_duration_ms: Some(play_duration_ms),
-                effective_target: active_play.running.effective_target.as_ref(),
-                target: active_play.running.target_option,
-                score_key: active_play.running.score_key,
-                practice_mode: active_play.running.practice_mode
-                    || active_play.running.score_save_disabled,
-                finish_mode,
-            },
-            result.settled_at,
-            active_play.running.result_graph.clone(),
-        ) {
-            Ok(pending) => active_play.running.pending_finished = Some(pending),
+        let Some(settled_at) = running.gameplay.result.as_ref().map(|result| result.settled_at)
+        else {
+            return;
+        };
+        // 判定確定後の先行保存では、Finished/Failed 時点のプレイ時間をまだ凍結しない。
+        let play_duration_ms =
+            running.play_duration_ms.unwrap_or_else(|| running.audio_elapsed_ms());
+        let graph = running.result_graph.clone();
+        let (request, _) = play_result_request(
+            running,
+            &self.boot.profile_paths,
+            &self.boot.profile_config,
+            self.play.active_course.is_some(),
+            play_duration_ms,
+        );
+        match crate::screens::play_finish::spawn_settled_session_result(request, settled_at, graph)
+        {
+            Ok(pending) => running.pending_finished = Some(pending),
             Err(error) => {
-                active_play.running.finish_error = Some(error.to_string());
+                running.finish_error = Some(error.to_string());
                 tracing::error!(%error, "failed to start settled play result save");
             }
         }
@@ -421,6 +435,21 @@ impl WinitApp {
         self.start_result_ir_for_finished_play(&finished);
         self.prewarm_result_skin_for_finished_play(&finished);
         tracing::info!(elapsed_ms, "background play result save completed");
+    }
+
+    pub(super) fn finish_pending_play_start(&mut self) {
+        // Gameplay advances its own copy. Keep the original cursor at the start,
+        // even if the slot is replaced or the dropped file disappears.
+        self.play.replay_retry = self
+            .play
+            .pending_play_start
+            .take()
+            .filter(|pending| {
+                !self.viewer_mode
+                    && self.play.active_course.is_none()
+                    && pending.options.replay_player.is_some()
+            })
+            .map(|pending| Box::new(pending.options));
     }
 
     pub(super) fn maybe_start_ready_phase(&mut self) {
@@ -559,7 +588,7 @@ impl WinitApp {
             crate::system_sound::SoundType::Decide,
             decide_fade_out_frames,
         );
-        self.play.pending_play_start = None;
+        self.finish_pending_play_start();
         let ready_elapsed = self.play.play_ready_sound_started_at.map(elapsed_since);
         if let Some(snapshot) = &mut self.play.last_play_snapshot {
             snapshot.play_elapsed_time = play_elapsed_time;
@@ -796,11 +825,12 @@ impl WinitApp {
         let Some(active_play) = &mut self.play.active_play else {
             return false;
         };
-        let hispeed_steps = PlayHispeedSteps::for_profile(
-            &self.boot.profile_config,
-            active_play.running.session.hispeed_mode,
-            active_play.running.session.hispeed_change_base,
-        );
+        let adjustments =
+            active_play_adjustments(&self.boot.profile_config, &active_play.running.session);
+        if matches!(action, PlayLaneAction::LaneCoverStep(step) if step.units(adjustments) == 0) {
+            // 長押しの待機中はゲームプレイスレッドに操作を送らない。
+            return false;
+        }
         if speed_locked {
             tracing::debug!("play lane change ignored: course NoSpeed constraint");
             return false;
@@ -819,7 +849,7 @@ impl WinitApp {
                         &mut target,
                         action,
                         speed_locked,
-                        hispeed_steps,
+                        adjustments,
                     );
                 }) {
                     return false;
@@ -831,7 +861,7 @@ impl WinitApp {
                 lane_target,
                 action,
                 speed_locked,
-                hispeed_steps,
+                adjustments,
             )
         }) {
             return false;
@@ -857,8 +887,6 @@ impl WinitApp {
 
     pub(super) fn apply_pending_play_lane_action(&mut self, action: PlayLaneAction) -> bool {
         let speed_locked = active_course_speed_locked(self.play.active_course.as_ref());
-        let now_bpm =
-            self.play.last_play_snapshot.as_ref().map_or(120.0, |snapshot| snapshot.now_bpm as f32);
         let Some(pending) = &mut self.play.pending_play_start else {
             return false;
         };
@@ -866,11 +894,18 @@ impl WinitApp {
         if !apply_pending_play_lane_action_to_state(
             lane,
             action,
-            &self.boot.profile_config,
-            now_bpm,
+            self.boot.profile_config.mode_adjustments(pending.key_modes.input()),
+            pending.start_bpm,
             speed_locked,
         ) {
-            tracing::debug!("pending play lane change ignored: course NoSpeed constraint");
+            if speed_locked {
+                tracing::debug!("pending play lane change ignored: course NoSpeed constraint");
+            } else if pending.prepared_lane_time.is_none()
+                && matches!(action, PlayLaneAction::LaneCoverStep(LaneCoverStep::Hold { .. }))
+            {
+                // 仮の待機時間に届かなくても、確定後のキー数では動く区間かもしれない。
+                pending.lane_actions.push(action);
+            }
             return false;
         }
         pending.lane_actions.push(action);
@@ -1029,15 +1064,12 @@ impl WinitApp {
         if notches == 0 {
             return;
         }
-        let step = lane_cover_wheel_step_units(
-            &self.boot.profile_config.input,
-            self.lane_cover_fine_adjust_held(),
-        );
-        let units = step * notches.signum();
+        let step = LaneCoverStep::Wheel {
+            direction: notches.signum(),
+            fine: self.lane_cover_fine_adjust_held(),
+        };
         for _ in 0..notches.abs() {
-            if !self.apply_play_lane_action(PlayLaneAction::LaneCoverDelta(
-                lane_cover_units_to_delta(units),
-            )) {
+            if !self.apply_play_lane_action(PlayLaneAction::LaneCoverStep(step)) {
                 break;
             }
         }
@@ -1070,8 +1102,8 @@ impl WinitApp {
                 &self.boot.profile_config.input,
             );
             let (direction, requires_modifier) =
-                if let Some(PlayOptionControl::LaneCoverKey(units)) = option {
-                    (units.signum(), true)
+                if let Some(PlayOptionControl::LaneCoverKey { direction, .. }) = option {
+                    (direction, true)
                 } else if let Some(direction) = keyboard_lane_cover_direction(input) {
                     (direction, false)
                 } else {
@@ -1097,12 +1129,8 @@ impl WinitApp {
         let Some(hold) = &mut self.play.lane_cover_key_hold else {
             return;
         };
-        let units = hold.take_due_units(now, &self.boot.profile_config.input);
-        if units != 0 {
-            self.apply_play_lane_action(PlayLaneAction::LaneCoverDelta(lane_cover_units_to_delta(
-                units,
-            )));
-        }
+        let step = hold.sample(now);
+        self.apply_play_lane_action(PlayLaneAction::LaneCoverStep(step));
     }
 
     pub(super) fn clear_play_control_holds(&mut self) {
@@ -1121,8 +1149,7 @@ impl WinitApp {
 
     pub(super) fn active_play_uses_playback_rate_keys(&self) -> bool {
         self.play.active_play.as_ref().is_some_and(|active_play| {
-            active_play.running.session.autoplay.is_some()
-                || active_play.running.session.replay_player.is_some()
+            session_uses_playback_rate_keys(&active_play.running.session)
         })
     }
 
@@ -1130,9 +1157,7 @@ impl WinitApp {
         let Some(active_play) = &mut self.play.active_play else {
             return;
         };
-        if active_play.running.session.autoplay.is_none()
-            && active_play.running.session.replay_player.is_none()
-        {
+        if !session_uses_playback_rate_keys(&active_play.running.session) {
             return;
         }
         // Speed keys multiply the session's base rate for as long as they are held.

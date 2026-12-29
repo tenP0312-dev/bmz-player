@@ -1,4 +1,27 @@
 use super::*;
+use bmz_core::key_mode::InputKeyMode;
+
+/// Only the auto-exit deadline pauses. Skin timers and input keep their scene clock.
+#[derive(Default)]
+pub(super) struct ResultAutoExitPause {
+    scene: Option<Instant>,
+    since: Option<Instant>,
+    total: Duration,
+}
+
+impl ResultAutoExitPause {
+    pub(super) fn elapsed(&mut self, scene: Instant, now: Instant, paused: bool) -> Duration {
+        if self.scene != Some(scene) {
+            *self = Self { scene: Some(scene), ..Default::default() };
+        }
+        if paused {
+            self.since.get_or_insert(now);
+        } else if let Some(since) = self.since.take() {
+            self.total += now.saturating_duration_since(since);
+        }
+        self.since.unwrap_or(now).saturating_duration_since(scene).saturating_sub(self.total)
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) enum SkinSliderDrag {
@@ -45,6 +68,7 @@ pub(super) struct SelectRuntimeState {
     pub(super) select_distribution_cache: RefCell<HashMap<i64, CachedSelectChartDistribution>>,
     /// LR2 select data of the selected chart, cleared when the select list reloads.
     /// Boxed to keep `WinitApp` small.
+    pub(super) details: Box<RefCell<super::select_same_folder::DetailLoader>>,
     pub(super) lr2_select_cache: Box<RefCell<super::select_same_folder::Lr2SelectCache>>,
     /// LR2 select skins' embedded skin settings. Boxed to keep `WinitApp` small.
     pub(super) lr2_skin_settings: Box<super::select_lr2_skin_settings::Lr2SkinSettingsRuntime>,
@@ -97,7 +121,7 @@ pub(super) struct SelectRuntimeState {
     pub(super) left_first_select: bool,
     pub(super) select_bar_started_at: Instant,
     pub(super) option_panel_started_at: Instant,
-    pub(super) option_panel_off_started_at: [Option<Instant>; 6],
+    pub(super) option_panel_off_started_at: [Option<Instant>; 7],
     pub(super) select_option_panel: u8,
     /// 選曲のSTART / SELECT短押しの判別（割り当てが「オプション」以外のとき）。
     pub(super) button_gestures: super::select_flow_button_action::SelectButtonGestures,
@@ -141,6 +165,7 @@ pub(super) struct SelectCourseBuilderState {
 
 pub(super) struct PlayRuntimeState {
     pub(super) active_play: Option<StartedInputPlaySession>,
+    pub(super) key_press_profile: Option<crate::gameplay_runtime::KeyPressProfile>,
     /// コースプレイ中のセッション。単曲プレイ時は None。
     pub(super) active_course: Option<ActiveCourseSession>,
     /// 最後に始めたノンストップミックスのセット。再挑戦と鍵盤モードの決定に使う。
@@ -183,6 +208,8 @@ pub(super) struct PlayRuntimeState {
     pub(super) play_media_cache: Option<PlayMediaCache>,
     pub(super) play_ending: Option<PlayEndingTransition>,
     pub(super) last_started_chart_id: Option<i64>,
+    /// Unconsumed single-chart replay input and settings, retained through Result.
+    pub(super) replay_retry: Option<Box<PlayStartOptions>>,
     /// Retained across Result retry so the same IR ghost remains selected.
     pub(super) last_battle_target: Option<crate::screens::play_start::BattleTarget>,
     /// プレイ開始時点の難易度表テキスト (beatoraja TEXT_TABLE1..3)。
@@ -252,6 +279,7 @@ pub(super) struct ResultRuntimeState {
     pub(super) prepared_course_finish: Option<PreparedCourseFinish>,
     /// コース全体完了時のリザルト。リザルト画面から抜けるまで保持する。
     pub(super) finished_course: Option<CourseResultSummary>,
+    pub(super) course_replay_retry: Option<Box<super::course_flow_start::CourseReplayStart>>,
     /// `finished_course` から Result skin 用に集約した結果。
     ///
     /// コースの graph は全ステージ分を連結するため構築コストが高い。コース完了時に
@@ -283,6 +311,7 @@ pub(super) struct ResultRuntimeState {
     /// 無い場面でも、実際の再生速度をskinへ渡すために保持する。
     pub(super) last_play_freq_semitones: i8,
     pub(super) result_scene_started_at: Instant,
+    pub(super) auto_exit_pause: ResultAutoExitPause,
     pub(super) result_rule_switched_at: Option<Instant>,
     pub(super) lr2_result_progress: bmz_render::skin::Lr2ResultProgress,
     pub(super) lr2_result_epoch: Option<Instant>,
@@ -343,6 +372,7 @@ pub(super) struct AppJobs {
     pub(super) provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime,
     pub(super) pending_replay_import: Option<PendingReplayImport>,
     pub(super) pending_song_import: Option<PendingSongImport>,
+    pub(super) import_deletion: Option<Box<background_jobs::PendingImportDeletion>>,
     pub(super) dropped_replay: Option<super::play_flow_replay::DroppedReplay>,
     pub(super) chart_downloads: crate::song_download::ChartDownloadManager,
     pub(super) bulk_download: crate::song_download::BulkDownloadPreview,
@@ -384,6 +414,7 @@ pub(super) struct IntegrationRuntimeState {
     pub(super) discord_presence: Option<DiscordPresenceHandle>,
     pub(super) discord_presence_config: Option<DiscordPresenceConfig>,
     pub(super) last_obs_event_key: Option<crate::obs::ObsEventKey>,
+    pub(super) last_obs_viewer_play: Option<(PathBuf, InputKeyMode)>,
 }
 
 pub(super) struct SmokeRuntime {
@@ -448,6 +479,8 @@ pub(super) struct AppAudioRuntimeState {
     /// 起動時にスキャンしたシステム BGM / SE セット候補。
     /// 選曲画面へ戻る際の再抽選では再スキャンせず、この一覧を使う。
     pub(super) system_sound_catalog: crate::system_sound::SoundSetCatalog,
+    /// The requested set, including one still loading. Reopening at a new rate must not reroll it.
+    pub(super) system_sound_selection: Option<crate::system_sound::SoundSetSelection>,
     /// `system_audio` 上にデコード済みサンプルを乗せて再生・停止する facade。
     /// `system_audio` が `None` の場合や、サウンドセット未指定の場合も `Some` で
     /// 構築されるが id_map が空なので各 play/stop は no-op になる。
@@ -484,6 +517,7 @@ pub(super) struct UiRuntimeState {
     /// 現在ウィンドウへ適用済みのウィンドウモード。
     /// config 側との差分検出でライブ反映の要否を判定する。
     pub(super) applied_window_mode: WindowMode,
+    pub(super) skin_display_toggles: skin_display_events::SkinDisplayToggles,
     /// 現在ウィンドウへ適用済みのモニター設定値。モニターだけの変更もライブ反映する。
     pub(super) applied_monitor_name: String,
     /// 排他surface初期化失敗後、この起動セッションだけBorderlessを維持する。
@@ -495,7 +529,7 @@ pub(super) struct UiRuntimeState {
     /// 直近のウィンドウ内マウスカーソル位置。skin の hover / hit-test に使う。
     pub(super) last_cursor_position: Option<PhysicalPosition<f64>>,
     /// 現在マウスカーソルが表示されているか。
-    pub(super) cursor_visible: bool,
+    pub(super) cursor_visible: Option<bool>,
     /// E4 短押しで開くクイックメニュー。
     pub(super) quick_menu: super::quick_menu::QuickMenuRuntime,
     /// 文字入力の依頼で開く画面キーボード。
@@ -509,10 +543,13 @@ pub(super) struct QueuedSongScan {
     pub(super) label: String,
     pub(super) scope: SongScanScope,
     pub(super) start_failures: u8,
+    pub(super) approved: Option<Arc<crate::storage::scan::RemovalCandidates>>,
 }
 
 #[derive(Default)]
 pub(super) struct SongScanRuntime {
+    pub(super) running: Option<QueuedSongScan>,
+    pub(super) review: Option<QueuedSongScan>,
     pub(super) pending: Option<PendingSongScan>,
     /// Select外の要求とworker起動待ちをFIFOで保持する。
     pub(super) queued: VecDeque<QueuedSongScan>,
@@ -520,18 +557,10 @@ pub(super) struct SongScanRuntime {
     pub(super) retry_at: Option<Instant>,
     /// Holds the running startup rescan outside Select. Other scans get an inert handle.
     pub(super) pause: crate::storage::scan::ScanPause,
-    /// A finished scan waiting for its obsolete registrations to be removed on the
-    /// library writer. `pending` stays set meanwhile, so no other scan starts.
-    pub(super) finishing: Option<FinishingSongScan>,
     /// Non-recursive roots that the latest completed scan of each found empty with
     /// unexplored subfolders. Kept in memory only, so settings never read folders
     /// while drawing and nothing is shown before a scan.
     pub(super) non_recursive_empty_roots: HashSet<PathBuf>,
-}
-
-pub(super) struct FinishingSongScan {
-    pub(super) result: SongScanResult,
-    pub(super) reconcile: Receiver<Result<usize>>,
 }
 
 impl SongScanRuntime {
@@ -567,7 +596,10 @@ impl SongScanRuntime {
     }
 
     pub(super) fn take_ready(&mut self, now: Instant) -> Option<QueuedSongScan> {
-        if self.pending.is_some() || self.retry_at.is_some_and(|at| now < at) {
+        if self.review.is_some()
+            || self.pending.is_some()
+            || self.retry_at.is_some_and(|at| now < at)
+        {
             return None;
         }
         self.queued.pop_front()

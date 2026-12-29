@@ -24,8 +24,8 @@ Features
 - score database migration from LR2 / beatoraja
 - auto-adjust (自動判定調整)
 - normalizing volume per-chart (譜面ごとの自動音量調整)
-- internet ranking ([BMZ IR](https://bmz-player.hyrorre.workers.dev/) / [rianIR](https://rianir.link/) / [BMS-IR](https://bms-ir.org/) / [Bokutachi score and class submission](docs/bokutachi.md))
-- selectable rule-mode (beatoraja / LR2oraja / DX MODE)
+- internet ranking ([BMZ IR](https://bmz-player.hyrorre.workers.dev/) / [rianIR](https://rianir.link/) / [BMS-IR](https://bms-ir.org/))
+- selectable rule-mode (beatoraja / LR2oraja / DX MODE / LR2)
 - advanced selectable ln-mode (AUTO(LN) / FORCE(LN) / FORCE(CN) / FORCE(HCN))
 - on-demand preview generation
   - #PREVIEW 定義や preview.wav(.ogg) がない曲のプレビューを再生することができます
@@ -36,6 +36,7 @@ Features
 - Discord Rich Presence
 - OBS WebSocket control integration
 - [oraja_helper integration](docs/oraja-helper.md) via Windows named pipe
+- [ローカル譜面照会 API](docs/local-chart-api.md)（選曲中の譜面情報の取得・SHA-256 による照会）
 
 > [!CAUTION]
 > Don't use this application to play non-permitted copyrighted contents.

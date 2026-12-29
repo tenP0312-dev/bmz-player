@@ -489,6 +489,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "biquad"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8dee8f423f64504139bdc53d7fbe6a1cd8eff4f354be3652e7cf26385c9f1cb4"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -605,16 +614,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmz-arena"
+version = "0.5.6"
+dependencies = [
+ "bmz-arena-proto",
+ "serde_json",
+]
+
+[[package]]
+name = "bmz-arena-client"
+version = "0.5.6"
+dependencies = [
+ "bmz-arena",
+ "bmz-arena-proto",
+ "futures-util",
+ "getrandom 0.2.17",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+]
+
+[[package]]
+name = "bmz-arena-proto"
+version = "0.5.6"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "bmz-audio"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
+ "biquad",
  "bmz-chart",
  "bmz-core",
  "bmz-ffmpeg",
  "bmz-song-resource",
  "cpal",
  "ffmpeg-next",
+ "freeverb",
  "mach2 0.6.0",
  "objc2-core-audio",
  "objc2-core-audio-types",
@@ -627,7 +671,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-bmsir-arena"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -642,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-camera"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "bmz-ffmpeg",
  "ffmpeg-next",
@@ -657,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-chart"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "bms-rs",
  "bmz-core",
@@ -675,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-core"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "libc",
  "serde",
@@ -683,14 +727,14 @@ dependencies = [
 
 [[package]]
 name = "bmz-ffmpeg"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "ffmpeg-next",
 ]
 
 [[package]]
 name = "bmz-font"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "ab_glyph",
  "font-kit",
@@ -702,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-gameplay"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "bmz-audio",
@@ -711,6 +755,7 @@ dependencies = [
  "bmz-judge-plugin",
  "bmz-nonstop",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
@@ -720,7 +765,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-judge-plugin"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "bmz-core",
  "thiserror 1.0.69",
@@ -730,7 +775,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-nonstop"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "bmz-chart",
  "bmz-core",
@@ -745,11 +790,14 @@ dependencies = [
 
 [[package]]
 name = "bmz-player"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "arboard",
  "base64",
+ "bmz-arena",
+ "bmz-arena-client",
+ "bmz-arena-proto",
  "bmz-audio",
  "bmz-bmsir-arena",
  "bmz-camera",
@@ -783,6 +831,7 @@ dependencies = [
  "image",
  "keyring",
  "libc",
+ "log",
  "midir",
  "rars",
  "rayon",
@@ -824,7 +873,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-render"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "ab_glyph",
  "ab_glyph_rasterizer",
@@ -863,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-skin"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "bmz-skin-assets",
@@ -883,7 +932,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-skin-assets"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -893,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-skin-convert"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "bmz-skin",
@@ -902,7 +951,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-skin-document"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "bmz-core",
@@ -915,11 +964,11 @@ dependencies = [
 
 [[package]]
 name = "bmz-song-resource"
-version = "0.5.5"
+version = "0.5.6"
 
 [[package]]
 name = "bmz-updater"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "base64",
@@ -939,7 +988,7 @@ dependencies = [
 
 [[package]]
 name = "bmz-video"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "anyhow",
  "bmz-ffmpeg",
@@ -2311,6 +2360,12 @@ dependencies = [
  "libc",
  "pkg-config",
 ]
+
+[[package]]
+name = "freeverb"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc1a77d60920b1ecd5c168ad25c58a67c6bc432caa9b3292e8ee9b1aaeb7ba30"
 
 [[package]]
 name = "funty"

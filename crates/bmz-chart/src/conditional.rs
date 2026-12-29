@@ -15,6 +15,7 @@ use crate::{
 
 use bmz_core::{
     ids::{NoteId, SoundId},
+    lane::Lane,
     time::{ChartTick, TimeUs},
 };
 
@@ -103,115 +104,6 @@ impl Condition {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Write;
-    fn import(text: &str) -> Result<PlayableChart, ImportError> {
-        let mut file = tempfile::NamedTempFile::new().unwrap();
-        file.write_all(text.as_bytes()).unwrap();
-        Ok(crate::import::import_chart(file.path(), Some(1), false)?.chart)
-    }
-    const HEAD: &str = "#BPM 120\n#WAV01 a.wav\n#WAV02 b.wav\n";
-
-    #[test]
-    fn default_counts_and_all_assets_with_stable_notes() {
-        let chart = import(&format!("{HEAD}#00111:01\n#CONDITIONAL 2\n#WHEN SCORE>=2\n#00311:0202\n#DEFAULT\n#00311:01\n#ENDCONDITIONAL\n")).unwrap();
-        assert_eq!(chart.total_notes, 2);
-        assert_eq!(chart.sounds.len(), 2);
-        let program = chart.metadata.conditional.as_ref().unwrap();
-        let selected = program.materialize(&[Some(0)]).unwrap();
-        assert_eq!(selected.total_notes, 3);
-        assert_eq!(selected.lane_notes[1][0].id, chart.lane_notes[1][0].id);
-        assert_eq!(program.evaluation_time(0, &chart), TimeUs(4_000_000));
-    }
-
-    #[test]
-    fn distinct_subtick_notes_keep_distinct_ids() {
-        let data = format!("0101{}", "00".repeat(8190));
-        let chart = import(&format!("{HEAD}#CONDITIONAL 0\n#WHEN AUTO==1\n#00111:{data}\n#DEFAULT\n#00111:{data}\n#ENDCONDITIONAL\n")).unwrap();
-        let notes = &chart.lane_notes[bmz_core::lane::Lane::Key1.index()];
-        assert_eq!(notes.len(), 2);
-        assert_eq!(notes[0].tick, notes[1].tick);
-        assert_ne!(notes[0].id, notes[1].id);
-        assert_ne!(notes[0].time, notes[1].time);
-    }
-
-    #[test]
-    fn fractional_evaluation_keeps_import_time_precision_and_start_margin() {
-        let data = format!("0101{}", "00".repeat(8190));
-        let mut chart = import(&format!("{HEAD}#00011:01\n#00111:{data}\n#CONDITIONAL 1.0001220703125\n#WHEN AUTO==1\n#00211:01\n#DEFAULT\n#ENDCONDITIONAL\n")).unwrap();
-        crate::start_margin::apply_start_note_margin(&mut chart);
-        let program = chart.metadata.conditional.as_ref().unwrap();
-        assert_eq!(program.evaluation_time(0, &chart), TimeUs(3_000_244));
-        let selected = program.materialize(&[Some(0)]).unwrap();
-        assert_eq!(program.evaluation_time(0, &selected), TimeUs(3_000_244));
-    }
-
-    #[test]
-    fn bpm_stop_and_future_measure_length_retime_following_branch() {
-        let chart = import(&format!("{HEAD}#BPM01 240\n#STOP01 192\n#CONDITIONAL 1\n#WHEN AUTO==1\n#00108:01\n#00109:01\n#00202:0.5\n#DEFAULT\n#ENDCONDITIONAL\n#CONDITIONAL 3\n#WHEN AUTO==1\n#00411:02\n#DEFAULT\n#00411:01\n#ENDCONDITIONAL\n")).unwrap();
-        let p = chart.metadata.conditional.as_ref().unwrap();
-        assert_eq!(p.evaluation_time(1, &chart), TimeUs(6_000_000));
-        let selected = p.materialize(&[Some(0), None]).unwrap();
-        assert_eq!(p.evaluation_time(0, &selected), TimeUs(2_000_000));
-        assert_eq!(p.evaluation_time(1, &selected), TimeUs(4_500_000));
-        assert_eq!(selected.lane_notes.iter().flatten().next().unwrap().time, TimeUs(5_500_000));
-    }
-
-    #[test]
-    fn ln_can_link_common_head_to_branch_end() {
-        let chart = import(&format!("{HEAD}#LNOBJ ZZ\n#00011:01\n#CONDITIONAL 1\n#WHEN AUTO==1\n#00211:ZZ\n#DEFAULT\n#00311:ZZ\n#ENDCONDITIONAL\n")).unwrap();
-        assert_eq!(chart.long_notes.len(), 1);
-        let selected =
-            chart.metadata.conditional.as_ref().unwrap().materialize(&[Some(0)]).unwrap();
-        assert_eq!(selected.long_notes[0].start_note_id, chart.long_notes[0].start_note_id);
-        assert_eq!(selected.long_notes[0].end_time, TimeUs(4_000_000));
-    }
-
-    #[test]
-    fn hln_alternatives_keep_distinct_preloaded_voices_for_same_position() {
-        let chart = import(&format!("{HEAD}#LNMODE 4\n#CONDITIONAL 1\n#WHEN AUTO==1\n#00251:02\n#00351:02\n#DEFAULT\n#00251:01\n#00351:01\n#ENDCONDITIONAL\n")).unwrap();
-        let selected =
-            chart.metadata.conditional.as_ref().unwrap().materialize(&[Some(0)]).unwrap();
-        let old = chart.long_notes[0].sound.unwrap();
-        let new = selected.long_notes[0].sound.unwrap();
-        assert_ne!(old, new);
-        assert!(chart.sounds.iter().find(|a| a.id == old).unwrap().path.ends_with("a.wav"));
-        assert!(chart.sounds.iter().find(|a| a.id == new).unwrap().path.ends_with("b.wav"));
-    }
-
-    #[test]
-    fn hln_and_bga_resources_cover_combinations_of_independent_blocks() {
-        let chart = import(&format!("{HEAD}#HLNOBJ ZZ\n#BMP01 branch.mpg\n#CONDITIONAL 0\n#WHEN AUTO==1\n#00111:01\n#DEFAULT\n#ENDCONDITIONAL\n#CONDITIONAL 2\n#WHEN AUTO==1\n#00311:ZZ\n#00304:01\n#DEFAULT\n#ENDCONDITIONAL\n")).unwrap();
-        assert!(chart.metadata.has_bga);
-        let selected =
-            chart.metadata.conditional.as_ref().unwrap().materialize(&[Some(0), Some(0)]).unwrap();
-        let sound = selected.long_notes[0].sound.unwrap();
-        assert!(
-            chart.sounds.iter().any(|asset| asset.id == sound && asset.path.ends_with("a.wav"))
-        );
-    }
-
-    #[test]
-    fn malformed_branches_fall_back_with_partial_provenance() {
-        for body in [
-            "#CONDITIONAL 1\n#WHEN AUTO==1\n#00011:01\n#DEFAULT\n#ENDCONDITIONAL",
-            "#CONDITIONAL 1.5\n#WHEN AUTO==1\n#00102:0.5\n#DEFAULT\n#ENDCONDITIONAL",
-            "#CONDITIONAL 1\n#WHEN AUTO==1\n#WAV01 other.wav\n#DEFAULT\n#ENDCONDITIONAL",
-            "#CONDITIONAL 1\n#WHEN AUTO==1\n#00211:01\n#ENDCONDITIONAL",
-            "#CONDITIONAL 1\n#WHEN TYPO==1\n#DEFAULT\n#ENDCONDITIONAL",
-            "#WHEN AUTO==1\n#00211:01\n#DEFAULT\n#ENDCONDITIONAL",
-            "#DEFAULT\n#00211:01",
-        ] {
-            let chart = import(&format!("{HEAD}{body}\n")).unwrap();
-            assert!(chart.metadata.kaleid.partial(), "{body}");
-            assert!(chart.metadata.kaleid.source.conditional);
-            assert!(chart.metadata.conditional.is_none());
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct ConditionalBlock {
     pub position: f64,
@@ -222,6 +114,31 @@ pub struct ConditionalBlock {
 
 type ChartTransform = dyn Fn(&mut PlayableChart) + Send + Sync;
 
+/// Which part of the source text a line belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineOwner {
+    /// Read whichever branches are chosen.
+    Common,
+    /// `#CONDITIONAL` / `#WHEN` / `#ELSEWHEN` / `#DEFAULT` / `#ENDCONDITIONAL`.
+    Directive,
+    /// A line of one branch of one block.
+    Branch { block: u32, branch: u32 },
+}
+
+/// What a program needs to give its branches OpenLR2's clock: the source text split by owner, and
+/// the notes' IDs by the key OpenLR2's object they are made from has.
+#[derive(Debug)]
+pub(crate) struct OpenLr2Source {
+    /// The lines of the text OpenLR2 reads, before the BMZ extension lines are blanked.
+    pub lines: Vec<(LineOwner, Box<str>)>,
+    pub pms: bool,
+    /// The key mode LR2's scan of the whole file decides, when the lanes are rebuilt.
+    pub key_mode: Option<bmz_core::lane::KeyMode>,
+    pub note_ids: BTreeMap<crate::import::openlr2_objects::Lr2NoteKey, u32>,
+    /// The first ID after the table's.
+    pub first_extra_id: u32,
+}
+
 #[derive(Clone)]
 pub struct ConditionalProgram {
     pub blocks: Vec<ConditionalBlock>,
@@ -230,11 +147,16 @@ pub struct ConditionalProgram {
     common: IntermediateChart,
     common_chunks: Vec<(IntermediateChart, BTreeMap<u32, f64>)>,
     source: PathBuf,
-    positions: BTreeMap<(usize, u32, u32, u32), u32>,
+    positions: BTreeMap<(NoteSlot, SourcePosition), u32>,
     voice_ids: BTreeMap<(u32, u32, usize), SoundId>,
     bga_assets: Option<Vec<BgaAssetRef>>,
     pub margin: TimeUs,
     pub transform: Option<Arc<ChartTransform>>,
+    /// Set when the branches take OpenLR2's clock (an LR2 re-read of a BMS chart).
+    openlr2: Option<Arc<OpenLr2Source>>,
+    /// Set at import when the text OpenLR2 reads does not show the program's blocks and branches
+    /// (a UTF-8 BOM that hides a directive line): the LR2 re-read keeps BMZ's clock and headers.
+    openlr2_unreadable: bool,
 }
 
 impl std::fmt::Debug for ConditionalProgram {
@@ -269,6 +191,46 @@ fn directive(line: &str) -> (&str, &str) {
     command.split_once(char::is_whitespace).unwrap_or((command, ""))
 }
 
+/// Which lines an invalid program keeps: the lines outside every block and the lines of the
+/// DEFAULT branch of each outermost block. Directive lines never stay.
+#[derive(Default, Clone)]
+pub(crate) struct DroppedProgramLines {
+    depth: usize,
+    keep_default: bool,
+}
+
+impl DroppedProgramLines {
+    /// Whether `line` is a directive line. Does not change the state.
+    pub(crate) fn is_directive(line: &str) -> bool {
+        let name = directive(line).0;
+        ["CONDITIONAL", "WHEN", "ELSEWHEN", "DEFAULT", "ENDCONDITIONAL"]
+            .iter()
+            .any(|d| name.eq_ignore_ascii_case(d))
+    }
+
+    /// Whether `line` stays. Feed every line in order.
+    pub(crate) fn keeps(&mut self, line: &str) -> bool {
+        let name = directive(line).0;
+        if name.eq_ignore_ascii_case("CONDITIONAL") {
+            self.depth += 1;
+            self.keep_default = false;
+            false
+        } else if name.eq_ignore_ascii_case("WHEN") || name.eq_ignore_ascii_case("ELSEWHEN") {
+            self.keep_default = false;
+            false
+        } else if name.eq_ignore_ascii_case("DEFAULT") {
+            self.keep_default = self.depth == 1;
+            false
+        } else if name.eq_ignore_ascii_case("ENDCONDITIONAL") {
+            self.depth = self.depth.saturating_sub(1);
+            self.keep_default = false;
+            false
+        } else {
+            self.depth == 0 || self.keep_default
+        }
+    }
+}
+
 /// Invalid programs retain common and DEFAULT content, with explicit provenance.
 pub(crate) fn compile(
     text: &str,
@@ -279,29 +241,11 @@ pub(crate) fn compile(
         Ok(chart) => Ok(chart),
         Err(error) => {
             let mut fallback = String::new();
-            let mut depth = 0usize;
-            let mut keep_default = false;
+            let mut lines = DroppedProgramLines::default();
             for line in text.lines() {
-                match directive(line).0.to_ascii_uppercase().as_str() {
-                    "CONDITIONAL" => {
-                        depth += 1;
-                        keep_default = false;
-                    }
-                    "WHEN" | "ELSEWHEN" => {
-                        keep_default = false;
-                    }
-                    "DEFAULT" => {
-                        keep_default = depth == 1;
-                    }
-                    "ENDCONDITIONAL" => {
-                        depth = depth.saturating_sub(1);
-                        keep_default = false;
-                    }
-                    _ if depth == 0 || keep_default => {
-                        fallback.push_str(line);
-                        fallback.push('\n');
-                    }
-                    _ => {}
+                if lines.keeps(line) {
+                    fallback.push_str(line);
+                    fallback.push('\n');
                 }
             }
             let mut chart = parse(&fallback)?;
@@ -460,6 +404,8 @@ fn compile_checked(
         bga_assets: None,
         margin: TimeUs(0),
         transform: None,
+        openlr2: None,
+        openlr2_unreadable: false,
     };
     finish_program(program, true)
 }
@@ -493,8 +439,8 @@ fn finish_program(
         std::iter::once(&program.common).chain(program.blocks.iter().flat_map(|b| &b.branches))
     {
         for o in &chart.objects {
-            if let Some(lane) = object_lane(o) {
-                let key = position_key(lane, o);
+            if let Some(slot) = object_slot(o) {
+                let key = (slot, position_key(o));
                 let next = program.positions.len() as u32;
                 program.positions.entry(key).or_insert(next);
             }
@@ -510,10 +456,7 @@ fn finish_program(
         )
     {
         let union_mode = bmz_core::lane::KeyMode::detect_from_lanes(
-            program
-                .positions
-                .keys()
-                .filter_map(|(lane, _, _, _)| bmz_core::lane::Lane::ALL.get(*lane % 32).copied()),
+            program.positions.keys().map(|((lane, _), _)| *lane),
         );
         if union_mode.lane_count() > program.common.metadata.key_mode.lane_count() {
             program.common.metadata.key_mode = union_mode;
@@ -584,28 +527,59 @@ fn measure_lengths(rows: &str) -> BTreeMap<u32, f64> {
         .collect()
 }
 
-fn object_lane(o: &IntermediateObject) -> Option<usize> {
+// A branch can change a tap into an LN at the same position. They share a slot,
+// while e.g. an invisible note on the same lane has its own identity.
+type NoteSlot = (Lane, SlotKind);
+type SourcePosition = (u32, u32, u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SlotKind {
+    Visible,
+    Invisible,
+    Mine,
+    Kaleid(KaleidNoteKind),
+    FreeZone,
+}
+
+fn object_slot(o: &IntermediateObject) -> Option<NoteSlot> {
     match o.kind {
         IntermediateObjectKind::VisibleNote { lane, .. }
-        | IntermediateObjectKind::LongChannelNote { lane, .. } => Some(lane.index()),
-        IntermediateObjectKind::InvisibleNote { lane, .. } => Some(lane.index() + 32),
-        IntermediateObjectKind::MineNote { lane, .. } => Some(lane.index() + 64),
+        | IntermediateObjectKind::LongChannelNote { lane, .. } => Some((lane, SlotKind::Visible)),
+        IntermediateObjectKind::InvisibleNote { lane, .. } => Some((lane, SlotKind::Invisible)),
+        IntermediateObjectKind::MineNote { lane, .. } => Some((lane, SlotKind::Mine)),
         IntermediateObjectKind::KaleidNote { lane, kind, .. } => {
-            Some(lane.index() + 96 + kind as usize * 32)
+            Some((lane, SlotKind::Kaleid(kind)))
         }
-        IntermediateObjectKind::FreeZone { lane, .. } => Some(lane.index() + 256),
+        IntermediateObjectKind::FreeZone { lane, .. } => Some((lane, SlotKind::FreeZone)),
         _ => None,
     }
 }
 
-fn position_key(lane: usize, o: &IntermediateObject) -> (usize, u32, u32, u32) {
+fn note_slot(note: &NoteEvent) -> NoteSlot {
+    let kind = match note.kind {
+        NoteKind::Tap | NoteKind::LongStart | NoteKind::LongEnd => SlotKind::Visible,
+        NoteKind::Invisible => SlotKind::Invisible,
+        NoteKind::Mine => SlotKind::Mine,
+        NoteKind::Potion => SlotKind::Kaleid(KaleidNoteKind::Potion),
+        NoteKind::DummyLongStart | NoteKind::DummyLongEnd => {
+            SlotKind::Kaleid(KaleidNoteKind::DummyLong)
+        }
+        NoteKind::DummyTap => SlotKind::Kaleid(KaleidNoteKind::DummyTap),
+        NoteKind::DummyMine => SlotKind::Kaleid(KaleidNoteKind::DummyMine),
+        NoteKind::DummyPotion => SlotKind::Kaleid(KaleidNoteKind::DummyPotion),
+        NoteKind::FreeZoneEnd => SlotKind::FreeZone,
+    };
+    (note.lane, kind)
+}
+
+fn position_key(o: &IntermediateObject) -> SourcePosition {
     let mut a = o.position_num;
     let mut b = o.position_den;
     while b != 0 {
         (a, b) = (b, a % b);
     }
     let gcd = a.max(1);
-    (lane, o.measure, o.position_num / gcd, o.position_den / gcd)
+    (o.measure, o.position_num / gcd, o.position_den / gcd)
 }
 
 impl ConditionalProgram {
@@ -641,10 +615,10 @@ impl ConditionalProgram {
         let mut sounds: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         let wavs = &self.common.resources.wavs;
         let mut add = |object: &IntermediateObject, wav_key: u16| {
-            let Some(lane) = object_lane(object) else {
+            let Some(slot) = object_slot(object) else {
                 return;
             };
-            let Some(id) = self.positions.get(&position_key(lane, object)) else {
+            let Some(id) = self.positions.get(&(slot, position_key(object))) else {
                 return;
             };
             let Some(wav) = wavs.iter().find(|w| w.key == wav_key) else {
@@ -693,7 +667,104 @@ impl ConditionalProgram {
         }
     }
 
-    fn intermediate(&self, choices: &[Option<usize>]) -> IntermediateChart {
+    /// Whether the branches take OpenLR2's clock instead of BMZ's.
+    pub fn uses_openlr2_clock(&self) -> bool {
+        self.openlr2.is_some()
+    }
+
+    /// Whether the text OpenLR2 reads shows this program's blocks and branches, so the LR2 re-read
+    /// takes OpenLR2's clock and headers. Known at import, before the re-read.
+    pub fn openlr2_readable(&self) -> bool {
+        !self.openlr2_unreadable
+    }
+
+    pub(crate) fn set_openlr2_unreadable(&mut self) {
+        self.openlr2_unreadable = true;
+    }
+
+    pub(crate) fn openlr2(&self) -> Option<&OpenLr2Source> {
+        self.openlr2.as_deref()
+    }
+
+    pub(crate) fn set_openlr2(&mut self, source: OpenLr2Source) {
+        self.openlr2 = Some(Arc::new(source));
+    }
+
+    /// The first note ID after the positions BMZ's clock gives IDs to.
+    pub(crate) fn note_id_base(&self) -> u32 {
+        self.positions.len() as u32
+    }
+
+    /// Splits the text OpenLR2 reads by owner, line by line, as the program was compiled. `None`
+    /// when its blocks or branches are not the program's.
+    pub(crate) fn classify_lines(&self, text: &str) -> Option<Vec<LineOwner>> {
+        let mut owners = Vec::new();
+        let mut counts: Vec<usize> = Vec::new();
+        let mut inside = false;
+        let mut branch = None;
+        for line in text.lines() {
+            let owner = match directive(line).0.to_ascii_uppercase().as_str() {
+                "CONDITIONAL" => {
+                    if inside {
+                        return None;
+                    }
+                    inside = true;
+                    branch = None;
+                    counts.push(0);
+                    LineOwner::Directive
+                }
+                "WHEN" | "ELSEWHEN" | "DEFAULT" => {
+                    let count = counts.last_mut().filter(|_| inside)?;
+                    branch = Some(*count as u32);
+                    *count += 1;
+                    LineOwner::Directive
+                }
+                "ENDCONDITIONAL" => {
+                    if !inside {
+                        return None;
+                    }
+                    inside = false;
+                    branch = None;
+                    LineOwner::Directive
+                }
+                _ => match branch.filter(|_| inside) {
+                    Some(branch) => LineOwner::Branch { block: counts.len() as u32 - 1, branch },
+                    None => LineOwner::Common,
+                },
+            };
+            owners.push(owner);
+        }
+        (!inside
+            && counts.len() == self.blocks.len()
+            && counts.iter().zip(&self.blocks).all(|(count, block)| *count == block.branches.len()))
+        .then_some(owners)
+    }
+
+    /// The text OpenLR2 reads for a choice of branches: the common lines and the chosen branches'
+    /// lines in their original order, without the directive lines, and with the BMZ extension
+    /// note lines blanked. This is the text of the chart written statically with those branches.
+    pub(crate) fn selected_text(&self, choices: &[Option<usize>]) -> Option<String> {
+        let source = self.openlr2.as_ref()?;
+        let mut text = String::new();
+        for (owner, line) in &source.lines {
+            let keep = match *owner {
+                LineOwner::Common => true,
+                LineOwner::Directive => false,
+                LineOwner::Branch { block, branch } => {
+                    let default = self.blocks.get(block as usize).map_or(0, |b| b.conditions.len());
+                    let chosen = choices.get(block as usize).copied().flatten().unwrap_or(default);
+                    chosen.min(default) == branch as usize
+                }
+            };
+            if keep {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+        Some(crate::import::bms_rs_adapter::blank_extension_lines(&text))
+    }
+
+    pub(crate) fn intermediate(&self, choices: &[Option<usize>]) -> IntermediateChart {
         let mut chart = self.common.clone();
         chart.objects.clear();
         chart.layered_note_sounds.clear();
@@ -730,7 +801,7 @@ impl ConditionalProgram {
             !matches!(
                 object.kind,
                 IntermediateObjectKind::Stop { .. } | IntermediateObjectKind::BmsonStop { .. }
-            ) || stops.insert(position_key(0, object))
+            ) || stops.insert(position_key(object))
         });
         chart.objects.reverse();
         let mut tick = 0;
@@ -793,6 +864,24 @@ impl ConditionalProgram {
     }
 
     pub fn materialize(&self, choices: &[Option<usize>]) -> Result<PlayableChart, ImportError> {
+        self.materialize_with(choices, true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn materialize_without_openlr2_for_test(
+        &self,
+        choices: &[Option<usize>],
+    ) -> PlayableChart {
+        self.materialize_with(choices, false).unwrap()
+    }
+
+    /// `openlr2` is whether the chart takes OpenLR2's clock (when the program has it). Only the
+    /// sounds do not depend on it, which is all some callers read.
+    fn materialize_with(
+        &self,
+        choices: &[Option<usize>],
+        openlr2: bool,
+    ) -> Result<PlayableChart, ImportError> {
         let intermediate = self.intermediate(choices);
         let mut chart = normalize_chart_with_assets(
             &self.source,
@@ -804,6 +893,9 @@ impl ConditionalProgram {
             chart.bga_assets.clone_from(assets);
         }
         self.stabilize(&intermediate, &mut chart)?;
+        if openlr2 && self.openlr2.is_some() {
+            crate::import::openlr2::apply_conditional(&mut chart, self, &intermediate, choices)?;
+        }
         chart.metadata.conditional_revision = 1;
         crate::start_margin::apply_fixed_start_margin(&mut chart, self.margin);
         if let Some(transform) = &self.transform {
@@ -847,7 +939,7 @@ impl ConditionalProgram {
                 if let Some(sound) =
                     intermediate.resources.wavs.iter().position(|w| w.key == wav_key)
                 {
-                    let (_, measure, num, den) = position_key(0, object);
+                    let (measure, num, den) = position_key(object);
                     let keys = bgm_keys.entry((time.0, sound as u32)).or_default();
                     keys.push((measure, num, den, u64::from(wav_key), keys.len() as u32));
                 }
@@ -866,32 +958,20 @@ impl ConditionalProgram {
             })
             .collect();
         for object in &intermediate.objects {
-            let Some(lane) = object_lane(object) else {
+            let Some(slot) = object_slot(object) else {
                 continue;
             };
             let time = timing.tick_to_time(crate::import::normalize::object_to_tick(
                 object,
                 &intermediate.measures,
             )?);
-            if let Some(id) = self.positions.get(&position_key(lane, object)) {
-                ids.insert((lane, time.0), NoteId(*id));
+            if let Some(id) = self.positions.get(&(slot, position_key(object))) {
+                ids.insert((slot, time.0), NoteId(*id));
             }
         }
         let mut remap = BTreeMap::new();
         for notes in &mut chart.lane_notes {
             for note in notes {
-                let lane = note.lane.index()
-                    + match note.kind {
-                        NoteKind::Invisible => 32,
-                        NoteKind::Mine => 64,
-                        NoteKind::Potion => 96,
-                        NoteKind::DummyLongStart | NoteKind::DummyLongEnd => 128,
-                        NoteKind::DummyTap => 160,
-                        NoteKind::DummyMine => 192,
-                        NoteKind::DummyPotion => 224,
-                        NoteKind::FreeZoneEnd => 256,
-                        _ => 0,
-                    };
                 let source_time = if note.kind == NoteKind::FreeZoneEnd {
                     chart
                         .metadata
@@ -902,7 +982,7 @@ impl ConditionalProgram {
                 } else {
                     note.time.0
                 };
-                if let Some(id) = ids.get(&(lane, source_time)) {
+                if let Some(id) = ids.get(&(note_slot(note), source_time)) {
                     remap.insert(note.id.0, *id);
                     note.id = *id;
                 }
@@ -967,7 +1047,7 @@ impl ConditionalProgram {
             for choice in 0..block.branches.len() {
                 let mut choices = vec![None; self.blocks.len()];
                 choices[i] = Some(choice);
-                for asset in self.materialize(&choices)?.sounds {
+                for asset in self.materialize_with(&choices, false)?.sounds {
                     assets.insert(asset.id.0, asset);
                 }
             }
@@ -980,7 +1060,7 @@ impl ConditionalProgram {
             assets.insert(id.0, asset);
         }
         // The current chart starts on DEFAULT; other paths only supply additional voices.
-        for asset in self.materialize(&[])?.sounds {
+        for asset in self.materialize_with(&[], false)?.sounds {
             assets.insert(asset.id.0, asset);
         }
         Ok(assets.into_values().collect())
@@ -1006,8 +1086,185 @@ impl ConditionalProgram {
                 *choice = (branch < block.conditions.len()).then_some(branch);
                 index /= block.branches.len();
             }
-            visit(&self.materialize(&choices)?.sounds)?;
+            visit(&self.materialize_with(&choices, false)?.sounds)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    fn import(text: &str) -> Result<PlayableChart, ImportError> {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        Ok(crate::import::import_chart(file.path(), Some(1), false)?.chart)
+    }
+    const HEAD: &str = "#BPM 120\n#WAV01 a.wav\n#WAV02 b.wav\n";
+
+    #[test]
+    fn default_counts_and_all_assets_with_stable_notes() {
+        let chart = import(&format!("{HEAD}#00111:01\n#CONDITIONAL 2\n#WHEN SCORE>=2\n#00311:0202\n#DEFAULT\n#00311:01\n#ENDCONDITIONAL\n")).unwrap();
+        assert_eq!(chart.total_notes, 2);
+        assert_eq!(chart.sounds.len(), 2);
+        let program = chart.metadata.conditional.as_ref().unwrap();
+        let selected = program.materialize(&[Some(0)]).unwrap();
+        assert_eq!(selected.total_notes, 3);
+        assert_eq!(selected.lane_notes[1][0].id, chart.lane_notes[1][0].id);
+        assert_eq!(program.evaluation_time(0, &chart), TimeUs(4_000_000));
+    }
+
+    #[test]
+    fn keyboard_branches_distinguish_simultaneous_visible_and_invisible_lanes() {
+        use crate::import::{BmsRandomSource, import_chart_bytes_with_random_source};
+
+        for (mode, x, key_x, visible, hidden) in [
+            ("keyboard-24k", 25, 17, Lane::WheelUp, Lane::Key17),
+            ("keyboard-24k-double", 34, 1, Lane::Key32, Lane::Key1),
+        ] {
+            let bmson = serde_json::json!({
+                "version": "1.0.0",
+                "info": {"title":"T", "artist":"A", "genre":"G", "level":1,
+                         "mode_hint":mode, "resolution":240, "init_bpm":120},
+                "sound_channels": [{"name":"a.wav","notes":[{"x":x,"y":240,"l":0,"c":false}]}],
+                "key_channels": [{"name":"b.wav","notes":[{"x":key_x,"y":240}]}],
+                "conditional_blocks": [{"y":960,"branches":[
+                    {"when":"SCORE>=1", "sound_channels":[
+                        {"name":"c.wav","notes":[{"x":1,"y":1200,"l":0,"c":false}]}
+                    ]},
+                    {"default":true}
+                ]}]
+            });
+            let chart = import_chart_bytes_with_random_source(
+                std::path::Path::new("keyboard.bmson"),
+                bmson.to_string().as_bytes(),
+                BmsRandomSource::Seed(None),
+                false,
+            )
+            .unwrap()
+            .chart;
+            let ids = |chart: &PlayableChart| {
+                let tap = &chart.lane_notes[visible.index()][0];
+                let key = &chart.lane_notes[hidden.index()][0];
+                assert_eq!((tap.kind, key.kind), (NoteKind::Tap, NoteKind::Invisible));
+                assert_eq!(tap.time, key.time);
+                assert_ne!(tap.id, key.id, "{mode}");
+                (tap.id, key.id)
+            };
+            let initial = ids(&chart);
+            let selected =
+                chart.metadata.conditional.as_ref().unwrap().materialize(&[Some(0)]).unwrap();
+            assert_eq!(selected.total_notes, chart.total_notes + 1);
+            assert_eq!(ids(&selected), initial);
+        }
+    }
+
+    #[test]
+    fn distinct_subtick_notes_keep_distinct_ids() {
+        let data = format!("0101{}", "00".repeat(8190));
+        let chart = import(&format!("{HEAD}#CONDITIONAL 0\n#WHEN AUTO==1\n#00111:{data}\n#DEFAULT\n#00111:{data}\n#ENDCONDITIONAL\n")).unwrap();
+        let notes = &chart.lane_notes[bmz_core::lane::Lane::Key1.index()];
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0].tick, notes[1].tick);
+        assert_ne!(notes[0].id, notes[1].id);
+        assert_ne!(notes[0].time, notes[1].time);
+    }
+
+    #[test]
+    fn fractional_evaluation_keeps_import_time_precision_and_start_margin() {
+        let data = format!("0101{}", "00".repeat(8190));
+        let mut chart = import(&format!("{HEAD}#00011:01\n#00111:{data}\n#CONDITIONAL 1.0001220703125\n#WHEN AUTO==1\n#00211:01\n#DEFAULT\n#ENDCONDITIONAL\n")).unwrap();
+        crate::start_margin::apply_start_note_margin(&mut chart);
+        let program = chart.metadata.conditional.as_ref().unwrap();
+        assert_eq!(program.evaluation_time(0, &chart), TimeUs(3_000_244));
+        let selected = program.materialize(&[Some(0)]).unwrap();
+        assert_eq!(program.evaluation_time(0, &selected), TimeUs(3_000_244));
+    }
+
+    #[test]
+    fn bpm_stop_and_future_measure_length_retime_following_branch() {
+        let chart = import(&format!("{HEAD}#BPM01 240\n#STOP01 192\n#CONDITIONAL 1\n#WHEN AUTO==1\n#00108:01\n#00109:01\n#00202:0.5\n#DEFAULT\n#ENDCONDITIONAL\n#CONDITIONAL 3\n#WHEN AUTO==1\n#00411:02\n#DEFAULT\n#00411:01\n#ENDCONDITIONAL\n")).unwrap();
+        let p = chart.metadata.conditional.as_ref().unwrap();
+        assert_eq!(p.evaluation_time(1, &chart), TimeUs(6_000_000));
+        let selected = p.materialize(&[Some(0), None]).unwrap();
+        assert_eq!(p.evaluation_time(0, &selected), TimeUs(2_000_000));
+        assert_eq!(p.evaluation_time(1, &selected), TimeUs(4_500_000));
+        assert_eq!(selected.lane_notes.iter().flatten().next().unwrap().time, TimeUs(5_500_000));
+    }
+
+    #[test]
+    fn ln_can_link_common_head_to_branch_end() {
+        let chart = import(&format!("{HEAD}#LNOBJ ZZ\n#00011:01\n#CONDITIONAL 1\n#WHEN AUTO==1\n#00211:ZZ\n#DEFAULT\n#00311:ZZ\n#ENDCONDITIONAL\n")).unwrap();
+        assert_eq!(chart.long_notes.len(), 1);
+        let selected =
+            chart.metadata.conditional.as_ref().unwrap().materialize(&[Some(0)]).unwrap();
+        assert_eq!(selected.long_notes[0].start_note_id, chart.long_notes[0].start_note_id);
+        assert_eq!(selected.long_notes[0].end_time, TimeUs(4_000_000));
+    }
+
+    #[test]
+    fn hln_alternatives_keep_distinct_preloaded_voices_for_same_position() {
+        let chart = import(&format!("{HEAD}#LNMODE 4\n#CONDITIONAL 1\n#WHEN AUTO==1\n#00251:02\n#00351:02\n#DEFAULT\n#00251:01\n#00351:01\n#ENDCONDITIONAL\n")).unwrap();
+        let selected =
+            chart.metadata.conditional.as_ref().unwrap().materialize(&[Some(0)]).unwrap();
+        let old = chart.long_notes[0].sound.unwrap();
+        let new = selected.long_notes[0].sound.unwrap();
+        assert_ne!(old, new);
+        assert!(chart.sounds.iter().find(|a| a.id == old).unwrap().path.ends_with("a.wav"));
+        assert!(chart.sounds.iter().find(|a| a.id == new).unwrap().path.ends_with("b.wav"));
+    }
+
+    #[test]
+    fn hln_and_bga_resources_cover_combinations_of_independent_blocks() {
+        let chart = import(&format!("{HEAD}#HLNOBJ ZZ\n#BMP01 branch.mpg\n#CONDITIONAL 0\n#WHEN AUTO==1\n#00111:01\n#DEFAULT\n#ENDCONDITIONAL\n#CONDITIONAL 2\n#WHEN AUTO==1\n#00311:ZZ\n#00304:01\n#DEFAULT\n#ENDCONDITIONAL\n")).unwrap();
+        assert!(chart.metadata.has_bga);
+        let selected =
+            chart.metadata.conditional.as_ref().unwrap().materialize(&[Some(0), Some(0)]).unwrap();
+        let sound = selected.long_notes[0].sound.unwrap();
+        assert!(
+            chart.sounds.iter().any(|asset| asset.id == sound && asset.path.ends_with("a.wav"))
+        );
+    }
+
+    #[test]
+    fn dropped_program_lines_keep_common_and_outer_default() {
+        let kept = |text: &str| {
+            let mut lines = DroppedProgramLines::default();
+            text.lines().filter(|l| lines.keeps(l)).collect::<Vec<_>>().join("|")
+        };
+        assert_eq!(
+            kept("#A\n#CONDITIONAL 1\n#WHEN X\n#B\n#DEFAULT\n#C\n#ENDCONDITIONAL\n#D"),
+            "#A|#C|#D"
+        );
+        // A nested block drops its lines and the rest of the outer DEFAULT after it.
+        assert_eq!(
+            kept(
+                "#CONDITIONAL 1\n#DEFAULT\n#A\n#CONDITIONAL 1\n#DEFAULT\n#B\n#ENDCONDITIONAL\n#C\n#ENDCONDITIONAL\n#D"
+            ),
+            "#A|#D"
+        );
+        // Outside a block, #DEFAULT / #WHEN only drop themselves; a stray #ENDCONDITIONAL is ignored.
+        assert_eq!(kept("#WHEN X\n#A\n#DEFAULT\n#B\n#ENDCONDITIONAL\n#C"), "#A|#B|#C");
+        assert!(DroppedProgramLines::is_directive(" #when x"));
+        assert!(!DroppedProgramLines::is_directive("#DEF 1"));
+    }
+
+    #[test]
+    fn malformed_branches_fall_back_with_partial_provenance() {
+        for body in [
+            "#CONDITIONAL 1\n#WHEN AUTO==1\n#00011:01\n#DEFAULT\n#ENDCONDITIONAL",
+            "#CONDITIONAL 1.5\n#WHEN AUTO==1\n#00102:0.5\n#DEFAULT\n#ENDCONDITIONAL",
+            "#CONDITIONAL 1\n#WHEN AUTO==1\n#WAV01 other.wav\n#DEFAULT\n#ENDCONDITIONAL",
+            "#CONDITIONAL 1\n#WHEN AUTO==1\n#00211:01\n#ENDCONDITIONAL",
+            "#CONDITIONAL 1\n#WHEN TYPO==1\n#DEFAULT\n#ENDCONDITIONAL",
+            "#WHEN AUTO==1\n#00211:01\n#DEFAULT\n#ENDCONDITIONAL",
+            "#DEFAULT\n#00211:01",
+        ] {
+            let chart = import(&format!("{HEAD}{body}\n")).unwrap();
+            assert!(chart.metadata.kaleid.partial(), "{body}");
+            assert!(chart.metadata.kaleid.source.conditional);
+            assert!(chart.metadata.conditional.is_none());
+        }
     }
 }

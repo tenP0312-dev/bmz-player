@@ -83,10 +83,10 @@ impl<'a> CsvBuilder<'a> {
             self.map_destination_conditions(&mut dst, ops.len());
             if let Some((rect, panel)) = self.mouse_rects.get(&variant.id) {
                 dst["mouseRect"] = rect.clone();
-                // SRC_ONMOUSE panel=0 is unrestricted. Its panel constraint is
-                // independent of DST options and must also gate drawing.
-                if *panel != 0 {
-                    let op = if (1..=9).contains(panel) {
+                // As for SRC_BUTTON, negative means any panel and zero means none open.
+                // The hover rect must also be gated independently of the DST options.
+                if *panel >= 0 {
+                    let op = if (0..=7).contains(panel) {
                         bmz_skin_document::LR2_OPTION_BASE + 20 + panel
                     } else {
                         // An invalid panel never matches LR2's current panel.
@@ -298,7 +298,14 @@ impl<'a> CsvBuilder<'a> {
 
     pub(super) fn resolve_source_path(&mut self, raw_path: &str) -> String {
         let normalized = self.relative_source_path(&normalize_lr2_asset_path(raw_path));
-        if let Some(file) = self.header.files.iter().find(|file| file.path == normalized) {
+        if let Some(file) =
+            self.header.files.iter().find(|file| file.path == normalized).or_else(|| {
+                self.header
+                    .files
+                    .iter()
+                    .find(|file| bmz_skin_assets::same_path_pattern(&file.path, &normalized))
+            })
+        {
             let file_name = file.name.clone();
             let file_path = file.path.clone();
             self.file_dependencies.insert(file_name.clone());
@@ -310,8 +317,16 @@ impl<'a> CsvBuilder<'a> {
                 return selected_path;
             }
         }
-        if let Some(file) =
-            self.header.files.iter().find(|file| same_wildcard_prefix(&file.path, &normalized))
+        if let Some(file) = self
+            .header
+            .files
+            .iter()
+            .filter_map(|file| {
+                bmz_skin_assets::wildcard_prefix_rank(&file.path, &normalized)
+                    .map(|rank| (rank, file))
+            })
+            .min_by_key(|(rank, _)| *rank)
+            .map(|(_, file)| file)
         {
             let file_name = file.name.clone();
             let file_path = file.path.clone();
@@ -401,11 +416,17 @@ impl<'a> CsvBuilder<'a> {
         // directory from a saved selection, then validate the selected suffix.
         let selected = if definition.starts_with("../") {
             let directory = definition.rsplit_once('/').map(|(dir, _)| format!("{dir}/"))?;
-            normalize_selected_skin_file(selected.strip_prefix(&directory).unwrap_or(&selected))?
+            normalize_selected_skin_file(
+                bmz_skin_assets::strip_path_prefix(&selected, &directory).unwrap_or(&selected),
+            )?
         } else {
             normalize_selected_skin_file(&selected)?
         };
-        if self.skin_file_dir.join(&selected).exists() {
+        if self
+            .path_context
+            .resolve_path(&self.skin_file_dir.join(&selected).to_string_lossy())
+            .is_ok()
+        {
             return Some(selected);
         }
         if selected.contains('/') {
@@ -415,7 +436,10 @@ impl<'a> CsvBuilder<'a> {
         let prefix = &definition[..star];
         let slash = prefix.rfind('/').map(|index| index + 1).unwrap_or(0);
         let candidate = format!("{}{selected}", &prefix[..slash]);
-        self.skin_file_dir.join(&candidate).exists().then_some(candidate)
+        self.path_context
+            .resolve_path(&self.skin_file_dir.join(&candidate).to_string_lossy())
+            .is_ok()
+            .then_some(candidate)
     }
 
     fn random_skin_file_for_definition(&mut self, definition: &str) -> Option<String> {
@@ -440,8 +464,8 @@ impl<'a> CsvBuilder<'a> {
                 self.path_context.policy().resolve(&entry.path()).ok()?;
                 let name = entry.file_name().into_string().ok()?;
                 (name.len() >= prefix.len() + suffix.len()
-                    && name.starts_with(prefix)
-                    && name.ends_with(suffix))
+                    && bmz_skin_assets::strip_path_prefix(&name, prefix).is_some()
+                    && bmz_skin_assets::strip_path_suffix(&name, suffix).is_some())
                 .then(|| format!("{directory}{name}"))
             })
             .collect::<Vec<_>>();

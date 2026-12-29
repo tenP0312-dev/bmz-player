@@ -38,7 +38,7 @@ pub(super) fn push_default_playfield(
             commands,
             skin,
             skin_state,
-            snapshot.key_mode,
+            snapshot.layout_key_mode(),
             layout.board,
             snapshot.lift,
             bar,
@@ -50,7 +50,7 @@ pub(super) fn push_default_playfield(
         skin,
         skin_state,
         snapshot,
-        snapshot.key_mode,
+        snapshot.layout_key_mode(),
         layout.board,
         snapshot.lift,
         &snapshot.skin_offsets,
@@ -133,6 +133,9 @@ fn push_lane(
                     NoteVisualKind::Invisible => {
                         push_note_outline(commands, rect, HIDDEN_NOTE_OUTLINE)
                     }
+                    NoteVisualKind::ReplayInput(judgement) => {
+                        push_note_outline(commands, rect, replay_input_outline(judgement))
+                    }
                     NoteVisualKind::Tap => {
                         if snapshot.mark_processed_note
                             && note.processed_judge.is_some()
@@ -169,7 +172,11 @@ fn push_long_notes(
 ) {
     for body in snapshot.visible_long_notes.iter().filter(|body| body.lane == lane) {
         let start = commands.len();
-        let top = play_object_y(layout.board, snapshot.lift, body.tail_y);
+        let top = if body.tail_clipped && body.tail_y < 1.0 {
+            note_rect_y(layout.board, snapshot.lift, body.tail_y)
+        } else {
+            play_object_y(layout.board, snapshot.lift, body.tail_y)
+        };
         let bottom = play_object_y(layout.board, snapshot.lift, body.head_y);
         commands.push(DrawCommand::Rect {
             rect: Rect {
@@ -188,9 +195,7 @@ fn push_long_notes(
             lane,
             note_rect(layout, snapshot.lift, x, body.head_y),
         );
-        if (!matches!(body.mode, LongNoteMode::Ln | LongNoteMode::Hln) || snapshot.show_ln_tail_cap)
-            && body.tail_y < 1.0
-        {
+        if body.show_tail_cap(snapshot.show_ln_tail_cap) {
             push_ln_end_skin(
                 manifest,
                 commands,

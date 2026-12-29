@@ -7,6 +7,7 @@ impl WinitApp {
             && event.state == ElementState::Released
         {
             self.select.select_exit_hold_started_at = None;
+            self.arena.escape_guard = false;
         }
         if self.jobs.profile_change.is_some() {
             return;
@@ -140,16 +141,12 @@ impl WinitApp {
         {
             None
         } else {
-            keyboard_lane_action_with_fine(
-                &input,
-                &self.boot.profile_config.input,
-                self.lane_cover_fine_adjust_held(),
-            )
+            keyboard_lane_action_with_fine(&input, self.lane_cover_fine_adjust_held())
         };
         if has_play_control_context && !input.repeat() {
             self.update_lane_cover_key_hold(
                 &input,
-                matches!(fixed_play_lane_action, Some(PlayLaneAction::LaneCoverDelta(_))),
+                matches!(fixed_play_lane_action, Some(PlayLaneAction::LaneCoverStep(_))),
             );
         }
         if self.play.active_play.is_some() {
@@ -342,10 +339,22 @@ impl WinitApp {
             self.reset_detail_options_input();
             return;
         }
+        if standard == Some(StandardKey::Escape)
+            && pressed
+            && !repeat
+            && self.select.option_session.can_close_on_escape()
+        {
+            self.close_select_option_panel();
+            return;
+        }
         if self.route_detail_options_input(input) || self.route_setting_menu_input(input) {
             return;
         }
-        if self.detail_options_enabled() && self.select.select_option_panel == 1 {
+        let clicked = self.select.option_session.opened_by_click;
+        if clicked && self.select.select_option_panel != 1 && !self.owned_key_filter_active() {
+            return;
+        }
+        if (clicked || self.detail_options_enabled()) && self.select.select_option_panel == 1 {
             if pressed && !repeat {
                 if let Some(slot) = digit_to_replay_slot(&control) {
                     self.start_replay_for_selected(slot);
@@ -548,7 +557,7 @@ impl WinitApp {
         }
 
         if self.select.select_option_panel != 0 {
-            // LR2 panels 2..6 are operated with the mouse; ASSIST / DETAIL are in F1 settings.
+            // LR2 panels 2..7 are operated with the mouse; ASSIST / DETAIL are in F1 settings.
             if self.select.select_option_panel > 1 && self.lr2_select_active() {
                 return;
             }

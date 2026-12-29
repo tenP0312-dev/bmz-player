@@ -1,4 +1,5 @@
 use super::*;
+use bmz_core::key_mode::InputKeyMode;
 
 #[cfg(all(test, target_os = "windows"))]
 thread_local! {
@@ -25,6 +26,32 @@ pub(super) fn obs_notice_log() -> Vec<&'static str> {
 #[cfg(all(test, target_os = "windows"))]
 pub(super) fn clear_obs_notice_log() {
     OBS_NOTICE_LOG.with(|log| log.borrow_mut().clear());
+}
+
+/// Compare displayed plays, not requests: an import can fail or be superseded
+/// before a frame is drawn. A seek or reload of the same layout is not a new play.
+fn replace_obs_viewer_play(
+    previous: &mut Option<(PathBuf, InputKeyMode)>,
+    path: &Path,
+    mode: InputKeyMode,
+) -> bool {
+    if previous.as_ref().is_some_and(|(old, old_mode)| old == path && *old_mode == mode) {
+        return false;
+    }
+    previous.replace((path.to_owned(), mode)).is_some()
+}
+
+#[test]
+fn obs_viewer_replacement_distinguishes_chart_and_mode_from_seek_or_install() {
+    let mut last = None;
+    let sp = Path::new("sp.bms");
+    let dp = Path::new("dp.bms");
+    assert!(!replace_obs_viewer_play(&mut last, sp, InputKeyMode::K7));
+    assert!(!replace_obs_viewer_play(&mut last, sp, InputKeyMode::K7));
+    assert!(replace_obs_viewer_play(&mut last, dp, InputKeyMode::K14));
+    assert!(!replace_obs_viewer_play(&mut last, dp, InputKeyMode::K14));
+    assert!(replace_obs_viewer_play(&mut last, sp, InputKeyMode::K14));
+    assert!(replace_obs_viewer_play(&mut last, sp, InputKeyMode::K7));
 }
 
 impl WinitApp {
@@ -106,7 +133,7 @@ impl WinitApp {
             AppSceneKind::Play => {
                 if let Some(active_play) = &self.play.active_play {
                     let metadata = &active_play.running.session.chart.metadata;
-                    let key_mode = discord_key_mode_label(metadata.key_mode);
+                    let key_mode = discord_key_mode_label(&active_play.running.session);
                     let title = discord_join_metadata(&metadata.title, &metadata.subtitle, " ");
                     let artist =
                         discord_join_metadata(&metadata.artist, &metadata.subartist, " / ");
@@ -208,14 +235,47 @@ impl WinitApp {
         );
     }
 
+    // Play can already be visible while audio is still loading.
+    fn obs_play_key_mode(&self) -> Option<InputKeyMode> {
+        crate::app::select_flow_mode_config::play_config_key_mode_for_runtime(
+            self.play.active_play.as_ref().map(|play| play.running.session.key_modes().input()),
+            self.play.pending_play_start.as_ref().map(|pending| pending.key_modes.input()),
+        )
+    }
+
     pub(super) fn notify_obs_scene(&mut self, scene_kind: AppSceneKind) {
         let key = self.obs_event_key_for_scene(scene_kind);
         if self.integrations.last_obs_event_key == Some(key) {
             return;
         }
         self.integrations.last_obs_event_key = Some(key);
+        if key != crate::obs::ObsEventKey::Play || !self.viewer_mode {
+            self.integrations.last_obs_viewer_play = None;
+        }
         if let Some(obs) = &self.integrations.obs_controller {
-            obs.scene(key);
+            let key_mode =
+                if key == crate::obs::ObsEventKey::Play { self.obs_play_key_mode() } else { None };
+            if self.viewer_mode
+                && key == crate::obs::ObsEventKey::Play
+                && self.integrations.applied_obs_config.rules.is_some()
+            {
+                // A stop or failed load can leave only a frozen frame.
+                if self.viewer_waiting {
+                    return;
+                }
+                let Some(mode) = key_mode else { return };
+                if let Some(path) = &self.viewer_chart_path
+                    && replace_obs_viewer_play(
+                        &mut self.integrations.last_obs_viewer_play,
+                        path,
+                        mode,
+                    )
+                {
+                    obs.replace_play(mode);
+                    return;
+                }
+            }
+            obs.scene_with_mode(key, key_mode);
         }
     }
 

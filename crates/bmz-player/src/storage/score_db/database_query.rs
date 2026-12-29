@@ -12,6 +12,8 @@ pub(crate) struct BestBattleGhost {
     pub random_seed: Option<i64>,
     pub seed_scheme: String,
     pub encoded: String,
+    pub local_lr2: bool,
+    pub lr2_layout: Option<Lr2HistoryLayout>,
 }
 
 fn count_table(conn: &Connection) -> Result<&'static str> {
@@ -28,18 +30,41 @@ impl ScoreDatabase {
     /// histories in the normal select list or apply pacemaker padding here.
     pub(crate) fn best_battle_ghost(&self, key: ScoreKey) -> Result<Option<BestBattleGhost>> {
         use crate::select_options::{ArrangeOption, DoubleOption};
+        // A read-only profile can still be at the previous schema version.
+        let (pms_columns, pms_join) = if key.rule_mode == RuleMode::Lr2
+            && crate::storage::migration::table_exists(&self.conn, "score_history_lr2_pms")?
+        {
+            (
+                "p.lr2_seed, p.lane_shuffle_pattern",
+                "LEFT JOIN score_history_lr2_pms p ON p.score_history_id = h.id AND h.source_kind = 'Local'",
+            )
+        } else {
+            ("NULL, NULL", "")
+        };
+        let (layout_column, layout_join) = if key.rule_mode == RuleMode::Lr2
+            && crate::storage::migration::table_exists(&self.conn, "score_history_lr2_s_random")?
+        {
+            (
+                "s.layout_json",
+                "LEFT JOIN score_history_lr2_s_random s ON s.score_history_id = h.id AND h.source_kind = 'Local'",
+            )
+        } else {
+            ("NULL", "")
+        };
         self.conn
             .query_row(
-                "SELECT b.ex_score, h.total_notes, h.gauge_type, h.arrange, h.arrange_2p,
+                &format!("SELECT b.ex_score, h.total_notes, h.gauge_type, h.arrange, h.arrange_2p,
                     h.applied_double_option, h.random_seed,
-                    CASE WHEN h.source_kind = 'Lr2' THEN 'lr2' ELSE h.seed_scheme END, b.ghost
+                    CASE WHEN h.source_kind = 'Lr2' THEN 'lr2' ELSE h.seed_scheme END, b.ghost,
+                    {pms_columns}, {layout_column}, h.source_kind IS 'Local'
              FROM score_best b JOIN score_history h ON h.id = b.best_score_history_id
+             {pms_join} {layout_join}
              WHERE b.chart_sha256 = ?1 AND b.ln_policy = ?2 AND b.double_option = ?3
                AND b.rule_mode = ?4 AND b.ghost <> '' AND b.replay_path = ''
                AND h.chart_sha256 = b.chart_sha256 AND h.ex_score = b.ex_score
                AND h.ln_policy = b.ln_policy AND h.double_option = b.double_option
                AND CASE h.rule_mode WHEN 'Lr2Oraja' THEN 'Lr2Oraja'
-                   WHEN 'Dx' THEN 'Dx' ELSE 'Beatoraja' END = b.rule_mode",
+                   WHEN 'Dx' THEN 'Dx' WHEN 'Lr2' THEN 'Lr2' ELSE 'Beatoraja' END = b.rule_mode"),
                 params![
                     hash_to_hex(&key.chart_sha256),
                     key.ln_policy.as_str(),
@@ -57,6 +82,21 @@ impl ScoreDatabase {
                         random_seed: row.get(6)?,
                         seed_scheme: row.get(7)?,
                         encoded: row.get(8)?,
+                        local_lr2: key.rule_mode == RuleMode::Lr2 && row.get(12)?,
+                        lr2_layout: match (row.get(9)?, row.get_ref(11)?.as_str().ok()) {
+                            (_, Some(json)) => match serde_json::from_str(json) {
+                                Ok(layout) => Some(Lr2HistoryLayout::Placement(layout)),
+                                Err(error) => {
+                                    tracing::warn!(%error, "ignoring unreadable LR2 history layout");
+                                    None
+                                }
+                            },
+                            (Some(seed), None) => Some(Lr2HistoryLayout::Pms(Lr2PmsLayout {
+                                seed,
+                                pattern: row.get(10)?,
+                            })),
+                            (None, None) => None,
+                        },
                     })
                 },
             )
@@ -183,7 +223,7 @@ impl ScoreDatabase {
                         WHERE h.chart_sha256 = r.chart_sha256 AND h.ln_policy = r.ln_policy
                           AND h.double_option = r.double_option
                           AND CASE h.rule_mode WHEN 'Lr2Oraja' THEN 'Lr2Oraja'
-                              WHEN 'Dx' THEN 'Dx' ELSE 'Beatoraja' END = r.rule_mode
+                              WHEN 'Dx' THEN 'Dx' WHEN 'Lr2' THEN 'Lr2' ELSE 'Beatoraja' END = r.rule_mode
                           AND h.autoplay = 0), 0), COALESCE(u.played_at, 0))
                  FROM requested r LEFT JOIN score_unrecorded_plays u
                  ON u.chart_sha256 = r.chart_sha256 AND u.ln_policy = r.ln_policy
@@ -234,7 +274,7 @@ impl ScoreDatabase {
             "SELECT clear_type, gauge_type, arrange, assist_mask FROM score_history
              WHERE chart_sha256 = ?1 AND ln_policy = ?2 AND double_option = ?3
                AND CASE rule_mode WHEN 'Lr2Oraja' THEN 'Lr2Oraja'
-                   WHEN 'Dx' THEN 'Dx' ELSE 'Beatoraja' END = ?4
+                   WHEN 'Dx' THEN 'Dx' WHEN 'Lr2' THEN 'Lr2' ELSE 'Beatoraja' END = ?4
                AND autoplay = 0 AND normal_best_eligible = 1
                AND clear_type NOT IN ('NoPlay', 'Failed')",
         )?;
@@ -258,7 +298,17 @@ impl ScoreDatabase {
     }
 
     pub fn best_ghost(&self, key: ScoreKey, total_notes: u32) -> Result<Option<Vec<u8>>> {
-        let Some(ghost) = self
+        self.encoded_best_ghost(key)?
+            .map(|ghost| decode_beatoraja_ghost(&ghost, total_notes))
+            .transpose()
+    }
+
+    pub(crate) fn best_ghost_events(&self, key: ScoreKey) -> Result<Option<Vec<u8>>> {
+        self.encoded_best_ghost(key)?.as_deref().map(codec::decode_ghost_events).transpose()
+    }
+
+    fn encoded_best_ghost(&self, key: ScoreKey) -> Result<Option<String>> {
+        let ghost = self
             .conn
             .query_row(
                 "SELECT ghost FROM score_best
@@ -272,14 +322,8 @@ impl ScoreDatabase {
                 ],
                 |row| row.get::<_, String>(0),
             )
-            .optional()?
-        else {
-            return Ok(None);
-        };
-        if ghost.is_empty() {
-            return Ok(None);
-        }
-        decode_beatoraja_ghost(&ghost, total_notes).map(Some)
+            .optional()?;
+        Ok(ghost.filter(|value| !value.is_empty()))
     }
 
     pub fn best_scores_for_charts(&self, keys: &[ScoreKey]) -> Result<Vec<BestScoreSummary>> {
@@ -349,7 +393,7 @@ impl ScoreDatabase {
                           AND prior.ln_policy = b.ln_policy
                           AND prior.double_option = b.double_option
                           AND CASE prior.rule_mode WHEN 'Lr2Oraja' THEN 'Lr2Oraja'
-                              WHEN 'Dx' THEN 'Dx' ELSE 'Beatoraja' END = b.rule_mode
+                              WHEN 'Dx' THEN 'Dx' WHEN 'Lr2' THEN 'Lr2' ELSE 'Beatoraja' END = b.rule_mode
                           {eligible_prior}
                     ) END
                 FROM score_best b {count_join}

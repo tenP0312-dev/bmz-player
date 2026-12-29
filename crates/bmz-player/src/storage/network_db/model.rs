@@ -30,29 +30,12 @@ impl IrJobKind {
 impl IrScoreJobStatus {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::NotCleared => "not_cleared",
-            Self::NoChange => "no_change",
             Self::Ineligible => "ineligible",
             Self::Pending => "pending",
             Self::Sending => "sending",
             Self::Succeeded => "succeeded",
             Self::Failed => "failed",
         }
-    }
-}
-
-impl IrScoreJobStatus {
-    pub fn parse(value: &str) -> Option<Self> {
-        Some(match value {
-            "pending" => Self::Pending,
-            "sending" => Self::Sending,
-            "succeeded" => Self::Succeeded,
-            "failed" => Self::Failed,
-            "ineligible" => Self::Ineligible,
-            "no_change" => Self::NoChange,
-            "not_cleared" => Self::NotCleared,
-            _ => return None,
-        })
     }
 }
 
@@ -63,7 +46,7 @@ pub enum IrJobRetryFilter {
     RespectBackoff,
     /// `failed` jobも再試行時刻に関係なく対象にする。
     IgnoreBackoff,
-    /// Explicit resend of one selected job; may restart a confirmed failed import.
+    /// Explicit resend of one selected job.
     ExplicitResend,
     /// 再試行時刻は無視するが、`updated_at` が指定時刻以降の `failed` jobは除く。
     /// 1回の手動実行で各jobを最大1回だけ送るために使う（失敗時に `updated_at` が進む）。
@@ -137,6 +120,14 @@ pub struct IrScoreJobRecord {
     pub updated_at: i64,
 }
 
+impl IrScoreJobRecord {
+    /// Claim returns the pre-claim row so it can be restored. Its updated_at is
+    /// not the timestamp written by this worker.
+    pub(crate) fn sending_lease(&self, claimed_at: i64) -> IrSendingLease {
+        IrSendingLease { updated_at: claimed_at, attempt_count: self.attempt_count }
+    }
+}
+
 /// 送信キュー一覧用の軽量レコード。重い `payload_json` は含めない。
 #[derive(Debug, Clone)]
 pub struct IrScoreJobSummary {
@@ -162,7 +153,7 @@ pub struct IrScoreJobListFilter<'a> {
     pub account_id: Option<&'a str>,
     /// 空なら全kind。
     pub kinds: &'a [IrJobKind],
-    /// 空なら `succeeded` / `no_change` 以外（キューに残っているもの）。
+    /// 空なら現在のキューに残る状態だけ（`ineligible` を含む）。旧完了状態は含めない。
     pub statuses: &'a [IrScoreJobStatus],
     pub limit: u32,
     pub offset: u32,

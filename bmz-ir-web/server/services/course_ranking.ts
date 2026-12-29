@@ -1,5 +1,38 @@
 import { and, sql, type SQL } from 'drizzle-orm'
 import { db, schema } from 'hub:db'
+import { asRuleMode, normalizeDoubleOption, normalizeGaugeName, requireHex } from './ir/common'
+
+export function courseHashParam(value: string | undefined) {
+  if (!value) {
+    throw createError({ statusCode: 400, statusMessage: 'course hash is required' })
+  }
+  try {
+    requireHex(value, 64, 'course hash')
+  } catch {
+    throw createError({ statusCode: 400, statusMessage: 'course hash is invalid' })
+  }
+  return value
+}
+
+export function courseScoreFilters(query: Record<string, unknown>) {
+  const { gauge, ln_policy, rule_mode } = query
+  try {
+    return {
+      doubleOption: normalizeDoubleOption(query.double_option),
+      gauge:
+        typeof gauge === 'string' && gauge && gauge !== 'ALL' ? normalizeGaugeName(gauge) : null,
+      lnPolicy:
+        typeof ln_policy === 'string' && ln_policy && ln_policy !== 'ALL' ? ln_policy : null,
+      ruleMode:
+        rule_mode == null || rule_mode === '' || rule_mode === 'ALL' ? null : asRuleMode(rule_mode),
+    }
+  } catch (error) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: error instanceof Error ? error.message : 'invalid course filters',
+    })
+  }
+}
 
 /** Course BP includes empty POORs and unplayed notes. CB excludes only empty POORs. */
 export function courseComboBreaks(bp: number, judges?: Record<string, unknown>) {

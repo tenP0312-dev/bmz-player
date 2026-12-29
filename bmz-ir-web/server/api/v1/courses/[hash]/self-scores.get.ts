@@ -1,36 +1,25 @@
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { getQuery } from 'h3'
 import { db, schema } from 'hub:db'
-import { courseComboBreaks } from '../../../../services/course_ranking'
-import { asRuleMode, normalizeGaugeName, requireHex } from '../../../../services/ir'
+import {
+  courseComboBreaks,
+  courseHashParam,
+  courseScoreFilters,
+} from '../../../../services/course_ranking'
+import { parseListPagination } from '../../../../services/ir/common'
 import { requireIrUser } from '../../../../utils/auth'
 
 export default defineEventHandler(async (event) => {
-  const courseHash = getRouterParam(event, 'hash')
-  if (!courseHash) {
-    throw createError({ statusCode: 400, statusMessage: 'course hash is required' })
-  }
-  requireHex(courseHash, 64, 'course hash')
+  const courseHash = courseHashParam(getRouterParam(event, 'hash'))
 
   const user = await requireIrUser(event)
   const query = getQuery(event)
-  const gauge =
-    typeof query.gauge === 'string' && query.gauge && query.gauge !== 'ALL'
-      ? normalizeGaugeName(query.gauge)
-      : null
-  const lnPolicy =
-    typeof query.ln_policy === 'string' && query.ln_policy && query.ln_policy !== 'ALL'
-      ? query.ln_policy
-      : null
-  const ruleMode =
-    typeof query.rule_mode === 'string' && query.rule_mode && query.rule_mode !== 'ALL'
-      ? asRuleMode(query.rule_mode)
-      : null
-  const limit = Math.max(1, Math.min(100, Number(query.limit ?? 50) || 50))
-  const offset = Math.max(0, Number(query.offset ?? 0) || 0)
+  const { doubleOption, gauge, lnPolicy, ruleMode } = courseScoreFilters(query)
+  const { limit, offset } = parseListPagination(query)
   const conditions = [
     eq(schema.courseScores.playerId, user.id),
     eq(schema.courseScores.courseHash, courseHash),
+    eq(schema.courseScores.doubleOption, doubleOption),
     eq(schema.courseScores.accepted, true),
     eq(schema.courseScores.scoring, 'bms_ex_score_v1'),
   ]
@@ -63,6 +52,7 @@ export default defineEventHandler(async (event) => {
         judges: schema.courseScores.judges,
         gauge: schema.courseScores.gauge,
         ln_policy: schema.courseScores.lnPolicy,
+        double_option: schema.courseScores.doubleOption,
         rule_mode: schema.courseScores.ruleMode,
         arrange_options: schema.courseScores.arrangeOptions,
         device_type: schema.courseScores.deviceType,
@@ -80,7 +70,13 @@ export default defineEventHandler(async (event) => {
 
   return {
     course: { course_hash: courseHash },
-    rule: { gauge, ln_policy: lnPolicy, rule_mode: ruleMode, scoring: 'bms_ex_score_v1' },
+    rule: {
+      gauge,
+      ln_policy: lnPolicy,
+      double_option: doubleOption,
+      rule_mode: ruleMode,
+      scoring: 'bms_ex_score_v1',
+    },
     scores: rows.map(({ judges, ...row }) => ({
       ...row,
       cb: courseComboBreaks(row.bp, judges),

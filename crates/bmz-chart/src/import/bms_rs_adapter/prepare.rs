@@ -27,6 +27,9 @@ pub(super) struct PreparedBmsSource {
     /// The text bms-rs parses.
     pub(super) parse_text: String,
     pub(super) has_bms_random: bool,
+    pub(super) judge_rank: Option<JudgeRankSpec>,
+    pub(super) lr2_rank: Option<i32>,
+    pub(super) lr2_total: Option<i32>,
     /// Headers of the original text, before `#RANDOM` resolution.
     pub(super) bms_headers: BTreeMap<String, String>,
     pub(super) bga_messages: Vec<BgaMessage>,
@@ -77,6 +80,16 @@ pub(super) fn prepare_bms_source(
         } else {
             ""
         };
+        if !line.is_empty() {
+            if let Some(rank) = super::super::openlr2::rank_header(raw_line) {
+                prepared.lr2_rank = Some(rank);
+            } else if let Some(total) = super::super::openlr2::total_header(raw_line) {
+                prepared.lr2_total = Some(total);
+            }
+        }
+        if let Some(rank) = parse_rank_header(line) {
+            prepared.judge_rank = Some(rank);
+        }
         if let Some(args) = lnobj_command_args(line) {
             prepared.lnobj_lines.push(LnobjLine { line_number, args: args.to_string() });
         }

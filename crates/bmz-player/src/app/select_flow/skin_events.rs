@@ -2,6 +2,14 @@ use super::*;
 use crate::config::profile_config::SevenToNinePattern;
 
 impl WinitApp {
+    pub(super) fn apply_skin_mixer_change(&mut self) {
+        self.boot.profile_config.updated_at = now_unix_seconds();
+        self.select.detail_options.mixer_changed_at = Some(Instant::now());
+        if let Some(runtime) = &self.audio.audio_runtime {
+            runtime.set_mixer(self.boot.profile_config.audio_mix.mixer);
+        }
+    }
+
     pub(super) fn owned_key_filter_active(&self) -> bool {
         self.renderer.select_skin_document().is_some_and(|d| d.uses_owned_key_filter())
     }
@@ -72,17 +80,7 @@ impl WinitApp {
     /// 選択中の曲で使うプレイスキンの設定枠。曲以外の行では7K。
     pub(super) fn selected_play_skin_target(&self) -> crate::ui::Lr2SkinTarget {
         let session = self.select.session_mode;
-        let chart = self
-            .selected_chart_row()
-            .and_then(|row| row.chart.as_ref())
-            .map_or(KeyMode::K7, |chart| self.key_mode_for_chart(chart.chart_id));
-        let key_mode = play_skin_key_mode_for_options(
-            chart,
-            self.select.double_option,
-            session,
-            self.boot.profile_config.play.key_mode_conversion,
-            false,
-        );
+        let key_mode = self.detail_options_mode().raw();
         crate::ui::Lr2SkinTarget::for_play(
             &self.boot.profile_config.skin,
             key_mode,
@@ -228,7 +226,10 @@ impl WinitApp {
     }
 
     pub(super) fn execute_select_skin_event(&mut self, event_id: i32, arg: i32) {
-        if self.select_navigation_pending() {
+        // Lua custom events can request play without a fresh key or pointer event.
+        if self.select_navigation_pending()
+            || self.ui.egui.as_ref().is_some_and(EguiLayer::import_deletion_blocks_input)
+        {
             return;
         }
         // A Lua `act` function runs in the skin's runtime VM on its next frame.
@@ -251,7 +252,18 @@ impl WinitApp {
                     self.play_system_sound(crate::system_sound::SoundType::OptionChange);
                 }
             }
-            1..=3 | 56 if self.owned_key_filter_active() => {
+            20..=29 => {
+                bmz_render::skin::mixer::click(
+                    &mut self.boot.profile_config.audio_mix.mixer,
+                    event_id,
+                    arg,
+                );
+                self.apply_skin_mixer_change();
+            }
+            1..=7 if !self.detail_options_enabled() => {
+                self.execute_lr2_select_button(event_id, arg);
+            }
+            56 if self.owned_key_filter_active() => {
                 self.execute_lr2_select_button(event_id, arg);
             }
             71 if self.owned_key_filter_active() => {
@@ -298,10 +310,17 @@ impl WinitApp {
             13 => self.open_key_config_from_select(),
             // beatoraja EventFactory: play / autoplay / practice.
             15 => {
-                if !self.owned_key_filter_active() || !self.select.session_mode.is_battle() {
+                // In an arena room `enter_or_play_selected` says why nothing starts: the
+                // session mode is left as it is.
+                if !self.arena_blocks_ordinary_play()
+                    && (!self.owned_key_filter_active() || !self.select.session_mode.is_battle())
+                {
                     self.set_session_mode(SessionMode::Normal);
                 }
                 self.enter_or_play_selected();
+            }
+            16 | 315 if self.arena_blocks_ordinary_play() => {
+                self.arena_refuses_ordinary_play();
             }
             16 => {
                 self.set_session_mode(SessionMode::Autoplay);
@@ -346,6 +365,9 @@ impl WinitApp {
             77 => self.cycle_select_target(arg),
             79 => self.cycle_active_rival(arg),
             78 => self.cycle_select_gauge_auto_shift(arg),
+            80 | 82 => {
+                self.try_skin_display_event(event_id);
+            }
             89 => self.toggle_favorite_song_selected(),
             90 => self.toggle_favorite_chart_selected(),
             210 => self.open_primary_ir_for_selected(),
@@ -414,6 +436,8 @@ impl WinitApp {
             351 => self.cycle_assist_mine_mode(arg),
             352 => self.cycle_assist_scroll_mode(arg),
             353 => self.cycle_assist_long_note_mode(arg),
+            355 => self.cycle_key_mode_convert(arg),
+            356 => self.toggle_double_mirror_scratch(),
             360 => self.cycle_seven_to_nine_pattern(arg),
             361 => self.cycle_seven_to_nine_type(arg),
             400 => self.toggle_select_constant(),
@@ -502,6 +526,8 @@ impl WinitApp {
     }
 
     pub(super) fn cycle_select_double_option(&mut self, arg: i32) {
+        self.boot.profile_config.play.double_mirror_auto_scratch =
+            self.select_conversion_buttons().auto_scratch;
         self.select.double_option =
             cycle_double_option_with_direction(self.select.double_option, arg);
         if matches!(
@@ -518,14 +544,51 @@ impl WinitApp {
         self.play_system_sound(crate::system_sound::SoundType::OptionChange);
     }
 
-    pub(super) fn cycle_seven_to_nine_pattern(&mut self, arg: i32) {
-        let current = if self.boot.profile_config.play.key_mode_conversion
-            == KeyModeConversionConfig::SevenToNine
-        {
-            self.boot.profile_config.play.seven_to_nine_pattern.value()
+    pub(super) fn select_conversion_buttons(&self) -> bmz_render::snapshot::SkinConversionButtons {
+        conversion_buttons_for_profile(&self.boot.profile_config, self.select.double_option)
+    }
+
+    fn cycle_key_mode_convert(&mut self, arg: i32) {
+        let buttons = self.select_conversion_buttons();
+        // Local two-player battle is not one of BMZ's DP options.
+        let next = cycle_u8(buttons.index, 3, arg >= 0);
+        let auto = buttons.auto_scratch;
+        self.boot.profile_config.play.double_mirror_auto_scratch = auto;
+        if next != 0 && self.select.session_mode.is_battle() {
+            self.set_session_mode(SessionMode::Normal);
+        }
+        self.boot.profile_config.play.key_mode_conversion = if next == 1 {
+            KeyModeConversionConfig::SevenToNine
         } else {
-            0
+            KeyModeConversionConfig::Off
         };
+        if next == 2 {
+            self.select.double_option = DoubleOption::Battle.with_auto_scratch(auto);
+        } else if self.select.double_option.is_battle() {
+            self.select.double_option = DoubleOption::Off;
+        }
+        self.finish_skin_conversion_change();
+    }
+
+    fn toggle_double_mirror_scratch(&mut self) {
+        let auto = !self.select_conversion_buttons().auto_scratch;
+        self.boot.profile_config.play.double_mirror_auto_scratch = auto;
+        self.select.double_option = self.select.double_option.with_auto_scratch(auto);
+        self.finish_skin_conversion_change();
+    }
+
+    fn finish_skin_conversion_change(&mut self) {
+        self.boot.profile_config.play.double_option =
+            double_config_from_option(self.select.double_option);
+        self.boot.profile_config.updated_at = now_unix_seconds();
+        self.invalidate_play_preload();
+        self.play.play_media_cache = None;
+        self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+    }
+
+    pub(super) fn cycle_seven_to_nine_pattern(&mut self, arg: i32) {
+        let buttons = self.select_conversion_buttons();
+        let current = buttons.pattern;
         let next = if arg >= 0 {
             (current + 1) % 7
         } else if current == 0 {
@@ -533,28 +596,22 @@ impl WinitApp {
         } else {
             current - 1
         };
+        self.boot.profile_config.play.double_mirror_auto_scratch = buttons.auto_scratch;
         if next == 0 {
             self.boot.profile_config.play.key_mode_conversion = KeyModeConversionConfig::Off;
         } else if let Ok(pattern) = SevenToNinePattern::try_from(next) {
             self.boot.profile_config.play.key_mode_conversion =
                 KeyModeConversionConfig::SevenToNine;
             self.boot.profile_config.play.seven_to_nine_pattern = pattern;
-            self.boot.profile_config.play.double_option = DoubleOptionConfig::Off;
             self.select.double_option = DoubleOption::Off;
         }
-        self.boot.profile_config.updated_at = now_unix_seconds();
-        self.invalidate_play_preload();
-        self.play.play_media_cache = None;
-        self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+        self.finish_skin_conversion_change();
     }
 
     pub(super) fn cycle_seven_to_nine_type(&mut self, arg: i32) {
         self.boot.profile_config.play.seven_to_nine_type =
             self.boot.profile_config.play.seven_to_nine_type.next(arg >= 0);
-        self.boot.profile_config.updated_at = now_unix_seconds();
-        self.invalidate_play_preload();
-        self.play.play_media_cache = None;
-        self.play_system_sound(crate::system_sound::SoundType::OptionChange);
+        self.finish_skin_conversion_change();
     }
 
     pub(super) fn cycle_select_hs_fix(&mut self, arg: i32) {
@@ -642,6 +699,8 @@ impl WinitApp {
     pub(super) fn cycle_select_gauge_auto_shift(&mut self, arg: i32) {
         self.select.gauge_auto_shift_option =
             cycle_gauge_auto_shift_option_with_direction(self.select.gauge_auto_shift_option, arg);
+        self.boot.profile_config.play.gauge_auto_shift = self.select.gauge_auto_shift_option;
+        self.finish_selected_play_mode_edit();
         tracing::info!(
             gauge_auto_shift = gauge_auto_shift_as_str(self.select.gauge_auto_shift_option),
             "gauge auto shift changed"
@@ -662,10 +721,14 @@ impl WinitApp {
     }
 
     pub(super) fn cycle_select_judge_algorithm(&mut self, arg: i32) {
+        if !settings_entry_editable(&self.boot.profile_config, SettingsEntryId::JudgeAlgorithm) {
+            return;
+        }
         self.boot.profile_config.judge.judge_algorithm = cycle_judge_algorithm_with_direction(
             self.boot.profile_config.judge.judge_algorithm,
             arg,
         );
+        self.boot.profile_config.sync_active_play_mode();
         self.boot.profile_config.updated_at = now_unix_seconds();
         self.sync_realtime_profile_settings();
         self.invalidate_play_preload();

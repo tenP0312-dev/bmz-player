@@ -58,12 +58,12 @@ fn screen_state(screen: ArenaScreen) -> ScreenState {
     }
 }
 
-/// `Lr2Oraja` は `lr2`、`Beatoraja` は `oraja`。`Dx` に Arena のルールはない。
+/// `Lr2Oraja` は `lr2`、`Beatoraja` は `oraja`。`Dx`・`Lr2` に Arena のルールはない。
 pub(crate) fn ruleset_profile(rule_mode: RuleMode) -> Option<RulesetProfile> {
     match rule_mode {
         RuleMode::Lr2Oraja => Some(RulesetProfile::Lr2),
         RuleMode::Beatoraja => Some(RulesetProfile::Oraja),
-        RuleMode::Dx => None,
+        RuleMode::Dx | RuleMode::Lr2 => None,
     }
 }
 

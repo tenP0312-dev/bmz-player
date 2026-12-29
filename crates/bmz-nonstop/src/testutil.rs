@@ -197,7 +197,7 @@ impl Chart {
             identity: ChartIdentity { file_md5: [self.sha; 16], file_sha256: [self.sha; 32] },
             metadata: ChartMetadata {
                 initial_bpm: self.bpm,
-                key_mode: self.key_mode,
+                key_modes: bmz_core::key_mode::PlayKeyModes::from_import(self.key_mode),
                 judge_rank_spec: self.rank,
                 ..ChartMetadata::default()
             },

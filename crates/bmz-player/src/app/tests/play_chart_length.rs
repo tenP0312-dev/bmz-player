@@ -153,13 +153,7 @@ fn offline_decode(
         &Default::default(),
         &bmz_skin::LuaLoadRuntimeState {
             runtime_mode: bmz_skin::LuaSkinRuntimeMode::Compat,
-            ..offline_skin_load_state(
-                play,
-                profile,
-                None,
-                play.session.chart.metadata.key_mode,
-                SessionMode::Autoplay,
-            )
+            ..offline_skin_load_state(play, profile, None, SessionMode::Autoplay)
         },
     )
     .unwrap();
@@ -260,7 +254,6 @@ fn transformed_length_reaches_lua_before_audio_completion() {
                 &db,
                 id,
                 Default::default(),
-                1.0,
                 |chart| state.finish(Ok(Arc::clone(&chart.render_snapshot_cache.skin_chart))),
                 |_, _| {
                     if !held.replace(true) {
@@ -356,10 +349,10 @@ fn random_branch_decide_retry_replay_and_course_keep_attempt_lengths_separate() 
         41,
         first,
         options.clone(),
+        &boot.profile_config,
         PlayPreloadSource::Import {
             library_db_path: boot.app_paths.library_db.clone(),
             viewer_library: None,
-            normalization_output_gain: 1.0,
             verified_chart_bytes: None,
         },
         Arc::default(),
@@ -388,6 +381,7 @@ fn random_branch_decide_retry_replay_and_course_keep_attempt_lengths_separate() 
         42,
         first,
         options.clone(),
+        &boot.profile_config,
         PlayPreloadSource::Cached { chart: Box::new(cached), normalization_gain: 1.0 },
         Arc::default(),
         None,
@@ -412,10 +406,10 @@ fn random_branch_decide_retry_replay_and_course_keep_attempt_lengths_separate() 
         43,
         first,
         replay_options.clone(),
+        &boot.profile_config,
         PlayPreloadSource::Import {
             library_db_path: boot.app_paths.library_db.clone(),
             viewer_library: None,
-            normalization_output_gain: 1.0,
             verified_chart_bytes: None,
         },
         Arc::default(),
@@ -436,10 +430,10 @@ fn random_branch_decide_retry_replay_and_course_keep_attempt_lengths_separate() 
         44,
         next,
         Default::default(),
+        &boot.profile_config,
         PlayPreloadSource::Import {
             library_db_path: boot.app_paths.library_db.clone(),
             viewer_library: None,
-            normalization_output_gain: 1.0,
             verified_chart_bytes: None,
         },
         Arc::default(),
@@ -476,7 +470,6 @@ fn offline_and_practice_preserve_full_length_and_range_end_independently() {
         &boot.library_db,
         id,
         options.clone(),
-        1.0,
         |_| {},
         |_, _| {},
     )
@@ -519,7 +512,6 @@ fn skin_length_includes_last_background_placement_without_changing_play_end() {
         &boot.library_db,
         id,
         Default::default(),
-        1.0,
         |_| {},
         |_, _| {},
     )
@@ -589,10 +581,10 @@ fn cancelled_and_failed_chart_preloads_release_skin_decode() {
         2,
         -1,
         Default::default(),
+        &boot.profile_config,
         PlayPreloadSource::Import {
             library_db_path: boot.app_paths.library_db.clone(),
             viewer_library: None,
-            normalization_output_gain: 1.0,
             verified_chart_bytes: None,
         },
         Arc::default(),
@@ -702,7 +694,6 @@ fn play_preload_reuse_checks_the_audio_mode_and_prepared_rate() {
             &boot.library_db,
             chart_id,
             session_options.clone(),
-            1.0,
         )
         .unwrap(),
         input: SharedInputBackend::default(),
@@ -714,8 +705,14 @@ fn play_preload_reuse_checks_the_audio_mode_and_prepared_rate() {
         PlayStartOptions { freq_audio_mode: FreqAudioMode::Unprocessed, ..options.clone() };
     assert!(!preloaded_matches_start(&preloaded, chart_id, &different_mode));
 
-    let different_rate = PlayStartOptions { playback_rate_percent: 100, ..options };
+    let different_rate = PlayStartOptions { playback_rate_percent: 100, ..options.clone() };
     assert!(!preloaded_matches_start(&preloaded, chart_id, &different_rate));
+
+    let different_clock = PlayStartOptions {
+        lr2_read_version: bmz_chart::import::Lr2ReadVersion::BeforeNineKeys,
+        ..options
+    };
+    assert!(!preloaded_matches_start(&preloaded, chart_id, &different_clock));
 }
 
 #[test]

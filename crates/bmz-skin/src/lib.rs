@@ -4,6 +4,7 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use bmz_skin_document::SkinDocument;
+pub use bmz_skin_document::{KeyPressTotals, SkinKeyLogFrame, SkinLuaInput, SkinNumericConfig};
 use serde_json::Map as JsonMap;
 use serde_json::Value as JsonValue;
 
@@ -74,9 +75,13 @@ pub struct SkinLoadDependencies {
     pub number_values: BTreeMap<i32, i32>,
     pub text_values: BTreeMap<i32, String>,
     pub option_values: BTreeMap<i32, bool>,
+    /// The Lua document may depend on saved strings, even when they resolve to identical ops.
+    pub uses_raw_options: bool,
     pub event_index_values: BTreeMap<i32, i32>,
     pub offset_values: BTreeMap<String, LuaSkinOffsetValue>,
     pub offset_id_values: BTreeMap<i32, LuaSkinOffsetValue>,
+    /// Settings that can affect the document. Lua exposes every declared
+    /// filepath through a plain table, including previously missing choices.
     pub files: BTreeSet<String>,
     /// Random `skin_config.get_path` results, in call order for each normalized pattern.
     /// Result refreshes can replay these selections before rebuilding the Lua document.
@@ -191,6 +196,8 @@ pub struct Lr2ContinueAssets {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LuaLoadRuntimeState {
+    /// User choices for this particular skin. Distinct from main_state.number IDs.
+    pub skin_numeric: SkinNumericConfig,
     /// Applied FREQ used when chart metadata arrives during Play or Result skin loading.
     pub freq_semitones: i8,
     /// Resolved assets from the previous LR2 scene; immutable for a Result entry.
@@ -369,6 +376,19 @@ pub trait LuaMainState {
     /// `main_state.key_pressed` with a libGDX keycode (see [`gdx_keycode_from_name`]).
     fn key_pressed(&self, _keycode: i32) -> bool {
         false
+    }
+
+    fn skin_input(&self) -> Option<&bmz_skin_document::SkinLuaInput> {
+        None
+    }
+
+    fn key_log(&self) -> Option<&SkinKeyLogFrame> {
+        None
+    }
+
+    /// Saved plus pending manual presses, already available before the play timer starts.
+    fn key_press_totals(&self) -> Option<&std::sync::Arc<KeyPressTotals>> {
+        None
     }
 }
 
@@ -596,12 +616,32 @@ fn decode_skin_document_value(
     }
 }
 
-fn normalize_lua_skin_document(value: JsonValue) -> JsonValue {
+fn normalize_lua_skin_document(mut value: JsonValue) -> JsonValue {
+    normalize_lua_skin_numbers(&mut value);
     let value = bmz_skin_document::normalize_lua_json_skin_integer_numbers(value);
     let value = normalize_lua_skin_category_map(value);
     let value = normalize_lua_skin_offset_map(value);
     let value = normalize_lua_skin_category_labels(value);
     normalize_lua_skin_offset_flags(value)
+}
+
+/// LuaSkinLoader uses LuaJ's toint for these values, including values computed
+/// by division. Do this before the general skin geometry rounding pass.
+fn normalize_lua_skin_numbers(value: &mut JsonValue) {
+    let Some(numbers) = value.get_mut("number").and_then(JsonValue::as_array_mut) else {
+        return;
+    };
+    for number in numbers {
+        stringify_json_scalar(number.get_mut("category"));
+        for field in ["min", "max", "def"] {
+            if let Some(value) = number.get_mut(field)
+                && let Some(n) =
+                    value.as_f64().or_else(|| value.as_str()?.trim().parse::<f64>().ok())
+            {
+                *value = JsonValue::from(n as i32);
+            }
+        }
+    }
 }
 
 /// Rm-skin の `processHeader()` は `category = { property = {...}, filepath = {...} }` 形式。
@@ -701,6 +741,11 @@ fn normalize_lua_skin_offset_map(value: JsonValue) -> JsonValue {
 }
 
 fn normalize_lua_skin_offset_map_for_key(key: Option<&str>, value: JsonValue) -> JsonValue {
+    // Label maps use arbitrary saved names, including "offset". They are
+    // presentation metadata, not geometry or offset definitions.
+    if key.is_some_and(|key| bmz_skin_document::SKIN_LABEL_FIELDS.contains(&key)) {
+        return value;
+    }
     match value {
         JsonValue::Array(values) => JsonValue::Array(
             values

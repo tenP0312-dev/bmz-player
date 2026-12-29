@@ -81,7 +81,7 @@ Launch overrides (never saved):
   --arrange-2p MODE            P2 arrangement
   --double-option off|flip|battle|battle-auto-scratch
   --gauge assist-easy|easy|normal|hard|ex-hard|hazard
-  --judge beatoraja|lr2oraja|dx|plugin:ID
+  --judge beatoraja|lr2oraja|dx|lr2|plugin:ID
                                Judge rule; plugin:ID uses data/judges/ID.wasm (not sent to IR)
   --gas off|continue|hard-to-groove|best-clear|select-to-under
   --gas-bottom assist-easy|easy|normal
@@ -132,8 +132,9 @@ Commands:
   course history <ID> [--limit N]                Show recent attempts (default limit 10)
   course attempt <SCORE_ID>                      Show per-chart breakdown of an attempt
 
-  replay import <PATH> [--overwrite] [--controller | --midi]
+  replay import <PATH> [--overwrite] [--keyboard | --controller | --midi]
                                                  Import beatoraja .brd files (directory or file)
+                                                 A device flag overrides recorded and existing devices
 
   profile list                                   List profiles under data/profiles
   profile current                                Show the active profile id
@@ -148,7 +149,6 @@ Commands:
 
   ir login --email <EMAIL> [--password PASS] [--base-url URL]
   ir login --provider bms-ir --id <BMS_IR_ID>    (the password is prompted)
-  ir login --provider bokutachi  (prompts for an API key with submit_score permission)
   ir register --name NAME [--agree-terms]        Register a new BMS-IR account and log in
                                                  (the password is prompted twice, never an argument)
   ir logout [--provider KEY]
@@ -166,7 +166,8 @@ Commands:
 
   monitors list                                  List monitor IDs for --monitor
 
-  export video <PATH> [-o <OUTPUT.mp4>] [OPTIONS] Render Play (and the Result screen) to a video
+  export video <PATH> [-o <OUTPUT.mp4>] [OPTIONS] Render Decide, Play and Result to a video
+    --skip-decide              Omit the Decide screen
     -o, --output PATH          Default: {table} {title} {subtitle}.mp4 (filename placeholders)
     --resolution WIDTHxHEIGHT  Default: 1920x1080 (even dimensions)
     --fps N[/D]                Default: 60; rational FPS supported

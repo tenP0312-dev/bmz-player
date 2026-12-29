@@ -303,13 +303,13 @@ impl WinitApp {
         if let Some(input) = input {
             pending.visual_input.drain_pending(&input, visual_now);
         }
-        pending.visual_input.advance(visual_now);
+        pending.visual_input.advance(pending.key_modes.layout(), visual_now);
         let Some(snapshot) = &mut self.play.last_play_snapshot else {
             return;
         };
         crate::screens::play_snapshot::refresh_pending_play_input_visuals(
             snapshot,
-            pending.visual_input.key_mode,
+            pending.key_modes.layout(),
             pending.visual_input.lane_keyon_started_at,
             pending.visual_input.lane_keyoff_started_at,
             pending.visual_input.lane_scratch_angle_delta_ms,
@@ -579,6 +579,9 @@ impl WinitApp {
         let Some(boot) = self.deferred_boot.take() else {
             return;
         };
+        if self.arena_refuses_ordinary_play() {
+            return;
+        }
         match boot {
             DeferredBoot::Chart {
                 chart_id,
@@ -628,11 +631,15 @@ impl WinitApp {
                     );
                     return;
                 };
+                let settings = self
+                    .boot
+                    .profile_config
+                    .source_options_for(self.course_config_mode(&stored.definition));
                 let ln_policy =
                     match crate::screens::select_model::normalized_course_ln_policy_for_definition(
                         &self.boot.library_db,
                         &stored.definition,
-                        self.boot.profile_config.play.ln_mode_policy,
+                        settings.ln_mode_policy,
                     ) {
                         Ok(policy) => policy,
                         Err(error) => {
@@ -640,7 +647,7 @@ impl WinitApp {
                             return;
                         }
                     };
-                let rule_mode = self.boot.profile_config.play.rule_mode;
+                let rule_mode = settings.rule_mode;
                 match self.boot.score_db.latest_course_score_id(
                     &identity.course_hash,
                     ln_policy,
@@ -707,7 +714,15 @@ impl WinitApp {
         bms_random_seed: Option<u64>,
         presentation: PlayEntryPresentation,
     ) -> bool {
+        if self.arena_refuses_ordinary_play() {
+            return false;
+        }
         self.select.autoplay_folder = None;
+        let (source, play) = self.chart_modes_for_start(chart_id, None);
+        self.activate_chart_profile(
+            source,
+            self.selected_key_options().resolve(play).modes().input(),
+        );
         let mut options = if self.viewer_mode {
             self.play_start_options_with_freq(0)
         } else {

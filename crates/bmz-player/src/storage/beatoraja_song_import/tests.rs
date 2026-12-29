@@ -351,8 +351,10 @@ fn analysis_counts_follow_the_lane_notes_when_usable_and_n_ln_otherwise() {
 #[test]
 fn plan_import_converts_files_under_the_bmz_roots_and_counts_every_skip_reason() {
     let temp = temp();
-    let beatoraja = temp.path().join("beatoraja");
-    let songs = temp.path().join("songs");
+    // 取り込みは beatoraja のフォルダを実パスにするので、曲フォルダも実パスでそろえる（macOS）。
+    let base = temp.path().canonicalize().unwrap();
+    let beatoraja = base.join("beatoraja");
+    let songs = base.join("songs");
     std::fs::create_dir_all(&beatoraja).unwrap();
 
     let ok_path = songs.join("pack").join("ok.bms");
@@ -366,8 +368,7 @@ fn plan_import_converts_files_under_the_bmz_roots_and_counts_every_skip_reason()
     let outside_path = temp.path().join("elsewhere").join("out.bms");
     let outside_date = touch(&outside_path);
 
-    let rel =
-        |path: &Path| path.strip_prefix(temp.path()).unwrap().to_string_lossy().replace('/', r"\");
+    let rel = |path: &Path| path.strip_prefix(&base).unwrap().to_string_lossy().replace('/', r"\");
     let mut ok = Song::new(&format!(r"..\{}", rel(&ok_path)), 1, ok_date);
     // beatoraja のフォルダが ./beatoraja なので、相対パスは `..\songs\...` の形になる。
     ok.path = "../songs/pack/ok.bms".to_string();

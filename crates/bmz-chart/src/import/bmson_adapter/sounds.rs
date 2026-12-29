@@ -41,13 +41,14 @@ pub(super) fn build(
     );
     let mut channel_keys = Vec::with_capacity(bmson.sound_channels.len());
     let mut up_keys = HashMap::new();
-    for channel in &bmson.sound_channels {
+    for (index, channel) in bmson.sound_channels.iter().enumerate() {
         let mut by_pulse = HashMap::new();
         for (pulse, slice, origin, end) in bmson_sound_slice_plan(channel, &metric_times) {
             let wav_key = add_sound(&channel.name, Some(slice))?;
             by_pulse.insert(pulse, wav_key);
             sounds.metric.push(MetricSoundSlice {
                 wav_key,
+                channel: index as u32,
                 resolution: bmson.info.resolution.get(),
                 pulse,
                 origin,
@@ -64,14 +65,9 @@ pub(super) fn build(
     }
 
     let mut seen = HashMap::new();
-    let mut push = |pulse, kind| {
-        let time = pulse_to_obj_time(pulse, boundaries);
-        sounds.objects.push(IntermediateObject {
-            measure: time.track().0 as u32,
-            position_num: time.numerator() as u32,
-            position_den: time.denominator().get() as u32,
-            kind,
-        });
+    let mut push = |pulse, kind| -> Result<(), ImportError> {
+        sounds.objects.push(bmson_object(pulse, boundaries, kind)?);
+        Ok(())
     };
     for (channel_index, (channel, by_pulse)) in
         bmson.sound_channels.iter().zip(channel_keys).enumerate()
@@ -83,25 +79,25 @@ pub(super) fn build(
             let pulse = note.y.0;
             let wav_key = by_pulse[&pulse];
             let Some(x) = note.x else {
-                push(pulse, IntermediateObjectKind::Bgm { wav_key });
+                push(pulse, IntermediateObjectKind::Bgm { wav_key })?;
                 continue;
             };
             let Some(lane) = bmson_lane(x.get(), layout) else {
                 // jbms-parser plays out-of-range keyboard notes as background sounds.
                 // Only sound_channels has this fallback, not mines or invisible keys.
                 if matches!(layout, BmsonLaneLayout::Keyboard(_)) {
-                    push(pulse, IntermediateObjectKind::Bgm { wav_key });
+                    push(pulse, IntermediateObjectKind::Bgm { wav_key })?;
                 }
                 continue;
             };
             if let Some(&first_channel) = seen.get(&(lane, pulse)) {
                 if first_channel != channel_index {
-                    let time = pulse_to_obj_time(pulse, boundaries);
+                    let position = bmson_object_position(pulse_to_obj_time(pulse, boundaries))?;
                     sounds.layered.push(IntermediateLayeredSound {
                         lane,
-                        measure: time.track().0 as u32,
-                        position_num: time.numerator() as u32,
-                        position_den: time.denominator().get() as u32,
+                        measure: position.measure,
+                        position_num: position.numerator,
+                        position_den: position.denominator,
                         wav_key,
                     });
                 }
@@ -109,7 +105,7 @@ pub(super) fn build(
             }
             seen.insert((lane, pulse), channel_index);
             if note.l == 0 {
-                push(pulse, IntermediateObjectKind::VisibleNote { lane, wav_key: Some(wav_key) });
+                push(pulse, IntermediateObjectKind::VisibleNote { lane, wav_key: Some(wav_key) })?;
                 continue;
             }
             let mode = if hln_notes.contains(&(channel_index, note_index)) {
@@ -125,7 +121,7 @@ pub(super) fn build(
                     mode,
                     explicit_end_sound: false,
                 },
-            );
+            )?;
             let end = pulse.saturating_add(note.l);
             let up = up_keys.get(&(note.x, end)).copied();
             push(
@@ -136,7 +132,7 @@ pub(super) fn build(
                     mode: None,
                     explicit_end_sound: up.is_some(),
                 },
-            );
+            )?;
         }
     }
     for channel in &bmson.mine_channels {
@@ -147,7 +143,7 @@ pub(super) fn build(
                 push(
                     event.y.0,
                     IntermediateObjectKind::MineNote { lane, wav_key, damage: event.damage.get() },
-                );
+                )?;
             }
         }
     }
@@ -162,7 +158,7 @@ pub(super) fn build(
                 None if matches!(layout, BmsonLaneLayout::Keyboard(_)) => continue,
                 None => IntermediateObjectKind::Bgm { wav_key },
             };
-            push(event.y.0, kind);
+            push(event.y.0, kind)?;
         }
     }
     sounds.wavs.sort_unstable_by_key(|wav| wav.key);

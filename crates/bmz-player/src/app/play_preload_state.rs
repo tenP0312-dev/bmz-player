@@ -65,7 +65,10 @@ impl PlayMediaCache {
         running: &mut crate::audio::RunningPlaySession,
         mode: ResultRetryMode,
     ) -> Self {
+        // Never reuse a replay's scoring clock, LN policy or assists for a
+        // manual play. Playback retries reload from the original inputs.
         let prepared_chart = (mode == ResultRetryMode::SameArrange
+            && running.session.replay_player.is_none()
             && running.session.chart.metadata.conditional.is_none())
         .then(|| PreparedPlayChart {
             chart: Arc::clone(&running.session.chart),

@@ -116,6 +116,7 @@ pub struct AppAudioOutput {
 #[derive(Clone)]
 pub struct AudioRuntime {
     output: CpalSharedOutput,
+    applied_mixer: std::rc::Rc<std::cell::Cell<bmz_core::audio_mixer::MixerSettings>>,
     config: AudioConfig,
     /// Folded into the next [`Self::take_diagnostics`].
     retired_late_schedule: RetiredLateSchedule,
@@ -387,9 +388,7 @@ impl RunningPlaySession {
             self.audio.source.pause_at(chart_zero_time);
             self.sync_gameplay_clock();
         }
-        let bgm_volume = self.session.audio_mix.master_volume
-            * self.session.audio_mix.effective_normalization_gain()
-            * self.session.audio_mix.bgm_volume;
+        let bgm_volume = self.session.audio_mix.bgm_gain();
         let samples = &self.seek_samples;
         let (mode, base) = self.chart_audio;
         let carryover = self.gameplay.configure_prepared(|session| {
@@ -436,27 +435,39 @@ impl RunningPlaySession {
         Ok(())
     }
 
+    pub(crate) fn audio_elapsed_ms(&self) -> u64 {
+        (self.audio.clock().elapsed_since(TimeUs(0)).0.max(0) / 1_000) as u64
+    }
+
     pub fn finish_play_duration_ms(&mut self) -> u64 {
         if let Some(duration_ms) = self.play_duration_ms {
             return duration_ms;
         }
 
-        let duration_ms = self.gameplay.result.as_ref().map_or_else(
-            || (self.audio.clock().elapsed_since(TimeUs(0)).0.max(0) / 1_000) as u64,
-            |result| result.play_duration_ms,
-        );
+        let duration_ms = self
+            .gameplay
+            .result
+            .as_ref()
+            .map_or_else(|| self.audio_elapsed_ms(), |result| result.play_duration_ms);
         self.play_duration_ms = Some(duration_ms);
         duration_ms
     }
 }
 
 impl AudioRuntime {
+    pub fn set_mixer(&self, settings: bmz_core::audio_mixer::MixerSettings) {
+        if self.applied_mixer.replace(settings) != settings {
+            self.output.set_mixer(settings);
+        }
+    }
+
     pub fn open(config: &AudioConfig) -> Result<Self> {
         let output_config = cpal_output_config(config)?;
         let output = CpalBackend::open_shared(output_config)
             .context("failed to open audio output stream")?;
         Ok(Self {
             output,
+            applied_mixer: Default::default(),
             config: config.clone(),
             retired_late_schedule: RetiredLateSchedule::default(),
         })
@@ -765,6 +776,20 @@ mod tests {
             assert_eq!(AppConfig::default().audio.backend, AudioBackend::Auto);
             assert_eq!(AppConfig::default().audio.buffer_size, 256);
         }
+    }
+
+    #[test]
+    #[ignore = "opens the default audio output device"]
+    fn mixer_accepts_updates_on_running_output() {
+        use bmz_core::audio_mixer::{Bus, Effect, MixerSettings, Slot};
+        let runtime = AudioRuntime::open(&AppConfig::default().audio).unwrap();
+        let mut settings = MixerSettings { eq_enabled: true, gains: [3; 7], ..Default::default() };
+        settings.slots[0] =
+            Slot { enabled: true, effect: Effect::Delay, target: Bus::Key, ..Default::default() };
+        runtime.set_mixer(settings);
+        runtime.play().unwrap();
+        runtime.output.wait_until_ready(std::time::Duration::from_secs(2)).unwrap();
+        runtime.set_mixer(MixerSettings::default());
     }
 
     #[test]

@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn constant_long_note_boundary_follows_bpm_and_freezes_during_a_stop() {
+    use bmz_chart::import::{AssetLookup, BmsRandomSource, import_chart_bytes_with_assets};
+
+    let chart = import_chart_bytes_with_assets(
+        std::path::Path::new("constant-ln.bms"),
+        b"#TITLE constant LN\n#BPM 120\n#BPM01 240\n#STOP01 48\n#WAV01 a.wav\n\
+          #00051:00010000\n#00151:0001\n#00008:0001\n#00009:00000001\n",
+        BmsRandomSource::Seed(Some(1)),
+        AssetLookup::Declared,
+    )
+    .unwrap()
+    .chart;
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    let mut session = build_game_session(Arc::new(chart), &profile, PlaySessionOptions::default());
+    session.hispeed = 1.0;
+    session.constant_enabled = true;
+    // BPM doubles at 1 s; STOP holds beat 3 from 1.25 to 1.5 s.
+    for (green, tail) in [(360, 0.375), (420, 0.375), (480, 0.425)] {
+        session.target_green_number = green;
+        let frame = build_render_snapshot(&session, TimeUs(750_000), &[], None);
+        let [long] = frame.visible_long_notes.as_slice() else { panic!("expected one LN") };
+        assert!(long.tail_clipped);
+        assert!((long.tail_y - tail).abs() < 1e-5, "green={green}, tail={}", long.tail_y);
+    }
+}
+
+#[test]
 fn short_measures_keep_their_section_positions_through_a_high_bpm_stop() {
     use bmz_chart::import::{AssetLookup, BmsRandomSource, import_chart_bytes_with_assets};
 
@@ -457,14 +484,15 @@ fn build_render_snapshot_doubles_distance_with_scroll_factor_two() {
 
 #[test]
 fn speed_at_interpolates_linearly_between_events() {
-    let segments = [(0.0, 1.0), (3840.0, 2.0)];
+    let events = [speed_event(0, 0, 1.0), speed_event(3840, 2_000_000, 2.0)];
+    let at = |us, tick| super::speed_at(&events, TimeUs(us), tick, false);
     // 区間内の中央は中間値 1.5。
-    assert!((super::speed_at(&segments, 1920.0) - 1.5).abs() < 1e-6);
+    assert_eq!(at(1_000_000, 1920.0), 1.5);
     // 1/4 地点。
-    assert!((super::speed_at(&segments, 960.0) - 1.25).abs() < 1e-6);
+    assert_eq!(at(500_000, 960.0), 1.25);
     // 境界の値そのもの。
-    assert!((super::speed_at(&segments, 0.0) - 1.0).abs() < 1e-6);
-    assert!((super::speed_at(&segments, 3840.0) - 2.0).abs() < 1e-6);
+    assert_eq!(at(0, 0.0), 1.0);
+    assert_eq!(at(2_000_000, 3840.0), 2.0);
     // 最後のイベント以降はその factor で固定 (補間されない)。
-    assert!((super::speed_at(&segments, 5000.0) - 2.0).abs() < 1e-6);
+    assert_eq!(at(2_500_000, 4800.0), 2.0);
 }

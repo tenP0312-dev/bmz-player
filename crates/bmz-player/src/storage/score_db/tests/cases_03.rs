@@ -63,12 +63,24 @@ fn score_migration_assigns_idempotency_keys_to_existing_histories() {
 
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE imported_player_stats;
+        "DROP TABLE score_history_lr2_s_random;
+         DROP TABLE score_history_lr2_pms;
+         DROP TRIGGER remove_import_contribution;
+         DROP TABLE assisted_best;
+         DROP TABLE hidden_course_stages;
+         DROP TABLE surviving_ghost;
+         DROP TABLE retained_player_max;
+         DROP TABLE imported_ir_keys;
+         DROP TABLE imported_key_press_counts;
+         DROP TABLE key_press_counts;
+         DROP TABLE imported_player_stats;
          DROP TABLE score_kaleid_plays;
          DROP TABLE score_history_ir_identity;
          DROP INDEX idx_score_history_device_best;
          ALTER TABLE score_history DROP COLUMN normal_best_eligible;
          ALTER TABLE score_history DROP COLUMN source_min_bp;
+         ALTER TABLE score_history DROP COLUMN freq_semitones;
+         ALTER TABLE course_scores DROP COLUMN freq_semitones;
          PRAGMA user_version = 31;",
     )
     .unwrap();
@@ -261,7 +273,8 @@ fn folder_privacy_migration_retains_legacy_scores_and_existing_jobs_on_reopen() 
     let mut network = Connection::open(&network_path).unwrap();
     configure_connection(&scores).unwrap();
     configure_connection(&network).unwrap();
-    run_migrations(&mut scores, &SCORE_MIGRATIONS[..SCORE_MIGRATIONS.len() - 1]).unwrap();
+    let before = SCORE_MIGRATIONS.partition_point(|m| m.version < 49);
+    run_migrations(&mut scores, &SCORE_MIGRATIONS[..before]).unwrap();
     run_migrations(&mut network, &NETWORK_MIGRATIONS[..NETWORK_MIGRATIONS.len() - 1]).unwrap();
 
     let mut scores = ScoreDatabase::from_connection(scores);

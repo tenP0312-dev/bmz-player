@@ -3,7 +3,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { db, schema } from 'hub:db'
 import { isUniqueConstraintError } from '../utils/db_errors'
 import { assertCanSubmit } from './moderation/enforcement'
-import { isDeviceType } from './ir/common'
+import { isDeviceType, normalizeDoubleOption, playedAtDate } from './ir/common'
 import { assertSupportedClientVersion } from './ir/client_version'
 import { IrIdempotencyCollisionError } from './ir/idempotency'
 import { fillMissingMetadata } from './ir/metadata'
@@ -137,6 +137,7 @@ export function validateCourseScoreSubmission(value: unknown): CourseScoreSubmis
     throw new Error('rule.scoring is unsupported')
   }
   payload.rule.gauge = normalizeGaugeName(payload.rule.gauge)
+  playedAtDate(payload.result.played_at)
   for (const field of ['ex_score', 'max_ex_score', 'max_combo', 'bp', 'played_entries'] as const) {
     requireNonNegativeInteger(payload.result[field], `result.${field}`)
   }
@@ -186,7 +187,9 @@ export function validateCourseScoreSubmission(value: unknown): CourseScoreSubmis
     throw new Error('result.clear must be a string')
   }
   const expectedClear = courseResultClearType(payload.rule.gauge, payload.result.course_failed)
-  if (payload.result.clear !== expectedClear) {
+  const legacyAssistLamp =
+    expectedClear === 'LightAssistEasy' && payload.result.clear === 'AssistEasy'
+  if (payload.result.clear !== expectedClear && !legacyAssistLamp) {
     throw new Error(`result.clear must be ${expectedClear} for the final course state`)
   }
   if (!payload.idempotency_key || typeof payload.idempotency_key !== 'string') {
@@ -196,6 +199,7 @@ export function validateCourseScoreSubmission(value: unknown): CourseScoreSubmis
     throw new Error('play_options.device_type is invalid')
   }
   validateSeedOptions(payload.play_options)
+  normalizeDoubleOption(payload.play_options.double_option)
   return payload
 }
 
@@ -205,7 +209,7 @@ function courseResultClearType(gauge: string, courseFailed: boolean): string {
   }
   switch (gauge) {
     case 'AssistEasy':
-      return 'AssistEasy'
+      return 'LightAssistEasy'
     case 'Easy':
       return 'Easy'
     case 'Normal':
@@ -288,6 +292,7 @@ export async function submitCourseScore(
     platform: payload.client.platform,
     gauge: payload.rule.gauge,
     lnPolicy: payload.rule.ln_policy,
+    doubleOption: normalizeDoubleOption(payload.play_options.double_option),
     ruleMode: payload.rule.rule_mode,
     scoring: payload.rule.scoring,
     clearType: payload.result.clear,
@@ -437,6 +442,7 @@ async function upsertBestCourseScore(
     deviceType: payload.play_options.device_type,
     gauge: payload.rule.gauge,
     lnPolicy: payload.rule.ln_policy,
+    doubleOption: normalizeDoubleOption(payload.play_options.double_option),
     ruleMode: payload.rule.rule_mode,
     scoring: payload.rule.scoring,
     playedAt: playedAtDate(payload.result.played_at),
@@ -453,6 +459,7 @@ async function upsertBestCourseScore(
         best.courseHash,
         best.gauge,
         best.lnPolicy,
+        best.doubleOption,
         best.ruleMode,
         best.scoring,
       ],
@@ -475,14 +482,4 @@ async function upsertBestCourseScore(
     })
     .returning({ id: best.id })
   return updated.length > 0
-}
-
-function playedAtDate(value: unknown): Date | null {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return new Date(value * 1000)
-  }
-  if (typeof value === 'string' && value.length > 0) {
-    return new Date(value)
-  }
-  return null
 }

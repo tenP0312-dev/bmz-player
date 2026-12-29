@@ -2,28 +2,13 @@ use super::*;
 
 pub(in crate::ui) fn build_settings_panel(
     ui: &mut egui::Ui,
-    window: &Window,
     config: &mut AppConfig,
     editable: bool,
-    difficulty_tables: &[DifficultyTableRecord],
     text: Localizer,
     mut state: SettingsPanelState<'_>,
-) -> SettingsPanelActions {
-    let mut save_clicked = false;
-    let mut obs_enabled_changed = false;
-    let save_profile = false;
-    let mut rescan_clicked = false;
-    let mut full_rescan_clicked = false;
-    let mut check_update_clicked = false;
-    let mut song_scan_requests = Vec::new();
-    let mut table_fetch_urls = Vec::new();
-    let mut score_import_request = None;
-    let mut replay_import_request = None;
-    let mut cancel_replay_import = false;
-    let mut song_import_request = None;
-    let mut cancel_song_import = false;
-    let mut cancel_song_scan = false;
-    let mut apply_audio = false;
+    settings: &mut EguiSettingsActions,
+    library: &mut EguiLibraryActions,
+) {
     let unrestricted = editable;
     let editable = editable || SettingsNavigation::load(ui.ctx()).page.editable_during_play();
     // Disabled widgets can still normalize values while building their contents.
@@ -34,62 +19,41 @@ pub(in crate::ui) fn build_settings_panel(
         ui.separator();
     }
     ui.add_enabled_ui(editable, |ui| {
-        build_library_settings_sections(
+        settings.save_app |= build_library_settings_sections(
             ui,
             config,
-            difficulty_tables,
+            state.library_input,
             text,
-            &mut state,
-            LibrarySettingsActions {
-                save_clicked: &mut save_clicked,
-                rescan_clicked: &mut rescan_clicked,
-                full_rescan_clicked: &mut full_rescan_clicked,
-                song_scan_requests: &mut song_scan_requests,
-                table_fetch_urls: &mut table_fetch_urls,
-                score_import_request: &mut score_import_request,
-                replay_import_request: &mut replay_import_request,
-                cancel_replay_import: &mut cancel_replay_import,
-                song_import_request: &mut song_import_request,
-                cancel_song_import: &mut cancel_song_import,
-                cancel_song_scan: &mut cancel_song_scan,
-            },
+            state.library,
+            state.song_import,
+            state.data_dir,
+            state.profile_root,
+            library,
         );
         build_audio_video_settings_sections(
             ui,
             AudioVideoSectionContext {
-                window,
+                window: state.window,
                 unrestricted,
                 config,
                 text,
                 state: &mut state,
-                apply_audio: &mut apply_audio,
+                apply_audio: &mut settings.devices.reopen_audio,
             },
         );
+        SettingsSection::new(SettingsPage::Audio, tr!(text, "mixer-title"))
+            .scope(tr!(text, "settings-scope-profile"))
+            .id_salt("profile_audio_mixer")
+            .show(ui, |ui| mixer::show(ui, state.mixer, text));
         build_integration_settings_sections(
             ui,
             config,
             text,
             &mut state,
-            &mut save_clicked,
-            &mut check_update_clicked,
-            &mut obs_enabled_changed,
+            &mut settings.save_app,
+            &mut settings.check_for_update,
+            &mut settings.devices.sync_obs,
         );
     });
-    SettingsPanelActions {
-        save: save_clicked || apply_audio,
-        obs_enabled_changed,
-        save_profile,
-        check_update: check_update_clicked,
-        rescan: rescan_clicked,
-        full_rescan: full_rescan_clicked,
-        song_scan_requests,
-        table_fetch_urls,
-        score_import_request,
-        replay_import_request,
-        cancel_replay_import,
-        song_import_request,
-        cancel_song_import,
-        cancel_song_scan,
-        apply_audio,
-    }
+    settings.save_app |= settings.devices.reopen_audio;
 }

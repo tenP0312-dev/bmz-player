@@ -19,4 +19,5 @@ bmz-judge-plugin = { path = "../bmz-judge-plugin" }
 [dev-dependencies]
 tempfile = "3"
 wat = "1"
+serde_json.workspace = true
 tracing-subscriber.workspace = true

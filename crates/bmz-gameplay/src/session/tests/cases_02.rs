@@ -14,7 +14,7 @@ fn measure_hold_gauge_updates() {
         chart.long_notes.push(pair);
     }
     let mut session = session_with_autoplay(chart);
-    session.judge.judged_notes.insert(first.start_note_id, Judge::PGreat);
+    session.judge.core.judged_notes.insert(first.start_note_id, Judge::PGreat);
     update_hcn_lane_timers(&mut session, TimeUs(0));
     assert!(session.lane_hcn_timer[first.lane.index()].is_some());
     let mut times = Vec::new();
@@ -223,7 +223,7 @@ fn auto_shift_hard_zero_falls_back_without_failed_state() {
 fn hcn_gauge_increases_while_passing_and_pressed_until_end() {
     let mut session = session_with_autoplay(chart_with_hcn_long_note());
     session.gauge.set_initial_value(50.0);
-    session.judge.judged_notes.insert(NoteId(1), Judge::PGreat);
+    session.judge.core.judged_notes.insert(NoteId(1), Judge::PGreat);
     session.lane_keyon_started_at[Lane::Key1.index()] = Some(TimeUs(0));
 
     update_hcn_lane_timers(&mut session, TimeUs(0));
@@ -246,10 +246,18 @@ fn overlapping_hcn_recovery_and_damage_follow_their_chart_times() {
     let mut session = session_with_autoplay(chart_with_hcn_long_note());
     session.gauge.set_initial_value(100.0);
     session.last_hcn_gauge_at = Some(TimeUs(0));
-    session.lane_hcn_timer[Lane::Key1.index()] =
-        Some(HcnLaneTimer { inclease: true, since: TimeUs(0), passing_count_us: 190_000 });
-    session.lane_hcn_timer[Lane::Key2.index()] =
-        Some(HcnLaneTimer { inclease: false, since: TimeUs(0), passing_count_us: -199_500 });
+    session.lane_hcn_timer[Lane::Key1.index()] = Some(HcnLaneTimer {
+        source: HoldTimerSource::Hcn(NoteId(1)),
+        inclease: true,
+        since: TimeUs(0),
+        passing_count_us: 190_000,
+    });
+    session.lane_hcn_timer[Lane::Key2.index()] = Some(HcnLaneTimer {
+        source: HoldTimerSource::Hcn(NoteId(1)),
+        inclease: false,
+        since: TimeUs(0),
+        passing_count_us: -199_500,
+    });
     let mut expected = session.gauge.clone();
     expected.apply_hcn_drain(); // 501us
     expected.apply_hcn_hold(); // 10001us
@@ -261,7 +269,7 @@ fn overlapping_hcn_recovery_and_damage_follow_their_chart_times() {
 #[test]
 fn hcn_head_miss_uses_the_scratch_window_on_mapped_scratch_lanes() {
     let mut session = session_with_autoplay(chart_with_hcn_long_note());
-    let mut windows = session.judge.window_set;
+    let mut windows = session.judge.core.window_set;
     windows.note.bad_slow_us = 120_000;
     windows.scratch.bad_slow_us = 180_000;
     session.judge.set_window_set(windows);
@@ -283,7 +291,7 @@ fn hcn_passing_waits_until_the_head_is_judged() {
     update_hcn_lane_timers(&mut session, TimeUs(100_000));
     assert!(session.lane_hcn_timer[Lane::Key1.index()].is_none());
 
-    session.judge.judged_notes.insert(NoteId(1), Judge::Poor);
+    session.judge.core.judged_notes.insert(NoteId(1), Judge::Poor);
     update_hcn_lane_timers(&mut session, TimeUs(100_000));
     assert!(session.lane_hcn_timer[Lane::Key1.index()].is_some());
 }
@@ -293,7 +301,7 @@ fn hcn_gauge_recovers_when_pressed_after_missed_start() {
     let mut session = session_with_autoplay(chart_with_hcn_long_note());
     session.gauge.set_initial_value(50.0);
     // 始端を見逃し (POOR) て離している → 減衰。
-    session.judge.judged_notes.insert(NoteId(1), Judge::Poor);
+    session.judge.core.judged_notes.insert(NoteId(1), Judge::Poor);
 
     update_hcn_lane_timers(&mut session, TimeUs(100_000));
     apply_hcn_gauge(&mut session, TimeUs(100_000));
@@ -316,9 +324,10 @@ fn hcn_gauge_recovers_when_pressed_after_missed_start() {
 #[test]
 fn hcn_keysound_mutes_on_release_after_early_end_judge() {
     let mut session = session_with_autoplay(chart_with_hcn_long_note());
-    session.judge.judged_notes.insert(NoteId(1), Judge::PGreat);
+    session.audio_mix.chart_normalization_gain = 1.5;
+    session.judge.core.judged_notes.insert(NoteId(1), Judge::PGreat);
     // 早離しで終端が BAD 判定済み、キーは離している。
-    session.judge.judged_notes.insert(NoteId(2), Judge::Bad);
+    session.judge.core.judged_notes.insert(NoteId(2), Judge::Bad);
 
     update_hcn_lane_timers(&mut session, TimeUs(500_000));
     assert_eq!(session.pending_keysound_volumes, vec![(NoteId(1), 0.0)]);
@@ -331,13 +340,13 @@ fn hcn_keysound_mutes_on_release_after_early_end_judge() {
     update_hcn_lane_timers(&mut session, TimeUs(700_000));
     assert_eq!(session.pending_keysound_volumes.len(), 1);
     assert_eq!(session.pending_keysound_volumes[0].0, NoteId(1));
-    assert!(session.pending_keysound_volumes[0].1 > 0.0);
+    assert_eq!(session.pending_keysound_volumes[0].1, 1.5);
 }
 
 #[test]
 fn hcn_keysound_volume_untouched_while_end_unjudged() {
     let mut session = session_with_autoplay(chart_with_hcn_long_note());
-    session.judge.judged_notes.insert(NoteId(1), Judge::PGreat);
+    session.judge.core.judged_notes.insert(NoteId(1), Judge::PGreat);
     // 終端未判定で離していても音量は触らない (beatoraja: pair state > 3 のみ)。
     update_hcn_lane_timers(&mut session, TimeUs(500_000));
     assert!(session.pending_keysound_volumes.is_empty());
@@ -432,7 +441,7 @@ fn mixed_scratch_holds_keep_the_beam_but_match_replay_mine_damage() {
 fn mixed_hold_does_not_recover_a_missed_hcn_after_a_same_direction_release() {
     let mut s = session_with_autoplay(chart_with_hcn_long_note());
     s.autoplay = None;
-    s.judge.judged_notes.insert(NoteId(1), Judge::Poor);
+    s.judge.core.judged_notes.insert(NoteId(1), Judge::Poor);
     let lane = Lane::Key1.index();
     s.lane_keyon_started_at[lane] = Some(TimeUs(100_000));
     let hold = &mut s.lane_key_hold[lane];
@@ -445,6 +454,40 @@ fn mixed_hold_does_not_recover_a_missed_hcn_after_a_same_direction_release() {
     s.lane_key_hold[lane].update(InputKind::Press, None);
     update_hcn_lane_timers(&mut s, TimeUs(300_000));
     assert!(s.lane_hcn_timer[lane].unwrap().inclease);
+}
+
+#[test]
+fn ready_holds_restore_scoring_slots_without_an_attack_or_keysound() {
+    use bmz_core::input::ScratchDirection::{Down, Up};
+    let setup = || {
+        let mut session = session_with_autoplay(chart_with_keysound());
+        session.autoplay = None;
+        session
+    };
+    let mut live = setup();
+    let scratch = Lane::Scratch.index();
+    let key = Lane::Key1.index();
+    live.lane_key_hold[key].update(InputKind::Press, None);
+    live.lane_key_hold[scratch].update(InputKind::Press, Some(Down));
+    live.lane_key_hold[scratch].update_with_origin(InputKind::Press, Some(Up), true);
+    live.lane_keyon_started_at[key] = Some(TimeUs(-100_000));
+    live.lane_keyon_started_at[scratch] = Some(TimeUs(-100_000));
+    advance_session_frame(&mut live, &mut TestAudio::default());
+    assert!(live.replay_recorder.events.is_empty());
+    assert_eq!(live.replay_recorder.ready_holds.len(), 3);
+    let mut replay = setup();
+    replay.replay_player =
+        Some(ReplayPlayer { ready_holds: live.replay_recorder.ready_holds, ..Default::default() });
+    let mut audio = TestAudio::default();
+    let frame = advance_session_frame(&mut replay, &mut audio);
+    assert!(frame.judgements.is_empty());
+    assert!(audio.scheduled.is_empty());
+    assert!(replay.scoring_held(key));
+    assert_eq!(replay.lane_key_hold[scratch].direction, Some(Up));
+    replay.lane_key_hold[scratch].update(InputKind::Release, Some(Up));
+    assert_eq!(replay.lane_key_hold[scratch].direction, Some(Down));
+    replay.lane_key_hold[scratch].update(InputKind::Release, Some(Down));
+    assert!(!replay.scoring_held(scratch));
 }
 
 #[test]

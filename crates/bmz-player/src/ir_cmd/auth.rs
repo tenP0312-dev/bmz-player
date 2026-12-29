@@ -4,12 +4,6 @@ use crate::ir::credentials::{
     commit_login, commit_logout, credential_origin, validate_login_origin,
 };
 
-fn prompt_api_key() -> Result<String> {
-    let key = rpassword::prompt_password("Bokutachi API key (submit_score): ")?;
-    anyhow::ensure!(!key.trim().is_empty(), "API key must not be empty");
-    Ok(key)
-}
-
 /// BMS-IR に新しく登録して、そのままログインする。規約の要点と全文の URL を見せて
 /// 同意を取り、パスワードは端末で 2 回入力する（引数・ログには出さない）。
 pub(super) async fn register(
@@ -79,20 +73,16 @@ pub(super) async fn login(
         "provider {provider:?} is not available in this build; only BMS-IR can be used"
     );
     let is_bms_ir = true;
-    let is_bokutachi = false;
     let is_rian_ir = false;
     let base_url = resolve_login_base_url(profile, provider, base_url.as_deref())?;
 
     let password = match password {
         Some(password) => password,
-        None if is_bokutachi => prompt_api_key()?,
         None if is_bms_ir => rpassword::prompt_password("password: ")?,
         None => prompt_password()?,
     };
 
-    let tokens = if is_bokutachi {
-        crate::ir::bokutachi::BokutachiClient::new(&base_url)?.validate_key(&password).await?
-    } else if is_bms_ir {
+    let tokens = if is_bms_ir {
         crate::ir::bms_ir::BmsIrClient::new(&base_url)?.issue_token(email, &password).await?
     } else if is_rian_ir {
         crate::ir::rian_ir::RianIrClient::new(&base_url)?.login(email, &password).await?
@@ -113,7 +103,6 @@ async fn save_login(
     tokens: crate::ir::types::IrAuthTokens,
 ) -> Result<()> {
     let is_bms_ir = true;
-    let is_bokutachi = false;
     let is_rian_ir = false;
     let origin = credential_origin(&base_url)?;
     let provider_key = tokens.provider_key.clone();
@@ -171,7 +160,7 @@ async fn save_login(
     entry.account_id = account_id.clone();
     entry.account_display_name = display_name.clone();
     entry.last_login_at = Some(now);
-    if !is_bokutachi && (next.ir.primary_provider.is_empty() || was_primary) {
+    if next.ir.primary_provider.is_empty() || was_primary {
         next.ir.primary_provider = provider_key.clone();
         entry.role = IrProviderRoleConfig::Primary;
     }
@@ -218,13 +207,12 @@ fn resolve_login_base_url(
     provider: &str,
     requested_base_url: Option<&str>,
 ) -> Result<String> {
+    anyhow::ensure!(
+        !crate::ir::provider_key::is_retired_provider(provider),
+        "IR provider '{provider}' is no longer supported"
+    );
     if crate::ir::bms_ir::is_bms_ir_provider(provider) {
         return crate::ir::bms_ir::fixed_base_url(requested_base_url);
-    }
-    if crate::ir::bokutachi::is_provider(provider) {
-        return Ok(requested_base_url
-            .unwrap_or(crate::ir::bokutachi::DEFAULT_BASE_URL)
-            .to_string());
     }
     let existing_base_url = profile
         .ir
@@ -287,9 +275,7 @@ pub(super) async fn logout(
         return Ok(());
     };
     let entry = &profile.ir.providers[index];
-    if !crate::ir::rian_ir::is_rian_ir_config(entry)
-        && !crate::ir::bms_ir::is_bms_ir_config(entry)
-        && !crate::ir::bokutachi::is_config(entry)
+    if !crate::ir::rian_ir::is_rian_ir_config(entry) && !crate::ir::bms_ir::is_bms_ir_config(entry)
     {
         let revoke = async {
             let client = BmzOfficialIrClient::new(&entry.base_url, credentials.access_token)?;
@@ -319,9 +305,7 @@ async fn revoke_bms_ir_key(
 }
 
 pub(super) fn canonical_provider_protocol(provider: &str) -> &'static str {
-    if crate::ir::bokutachi::is_provider(provider) {
-        crate::ir::bokutachi::PROVIDER
-    } else if crate::ir::bms_ir::is_bms_ir_provider(provider) {
+    if crate::ir::bms_ir::is_bms_ir_provider(provider) {
         crate::ir::bms_ir::BMS_IR_PROVIDER
     } else if crate::ir::rian_ir::is_rian_ir_provider(provider) {
         crate::ir::rian_ir::RIAN_IR_PROVIDER
@@ -331,7 +315,9 @@ pub(super) fn canonical_provider_protocol(provider: &str) -> &'static str {
 }
 
 pub(super) fn same_provider_protocol(left: &str, right: &str) -> bool {
-    canonical_provider_protocol(left) == canonical_provider_protocol(right)
+    !crate::ir::provider_key::is_retired_provider(left)
+        && !crate::ir::provider_key::is_retired_provider(right)
+        && canonical_provider_protocol(left) == canonical_provider_protocol(right)
 }
 
 pub(super) async fn status(profile_paths: &ProfilePaths, profile: &ProfileConfig) -> Result<()> {
@@ -362,34 +348,16 @@ pub(super) async fn status(profile_paths: &ProfilePaths, profile: &ProfileConfig
                 println!("  account: {} ({})", credentials.display_name, credentials.account_id);
                 if entry.enabled && !entry.base_url.is_empty() {
                     let now = now_unix_seconds();
-                    let fresh = if crate::ir::bokutachi::is_config(entry) {
-                        Ok(credentials)
-                    } else {
-                        ensure_fresh_credentials(
-                            profile_paths.root_dir.as_path(),
-                            provider_key.unwrap_or(""),
-                            &entry.base_url,
-                            now,
-                        )
-                        .await
-                    };
-                    match fresh {
+                    match ensure_fresh_credentials(
+                        profile_paths.root_dir.as_path(),
+                        provider_key.unwrap_or(""),
+                        &entry.base_url,
+                        now,
+                    )
+                    .await
+                    {
                         Ok(fresh) => {
-                            if crate::ir::bokutachi::is_config(entry) {
-                                match crate::ir::bokutachi::BokutachiClient::new(&entry.base_url)?
-                                    .validate_key(&fresh.access_token)
-                                    .await
-                                {
-                                    Ok(tokens) if tokens.player.id == fresh.account_id => println!(
-                                        "  connection: OK ({}; submission only)",
-                                        fresh.account_id
-                                    ),
-                                    Ok(_) => println!(
-                                        "  connection: NG (account changed; validate the API key again)"
-                                    ),
-                                    Err(error) => println!("  connection: NG ({error:#})"),
-                                }
-                            } else if crate::ir::bms_ir::is_bms_ir_config(entry) {
+                            if crate::ir::bms_ir::is_bms_ir_config(entry) {
                                 match crate::ir::bms_ir::BmsIrClient::new(&entry.base_url)?
                                     .login(&fresh.account_id, &fresh.access_token)
                                     .await
@@ -430,6 +398,16 @@ mod tests {
 
     fn profile() -> ProfileConfig {
         ProfileConfig::new_default("test", "Test", 0)
+    }
+
+    #[test]
+    fn retired_provider_cannot_log_in_or_match_a_bmz_account_for_logout() {
+        let retired = "Bokutachi";
+        assert!(resolve_login_base_url(&profile(), retired, None).is_err());
+        assert!(
+            resolve_login_base_url(&profile(), retired, Some("https://custom.example")).is_err()
+        );
+        assert!(!same_provider_protocol("bmz", retired));
     }
 
     #[test]

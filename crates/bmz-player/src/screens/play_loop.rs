@@ -409,7 +409,15 @@ pub(crate) fn apply_play_mode_to_snapshot(
     score_save_disabled: bool,
     assist_score_update_enabled: bool,
 ) {
+    // Overlay the options of this attempt without letting cached launch metadata
+    // replace the lane layout of the session that built the frame.
+    let chart_keys = snapshot.skin_attempt.keys;
     snapshot.skin_attempt = skin_attempt;
+    if let bmz_render::snapshot::SkinKeyState::Resolved(chart) = chart_keys
+        && !matches!(skin_attempt.keys, bmz_render::snapshot::SkinKeyState::Resolved(attempt) if attempt.modes == chart.modes)
+    {
+        snapshot.skin_attempt.keys = chart_keys;
+    }
     snapshot.rule_mode_index = crate::skin_extension::rule_mode_index(score_key.rule_mode);
     snapshot.ln_score_policy_index =
         Some(crate::skin_extension::ln_score_policy_index(score_key.ln_policy));
@@ -439,6 +447,7 @@ pub(crate) fn apply_running_play_metadata_to_snapshot(
     snapshot: &mut RenderSnapshot,
     running: &RunningPlaySession,
 ) {
+    running.gameplay.apply_prepared_key_press_totals(snapshot);
     apply_play_arrange_to_snapshot(snapshot, &running.applied_arrange);
     apply_running_play_target_to_snapshot(snapshot, running);
     apply_running_play_mode_to_snapshot(snapshot, running);

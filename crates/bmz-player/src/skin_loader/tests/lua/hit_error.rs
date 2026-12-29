@@ -46,7 +46,9 @@ fn timing_effects_json_skin_shares_sheet_and_draws_outside_strip() {
         play_elapsed_time: TimeUs(1_000_000),
         resources_loaded: true,
         ready_elapsed_time: Some(TimeUs(1_000_000)),
-        key_mode: KeyMode::K7,
+        skin_attempt: bmz_render::snapshot::SkinAttemptState::resolved(
+            bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K7),
+        ),
         duration: TimeUs(20_000_000),
         ..Default::default()
     };
@@ -109,7 +111,9 @@ fn play_visualizers_follow_live_history_in_installed_skins() {
             ready_elapsed_time: Some(now),
             resources_loaded: true,
             duration: TimeUs(120_000_000),
-            key_mode: mode,
+            skin_attempt: bmz_render::snapshot::SkinAttemptState::resolved(
+                bmz_core::key_mode::PlayKeyModes::from_import(mode),
+            ),
             now_bpm: 150.,
             total_notes: 1200,
             gauge: 78.,
@@ -130,11 +134,11 @@ fn play_visualizers_follow_live_history_in_installed_skins() {
         };
         let _ = render(&mut renderer, &frame);
         let before = render(&mut renderer, &frame);
-        for i in 1..=80 {
-            frame.hit_error_ring.values[i] =
-                ((i * 17 % 43) as i64 - 21) * if i % 7 == 0 { 4 } else { 1 };
-        }
         frame.hit_error_ring.index = 80;
+        let history = &mut frame.hit_error_ring.values[..=frame.hit_error_ring.index];
+        for (i, value) in history.iter_mut().enumerate().skip(1) {
+            *value = ((i * 17 % 43) as i64 - 21) * if i % 7 == 0 { 4 } else { 1 };
+        }
         let after = render(&mut renderer, &frame);
         if let Some(dir) = &output {
             image::save_buffer(

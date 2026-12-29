@@ -562,7 +562,15 @@ fn select_panel_on_and_off_timers_follow_each_panel_state() {
     let state = SkinDrawState {
         select_option_panel: 2,
         select_option_panel_elapsed_ms: 75,
-        select_option_panel_off_elapsed_ms: [Some(120), None, Some(340), None, None, None],
+        select_option_panel_off_elapsed_ms: [
+            Some(120),
+            None,
+            Some(340),
+            None,
+            None,
+            None,
+            Some(250),
+        ],
         ..SkinDrawState::default()
     };
 
@@ -572,6 +580,21 @@ fn select_panel_on_and_off_timers_follow_each_panel_state() {
     assert_eq!(skin_timer_elapsed_ms(Some(31), &state), Some(120));
     assert_eq!(skin_timer_elapsed_ms(Some(32), &state), None);
     assert_eq!(skin_timer_elapsed_ms(Some(33), &state), Some(340));
+    assert_eq!(skin_timer_elapsed_ms(Some(27), &state), None);
+    assert_eq!(skin_timer_elapsed_ms(Some(37), &state), Some(250));
+    let open = SkinDrawState {
+        select_option_panel: 7,
+        select_option_panel_elapsed_ms: 33,
+        select_screen: true,
+        ..SkinDrawState::default()
+    };
+    assert_eq!(skin_timer_elapsed_ms(Some(27), &open), Some(33));
+    assert_eq!(skin_timer_elapsed_ms(Some(37), &open), None);
+    assert!(test_skin_op(27, &[], &open));
+    assert!(!test_skin_op(26, &[], &open));
+    assert_eq!(skin_state_event_index(7, &open), 1);
+    assert_eq!(skin_state_event_index(6, &open), 0);
+    assert_eq!(skin_image_index_number(7, &open), Some(1));
 }
 
 #[test]
@@ -843,6 +866,37 @@ fn select_difficulty_filter_exposes_beatoraja_event_and_number() {
 }
 
 #[test]
+fn judge_rank_numbers_and_options_use_the_same_percentage() {
+    for (value, expected) in [
+        (0, Some(180)),
+        (5, None),
+        (9, None),
+        (10, Some(180)),
+        (34, Some(180)),
+        (35, Some(181)),
+        (59, Some(181)),
+        (60, Some(182)),
+        (82, Some(182)),
+        (84, Some(182)),
+        (85, Some(183)),
+        (109, Some(183)),
+        (110, Some(184)),
+    ] {
+        let state = SkinDrawState {
+            select_screen: true,
+            select_row_kind: SelectRowKind::Song,
+            select_in_library: value != 0,
+            judge_rank: Some(value),
+            ..Default::default()
+        };
+        assert_eq!(lua_main_state_number(400, &state), i64::from(value));
+        for op in 180..=184 {
+            assert_eq!(test_skin_op(op, &[], &state), expected == Some(op), "{value}, {op}");
+        }
+    }
+}
+
+#[test]
 fn select_folder_hides_chart_bpm_and_judge_rank() {
     let state = SkinDrawState {
         select_screen: true,
@@ -867,6 +921,8 @@ fn select_folder_hides_chart_bpm_and_judge_rank() {
     }
     assert_eq!(skin_state_number(312, &state), Some(500));
     assert_eq!(skin_state_number(313, &state), Some(300));
+    assert_eq!(skin_state_number(400, &state), None);
+    assert_eq!(lua_main_state_number(400, &state), i64::from(i32::MIN));
     for op in 180..=184 {
         assert!(!test_skin_op(op, &[], &state), "judge rank option {op}");
     }

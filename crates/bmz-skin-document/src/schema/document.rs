@@ -115,8 +115,20 @@ pub struct SkinDocument {
     pub property_labels: HashMap<String, SkinPropertyLabels>,
     #[serde(default)]
     pub filepath: Vec<SkinFilepathDef>,
+    /// BMZ extension: display names keyed by filepath name and saved candidate value.
+    #[serde(default, rename = "filepathLabels")]
+    pub filepath_labels: HashMap<String, SkinPropertyLabels>,
     #[serde(default)]
     pub offset: Vec<SkinOffsetDef>,
+    /// BMZ extension: display names keyed by offset name, independent of its ID.
+    #[serde(default, rename = "offsetLabels")]
+    pub offset_labels: HashMap<String, HashMap<String, String>>,
+    /// Editable integer options. Display digits use `value`, not this header.
+    #[serde(default)]
+    pub number: Vec<SkinNumberDef>,
+    /// Supplied by the selected Play slot after loading the source document.
+    #[serde(skip)]
+    pub notes_offset_center: NotesOffsetCenter,
     #[serde(default)]
     pub source: Vec<SkinSourceDef>,
     /// Image sequences assembled by format adapters, keyed by source ID.
@@ -745,6 +757,86 @@ pub struct SongListDigitGlyphs {
     pub percent: Option<u32>,
 }
 
+/// beatoraja SkinHeader.CustomNumber normalizes both the range and its default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkinNumberDef {
+    pub category: String,
+    pub name: String,
+    pub min: i32,
+    pub max: i32,
+    pub def: i32,
+}
+
+impl<'de> Deserialize<'de> for SkinNumberDef {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Number {
+            #[serde(default)]
+            category: String,
+            name: String,
+            #[serde(default)]
+            min: i32,
+            #[serde(default)]
+            max: i32,
+            #[serde(default)]
+            def: i32,
+        }
+        let Number { category, name, min, max, def } = Number::deserialize(deserializer)?;
+        let (min, max) = (min.min(max), min.max(max));
+        Ok(Self { category, name, min, max, def: def.clamp(min, max) })
+    }
+}
+
+impl SkinNumberDef {
+    pub fn value(&self, saved: &std::collections::BTreeMap<String, i32>) -> i32 {
+        saved.get(&self.name).copied().unwrap_or(self.def).clamp(self.min, self.max)
+    }
+}
+
+/// Values in a profile have a separate namespace from property options, even
+/// when both declarations have the same display name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct SkinNumericConfig {
+    #[serde(default)]
+    pub notes_offset_center: NotesOffsetCenter,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub number: std::collections::BTreeMap<String, i32>,
+}
+
+impl SkinNumericConfig {
+    pub fn is_default(&self) -> bool {
+        self.notes_offset_center == NotesOffsetCenter::Skin && self.number.is_empty()
+    }
+}
+
+/// User choices are restricted to the middle column of the skin's 3×3 grid.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(from = "i32", into = "i32")]
+pub enum NotesOffsetCenter {
+    #[default]
+    Skin = 0,
+    Bottom = 2,
+    Center = 5,
+    Top = 8,
+}
+
+impl From<i32> for NotesOffsetCenter {
+    fn from(value: i32) -> Self {
+        match value {
+            2 => Self::Bottom,
+            5 => Self::Center,
+            8 => Self::Top,
+            _ => Self::Skin,
+        }
+    }
+}
+
+impl From<NotesOffsetCenter> for i32 {
+    fn from(center: NotesOffsetCenter) -> Self {
+        center as Self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct SkinPropertyDef {
     #[serde(default)]
@@ -765,12 +857,58 @@ pub struct SkinPropertyItemDef {
     pub op: i32,
 }
 
-/// Locale code (`ja`, `en`, ...) to display text for one property and its items.
+/// 保存した項目名を優先し、一致しない場合だけ旧形式の op を使う。
+/// Lua ヘッダは型変換前なので、op が読めない項目を飛ばしつつ元の位置を返す。
+pub fn resolve_skin_option<'a>(
+    selected: &str,
+    items: impl IntoIterator<Item = (Option<&'a str>, Option<i64>)>,
+) -> Option<(usize, i64)> {
+    let legacy_op = selected.parse::<i64>().ok();
+    let mut fallback = None;
+    for (index, (name, op)) in items.into_iter().enumerate() {
+        let Some(op) = op else { continue };
+        if name == Some(selected) {
+            return Some((index, op));
+        }
+        if fallback.is_none() && legacy_op == Some(op) {
+            fallback = Some((index, op));
+        }
+    }
+    fallback
+}
+
+impl SkinPropertyDef {
+    pub fn selection_index(&self, selected: &str) -> Option<usize> {
+        let items =
+            self.item.iter().map(|item| (Some(item.name.as_str()), Some(i64::from(item.op))));
+        resolve_skin_option(selected, items).map(|(index, _)| index)
+    }
+
+    /// ヘッダの def は項目名だけを指定できる。未指定・不一致なら先頭に戻す。
+    pub fn default_item(&self) -> Option<&SkinPropertyItemDef> {
+        self.item
+            .iter()
+            .find(|item| !self.def.is_empty() && item.name == self.def)
+            .or_else(|| self.item.first())
+    }
+
+    pub fn selected_item(&self, selected: Option<&str>) -> Option<&SkinPropertyItemDef> {
+        selected
+            .and_then(|value| self.selection_index(value))
+            .and_then(|index| self.item.get(index))
+            .or_else(|| self.default_item())
+    }
+}
+
+/// Label maps contain arbitrary saved names, even keys used by loader directives.
+pub const SKIN_LABEL_FIELDS: [&str; 3] = ["propertyLabels", "filepathLabels", "offsetLabels"];
+
+/// Locale code (`ja`, `en`, ...) to display text for one property or filepath and its items.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct SkinPropertyLabels {
     #[serde(default)]
     pub name: HashMap<String, String>,
-    /// Item name to its localized display text.
+    /// Saved item name or normalized file selection value to its localized display text.
     #[serde(default)]
     pub items: HashMap<String, HashMap<String, String>>,
 }
@@ -985,7 +1123,7 @@ pub struct SkinImageDef {
     pub ref_id: i32,
     #[serde(default)]
     pub click: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::schema_play::deserialize_result_act")]
     pub act: Option<i32>,
     /// `act` を状態参照に使いつつ、クリックイベントは無効にする画像向け。
     /// 未指定時は従来どおり `act` の有無をクリック可否として扱う。
@@ -1006,7 +1144,7 @@ pub struct SkinImageSetDef {
     pub images: Vec<String>,
     #[serde(default)]
     pub click: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::schema_play::deserialize_result_act")]
     pub act: Option<i32>,
     #[serde(default)]
     pub clickable: Option<bool>,

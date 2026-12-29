@@ -22,9 +22,16 @@ impl IdleTicks {
             || session.replay_lane_mask.is_some()
             || session.autoplay.is_some()
             || super::input::uses_ordered_inputs(session)
+            || super::input::uses_legacy_poll(session)
+            || session.comparisons.iter().any(|c| super::input::uses_legacy_poll(&c.session))
+            || (!session.comparisons.is_empty()
+                && session
+                    .replay_player
+                    .as_ref()
+                    .is_some_and(|p| !p.post_settlement_events.is_empty()))
             || !chart.metadata.free_zones.is_empty()
             || chart.metadata.kaleid.effective.hln
-            || chart.long_notes.iter().any(|pair| long_mode(pair) == LongNoteMode::Hln)
+            || session.judge.has_hln(chart)
         {
             return None;
         }
@@ -54,6 +61,18 @@ impl IdleTicks {
     /// The earliest time after `now` at which a scoring tick can change the session,
     /// or `None` while every tick can.
     pub fn next_due(&self, session: &GameSession, now: TimeUs) -> Option<TimeUs> {
+        let mut due = self.next_rule_due(session, now)?;
+        // The chart and inputs are shared, but miss deadlines, holds and HCN
+        // gauge changes can precede the primary rule's next event.
+        for comparison in &session.comparisons {
+            if comparison.session.scoring_closed_at.is_none() {
+                due = due.min(self.next_rule_due(&comparison.session, now)?);
+            }
+        }
+        Some(due)
+    }
+
+    fn next_rule_due(&self, session: &GameSession, now: TimeUs) -> Option<TimeUs> {
         // A held key matters only to holds and Mines. Scratch suppression is consulted
         // only by inputs.
         if session.state != PlayState::Playing
@@ -63,7 +82,7 @@ impl IdleTicks {
             return None;
         }
         let has_hold = session.lane_hcn_timer.iter().any(Option::is_some)
-            || session.judge.lanes.iter().any(|lane| lane.active_long.is_some());
+            || session.judge.core.lanes.iter().any(|lane| lane.active_long.is_some());
         let mut due = if has_hold { self.hcn_due(session, now)? } else { TimeUs(i64::MAX) };
         let span = self.busy.partition_point(|&(_, end)| end < now);
         if let Some(&(start, _)) = self.busy.get(span) {
@@ -121,7 +140,7 @@ impl IdleTicks {
             let timer = session.lane_hcn_timer[lane]?;
             let key_held = session.scoring_keyon(lane).is_some();
             let muted = session.lane_hcn_keysound_muted[lane];
-            let hold = session.judge.lanes[lane].active_long;
+            let hold = session.judge.core.lanes[lane].active_long;
             let count = if timer.inclease {
                 let hold = hold?;
                 if !key_held
@@ -140,7 +159,7 @@ impl IdleTicks {
                 }
                 -timer.passing_count_us
             };
-            let crossing = super::hcn::HCN_UPDATE_US + 1 - count;
+            let crossing = crate::judge::hold::INTERVAL_US + 1 - count;
             due = due.min(pair.end_time).min(TimeUs(now.0.saturating_add(crossing)));
         }
         covered
@@ -149,7 +168,7 @@ impl IdleTicks {
             .all(|(lane, &covered)| {
                 covered
                     || (session.lane_hcn_timer[lane].is_none()
-                        && session.judge.lanes[lane].active_long.is_none())
+                        && session.judge.core.lanes[lane].active_long.is_none())
             })
             .then_some(due)
     }

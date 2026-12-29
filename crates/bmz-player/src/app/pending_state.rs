@@ -11,11 +11,13 @@ pub(super) struct PendingSystemSoundLoad {
     pub(super) finished: Receiver<SystemSoundLoadWorkerResult>,
 }
 
+type ScanRootCheck = (Vec<PathEntry>, Receiver<mpsc::Sender<Result<()>>>);
+
 pub(super) struct PendingSongScan {
     pub(super) finished: Receiver<Result<SongScanResult>>,
     /// Only the running worker owns progress. The result can wait for Select after it exits.
     pub(super) progress: std::sync::Weak<Mutex<ScanProgress>>,
-    pub(super) library_roots: Option<Vec<PathEntry>>,
+    pub(super) library_roots: Option<ScanRootCheck>,
     pub(super) scope: SongScanScope,
     /// Enabled roots this scan visits.
     pub(super) scanned_roots: Vec<PathBuf>,
@@ -25,6 +27,7 @@ pub(super) struct PendingSongScan {
 
 pub(super) struct SongScanResult {
     pub(super) report: ScanReport,
+    pub(super) cleanup_error: Option<anyhow::Error>,
     pub(super) downloaded: Vec<crate::song_download::DownloadScanRegistration>,
 }
 
@@ -278,7 +281,7 @@ pub(super) enum ResultExitAction {
     Leave,
     /// 直前と同じ譜面を、指定した arrange でもう一度プレイする。
     Retry(ResultRetryMode),
-    /// レーンキー (Key1-4 / Key5 / Key7) 押下で開始した遷移。
+    /// レーンキー (Key1/3/5/7) 押下で開始した遷移。
     /// フェードアウト終了時の Key5/Key7 押下状態で、retry(arrange) か
     /// 選曲へ戻るかを決める (beatoraja の REPLAY_SAME / REPLAY_DIFFERENT / OK 相当)。
     HeldLanes,

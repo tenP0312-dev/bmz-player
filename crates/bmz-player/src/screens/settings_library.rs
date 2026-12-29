@@ -234,7 +234,7 @@ pub fn apply_choice_to_config(
         SettingsChoiceTarget::Judge => {
             // 判定プラグインはモード選択の「プラグイン」で選ぶ。ここは内蔵ルールだけ。
             let mode = BUILTIN_JUDGES.iter().find(|(name, _)| *name == key)?.1;
-            (profile.play.rule_mode != mode).then(|| profile.play.set_primary_rule(mode))?;
+            (profile.play.rule_mode != mode).then(|| profile.play.rule_mode = mode)?;
             Some(ChangedConfig::Profile)
         }
         SettingsChoiceTarget::IrSendPolicy => {
@@ -247,15 +247,16 @@ pub fn apply_choice_to_config(
     }
 }
 
-const BUILTIN_JUDGES: [(&str, bmz_gameplay::rule::RuleMode); 3] = [
+const BUILTIN_JUDGES: [(&str, bmz_gameplay::rule::RuleMode); 4] = [
     ("beatoraja", bmz_gameplay::rule::RuleMode::Beatoraja),
     ("lr2oraja", bmz_gameplay::rule::RuleMode::Lr2Oraja),
     ("dx", bmz_gameplay::rule::RuleMode::Dx),
+    ("lr2", bmz_gameplay::rule::RuleMode::Lr2),
 ];
 
-/// Play フォルダの「判定」。内蔵 3 ルールだけを並べる。
+/// Play フォルダの「判定」。内蔵 4 ルールだけを並べる。
 /// 判定プラグインはモード選択の「プラグイン」でだけ選ぶ（Issue #143）。
-/// 選択肢のキーは CLI の `--judge` の内蔵ルールと同じ（`beatoraja` / `lr2oraja` / `dx`）。
+/// 選択肢のキーは CLI の `--judge` の内蔵ルールと同じ（`beatoraja` / `lr2oraja` / `dx` / `lr2`）。
 pub fn judge_choice_row(text: Localizer, profile: &ProfileConfig) -> SelectItem {
     let choices: Vec<SettingsChoice> = BUILTIN_JUDGES
         .iter()
@@ -780,7 +781,11 @@ mod tests {
         let row = judge_row(&profile);
         assert_eq!(row.target, SettingsChoiceTarget::Judge);
         let keys: Vec<&str> = row.choices.iter().map(|c| c.key.as_str()).collect();
-        assert_eq!(keys, ["beatoraja", "lr2oraja", "dx"], "plugins are chosen in the plugin mode");
+        assert_eq!(
+            keys,
+            ["beatoraja", "lr2oraja", "dx", "lr2"],
+            "plugins are chosen in the plugin mode"
+        );
         assert_eq!(row.value_text(), "beatoraja");
 
         // 最後に選んだプラグインがあっても、判定の行は内蔵ルールを指す。

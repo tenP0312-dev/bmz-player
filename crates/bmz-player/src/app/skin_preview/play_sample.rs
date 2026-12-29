@@ -16,6 +16,7 @@ use bmz_chart::model::{
 use bmz_core::chart::ChartIdentity;
 use bmz_core::ids::NoteId;
 use bmz_core::input::{InputDeviceKind, InputKind, ScratchDirection};
+use bmz_core::key_mode::{KeyTransformation, PlayKeyModes};
 use bmz_core::replay::ReplayEvent;
 use bmz_core::time::ChartTick;
 use bmz_gameplay::input::backend::NullInputBackend;
@@ -81,7 +82,6 @@ pub(super) fn play_preview_session_mode(battle: bool) -> SessionMode {
 fn play_options(profile: &ProfileConfig, sample: &PlaySample) -> PlaySessionOptions {
     PlaySessionOptions {
         session_mode: play_preview_session_mode(sample.battle),
-        play_config_key_mode: sample.battle.then_some(sample.key_mode),
         autoplay: false,
         score_save_disabled: false,
         target: TARGET,
@@ -95,7 +95,7 @@ impl PlaySample {
         // 自己ベストは1人分。BATTLE の変換で増える前に数える。
         let scored_notes = bmz_gameplay::score::scored_note_count(&chart);
         if battle {
-            apply_battle_double_option(&mut chart);
+            apply_battle_double_option(&mut chart, KeyTransformation::OpponentBattle);
         }
         // 1P（BATTLE では左側）の入力だけを作る。
         let events = sample_events(&chart, key_mode);
@@ -128,16 +128,12 @@ impl PlaySample {
         session: &GameSession,
     ) -> bmz_render::snapshot::SkinAttemptState {
         let prepared = bmz_render::snapshot::SkinAttemptState {
-            source_key_mode: Some(self.key_mode),
             session_mode_index: Some(crate::skin_extension::session_mode_index(
                 play_preview_session_mode(self.battle),
             )),
-            double_option_index: Some(crate::skin_extension::double_option_index(
-                Default::default(),
-            )),
             has_bga: Some(self.chart.metadata.has_bga),
             has_random_sequence: Some(self.chart.metadata.has_bms_random),
-            ..Default::default()
+            ..bmz_render::snapshot::SkinAttemptState::resolved(self.chart.metadata.key_modes)
         };
         session_skin_attempt(prepared, session, 0)
     }
@@ -504,7 +500,7 @@ fn sample_chart(key_mode: KeyMode) -> PlayableChart {
             initial_bpm: BPM,
             // 途中の場面でゲージが満タンにならない大きさ。
             total: Some(100.0),
-            key_mode,
+            key_modes: PlayKeyModes::from_import(key_mode),
             ..ChartMetadata::default()
         },
         lane_notes: builder.chart_notes,

@@ -17,7 +17,7 @@ fn timing_judge_window_tracks_runtime_rules_and_playback_speed() {
             let mut profile = ProfileConfig::new_default("default", "Default", 1);
             profile.play.rule_mode = rule;
             let mut chart = chart();
-            chart.metadata.key_mode = mode;
+            chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(mode);
             chart.metadata.judge_rank = Some(rank);
             chart.metadata.judge_rank_spec = Some(JudgeRankSpec { value: rank, kind });
             chart.judge_rank_events.push(JudgeRankEvent {
@@ -39,7 +39,7 @@ fn timing_judge_window_tracks_runtime_rules_and_playback_speed() {
                 for now in [TimeUs(0), TimeUs(1_500_000)] {
                     sync_judge_windows(&mut session, now);
                     let snapshot = build_render_snapshot(&session, now, &[], None);
-                    let actual = session.judge.window_set.note;
+                    let actual = session.judge.core.window_set.note;
                     assert_eq!(snapshot.note_judge_window, Some(actual));
                     let scale = if replay { 100 } else { i64::from(rate) };
                     assert_eq!(actual.pgreat_us, pgreat_us * scale / 100, "{rule:?} {mode:?}");
@@ -54,7 +54,7 @@ fn judge_area_uses_fast_good_edge_for_approaching_notes() {
     let profile = ProfileConfig::new_default("default", "Default", 1);
     let mut session = build_game_session(Arc::new(chart()), &profile, Default::default());
     session.assist.judge_area = true;
-    let mut windows = session.judge.window_set;
+    let mut windows = session.judge.core.window_set;
     windows.note.fast_bands = Some([15_000, 45_000, 165_000]);
     windows.note.good_us = 210_000;
     windows.note.bad_fast_us = 165_000;
@@ -123,7 +123,6 @@ fn prepared_chart_populates_play_skin_data_without_marking_media_ready() {
         &chart,
         &cache,
         bmz_gameplay::rule::RuleMode::Lr2Oraja,
-        false,
     );
 
     assert_eq!(snapshot.title, "Prepared title");
@@ -145,11 +144,48 @@ fn prepared_chart_populates_play_skin_data_without_marking_media_ready() {
 }
 
 #[test]
+fn prepared_chart_keeps_arrangement_details_only_for_the_same_modes() {
+    use bmz_core::key_mode::{KeyTransformation, PlayKeyModes, SourceKeyMode};
+    use bmz_render::snapshot::{RenderSnapshot, SkinKeyState, SkinPlayKeys};
+
+    let nine = PlayKeyModes::try_new(
+        SourceKeyMode::new(KeyMode::K7),
+        KeyTransformation::SevenToNine { keep_seven_key_rules: true },
+    )
+    .unwrap();
+    for keys in [
+        SkinPlayKeys { flip: true, ..SkinPlayKeys::new(PlayKeyModes::from_import(KeyMode::K14)) },
+        SkinPlayKeys { seven_to_nine_pattern: 3, seven_to_nine_type: 2, ..SkinPlayKeys::new(nine) },
+    ] {
+        let mut chart = chart();
+        let mut snapshot = RenderSnapshot::default();
+        let apply = |snapshot: &mut RenderSnapshot, chart: &PlayableChart| {
+            apply_prepared_chart_to_render_snapshot(
+                snapshot,
+                chart,
+                &PlayRenderSnapshotCache::from_chart(chart),
+                bmz_gameplay::rule::RuleMode::Beatoraja,
+            );
+        };
+        chart.metadata.key_modes = keys.modes;
+        for initial in [SkinKeyState::Planned(keys), SkinKeyState::Resolved(keys)] {
+            snapshot.skin_attempt.keys = initial;
+            apply(&mut snapshot, &chart);
+            assert_eq!(snapshot.skin_attempt.keys, SkinKeyState::Resolved(keys));
+        }
+        chart.metadata.key_modes = PlayKeyModes::from_import(KeyMode::K7);
+        apply(&mut snapshot, &chart);
+        assert_eq!(
+            snapshot.skin_attempt.keys,
+            SkinKeyState::Resolved(SkinPlayKeys::new(chart.metadata.key_modes))
+        );
+    }
+}
+
+#[test]
 fn prepared_battle_chart_keeps_7k_as_the_skin_key_mode() {
     let mut chart = chart();
-    chart.metadata.key_mode = KeyMode::K14;
-    chart.lane_notes[Lane::Key8.index()].push(tap_note(2, Lane::Key8, 0, 1_000_000));
-    chart.total_notes = 1;
+    crate::screens::play_session::expand_opponent_for_test(&mut chart);
     let cache = PlayRenderSnapshotCache::from_chart(&chart);
     let mut snapshot = bmz_render::snapshot::RenderSnapshot::default();
 
@@ -158,12 +194,28 @@ fn prepared_battle_chart_keeps_7k_as_the_skin_key_mode() {
         &chart,
         &cache,
         bmz_gameplay::rule::RuleMode::Beatoraja,
-        true,
     );
 
-    assert_eq!(snapshot.key_mode, KeyMode::K14);
-    assert_eq!(snapshot.skin_attempt.effective_key_mode, Some(KeyMode::K7));
+    assert_eq!(snapshot.layout_key_mode().raw(), KeyMode::K14);
+    assert_eq!(snapshot.skin_attempt.keys.effective_key_mode(), Some(KeyMode::K7));
     assert_eq!(snapshot.total_notes, 1);
+}
+
+#[test]
+fn prepared_keyboard_battle_keeps_24k_as_the_skin_key_mode() {
+    let mut chart = chart();
+    chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K24);
+    crate::screens::play_session::expand_opponent_for_test(&mut chart);
+    let cache = PlayRenderSnapshotCache::from_chart(&chart);
+    let mut snapshot = bmz_render::snapshot::RenderSnapshot::default();
+    apply_prepared_chart_to_render_snapshot(
+        &mut snapshot,
+        &chart,
+        &cache,
+        bmz_gameplay::rule::RuleMode::Beatoraja,
+    );
+    assert_eq!(snapshot.layout_key_mode().raw(), KeyMode::K48);
+    assert_eq!(snapshot.skin_attempt.keys.effective_key_mode(), Some(KeyMode::K24));
 }
 
 #[test]
@@ -520,6 +572,70 @@ fn build_render_snapshot_emits_visible_long_note() {
 }
 
 #[test]
+fn constant_long_note_body_grows_from_the_boundary_to_the_real_tail() {
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    let mut session = build_game_session(
+        Arc::new(chart_with_long_note()),
+        &profile,
+        PlaySessionOptions::default(),
+    );
+    session.hispeed = 1.0;
+    session.constant_enabled = true;
+    session.target_green_number = 240; // 400 ms; the LN spans 500..1500 ms.
+    session.constant_fade_ms = 200;
+    assert!(build_render_snapshot(&session, TimeUs(0), &[], None).visible_long_notes.is_empty());
+    for (now, head, tail, clipped) in [
+        (300_000, 0.1, 0.2, true),
+        (800_000, 0.0, 0.2, true),
+        (1_100_000, 0.0, 0.2, false), // The limit now coincides with the real end.
+        (1_250_000, 0.0, 0.125, false),
+    ] {
+        let frame = build_render_snapshot(&session, TimeUs(now), &[], None);
+        let [long] = frame.visible_long_notes.as_slice() else { panic!("expected one LN") };
+        assert_eq!((long.head_y, long.tail_y, long.alpha), (head, tail, 1.0));
+        assert_eq!(long.tail_clipped, clipped, "now={now}");
+    }
+}
+
+#[test]
+fn constant_free_zone_body_uses_the_long_note_boundary() {
+    let mut chart = chart_with_long_note();
+    // Same span as the Key1 LN: 500..1500 ms.
+    chart.metadata.free_zones.push(bmz_chart::model::FreeZone {
+        note_id: NoteId(3),
+        lane: Lane::Key2,
+        start_tick: ChartTick(960),
+        start_sub_tick: 0,
+        end_tick: ChartTick(2880),
+        end_sub_tick: 0,
+        start_time: TimeUs(500_000),
+        end_time: TimeUs(1_500_000),
+        inner_notes: Vec::new(),
+    });
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    let mut session = build_game_session(Arc::new(chart), &profile, PlaySessionOptions::default());
+    session.hispeed = 1.0;
+    session.constant_enabled = true;
+    session.target_green_number = 240; // 400 ms with a 200 ms positive fade.
+    session.constant_fade_ms = 200;
+    for now in [0, 300_000, 800_000, 1_250_000] {
+        let frame = build_render_snapshot(&session, TimeUs(now), &[], None);
+        let longs: Vec<_> = frame
+            .visible_long_notes
+            .iter()
+            .map(|body| (body.head_y, body.tail_y, body.alpha))
+            .collect();
+        let zones: Vec<_> = frame
+            .visible_free_zones
+            .iter()
+            .map(|zone| (zone.head_y, zone.tail_y, zone.alpha))
+            .collect();
+        assert_eq!(zones.len(), usize::from(now > 0), "now={now}");
+        assert_eq!(zones, longs, "now={now}");
+    }
+}
+
+#[test]
 fn build_render_snapshot_clamps_held_long_note_head_to_judge_line() {
     let profile = ProfileConfig::new_default("default", "Default", 1);
     let mut session = build_game_session(
@@ -534,6 +650,7 @@ fn build_render_snapshot_clamps_held_long_note_head_to_judge_line() {
     assert_eq!(held.visible_long_notes.len(), 1);
     assert_eq!(held.visible_long_notes[0].head_y, 0.0);
     assert_eq!(held.visible_long_notes[0].tail_y, 0.25);
+    assert!(!held.visible_long_notes[0].tail_clipped);
 
     // 終端も通過したら非表示
     let passed = build_render_snapshot(&session, TimeUs(2_000_000), &[], None);

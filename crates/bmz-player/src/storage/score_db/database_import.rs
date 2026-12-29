@@ -44,10 +44,12 @@ impl ScoreDatabase {
             conn: Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?,
         })
     }
-    pub(crate) fn open_ir_read_only(path: &Path) -> Result<Self> {
-        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        conn.busy_timeout(std::time::Duration::from_millis(100))?;
-        Ok(Self { conn })
+
+    /// Limit lock waits for interactive readers without changing import/export timeouts.
+    pub(crate) fn open_interactive_read_only(path: &Path) -> Result<Self> {
+        let db = Self::open_read_only(path)?;
+        db.conn.busy_timeout(std::time::Duration::from_millis(100))?;
+        Ok(db)
     }
 
     pub fn open(path: &Path) -> Result<Self> {
@@ -78,7 +80,7 @@ impl ScoreDatabase {
         record: &ScoreRecord,
         mode: ScoreInsertMode,
     ) -> Result<i64> {
-        self.insert_score_with_origin(record, mode, false, None, None)
+        self.insert_score_with_origin(record, mode, false, None, None, None)
     }
 
     pub(crate) fn insert_play_score(
@@ -87,13 +89,14 @@ impl ScoreDatabase {
         mode: ScoreInsertMode,
         evidence: Option<&bmz_chart::kaleid::KaleidPlayEvidence>,
         privacy: &crate::ir::folder_privacy::PlayIrPrivacy,
+        layout: Option<Lr2HistoryLayout>,
     ) -> Result<i64> {
-        self.insert_score_with_origin(record, mode, false, evidence, Some(privacy))
+        self.insert_score_with_origin(record, mode, false, evidence, Some(privacy), layout)
     }
 
     /// A beatoraja-family score-table snapshot, not an individual attempt.
     pub fn insert_imported_aggregate_score(&mut self, record: &ScoreRecord) -> Result<i64> {
-        self.insert_score_with_origin(record, ScoreInsertMode::Full, true, None, None)
+        self.insert_score_with_origin(record, ScoreInsertMode::Full, true, None, None, None)
     }
 
     fn insert_score_with_origin(
@@ -103,9 +106,29 @@ impl ScoreDatabase {
         aggregate: bool,
         evidence: Option<&bmz_chart::kaleid::KaleidPlayEvidence>,
         privacy: Option<&crate::ir::folder_privacy::PlayIrPrivacy>,
+        layout: Option<Lr2HistoryLayout>,
     ) -> Result<i64> {
-        let tx = self.conn.transaction()?;
+        // Another connection can commit this play's key counts while we read
+        // the previous best. A deferred WAL snapshot then cannot be upgraded.
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let id = Self::insert_score_rows(&tx, record, mode, aggregate, evidence)?;
+        match layout {
+            Some(Lr2HistoryLayout::Pms(Lr2PmsLayout { seed, pattern })) => {
+                tx.execute(
+                    "INSERT INTO score_history_lr2_pms (score_history_id, lr2_seed, lane_shuffle_pattern)
+                     VALUES (?1, ?2, ?3)",
+                    params![id, seed, pattern],
+                )?;
+            }
+            Some(Lr2HistoryLayout::Placement(layout)) => {
+                tx.execute(
+                    "INSERT INTO score_history_lr2_s_random (score_history_id, layout_json)
+                     VALUES (?1, ?2)",
+                    params![id, serde_json::to_string(&layout)?],
+                )?;
+            }
+            None => {}
+        }
         if let Some(privacy) = privacy.filter(|privacy| {
             privacy.disabled || privacy.source.is_some() || !privacy.course.is_empty()
         }) {
@@ -164,6 +187,9 @@ impl ScoreDatabase {
             ScoreInsertMode::Full => {}
         }
         insert_score_history_ir_identity(tx, history_id)?;
+        if record.source_kind != ScoreSourceKind::Local && mode == ScoreInsertMode::Full {
+            restore_import_key(tx, history_id)?;
+        }
         if let Some(evidence) = evidence {
             tx.execute(
                 "INSERT INTO score_kaleid_plays(score_history_id, evidence_json) VALUES (?1, ?2)",
@@ -246,12 +272,14 @@ impl ScoreDatabase {
         record: &ScoreRecord,
         aggregate: bool,
         counts: ChartImportCounts<'_>,
+        device_correction: DeviceCorrection<'_>,
     ) -> Result<ImportedScoreReconciliation> {
         if aggregate {
             ensure_beatoraja_aggregate_source(record)?;
         }
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let outcome = Self::reconcile_score_rows(&tx, record, aggregate, counts)?;
+        let outcome =
+            Self::reconcile_score_rows(&tx, record, aggregate, counts, device_correction)?;
         if outcome == ImportedScoreReconciliation::Ambiguous {
             return Ok(outcome);
         }
@@ -270,8 +298,13 @@ impl ScoreDatabase {
         aggregate: bool,
     ) -> Result<ImportedScoreReconciliation> {
         let tx = self.conn.transaction()?;
-        let outcome =
-            Self::reconcile_score_rows(&tx, record, aggregate, ChartImportCounts::default())?;
+        let outcome = Self::reconcile_score_rows(
+            &tx,
+            record,
+            aggregate,
+            ChartImportCounts::default(),
+            DeviceCorrection::Replace,
+        )?;
         if aggregate && outcome == ImportedScoreReconciliation::Corrected {
             refresh_source_counts(&tx, record)?;
         }
@@ -284,6 +317,7 @@ impl ScoreDatabase {
         record: &ScoreRecord,
         aggregate: bool,
         counts: ChartImportCounts<'_>,
+        device_correction: DeviceCorrection<'_>,
     ) -> Result<ImportedScoreReconciliation> {
         if record.source_kind == ScoreSourceKind::Local {
             return Ok(ImportedScoreReconciliation::Missing);
@@ -305,8 +339,22 @@ impl ScoreDatabase {
             existing
         };
         let origin_added = aggregate && mark_score_history_aggregate(tx, existing.history_id)?;
+        // The aggregate date advances even when its best was set earlier.
+        // Before storing the first exact play match for a new aggregate, let
+        // that play identify its device. Later ties must not relabel it.
+        let allow_device_change = match device_correction {
+            DeviceCorrection::Preserve => false,
+            DeviceCorrection::RecordedPlay { previous_id, matched } => {
+                let first_match = existing.is_aggregate
+                    && existing.history_id > previous_id
+                    && matched.insert(existing.history_id);
+                (counts.log_date == Some(existing.played_at) && existing.played_at > 0)
+                    || first_match
+            }
+            DeviceCorrection::Replace => true,
+        };
+        let device_changed = allow_device_change && existing.device_type != record.device_type;
         let counts_changed = counts.store(tx, record, existing.history_id)?;
-        let device_changed = existing.device_type != record.device_type;
         let source_min_bp = score_record_source_min_bp(record)
             .filter(|&next| existing.source_min_bp.is_none_or(|current| next < current));
         let ghost_needs_backfill = !record.score.ghost.is_empty()
@@ -340,27 +388,7 @@ impl ScoreDatabase {
             // or counters. Retaining the evidence on history makes deletion and
             // cleanup recompute from surviving contributions, even after a later
             // source DB reports a worse value or no value at all.
-            tx.execute(
-                "UPDATE score_best SET bp = CASE WHEN ?6 THEN (
-                    SELECT MIN(CASE WHEN h.source_min_bp IS NULL THEN h.bp
-                        WHEN h.source_kind = 'Lr2' THEN h.source_min_bp
-                        ELSE MIN(h.bp, h.source_min_bp) END)
-                    FROM score_history AS h
-                    WHERE h.chart_sha256 = ?2 AND h.ln_policy = ?3
-                      AND h.double_option = ?4 AND h.rule_mode = ?5
-                      AND h.normal_best_eligible = 1
-                ) ELSE MIN(bp, ?1) END
-                 WHERE chart_sha256 = ?2 AND ln_policy = ?3
-                   AND double_option = ?4 AND rule_mode = ?5",
-                params![
-                    source_min_bp,
-                    hash_to_hex(&record.chart_sha256),
-                    record.ln_policy.as_str(),
-                    record.double_option.as_str(),
-                    record_rule_mode(record).as_str(),
-                    record.source_kind == ScoreSourceKind::Lr2,
-                ],
-            )?;
+            refresh_best_bp(tx, existing.history_id)?;
             corrected = true;
         }
         if device_changed {
@@ -454,21 +482,30 @@ impl ScoreDatabase {
             return Ok(0);
         }
         let tx = self.conn.transaction()?;
-        preserve_cleanup_aggregates(&tx, history_ids)?;
-        let affected = if has_counts(&tx, "chart")? {
+        let removed_history = Self::purge_history_in_transaction(&tx, history_ids)?;
+        tx.commit()?;
+        Ok(removed_history)
+    }
+
+    pub(super) fn purge_history_in_transaction(
+        tx: &rusqlite::Transaction<'_>,
+        history_ids: &[i64],
+    ) -> Result<u32> {
+        remember_import_keys(tx, history_ids)?;
+        preserve_cleanup_aggregates(tx, history_ids)?;
+        let affected = if has_counts(tx, "chart")? {
             tx.prepare("SELECT DISTINCT chart_sha256 FROM cleanup_removed")?
                 .query_map([], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         } else {
             Vec::new()
         };
-        let removed_history = delete_score_history_ids(&tx, history_ids)?;
-        rebuild_score_aggregates(&tx)?;
-        restore_cleanup_aggregates(&tx)?;
+        let removed_history = delete_score_history_ids(tx, history_ids)?;
+        rebuild_score_aggregates(tx)?;
+        restore_cleanup_aggregates(tx)?;
         for hash in affected {
-            refresh_chart_counts(&tx, &hash)?;
+            refresh_chart_counts(tx, &hash)?;
         }
-        tx.commit()?;
         Ok(removed_history)
     }
 
@@ -505,6 +542,13 @@ impl ScoreDatabase {
     ) -> Result<bool> {
         let tx = self.conn.transaction()?;
         let inserted = insert_score_history_source(&tx, score_history_id, source, true)?;
+        if inserted > 0 && source.key.source == "bmz_ir" {
+            tx.execute(
+                "INSERT OR IGNORE INTO surviving_ghost SELECT best_score_history_id,ghost
+                FROM score_best WHERE best_score_history_id=?1 AND ghost<>''",
+                [score_history_id],
+            )?;
+        }
         if inserted > 0 && has_counts(&tx, "chart")? {
             let hash: String = tx.query_row(
                 "SELECT chart_sha256 FROM score_history WHERE id = ?1",
@@ -522,11 +566,21 @@ impl ScoreDatabase {
         record: &ScoreRecord,
         source: &ScoreHistorySourceRecord,
     ) -> Result<ScoreSourceInsertOutcome> {
+        self.insert_downloaded_score(record, source, None)
+    }
+
+    pub(crate) fn insert_downloaded_score(
+        &mut self,
+        record: &ScoreRecord,
+        source: &ScoreHistorySourceRecord,
+        key: Option<&str>,
+    ) -> Result<ScoreSourceInsertOutcome> {
         if let Some(history_id) = self.score_history_id_for_source(&source.key)? {
             return Ok(ScoreSourceInsertOutcome::Duplicate { history_id });
         }
 
-        let tx = self.conn.transaction()?;
+        // IR downloads can overlap the same per-profile key count writer.
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let previous_best = previous_best_snapshot(
             &tx,
             ScoreKey::with_options(
@@ -548,6 +602,13 @@ impl ScoreDatabase {
             )?;
         }
         insert_score_history_ir_identity(&tx, history_id)?;
+        if let Some(key) = key
+            && record.source_kind != ScoreSourceKind::Local
+        {
+            tx.execute("UPDATE OR IGNORE score_history_ir_identity SET idempotency_key=?1
+                WHERE score_history_id=?2 AND EXISTS (SELECT 1 FROM imported_ir_keys WHERE idempotency_key=?1)",
+                params![key,history_id])?;
+        }
         upsert_score_best(&tx, record, history_id)?;
         update_player_stats(&tx, record)?;
         insert_score_history_source(&tx, history_id, source, false)?;

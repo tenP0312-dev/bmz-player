@@ -119,65 +119,23 @@ impl WinitApp {
         let Some(mut started) = self.play.active_play.take() else {
             return;
         };
-        let mut finished = match ending.finished.take() {
+        let mut finished = match ending.finished.take().or_else(|| started.running.finished.clone())
+        {
             Some(finished) => finished,
-            None if started.running.finished.is_some() => {
-                started.running.finished.clone().expect("checked above")
-            }
             None => {
-                let chart_length_ms = started.running.chart_length_ms;
                 let play_duration_ms = started.running.finish_play_duration_ms();
-                let played_at = now_unix_seconds();
-                let finish_mode = if self.play.active_course.is_some() {
-                    crate::screens::play_finish::FinishResultMode::CourseStage
-                } else {
-                    crate::screens::play_finish::FinishResultMode::Normal
-                };
-                let saved = crate::hand_camera_recording::save_with_space_retry(
-                    || {
-                        crate::screens::play_finish::finish_session_result_once(
-                            &mut started.running.finished,
-                            &mut self.boot.score_db,
-                            &mut self.boot.network_db,
-                            crate::screens::play_finish::FinishSessionResultOnceRequest {
-                                profile_paths: &self.boot.profile_paths,
-                                replay_config: &self.boot.profile_config.replay,
-                                ir_config: &self.boot.profile_config.ir,
-                                ir_privacy: Some(&started.running.ir_privacy),
-                                session: &started.running.gameplay,
-                                played_at,
-                                applied_arrange: &started.running.applied_arrange,
-                                source_ln_profile: started.running.source_ln_profile,
-                                chart_length_ms: Some(chart_length_ms),
-                                play_duration_ms: Some(play_duration_ms),
-                                effective_target: started.running.effective_target.as_ref(),
-                                target: started.running.target_option,
-                                score_key: started.running.score_key,
-                                practice_mode: started.running.practice_mode
-                                    || started.running.score_save_disabled,
-                                finish_mode,
-                            },
-                        )
+                match super::play_loop_flow::finish_terminal_play(
+                    &mut self.boot,
+                    &mut started.running,
+                    self.play.active_course.is_some(),
+                    play_duration_ms,
+                    |error, root| {
+                        crate::disk_space::failed_for_space(error, root)
+                            && (self.hand_camera_recording.discard_for_space()
+                                | self.ui.video_export.release_pending_hand_cameras())
                     },
-                    |error| {
-                        crate::disk_space::failed_for_space(
-                            error,
-                            &self.boot.profile_paths.root_dir,
-                        ) && (self.hand_camera_recording.discard_for_space()
-                            | self.ui.video_export.release_pending_hand_cameras())
-                    },
-                );
-                match saved {
-                    Ok(mut finished) => {
-                        finished.summary.skin_attempt = started.running.skin_attempt;
-                        finished.summary.graph = Arc::new(
-                            started
-                                .running
-                                .result_graph
-                                .snapshot_for_source(&started.running.gameplay),
-                        );
-                        finished
-                    }
+                ) {
+                    Ok(finished) => finished,
                     Err(error) => {
                         tracing::error!(%error, "failed to finish play session");
                         if let Some(chart_id) = self.play.last_started_chart_id {
@@ -287,7 +245,17 @@ impl WinitApp {
         if self.result.finished_play.is_some()
             && self.result.result_exit.is_none()
             && let Some(auto_exit_duration) = self.result_auto_exit_duration()
-            && self.result.result_scene_started_at.elapsed() >= auto_exit_duration
+            && {
+                let paused = !self.is_course_intermediate_result()
+                    && self.result.finished_course.is_none()
+                    && self.ui.egui.as_ref().is_some_and(|egui| egui.video_export_visible());
+                let elapsed = self.result.auto_exit_pause.elapsed(
+                    self.result.result_scene_started_at,
+                    Instant::now(),
+                    paused,
+                );
+                !paused && elapsed >= auto_exit_duration
+            }
         {
             // 中間リザルトは scene 時間経過で次の曲へ、それ以外は選曲へ戻る。
             let action = if self.is_course_intermediate_result() {

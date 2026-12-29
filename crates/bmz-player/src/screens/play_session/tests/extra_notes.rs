@@ -128,10 +128,12 @@ fn extra_notes_g_battle_keeps_opponent_display_and_judgement_unmodified() {
             s_random_scheme: SRandomScheme::default(),
             s_random_scheme_2p: None,
             h_random_threshold_ms: None,
+            lr2_read_version: Default::default(),
+            bmz_chart_modifiers: None,
         }),
         ..Default::default()
     };
-    let preloaded = preload_play_session_for_chart(&library, id, options, 1.0).unwrap();
+    let preloaded = preload_play_session_for_chart(&library, id, options).unwrap();
     let primary = preloaded.chart.lane_notes[..8].iter().map(Vec::len).sum::<usize>();
     let display = preloaded.chart.lane_notes[8..].iter().map(Vec::len).sum::<usize>();
     assert!(primary > base.chart.total_notes as usize);
@@ -188,7 +190,7 @@ fn extra_notes_dp_battle_duplicates_the_completed_sp_chart_including_hazards_and
                 ..Default::default()
             };
             let sp = load_transformed_chart_for_play(&library, id, &options).unwrap();
-            assert_eq!(sp.chart.metadata.key_mode, mode);
+            assert_eq!(sp.chart.layout_key_mode().raw(), mode);
             assert!(sp.extra_note_start_id.is_some());
             for double_option in [DoubleOption::Battle, DoubleOption::BattleAutoScratch] {
                 let battle = load_transformed_chart_for_play(

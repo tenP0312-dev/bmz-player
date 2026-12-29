@@ -3,6 +3,7 @@ use bmz_core::input::{InputDeviceKind, InputKind};
 use bmz_core::lane::Lane;
 use bmz_core::replay::ReplayEvent;
 use bmz_core::time::TimeUs;
+use bmz_gameplay::gauge::GaugeAutoShiftMode;
 use bmz_gameplay::result::PlayResult;
 use bmz_gameplay::score::ScoreState;
 use rusqlite::Connection;
@@ -54,6 +55,7 @@ fn store_play_result_writes_replay_and_score() {
         &result,
         StorePlayResultRequest {
             ir_privacy: Default::default(),
+            source_key_mode: None,
             judge_algorithm: JudgeAlgorithm::Duration,
             ln_policy: LnScorePolicy::ForceLn,
             double_option: DoubleOptionScoreBucket::Off,
@@ -62,11 +64,24 @@ fn store_play_result_writes_replay_and_score() {
             playtime_seconds: 0,
             random_seed: Some(77),
             gauge_option: String::new(),
+            // BEST CLEAR moved the ExHard start down to the Normal result gauge.
+            start_gauge: GaugeType::ExHard,
+            gauge_auto_shift: RecordedGaugeAutoShift {
+                mode: GaugeAutoShiftMode::BestClear,
+                bottom_shiftable_gauge: GaugeType::Easy,
+            },
+            assist_easy_equal_damage: true,
+            bmz_chart_modifiers: None,
             rule_mode: String::new(),
             assist_mask: 0,
             kaleid: Some(evidence.clone()),
             judge_window_rates: None,
+            configured_judge_window_rates: None,
             branch_decisions: Some(decisions.clone()),
+            ready_holds: Vec::new(),
+            late_batch_starts: Vec::new(),
+            input_grace: Vec::new(),
+            post_settlement_events: Vec::new(),
             replay_events: vec![ReplayEvent {
                 applied_after: None,
                 lane: Lane::Key1,
@@ -101,6 +116,7 @@ fn store_play_result_writes_replay_and_score() {
     assert!(root.join(&stored.replay_path).exists());
     let replay = crate::storage::replay::load_replay(&root.join(&stored.replay_path)).unwrap();
     assert_eq!(replay.branch_decisions, Some(decisions));
+    assert_eq!(replay.rule_mode, Some(bmz_gameplay::rule::RuleMode::Beatoraja));
     assert_eq!(replay.kaleid.as_ref(), Some(&evidence));
     assert_eq!(
         score_db.kaleid_evidence(stored.score_history_id).unwrap().as_ref(),
@@ -111,7 +127,18 @@ fn store_play_result_writes_replay_and_score() {
         crate::screens::play_session::SRandomScheme::Lm120HzV1
     );
     assert_eq!(replay.double_option(), DoubleOption::Flip);
-    assert_eq!(replay.recorded_gauge_type(), Some(result.gauge_type));
+    assert_eq!(result.gauge_type, GaugeType::Normal);
+    assert_eq!(replay.recorded_gauge_type(), Some(GaugeType::ExHard));
+    assert!(replay.assist_easy_equal_damage);
+    assert!(replay.player().assist_easy_equal_damage);
+    assert!(replay.supported_version());
+    assert_eq!(
+        replay.recorded_gauge_auto_shift(),
+        Some(RecordedGaugeAutoShift {
+            mode: GaugeAutoShiftMode::BestClear,
+            bottom_shiftable_gauge: GaugeType::Easy,
+        })
+    );
     assert_eq!(replay.player().judge_algorithm, Some(JudgeAlgorithm::Duration));
     assert!(!replay.input_excludes_start_margin);
     let slot_path = stored.slot_paths[0].as_ref().unwrap();
@@ -126,6 +153,38 @@ fn store_play_result_writes_replay_and_score() {
     );
 
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn replay_uses_the_recorded_rule_before_the_slot_and_keeps_old_files_unchanged() {
+    use crate::storage::replay::{load_replay, load_replay_slot, save_replay};
+    use crate::storage::score_db::ScoreKey;
+    use bmz_gameplay::rule::RuleMode;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (paths, mut db) = manual_replay_fixture(temp.path());
+    let config = ReplayConfig { auto_save: true, slot_rules: [ReplaySlotRule::Always; 4] };
+    for rule in [RuleMode::Beatoraja, RuleMode::Lr2Oraja, RuleMode::Dx, RuleMode::Lr2] {
+        let request = StorePlayResultRequest {
+            rule_mode: rule.as_str().to_owned(),
+            ..manual_replay_request(1700000070)
+        };
+        let result = play_result(false);
+        let stored = store_play_result(&mut db, &paths, &config, &result, request).unwrap();
+        let key = ScoreKey::new(result.chart_sha256, LnScorePolicy::ForceLn).with_rule_mode(rule);
+        let mut slot = db.replay_slot(key, 0).unwrap().unwrap();
+        let path = temp.path().join(stored.replay_path);
+        let mut file = load_replay(&path).unwrap();
+        assert_eq!(file.rule_mode, Some(rule));
+        slot.rule_mode = RuleMode::Dx;
+        assert_eq!(load_replay_slot(&path, &slot).unwrap().playback_rule(), Some(rule));
+        let legacy = temp.path().join(format!("old-{}.bmzreplay", rule.as_str()));
+        file.rule_mode = None;
+        save_replay(&legacy, &file).unwrap();
+        slot.rule_mode = rule;
+        assert_eq!(load_replay_slot(&legacy, &slot).unwrap().playback_rule(), Some(rule));
+        assert_eq!(load_replay(&legacy).unwrap().playback_rule(), None);
+    }
 }
 
 #[test]
@@ -156,6 +215,7 @@ fn store_play_result_skips_autoplay_replay_by_default() {
         &result,
         StorePlayResultRequest {
             ir_privacy: Default::default(),
+            source_key_mode: None,
             judge_algorithm: JudgeAlgorithm::Combo,
             ln_policy: LnScorePolicy::ForceLn,
             double_option: DoubleOptionScoreBucket::Off,
@@ -164,11 +224,20 @@ fn store_play_result_skips_autoplay_replay_by_default() {
             playtime_seconds: 0,
             random_seed: None,
             gauge_option: String::new(),
+            start_gauge: GaugeType::Normal,
+            gauge_auto_shift: Default::default(),
+            assist_easy_equal_damage: false,
+            bmz_chart_modifiers: None,
             rule_mode: String::new(),
             assist_mask: 0,
             kaleid: None,
             judge_window_rates: None,
+            configured_judge_window_rates: None,
             branch_decisions: None,
+            ready_holds: Vec::new(),
+            late_batch_starts: Vec::new(),
+            input_grace: Vec::new(),
+            post_settlement_events: Vec::new(),
             replay_events: Vec::new(),
             arrange: ArrangeOption::Normal,
             arrange_2p: ArrangeOption::Normal,
@@ -216,6 +285,7 @@ fn manual_replay_fixture(root: &std::path::Path) -> (ProfilePaths, ScoreDatabase
 fn manual_replay_request(played_at: i64) -> StorePlayResultRequest {
     StorePlayResultRequest {
         ir_privacy: Default::default(),
+        source_key_mode: None,
         judge_algorithm: JudgeAlgorithm::Combo,
         ln_policy: LnScorePolicy::ForceLn,
         double_option: DoubleOptionScoreBucket::Off,
@@ -224,11 +294,20 @@ fn manual_replay_request(played_at: i64) -> StorePlayResultRequest {
         playtime_seconds: 0,
         random_seed: Some(7),
         gauge_option: String::new(),
+        start_gauge: GaugeType::Normal,
+        gauge_auto_shift: Default::default(),
+        assist_easy_equal_damage: false,
+        bmz_chart_modifiers: None,
         rule_mode: String::new(),
         assist_mask: 0,
         kaleid: None,
         judge_window_rates: None,
+        configured_judge_window_rates: None,
         branch_decisions: None,
+        ready_holds: Vec::new(),
+        late_batch_starts: Vec::new(),
+        input_grace: Vec::new(),
+        post_settlement_events: Vec::new(),
         replay_events: vec![ReplayEvent {
             applied_after: None,
             lane: Lane::Key1,
@@ -257,6 +336,68 @@ fn manual_replay_request(played_at: i64) -> StorePlayResultRequest {
     }
 }
 
+#[test]
+fn replay_keeps_late_batches_at_the_same_scoring_time() {
+    let root = tempfile::tempdir().unwrap();
+    let (paths, mut db) = manual_replay_fixture(root.path());
+    let mut request = manual_replay_request(1);
+    let first = request.replay_events[0];
+    let late = |time| ReplayEvent { applied_after: Some(first.time), time: TimeUs(time), ..first };
+    let events = vec![first, late(8), late(6), late(7), late(5)];
+    request.replay_events = events.clone();
+    let post = vec![late(4), late(3), late(2)];
+    request.post_settlement_events = post.clone();
+    request.late_batch_starts = vec![2, 4, 5, 7];
+    let grace = vec![2, 5]
+        .into_iter()
+        .map(|input_count| bmz_core::replay::ReplayScorePosition {
+            time: TimeUs(first.time.0 - 1),
+            input_count,
+        })
+        .collect::<Vec<_>>();
+    request.input_grace = grace.clone();
+    let config = ReplayConfig {
+        auto_save: true,
+        slot_rules: crate::config::profile_config::default_slot_rules(),
+    };
+    let stored = store_play_result(&mut db, &paths, &config, &play_result(false), request).unwrap();
+    let replay =
+        crate::storage::replay::load_replay(&root.path().join(stored.replay_path)).unwrap();
+    let player = replay.player();
+    assert_eq!(player.events, events);
+    assert_eq!(player.late_batch_starts, [2, 4, 5, 7]);
+    assert_eq!(player.input_grace, grace);
+    assert_eq!(player.post_settlement_events, post);
+}
+
+#[test]
+fn post_settlement_inputs_keep_delivery_order_and_do_not_change_the_recorded_device() {
+    let root = tempfile::tempdir().unwrap();
+    let (paths, mut db) = manual_replay_fixture(root.path());
+    let mut request = manual_replay_request(1);
+    let primary = request.replay_events[0];
+    let press = |lane, time| ReplayEvent {
+        lane,
+        time: TimeUs(time),
+        device_kind: InputDeviceKind::Controller,
+        ..primary
+    };
+    let late = ReplayEvent { applied_after: Some(TimeUs(40)), ..press(Lane::Key4, 20) };
+    let first = press(Lane::Key3, 30);
+    let second = press(Lane::Key2, 30);
+    request.post_settlement_events = vec![late, first, second];
+    let config = ReplayConfig {
+        auto_save: true,
+        slot_rules: crate::config::profile_config::default_slot_rules(),
+    };
+    let stored = store_play_result(&mut db, &paths, &config, &play_result(false), request).unwrap();
+    let replay =
+        crate::storage::replay::load_replay(&root.path().join(stored.replay_path)).unwrap();
+    assert_eq!(replay.events, [primary]);
+    assert_eq!(replay.post_settlement_events, [first, second, late]);
+    assert_eq!(db.recent_history(1, 0).unwrap()[0].device_type, InputDeviceKind::Keyboard);
+}
+
 fn save_manual_slot(
     score_db: &mut ScoreDatabase,
     paths: &ProfilePaths,
@@ -274,6 +415,244 @@ fn save_manual_slot(
         bmz_gameplay::rule::RuleMode::Beatoraja,
         slot,
     )
+}
+
+#[test]
+fn lr2_battle_history_retains_each_attempt_independently_of_replay_saving() {
+    use crate::config::profile_config::{AssistLongNoteMode, AssistOptionConfig};
+    use crate::storage::replay::{RecordedBmzModifiers, SEED_SCHEME_BEATORAJA_24BIT_V1};
+    use bmz_core::key_mode::SourceKeyMode;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (paths, mut db) = manual_replay_fixture(temp.path());
+    for (played_at, source, first, second, scheme, flip, auto_save) in [
+        (
+            1,
+            SourceKeyMode::K5,
+            ArrangeOption::SRandom,
+            ArrangeOption::Random,
+            SRandomScheme::OpenLr2V1,
+            DoubleOption::Off,
+            false,
+        ),
+        (
+            2,
+            SourceKeyMode::K14,
+            ArrangeOption::Random,
+            ArrangeOption::SRandom,
+            SRandomScheme::Lm120HzV1,
+            DoubleOption::Flip,
+            true,
+        ),
+        (
+            3,
+            SourceKeyMode::K10,
+            ArrangeOption::SRandom,
+            ArrangeOption::SRandom,
+            SRandomScheme::Legacy40MsV1,
+            DoubleOption::Flip,
+            false,
+        ),
+        (
+            4,
+            SourceKeyMode::K9,
+            ArrangeOption::SRandom,
+            ArrangeOption::Normal,
+            SRandomScheme::OpenLr2V1,
+            DoubleOption::Off,
+            false,
+        ),
+        (
+            5,
+            SourceKeyMode::K14,
+            ArrangeOption::Mirror,
+            ArrangeOption::Random,
+            SRandomScheme::NoThresholdV1,
+            DoubleOption::Flip,
+            false,
+        ),
+    ] {
+        let modifiers = (source == SourceKeyMode::K9).then(|| {
+            RecordedBmzModifiers::capture(
+                AssistOptionConfig {
+                    long_note_mode: AssistLongNoteMode::AddLn,
+                    long_note_rate: 1.0,
+                    ..Default::default()
+                },
+                1024,
+            )
+        });
+        let request = StorePlayResultRequest {
+            source_key_mode: Some(source),
+            rule_mode: "Lr2".into(),
+            arrange: first,
+            arrange_2p: second,
+            applied_double_option: flip,
+            lr2_seed: Some(0),
+            seed_scheme: SEED_SCHEME_BEATORAJA_24BIT_V1.into(),
+            arrange_seed: Some(31),
+            arrange_seed_2p: source.is_double().then_some(79),
+            s_random_scheme: scheme,
+            s_random_scheme_2p: source.is_double().then_some(SRandomScheme::NoThresholdV1),
+            bms_random_choices: vec![1, 2],
+            bms_switch_choices: vec![3],
+            bmz_chart_modifiers: modifiers,
+            ..manual_replay_request(played_at)
+        };
+        let stored = store_play_result(
+            &mut db,
+            &paths,
+            &ReplayConfig { auto_save, slot_rules: [ReplaySlotRule::Always; 4] },
+            &play_result(false),
+            request,
+        )
+        .unwrap();
+        assert_eq!(!stored.replay_path.is_empty(), auto_save);
+        let (json, p1, p2, applied, bucket): (String, String, String, String, String) =
+            db.conn().query_row(
+                "SELECT l.layout_json, h.arrange, h.arrange_2p, h.applied_double_option, h.double_option
+                 FROM score_history h JOIN score_history_lr2_s_random l ON l.score_history_id=h.id
+                 WHERE h.id=?1",
+                [stored.score_history_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            ).unwrap();
+        let layout: Lr2BattleLayout = serde_json::from_str(&json).unwrap();
+        assert_eq!(layout.source_key_mode, source.raw());
+        assert_eq!(layout.lr2_seed, Some(0));
+        assert_eq!(layout.arrange_seed, Some(31));
+        assert_eq!(layout.arrange_seed_2p, source.is_double().then_some(79));
+        assert_eq!(layout.s_random_scheme, scheme.as_str());
+        assert_eq!(
+            layout.s_random_scheme_2p.as_deref(),
+            source.is_double().then_some("no_threshold_v1")
+        );
+        assert_eq!(layout.bms_random_choices, [1, 2]);
+        assert_eq!(layout.bms_switch_choices, [3]);
+        assert_eq!(layout.bmz_chart_modifiers, modifiers);
+        assert_eq!(p1, first.to_persistent_str());
+        assert_eq!(p2, second.to_persistent_str());
+        assert_eq!(applied, flip.to_persistent_str());
+        assert_eq!(bucket, DoubleOptionScoreBucket::Off.as_str());
+    }
+}
+
+#[test]
+fn fixed_lr2_history_requires_a_native_dp_flip() {
+    use bmz_core::key_mode::SourceKeyMode;
+
+    let mut request = StorePlayResultRequest {
+        source_key_mode: Some(SourceKeyMode::K10),
+        arrange: ArrangeOption::Normal,
+        arrange_2p: ArrangeOption::Mirror,
+        applied_double_option: DoubleOption::Flip,
+        ..manual_replay_request(1)
+    };
+    assert!(matches!(request.lr2_history_layout(), Some(Lr2HistoryLayout::Placement(_))));
+    request.applied_double_option = DoubleOption::Off;
+    assert!(request.lr2_history_layout().is_none());
+    request.applied_double_option = DoubleOption::Flip;
+    request.source_key_mode = Some(SourceKeyMode::K7);
+    assert!(request.lr2_history_layout().is_none());
+    request.source_key_mode = Some(SourceKeyMode::K14);
+    request.arrange_2p = ArrangeOption::RRandom;
+    assert!(request.lr2_history_layout().is_none());
+}
+
+#[test]
+fn lr2_s_random_history_is_atomic_and_does_not_backfill_old_scores() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    configure_connection(&conn).unwrap();
+    let before = SCORE_MIGRATIONS.partition_point(|m| m.version < 56);
+    run_migrations(&mut conn, &SCORE_MIGRATIONS[..before]).unwrap();
+    let mut db = ScoreDatabase::from_connection(conn);
+    let mut old = crate::storage::score_db::fixture_score_record(4, ClearType::Normal);
+    old.rule_mode = "Lr2".into();
+    old.arrange = "SRandom".into();
+    old.random_seed = Some(1);
+    let id = db.insert_score(&old).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO score_history_lr2_pms (score_history_id, lr2_seed) VALUES (?1, 313)",
+            [id],
+        )
+        .unwrap();
+    run_migrations(db.conn_mut(), SCORE_MIGRATIONS).unwrap();
+    let counts = |db: &ScoreDatabase| -> (i64, i64, i64) {
+        db.conn()
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM score_history),
+                    (SELECT COUNT(*) FROM score_history_lr2_pms WHERE lr2_seed=313),
+                    (SELECT COUNT(*) FROM score_history_lr2_s_random)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(counts(&db), (1, 1, 0));
+    db.conn()
+        .execute_batch(
+            "CREATE TRIGGER broken_layout BEFORE INSERT ON score_history_lr2_s_random
+         BEGIN SELECT RAISE(ABORT, 'simulated layout failure'); END;",
+        )
+        .unwrap();
+    let request = StorePlayResultRequest {
+        source_key_mode: Some(bmz_core::key_mode::SourceKeyMode::K7),
+        rule_mode: "Lr2".into(),
+        arrange: ArrangeOption::SRandom,
+        lr2_seed: Some(1),
+        ..manual_replay_request(2)
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let (paths, _) = manual_replay_fixture(temp.path());
+    let err = store_play_result(
+        &mut db,
+        &paths,
+        &ReplayConfig { auto_save: false, slot_rules: [ReplaySlotRule::Always; 4] },
+        &play_result(false),
+        request,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("simulated layout failure"), "{err:#}");
+    assert_eq!(counts(&db), (1, 1, 0));
+}
+
+#[test]
+fn freq_is_saved_with_scores_without_a_replay_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let (paths, mut db) = manual_replay_fixture(temp.path());
+    let config = ReplayConfig { auto_save: false, slot_rules: [ReplaySlotRule::Always; 4] };
+    let result = play_result(false);
+    for (played_at, freq_semitones, mode, expected) in [
+        (1, 7, StorePlayResultMode::Normal, Some(7)),
+        (2, 0, StorePlayResultMode::Normal, Some(0)),
+        (3, 7, StorePlayResultMode::CourseStage, Some(7)),
+        (4, 7, StorePlayResultMode::Normal, None),
+        (5, i8::MAX, StorePlayResultMode::Normal, Some(12)),
+    ] {
+        let stored = store_play_result(
+            &mut db,
+            &paths,
+            &config,
+            &result,
+            StorePlayResultRequest {
+                freq_semitones,
+                mode,
+                update_score: expected.is_some(),
+                ..manual_replay_request(played_at)
+            },
+        )
+        .unwrap();
+        assert_eq!(stored.score_history_id > 0, expected.is_some());
+        assert!(stored.replay_path.is_empty());
+        assert_eq!(
+            stored.pending_replay.map(|replay| replay.freq_semitones.unwrap_or(0)),
+            expected
+        );
+    }
+    assert!(!paths.replay_dir.exists());
+    let history = db.recent_history(10, 0).unwrap();
+    let freq: Vec<_> = history.iter().map(|row| (row.played_at, row.freq_semitones)).collect();
+    assert_eq!(freq, [(5, Some(12)), (3, Some(7)), (2, Some(0)), (1, Some(7))]);
 }
 
 #[test]
@@ -344,7 +723,20 @@ fn check_deferred_manual_save(config: ReplayConfig) {
     let temp = tempfile::tempdir().unwrap();
     let (paths, mut db) = manual_replay_fixture(temp.path());
     let result = play_result(false);
-    let request = manual_replay_request(1_700_000_071);
+    let mut request = manual_replay_request(1_700_000_071);
+    let held = bmz_core::replay::ReplayReadyHold {
+        lane: Lane::Key2,
+        alternate_scratch: false,
+        started_at: TimeUs(-10_000),
+        scratch_direction: None,
+    };
+    let shift = RecordedGaugeAutoShift {
+        mode: GaugeAutoShiftMode::HardToGroove,
+        bottom_shiftable_gauge: GaugeType::Easy,
+    };
+    request.ready_holds.push(held);
+    request.start_gauge = GaugeType::Hard;
+    request.gauge_auto_shift = shift;
     let mut stored = store_play_result(&mut db, &paths, &config, &result, request).unwrap();
     let key = super::super::score_db::ScoreKey::new(result.chart_sha256, LnScorePolicy::ForceLn);
     assert!(!stored.replay_save_failed);
@@ -372,6 +764,11 @@ fn check_deferred_manual_save(config: ReplayConfig) {
     )
     .unwrap();
     assert_eq!(replay.played_at, 1_700_000_071);
+    assert_eq!(replay.version, 9);
+    assert_eq!(replay.judge_revision, crate::storage::replay::REPLAY_JUDGE_REVISION);
+    assert_eq!(replay.player().ready_holds, [held]);
+    assert_eq!(replay.recorded_gauge_type(), Some(GaugeType::Hard));
+    assert_eq!(replay.recorded_gauge_auto_shift(), Some(shift));
     assert_eq!(replay.random_seed, Some(7));
     assert_eq!(replay.events.len(), 1);
     assert_eq!(replay.events[0].time, TimeUs(10));
@@ -471,6 +868,7 @@ fn manual_course_save_reuses_stage_save_and_rolls_back_incomplete_attempts() {
     let id = db
         .insert_played_course_score(
             &CourseScoreInsert {
+                freq_semitones: None,
                 course_hash: "manual".into(),
                 ln_policy: LnScorePolicy::ForceLn,
                 rule_mode: bmz_gameplay::rule::RuleMode::Beatoraja,
@@ -642,6 +1040,7 @@ fn store_play_result_saves_failed_replay_for_non_autoplay() {
         &result,
         StorePlayResultRequest {
             ir_privacy: Default::default(),
+            source_key_mode: None,
             judge_algorithm: JudgeAlgorithm::Combo,
             ln_policy: LnScorePolicy::ForceLn,
             double_option: DoubleOptionScoreBucket::Off,
@@ -650,11 +1049,20 @@ fn store_play_result_saves_failed_replay_for_non_autoplay() {
             playtime_seconds: 0,
             random_seed: None,
             gauge_option: String::new(),
+            start_gauge: GaugeType::Normal,
+            gauge_auto_shift: Default::default(),
+            assist_easy_equal_damage: false,
+            bmz_chart_modifiers: None,
             rule_mode: String::new(),
             assist_mask: 0,
             kaleid: None,
             judge_window_rates: None,
+            configured_judge_window_rates: None,
             branch_decisions: None,
+            ready_holds: Vec::new(),
+            late_batch_starts: Vec::new(),
+            input_grace: Vec::new(),
+            post_settlement_events: Vec::new(),
             replay_events: Vec::new(),
             arrange: ArrangeOption::Normal,
             arrange_2p: ArrangeOption::Normal,
@@ -712,6 +1120,7 @@ fn store_play_result_course_stage_updates_single_best_with_rounded_clear() {
         &result,
         StorePlayResultRequest {
             ir_privacy: Default::default(),
+            source_key_mode: None,
             judge_algorithm: JudgeAlgorithm::Combo,
             ln_policy: LnScorePolicy::ForceLn,
             double_option: DoubleOptionScoreBucket::Off,
@@ -720,11 +1129,20 @@ fn store_play_result_course_stage_updates_single_best_with_rounded_clear() {
             playtime_seconds: 0,
             random_seed: None,
             gauge_option: String::new(),
+            start_gauge: GaugeType::Normal,
+            gauge_auto_shift: Default::default(),
+            assist_easy_equal_damage: false,
+            bmz_chart_modifiers: None,
             rule_mode: String::new(),
             assist_mask: 0,
             kaleid: None,
             judge_window_rates: None,
+            configured_judge_window_rates: None,
             branch_decisions: None,
+            ready_holds: Vec::new(),
+            late_batch_starts: Vec::new(),
+            input_grace: Vec::new(),
+            post_settlement_events: Vec::new(),
             replay_events: Vec::new(),
             arrange: ArrangeOption::Normal,
             arrange_2p: ArrangeOption::Normal,
@@ -826,6 +1244,7 @@ fn store_play_result_keeps_score_and_previous_slot_when_replay_saving_fails() {
     let result = play_result(false);
     let request = |played_at| StorePlayResultRequest {
         ir_privacy: Default::default(),
+        source_key_mode: None,
         judge_algorithm: JudgeAlgorithm::Combo,
         ln_policy: LnScorePolicy::ForceLn,
         double_option: DoubleOptionScoreBucket::Off,
@@ -834,11 +1253,20 @@ fn store_play_result_keeps_score_and_previous_slot_when_replay_saving_fails() {
         playtime_seconds: 0,
         random_seed: None,
         gauge_option: String::new(),
+        start_gauge: GaugeType::Normal,
+        gauge_auto_shift: Default::default(),
+        assist_easy_equal_damage: false,
+        bmz_chart_modifiers: None,
         rule_mode: String::new(),
         assist_mask: 0,
         kaleid: None,
         judge_window_rates: None,
+        configured_judge_window_rates: None,
         branch_decisions: None,
+        ready_holds: Vec::new(),
+        late_batch_starts: Vec::new(),
+        input_grace: Vec::new(),
+        post_settlement_events: Vec::new(),
         replay_events: Vec::new(),
         arrange: ArrangeOption::Normal,
         arrange_2p: ArrangeOption::Normal,
@@ -941,6 +1369,7 @@ fn store_play_result_skips_slots_for_autoplay_when_disabled() {
         &result,
         StorePlayResultRequest {
             ir_privacy: Default::default(),
+            source_key_mode: None,
             judge_algorithm: JudgeAlgorithm::Combo,
             ln_policy: LnScorePolicy::ForceLn,
             double_option: DoubleOptionScoreBucket::Off,
@@ -949,11 +1378,20 @@ fn store_play_result_skips_slots_for_autoplay_when_disabled() {
             playtime_seconds: 0,
             random_seed: None,
             gauge_option: String::new(),
+            start_gauge: GaugeType::Normal,
+            gauge_auto_shift: Default::default(),
+            assist_easy_equal_damage: false,
+            bmz_chart_modifiers: None,
             rule_mode: String::new(),
             assist_mask: 0,
             kaleid: None,
             judge_window_rates: None,
+            configured_judge_window_rates: None,
             branch_decisions: None,
+            ready_holds: Vec::new(),
+            late_batch_starts: Vec::new(),
+            input_grace: Vec::new(),
+            post_settlement_events: Vec::new(),
             replay_events: Vec::new(),
             arrange: ArrangeOption::Normal,
             arrange_2p: ArrangeOption::Normal,

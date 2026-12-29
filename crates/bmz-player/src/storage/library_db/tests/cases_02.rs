@@ -317,6 +317,47 @@ fn list_failed_chart_files_returns_failures() {
 }
 
 #[test]
+fn reimport_matches_fresh_metadata_and_preserves_document_state() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    configure_connection(&conn).unwrap();
+    run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
+    let write = |path, chart: &PlayableChart| {
+        LibraryDatabase::write_chart_import(&conn, &record_for_chart(path, chart)).unwrap()
+    };
+    let path = "/songs/track.bms";
+    let old = write(path, &chart("original"));
+    conn.execute("UPDATE charts SET has_document = 1 WHERE id = ?1", [old.0]).unwrap();
+
+    let mut changed = chart("replacement");
+    changed.metadata.stage_file = "stage.png".into();
+    changed.metadata.preview_file = "preview.ogg".into();
+    changed.metadata.banner_file = "banner.bmp".into();
+    changed.metadata.backbmp_file = "back.jpg".into();
+    changed.metadata.has_bms_random = true;
+    changed.metadata.initial_bpm = 175.0;
+    let fresh = write("/songs/copy.bms", &changed);
+    assert_ne!(fresh.0, old.0);
+    assert_eq!(write(path, &changed), old);
+
+    let read = |id: i64| {
+        conn.query_row("SELECT * FROM charts WHERE id = ?1", [id], |row| {
+            let mut values = HashMap::new();
+            for name in row.as_ref().column_names() {
+                if name != "id" && name != "has_document" {
+                    values.insert(name.to_owned(), row.get::<_, rusqlite::types::Value>(name)?);
+                }
+            }
+            Ok((values, row.get::<_, Option<bool>>("has_document")?))
+        })
+        .unwrap()
+    };
+    let (fresh_fields, fresh_document) = read(fresh.0);
+    let (updated_fields, updated_document) = read(old.0);
+    assert_eq!(fresh_fields, updated_fields);
+    assert_eq!((fresh_document, updated_document), (None, Some(true)));
+}
+
+#[test]
 fn upsert_chart_import_updates_chart_in_place_when_content_changes() {
     let mut conn = Connection::open_in_memory().unwrap();
     configure_connection(&conn).unwrap();
@@ -402,7 +443,10 @@ fn library_migration_merges_windows_separator_variant_paths() {
         .execute_batch(
             "ALTER TABLE charts ADD COLUMN has_defined_hln INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE charts ADD COLUMN defined_hln_pairs INTEGER NOT NULL DEFAULT 0;
-        ALTER TABLE charts ADD COLUMN kaleid_json TEXT NOT NULL DEFAULT '{}';",
+        ALTER TABLE charts ADD COLUMN kaleid_json TEXT NOT NULL DEFAULT '{}';
+        ALTER TABLE charts ADD COLUMN judge_rank_kind TEXT;
+        ALTER TABLE charts ADD COLUMN lr2_rank INTEGER;
+        ALTER TABLE charts ADD COLUMN lr2_dsc INTEGER NOT NULL DEFAULT 0;",
         )
         .unwrap();
 
@@ -469,7 +513,10 @@ fn library_migration_merges_windows_separator_variant_paths() {
         .execute_batch(
             "ALTER TABLE charts DROP COLUMN has_defined_hln;
         ALTER TABLE charts DROP COLUMN defined_hln_pairs;
-        ALTER TABLE charts DROP COLUMN kaleid_json;",
+        ALTER TABLE charts DROP COLUMN kaleid_json;
+        ALTER TABLE charts DROP COLUMN judge_rank_kind;
+        ALTER TABLE charts DROP COLUMN lr2_rank;
+        ALTER TABLE charts DROP COLUMN lr2_dsc;",
         )
         .unwrap();
     run_migrations(db.conn_mut(), &LIBRARY_MIGRATIONS[migration_index..]).unwrap();
@@ -534,7 +581,10 @@ fn library_migration_removes_windows_extended_path_prefixes() {
         .execute_batch(
             "ALTER TABLE charts ADD COLUMN has_defined_hln INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE charts ADD COLUMN defined_hln_pairs INTEGER NOT NULL DEFAULT 0;
-        ALTER TABLE charts ADD COLUMN kaleid_json TEXT NOT NULL DEFAULT '{}';",
+        ALTER TABLE charts ADD COLUMN kaleid_json TEXT NOT NULL DEFAULT '{}';
+        ALTER TABLE charts ADD COLUMN judge_rank_kind TEXT;
+        ALTER TABLE charts ADD COLUMN lr2_rank INTEGER;
+        ALTER TABLE charts ADD COLUMN lr2_dsc INTEGER NOT NULL DEFAULT 0;",
         )
         .unwrap();
 
@@ -604,7 +654,10 @@ fn library_migration_removes_windows_extended_path_prefixes() {
         .execute_batch(
             "ALTER TABLE charts DROP COLUMN has_defined_hln;
         ALTER TABLE charts DROP COLUMN defined_hln_pairs;
-        ALTER TABLE charts DROP COLUMN kaleid_json;",
+        ALTER TABLE charts DROP COLUMN kaleid_json;
+        ALTER TABLE charts DROP COLUMN judge_rank_kind;
+        ALTER TABLE charts DROP COLUMN lr2_rank;
+        ALTER TABLE charts DROP COLUMN lr2_dsc;",
         )
         .unwrap();
     run_migrations(db.conn_mut(), &LIBRARY_MIGRATIONS[migration_index..]).unwrap();

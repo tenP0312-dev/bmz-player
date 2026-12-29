@@ -2,6 +2,164 @@ use super::*;
 use bmz_gameplay::judge::window::judge_windows_for_keymode_and_rule_mode;
 
 #[test]
+fn lr2_extreme_bpm_preserves_chart_times_and_allows_manual_stop() {
+    use bmz_gameplay::session::{PlayEndRequest, PlayState, advance_session_frame};
+    use bmz_render::chart_graph::note_graph_seconds;
+
+    for (bpm, channel, oversized) in [
+        ("0", "#00108:01", true),
+        ("0.0001", "#00108:01", true),
+        ("0", "", false),
+        ("120", "#00108:01", false),
+    ] {
+        let (path, db, id) = register_temp_bms(&format!(
+            "#PLAYER 1\n#TITLE Test\n#BPM 120\n#RANK 2\n#WAV01 k.wav\n#BPM01 {bpm}\n{channel}\n#00211:01\n#00318:01\n"
+        ));
+        let mut profile = ProfileConfig::new_default("default", "Default", 1);
+        profile.play.rule_mode = RuleMode::Lr2;
+        let options = PlaySessionOptions { rule_mode: RuleMode::Lr2, ..Default::default() };
+        let mut session = load_game_session_for_chart(&db, id, &profile, options).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(session.chart.total_notes, 2);
+        if !oversized {
+            assert_eq!(session.chart.end_time, TimeUs(6_000_000));
+            assert_eq!(note_graph_seconds(&session.chart), 7);
+            continue;
+        }
+        assert_eq!(session.chart.end_time.0 == i64::MAX, bpm == "0");
+        assert_eq!(note_graph_seconds(&session.chart), 0);
+        let cache =
+            crate::screens::play_snapshot::PlayRenderSnapshotCache::from_chart(&session.chart);
+        assert!(cache.play_note_graphs.notes.is_empty());
+        let mut audio = bmz_audio::queue::ScheduledSoundQueue::new();
+        session.audio_clock.pause_at(TimeUs(12_000_000));
+        advance_session_frame(&mut session, &mut audio);
+        assert_eq!(session.state, PlayState::Playing);
+        session.play_end.request(PlayEndRequest::ManualStop);
+        session.audio_clock.pause_at(TimeUs(12_001_000));
+        advance_session_frame(&mut session, &mut audio);
+        assert!(session.result_settled_at().is_some());
+    }
+}
+
+#[test]
+fn lr2_conditional_late_input_survives_replay_file_round_trip() {
+    use crate::storage::replay::{ReplayFile, ReplayInputs};
+    use bmz_core::input::{InputDeviceKind, InputEvent, InputKind, InputSource};
+    use bmz_core::judge::Judge;
+    use bmz_gameplay::session::advance_session_frame;
+
+    let (path, library_db, chart_id) = register_temp_bms(concat!(
+        "#TITLE Conditional Replay\n#BPM 120\n#WAV01 a.wav\n",
+        "#00002:1.50025\n#00013:0001\n#00102:0.0005\n",
+        "#CONDITIONAL 1\n#WHEN AUTO==0\n#00111:0001\n#DEFAULT\n#ENDCONDITIONAL\n",
+    ));
+    let mut profile = ProfileConfig::new_default("default", "Default", 1);
+    profile.play.rule_mode = RuleMode::Lr2;
+    let options = PlaySessionOptions { rule_mode: RuleMode::Lr2, ..Default::default() };
+    let mut live =
+        load_game_session_for_chart(&library_db, chart_id, &profile, options.clone()).unwrap();
+    assert_eq!(live.rule_mode, RuleMode::Lr2);
+    let mut audio = bmz_audio::queue::ScheduledSoundQueue::new();
+    let mut advance = |session: &mut GameSession, time: i64| {
+        session.audio_clock.pause_at(TimeUs(time));
+        advance_session_frame(session, &mut audio).judgements
+    };
+    let press = |lane, time| InputEvent {
+        lane,
+        kind: InputKind::Press,
+        time: TimeUs(time),
+        source: InputSource::Human,
+        device_kind: InputDeviceKind::Keyboard,
+        scratch_direction: None,
+    };
+    let mut live_judges = advance(&mut live, 0);
+    live.conditional.pending_inputs.push(press(Lane::Key2, 3_000_400));
+    live_judges.extend(advance(&mut live, 3_000_500));
+    assert_eq!(live.conditional.decisions[0].time, TimeUs(3_000_500));
+    assert_eq!(live.conditional.evaluations[0].score_position.unwrap().input_count, 1);
+    assert_eq!(live.chart.notes_for_lane(Lane::Key1)[0].time, TimeUs(3_001_000));
+    live.conditional.pending_inputs.push(press(Lane::Key1, 3_000_100));
+    live_judges.extend(advance(&mut live, 3_001_000));
+    live_judges.extend(advance(&mut live, 4_000_000));
+    assert_eq!(live.score.ex_score(), 2);
+    assert!(
+        live_judges.iter().any(|event| event.lane == Lane::Key1 && event.judge == Judge::PGreat)
+    );
+
+    let events = live.replay_recorder.events.clone();
+    assert_eq!(events.iter().map(|e| e.lane).collect::<Vec<_>>(), [Lane::Key2, Lane::Key1]);
+    assert_eq!(events[1].applied_after, Some(TimeUs(3_000_000)));
+    let evidence = bmz_chart::kaleid::KaleidPlayEvidence {
+        evaluations: live.conditional.evaluations.clone(),
+        branches: live.conditional.decisions.clone(),
+        ..Default::default()
+    };
+    let file = ReplayFile::new_with_policy(
+        [0; 32],
+        crate::ln_policy::LnScorePolicy::ForceLn,
+        crate::select_options::DoubleOptionScoreBucket::Off,
+        0,
+        None,
+        ArrangeOption::Normal,
+        ArrangeOption::Normal,
+        None,
+        None,
+        ReplayInputs { events: events.clone(), kaleid: Some(evidence), ..Default::default() },
+    )
+    .with_branch_decisions(Some(live.conditional.decisions.clone()));
+    let dir = tempfile::tempdir().unwrap();
+    let replay_path = dir.path().join("conditional.bmzreplay");
+    crate::storage::replay::save_replay(&replay_path, &file).unwrap();
+    let mut loaded = crate::storage::replay::load_replay(&replay_path).unwrap();
+    profile.play.show_replay_inputs = true;
+    for updates in [&[0, 4_000_000][..], &[0, 3_000_500, 3_000_800, 3_001_000, 4_000_000]] {
+        let mut replay = load_game_session_for_chart(
+            &library_db,
+            chart_id,
+            &profile,
+            PlaySessionOptions { replay_player: Some(loaded.player()), ..options.clone() },
+        )
+        .unwrap();
+        assert!(replay.conditional.decisions.is_empty());
+        let presses = replay.replay_player.as_ref().unwrap().display_presses.as_deref().unwrap();
+        assert_eq!(presses.len(), 2);
+        assert_eq!((presses[0].lane, presses[0].time), (Lane::Key1, TimeUs(3_000_100)));
+        assert!(matches!(presses[0].judgement, Some((Judge::PGreat, _))));
+        assert_eq!((presses[1].lane, presses[1].time), (Lane::Key2, TimeUs(3_000_400)));
+        assert_eq!(presses[1].judgement, None);
+        let replay_judges: Vec<_> = updates.iter().flat_map(|&t| advance(&mut replay, t)).collect();
+        assert_eq!(replay.conditional.decisions, live.conditional.decisions);
+        assert_eq!(replay.score.ex_score(), live.score.ex_score());
+        assert_eq!(
+            replay_judges.iter().map(|event| (event.lane, event.judge)).collect::<Vec<_>>(),
+            live_judges.iter().map(|event| (event.lane, event.judge)).collect::<Vec<_>>(),
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(loaded.events, events);
+
+    let mut seeking = loaded.player();
+    seeking.skip_before(TimeUs(3_000_200));
+    assert_eq!(seeking.next_index, 0);
+
+    // An older battle recording can also include an input from the display-only side.
+    loaded.events.insert(0, bmz_core::replay::ReplayEvent { lane: Lane::Key8, ..events[0] });
+    let position = loaded.kaleid.as_mut().unwrap().evaluations[0].score_position.as_mut().unwrap();
+    position.input_count += 1;
+    crate::screens::play_start::normalize_battle_replay_for_key_mode(
+        &mut loaded,
+        SourceKeyMode::K7,
+    )
+    .unwrap();
+    assert_eq!(loaded.events, events);
+    assert_eq!(
+        loaded.kaleid.unwrap().evaluations[0].score_position,
+        live.conditional.evaluations[0].score_position,
+    );
+}
+
+#[test]
 fn build_game_session_maps_profile_bga_expand() {
     let mut profile = ProfileConfig::new_default("default", "Default", 1);
 
@@ -239,19 +397,19 @@ fn build_game_session_scales_judge_windows_to_keep_practice_wall_time_fixed() {
     );
 
     assert_eq!(
-        double_speed.judge.window_set.note.pgreat_us,
-        normal.judge.window_set.note.pgreat_us * 2
+        double_speed.judge.core.window_set.note.pgreat_us,
+        normal.judge.core.window_set.note.pgreat_us * 2
     );
     assert_eq!(
-        double_speed.judge.window_set.note.bad_slow_us,
-        normal.judge.window_set.note.bad_slow_us * 2
+        double_speed.judge.core.window_set.note.bad_slow_us,
+        normal.judge.core.window_set.note.bad_slow_us * 2
     );
     assert_eq!(double_speed.base_judge_windows, normal.base_judge_windows);
 
     bmz_gameplay::session::sync_judge_windows(&mut double_speed, TimeUs(0));
     assert_eq!(
-        double_speed.judge.window_set.note.pgreat_us,
-        normal.judge.window_set.note.pgreat_us * 2
+        double_speed.judge.core.window_set.note.pgreat_us,
+        normal.judge.core.window_set.note.pgreat_us * 2
     );
 }
 
@@ -260,7 +418,7 @@ fn build_freq_replay_keeps_recorded_windows_after_viewing_speed_changes() {
     let profile = ProfileConfig::new_default("default", "Default", 1);
     for rate in [25, 100, 200, 300] {
         let mut source = chart();
-        source.metadata.key_mode = KeyMode::K7;
+        source.metadata.key_modes = PlayKeyModes::from_import(KeyMode::K7);
         source.lane_notes[Lane::Key1.index()].push(note(1, Lane::Key1, 1_000_000));
         source.total_notes = 1;
         let mut session = build_game_session(
@@ -293,6 +451,61 @@ fn build_freq_replay_keeps_recorded_windows_after_viewing_speed_changes() {
 }
 
 #[test]
+fn nonpositive_defexrank_results_are_revalidated_for_beatoraja_play() {
+    use bmz_chart::model::{JudgeRankKind, JudgeRankSpec};
+    let mut source = chart();
+    source.metadata.judge_rank_spec =
+        Some(JudgeRankSpec { kind: JudgeRankKind::DefExRank, value: 1 });
+    let rule = RuleMode::Beatoraja;
+    assert_eq!(
+        bmz_gameplay::judge::window::judge_rank_spec_to_percent_optional_for_rule_mode(
+            source.metadata.judge_rank_spec,
+            rule,
+        ),
+        0
+    );
+    assert_eq!(judge_percent_for_play(&source, None, TimeUs(0), rule), 100);
+    assert_eq!(judge_percent_for_play(&source, None, TimeUs(0), RuleMode::Lr2Oraja), 100);
+    // Java int multiplication can overflow before division.
+    source.metadata.judge_rank_spec.as_mut().unwrap().value = 30_000_000;
+    assert_eq!(judge_percent_for_play(&source, None, TimeUs(0), rule), 100);
+}
+
+#[test]
+fn old_replays_keep_the_pre_revision_seven_header_precedence() {
+    use bmz_chart::model::{JudgeRankKind, JudgeRankSpec};
+    let mut source = chart();
+    source.metadata.judge_rank_spec =
+        Some(JudgeRankSpec { kind: JudgeRankKind::BmsRank, value: 3 });
+    source.metadata.legacy_judge_rank_spec =
+        Some(JudgeRankSpec { kind: JudgeRankKind::DefExRank, value: 110 });
+    let mut file = crate::storage::replay::ReplayFile::new(
+        [0; 32],
+        1,
+        None,
+        ArrangeOption::Normal,
+        None,
+        None,
+        vec![],
+    );
+    let percent =
+        |replay| judge_percent_for_play(&source, Some(&replay), TimeUs(0), RuleMode::Beatoraja);
+    assert_eq!(percent(file.player()), 100);
+    file.judge_revision = 6;
+    assert_eq!(percent(file.player()), 82);
+    file.input_excludes_start_margin = true;
+    assert_eq!(percent(file.player()), 100);
+    // Old import discarded DEFEXRANK when the final raw header was malformed.
+    source.metadata.legacy_judge_rank_spec = None;
+    source.metadata.judge_rank_spec =
+        Some(JudgeRankSpec { kind: JudgeRankKind::DefExRank, value: 110 });
+    file.input_excludes_start_margin = false;
+    let old = file.player();
+    assert_eq!(judge_percent_for_play(&source, Some(&old), TimeUs(0), RuleMode::Beatoraja), 75);
+    assert_eq!(judge_percent_for_play(&source, None, TimeUs(0), RuleMode::Beatoraja), 82);
+}
+
+#[test]
 fn bmson_rank_indices_follow_rule_and_replay_origin() {
     use crate::storage::replay::{REPLAY_JUDGE_REVISION, ReplayFile};
     use bmz_chart::model::{ChartSourceFormat, JudgeRankKind, JudgeRankSpec};
@@ -315,11 +528,12 @@ fn bmson_rank_indices_follow_rule_and_replay_origin() {
         (KeyMode::K7, RuleMode::Lr2Oraja, [25, 50, 75, 100, 75]),
         (KeyMode::K7, RuleMode::Dx, [100; 5]),
     ] {
+        source.metadata.key_modes = PlayKeyModes::from_import(key_mode);
         for (value, expected) in (0..=4).zip(expected) {
             source.metadata.judge_rank_spec =
                 Some(JudgeRankSpec { value, kind: JudgeRankKind::BmsRank });
-            let percent =
-                |replay| judge_percent_for_play(&source, replay, TimeUs(0), key_mode, rule);
+            source.metadata.legacy_judge_rank_spec = source.metadata.judge_rank_spec;
+            let percent = |replay| judge_percent_for_play(&source, replay, TimeUs(0), rule);
             assert_eq!(percent(None), expected);
             assert_eq!(percent(Some(&new)), expected);
             assert_eq!(percent(Some(&imported)), expected);
@@ -327,6 +541,10 @@ fn bmson_rank_indices_follow_rule_and_replay_origin() {
             assert_eq!(percent(Some(&old)), legacy);
         }
     }
+    source.metadata.key_modes = PlayKeyModes::from_import(KeyMode::K7);
+    source.metadata.judge_rank_spec =
+        Some(JudgeRankSpec { value: 4, kind: JudgeRankKind::BmsRank });
+    source.metadata.legacy_judge_rank_spec = source.metadata.judge_rank_spec;
     let mut profile = ProfileConfig::new_default("default", "Default", 1);
     profile.play.rule_mode = RuleMode::Beatoraja;
     let build = |replay_player| {
@@ -335,18 +553,132 @@ fn bmson_rank_indices_follow_rule_and_replay_origin() {
             &profile,
             PlaySessionOptions { replay_player, ..Default::default() },
         );
-        let initial = session.judge.windows;
+        let initial = session.judge.core.windows;
         bmz_gameplay::session::sync_judge_windows(&mut session, TimeUs(1_000));
-        assert_eq!(session.judge.windows, initial);
+        assert_eq!(session.judge.core.windows, initial);
         initial
     };
     assert_eq!(build(None), build(Some(new)));
     assert_ne!(build(None), build(Some(old.clone())));
     source.metadata.source_format = ChartSourceFormat::Bms;
-    assert_eq!(
-        judge_percent_for_play(&source, Some(&old), TimeUs(0), KeyMode::K7, RuleMode::Beatoraja),
-        125
+    assert_eq!(judge_percent_for_play(&source, Some(&old), TimeUs(0), RuleMode::Beatoraja), 125);
+}
+
+pub(super) fn replay_opponent(player: ReplayPlayer) -> BattleOpponentOptions {
+    BattleOpponentOptions {
+        ghost: None,
+        replay_player: Some(player),
+        replay_judge_rate_percent: 100,
+        gauge: None,
+        arrange: ArrangeOption::Normal,
+        arrange_2p: ArrangeOption::Normal,
+        double_option: DoubleOption::Off,
+        arrange_seed: None,
+        arrange_seed_2p: None,
+        legacy_arrange_seed: false,
+        packed_seed: None,
+        lr2_seed: None,
+        bms_random_choices: None,
+        bms_switch_choices: None,
+        arrange_pattern: None,
+        s_random_scheme: SRandomScheme::default(),
+        s_random_scheme_2p: None,
+        h_random_threshold_ms: None,
+        lr2_read_version: Default::default(),
+        bmz_chart_modifiers: None,
+    }
+}
+
+#[test]
+fn expanded_judge_lamp_applies_only_to_the_recorded_play() {
+    use crate::screens::play_finish::play_result_from_session;
+    use bmz_gameplay::session::AssistLevel;
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    let source = Arc::new(chart());
+    for (recording, expected) in [
+        (Some(true), AssistLevel::Assist),
+        (Some(false), AssistLevel::LightAssist),
+        (None, AssistLevel::LightAssist),
+    ] {
+        let mut options = PlaySessionOptions::default();
+        options.assist_runtime.level = AssistLevel::LightAssist;
+        options.replay_player = recording.map(|recorded_judge_assist| ReplayPlayer {
+            recorded_judge_assist,
+            ..Default::default()
+        });
+        let mut play = build_game_session(source.clone(), &profile, options);
+        assert_eq!(play.assist.level, expected);
+        assert_eq!(
+            play.assist.effective_mask & crate::assist::EXPAND_JUDGE_MASK != 0,
+            recording == Some(true)
+        );
+        play.state = bmz_gameplay::session::PlayState::Finished;
+        play.gauge.set_initial_value(100.0);
+        let lamp = play_result_from_session(&play).clear_type;
+        assert_eq!(
+            lamp,
+            if recording == Some(true) {
+                bmz_core::clear::ClearType::AssistEasy
+            } else {
+                bmz_core::clear::ClearType::LightAssistEasy
+            }
+        );
+    }
+}
+
+#[test]
+fn beatoraja_damage_follows_each_replay_even_with_auto_shift_and_carry() {
+    use crate::storage::replay::{REPLAY_JUDGE_REVISION, ReplayFile};
+
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    let player = |revision| {
+        let mut replay =
+            ReplayFile::new([0; 32], 1, None, ArrangeOption::Normal, None, None, vec![]);
+        replay.judge_revision = revision;
+        replay.player()
+    };
+    let source = |key_mode| {
+        let mut source = chart();
+        source.metadata.key_modes = PlayKeyModes::from_import(key_mode);
+        source.metadata.total = Some(128.0);
+        source.total_notes = 1000;
+        Arc::new(source)
+    };
+    for key_mode in [KeyMode::K5, KeyMode::K10] {
+        for (revision, expected) in
+            [(None, 50.0), (Some(0), 10.0), (Some(8), 10.0), (Some(REPLAY_JUDGE_REVISION), 50.0)]
+        {
+            let mut session = build_game_session(
+                source(key_mode),
+                &profile,
+                PlaySessionOptions {
+                    gauge_override: Some(GaugeType::ExHard),
+                    gauge_auto_shift: GaugeAutoShiftMode::BestClear,
+                    initial_gauge_value: Some(60.0),
+                    replay_player: revision.map(player),
+                    ..Default::default()
+                },
+            );
+            session.gauge.apply_judge(bmz_core::judge::Judge::Bad, 1.0);
+            assert_eq!(session.gauge.selected, GaugeType::ExHard);
+            assert_eq!(session.gauge.current().value, expected, "{key_mode:?} {revision:?}");
+        }
+    }
+
+    let session = build_game_session(
+        source(KeyMode::K10),
+        &profile,
+        PlaySessionOptions {
+            session_mode: SessionMode::GBattle,
+            gauge_override: Some(GaugeType::ExHard),
+            battle_opponent: Some(replay_opponent(player(8))),
+            opponent_chart: Some(source(KeyMode::K5)),
+            ..Default::default()
+        },
     );
+    let opponent = session.opponent.independent.as_ref().unwrap();
+    assert_eq!(session.gauge.current().definition.values[3], -10.0);
+    assert_eq!(opponent.gauge.current().definition.values[3], -50.0);
 }
 
 #[test]
@@ -357,7 +689,7 @@ fn dx_pop_replays_use_the_recorded_judge_revision() {
     profile.play.rule_mode = RuleMode::Dx;
     let build = |key_mode, revision| {
         let mut source = chart();
-        source.metadata.key_mode = key_mode;
+        source.metadata.key_modes = PlayKeyModes::from_import(key_mode);
         let mut replay =
             ReplayFile::new([0; 32], 1, None, ArrangeOption::Normal, None, None, vec![]);
         replay.judge_revision = revision;
@@ -651,7 +983,6 @@ fn build_practice_session_preserves_preloaded_hsfix_and_rule_mode() {
         kind: TimingEventKind::BpmChange { bpm: 240.0 },
     });
     let options = PlaySessionOptions {
-        play_config_key_mode: Some(KeyMode::K7),
         session_mode: SessionMode::Practice,
         hs_fix: HsFixOption::MaxBpm,
         rule_mode: RuleMode::Lr2Oraja,
@@ -706,7 +1037,7 @@ fn practice_autosave_preserves_rule_dependent_gauges_across_rule_changes() {
             (2, None, KeyMode::K9, Lr2Oraja),
             (2, Some(GaugeProperty::Pms), KeyMode::K7, Dx),
         ] {
-            source.metadata.key_mode = key_mode;
+            source.metadata.key_modes = PlayKeyModes::from_import(key_mode);
             let saved = PracticeProperty {
                 format_version: version,
                 gauge_category: category,
@@ -716,7 +1047,7 @@ fn practice_autosave_preserves_rule_dependent_gauges_across_rule_changes() {
             save_practice_property(&paths, hash, &saved).unwrap();
             for mode in modes {
                 profile.play.rule_mode = mode;
-                let rules = PracticeRuleContext { rule_mode: mode, key_mode };
+                let rules = PracticeRuleContext::for_chart(mode, &source);
                 let loaded = load_practice_property(
                     &paths,
                     hash,
@@ -769,7 +1100,7 @@ fn practice_dx_preloaded_gauges_match_effective_rules_and_keep_fixed_scoring() {
             120,
         ),
         (
-            KeyMode::K9,
+            KeyMode::K7,
             KeyModeConversionConfig::SevenToNine,
             SevenToNineRuleMode::Keys7,
             KeyMode::K7,
@@ -777,7 +1108,7 @@ fn practice_dx_preloaded_gauges_match_effective_rules_and_keep_fixed_scoring() {
             100,
         ),
         (
-            KeyMode::K9,
+            KeyMode::K7,
             KeyModeConversionConfig::SevenToNine,
             SevenToNineRuleMode::Keys9,
             KeyMode::K9,
@@ -786,7 +1117,7 @@ fn practice_dx_preloaded_gauges_match_effective_rules_and_keep_fixed_scoring() {
         ),
     ] {
         let mut source = chart();
-        source.metadata.key_mode = key_mode;
+        source.metadata.key_modes = PlayKeyModes::from_import(key_mode);
         source.end_time = TimeUs(2_000_000);
         source.lane_notes[Lane::Key1.index()].push(note(1, Lane::Key1, 1_000_000));
         let options = PlaySessionOptions {
@@ -796,8 +1127,17 @@ fn practice_dx_preloaded_gauges_match_effective_rules_and_keep_fixed_scoring() {
             rule_mode: RuleMode::Dx,
             ..Default::default()
         };
-        let rules =
-            PracticeRuleContext::for_play_session(profile.play.rule_mode, key_mode, &options);
+        if conversion == KeyModeConversionConfig::SevenToNine {
+            assert!(seven_to_nine::convert(
+                &mut source,
+                Default::default(),
+                Default::default(),
+                seven_to_nine::ScratchTiming::Native(125),
+                conversion_rule,
+            ));
+            assert_eq!(source.layout_key_mode().raw(), KeyMode::K9);
+        }
+        let rules = PracticeRuleContext::for_chart(profile.play.rule_mode, &source);
         let mut property = PracticeProperty {
             start_gauge: 120,
             gauge_category: Some(GaugeProperty::FiveKeys),
@@ -805,7 +1145,7 @@ fn practice_dx_preloaded_gauges_match_effective_rules_and_keep_fixed_scoring() {
             total: Some(10.0),
             ..Default::default()
         };
-        assert_eq!(rules.key_mode, expected_mode);
+        assert_eq!(rules.key_mode.raw(), expected_mode);
         assert_eq!(rules.gauge_bounds(&property).initial, initial);
         assert_eq!(rules.gauge_bounds(&property).max, max);
         clamp_practice_property(&mut property, &source, rules);
@@ -818,12 +1158,12 @@ fn practice_dx_preloaded_gauges_match_effective_rules_and_keep_fixed_scoring() {
             options.clone(),
             Box::new(NullInputBackend),
         );
-        assert_eq!(prepared.session.primary_key_mode, rules.key_mode);
+        assert_eq!(prepared.session.key_modes().rule(), rules.key_mode);
         assert_eq!(prepared.session.gauge.current().value, max as f32);
         assert_eq!(prepared.session.gauge.current().definition.max, max as f32);
         assert_eq!(
             prepared.session.base_judge_windows,
-            judge_windows_for_keymode_and_rule_mode(expected_mode, RuleMode::Dx)
+            judge_windows_for_keymode_and_rule_mode(rules.key_mode, RuleMode::Dx)
         );
 
         property.judgerank = 400;
@@ -854,7 +1194,7 @@ fn practice_dx_start_keeps_pop_gauge_above_one_hundred_during_gas() {
     for mode in [GaugeAutoShiftMode::Off, GaugeAutoShiftMode::BestClear] {
         for gauge in PracticeGaugeType::VALUES {
             let mut source = chart();
-            source.metadata.key_mode = KeyMode::K9;
+            source.metadata.key_modes = PlayKeyModes::from_import(KeyMode::K9);
             let property = PracticeProperty { gauge, start_gauge: 120, ..Default::default() };
             let prepared = build_practice_prepared_from_preloaded(
                 preloaded_play_session(source),
@@ -963,21 +1303,25 @@ fn main_bpm_counts_only_taps_and_long_starts_with_positive_scroll() {
     bpm_chart.speed_events = vec![
         bmz_chart::model::SpeedEvent {
             tick: bmz_core::time::ChartTick(0),
+            sub_tick: 0,
             time: TimeUs(0),
             factor: 1.0,
         },
         bmz_chart::model::SpeedEvent {
             tick: bmz_core::time::ChartTick(1_000),
+            sub_tick: 0,
             time: TimeUs(1_000_000),
             factor: 2.0,
         },
         bmz_chart::model::SpeedEvent {
             tick: bmz_core::time::ChartTick(2_000),
+            sub_tick: 0,
             time: TimeUs(2_000_000),
             factor: 1.0,
         },
         bmz_chart::model::SpeedEvent {
             tick: bmz_core::time::ChartTick(3_000),
+            sub_tick: 0,
             time: TimeUs(3_000_000),
             factor: 1.0,
         },
@@ -1099,15 +1443,11 @@ fn expanded_g_battle_uses_the_source_key_mode_binding() {
         bounce_policy: Default::default(),
     });
     let mut expanded_chart = chart();
-    expanded_chart.metadata.key_mode = KeyMode::K14;
+    expand_opponent_for_test(&mut expanded_chart);
     let mut session = build_game_session_with_input_backend(
         Arc::new(expanded_chart),
         &profile,
-        PlaySessionOptions {
-            play_config_key_mode: Some(KeyMode::K7),
-            session_mode: SessionMode::GBattle,
-            ..PlaySessionOptions::default()
-        },
+        PlaySessionOptions { session_mode: SessionMode::GBattle, ..PlaySessionOptions::default() },
         Box::new(backend),
     );
     let ctx = InputTimingContext {
@@ -1157,6 +1497,168 @@ fn load_game_session_for_chart_imports_linked_file() {
 }
 
 #[test]
+fn practice_battle_keeps_the_opponents_lanes_and_scores_only_the_selected_section() {
+    use bmz_core::{input::InputKind, judge::Judge, replay::ReplayEvent};
+
+    let (path, db, id) = register_temp_bms(
+        "#TITLE Practice Battle\n#BPM 120\n#00019:01\n#00111:01\n#00133:01\n#00211:01\n",
+    );
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    let replay = replay_opponent(ReplayPlayer {
+        input_excludes_start_margin: true,
+        events: vec![ReplayEvent {
+            lane: Lane::Key1,
+            kind: InputKind::Press,
+            time: TimeUs(2_000_000),
+            applied_after: None,
+            device_kind: Default::default(),
+            scratch_direction: None,
+        }],
+        ..Default::default()
+    });
+    let auto = BattleOpponentOptions { replay_player: None, ..replay.clone() };
+    let ghost = BattleOpponentOptions {
+        ghost: Some(Arc::from([Judge::Poor, Judge::Great, Judge::PGreat])),
+        ..auto.clone()
+    };
+    for (opponent, expected_ex) in [(replay, 2), (auto, 2), (ghost, 1)] {
+        let has_replay = opponent.replay_player.is_some();
+        let has_ghost = opponent.ghost.is_some();
+        let options = PlaySessionOptions {
+            session_mode: SessionMode::Practice,
+            battle_opponent: Some(opponent),
+            ..Default::default()
+        };
+        let preloaded = preload_play_session_for_chart(&db, id, options.clone()).unwrap();
+        let start = preloaded.chart.notes_for_lane(Lane::Key1)[0].time;
+        let start_time_ms = (start.0 / 1_000) as u32;
+        let property = PracticeProperty {
+            start_time_ms,
+            end_time_ms: start_time_ms + 2_000,
+            arrange: ArrangeOption::Mirror,
+            arrange_2p: ArrangeOption::Mirror,
+            dp_flip: true,
+            ..Default::default()
+        };
+        let mut prepared = build_practice_prepared_from_preloaded(
+            preloaded.clone_loaded_resources(),
+            &profile,
+            &property,
+            options,
+            Box::new(NullInputBackend),
+        );
+        // Another round can select a different section of the same preload.
+        assert_eq!(preloaded.chart.total_notes, 3);
+        assert_eq!(preloaded.opponent_chart.as_ref().unwrap().total_notes, 3);
+        let session = &mut prepared.session;
+        let rival = session.opponent.independent.as_ref().expect("practice battle opponent");
+        assert_eq!(rival.replay_player.is_some(), has_replay);
+        assert_eq!(rival.ghost.is_some(), has_ghost);
+        assert_eq!(rival.autoplay.is_some(), !has_replay && !has_ghost);
+        if let Some(player) = &rival.replay_player {
+            assert_eq!(player.events[0].time, start);
+        }
+        assert_eq!(prepared.applied_arrange.double_option, DoubleOption::Off);
+        assert_eq!(session.chart.total_notes, 1);
+        assert_eq!(session.scored_total_notes, 1);
+        assert_eq!(rival.scored_total_notes, 1);
+        let displayed = rival.display_chart();
+        assert_eq!(displayed.layout_key_mode().raw(), KeyMode::K7);
+        assert!(displayed.notes_for_lane(Lane::Key7).is_empty());
+        assert_eq!(displayed.notes_for_lane(Lane::Key1).len(), 1);
+        assert_eq!(displayed.notes_for_lane(Lane::Key3)[0].kind, NoteKind::Invisible);
+        assert_eq!(session.chart.layout_key_mode().raw(), KeyMode::K14);
+        assert!(session.display_only_lane_mask[Lane::Key8.index()]);
+        for (chart, lane) in
+            [(&session.chart, Lane::Key7), (&session.chart, Lane::Key8), (displayed, Lane::Key1)]
+        {
+            assert!(
+                chart
+                    .notes_for_lane(lane)
+                    .iter()
+                    .any(|n| n.kind == NoteKind::Tap && n.time == start)
+            );
+        }
+        session.audio_clock.pause_at(TimeUs(start.0 + 500_000));
+        let mut audio = bmz_audio::queue::ScheduledSoundQueue::new();
+        bmz_gameplay::session::advance_session_frame(session, &mut audio);
+        assert_eq!(session.score.ex_score(), 0);
+        assert_eq!(session.opponent.independent.as_ref().unwrap().score.ex_score(), expected_ex);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn practice_battle_keeps_a_poor_ghost_after_an_empty_free_zone() {
+    use bmz_core::judge::Judge;
+
+    let (path, db, id) =
+        register_temp_bms("#TITLE Practice Ghost\n#BPM 120\n#001SF:01\n#00211:01\n");
+    let options = PlaySessionOptions {
+        session_mode: SessionMode::Practice,
+        battle_opponent: Some(BattleOpponentOptions {
+            replay_player: None,
+            ghost: Some(Arc::from([Judge::PGreat, Judge::Poor])),
+            ..replay_opponent(ReplayPlayer::default())
+        }),
+        ..Default::default()
+    };
+    let preloaded = preload_play_session_for_chart(&db, id, options.clone()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(preloaded.chart.total_notes, 2);
+    let mut prepared = build_practice_prepared_from_preloaded(
+        preloaded,
+        &ProfileConfig::new_default("default", "Default", 1),
+        &PracticeProperty { start_time_ms: 3000, end_time_ms: 5000, ..Default::default() },
+        options,
+        Box::new(NullInputBackend),
+    );
+    let session = &mut prepared.session;
+    session.audio_clock.pause_at(TimeUs(4_500_000));
+    bmz_gameplay::session::advance_session_frame(
+        session,
+        &mut bmz_audio::queue::ScheduledSoundQueue::new(),
+    );
+    let rival = session.opponent.independent.as_ref().unwrap();
+    assert!(rival.ghost.is_some());
+    assert!(rival.autoplay.is_none());
+    assert!(session.chart.metadata.free_zones.is_empty());
+    assert!(rival.chart.metadata.free_zones.is_empty());
+    assert_eq!(rival.scored_total_notes, 1);
+    assert_eq!(rival.score.ex_score(), 0);
+    assert_eq!(rival.score.past_notes, 1);
+}
+
+#[test]
+fn practice_battle_flip_only_swaps_the_players_own_dp_lanes() {
+    let (path, db, id) = register_temp_bms("#TITLE DP\n#BPM 120\n#00111:01\n#00129:01\n");
+    let options = PlaySessionOptions {
+        session_mode: SessionMode::Practice,
+        battle_opponent: Some(replay_opponent(ReplayPlayer::default())),
+        ..Default::default()
+    };
+    let preloaded = preload_play_session_for_chart(&db, id, options.clone()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let prepared = build_practice_prepared_from_preloaded(
+        preloaded,
+        &ProfileConfig::new_default("default", "Default", 1),
+        &PracticeProperty { dp_flip: true, ..Default::default() },
+        options,
+        Box::new(NullInputBackend),
+    );
+    let session = &prepared.session;
+    let rival = session.opponent.independent.as_ref().unwrap();
+    assert_eq!(prepared.applied_arrange.double_option, DoubleOption::Flip);
+    assert!(!session.display_only_lane_mask.iter().any(|&lane| lane));
+    for (chart, lanes) in
+        [(&session.chart, [Lane::Key7, Lane::Key8]), (&rival.chart, [Lane::Key1, Lane::Key14])]
+    {
+        assert_eq!(chart.total_notes, 2);
+        assert!(lanes.iter().all(|&lane| chart.notes_for_lane(lane).len() == 1));
+    }
+}
+
+#[test]
 fn normal_session_battle_target_preloads_an_expanded_opponent_chart() {
     let path = write_temp_bms(
         "\
@@ -1166,7 +1668,7 @@ fn normal_session_battle_target_preloads_an_expanded_opponent_chart() {
 ",
     );
     let imported = import_bms_chart(&path, None, true).unwrap();
-    assert_eq!(imported.chart.metadata.key_mode, KeyMode::K7);
+    assert_eq!(imported.chart.layout_key_mode().raw(), KeyMode::K7);
     let mut conn = Connection::open_in_memory().unwrap();
     configure_connection(&conn).unwrap();
     run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
@@ -1183,39 +1685,230 @@ fn normal_session_battle_target_preloads_an_expanded_opponent_chart() {
         .unwrap();
     let options = PlaySessionOptions {
         session_mode: SessionMode::Normal,
-        battle_opponent: Some(BattleOpponentOptions {
-            ghost: None,
-            replay_player: Some(ReplayPlayer::default()),
-            replay_judge_rate_percent: 100,
-            gauge: None,
-            arrange: ArrangeOption::Normal,
-            arrange_2p: ArrangeOption::Normal,
-            double_option: DoubleOption::Off,
-            arrange_seed: None,
-            arrange_seed_2p: None,
-            legacy_arrange_seed: false,
-            packed_seed: None,
-            lr2_seed: None,
-            bms_random_choices: None,
-            bms_switch_choices: None,
-            arrange_pattern: None,
-            s_random_scheme: SRandomScheme::default(),
-            s_random_scheme_2p: None,
-            h_random_threshold_ms: None,
-        }),
+        battle_opponent: Some(replay_opponent(ReplayPlayer::default())),
         ..PlaySessionOptions::default()
     };
 
-    let preloaded = preload_play_session_for_chart(&library_db, chart_id, options, 1.0).unwrap();
+    let preloaded = preload_play_session_for_chart(&library_db, chart_id, options).unwrap();
 
-    assert_eq!(preloaded.chart.metadata.key_mode, KeyMode::K14);
+    assert_eq!(preloaded.chart.layout_key_mode().raw(), KeyMode::K14);
     assert_eq!(preloaded.chart.total_notes, imported.chart.total_notes);
     assert_eq!(
-        preloaded.opponent_chart.as_ref().map(|chart| chart.metadata.key_mode),
+        preloaded.opponent_chart.as_ref().map(|chart| chart.layout_key_mode().raw()),
         Some(KeyMode::K7)
     );
 
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn direct_load_and_preload_share_the_applied_modes_and_scoring_lanes() {
+    let (path, db, id) = register_temp_bms("#TITLE Direct\n#BPM 120\n#00019:01\n");
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    for (options, rule, input, layout, total, display_only) in [
+        (
+            PlaySessionOptions { session_mode: SessionMode::GBattle, ..Default::default() },
+            KeyMode::K7,
+            KeyMode::K7,
+            KeyMode::K14,
+            1,
+            true,
+        ),
+        (
+            PlaySessionOptions {
+                battle_opponent: Some(replay_opponent(ReplayPlayer::default())),
+                ..Default::default()
+            },
+            KeyMode::K7,
+            KeyMode::K7,
+            KeyMode::K14,
+            1,
+            true,
+        ),
+        (
+            PlaySessionOptions { double_option: DoubleOption::Battle, ..Default::default() },
+            KeyMode::K14,
+            KeyMode::K14,
+            KeyMode::K14,
+            2,
+            false,
+        ),
+        (
+            PlaySessionOptions {
+                key_mode_conversion: KeyModeConversionConfig::SevenToNine,
+                seven_to_nine_rule_mode: SevenToNineRuleMode::Keys7,
+                ..Default::default()
+            },
+            KeyMode::K7,
+            KeyMode::K9,
+            KeyMode::K9,
+            1,
+            false,
+        ),
+    ] {
+        let direct = load_game_session_for_chart(&db, id, &profile, options.clone()).unwrap();
+        let prepared = load_prepared_play_session_for_chart(&db, id, &profile, options).unwrap();
+        for session in [&direct, &prepared.session] {
+            let modes = session.key_modes();
+            assert_eq!(modes.source().raw(), KeyMode::K7);
+            assert_eq!(
+                (modes.rule().raw(), modes.input().raw(), modes.layout().raw()),
+                (rule, input, layout)
+            );
+            assert_eq!(session.scored_total_notes, total);
+            assert_eq!(session.display_only_lane_mask[Lane::Key14.index()], display_only);
+            assert_eq!(session.replay_lane_projection.is_some(), input == KeyMode::K9);
+        }
+        assert_eq!(direct.key_modes(), prepared.session.key_modes());
+        assert_eq!(
+            direct.opponent.independent.is_some(),
+            prepared.session.opponent.independent.is_some()
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn g_battle_loading_keeps_the_primary_mode_after_merging_the_prepared_attempt() {
+    let (path, db, id) = register_temp_bms("#TITLE Loading\n#BPM 120\n#00019:01\n");
+    for with_opponent in [false, true] {
+        let options = PlaySessionOptions {
+            session_mode: SessionMode::GBattle,
+            battle_opponent: with_opponent.then(|| replay_opponent(ReplayPlayer::default())),
+            ..Default::default()
+        };
+        let prepared = prepare_play_chart(&db, id, &options, false).unwrap();
+        let mut snapshot = bmz_render::snapshot::RenderSnapshot::default();
+        crate::screens::play_snapshot::apply_prepared_chart_to_render_snapshot(
+            &mut snapshot,
+            &prepared.chart,
+            &prepared.render_snapshot_cache,
+            prepared.score_key.rule_mode,
+        );
+        snapshot.skin_attempt.merge_known(prepared.skin_attempt);
+        assert_eq!(prepared.chart.source_key_mode().raw(), KeyMode::K7);
+        assert_eq!(prepared.chart.layout_key_mode().raw(), KeyMode::K14);
+        assert!(prepared.chart.metadata.key_modes.has_display_only_opponent());
+        assert_eq!(prepared.chart.metadata.source_note_counts.unwrap().total, 1);
+        assert_eq!(snapshot.layout_key_mode().raw(), KeyMode::K14);
+        assert_eq!(snapshot.skin_attempt.keys.effective_key_mode(), Some(KeyMode::K7));
+        assert_eq!(snapshot.total_notes, 1);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn g_battle_queues_the_primary_chart_for_all_ir_providers() {
+    use crate::config::profile_config::{IrProviderConfig, IrSendPolicyConfig};
+    use crate::screens::play_finish::{
+        FinishResultMode, FinishSessionResultRequest, finish_session_result,
+    };
+
+    for (channel, source, display, with_opponent, arrange, label) in [
+        ("11", KeyMode::K5, KeyMode::K10, false, ArrangeOption::Random, "random"),
+        ("19", KeyMode::K7, KeyMode::K14, true, ArrangeOption::Random, "random"),
+        ("19", KeyMode::K7, KeyMode::K14, false, ArrangeOption::SRandom, "s-random"),
+    ] {
+        let (path, db, id) = register_temp_bms(&format!(
+            "#TITLE G Battle IR\n#BPM 120\n#LNOBJ ZZ\n#000{channel}:01ZZ\n#001D2:01\n"
+        ));
+        let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+        let mut boot = data.boot();
+        let profile = &mut boot.profile_config;
+        profile.ir.providers = vec![
+            IrProviderConfig::bmz_ir(),
+            IrProviderConfig::bms_ir(),
+            IrProviderConfig::rian_ir(),
+        ];
+        profile.replay.auto_save = true;
+        for provider in &mut profile.ir.providers {
+            provider.enabled = true;
+            provider.provider_key = provider.provider.clone();
+            provider.account_id = "test".into();
+            provider.send_policy = IrSendPolicyConfig::Always;
+        }
+        let mut prepared = load_prepared_play_session_for_chart(
+            &db,
+            id,
+            profile,
+            PlaySessionOptions {
+                session_mode: SessionMode::GBattle,
+                arrange,
+                arrange_seed: Some(321),
+                battle_opponent: with_opponent.then(|| replay_opponent(ReplayPlayer::default())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(prepared.session.chart.layout_key_mode().raw(), display);
+        assert_eq!(prepared.session.key_modes().rule().raw(), source);
+        prepared.session.state = bmz_gameplay::session::PlayState::Finished;
+        prepared.session.score.judges.fast_pgreat = 1;
+        prepared.session.score.past_notes = 1;
+        let finished = finish_session_result(
+            &mut boot.score_db,
+            &mut boot.network_db,
+            FinishSessionResultRequest {
+                ir_privacy: None,
+                profile_paths: &boot.profile_paths,
+                replay_config: &profile.replay,
+                ir_config: &profile.ir,
+                session: &prepared.session,
+                source_ln_profile: prepared.source_ln_profile,
+                chart_length_ms: None,
+                play_duration_ms: None,
+                played_at: 100,
+                applied_arrange: &prepared.applied_arrange,
+                target_ex_score: None,
+                score_key: prepared.score_key,
+                practice_mode: false,
+                finish_mode: FinishResultMode::Normal,
+            },
+        )
+        .unwrap();
+        assert_eq!(finished.applied_arrange.arrange_2p, ArrangeOption::Normal);
+        assert_eq!(finished.applied_arrange.seed_2p, None);
+        assert_eq!(finished.applied_arrange.s_random_scheme_2p, None);
+        let stored = &finished.stored;
+        let history: (i64, String) = boot
+            .score_db
+            .conn()
+            .query_row(
+                "SELECT random_seed, arrange_2p FROM score_history WHERE id = ?1",
+                [stored.score_history_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(history, (321, ArrangeOption::Normal.to_persistent_str().to_owned()));
+        let replay = crate::storage::replay::load_replay(
+            &boot.profile_paths.root_dir.join(&stored.replay_path),
+        )
+        .unwrap();
+        assert_eq!(replay.arrange_seed, Some(321));
+        assert_eq!(replay.random_seed, Some(321));
+        assert!(replay.s_random_scheme_2p.is_empty());
+        assert_eq!(replay.arrange_seed_2p, None);
+        assert_eq!(replay.arrange_2p_option(), ArrangeOption::Normal);
+        let jobs = boot.network_db.pending_ir_score_jobs(100, 10).unwrap();
+        assert_eq!(jobs.len(), 3);
+        for job in jobs {
+            let payload: crate::ir::types::IrScoreSubmission =
+                serde_json::from_str(&job.payload_json).unwrap();
+            assert_eq!(payload.chart.mode, source.as_str(), "{}", job.provider);
+            assert_eq!(payload.rule.key_mode, source.as_str());
+            assert_eq!(payload.rule.play_mode, "single");
+            assert_eq!(payload.play_options["double_option"], "off");
+            assert_eq!(payload.play_options["arrange_1p"], label);
+            assert_eq!(payload.play_options["arrange_2p"], "normal");
+            assert_eq!(payload.play_options["seed"], "321");
+            assert_eq!(payload.play_options["random_seed"], "321");
+            assert_eq!(payload.chart.notes.ln, 1);
+            assert_eq!(payload.chart.notes.mine, 1);
+            assert_eq!(payload.chart.notes.total, 1);
+            assert_eq!(payload.result.notes, 1);
+        }
+    }
 }
 
 #[test]
@@ -1250,9 +1943,9 @@ fn g_battle_presents_the_primary_final_arrangement_on_both_sides() {
         ..PlaySessionOptions::default()
     };
 
-    let preloaded = preload_play_session_for_chart(&library_db, chart_id, options, 1.0).unwrap();
+    let preloaded = preload_play_session_for_chart(&library_db, chart_id, options).unwrap();
 
-    assert_eq!(preloaded.chart.metadata.key_mode, KeyMode::K14);
+    assert_eq!(preloaded.chart.layout_key_mode().raw(), KeyMode::K14);
     assert_eq!(preloaded.applied_arrange.arrange_2p, ArrangeOption::Mirror);
     assert_eq!(preloaded.chart.lane_notes[Lane::Key7.index()].len(), 1);
     assert_eq!(preloaded.chart.lane_notes[Lane::Key14.index()].len(), 1);
@@ -1296,30 +1989,11 @@ fn g_battle_target_replay_judges_its_chart_but_displays_primary_arrangement() {
     let options = PlaySessionOptions {
         session_mode: SessionMode::GBattle,
         arrange: ArrangeOption::Mirror,
-        battle_opponent: Some(BattleOpponentOptions {
-            ghost: None,
-            replay_player: Some(ReplayPlayer::default()),
-            replay_judge_rate_percent: 100,
-            gauge: None,
-            arrange: ArrangeOption::Normal,
-            arrange_2p: ArrangeOption::Normal,
-            double_option: DoubleOption::Off,
-            arrange_seed: None,
-            arrange_seed_2p: None,
-            legacy_arrange_seed: false,
-            packed_seed: None,
-            lr2_seed: None,
-            bms_random_choices: None,
-            bms_switch_choices: None,
-            arrange_pattern: None,
-            s_random_scheme: SRandomScheme::default(),
-            s_random_scheme_2p: None,
-            h_random_threshold_ms: None,
-        }),
+        battle_opponent: Some(replay_opponent(ReplayPlayer::default())),
         ..PlaySessionOptions::default()
     };
 
-    let preloaded = preload_play_session_for_chart(&library_db, chart_id, options, 1.0).unwrap();
+    let preloaded = preload_play_session_for_chart(&library_db, chart_id, options).unwrap();
 
     assert_eq!(preloaded.chart.lane_notes[Lane::Key7.index()].len(), 1);
     assert_eq!(preloaded.chart.lane_notes[Lane::Key14.index()].len(), 1);
@@ -1362,7 +2036,7 @@ fn g_battle_seed_target_from_a_d_battle_row_places_the_opponent_with_its_p1_seed
 ",
     );
     let imported = import_bms_chart(&path, None, true).unwrap();
-    assert_eq!(imported.chart.metadata.key_mode, KeyMode::K7);
+    assert_eq!(imported.chart.layout_key_mode().raw(), KeyMode::K7);
     let mut conn = Connection::open_in_memory().unwrap();
     configure_connection(&conn).unwrap();
     run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
@@ -1394,7 +2068,6 @@ fn g_battle_seed_target_from_a_d_battle_row_places_the_opponent_with_its_p1_seed
             arrange_seed: Some(p1_seed),
             ..PlaySessionOptions::default()
         },
-        1.0,
     )
     .unwrap();
     assert_ne!(key_times(&rival.chart), key_times(&imported.chart));
@@ -1424,10 +2097,10 @@ fn g_battle_seed_target_from_a_d_battle_row_places_the_opponent_with_its_p1_seed
             ..Default::default()
         },
     );
-    let preloaded = preload_play_session_for_chart(&library_db, chart_id, options, 1.0).unwrap();
+    let preloaded = preload_play_session_for_chart(&library_db, chart_id, options).unwrap();
 
     let opponent = preloaded.opponent_chart.as_ref().expect("opponent chart");
-    assert_eq!(opponent.metadata.key_mode, KeyMode::K7);
+    assert_eq!(opponent.layout_key_mode().raw(), KeyMode::K7);
     assert_eq!(key_times(opponent), key_times(&rival.chart));
 
     std::fs::remove_file(path).unwrap();
@@ -1538,7 +2211,7 @@ fn load_transformed_chart_marks_beatoraja_arrange_assists() {
     std::fs::remove_file(path).unwrap();
 }
 
-fn register_temp_bms(body: &str) -> (std::path::PathBuf, LibraryDatabase, i64) {
+pub(super) fn register_temp_bms(body: &str) -> (std::path::PathBuf, LibraryDatabase, i64) {
     let path = write_temp_bms(body);
     let imported = import_bms_chart(&path, None, true).unwrap();
     let mut conn = Connection::open_in_memory().unwrap();
@@ -1805,8 +2478,8 @@ fn load_transformed_chart_applies_only_compatible_key_mode_conversions() {
     );
     let seven_key = import_bms_chart(&seven_key_path, None, true).unwrap();
     let five_key = import_bms_chart(&five_key_path, None, true).unwrap();
-    assert_eq!(seven_key.chart.metadata.key_mode, KeyMode::K7);
-    assert_eq!(five_key.chart.metadata.key_mode, KeyMode::K5);
+    assert_eq!(seven_key.chart.layout_key_mode().raw(), KeyMode::K7);
+    assert_eq!(five_key.chart.layout_key_mode().raw(), KeyMode::K5);
 
     let mut conn = Connection::open_in_memory().unwrap();
     configure_connection(&conn).unwrap();
@@ -1837,11 +2510,19 @@ fn load_transformed_chart_applies_only_compatible_key_mode_conversions() {
         (KeyModeConversionConfig::SpToDp, KeyMode::K14),
         (KeyModeConversionConfig::SevenToNine, KeyMode::K9),
         (KeyModeConversionConfig::SevenToSix, KeyMode::K6),
+        (KeyModeConversionConfig::SevenToEight, KeyMode::K8),
     ] {
         let options = PlaySessionOptions { key_mode_conversion: conversion, ..Default::default() };
         let transformed =
             load_transformed_chart_for_play(&library_db, seven_key_id, &options).unwrap();
-        assert_eq!(transformed.chart.metadata.key_mode, target);
+        assert_eq!(transformed.chart.source_key_mode(), seven_key.chart.source_key_mode());
+        assert_eq!(transformed.chart.layout_key_mode().raw(), target);
+        assert_eq!(transformed.chart.metadata.key_modes.input().raw(), target);
+        assert_eq!(
+            transformed.chart.metadata.key_modes.rule().raw(),
+            if target == KeyMode::K9 { KeyMode::K7 } else { target }
+        );
+        assert_eq!(transformed.chart.metadata.source_note_counts.unwrap().total, 7);
         assert_eq!(transformed.applied_arrange.key_mode_conversion, conversion);
         assert_eq!(
             transformed.score_save_disabled,
@@ -1856,7 +2537,9 @@ fn load_transformed_chart_applies_only_compatible_key_mode_conversions() {
     };
     let transformed =
         load_transformed_chart_for_play(&library_db, seven_key_id, &nine_key_rules).unwrap();
-    assert_eq!(transformed.chart.metadata.key_mode, KeyMode::K9);
+    assert_eq!(transformed.chart.source_key_mode().raw(), KeyMode::K7);
+    assert_eq!(transformed.chart.layout_key_mode().raw(), KeyMode::K9);
+    assert_eq!(transformed.chart.metadata.key_modes.rule().raw(), KeyMode::K9);
     assert!(transformed.score_save_disabled);
 
     let incompatible = PlaySessionOptions {
@@ -1865,7 +2548,9 @@ fn load_transformed_chart_applies_only_compatible_key_mode_conversions() {
     };
     let transformed =
         load_transformed_chart_for_play(&library_db, five_key_id, &incompatible).unwrap();
-    assert_eq!(transformed.chart.metadata.key_mode, KeyMode::K5);
+    assert_eq!(transformed.chart.layout_key_mode().raw(), KeyMode::K5);
+    assert_eq!(transformed.chart.metadata.key_modes, five_key.chart.metadata.key_modes);
+    assert!(transformed.chart.metadata.source_note_counts.is_none());
     assert_eq!(transformed.applied_arrange.key_mode_conversion, KeyModeConversionConfig::Off);
     assert!(!transformed.score_save_disabled);
 
@@ -1913,7 +2598,7 @@ fn load_game_session_counts_cn_ends_from_source_chart() {
         )
         .unwrap();
     let source_chart = load_source_chart_for_chart(&library_db, chart_id, None).unwrap();
-    assert_eq!(source_chart.metadata.key_mode, KeyMode::K5);
+    assert_eq!(source_chart.layout_key_mode().raw(), KeyMode::K5);
     assert_eq!(source_chart.identity.file_sha256, imported.chart.identity.file_sha256);
     assert_eq!(
         scored_note_count_for_chart(&library_db, chart_id, &PlaySessionOptions::default()).unwrap(),
@@ -2040,7 +2725,6 @@ fn preload_reports_prepared_chart_before_audio_progress() {
             arrange_seed: Some(42),
             ..Default::default()
         },
-        1.0,
         |chart| {
             *reported_chart.borrow_mut() = Some(chart.clone());
         },
@@ -2065,7 +2749,6 @@ fn preload_reports_prepared_chart_before_audio_progress() {
         &reported_chart.chart,
         &reported_chart.render_snapshot_cache,
         reported_chart.score_key.rule_mode,
-        false,
     );
     assert_eq!(snapshot.total_notes, 1);
     assert!(!snapshot.judge_graph_density.is_empty());
@@ -2076,7 +2759,49 @@ fn preload_reports_prepared_chart_before_audio_progress() {
 }
 
 #[test]
-fn cached_chart_normalization_uses_profile_output_gain() {
+fn play_and_practice_apply_the_current_volume_and_limiter_after_preload() {
+    let analysis = LoudnessAnalysis { loudness_lufs: -5.0, short_term_lufs: -3.0, peak_abs: 2.0 };
+    let loaded = play_normalization_gain_for_analysis(analysis);
+    let mut profile = ProfileConfig::new_default("default", "Default", 1);
+    profile.audio_mix.master_volume = 80;
+    profile.audio_mix.key_volume = 80;
+    profile.audio_mix.bgm_volume = 60;
+    assert!(loaded < 1.0);
+    for enabled in [true, false] {
+        profile.audio_mix.normalize_chart_volume = enabled;
+        for mode in [SessionMode::Normal, SessionMode::Practice] {
+            let mut preloaded = preloaded_play_session(chart());
+            preloaded.chart_normalization_gain = loaded;
+            preloaded.audio.set_chart_limiter_enabled(!enabled);
+            let options = PlaySessionOptions { session_mode: mode, ..Default::default() };
+            let prepared = if mode.is_practice() {
+                build_practice_prepared_from_preloaded(
+                    preloaded,
+                    &profile,
+                    &PracticeProperty::default(),
+                    options,
+                    Box::new(NullInputBackend),
+                )
+            } else {
+                build_prepared_play_session_from_preloaded(
+                    preloaded,
+                    &profile,
+                    options,
+                    Box::new(NullInputBackend),
+                )
+            };
+            assert_eq!(prepared.audio.chart_limiter_enabled(), enabled);
+            let mix = prepared.session.audio_mix;
+            assert_eq!(mix.chart_normalization_gain, loaded);
+            let gain = if enabled { loaded } else { 1.0 };
+            assert_eq!(mix.effective_normalization_gain(), gain);
+            assert!((mix.bgm_gain() - gain * 0.6 * 0.8).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn cached_chart_normalization_uses_unity_peak_even_with_muted_profile() {
     let mut conn = Connection::open_in_memory().unwrap();
     configure_connection(&conn).unwrap();
     run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
@@ -2104,39 +2829,126 @@ fn cached_chart_normalization_uses_profile_output_gain() {
         .unwrap();
     let audio = AudioEngine::new(48_000);
 
-    let (full_scale, _) = load_or_compute_chart_normalization_gain(
+    let (gain, _) = load_or_compute_chart_normalization_gain(
         &library_db,
         chart_id,
         &chart,
         &audio,
-        1.0,
         false,
         false,
         None,
     )
     .unwrap();
-    let (profile_scale, _) = load_or_compute_chart_normalization_gain(
-        &library_db,
-        chart_id,
-        &chart,
-        &audio,
-        0.25,
-        false,
-        false,
-        None,
-    )
-    .unwrap();
-    let peak_ceiling = 10.0f32.powf(-1.0 / 20.0);
+    // At most 6 dB of the measured peak may be left to the -2 dBFS limiter.
+    assert!((4.0 * gain - 10.0f32.powf(4.0 / 20.0)).abs() < 0.001);
+    let mut profile = ProfileConfig::new_default("default", "Default", 1);
+    profile.audio_mix.bgm_volume = 50;
+    for master in [0, 50, 100] {
+        profile.audio_mix.master_volume = master;
+        let mix = audio_mix_from_profile(&profile).with_chart_normalization_gain(gain);
+        assert_eq!(mix.effective_normalization_gain(), gain);
+        assert!((mix.bgm_gain() - gain * 0.5 * master as f32 / 100.0).abs() < 1e-6);
+    }
+}
 
-    assert!((4.0 * full_scale - peak_ceiling).abs() < 0.001);
-    assert!((4.0 * profile_scale * 0.25 - peak_ceiling).abs() < 0.001);
-    assert!(profile_scale > full_scale);
+#[test]
+fn chart_normalization_reuses_v7_only_when_pcm_is_at_output_rate() {
+    use bmz_chart::model::SoundEvent;
+    use bmz_core::time::ChartTick;
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    configure_connection(&conn).unwrap();
+    run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
+    let mut db = LibraryDatabase::from_connection(conn);
+    let mut chart = chart();
+    let sound_ids = [SoundId(1), SoundId(2)];
+    for (index, sound) in sound_ids.into_iter().enumerate() {
+        chart.sounds.push(SoundAssetRef {
+            id: sound,
+            path: format!("{index}.wav").into(),
+            slice: None,
+        });
+        chart.bgm_events.push(SoundEvent {
+            tick: ChartTick(0),
+            sub_tick: 0,
+            time: TimeUs(index as i64 * 100_000),
+            sound,
+        });
+    }
+    chart.end_time = TimeUs(600_000);
+    let id = db
+        .upsert_chart_import(&ChartImportRecord {
+            root_id: None,
+            file_path: std::path::Path::new("/songs/source-rate-normalization.bms"),
+            file_size: 1,
+            modified_at: 1,
+            scanned_at: 1,
+            chart: &chart,
+        })
+        .unwrap();
+    let legacy = LoudnessAnalysis { loudness_lufs: -35.0, short_term_lufs: -33.0, peak_abs: 0.02 };
+
+    for (rates, analysis_rate) in [
+        ([96_000, 96_000], None),
+        ([22_050, 22_050], Some(44_100)),
+        ([22_050, 48_000], Some(96_000)),
+    ] {
+        db.write_chart_normalization_analysis(
+            id,
+            ChartNormalizationAnalysis {
+                loudness_lufs: legacy.loudness_lufs,
+                short_term_lufs: legacy.short_term_lufs,
+                sample_peak: legacy.peak_abs,
+            },
+        )
+        .unwrap();
+        db.conn()
+            .execute(
+                "UPDATE chart_analysis SET loudness_analysis_version = 7 WHERE chart_id = ?1",
+                [id],
+            )
+            .unwrap();
+
+        let mut audio = AudioEngine::new(96_000);
+        for (sound, sample_rate) in sound_ids.into_iter().zip(rates) {
+            let frames =
+                (0..sample_rate / 2).map(|i| (i as f32 * 0.71).sin() * 0.22).collect::<Vec<_>>();
+            let len = frames.len();
+            audio.insert_shared_sample_region(
+                sound,
+                std::sync::Arc::new(bmz_audio::sample::DecodedSample {
+                    channels: 1,
+                    sample_rate,
+                    frames,
+                }),
+                0,
+                len,
+            );
+        }
+        let (gain, peak) =
+            load_or_compute_chart_normalization_gain(&db, id, &chart, &audio, false, false, None)
+                .unwrap();
+        let stored = db.chart_normalization_analysis_by_chart_id(id).unwrap();
+        if let Some(rate) = analysis_rate {
+            let expected =
+                bmz_audio::loudness::analyze_chart_loudness(&chart, &audio.samples, rate).unwrap();
+            let stored = stored.unwrap();
+            assert_eq!(stored.loudness_lufs, expected.loudness_lufs);
+            assert_eq!(stored.short_term_lufs, expected.short_term_lufs);
+            assert_eq!(stored.sample_peak, expected.peak_abs);
+            assert_eq!(gain, play_normalization_gain_for_analysis(expected));
+            assert_eq!(peak, Some(expected.peak_abs));
+        } else {
+            assert!(stored.is_none());
+            assert_eq!(gain, play_normalization_gain_for_analysis(legacy));
+        }
+    }
 }
 
 #[test]
 fn battle_chart_normalization_matches_autoplay_and_shared_cache() {
     let (path, wav_path) = write_temp_bms_with_wav(
-        "#TITLE Battle normalization\n#BPM 120\n#PLAYER 1\n#WAV01 test.wav\n#00001:01\n#00011:01\n#00151:0101\n",
+        "#TITLE Battle normalization\n#BPM 120\n#PLAYER 1\n#WAV01 test.wav\n#WAV02 test.wav\n#00001:01\n#00011:01\n#00151:0101\n",
     );
     let pcm = (0..48_000)
         .flat_map(|i| {
@@ -2155,7 +2967,7 @@ fn battle_chart_normalization_matches_autoplay_and_shared_cache() {
     let mut db = LibraryDatabase::from_connection(conn);
     let mut baseline = None;
     for mode in [SessionMode::AutoplayBattle, SessionMode::GBattle, SessionMode::Autoplay] {
-        // Reimport clears the cache so each mode exercises fresh analysis.
+        // Each mode should replace the previous unweighted cache on load.
         let id = db
             .upsert_chart_import(&ChartImportRecord {
                 root_id: None,
@@ -2166,16 +2978,23 @@ fn battle_chart_normalization_matches_autoplay_and_shared_cache() {
                 chart: &imported.chart,
             })
             .unwrap();
+        db.conn()
+            .execute(
+                "UPDATE chart_analysis SET loudness_analysis_version = 6, loudness_lufs = -3,
+             short_term_lufs = -1, sample_peak = 1.46 WHERE chart_id = ?1",
+                [id],
+            )
+            .unwrap();
         let loaded = preload_play_session_for_chart_with_callbacks(
             &db,
             id,
             PlaySessionOptions { session_mode: mode, ..Default::default() },
-            1.0,
             |_| {},
             |_, _| {},
         )
         .unwrap();
         let analysis = db.chart_normalization_analysis_by_chart_id(id).unwrap().unwrap();
+        assert!((analysis.sample_peak - 24_000.0 / 32_768.0).abs() < 0.001);
         let values = [
             analysis.loudness_lufs,
             analysis.short_term_lufs,
@@ -2189,14 +3008,35 @@ fn battle_chart_normalization_matches_autoplay_and_shared_cache() {
             baseline = Some(values);
         }
         if mode.is_battle() {
-            let raw = analyze_chart_loudness(&loaded.chart, &loaded.audio.samples, 48_000).unwrap();
+            // Mirrored lanes use the same IDs and would now retrigger. Give the
+            // display-only opponent its own layer to make exclusion observable.
+            let mut layered = (*loaded.chart).clone();
+            let layout = layered.layout_key_mode();
+            let opponent = layered
+                .lane_notes
+                .iter_mut()
+                .flatten()
+                .find(|note| layout.is_second_player(note.lane) && note.kind == NoteKind::Tap)
+                .unwrap();
+            opponent.layered_sounds.push(SoundId(1));
+            let raw = analyze_chart_loudness(&layered, &loaded.audio.samples, 48_000).unwrap();
             assert!(raw.peak_abs > analysis.sample_peak);
+            let (audible, _) = load_or_compute_chart_normalization_gain(
+                &db,
+                id,
+                &layered,
+                &loaded.audio,
+                true,
+                true,
+                None,
+            )
+            .unwrap();
+            assert_eq!(audible, loaded.chart_normalization_gain);
         }
         let cached = preload_play_session_for_chart_with_callbacks(
             &db,
             id,
             PlaySessionOptions { session_mode: SessionMode::Autoplay, ..Default::default() },
-            1.0,
             |_| {},
             |_, _| {},
         )
@@ -2295,7 +3135,12 @@ fn placeholder_session_visuals_scale_lr2_hsfix_hispeed() {
         ..Default::default()
     };
 
-    apply_placeholder_session_visuals(&mut snapshot, &profile, KeyMode::K7, &options);
+    apply_placeholder_session_visuals(
+        &mut snapshot,
+        &profile,
+        PlayKeyModes::from_import(KeyMode::K7),
+        &options,
+    );
 
     assert_eq!(snapshot.hispeed_mode_index, 0);
     assert!((snapshot.hispeed - 1.5).abs() < 0.000_01, "hispeed={}", snapshot.hispeed);
@@ -2326,7 +3171,12 @@ fn build_game_session_keeps_classic_hispeed_unscaled_with_hsfix() {
         max_bpm: 300.0,
         ..Default::default()
     };
-    apply_placeholder_session_visuals(&mut snapshot, &profile, KeyMode::K7, &options);
+    apply_placeholder_session_visuals(
+        &mut snapshot,
+        &profile,
+        PlayKeyModes::from_import(KeyMode::K7),
+        &options,
+    );
     assert_eq!(snapshot.hispeed, 3.0);
     assert_eq!(snapshot.hispeed_config_index, 1);
 }
@@ -2338,15 +3188,17 @@ fn practice_replaces_the_preload_skin_attempt_mode_and_double_option() {
     };
 
     let profile = ProfileConfig::new_default("default", "Default", 1);
-    let mut preloaded = preloaded_play_session(chart());
+    // FLIP が効くのは DP の譜面だけ。
+    let mut dp_chart = chart();
+    dp_chart.metadata.key_modes =
+        bmz_core::key_mode::PlayKeyModes::from_import(bmz_core::lane::KeyMode::K14);
+    let mut preloaded = preloaded_play_session(dp_chart);
     // 通常のプレイとして準備した値を持たせる。
     preloaded.skin_attempt = bmz_render::snapshot::SkinAttemptState {
-        source_key_mode: Some(KeyMode::K7),
         session_mode_index: Some(session_mode_index(SessionMode::Normal)),
-        double_option_index: Some(double_option_index(DoubleOption::Off)),
         has_bga: Some(false),
         has_random_sequence: Some(true),
-        ..Default::default()
+        ..bmz_render::snapshot::SkinAttemptState::resolved(preloaded.chart.metadata.key_modes)
     };
     let prepared = build_practice_prepared_from_preloaded(
         preloaded,
@@ -2359,13 +3211,11 @@ fn practice_replaces_the_preload_skin_attempt_mode_and_double_option() {
     let attempt = prepared.skin_attempt;
     let session = &prepared.session;
     assert_eq!(attempt.session_mode_index, Some(session_mode_index(SessionMode::Practice)));
-    assert_eq!(attempt.double_option_index, Some(double_option_index(DoubleOption::Flip)));
+    assert_eq!(attempt.keys.double_option_index(), Some(double_option_index(DoubleOption::Flip)));
     // 準備の段階の値は残り、セッションで決まる値が入る。
-    assert_eq!(attempt.source_key_mode, Some(KeyMode::K7));
     assert_eq!(attempt.has_bga, Some(false));
     assert_eq!(attempt.has_random_sequence, Some(true));
     assert_eq!(attempt.ghost_display, profile.play.ghost_display.min(3));
-    assert_eq!(attempt.effective_key_mode, Some(session.primary_key_mode));
     assert_eq!(attempt.hsfix_index, usize::try_from(session.hsfix_index).ok());
     assert_eq!(
         attempt.gauge_auto_shift_index,
@@ -2377,4 +3227,156 @@ fn practice_replaces_the_preload_skin_attempt_mode_and_double_option() {
         attempt.ln_mode_index,
         Some(long_note_mode_index(session.chart.metadata.long_note_mode))
     );
+}
+
+/// The chart of `lr2_conditional_late_input_survives_replay_file_round_trip` (issue #290, D).
+const D_CHART: &str = concat!(
+    "#TITLE Conditional Replay D\n#BPM 120\n#WAV01 a.wav\n",
+    "#00002:1.50025\n#00013:0001\n#00102:0.0005\n",
+    "#CONDITIONAL 1\n#WHEN AUTO==0\n#00111:0001\n#DEFAULT\n#ENDCONDITIONAL\n",
+);
+
+/// Records a play of `D_CHART` with the late inputs of the #292 test, and saves its replay file.
+/// Returns the live session's judgements, the loaded file and the library for the replays.
+fn d_record() -> (
+    Vec<(Lane, bmz_core::judge::Judge)>,
+    crate::storage::replay::ReplayFile,
+    bmz_gameplay::session::GameSession,
+    LibraryDatabase,
+    i64,
+    ProfileConfig,
+    PlaySessionOptions,
+    tempfile::TempDir,
+    std::path::PathBuf,
+) {
+    use crate::storage::replay::{ReplayFile, ReplayInputs};
+    use bmz_core::input::{InputDeviceKind, InputEvent, InputKind, InputSource};
+    use bmz_gameplay::session::advance_session_frame;
+
+    let (path, library_db, chart_id) = register_temp_bms(D_CHART);
+    let mut profile = ProfileConfig::new_default("default", "Default", 1);
+    profile.play.rule_mode = RuleMode::Lr2;
+    let options = PlaySessionOptions { rule_mode: RuleMode::Lr2, ..Default::default() };
+    let mut live =
+        load_game_session_for_chart(&library_db, chart_id, &profile, options.clone()).unwrap();
+    let mut audio = bmz_audio::queue::ScheduledSoundQueue::new();
+    let mut advance = |session: &mut GameSession, time: i64| {
+        session.audio_clock.pause_at(TimeUs(time));
+        advance_session_frame(session, &mut audio).judgements
+    };
+    let press = |lane, time| InputEvent {
+        lane,
+        kind: InputKind::Press,
+        time: TimeUs(time),
+        source: InputSource::Human,
+        device_kind: InputDeviceKind::Keyboard,
+        scratch_direction: None,
+    };
+    let mut judges = advance(&mut live, 0);
+    live.conditional.pending_inputs.push(press(Lane::Key2, 3_000_400));
+    judges.extend(advance(&mut live, 3_000_500));
+    live.conditional.pending_inputs.push(press(Lane::Key1, 3_000_100));
+    judges.extend(advance(&mut live, 3_001_000));
+    judges.extend(advance(&mut live, 4_000_000));
+    let judges: Vec<_> = judges.iter().map(|event| (event.lane, event.judge)).collect();
+
+    let events = live.replay_recorder.events.clone();
+    let evidence = bmz_chart::kaleid::KaleidPlayEvidence {
+        evaluations: live.conditional.evaluations.clone(),
+        branches: live.conditional.decisions.clone(),
+        ..Default::default()
+    };
+    let file = ReplayFile::new_with_policy(
+        [0; 32],
+        crate::ln_policy::LnScorePolicy::ForceLn,
+        crate::select_options::DoubleOptionScoreBucket::Off,
+        0,
+        None,
+        ArrangeOption::Normal,
+        ArrangeOption::Normal,
+        None,
+        None,
+        ReplayInputs { events, kaleid: Some(evidence), ..Default::default() },
+    )
+    .with_branch_decisions(Some(live.conditional.decisions.clone()));
+    let dir = tempfile::tempdir().unwrap();
+    let replay_path = dir.path().join("d.bmzreplay");
+    crate::storage::replay::save_replay(&replay_path, &file).unwrap();
+    let loaded = crate::storage::replay::load_replay(&replay_path).unwrap();
+    (judges, loaded, live, library_db, chart_id, profile, options, dir, path)
+}
+
+/// Plays `loaded` as a replay of `D_CHART` through `updates` (µs); returns the judgements and the
+/// session.
+fn d_replay(
+    loaded: &crate::storage::replay::ReplayFile,
+    library_db: &LibraryDatabase,
+    chart_id: i64,
+    profile: &ProfileConfig,
+    options: &PlaySessionOptions,
+    updates: &[i64],
+) -> (Vec<(Lane, bmz_core::judge::Judge)>, bmz_gameplay::session::GameSession) {
+    use bmz_gameplay::session::advance_session_frame;
+    let mut replay = load_game_session_for_chart(
+        library_db,
+        chart_id,
+        profile,
+        PlaySessionOptions { replay_player: Some(loaded.player()), ..options.clone() },
+    )
+    .unwrap();
+    let mut audio = bmz_audio::queue::ScheduledSoundQueue::new();
+    let mut judges = Vec::new();
+    for &time in updates {
+        replay.audio_clock.pause_at(TimeUs(time));
+        judges.extend(
+            advance_session_frame(&mut replay, &mut audio)
+                .judgements
+                .iter()
+                .map(|event| (event.lane, event.judge)),
+        );
+    }
+    (judges, replay)
+}
+
+/// D3: a replay with no evaluation position (score position) is played without a panic, through
+/// one update or split updates. `docs/legacy-judge.md` (replay, the last bullet of the section):
+/// without the position, an input before the evaluation time in the evaluation's millisecond is
+/// processed before the evaluation, against the DEFAULT chart. The KEY1 press at 3000.1 ms is such an
+/// input, and the DEFAULT has no KEY1 note, so it is a POOR here (the recorded play had a PGREAT
+/// because the press was applied after the evaluation).
+#[test]
+fn d3_a_replay_without_the_evaluation_position_plays_by_the_documented_rule() {
+    use bmz_core::judge::Judge;
+    let (live_judges, mut loaded, live, library_db, chart_id, profile, options, _dir, chart_path) =
+        d_record();
+    assert!(live_judges.contains(&(Lane::Key1, Judge::PGreat)), "{live_judges:?}");
+    loaded.kaleid.as_mut().unwrap().evaluations[0].score_position = None;
+    for updates in [&[0, 4_000_000][..], &[0, 3_000_500, 3_000_800, 3_001_000, 4_000_000]] {
+        let (judges, replay) =
+            d_replay(&loaded, &library_db, chart_id, &profile, &options, updates);
+        assert_eq!(replay.conditional.decisions.len(), 1, "{updates:?}");
+        assert_eq!(judges, [(Lane::Key3, Judge::Poor), (Lane::Key1, Judge::Poor)], "{updates:?}");
+        assert_ne!(replay.score.ex_score(), live.score.ex_score(), "{updates:?}");
+    }
+    std::fs::remove_file(chart_path).unwrap();
+}
+
+/// D4: the recorded branch differs from the recalculated one. The replay reports the same
+/// diagnostic as before and plays the recorded branch (DEFAULT here, which adds no KEY1 note).
+#[test]
+fn d4_a_recorded_branch_that_differs_from_the_recalculation_is_played_and_reported() {
+    let (_live_judges, mut loaded, _live, library_db, chart_id, profile, options, _dir, chart_path) =
+        d_record();
+    loaded.kaleid.as_mut().unwrap().evaluations[0].decision.branch = 1;
+    if let Some(decisions) = loaded.branch_decisions.as_mut() {
+        decisions[0].branch = 1;
+    }
+    let (_, replay) = d_replay(&loaded, &library_db, chart_id, &profile, &options, &[0, 4_000_000]);
+    assert_eq!(replay.conditional.decisions[0].branch, 1);
+    assert!(
+        replay.chart.metadata.kaleid.diagnostics.iter().any(|message| message.contains("記録枝")),
+        "{:?}",
+        replay.chart.metadata.kaleid.diagnostics
+    );
+    std::fs::remove_file(chart_path).unwrap();
 }

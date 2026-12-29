@@ -2,6 +2,9 @@ use super::*;
 
 impl WinitApp {
     pub(super) fn sync_realtime_profile_settings(&mut self) {
+        if let Some(runtime) = &self.audio.audio_runtime {
+            runtime.set_mixer(self.boot.profile_config.audio_mix.mixer);
+        }
         self.sync_active_play_realtime_profile_settings();
         let mut needs_system_sound_analysis = false;
         if let Some(manager) = &self.audio.system_sound {
@@ -71,8 +74,18 @@ impl WinitApp {
 
     pub(super) fn sync_active_play_realtime_profile_settings(&mut self) {
         let pending_key_mode =
-            self.play.pending_play_start.as_ref().map(|pending| pending.play_config_key_mode);
-        sync_play_realtime_profile_settings(
+            self.play.pending_play_start.as_ref().map(|pending| pending.key_modes.input());
+        let refresh_inputs = self
+            .play
+            .active_play
+            .as_ref()
+            .and_then(|active| active.running.gameplay.prepared_session())
+            .is_some_and(|session| {
+                session.replay_player.is_some()
+                    && session.show_replay_inputs
+                        != self.boot.profile_config.play.show_replay_inputs
+            });
+        let accepted = sync_play_realtime_profile_settings(
             self.play
                 .active_play
                 .as_mut()
@@ -81,13 +94,28 @@ impl WinitApp {
             &mut self.play.last_play_snapshot,
             &self.boot.profile_config,
         );
+        if accepted && let Some(active) = &self.play.active_play {
+            if refresh_inputs
+                && let Some(snapshot) = &mut self.play.last_play_snapshot
+                && let Some(session) = active.running.gameplay.prepared_session()
+            {
+                crate::screens::play_snapshot::refresh_prepared_playfield(
+                    snapshot,
+                    session,
+                    &active.running.render_snapshot_cache,
+                );
+            }
+            active.running.audio.engine.set_chart_limiter_enabled(
+                self.boot.profile_config.audio_mix.normalize_chart_volume,
+            );
+        }
     }
 
     pub(super) fn sync_profile_visual_offset_from_active_play(&mut self) {
         let Some((key_mode, visual_offset_us, auto_adjust_active)) =
             self.play.active_play.as_ref().map(|active| {
                 (
-                    active.running.session.play_config_key_mode,
+                    active.running.session.key_modes().input(),
                     active.running.session.offsets.visual_offset_us,
                     active.running.session.input_offset_auto_adjust.is_some(),
                 )
@@ -95,7 +123,7 @@ impl WinitApp {
         else {
             return;
         };
-        self.boot.profile_config.activate_play_mode(key_mode);
+        self.boot.profile_config.activate_input_mode(key_mode);
         sync_active_play_visual_offset_to_profile(
             &mut self.boot.profile_config,
             visual_offset_us,
@@ -173,7 +201,7 @@ impl WinitApp {
             .play
             .active_play
             .as_ref()
-            .map(|active_play| active_play.running.session.play_config_key_mode)
+            .map(|active_play| active_play.running.session.key_modes().input())
         else {
             return;
         };

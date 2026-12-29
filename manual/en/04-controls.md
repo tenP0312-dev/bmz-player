@@ -30,13 +30,11 @@ Assign a shortcut in Key Config → Action bindings → RANDOM TRAINER to open t
 In Settings → **Song Select**, set **ESC hold time to return to mode select (ms)** to 0 to return to mode select with a single press.
 Register another profile under Rivals on the same page to compare against past scores. Press 7 to cycle rivals and F5 to reload.
 
-Screenshot filenames start with the capture date and time. Decide and Play add the song title and
-subtitle; Result also adds the current clear type, such as `Hard` or `FullCombo`.
-The overall course Result uses the course title, while course Decide uses the stage's song title.
-The filename places the table symbol and level (such as `s15`) before the song title. If the table level is empty, it uses the chart level (such as `LEVEL12`) when available.
-Music Select adds the open folder's display name, omitted at the root.
-Empty subtitles are omitted. Invalid characters and long names are adjusted, and duplicate names get a number.
-Example: `20261105_203045_123_LEVEL12_Song_[ANOTHER]_Hard.png`.
+Screenshot filenames use beatoraja-style defaults. Select and Decide include the capture time and screen name. Play includes the level and song title. Results also include the clear type and rank. The overall course Result uses the course title.
+
+Edit the template for each screen under Integrations & capture → Screenshots → Filename templates. Clear a field to restore its default. When a chart has no table level, the filename uses its chart level, such as `LEVEL12`. When FREQ changes the playback rate, the song title includes a multiplier such as `[1.50x]`.
+
+Example: `20261207_234255_LEVEL12 Song [ANOTHER] HARD CLEAR AA.png`.
 
 Choose PNG (default) or JPEG with **File format** in Settings → **Integrations**. JPEG files use the `.jpg` extension.
 
@@ -176,7 +174,8 @@ Turn on **Enable seeking in autoplay and replays** at the end of the **During pl
 
 | Key | Action |
 | --- | --- |
-| Enter, Esc, KEY1 to KEY4 | Return to song select |
+| Enter, Esc, KEY1, KEY3 | Return to song select |
+| KEY4 / F7 | Show the next result if you scored the song under multiple rules |
 | R | Play again with the same arrangement |
 | Keep holding KEY7 | Play again with the same arrangement |
 | Keep holding KEY5 | Play again with a new arrangement |
@@ -189,7 +188,13 @@ Even with **Auto save** off, you can press **1–4** to save a replay. Between c
 
 Use F8 for the song and F9 for the chart. These shortcuts share your song select key bindings and work even without skin buttons. You can also use them between course songs, but not on the final course result.
 
+For a single-song replay, BMZ also scores the same inputs under the extra rules you selected in **Scoring rules**. Press **KEY4** or **F7** to compare them with the recorded rule. Replay results are never saved. Comparisons are unavailable for courses and Viewer mode.
+
+**KEY2** and **KEY4** never close the result screen, even when there are no scores to compare. This also applies between songs and at the end of a course.
+
 Press KEY5 / KEY7 to advance the result exit, just like KEY1 / KEY3. Keep holding either key until the screen closes to retry; holding both keeps the same arrangement. Release both before the screen closes to return to song select.
+
+After watching a replay, press **R** or hold **KEY5** or **KEY7** until the result screen closes to watch the same replay from the start. On the final course result screen, playback restarts at the first song and stops after the last recorded song.
 
 With supported skins, **E2** switches between the IR ranking and the graph.
 

@@ -334,7 +334,9 @@ fn destination_clip_wraps_the_whole_playfield_and_preserves_line_child_bypass() 
     let runtime = Arc::new(ClipLuaRuntime::default());
     context.set_lua_draw_runtime(Some(runtime.clone()));
     let mut snapshot = RenderSnapshot {
-        key_mode: KeyMode::K7,
+        skin_attempt: crate::snapshot::SkinAttemptState::resolved(
+            bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K7),
+        ),
         title: "Test".into(),
         practice_preview: true,
         show_ln_tail_cap: true,
@@ -366,6 +368,7 @@ fn destination_clip_wraps_the_whole_playfield_and_preserves_line_child_bypass() 
         mode: LongNoteMode::Ln,
         head_y: 0.2,
         tail_y: 0.7,
+        tail_clipped: false,
         alpha: 1.0,
         body_state: LongBodyState::Inactive,
     });
@@ -412,7 +415,7 @@ fn destination_clip_wraps_the_whole_playfield_and_preserves_line_child_bypass() 
     );
     assert!(
         context
-            .document_bar_line_items(0.5, KeyMode::K7, &SkinDrawState::default())
+            .document_bar_line_items(0.5, LayoutKeyMode::K7, &SkinDrawState::default())
             .iter()
             .all(|item| !matches!(item, SkinRenderItem::PushClip { .. }))
     );

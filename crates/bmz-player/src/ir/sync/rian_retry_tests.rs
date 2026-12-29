@@ -1,6 +1,7 @@
 use super::*;
 use crate::bootstrap::profile_tests::ProfileTestDir;
 use crate::ir::manual::{IrSyncContext, resend_failed_jobs, resend_job};
+use crate::ir::test_http::{MockReply, mock_posts as mock_rian};
 use crate::ln_policy::LnScorePolicy;
 use crate::storage::network_db::{IR_JOB_NO_AUTO_RETRY_AT, RIAN_UNKNOWN_OUTCOME_MARKER};
 use serde_json::{Value, json};
@@ -9,80 +10,14 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 const TOKEN: &str = "mock-rian-api-token";
 const ACCEPTED: &str = "200 OK";
-type RecordedPosts = Vec<(String, Value)>;
-
-struct MockReply {
-    delay: Duration,
-    response: Option<(String, String, String)>,
-}
-
-impl MockReply {
-    fn drop_connection() -> Self {
-        Self { delay: Duration::ZERO, response: None }
-    }
-
-    fn send(status: &str, headers: &str, body: &str) -> Self {
-        Self {
-            delay: Duration::ZERO,
-            response: Some((status.to_string(), headers.to_string(), body.to_string())),
-        }
-    }
-
-    fn delayed(delay: Duration, status: &str, headers: &str, body: &str) -> Self {
-        Self { delay, response: Some((status.to_string(), headers.to_string(), body.to_string())) }
-    }
-}
-
-/// A mock reads the actual POST, so a missing response models a request whose
-/// acceptance is unknown, not a failure before the server received it.
-async fn mock_rian(replies: Vec<MockReply>) -> (String, tokio::task::JoinHandle<RecordedPosts>) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
-    let task = tokio::spawn(async move {
-        let mut requests = Vec::new();
-        for reply in replies {
-            let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
-                .await
-                .expect("no rianIR submission reached the mock")
-                .unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut request_line = String::new();
-            reader.read_line(&mut request_line).await.unwrap();
-            let mut body_len = 0;
-            loop {
-                let mut header = String::new();
-                assert!(reader.read_line(&mut header).await.unwrap() > 0);
-                if header == "\r\n" {
-                    break;
-                }
-                if let Some((name, value)) = header.split_once(':')
-                    && name.eq_ignore_ascii_case("Content-Length")
-                {
-                    body_len = value.trim().parse().unwrap();
-                }
-            }
-            let mut body = vec![0; body_len];
-            reader.read_exact(&mut body).await.unwrap();
-            requests.push((request_line, serde_json::from_slice(&body).unwrap()));
-            if !reply.delay.is_zero() {
-                tokio::time::sleep(reply.delay).await;
-            }
-            if let Some((status, headers, body)) = reply.response {
-                let response = format!(
-                    "HTTP/1.1 {status}\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                reader.get_mut().write_all(response.as_bytes()).await.unwrap();
-            }
-        }
-        requests
-    });
-    (base_url, task)
-}
 
 fn setup_provider(profile_root: &Path, base_url: String) -> (IrConfig, String) {
+    setup_provider_with_key(profile_root, base_url, "rian-test")
+}
+
+fn setup_provider_with_key(profile_root: &Path, base_url: String, key: &str) -> (IrConfig, String) {
     let mut provider = IrProviderConfig::rian_ir();
-    provider.provider_key = "rian-test".into();
+    provider.provider_key = key.into();
     provider.enabled = true;
     provider.account_id = "account".into();
     provider.base_url = base_url;
@@ -134,7 +69,9 @@ fn enqueue_job(
                 "max_combo": 1, "bp": 0, "total_notes": 1 }
         })
         .to_string(),
-        _ => unreachable!(),
+        IrJobKind::Replay | IrJobKind::Attestation => {
+            json!({"remote_score_id": "remote"}).to_string()
+        }
     };
     db.enqueue_ir_score_job(&NewIrScoreJob {
         provider: provider_key.to_string(),
@@ -200,6 +137,100 @@ fn assert_submission_log_redacts_token(data: &ProfileTestDir) {
     if let Ok(contents) = std::fs::read_to_string(log_path) {
         assert!(!contents.contains(TOKEN), "submission log leaked token: {contents}");
     }
+}
+
+#[tokio::test]
+async fn custom_rian_ir_rankings_use_rian_routes_without_bearer_credentials() {
+    use crate::ir::ranking::{
+        ChartRankingQuery, CourseRankingTarget, fetch_course_ranking, fetch_ranking,
+    };
+    use bmz_gameplay::rule::RuleMode;
+
+    let data = ProfileTestDir::new();
+    let boot = data.boot();
+    let root = &boot.profile_paths.root_dir;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let (_, provider) =
+        setup_provider_with_key(root, base_url.clone(), &format!("rian-ir-{}", "ab".repeat(16)));
+    let serve = async {
+        for (route, hash) in [
+            ("get_score.php?sha256=", "ab".repeat(32)),
+            ("get_course_score.php?course_sha256=", "cd".repeat(32)),
+        ] {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut request = String::new();
+            reader.read_line(&mut request).await.unwrap();
+            assert!(request.starts_with(&format!("GET /api/score/{route}{hash}&")), "{request}");
+            while !request.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut request).await.unwrap() > 0);
+            }
+            assert!(!request.to_ascii_lowercase().contains("authorization:"));
+            assert!(!request.contains(TOKEN));
+            reader
+                .get_mut()
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        }
+    };
+    let query = ChartRankingQuery {
+        bms_ir_session: None,
+        profile_root: root.clone(),
+        local_score_id: None,
+        provider,
+        base_url,
+        chart_sha256_hex: "ab".repeat(32),
+        chart_md5_hex: None,
+        total_notes: None,
+        ln_policy: LnScorePolicy::AutoLn,
+        double_option: Default::default(),
+        rule_mode: RuleMode::Beatoraja,
+    };
+    let target = CourseRankingTarget {
+        library_course_id: None,
+        local_course_score_id: None,
+        course_hash: "01".repeat(32),
+        rian_course_hash_v1: "cd".repeat(32),
+        bms_ir_course_key: None,
+        double_option: Default::default(),
+        gauge: "Normal".into(),
+        ln_policy: "AutoLn".into(),
+        rule_mode: query.rule_mode,
+    };
+    let fetch = async {
+        fetch_ranking(&query, IrRankingScope::Global).await.unwrap();
+        fetch_course_ranking(root, &query.provider, &query.base_url, None, &target).await.unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(serve, fetch) })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn custom_rian_ir_skips_replays_and_stops_queued_bmz_only_jobs() {
+    let data = ProfileTestDir::new();
+    let mut boot = data.boot();
+    let root = &boot.profile_paths.root_dir;
+    let db = &mut boot.network_db;
+    let (_socket, base_url) = refused_endpoint();
+    let (config, key) =
+        setup_provider_with_key(root, base_url, &format!("rian-ir-{}", "ab".repeat(16)));
+    for kind in [IrJobKind::Replay, IrJobKind::Attestation] {
+        enqueue_job(db, &key, kind, 42);
+        let report = sync(db, &data, root, &boot.profile_paths.score_db, &config, 100).await;
+        assert_eq!((report.failed, report.submitted), (1, 0), "{:?}", report.messages);
+        let job = db.ir_score_jobs_for_local_score(kind, 42).unwrap().remove(0);
+        assert_eq!(job.next_attempt_at, IR_JOB_NO_AUTO_RETRY_AT, "{}", job.last_error);
+        assert!(job.last_error.contains("rianIR"), "{}", job.last_error);
+    }
+    enqueue_job(db, &key, IrJobKind::Score, 43);
+    let mut score = db.ir_score_jobs_for_local_score(IrJobKind::Score, 43).unwrap().remove(0);
+    score.payload_json = "not parsed for a submit-only provider".into();
+    assert!(replay_job_for_score(&score, "remote", 101).unwrap().is_none());
 }
 
 #[tokio::test]
@@ -358,11 +389,17 @@ async fn rian_http_date_retry_after_schedules_queue_retry() {
     assert_eq!(server.await.unwrap().len(), 2);
 }
 
+fn refused_endpoint() -> (tokio::net::TcpSocket, String) {
+    // Bind without listening so parallel mock servers cannot reuse the refused port.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
+    (socket, url)
+}
+
 #[tokio::test]
 async fn rian_connect_failure_stays_retryable_with_normal_backoff() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let closed_url = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
+    let (_port, closed_url) = refused_endpoint();
 
     for kind in [IrJobKind::Score, IrJobKind::Course] {
         let data = ProfileTestDir::new();
@@ -573,9 +610,7 @@ async fn rian_unknown_outcome_explicit_resend_preserves_hold_on_pre_send_errors(
     assert!(job.last_error.contains(RIAN_UNKNOWN_OUTCOME_MARKER), "{}", job.last_error);
 
     // 3. Explicit resend hitting a connect failure must also keep the unknown-outcome hold.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let closed_url = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
+    let (_port, closed_url) = refused_endpoint();
     let (closed_config, _) = setup_provider(root, closed_url);
     let closed_ctx = IrSyncContext {
         score_db,
@@ -602,7 +637,9 @@ async fn rian_unknown_outcome_explicit_resend_preserves_hold_on_pre_send_errors(
     let ok = resend_job(&restored_ctx, db, &provider_key, "account", IrJobKind::Score, 42)
         .await
         .unwrap();
-    assert_eq!((ok.submitted, ok.failed), (1, 0));
+    let error =
+        db.ir_score_jobs_for_local_score(IrJobKind::Score, 42).unwrap().remove(0).last_error;
+    assert_eq!((ok.submitted, ok.failed), (1, 0), "{error}");
     assert_eq!(server.await.unwrap().len(), 2);
 }
 
@@ -1196,6 +1233,38 @@ async fn rian_load_queue_settles_expired_unknown_sending_into_failed_tab() {
     assert_eq!(view.rows[0].job.attempt_count, 1);
     assert_eq!(view.rows[0].job.next_attempt_at, IR_JOB_NO_AUTO_RETRY_AT);
     assert!(view.rows[0].job.last_error.contains(RIAN_UNKNOWN_OUTCOME_MARKER));
+}
+
+#[test]
+fn paused_release_preserves_a_new_rian_in_flight_hold() {
+    use crate::storage::network_db::{ClaimedJobDeleteState, IrSendingLease};
+
+    let data = ProfileTestDir::new();
+    let mut boot = data.boot();
+    let db = &mut boot.network_db;
+    let id = enqueue_job(db, "rian-ir", IrJobKind::Score, 42);
+    let first = db.claim_pending_ir_score_jobs(100, 1, false).unwrap().remove(0);
+    db.prepare_delete_local_scores(&[42]).unwrap();
+    assert_eq!(
+        db.check_claimed_ir_score_job_delete_state(first.id, first.kind, 42).unwrap(),
+        ClaimedJobDeleteState::PausedPendingDelete
+    );
+    // The first worker is suspended after observing the pause. Deletion is rolled back.
+    db.abort_pending_delete_local_scores(&[42]).unwrap();
+    let second = db.claim_pending_ir_score_jobs(401, 1, false).unwrap().remove(0);
+    let lease = IrSendingLease { updated_at: 401, attempt_count: second.attempt_count };
+    assert!(db.mark_ir_score_job_rian_in_flight(id, lease, 405).unwrap());
+    assert!(
+        !db.release_paused_sending_ir_score_job(first.id, first.sending_lease(100), 410).unwrap()
+    );
+    let job = db.ir_score_jobs_for_local_score(IrJobKind::Score, 42).unwrap().remove(0);
+    assert_eq!((job.status.as_str(), job.updated_at), ("sending", 405));
+    assert_eq!(job.next_attempt_at, IR_JOB_NO_AUTO_RETRY_AT);
+    assert!(job.last_error.contains(RIAN_UNKNOWN_OUTCOME_MARKER));
+    assert!(db.claim_pending_ir_score_jobs(706, 1, false).unwrap().is_empty());
+    let settled = db.ir_score_jobs_for_local_score(IrJobKind::Score, 42).unwrap().remove(0);
+    assert_eq!(settled.status, "failed");
+    assert!(crate::ir::rian_ir::requires_explicit_resend(&settled));
 }
 
 #[tokio::test]

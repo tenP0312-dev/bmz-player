@@ -269,6 +269,8 @@ mod tests {
             profile: queued::QueuedExportProfile {
                 profile_toml: String::new(),
                 ir_table_source_prefix: None,
+                result_source_mode: None,
+                result_replay: None,
             },
             workspace: None,
             hand_camera: Some(spec.clone()),
@@ -293,6 +295,8 @@ mod tests {
             profile: queued::QueuedExportProfile {
                 profile_toml: String::new(),
                 ir_table_source_prefix: None,
+                result_source_mode: None,
+                result_replay: None,
             },
             workspace: None,
             hand_camera: None,

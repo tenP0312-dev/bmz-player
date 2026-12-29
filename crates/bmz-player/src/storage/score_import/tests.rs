@@ -11,8 +11,12 @@ use rusqlite::params;
 use super::*;
 #[path = "tests/beatoraja_courses.rs"]
 mod beatoraja_courses;
+#[path = "tests/delete_imports.rs"]
+mod delete_imports;
 #[path = "tests/external_details.rs"]
 mod external_details;
+#[path = "tests/keypress.rs"]
+mod keypress_import;
 #[path = "tests/player_stats.rs"]
 mod player_stats;
 #[path = "tests/regressions.rs"]
@@ -22,9 +26,21 @@ mod source_min_bp;
 use crate::select_options::DoubleOptionScoreBucket;
 use crate::storage::common::hash_to_hex;
 use crate::storage::library_db::{ChartImportRecord, LibraryDatabase};
-use crate::storage::migration::{LIBRARY_MIGRATIONS, SCORE_MIGRATIONS, run_migrations};
+use crate::storage::migration::{
+    LIBRARY_MIGRATIONS, SCORE_DB_VERSION, SCORE_MIGRATIONS, run_migrations,
+};
 use crate::storage::score_db::ScoreKey;
 use bmz_gameplay::rule::RuleMode;
+
+// These fixtures rewind user_version on a current schema to replay legacy repairs.
+// The columns from v50 onwards are already present, so restore the current
+// version after the repairs instead of trying to add those columns again.
+fn replay_legacy_score_migrations(conn: &mut Connection) -> Result<()> {
+    let before = SCORE_MIGRATIONS.partition_point(|m| m.version < 50);
+    run_migrations(conn, &SCORE_MIGRATIONS[..before])?;
+    conn.pragma_update(None, "user_version", SCORE_DB_VERSION)?;
+    Ok(())
+}
 
 fn open_test_databases() -> (LibraryDatabase, ScoreDatabase, [u8; 32], [u8; 16]) {
     open_test_databases_with_chart(chart())

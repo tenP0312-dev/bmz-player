@@ -6,7 +6,10 @@ use super::*;
 /// scoring) is not an earlier numeric best. Databases below v35 have neither the
 /// column nor excluded history; only migration fixtures write to those.
 pub(super) fn eligible_prior_condition(conn: &Connection) -> &'static str {
-    if conn.prepare_cached("SELECT normal_best_eligible FROM score_history LIMIT 0").is_ok() {
+    if conn.prepare_cached("SELECT 1 FROM hidden_course_stages LIMIT 0").is_ok() {
+        "AND prior.normal_best_eligible=1 AND prior.id NOT IN (SELECT history_id FROM hidden_course_stages)"
+    } else if conn.prepare_cached("SELECT normal_best_eligible FROM score_history LIMIT 0").is_ok()
+    {
         "AND prior.normal_best_eligible = 1"
     } else {
         ""
@@ -223,6 +226,10 @@ pub(super) fn insert_score_history(
             id,
         ],
     )?;
+    if let Some(freq_semitones) = record.freq_semitones {
+        conn.prepare_cached("UPDATE score_history SET freq_semitones = ?1 WHERE id = ?2")?
+            .execute(params![freq_semitones, id])?;
+    }
     // Only imports carry independent source evidence. Leave ordinary histories
     // at the nullable column's default, without changing their computed BP.
     if let Some(source_min_bp) = score_record_source_min_bp(record) {
@@ -238,6 +245,48 @@ pub(super) fn insert_score_history(
              VALUES (?1, ?2)",
             params![id, record.playtime_seconds],
         )?;
+    }
+    Ok(())
+}
+
+// Match the persisted source score, not the import timestamp, device choice,
+// independent BP minimum, or local row id. Include the destination rule.
+fn import_fingerprint(conn: &Connection, id: i64) -> Result<Option<[u8; 32]>> {
+    use sha2::{Digest, Sha256};
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT json_array(source_kind,chart_sha256,ln_policy,double_option,
+        clear_type,gauge_type,gauge_value,total_notes,ex_score,bp,cb,max_combo,
+        fast_pgreat,slow_pgreat,fast_great,slow_great,fast_good,slow_good,fast_bad,slow_bad,
+        fast_poor,slow_poor,fast_empty_poor,slow_empty_poor,random_seed,arrange,arrange_2p,
+        gauge_option,{HISTORY_RULE_SQL},assist_mask,autoplay,applied_double_option,seed_scheme)
+        FROM score_history WHERE id=?1 AND source_kind IN ('Lr2','Beatoraja','Lr2Oraja','Lr2OrajaDx')
+        AND course_score_id IS NULL"
+    ))?;
+    Ok(stmt.query_row([id], |r| Ok(Sha256::digest(r.get_ref(0)?.as_bytes()?).into())).optional()?)
+}
+
+pub(super) fn remember_import_keys(conn: &Connection, ids: &[i64]) -> Result<()> {
+    let mut save = conn.prepare_cached(
+        "INSERT OR IGNORE INTO imported_ir_keys
+        SELECT ?1,idempotency_key FROM score_history_ir_identity WHERE score_history_id=?2",
+    )?;
+    for &id in ids {
+        if let Some(hash) = import_fingerprint(conn, id)? {
+            save.execute(params![hash, id])?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn restore_import_key(conn: &Connection, id: i64) -> Result<()> {
+    if crate::storage::migration::table_exists(conn, "imported_ir_keys")?
+        && let Some(hash) = import_fingerprint(conn, id)?
+    {
+        conn.prepare_cached(
+            "UPDATE OR IGNORE score_history_ir_identity SET idempotency_key=k.idempotency_key
+            FROM imported_ir_keys k WHERE k.fingerprint=?1 AND score_history_id=?2",
+        )?
+        .execute(params![hash, id])?;
     }
     Ok(())
 }
@@ -388,6 +437,41 @@ pub(super) fn upsert_score_best(
     let bp = score_record_best_bp(record);
     let cb = score_record_best_cb(record);
     let rule_mode = record_rule_mode(record);
+    if !ghost.is_empty()
+        && record.source_kind == ScoreSourceKind::Local
+        && crate::storage::migration::table_exists(conn, "surviving_ghost")?
+    {
+        // Save only the best local representative, even when a stronger
+        // imported score is already displayed.
+        let local = "chart_sha256=?1 AND ln_policy=?2 AND double_option=?3
+            AND CASE WHEN rule_mode IN ('Lr2','Lr2Oraja','Dx') THEN rule_mode ELSE 'Beatoraja' END=?4
+            AND source_kind='Local'";
+        let key = params![
+            hash_to_hex(&record.chart_sha256),
+            record.ln_policy.as_str(),
+            record.double_option.as_str(),
+            rule_mode.as_str()
+        ];
+        let best: i64 = conn.query_row(
+            &format!(
+                "SELECT id FROM score_history WHERE {local}
+             AND normal_best_eligible=1 AND id NOT IN (SELECT history_id FROM hidden_course_stages)
+             ORDER BY ex_score DESC,bp,cb,max_combo DESC,id LIMIT 1"
+            ),
+            key,
+            |r| r.get(0),
+        )?;
+        if best == history_id {
+            conn.execute(
+                &format!(
+                    "DELETE FROM surviving_ghost WHERE history_id IN (
+                SELECT id FROM score_history WHERE {local})"
+                ),
+                key,
+            )?;
+            conn.execute("INSERT INTO surviving_ghost VALUES (?1,?2)", params![history_id, ghost])?;
+        }
+    }
     let inserted = conn.execute(
         "INSERT INTO score_best (
             chart_sha256,
@@ -491,7 +575,7 @@ pub(super) fn upsert_score_best(
                       AND prior.double_option = b.double_option
                       AND CASE prior.rule_mode
                           WHEN 'Lr2Oraja' THEN 'Lr2Oraja'
-                          WHEN 'Dx' THEN 'Dx' ELSE 'Beatoraja' END = b.rule_mode
+                          WHEN 'Dx' THEN 'Dx' WHEN 'Lr2' THEN 'Lr2' ELSE 'Beatoraja' END = b.rule_mode
                       AND prior.id != ?5 {eligible_prior}
                 )
          FROM score_best AS b
@@ -499,7 +583,7 @@ pub(super) fn upsert_score_best(
            AND h.chart_sha256 = b.chart_sha256 AND h.ln_policy = b.ln_policy
            AND h.double_option = b.double_option
            AND CASE h.rule_mode WHEN 'Lr2Oraja' THEN 'Lr2Oraja'
-               WHEN 'Dx' THEN 'Dx' ELSE 'Beatoraja' END = b.rule_mode
+               WHEN 'Dx' THEN 'Dx' WHEN 'Lr2' THEN 'Lr2' ELSE 'Beatoraja' END = b.rule_mode
          WHERE b.chart_sha256 = ?1 AND b.ln_policy = ?2 AND b.double_option = ?3
            AND b.rule_mode = ?4"
         ),
@@ -639,6 +723,21 @@ pub(super) fn upsert_score_best_clear_only(conn: &Connection, record: &ScoreReco
     let clear_increment = u32::from(is_counted_clear(record.clear_type));
     let rule_mode = record_rule_mode(record);
     let chart_sha256 = hash_to_hex(&record.chart_sha256);
+    if crate::storage::migration::table_exists(conn, "assisted_best")? {
+        conn.execute(&format!(
+            "INSERT INTO assisted_best VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+             ON CONFLICT(chart_sha256,ln_policy,double_option,rule_mode) DO UPDATE SET
+                clear_type=excluded.clear_type,gauge_type=excluded.gauge_type,gauge_value=excluded.gauge_value,
+                played_at=excluded.played_at,device_type=excluded.device_type
+             WHERE {} > {}", clear_rank("excluded.clear_type"),clear_rank("assisted_best.clear_type")),
+            params![chart_sha256,record.ln_policy.as_str(),record.double_option.as_str(),rule_mode.as_str(),
+            record.clear_type.as_str(),gauge_type_str(record.gauge_type),record.gauge_value,
+            record.played_at,record.device_type.as_str()])?;
+        conn.execute(
+            "UPDATE retained_player_max SET max_combo=MAX(max_combo,?1)",
+            [record.score.max_combo],
+        )?;
+    }
     let inserted = conn.execute(
         "INSERT INTO score_best (
             chart_sha256, ln_policy, double_option, rule_mode,
@@ -709,7 +808,9 @@ pub(super) fn upsert_score_best_clear_only(conn: &Connection, record: &ScoreReco
             "UPDATE score_best
              SET clear_type = ?2,
                  gauge_type = ?3,
-                 gauge_value = ?4
+                 gauge_value = ?4,
+                 played_at = CASE WHEN best_score_history_id IS NULL THEN ?8 ELSE played_at END,
+                 device_type = CASE WHEN best_score_history_id IS NULL THEN ?9 ELSE device_type END
              WHERE chart_sha256 = ?1 AND ln_policy = ?5 AND double_option = ?6
                AND rule_mode = ?7",
             params![
@@ -720,6 +821,8 @@ pub(super) fn upsert_score_best_clear_only(conn: &Connection, record: &ScoreReco
                 record.ln_policy.as_str(),
                 record.double_option.as_str(),
                 rule_mode.as_str(),
+                record.played_at,
+                record.device_type.as_str(),
             ],
         )?;
     }

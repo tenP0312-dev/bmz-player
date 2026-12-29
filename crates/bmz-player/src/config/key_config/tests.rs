@@ -18,6 +18,24 @@ fn action_target(action: InputActionConfig, slot: KeyBindingSlot) -> KeyBindingT
 }
 
 #[test]
+fn midi_defaults_replace_mixed_case_bindings_without_duplicates() {
+    let mut profile = ProfileConfig::new_default("midi", "MIDI", 0);
+    let restore = |profile: &mut ProfileConfig| {
+        restore_key_mode_defaults(&mut profile.input, KeyMode::K7, KeyBindingSlot::Midi).unwrap();
+        resolve_play_bindings(&profile.input, KeyMode::K7).unwrap()
+    };
+    let expected = restore(&mut profile);
+    let bindings = &mut profile.input.play.get_mut("7k").unwrap().bindings;
+    let mut midi = bindings.iter_mut().filter(|entry| entry.device == "midi");
+    for spelling in ["MIDI", "MiDi"] {
+        let entry = midi.next().unwrap();
+        entry.device = spelling.into();
+        entry.control = "Note113".into();
+    }
+    assert_eq!(restore(&mut profile), expected);
+}
+
+#[test]
 fn midi_slot_restore_learn_and_clear_only_change_midi_bindings() {
     use crate::config::play_input::{lane_binding_for_key_mode, normalize_profile_input};
     use bmz_gameplay::input::backend::{DeviceId, PhysicalControl};
@@ -441,6 +459,44 @@ fn conflicting_bindings_are_kept_and_reported_with_priority() {
     let select_warning = key_binding_conflict_description(&profile, KeyMode::K7, select_target)
         .expect("select binding should report the common conflict");
     assert!(select_warning.contains("E1"));
+}
+
+#[test]
+fn lane_conflicts_follow_the_displayed_legacy_keyboard_slots() {
+    let mut profile = ProfileConfig::new_default("default", "Default", 0);
+    let common = action_target(InputActionConfig::E1, KeyBindingSlot::KeyboardPrimary);
+    apply_play_binding(&mut profile.input, KeyMode::K7, common, "Z").unwrap();
+    let check = |profile: &ProfileConfig, primary, secondary| {
+        for (slot, expected) in [
+            (KeyBindingSlot::KeyboardPrimary, primary),
+            (KeyBindingSlot::KeyboardSecondary, secondary),
+        ] {
+            let target = key_target(LaneConfig::Key1, slot);
+            assert_eq!(format_play_binding(profile, KeyMode::K7, target), expected);
+            let conflict = key_binding_conflict_description(profile, KeyMode::K7, target);
+            if expected == "Z" {
+                assert!(conflict.unwrap().contains("E1"));
+            } else {
+                assert_eq!(conflict, None);
+            }
+        }
+    };
+    check(&profile, "Z", "(none)");
+
+    let bindings = &mut profile.input.play.get_mut("7k").unwrap().bindings;
+    let mut extra = bindings
+        .iter()
+        .find(|entry| entry.device == "keyboard" && entry.lane == Some(LaneConfig::Key1))
+        .unwrap()
+        .clone();
+    extra.control = "F2".into();
+    bindings.push(extra);
+    check(&profile, "Z", "F2");
+
+    // 明示した主キーが先に確定し、スロット未指定の Z は副キーに回る。
+    profile.input.play.get_mut("7k").unwrap().bindings.last_mut().unwrap().keyboard_slot =
+        Some(KeyboardBindingSlotConfig::Primary);
+    check(&profile, "F2", "Z");
 }
 
 #[test]

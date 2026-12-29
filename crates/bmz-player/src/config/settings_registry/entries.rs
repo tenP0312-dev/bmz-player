@@ -64,7 +64,7 @@ macro_rules! define_settings {
         }
 
         pub fn adjust_settings_value(profile: &mut ProfileConfig, id: SettingsEntryId, delta: i32) -> bool {
-            if delta == 0 { return false; }
+            if delta == 0 || !id.availability(profile).is_available() { return false; }
             match id {
                 $(SettingsEntryId::$name => {
                     let $p = profile;
@@ -227,9 +227,27 @@ define_settings! {
     RuleMode(RuleMode) {
         value: [field play.rule_mode],
         adjust: |profile, delta| cycle_enum(delta, profile.play.rule_mode, cycle_rule_mode)
-            .map(|next| profile.play.set_primary_rule(next))
+            .map(|next| profile.play.rule_mode = next)
             .is_some(),
         format: |profile| profile.play.rule_mode.display_name().to_string(),
+    }
+    PrimaryIr(String) {
+        value: [access |p| p.ir.primary_provider.clone(), |p, key| {
+            p.ir.primary_provider.clone_from(key);
+            crate::ir::provider_key::sync_ir_provider_roles(&mut p.ir);
+        }],
+        adjust: |profile, delta| {
+            use crate::ir::provider_key::{primary_candidates, primary_index, select_primary};
+            let count = primary_candidates(&profile.ir).count() as i64 + 1;
+            let current = primary_index(&profile.ir);
+            let next = if current < 0 && delta < 0 {
+                count - 1
+            } else {
+                (current + i64::from(delta.signum())).rem_euclid(count)
+            };
+            select_primary(&mut profile.ir, next as usize)
+        },
+        format: |profile| profile.ir.primary_provider.clone(),
     }
     LnModePolicy(LnPolicySetting) {
         value: [field play.ln_mode_policy],
@@ -737,6 +755,14 @@ define_settings! {
             bpm => format!("{bpm} BPM"),
         },
     }
+    AssistEasyEqualDamage(bool) {
+        value: [field play.assist_easy_equal_damage],
+        adjust: |profile, _delta| {
+            profile.play.assist_easy_equal_damage = !profile.play.assist_easy_equal_damage;
+            true
+        },
+        format: |profile| format_bool_on_off(profile.play.assist_easy_equal_damage),
+    }
     NoteRetention(bool) {
         value: [field play.note_retention],
         adjust: |profile, _delta| {
@@ -776,6 +802,14 @@ define_settings! {
             true
         },
         format: |profile| format_bool_on_off(profile.play.show_hidden_notes),
+    }
+    ShowReplayInputs(bool) {
+        value: [field play.show_replay_inputs],
+        adjust: |profile, _delta| {
+            profile.play.show_replay_inputs = !profile.play.show_replay_inputs;
+            true
+        },
+        format: |profile| format_bool_on_off(profile.play.show_replay_inputs),
     }
     GuideSe(bool) {
         value: [field play.guide_se],
@@ -1766,6 +1800,19 @@ define_settings! {
             true
         },
         format: |profile| format_bool_on_off(profile.audio_mix.auto_keysound_mine),
+    }
+    MouseCursorMode(MouseCursorMode) {
+        value: [field ui.mouse_cursor_mode],
+        adjust: |profile, delta| {
+            let mode = &mut profile.ui.mouse_cursor_mode;
+            *mode = cycle_in_slice(&MouseCursorMode::ORDER, *mode, delta > 0);
+            true
+        },
+        format: |profile| match profile.ui.mouse_cursor_mode {
+            MouseCursorMode::AlwaysShow => "ALWAYS SHOW".to_owned(),
+            MouseCursorMode::AutoHide => "AUTO HIDE".to_owned(),
+            MouseCursorMode::HideDuringPlay => "HIDE DURING PLAY".to_owned(),
+        },
     }
 }
 

@@ -9,6 +9,11 @@ impl EguiLayer {
         self.profile_manager.available = available && !self.profile_operations_busy();
     }
 
+    /// The active profile cannot be changed; creating and copying still work.
+    pub(crate) fn set_profile_switch_locked(&mut self, locked: bool) {
+        self.profile_manager.switch_locked = locked;
+    }
+
     pub(crate) fn profile_change_started(&mut self) {
         self.profile_manager.busy = true;
         self.profile_manager.error.clear();
@@ -26,11 +31,7 @@ impl EguiLayer {
         self.profile_manager.summaries.invalidate();
         self.settings_diff.clear();
         self.show_fps = profile.ui.show_fps;
-        self.score_import_status.clear();
-        self.score_import_error.clear();
-        self.replay_import_status.clear();
-        self.replay_import_error.clear();
-        self.replay_import_progress = None;
+        self.library_settings.clear_import_feedback();
         self.song_import.reset_results();
         SettingsFeedback::profile_changed(&self.ctx, &profile.id);
     }

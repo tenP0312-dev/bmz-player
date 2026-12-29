@@ -1,4 +1,5 @@
 use super::*;
+use bmz_core::key_mode::InputKeyMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResultSkinSlot {
@@ -47,6 +48,7 @@ pub(super) fn play_ready_skin_elapsed_time(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResultSkinClickAction {
+    ChangeScoringRule,
     SetPanel(i32),
     TogglePanel,
     SelectIrScope(crate::screens::result_ir::ResultRankingTab),
@@ -131,15 +133,61 @@ impl DecideTransition {
 pub(super) struct PendingPlayStart {
     pub(super) chart_id: i64,
     pub(super) options: PlayStartOptions,
-    /// 変換済み譜面の静的 skin 値を placeholder snapshot へ反映済みか。
-    pub(super) prepared_chart_applied: bool,
-    pub(super) play_config_key_mode: KeyMode,
+    /// 譜面準備後に表示へ反映したレーン時刻。スキンのplaystartや表示調整が後から変わり得る。
+    pub(super) prepared_lane_time: Option<TimeUs>,
+    /// 全カバー無効時のHS自動調整は表示時刻にかかわらず曲頭のBPMを使う。
+    pub(super) start_bpm: f64,
+    pub(super) key_modes: bmz_core::key_mode::PlayKeyModes,
     pub(super) lane: PendingPlayLaneState,
     pub(super) lane_actions: Vec<PlayLaneAction>,
     pub(super) visual_input: Box<PendingPlayVisualInput>,
 }
 
 impl PendingPlayStart {
+    // The prepared input mode can differ from both the editable profile and the lane layout.
+    fn lane_settings_at(
+        &self,
+        profile: &ProfileConfig,
+        playstart: TimeUs,
+    ) -> (PlayModeConfig, TimeUs) {
+        let mode = profile.play_mode_config(self.key_modes.input());
+        let now = TimeUs(playstart.0.saturating_add(mode.visual_offset_us));
+        (mode, now)
+    }
+
+    pub(super) fn prepared_lane_is_current(
+        &self,
+        profile: &ProfileConfig,
+        playstart: TimeUs,
+    ) -> bool {
+        let (_, lane_now) = self.lane_settings_at(profile, playstart);
+        self.prepared_lane_time == Some(lane_now)
+    }
+
+    /// A prepared chart may disagree with the library even if both layouts are DP.
+    /// Keep pending lane actions, but never carry held keys across a binding change.
+    pub(super) fn resolve_key_modes(
+        &mut self,
+        modes: bmz_core::key_mode::PlayKeyModes,
+        profile: &ProfileConfig,
+        gamepad_slots: crate::input::gamepad::GamepadSlotMap,
+    ) -> Option<PlayOptionInput> {
+        let previous = std::mem::replace(&mut self.key_modes, modes);
+        if previous.input() == modes.input() {
+            return None;
+        }
+        let mode = modes.input();
+        self.options.hs_fix = hs_fix_option_from_profile(profile.play_mode_config(mode).hs_fix);
+        let binding = crate::config::play::lane_binding_for_chart_with_slots(
+            &profile.input,
+            mode,
+            gamepad_slots,
+        );
+        *self.visual_input =
+            PendingPlayVisualInput::new(binding.clone(), self.visual_input.suppress_human_input);
+        Some(PlayOptionInput::new(mode, binding, &profile.input, gamepad_slots))
+    }
+
     /// 実譜面の準備ができたら、ロード中のレーン状態を実sessionと同じ初期値と設定対象
     /// キーモードから作り直し、ロード中の操作を最初から適用し直す。Play画面に入る前に
     /// 準備が済んだ場合も、入った後に済んだ場合も、この処理を通す。
@@ -151,16 +199,23 @@ impl PendingPlayStart {
         app_config: &AppConfig,
         speed_locked: bool,
     ) {
-        let mut session_options = crate::screens::play_start::play_session_options_from_start(
+        debug_assert_eq!(self.key_modes, chart.metadata.key_modes);
+        let session_options = crate::screens::play_start::play_session_options_from_start(
             app_config,
             self.options.clone(),
         );
-        session_options.play_config_key_mode = Some(self.play_config_key_mode);
-        let initial =
-            crate::screens::play_session::initial_session_hispeed(chart, profile, &session_options);
-        let mode_config = profile.play_mode_config(self.play_config_key_mode);
-        let now_bpm = snapshot.now_bpm as f32;
+        let (mode_config, lane_now) = self.lane_settings_at(profile, snapshot.time);
+        let initial = crate::screens::play_session::initial_session_hispeed(
+            chart,
+            profile,
+            &session_options,
+            lane_now,
+        );
+        self.start_bpm = snapshot.now_bpm;
+        snapshot.now_bpm = initial.display_bpm;
         let actions = &self.lane_actions;
+        let adjustments =
+            mode_config.adjustments.unwrap_or_else(|| profile.editable_mode_adjustments());
         self.lane.rebase_to_prepared_chart(
             snapshot,
             &mode_config,
@@ -171,15 +226,15 @@ impl PendingPlayStart {
                     let _ = apply_pending_play_lane_action_to_state(
                         lane,
                         action,
-                        profile,
-                        now_bpm,
+                        adjustments,
+                        self.start_bpm,
                         speed_locked,
                     );
                 }
             },
         );
         self.lane.apply_to_snapshot(snapshot);
-        self.prepared_chart_applied = true;
+        self.prepared_lane_time = Some(lane_now);
     }
 
     pub(super) fn from_snapshot(
@@ -187,8 +242,7 @@ impl PendingPlayStart {
         options: PlayStartOptions,
         snapshot: &RenderSnapshot,
         profile: &ProfileConfig,
-        key_mode: KeyMode,
-        play_config_key_mode: KeyMode,
+        key_modes: bmz_core::key_mode::PlayKeyModes,
         gamepad_slots: crate::input::gamepad::GamepadSlotMap,
     ) -> Self {
         let playback_rate_percent = if options.playback_rate_percent == 0 {
@@ -196,18 +250,20 @@ impl PendingPlayStart {
         } else {
             bmz_audio::clock::clamp_playback_rate_percent(options.playback_rate_percent)
         };
+        let key_mode = key_modes.input();
         let binding = crate::config::play::lane_binding_for_chart_with_slots(
             &profile.input,
             key_mode,
             gamepad_slots,
         );
-        let mode_config = profile.play_mode_config(play_config_key_mode);
+        let mode_config = profile.play_mode_config(key_mode);
         let hs_fix = options.hs_fix;
         Self {
             chart_id,
             options,
-            prepared_chart_applied: false,
-            play_config_key_mode,
+            prepared_lane_time: None,
+            start_bpm: snapshot.now_bpm,
+            key_modes,
             lane: PendingPlayLaneState::from_snapshot(
                 snapshot,
                 &mode_config,
@@ -215,11 +271,7 @@ impl PendingPlayStart {
                 playback_rate_percent,
             ),
             lane_actions: Vec::new(),
-            visual_input: Box::new(PendingPlayVisualInput::new(
-                key_mode,
-                binding,
-                snapshot.autoplay,
-            )),
+            visual_input: Box::new(PendingPlayVisualInput::new(binding, snapshot.autoplay)),
         }
     }
 }
@@ -243,7 +295,11 @@ pub(super) struct PendingPlayLaneState {
     pub(super) lane_cover_visible: bool,
     pub(super) lane_target: PlayLaneTarget,
     pub(super) lane_cover_changing: bool,
-    pub(super) hsfix_base_bpm: f32,
+    pub(super) hsfix_base_bpm: f64,
+    /// 操作用の曲頭倍率、HS-FIX基準に含まれない分、表示調整後の倍率。
+    pub(super) scroll_multiplier: f32,
+    pub(super) hsfix_scroll_multiplier: f32,
+    pub(super) display_scroll_multiplier: f32,
     /// Classic + HS-FIXでBPM150基準のHS値を実効倍率へ変換する係数。
     /// HS CONFIG = LR2。
     pub(super) lr2_hispeed: bool,
@@ -302,11 +358,14 @@ impl PendingPlayLaneState {
             lane_target: PlayLaneTarget::Lift,
             lane_cover_changing: snapshot.lane_cover_changing,
             hsfix_base_bpm,
+            scroll_multiplier: 1.0,
+            hsfix_scroll_multiplier: 1.0,
+            display_scroll_multiplier: 1.0,
             lr2_hispeed,
             classic_hsfix_scale: crate::screens::play_snapshot::classic_hsfix_scale_for_option(
                 lr2_hispeed,
                 hs_fix,
-                f64::from(hsfix_base_bpm),
+                hsfix_base_bpm,
                 playback_rate_percent,
             ),
             hispeed_auto_adjust: mode_config.hispeed_auto_adjust,
@@ -333,35 +392,38 @@ impl PendingPlayLaneState {
         }
     }
 
-    pub(super) fn refresh_floating_hispeed(&mut self, now_bpm: f32, speed_locked: bool) {
-        if self.hispeed_mode != HispeedMode::Floating || speed_locked {
+    fn effective_hsfix_bpm(self) -> f64 {
+        crate::screens::play_snapshot::effective_bpm_for_playback_rate(
+            self.hsfix_base_bpm,
+            self.playback_rate_percent,
+        )
+    }
+
+    pub(super) fn refresh_floating_hispeed(&mut self) {
+        if self.hispeed_mode != HispeedMode::Floating {
             return;
         }
         let visible =
             crate::config::play::visible_lane_fraction(self.active_lane_cover(), self.lift);
-        let now_bpm = crate::screens::play_snapshot::effective_bpm_for_playback_rate(
-            f64::from(now_bpm),
-            self.playback_rate_percent,
-        );
         self.hispeed =
             clamp_hispeed(crate::screens::play_snapshot::hispeed_for_green_number_values(
                 self.target_green_number.max(1) as f32,
                 visible,
-                now_bpm,
-                1.0,
+                self.effective_hsfix_bpm(),
+                self.hsfix_scroll_multiplier,
             ));
     }
 
     pub(super) fn refresh_floating_hispeed_without_lane_effects(
         &mut self,
-        now_bpm: f32,
+        now_bpm: f64,
         speed_locked: bool,
     ) {
         if self.hispeed_mode != HispeedMode::Floating || speed_locked {
             return;
         }
         let now_bpm = crate::screens::play_snapshot::effective_bpm_for_playback_rate(
-            f64::from(now_bpm),
+            now_bpm,
             self.playback_rate_percent,
         );
         self.hispeed =
@@ -369,13 +431,8 @@ impl PendingPlayLaneState {
                 self.target_green_number.max(1) as f32,
                 1.0,
                 now_bpm,
-                1.0,
+                self.scroll_multiplier,
             ));
-    }
-
-    pub(super) fn refresh_cover_hispeed(&mut self, now_bpm: f32, speed_locked: bool) {
-        let target_bpm = if self.hispeed_auto_adjust { now_bpm } else { self.hsfix_base_bpm };
-        self.refresh_floating_hispeed(target_bpm, speed_locked);
     }
 
     /// 実譜面の準備ができたときに、placeholderの初期HSを実sessionと同じ値へ置き換え、
@@ -399,56 +456,53 @@ impl PendingPlayLaneState {
         lane.lane_cover = initial.lane_cover;
         // snapshotのMAIN BPMは初期BPMのことがあるため、実効倍率と同じ計算の値を使う。
         lane.hsfix_base_bpm = initial.hsfix_base_bpm;
+        lane.scroll_multiplier = initial.scroll_multiplier;
+        lane.display_scroll_multiplier = initial.display_scroll_multiplier;
+        lane.hsfix_scroll_multiplier =
+            if hs_fix == HsFixOption::MainBpm { 1.0 } else { initial.scroll_multiplier };
         lane.classic_hsfix_scale = initial.classic_hsfix_scale;
         lane.lane_cover_changing = lane_cover_changing;
         replay(&mut lane);
         *self = lane;
     }
 
-    pub(super) fn current_green_number(self, now_bpm: f32) -> u32 {
-        let now_bpm = crate::screens::play_snapshot::effective_bpm_for_playback_rate(
-            f64::from(now_bpm),
-            self.playback_rate_percent,
-        ) as f32;
+    pub(super) fn current_green_number(self) -> u32 {
         let duration = crate::screens::play_snapshot::display_duration_ms_for_bpm_hispeed(
-            now_bpm,
+            self.effective_hsfix_bpm() as f32,
             self.hispeed,
             self.active_lane_cover(),
             self.lift,
-            1.0,
+            self.hsfix_scroll_multiplier,
         );
         green_number_from_display_duration(duration)
     }
 
-    pub(super) fn current_full_lane_green_number(self, now_bpm: f32) -> u32 {
-        let now_bpm = crate::screens::play_snapshot::effective_bpm_for_playback_rate(
-            f64::from(now_bpm),
-            self.playback_rate_percent,
-        ) as f32;
+    fn normal_scroll_multiplier(self) -> f32 {
+        let multiplier = self.hsfix_scroll_multiplier;
+        if multiplier.is_finite() && multiplier > 0.0 { multiplier } else { 1.0 }
+    }
+
+    pub(super) fn current_full_lane_green_number(self) -> u32 {
         let duration = crate::screens::play_snapshot::display_duration_ms_for_bpm_hispeed(
-            now_bpm,
+            self.effective_hsfix_bpm() as f32,
             self.hispeed,
             0.0,
             0.0,
-            1.0,
+            self.normal_scroll_multiplier(),
         );
         green_number_from_display_duration(duration)
     }
 
-    pub(super) fn refresh_normal_hispeed(&mut self, now_bpm: f32, speed_locked: bool) {
-        if self.hispeed_mode != HispeedMode::Normal || speed_locked {
+    pub(super) fn refresh_normal_hispeed(&mut self) {
+        if self.hispeed_mode != HispeedMode::Normal {
             return;
         }
-        let now_bpm = crate::screens::play_snapshot::effective_bpm_for_playback_rate(
-            f64::from(now_bpm),
-            self.playback_rate_percent,
-        );
         self.hispeed =
             clamp_hispeed(crate::screens::play_snapshot::hispeed_for_green_number_values(
                 crate::config::play::normal_hispeed_green_number(self.normal_hispeed_level) as f32,
                 1.0,
-                now_bpm,
-                1.0,
+                self.effective_hsfix_bpm(),
+                self.normal_scroll_multiplier(),
             ));
     }
 
@@ -489,30 +543,31 @@ impl PendingPlayLaneState {
                 self.hispeed,
                 snapshot.lane_cover,
                 self.lift,
-                1.0,
+                self.display_scroll_multiplier,
             )
             .round()
             .clamp(0.0, i32::MAX as f32) as i32;
+        crate::screens::play_snapshot::update_adjusted_cover(snapshot);
     }
 }
 
-fn hsfix_base_bpm_from_snapshot(snapshot: &RenderSnapshot, hs_fix: HsFixOption) -> f32 {
-    (match hs_fix {
+fn hsfix_base_bpm_from_snapshot(snapshot: &RenderSnapshot, hs_fix: HsFixOption) -> f64 {
+    match hs_fix {
         HsFixOption::Off | HsFixOption::StartBpm => snapshot.now_bpm,
         HsFixOption::MaxBpm => snapshot.max_bpm,
         HsFixOption::MainBpm => snapshot.main_bpm,
         HsFixOption::MinBpm => snapshot.min_bpm,
-    }) as f32
+    }
 }
 
 /// プレイ中の補助操作 (E1/E2 + 鍵盤・SCR、Start2回押し等) の入力 resolver。
 ///
-/// 現在のプレイセッションの設定対象モード (`play_config_key_mode`) と、開始時に解決した
+/// 現在のプレイセッションの設定対象モード (`key_modes.input()`) と、開始時に解決した
 /// コントローラー割り当てで構築する。選曲用の設定は参照しない。
 #[derive(Debug, Clone)]
 pub(super) struct PlayOptionInput {
     pub(super) analog_rotation: [(f64, f64); 2],
-    pub(super) key_mode: KeyMode,
+    pub(super) key_mode: InputKeyMode,
     pub(super) binding: LaneBinding,
     pub(super) scratch_binding: LaneBinding,
     actions: super::input_resolve::ActionTable,
@@ -521,7 +576,7 @@ pub(super) struct PlayOptionInput {
 
 impl PlayOptionInput {
     pub(super) fn new(
-        key_mode: KeyMode,
+        key_mode: InputKeyMode,
         binding: LaneBinding,
         profile_input: &ProfileInputConfig,
         gamepad_slots: crate::input::gamepad::GamepadSlotMap,
@@ -529,7 +584,7 @@ impl PlayOptionInput {
         let scratch_binding =
             crate::config::play_input::lane_binding_for_play_option_scratch_with_slots(
                 profile_input,
-                key_mode,
+                key_mode.raw(),
                 gamepad_slots,
             )
             .unwrap_or_else(|_| LaneBinding { entries: Vec::new() });
@@ -547,7 +602,7 @@ impl PlayOptionInput {
     /// テスト用: binding を直接与える。E1〜E4 は既定 profile の設定を使う。
     #[cfg(test)]
     pub(super) fn from_bindings_for_test(
-        key_mode: KeyMode,
+        key_mode: InputKeyMode,
         binding: LaneBinding,
         scratch_binding: LaneBinding,
     ) -> Self {
@@ -639,7 +694,6 @@ impl PlayOptionInput {
 
 #[derive(Debug, Clone)]
 pub(super) struct PendingPlayVisualInput {
-    pub(super) key_mode: KeyMode,
     pub(super) binding: LaneBinding,
     pub(super) suppress_human_input: bool,
     pub(super) lane_keyon_started_at: [Option<TimeUs>; LANE_COUNT],
@@ -651,9 +705,8 @@ pub(super) struct PendingPlayVisualInput {
 }
 
 impl PendingPlayVisualInput {
-    pub(super) fn new(key_mode: KeyMode, binding: LaneBinding, suppress_human_input: bool) -> Self {
+    pub(super) fn new(binding: LaneBinding, suppress_human_input: bool) -> Self {
         Self {
-            key_mode,
             binding,
             suppress_human_input,
             lane_keyon_started_at: [None; LANE_COUNT],
@@ -700,12 +753,12 @@ impl PendingPlayVisualInput {
         }
     }
 
-    pub(super) fn advance(&mut self, visual_now: TimeUs) {
+    pub(super) fn advance(&mut self, mode: bmz_core::key_mode::LayoutKeyMode, visual_now: TimeUs) {
         let Some(last_render_at) = self.scratch_angle_last_render_at.replace(visual_now) else {
             return;
         };
         self.scratch_motion.advance(
-            self.key_mode,
+            mode,
             visual_now.0.saturating_sub(last_render_at.0),
             &self.lane_keyon_started_at,
             &self.held_keys,

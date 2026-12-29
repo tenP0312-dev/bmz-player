@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use bmz_core::chart::ChartIdentity;
 use bmz_core::ids::{NoteId, SoundId};
+use bmz_core::key_mode::{LayoutKeyMode, PlayKeyModes, RuleKeyMode, SourceKeyMode};
 use bmz_core::lane::{KeyMode, LANE_COUNT, Lane};
 use bmz_core::time::{ChartTick, TimeUs};
 
@@ -36,22 +37,53 @@ pub struct PlayableChart {
     pub end_time: TimeUs,
 }
 
+/// BMSON distinctions lost when projecting lanes, generating bars and slicing audio.
+#[derive(Debug, Clone)]
+pub struct BmsonSource {
+    pub popn_5k: bool,
+    /// Original measures at which the file supplied a line, before the start margin.
+    pub section_measures: std::ops::Range<u32>,
+    /// Original sound channel by SoundId. Key and mine samples have no sound channel.
+    pub sound_channels: Vec<Option<u32>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ChartMetadata {
     pub kaleid: crate::kaleid::KaleidProvenance,
-    /// Counts of the original chart retained when BATTLE AS transforms it for scoring.
+    /// Import sets the source. Applying a play option changes only the transformation.
+    pub key_modes: PlayKeyModes,
+    /// Library mode for per-chart profile settings. A different #RANDOM
+    /// branch or an LR2 reread can change the performed chart's key count.
+    pub registered_key_mode: Option<SourceKeyMode>,
+    /// Source counts after LN policy and before layout transformations or assists.
+    /// Unmodified charts can compute the same counts directly.
     pub source_note_counts: Option<ChartNoteCounts>,
+    /// The first player's note count of a G-BATTLE chart whose second-player lanes copy the first
+    /// player's chart (no opponent given): the count before the copy, plus what the assists changed
+    /// on the first player's lanes. `None` for every other chart.
+    pub battle_first_player_total: Option<u32>,
     /// Amount already added to the source timeline to make room for the first note.
     pub start_note_margin: TimeUs,
+    /// CONSTANT rebuilt all tick positions from absolute times, including the start margin.
+    pub retimed_to_constant_bpm: bool,
     pub free_zones: Vec<FreeZone>,
     /// Isolated voices retain their original resource identity even when BMSON slices retime.
     pub isolated_sound_sources: std::collections::BTreeMap<u32, u32>,
     pub conditional: Option<std::sync::Arc<crate::conditional::ConditionalProgram>>,
     pub conditional_bgm_keys: Vec<crate::conditional::BgmKey>,
+    /// LR2: OpenLR2's double `realTiming` (ms) of each lane object, for the
+    /// judge comparisons that depend on its exact value. `time` is floored to µs.
+    pub legacy_note_ms: Option<std::sync::Arc<std::collections::HashMap<NoteId, f64>>>,
+    /// LR2: OpenLR2's `song_runtime` (ms), the length its result graphs
+    /// are sampled over.
+    pub legacy_song_runtime_ms: Option<f64>,
+    /// A nine-key BMS branch without DSC reserves the last key for its scratch.
+    pub lr2_pms_scratch: bool,
     pub conditional_evaluation_times: Vec<TimeUs>,
     pub conditional_revision: usize,
     /// File syntax used to import the chart. Runtime transforms preserve this provenance.
     pub source_format: ChartSourceFormat,
+    pub bmson_source: Option<std::sync::Arc<BmsonSource>>,
     pub title: String,
     pub subtitle: String,
     pub artist: String,
@@ -60,12 +92,27 @@ pub struct ChartMetadata {
     pub difficulty_name: String,
     pub judge_rank: Option<i32>,
     pub judge_rank_spec: Option<JudgeRankSpec>,
+    /// Rank used by BMZ recordings before replay judge revision 7.
+    pub legacy_judge_rank_spec: Option<JudgeRankSpec>,
+    /// Original #RANK for LR2, independent of the effective DEFEXRANK.
+    pub lr2_rank: Option<i32>,
+    /// Integer #TOTAL read by LR2 in the selected branch.
+    pub lr2_total: Option<i32>,
+    /// LR2 values on the ordinary reader's branch if a BOM hides a RANDOM directive.
+    pub lr2_branch_headers: Option<Lr2ScoringHeaders>,
+    /// BMZ's interpretation before an OpenLR2 reread replaces the headers.
+    pub pre_lr2_headers: Option<BmsScoringHeaders>,
+    /// LR2's scan recognizes a `#FP/DSC` declaration on an otherwise beat-mode chart.
+    pub lr2_dsc: bool,
     pub play_level: String,
     pub initial_bpm: f64,
     /// Effective BMS-scale TOTAL after BMSON percentage normalization.
     pub total: Option<f64>,
     /// Original BMSON TOTAL percentage for rule-specific gameplay calculation.
     pub bmson_total_percent: Option<f64>,
+    /// Runtime-only TOTAL resolved before applying recorded beatoraja chart modifiers.
+    /// Other rules can score the same chart using the original header values.
+    pub beatoraja_modifier_total: Option<f64>,
     pub stage_file: String,
     pub banner_file: String,
     pub backbmp_file: String,
@@ -84,7 +131,6 @@ pub struct ChartMetadata {
     /// nanasi の `#TEXT00` (ミス時に表示するテキスト)。未定義なら None。
     /// チャネル #99 の `text_events` には含めない。
     pub miss_text: Option<std::sync::Arc<str>>,
-    pub key_mode: KeyMode,
     /// `#LNMODE` / BMSON `ln_type`。未指定時は LR2 互換の LN (終点判定なし)。
     pub long_note_mode: LongNoteMode,
     /// True when the source chart explicitly declared its long-note mode.
@@ -130,6 +176,19 @@ pub struct JudgeRankSpec {
     pub kind: JudgeRankKind,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BmsScoringHeaders {
+    pub rank: Option<JudgeRankSpec>,
+    pub legacy_rank: Option<JudgeRankSpec>,
+    pub total: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lr2ScoringHeaders {
+    pub rank: Option<i32>,
+    pub total: Option<i32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JudgeRankKind {
     /// BMS `#RANK` index, also used for BMSON `judge_rank` 0..=4.
@@ -157,15 +216,23 @@ impl Default for ChartMetadata {
     fn default() -> Self {
         Self {
             kaleid: Default::default(),
+            key_modes: PlayKeyModes::from_import(KeyMode::default()),
+            registered_key_mode: None,
             source_note_counts: None,
+            battle_first_player_total: None,
             start_note_margin: TimeUs(0),
+            retimed_to_constant_bpm: false,
             free_zones: Vec::new(),
             isolated_sound_sources: Default::default(),
             conditional: None,
             conditional_bgm_keys: Vec::new(),
+            legacy_note_ms: None,
+            legacy_song_runtime_ms: None,
+            lr2_pms_scratch: false,
             conditional_evaluation_times: Vec::new(),
             conditional_revision: 0,
             source_format: ChartSourceFormat::Unknown,
+            bmson_source: None,
             title: String::new(),
             subtitle: String::new(),
             artist: String::new(),
@@ -174,10 +241,17 @@ impl Default for ChartMetadata {
             difficulty_name: String::new(),
             judge_rank: None,
             judge_rank_spec: None,
+            legacy_judge_rank_spec: None,
+            lr2_rank: None,
+            lr2_total: None,
+            lr2_branch_headers: None,
+            pre_lr2_headers: None,
+            lr2_dsc: false,
             play_level: String::new(),
             initial_bpm: 0.0,
             total: None,
             bmson_total_percent: None,
+            beatoraja_modifier_total: None,
             stage_file: String::new(),
             banner_file: String::new(),
             backbmp_file: String::new(),
@@ -189,7 +263,6 @@ impl Default for ChartMetadata {
             append_url: String::new(),
             bms_headers: BTreeMap::new(),
             miss_text: None,
-            key_mode: KeyMode::default(),
             long_note_mode: LongNoteMode::default(),
             long_note_mode_defined: false,
         }
@@ -198,7 +271,7 @@ impl Default for ChartMetadata {
 
 /// beatoraja default #TOTAL for the resolved number of scored notes.
 /// BMSON percentages are relative to this value, including counted CN/HCN ends.
-pub fn beatoraja_default_total(mode: KeyMode, total_notes: u32) -> f64 {
+pub fn beatoraja_default_total(mode: RuleKeyMode, total_notes: u32) -> f64 {
     let n = f64::from(total_notes);
     if mode.is_keyboard() {
         300.0_f64.max(7.605 * (n + 100.0) / (0.01 * n + 6.5))
@@ -208,6 +281,11 @@ pub fn beatoraja_default_total(mode: KeyMode, total_notes: u32) -> f64 {
 }
 
 impl ChartMetadata {
+    pub fn lr2_comparison_headers(&self) -> Lr2ScoringHeaders {
+        self.lr2_branch_headers
+            .unwrap_or(Lr2ScoringHeaders { rank: self.lr2_rank, total: self.lr2_total })
+    }
+
     /// File-level feature, including blocks excluded by the static RANDOM selection.
     pub fn has_conditional(&self) -> bool {
         self.conditional.is_some() || self.bms_headers.contains_key("CONDITIONAL")
@@ -414,8 +492,16 @@ pub struct ScrollEvent {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpeedEvent {
     pub tick: ChartTick,
+    /// Fraction of a tick at this interpolation point, in IMPORT_TICK_SCALE units.
+    pub sub_tick: u32,
     pub time: TimeUs,
     pub factor: f64,
+}
+
+impl SpeedEvent {
+    pub fn scroll_tick(&self) -> f64 {
+        crate::timing::fractional_tick(self.tick, self.sub_tick)
+    }
 }
 
 /// `#EXRANK` / chA0 による判定ランク変更イベント。
@@ -554,6 +640,18 @@ pub struct BgaAssetRef {
 }
 
 impl PlayableChart {
+    pub const fn source_key_mode(&self) -> SourceKeyMode {
+        self.metadata.key_modes.source()
+    }
+
+    pub fn profile_key_mode(&self) -> SourceKeyMode {
+        self.metadata.registered_key_mode.unwrap_or(self.source_key_mode())
+    }
+
+    pub const fn layout_key_mode(&self) -> LayoutKeyMode {
+        self.metadata.key_modes.layout()
+    }
+
     /// Last placement, excluding poor-only BGA, timing events and PCM tails.
     pub fn last_placement_time(&self, include_layer2: bool) -> TimeUs {
         self.lane_notes
@@ -581,12 +679,40 @@ impl PlayableChart {
             .any(|note| note.id == pair.start_note_id && note.kind.is_dummy())
     }
 
+    /// `is_dummy_long` for every pair in chart order. Rebuild after changing notes or pairs.
+    /// Only index dummy IDs on lanes with long notes. An ID can have several placements.
+    pub fn dummy_long_flags(&self) -> Vec<bool> {
+        let mut dummy_ids: [Option<HashSet<NoteId>>; LANE_COUNT] = std::array::from_fn(|_| None);
+        self.long_notes
+            .iter()
+            .map(|pair| {
+                let ids = dummy_ids[pair.lane.index()].get_or_insert_with(|| {
+                    self.notes_for_lane(pair.lane)
+                        .iter()
+                        .filter(|note| note.kind.is_dummy())
+                        .map(|note| note.id)
+                        .collect()
+                });
+                ids.contains(&pair.start_note_id)
+            })
+            .collect()
+    }
+
     pub fn long_note_starts(&self) -> LongNoteStarts {
         LongNoteStarts::new(&self.lane_notes, &self.long_notes)
     }
 
     pub fn notes_for_lane(&self, lane: Lane) -> &[NoteEvent] {
         &self.lane_notes[lane.index()]
+    }
+
+    /// The index of the first note of `lane` whose time is not before `time`, in stored order.
+    /// A stored order that is not sorted by time (OpenLR2 stores sub-millisecond neighbours by
+    /// their truncated milliseconds) has no partition point, so this takes the first one, which
+    /// never skips a note at or after `time`. For a sorted lane it equals `partition_point`.
+    pub fn first_note_index_at_or_after(&self, lane: Lane, time: TimeUs) -> usize {
+        let notes = self.notes_for_lane(lane);
+        notes.iter().position(|note| note.time >= time).unwrap_or(notes.len())
     }
 
     pub fn note_by_id(&self, id: NoteId) -> Option<&NoteEvent> {

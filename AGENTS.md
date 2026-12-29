@@ -16,6 +16,12 @@ BMZ Player の継続開発で常に参照する作業方針です。機能の詳
 - 不具合は設定・保存データ・非同期処理・入力・描画まで関連する経路を追います。
   検証結果は自動テスト、実機確認、未実施の確認を区別します。
 - `killall` による一括停止を避け、必要なプロセスを特定して扱います。
+- Gemini レビューを依頼された場合に限り、agy CLI 経由で Google Gemini に BMZ Player の
+  ソースコード、差分、関連ドキュメントのうちレビューに必要な箇所を送信できます。
+  送信前に内容を確認し、秘密情報、認証情報、`.env`、個人データを除外します。判断できない箇所は送信しません。
+  検査済みの内容を標準入力から NDJSON で渡し、レビューには提供した内容だけを使い、ツールを使わないよう指示します。
+  High は `agy --sandbox --disable-slash-commands --model gemini-4-neon-high --effort high --input-format stream-json --output-format stream-json --print-timeout 12m --print ''` を使います。
+  Extra High はモデルを `gemini-4-neon-xhigh`、effort を `xhigh` にします。引数を追加せず、agy の権限確認を維持します。
 
 ## 2. リポジトリ構成
 
@@ -31,6 +37,10 @@ BMZ Player の継続開発で常に参照する作業方針です。機能の詳
 | [bmz-font](crates/bmz-font/src/lib.rs) | 同梱フォント優先・OS fallbackの解決。path/memory bytes/TTC indexを扱う |
 | [bmz-video](crates/bmz-video/src/lib.rs) | FFmpegによるBGA decodeとフレーム供給 |
 | [bmz-song-resource](crates/bmz-song-resource/src/lib.rs) | 書庫内譜面の資源をメモリに置くregistry。`pack.zip!/entry` パスの判定と読み込み |
+| [bmz-arena-proto](crates/bmz-arena-proto/src/lib.rs) | 対戦の端末間メッセージ・識別子・部屋の条件・譜面の判定列の型、中継との通信型（`ToRelay`・`FromRelay`・`Welcome`・`CloseReason`） |
+| [bmz-arena](crates/bmz-arena/src/lib.rs) | 入出力を持たない対戦セッション（ホストが確定する状態機械）。詳細は [arena.md](docs/arena.md) |
+| [bmz-arena-client](crates/bmz-arena-client/src/lib.rs) | 対戦の通信タスク。中継への接続、`Session` の所有、期限、再接続、本体とのキュー。詳細は [arena.md](docs/arena.md#通信タスクbmz-arena-client) |
+| [bmz-bmsir-arena](crates/bmz-bmsir-arena/src/lib.rs) | BMS-IR Arena（WebSocket）への接続。上の対戦とは別の機能で、本体側は `src/arena/`・`app/bmsir_arena_flow.rs`。仕様は [ARENA.md](docs/bmsir/ARENA.md) |
 | [bmz-skin-document](crates/bmz-skin-document/src/lib.rs) | SkinDocumentのschema、JSON load/include、runtime値型 |
 | [bmz-skin](crates/bmz-skin/src/lib.rs) | JSON / Lua / LR2 skin decode、sandbox、Lua推論・runtime callback |
 | [bmz-skin-convert](crates/bmz-skin-convert/src/main.rs) | bmz-skinを呼ぶLua-to-JSON CLI |
@@ -44,6 +54,7 @@ BMZ Player の継続開発で常に参照する作業方針です。機能の詳
 
 `bmz-player/src/app/` がapp側の連携、`screens/` が画面・プレイ状態、
 `skin_loader/` がdecode/install、`ui/` が設定UIの主な入口です。
+対戦（アリーナ）の部屋と通常プレイの排他は `app/arena_flow.rs` です。プレイを始める入口を足すときは、そこの門を通します（[arena.md](docs/arena.md#本体への組み込みbmz-player)）。
 
 ## 3. 重要な設計制約
 

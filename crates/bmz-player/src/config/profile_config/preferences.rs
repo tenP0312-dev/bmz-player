@@ -170,6 +170,27 @@ impl ReplayConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseCursorMode {
+    AlwaysShow,
+    #[default]
+    AutoHide,
+    HideDuringPlay,
+}
+
+impl MouseCursorMode {
+    pub const ORDER: [Self; 3] = [Self::AlwaysShow, Self::AutoHide, Self::HideDuringPlay];
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::AlwaysShow => "settings-mouse-cursor-always-show",
+            Self::AutoHide => "settings-mouse-cursor-auto-hide",
+            Self::HideDuringPlay => "settings-mouse-cursor-hide-during-play",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UiConfig {
     #[serde(
@@ -183,6 +204,8 @@ pub struct UiConfig {
     #[serde(default = "default_ui_scale_percent")]
     pub scale_percent: u32,
     pub show_fps: bool,
+    #[serde(default)]
+    pub mouse_cursor_mode: MouseCursorMode,
     pub confirm_on_exit: bool,
     /// BMS-IR に未ログインのとき、選曲・リザルトで接続の案内を出す。
     #[serde(default = "default_true")]
@@ -212,12 +235,20 @@ impl UiConfig {
     }
 
     pub(super) fn persisted_eq(&self, other: &Self) -> bool {
-        let Self { language: _, theme, scale_percent, show_fps, confirm_on_exit, ir_connect_hint } =
-            self;
+        let Self {
+            language: _,
+            theme,
+            scale_percent,
+            show_fps,
+            mouse_cursor_mode,
+            confirm_on_exit,
+            ir_connect_hint,
+        } = self;
         self.locale() == other.locale()
             && *theme == other.theme
             && *scale_percent == other.scale_percent
             && *show_fps == other.show_fps
+            && *mouse_cursor_mode == other.mouse_cursor_mode
             && *confirm_on_exit == other.confirm_on_exit
             && *ir_connect_hint == other.ir_connect_hint
     }
@@ -269,6 +300,8 @@ impl SongPreviewMode {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioMixConfig {
+    #[serde(default)]
+    pub mixer: bmz_core::audio_mixer::MixerSettings,
     #[serde(default)]
     pub normalize_chart_volume: bool,
     /// システム BGM (Select / Decide) の音量正規化を有効にする。

@@ -194,7 +194,6 @@ fn measure(label: &str, path: &Path) {
         &db,
         id,
         PlaySessionOptions::default(),
-        1.0,
         |_| {},
         |_, _| {},
     )

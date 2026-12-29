@@ -51,16 +51,16 @@ mod real {
     impl WinitApp {
         /// The long-note policy and rule that decide this play's score identity:
         /// the course's, else the Arena match's, else the profile's.
-        pub(in crate::app) fn effective_ln_policy_and_rule(
+        pub(in crate::app) fn fixed_ln_policy_and_rule(
             &self,
-        ) -> (crate::ln_policy::LnPolicySetting, bmz_gameplay::rule::RuleMode) {
+        ) -> Option<(crate::ln_policy::LnPolicySetting, bmz_gameplay::rule::RuleMode)> {
             if let Some(course) = &self.play.active_course {
-                return (course.ln_policy_setting, course.rule_mode);
+                return Some((course.ln_policy_setting, course.rule_mode));
             }
             if let Some(arena) = &self.play.arena_play {
-                return (arena.rules.ln_policy, arena.rules.rule_mode);
+                return Some((arena.rules.ln_policy, arena.rules.rule_mode));
             }
-            (self.boot.profile_config.play.ln_mode_policy, self.boot.profile_config.play.rule_mode)
+            None
         }
 
         /// Per-frame Arena work for the play flow. Reads the Arena panel state and
@@ -440,13 +440,13 @@ fn snapshot_play_values(
 /// Arena なしのビルド: 通常のプレイの流れそのまま（何もしない）。
 #[cfg(not(feature = "arena"))]
 impl WinitApp {
-    pub(in crate::app) fn effective_ln_policy_and_rule(
+    pub(in crate::app) fn fixed_ln_policy_and_rule(
         &self,
-    ) -> (crate::ln_policy::LnPolicySetting, bmz_gameplay::rule::RuleMode) {
+    ) -> Option<(crate::ln_policy::LnPolicySetting, bmz_gameplay::rule::RuleMode)> {
         if let Some(course) = &self.play.active_course {
-            return (course.ln_policy_setting, course.rule_mode);
+            return Some((course.ln_policy_setting, course.rule_mode));
         }
-        (self.boot.profile_config.play.ln_mode_policy, self.boot.profile_config.play.rule_mode)
+        None
     }
 
     pub(in crate::app) fn arena_blocks_normal_start(&mut self) -> bool {

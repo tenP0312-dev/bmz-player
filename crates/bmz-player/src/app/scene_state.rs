@@ -1,6 +1,35 @@
 use super::*;
 use crate::app::difficulty_table_memberships::ChartTableHashes;
 
+pub(super) fn result_skin_counts(
+    summary: &ResultSummary,
+) -> (DisplayJudgeCounts, FastSlowJudgeCounts) {
+    (
+        DisplayJudgeCounts {
+            pgreat: summary.judge_counts.pgreat,
+            great: summary.judge_counts.great,
+            good: summary.judge_counts.good,
+            bad: summary.judge_counts.bad,
+            poor: summary.judge_counts.poor,
+            empty_poor: summary.judge_counts.empty_poor,
+        },
+        FastSlowJudgeCounts {
+            fast_pgreat: summary.fast_slow_counts.fast_pgreat,
+            slow_pgreat: summary.fast_slow_counts.slow_pgreat,
+            fast_great: summary.fast_slow_counts.fast_great,
+            slow_great: summary.fast_slow_counts.slow_great,
+            fast_good: summary.fast_slow_counts.fast_good,
+            slow_good: summary.fast_slow_counts.slow_good,
+            fast_bad: summary.fast_slow_counts.fast_bad,
+            slow_bad: summary.fast_slow_counts.slow_bad,
+            fast_poor: summary.fast_slow_counts.fast_poor,
+            slow_poor: summary.fast_slow_counts.slow_poor,
+            fast_empty_poor: summary.fast_slow_counts.fast_empty_poor,
+            slow_empty_poor: summary.fast_slow_counts.slow_empty_poor,
+        },
+    )
+}
+
 impl WinitApp {
     pub(super) fn view_state(&self) -> AppViewState {
         match self.front.stage() {
@@ -119,6 +148,7 @@ impl WinitApp {
     pub(super) fn clear_finished_course(&mut self) {
         self.result.prepared_course_finish = None;
         self.result.finished_course = None;
+        self.result.course_replay_retry = None;
         self.result.finished_course_skin_summary = None;
         self.result.finished_course_hash = None;
         self.result.finished_course_rian_hash_v1 = None;
@@ -147,7 +177,8 @@ impl WinitApp {
                     skin_offset_values_from_config(&self.boot.profile_config.skin.decide_offsets);
                 // カーソルの譜面と違う曲（コースの各曲・直接起動等）では、別の曲の順位を渡さない。
                 if snapshot.chart_sha256.is_some()
-                    && snapshot.chart_sha256 == self.selected_chart_sha256()
+                    && snapshot.chart_sha256
+                        == self.selected_chart_row().and_then(|row| row.score_sha256())
                 {
                     snapshot.decide_ir = Some(Arc::new(self.select.select_ir.snapshot_for(
                         &self.boot.profile_config.ir,
@@ -309,14 +340,49 @@ impl WinitApp {
                 ))
             }
         };
-        let mut skin_input = skin_logical_input_snapshot_from_resolved(
-            self.pressed_scene_controls(),
-            self.input.pressed_keyboard_keys(),
-        );
+        let play_input = self.play_session_input();
+        let controls = self.input.pressed_sources().map(|(device, control)| {
+            let scene = self.resolve_scene_source(device, control);
+            let assigned = play_input.map_or(scene, |play| play.resolve_control(device, control));
+            (scene, assigned)
+        });
+        let mut skin_input =
+            skin_logical_input_snapshot_from_resolved(controls, self.input.skin_keyboard());
+        let practice_overlay =
+            self.play.practice_session.as_ref().is_some_and(|p| p.phase == PracticePhase::Config);
+        if self.ui.focused
+            && !self.ui.egui.as_ref().is_some_and(|ui| ui.blocks_game_input(practice_overlay))
+        {
+            // A key that opened a Select folder stays physically held until its release.
+            for (device, control) in self.input.navigation_held_sources() {
+                let assigned = play_input.map_or_else(
+                    || self.resolve_scene_source(device, control),
+                    |play| play.resolve_control(device, control),
+                );
+                assigned.add_held_lua_input(&mut skin_input.lua_input);
+            }
+            skin_input.lua_input.keyboard_presses = self.input.skin_keyboard_presses;
+            skin_input.lua_input.mouse_buttons = self.input.skin_mouse_buttons;
+            skin_input.lua_input.mouse_presses = self.input.skin_mouse_presses;
+        } else {
+            skin_input.keyboard = Default::default();
+            skin_input.lua_input = Default::default();
+        }
+        if let (Some(position), Some(window)) =
+            (self.input.skin_pointer_position, self.window.as_ref())
+        {
+            let size = window.inner_size();
+            skin_input.lua_input.mouse_position = self.renderer.skin_pointer_position(
+                &scene,
+                SurfaceSize { width: size.width, height: size.height },
+                [position.x, position.y],
+            );
+        }
         let mix = &self.boot.profile_config.audio_mix;
         skin_input.audio_volumes = [mix.master_volume, mix.key_volume, mix.bgm_volume]
             .map(crate::config::play::volume_unit_to_f32);
         skin_input.freq_semitones = self.freq_for_scene(self.current_scene_kind());
+        skin_input.display = skin_display_events::skin_display_options(&self.boot.app_config.video);
         apply_skin_logical_input_to_scene(&mut scene, skin_input);
         self.apply_operating_time_to_scene(&mut scene);
         self.apply_skin_runtime_info_to_scene(&mut scene);
@@ -342,11 +408,15 @@ impl WinitApp {
                         .as_ref()
                         .map(|pending| pending.options.freq_semitones)
                 }),
-            AppSceneKind::Result => self
-                .result
-                .finished_play
-                .as_ref()
-                .map(|finished| finished.applied_arrange.freq_semitones),
+            AppSceneKind::Result => {
+                if let Some(course) = &self.result.finished_course {
+                    return course.freq_semitones().unwrap_or(0);
+                }
+                self.result
+                    .finished_play
+                    .as_ref()
+                    .map(|finished| finished.applied_arrange.freq_semitones)
+            }
         };
         scene_freq_semitones(
             scene,
@@ -416,6 +486,7 @@ impl WinitApp {
             system_message = label;
         }
         OverlaySnapshot {
+            arena_lines: self.arena_overlay_lines(),
             system_message,
             play_notice: toast
                 .filter(|toast| view == AppViewState::Play && toast.visible_during_play)

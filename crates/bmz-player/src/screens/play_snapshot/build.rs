@@ -4,6 +4,17 @@ pub(super) mod visible;
 
 use visible::populate_visible_playfield;
 
+pub(crate) fn player_note_count(chart: &PlayableChart) -> u32 {
+    if chart.metadata.key_modes.has_display_only_opponent() {
+        bmz_gameplay::score::scored_note_count_excluding_lanes(
+            chart,
+            &crate::screens::play_session::second_player_lane_mask(chart.layout_key_mode()),
+        )
+    } else {
+        scored_note_count(chart)
+    }
+}
+
 /// WAV/BMP の完了を待たず、オプション適用済み譜面から確定できる Play skin 値を
 /// placeholder snapshot へ反映する。
 ///
@@ -14,16 +25,9 @@ pub fn apply_prepared_chart_to_render_snapshot(
     chart: &PlayableChart,
     cache: &PlayRenderSnapshotCache,
     rule_mode: bmz_gameplay::rule::RuleMode,
-    battle: bool,
 ) {
-    let total_notes = if battle {
-        bmz_gameplay::score::scored_note_count_excluding_lanes(
-            chart,
-            &crate::screens::play_session::second_player_lane_mask(chart.metadata.key_mode),
-        )
-    } else {
-        scored_note_count(chart)
-    };
+    let modes = chart.metadata.key_modes;
+    let total_notes = cache.player_note_count;
     snapshot.duration = chart.end_time;
     snapshot.skin_chart_length_ms = Some(cache.skin_chart.length_ms);
     snapshot.chart_md5 = Some(chart.identity.file_md5);
@@ -34,34 +38,24 @@ pub fn apply_prepared_chart_to_render_snapshot(
     snapshot.subartist.clone_from(&chart.metadata.subartist);
     snapshot.genre.clone_from(&chart.metadata.genre);
     snapshot.difficulty_name.clone_from(&chart.metadata.difficulty_name);
-    snapshot.judge_rank = chart.metadata.judge_rank;
+    snapshot.judge_rank = cache.skin_chart.judge_rank;
     snapshot.play_level.clone_from(&chart.metadata.play_level);
     snapshot.total_notes = total_notes;
     snapshot.chart_total_gauge =
         bmz_gameplay::gauge::gauge_total_for_play(&chart.metadata, total_notes, rule_mode) as f32;
-    snapshot.now_bpm = chart.metadata.initial_bpm;
+    snapshot.now_bpm = cache.start_bpm;
     snapshot.main_bpm = chart.metadata.initial_bpm;
     snapshot.min_bpm = cache.min_bpm;
     snapshot.max_bpm = cache.max_bpm;
     snapshot.has_bga = chart.metadata.has_bga;
     snapshot.has_long_notes = Some(!chart.long_notes.is_empty());
     snapshot.has_bpm_stop = cache.has_bpm_stop;
-    snapshot.key_mode = chart.metadata.key_mode;
     snapshot.skin_attempt.ln_mode_index =
         Some(crate::skin_extension::long_note_mode_index(chart.metadata.long_note_mode));
     snapshot.skin_attempt.has_bga = Some(chart.metadata.has_bga);
     snapshot.skin_attempt.has_random_sequence = Some(chart.metadata.has_bms_random);
-    let primary_key_mode = if battle {
-        match chart.metadata.key_mode {
-            KeyMode::K10 => KeyMode::K5,
-            KeyMode::K14 => KeyMode::K7,
-            key_mode => key_mode,
-        }
-    } else {
-        chart.metadata.key_mode
-    };
-    snapshot.skin_attempt.effective_key_mode = Some(primary_key_mode);
-    snapshot.fs_threshold_ms = rm_skin_fs_threshold_ms(chart.metadata.judge_rank, primary_key_mode);
+    snapshot.skin_attempt.keys = snapshot.skin_attempt.keys.resolve_chart(modes);
+    snapshot.fs_threshold_ms = rm_skin_fs_threshold_ms(snapshot.judge_rank, modes.input());
     snapshot.judge_graph_density = Arc::clone(&cache.judge_graph_density);
     snapshot.play_note_graphs.clone_from(&cache.play_note_graphs);
     snapshot.bpm_graph_segments = Arc::clone(&cache.bpm_graph_segments);
@@ -75,6 +69,10 @@ pub fn apply_prepared_chart_to_render_snapshot(
     )
     .round()
     .clamp(0.0, i32::MAX as f32) as i32;
+    update_adjusted_cover(snapshot);
+}
+
+pub(crate) fn update_adjusted_cover(snapshot: &mut RenderSnapshot) {
     snapshot.adjusted_cover_progress = compute_adjusted_cover_progress(
         snapshot.hidden_enabled,
         snapshot.lane_cover,
@@ -160,8 +158,7 @@ pub fn build_render_snapshot_with_target_and_bga_frames_cached(
     bga_frames: &BgaFrameCatalog,
     cache: &PlayRenderSnapshotCache,
 ) -> RenderSnapshot {
-    let refreshed = (cache.conditional_revision != session.chart.metadata.conditional_revision)
-        .then(|| PlayRenderSnapshotCache::from_chart(&session.chart));
+    let refreshed = cache.refreshed_for_branch(&session.chart);
     let cache = refreshed.as_ref().unwrap_or(cache);
     let mut snapshot = build_render_state_with_target_and_bga_frames_cached(
         session,
@@ -173,14 +170,39 @@ pub fn build_render_snapshot_with_target_and_bga_frames_cached(
         bga_frames,
         cache,
     );
+    populate_session_playfield(&mut snapshot, session, chart_now, cache);
+    snapshot
+}
+
+/// READY may wait for E1 release. Reproject the chart and outlines together
+/// so changes to hi-speed during that wait cannot separate them.
+pub(crate) fn refresh_prepared_playfield(
+    snapshot: &mut RenderSnapshot,
+    session: &GameSession,
+    cache: &PlayRenderSnapshotCache,
+) {
+    visible::clear_visible_playfield(snapshot);
+    populate_session_playfield(snapshot, session, snapshot.time, cache);
+}
+
+fn populate_session_playfield(
+    snapshot: &mut RenderSnapshot,
+    session: &GameSession,
+    chart_now: TimeUs,
+    cache: &PlayRenderSnapshotCache,
+) {
     populate_visible_playfield(
-        &mut snapshot,
+        snapshot,
         &super::projection::PlayfieldView::from(session),
         chart_now,
         cache,
-        lane_render_time(session, chart_now),
+        ScrollPosition::new(
+            &session.chart,
+            &session.timing_map,
+            lane_render_time(session, chart_now),
+            session.constant_enabled,
+        ),
     );
-    snapshot
 }
 
 pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
@@ -193,9 +215,18 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
     bga_frames: &BgaFrameCatalog,
     cache: &PlayRenderSnapshotCache,
 ) -> RenderSnapshot {
-    let refreshed = (cache.conditional_revision != session.chart.metadata.conditional_revision)
-        .then(|| PlayRenderSnapshotCache::from_chart(&session.chart));
+    let refreshed = cache.refreshed_for_branch(&session.chart);
     let cache = refreshed.as_ref().unwrap_or(cache);
+    // Practice overrides the live window but SongData retains the loaded chart.
+    let judge_rank = if session.practice_source_hidden_notes.is_some() {
+        cache.skin_chart.judge_rank
+    } else {
+        Some(bmz_gameplay::session::skin_judge_percent(
+            &session.chart,
+            session.replay_player.as_ref(),
+            session.rule_mode,
+        ))
+    };
     let projected_best_ex_score =
         best_ghost.map(|ghost| ghost_ex_score_at_progress(ghost, session.score.past_notes));
     let lane_render_now = lane_render_time(session, chart_now);
@@ -204,18 +235,14 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
     // beatoraja の LaneRenderer と同じく、現在 BPM と緑数字は表示オフセットを
     // 適用したレーン時刻から求める。判定演出や BGA の時計には適用しない。
     let now_bpm = session.timing_map.bpm_at_time(lane_render_now);
-    let cursor_tick = session.timing_map.time_to_tick_f64(scroll_render_time(lane_render_now));
-    let scroll_multiplier = current_scroll_multiplier_from_segments(
-        &cache.scroll_integral,
-        render_speed(
-            &cache.speed_segments,
-            session.constant_enabled,
-            scroll_render_time(lane_render_now),
-        ),
-        cursor_tick,
-    );
-    let note_display_duration_ms =
-        note_display_duration_ms(session, now_bpm as f32, scroll_multiplier);
+    let scroll_multiplier = ScrollPosition::new(
+        &session.chart,
+        &session.timing_map,
+        lane_render_now,
+        session.constant_enabled,
+    )
+    .multiplier(&cache.scroll_integral);
+    let note_display_duration_ms = note_display_duration_ms(session, now_bpm, scroll_multiplier);
     let lane_cover = if session.lanecover_enabled && session.lane_cover_visible {
         crate::config::play::clamp_lane_cover_for_lift(session.lane_cover, session.lift)
     } else {
@@ -284,7 +311,9 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         skin_input: Default::default(),
         fail_measure: session.gauge_zero_measure(),
         skin_attempt: bmz_render::snapshot::SkinAttemptState {
-            effective_key_mode: Some(session.primary_key_mode),
+            keys: bmz_render::snapshot::SkinKeyState::Resolved(
+                bmz_render::snapshot::SkinPlayKeys::new(session.key_modes()),
+            ),
             hsfix_index: usize::try_from(session.hsfix_index).ok(),
             gauge_auto_shift_index: Some(crate::skin_extension::gauge_auto_shift_index(
                 session.gauge.auto_shift_mode,
@@ -295,7 +324,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
                 ),
             ),
             judge_algorithm_index: Some(crate::skin_extension::judge_algorithm_index(
-                session.judge.algorithm,
+                session.judge.core.algorithm,
             )),
             ln_mode_index: Some(crate::skin_extension::long_note_mode_index(
                 session.chart.metadata.long_note_mode,
@@ -329,8 +358,8 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         subartist: session.chart.metadata.subartist.clone(),
         genre: session.chart.metadata.genre.clone(),
         difficulty_name: session.chart.metadata.difficulty_name.clone(),
-        judge_rank: session.chart.metadata.judge_rank,
-        note_judge_window: Some(session.judge.window_set.note),
+        judge_rank,
+        note_judge_window: Some(session.judge.core.window_set.note),
         play_level: session.chart.metadata.play_level.clone(),
         arrange: "NORMAL".to_string(),
         arrange_2p: "NORMAL".to_string(),
@@ -438,10 +467,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         judge_timing_auto_adjust: session.input_offset_auto_adjust_enabled,
         main_bpm: session.chart.metadata.initial_bpm,
         hsfix_index: session.hsfix_index,
-        fs_threshold_ms: rm_skin_fs_threshold_ms(
-            session.chart.metadata.judge_rank,
-            session.primary_key_mode,
-        ),
+        fs_threshold_ms: rm_skin_fs_threshold_ms(judge_rank, session.key_modes().input()),
         adjusted_cover_progress,
         adjusted_rate,
         adjusted_rate_adot: adjusted_rate.map(|rate| (rate * 100.0).floor() as i32),
@@ -454,8 +480,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         // AUTO SCRATCH lanes stay display-only under full autoplay as well.
         auto_note_lanes: session
             .chart
-            .metadata
-            .key_mode
+            .layout_key_mode()
             .map_active_lanes(|index| {
                 !session.display_only_lane_mask[index]
                     && (session.auto_scratch_lanes[index]
@@ -494,7 +519,6 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         table_text_secondary: String::new(),
         table_text_fallback: String::new(),
         difficulty_tables: Default::default(),
-        key_mode: session.chart.metadata.key_mode,
         visible_notes: Default::default(),
         visible_mines: Default::default(),
         visible_potions: Default::default(),
@@ -540,6 +564,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         },
         fast_slow_threshold_enabled: false,
         skin_events: Vec::new(),
+        key_press_totals: None,
         hit_error_ring: bmz_render::snapshot::HitErrorRingSnapshot {
             values: session.hit_error_ring.values,
             times_ms: session.hit_error_ring.times_ms,
@@ -582,8 +607,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         // beatoraja の TIMER_HCN_ACTIVE / TIMER_HCN_DAMAGE: HCN passing 中のみアクティブ。
         hcn_active_ms: session
             .chart
-            .metadata
-            .key_mode
+            .layout_key_mode()
             .map_active_lanes(|lane_index| {
                 session.lane_hcn_timer[lane_index].filter(|t| t.inclease).map(|t| {
                     ((chart_now.0 - t.since.0) / 1_000).clamp(i32::MIN as i64, i32::MAX as i64)
@@ -593,8 +617,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
             .into(),
         hcn_damage_ms: session
             .chart
-            .metadata
-            .key_mode
+            .layout_key_mode()
             .map_active_lanes(|lane_index| {
                 session.lane_hcn_timer[lane_index].filter(|t| !t.inclease).map(|t| {
                     ((chart_now.0 - t.since.0) / 1_000).clamp(i32::MIN as i64, i32::MAX as i64)
@@ -605,13 +628,14 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         // beatoraja の TIMER_HOLD: LN ホールド中 (processing != null) のみアクティブ。
         hold_ms: session
             .chart
-            .metadata
-            .key_mode
+            .layout_key_mode()
             .map_active_lanes(|lane_index| {
-                session.judge.lanes[lane_index].active_long.map(|active| {
-                    ((chart_now.0 - active.started_at.0) / 1_000)
-                        .clamp(i32::MIN as i64, i32::MAX as i64) as i32
-                })
+                session.judge.core.representative_long(bmz_core::lane::Lane::ALL[lane_index]).map(
+                    |active| {
+                        ((chart_now.0 - active.started_at.0) / 1_000)
+                            .clamp(i32::MIN as i64, i32::MAX as i64) as i32
+                    },
+                )
             })
             .into(),
         overlay: OverlaySnapshot::default(),
@@ -661,9 +685,12 @@ pub fn update_render_snapshot_play_options(
     snapshot.hidden_enabled = session.hidden_enabled;
     snapshot.hispeed_auto_adjust = session.hispeed_auto_adjust;
     let lane_render_now = lane_render_time(session, chart_now);
+    snapshot.now_bpm = session.timing_map.bpm_at_time(lane_render_now);
+    snapshot.hsfix_index = session.hsfix_index;
+    update_adjusted_cover(snapshot);
     snapshot.note_display_duration_ms = note_display_duration_ms(
         session,
-        session.timing_map.bpm_at_time(lane_render_now) as f32,
+        snapshot.now_bpm,
         current_scroll_multiplier_for_session(session, lane_render_now),
     );
     snapshot.hidden_cover = session.hidden_cover;

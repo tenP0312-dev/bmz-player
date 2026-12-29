@@ -259,6 +259,18 @@ impl LuaMainState for RenderLuaMainState<'_> {
         bmz_skin::lua_keyboard_pressed(&self.state.keyboard_held, keycode)
     }
 
+    fn skin_input(&self) -> Option<&bmz_skin::SkinLuaInput> {
+        Some(&self.state.lua_input)
+    }
+
+    fn key_log(&self) -> Option<&bmz_skin::SkinKeyLogFrame> {
+        self.state.key_log.as_ref()
+    }
+
+    fn key_press_totals(&self) -> Option<&Arc<bmz_skin::KeyPressTotals>> {
+        self.state.key_press_totals.as_ref()
+    }
+
     fn time_us(&self) -> i32 {
         self.state.elapsed_ms.saturating_mul(1_000)
     }

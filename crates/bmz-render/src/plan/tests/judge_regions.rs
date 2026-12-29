@@ -1,6 +1,7 @@
 use super::*;
 use crate::skin::{DynamicTimerRuntime, SkinContext, SkinManifest};
 use crate::snapshot::OpponentRenderSnapshot;
+use bmz_core::key_mode::{KeyTransformation, PlayKeyModes, SourceKeyMode};
 
 // One atlas cell per judgement, with a separate texture for combo digits.
 // Child destinations use the public judge timers, including after history expires.
@@ -74,13 +75,12 @@ fn judgement(lane: Lane, judge: Judge, combo: u32, time: i64) -> DisplayJudgemen
     }
 }
 
-fn battle_snapshot(key_mode: KeyMode, time: i64, history: Vec<DisplayJudgement>) -> RenderSnapshot {
+fn battle_snapshot(source: KeyMode, time: i64, history: Vec<DisplayJudgement>) -> RenderSnapshot {
+    let source = SourceKeyMode::new(source);
+    let modes = PlayKeyModes::try_new(source, KeyTransformation::OpponentBattle)
+        .unwrap_or_else(|| PlayKeyModes::native(source));
     RenderSnapshot {
-        key_mode,
-        skin_attempt: crate::snapshot::SkinAttemptState {
-            source_key_mode: key_mode.battle_source().or(Some(key_mode)),
-            ..Default::default()
-        },
+        skin_attempt: crate::snapshot::SkinAttemptState::resolved(modes),
         time: TimeUs(time),
         play_elapsed_time: TimeUs(time),
         opponent: Some(OpponentRenderSnapshot::default()),
@@ -94,7 +94,7 @@ fn native_dp_opponent_keeps_a_shared_judge_region() {
     for key_mode in [KeyMode::K10, KeyMode::K14, KeyMode::K48] {
         let right = if key_mode.is_keyboard() { Lane::WheelDown2 } else { Lane::Scratch2 };
         let skin = judge_skin(1);
-        let mut snapshot = battle_snapshot(
+        let snapshot = battle_snapshot(
             key_mode,
             40_000,
             vec![
@@ -103,7 +103,7 @@ fn native_dp_opponent_keeps_a_shared_judge_region() {
             ],
         );
         // A native DP chart with an opponent has no duplicated SP presentation lanes.
-        snapshot.skin_attempt.source_key_mode = Some(key_mode);
+        assert_eq!(snapshot.layout_key_mode().raw(), key_mode);
         let state = build_play_skin_state(&snapshot, &skin, 40);
         assert_eq!(state.judge_combo, [160, 0, 0]);
         let plan = DrawPlan::from_scene_with_skin(
@@ -140,10 +140,10 @@ fn rendered_digit_counts(plan: &DrawPlan) -> [usize; 2] {
 #[test]
 fn battle_fallback_judge_keeps_combo_break_while_opponent_continues() {
     for (key_mode, own_lane, other_lane) in [
-        (KeyMode::K10, Lane::Key5, Lane::Scratch2),
-        (KeyMode::K14, Lane::Key7, Lane::Key14),
-        (KeyMode::K48, Lane::Key24, Lane::Key48),
-        (KeyMode::K48, Lane::WheelDown, Lane::WheelUp2),
+        (KeyMode::K5, Lane::Key5, Lane::Scratch2),
+        (KeyMode::K7, Lane::Key7, Lane::Key14),
+        (KeyMode::K24, Lane::Key24, Lane::Key48),
+        (KeyMode::K24, Lane::WheelDown, Lane::WheelUp2),
     ] {
         let skin = judge_skin(1);
         let mut runtime = DynamicTimerRuntime::default();
@@ -192,7 +192,7 @@ fn battle_fallback_judge_keeps_combo_break_while_opponent_continues() {
 
 #[test]
 fn battle_dedicated_skin_draws_each_players_judge_and_combo() {
-    for key_mode in [KeyMode::K10, KeyMode::K14, KeyMode::K48] {
+    for key_mode in [KeyMode::K5, KeyMode::K7, KeyMode::K24] {
         let right = if key_mode.is_keyboard() { Lane::WheelDown2 } else { Lane::Scratch2 };
         let skin = judge_skin(2);
         let snapshot = battle_snapshot(
@@ -225,28 +225,42 @@ fn battle_dedicated_skin_draws_each_players_judge_and_combo() {
 fn battle_ghost_draws_judgements_and_hit_bombs_without_timing_or_miss_bombs() {
     let skin = judge_skin(2);
     let mut runtime = DynamicTimerRuntime::default();
-    for (judge, text, index, bomb) in
-        [(Judge::Great, "GREAT", 1, Some(9)), (Judge::Poor, "POOR", 4, None)]
-    {
+    for (judge, text, index, bomb) in [
+        (Judge::PGreat, "PGREAT", 0, Some(9)),
+        (Judge::Great, "GREAT", 1, Some(9)),
+        (Judge::Poor, "POOR", 4, None),
+    ] {
         let mut ghost = judgement(Lane::Key8, judge, 0, 31_000);
         ghost.text = text.to_owned();
         ghost.side = None;
         ghost.delta_us = 0;
         ghost.timing_ms_suppressed = true;
         let mut snapshot = battle_snapshot(
-            KeyMode::K14,
+            KeyMode::K7,
             40_000,
             vec![judgement(Lane::Key1, Judge::Great, 7, 30_000), ghost],
         );
         snapshot.battle_ghost_lanes[Lane::Key8.index()] = true;
         let mut state = build_play_skin_state(&snapshot, &skin, 40);
         assert_eq!(state.bomb_ms[Lane::Key8.index()], bomb);
-        runtime.ingest_judge_lane_state(&snapshot.recent_judgements, snapshot.key_mode, 2, 40_000);
+        runtime.ingest_judge_lane_state(
+            &snapshot.recent_judgements,
+            &snapshot.battle_ghost_lanes,
+            snapshot.layout_key_mode(),
+            2,
+            40_000,
+        );
         runtime.advance(skin.document().unwrap(), &mut state, 40);
         assert_eq!(state.judge_timing_sign, [Some(1), None, None]);
         assert_eq!(state.judge_timing_ms, [Some(-3), None, None]);
         assert_eq!(state.judge_lane_timing_sign[3], None);
         assert_eq!(state.judge_lane_timing_ms[3], None);
+        assert_eq!(state.judge_lane_ms[3], Some(9));
+        assert_eq!(crate::skin::lua_main_state_number(528, &state), 3);
+        assert_eq!(crate::skin::lua_main_state_number(529, &state), i64::from(i32::MIN));
+        for id in [1264, 1265, 19_033, 19_043] {
+            assert!(!crate::skin::lua_main_state_option(id, &[], &state));
+        }
         let plan =
             DrawPlan::from_scene_with_skin(&AppSceneSnapshot::Play(snapshot), &skin, &mut runtime);
         assert_eq!(rendered_judges(&plan), [(0, 1), (1, index)]);
@@ -266,16 +280,16 @@ fn play_judge_regions_preserve_sp_dp_and_nine_key_layouts() {
         (KeyMode::K14, 1, false, Lane::Key14, 0),
         (KeyMode::K10, 2, false, Lane::Key8, 1),
         (KeyMode::K14, 2, false, Lane::Scratch2, 1),
-        (KeyMode::K10, 1, true, Lane::Key8, 1),
-        (KeyMode::K14, 1, true, Lane::Scratch2, 1),
-        (KeyMode::K14, 2, true, Lane::Key14, 1),
-        (KeyMode::K14, 3, true, Lane::Key14, 1),
+        (KeyMode::K5, 1, true, Lane::Key8, 1),
+        (KeyMode::K7, 1, true, Lane::Scratch2, 1),
+        (KeyMode::K7, 2, true, Lane::Key14, 1),
+        (KeyMode::K7, 3, true, Lane::Key14, 1),
         (KeyMode::K24, 1, false, Lane::WheelDown, 0),
         (KeyMode::K48, 1, false, Lane::Key48, 0),
         (KeyMode::K48, 2, false, Lane::Key25, 1),
         (KeyMode::K48, 2, false, Lane::WheelDown, 0),
-        (KeyMode::K48, 1, true, Lane::WheelUp2, 1),
-        (KeyMode::K48, 2, true, Lane::Key48, 1),
+        (KeyMode::K24, 1, true, Lane::WheelUp2, 1),
+        (KeyMode::K24, 2, true, Lane::Key48, 1),
     ] {
         let skin = judge_skin(regions);
         let mut right = judgement(right_lane, Judge::PGreat, 160, 31_000);
@@ -287,6 +301,8 @@ fn play_judge_regions_preserve_sp_dp_and_nine_key_layouts() {
             vec![judgement(Lane::Key1, Judge::Great, 7, 30_000), right],
         );
         if !opponent {
+            snapshot.skin_attempt =
+                crate::snapshot::SkinAttemptState::resolved(PlayKeyModes::from_import(key_mode));
             snapshot.opponent = None;
         }
         let state = build_play_skin_state(&snapshot, &skin, 40);

@@ -21,6 +21,7 @@ use bmz_chart::model::{
 use bmz_chart::timing::{IMPORT_TICK_SCALE, TICKS_PER_BEAT, TimingMap};
 use bmz_core::chart::ChartIdentity;
 use bmz_core::ids::{NoteId, SoundId};
+use bmz_core::key_mode::PlayKeyModes;
 use bmz_core::lane::{LANE_COUNT, Lane};
 use bmz_core::time::{ChartTick, TimeUs};
 
@@ -123,11 +124,11 @@ pub fn compile(plan: &MixPlan, charts: &[PlayableChart]) -> Result<CompiledMix, 
                 .at_track(i),
             );
         }
-        if chart.metadata.key_mode != plan.key_mode {
+        if chart.metadata.key_modes.source().raw() != plan.key_mode {
             issues.push(
                 Issue::error(IssueKind::KeyModeMismatch {
                     set: plan.key_mode,
-                    chart: chart.metadata.key_mode,
+                    chart: chart.metadata.key_modes.source().raw(),
                 })
                 .at_track(i),
             );
@@ -603,7 +604,7 @@ impl Builder {
 
     fn scroll_events(&mut self, ctx: &TrackCtx, i: usize) {
         let (c_start, c_end) = (ctx.c_start(), ctx.c_end());
-        let (m_tick, _, m_time) = Self::window_start(ctx);
+        let (m_tick, m_sub, m_time) = Self::window_start(ctx);
         let carried = ctx
             .chart
             .scroll_events
@@ -631,12 +632,19 @@ impl Builder {
             .max_by_key(|e| e.time)
             .map_or(1.0, |e| e.factor);
         if i > 0 || carried != 1.0 {
-            self.speed.push(SpeedEvent { tick: m_tick, time: m_time, factor: carried });
+            self.speed.push(SpeedEvent {
+                tick: m_tick,
+                sub_tick: m_sub,
+                time: m_time,
+                factor: carried,
+            });
         }
         for event in &ctx.chart.speed_events {
             if event.time.0 > c_start && event.time.0 < c_end {
+                let (tick, sub_tick) = ctx.merged_tick(event.tick, event.sub_tick);
                 self.speed.push(SpeedEvent {
-                    tick: ctx.merged_tick(event.tick, 0).0,
+                    tick,
+                    sub_tick,
                     time: TimeUs(ctx.set_us(event.time.0)),
                     factor: event.factor,
                 });
@@ -788,7 +796,7 @@ impl Builder {
             subtitle: String::new(),
             artist: plan.author.clone(),
             initial_bpm: ctxs[0].map.bpm_at_time(TimeUs(ctxs[0].c_start())),
-            key_mode: plan.key_mode,
+            key_modes: PlayKeyModes::from_import(plan.key_mode),
             source_format: ChartSourceFormat::Unknown,
             judge_rank: Some(rank),
             judge_rank_spec: Some(JudgeRankSpec { value: rank, kind: JudgeRankKind::BmsRank }),
@@ -1403,7 +1411,7 @@ mod tests {
         assert_eq!(mix.chart.total_notes, 3);
         assert_eq!(mix.chart.metadata.title, "night");
         assert_eq!(mix.chart.metadata.artist, "dj");
-        assert_eq!(mix.chart.metadata.key_mode, KeyMode::K7);
+        assert_eq!(mix.chart.metadata.key_modes.source().raw(), KeyMode::K7);
         assert_eq!(mix.chart.metadata.total, None);
         assert_eq!(mix.total_scale, 1.5);
         assert!(mix.chart.bga_keybound_events.is_empty());

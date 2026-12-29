@@ -50,6 +50,22 @@ impl WinitApp {
         self.handle_result_control_for(ResultControlKind::Course, input)
     }
 
+    pub(super) fn change_result_rule(&mut self, direction: i32) {
+        if !self.result_input_ready()
+            || self.result.result_exit.is_some()
+            || self.result.finished_course.is_some()
+            || self.ui.egui.as_ref().is_some_and(|ui| ui.editing_text())
+        {
+            return;
+        }
+        let Some(play) = self.result.finished_play.as_mut() else { return };
+        if play.cycle_displayed_rule(direction) {
+            self.result.result_gauge_graph_type = play.displayed_summary().gauge_type as i32;
+            self.result.result_rule_switched_at = Some(Instant::now());
+            self.refresh_result_skin_load_numbers();
+        }
+    }
+
     fn handle_result_control_for(
         &mut self,
         kind: ResultControlKind,
@@ -70,12 +86,8 @@ impl WinitApp {
             if digit_to_replay_slot(&control).is_some() {
                 return false;
             }
-            if pressed && !repeat && self.result_input_ready() {
-                let play = self.result.finished_play.as_mut().unwrap();
-                play.display_index = (play.display_index + 1) % (1 + play.comparisons.len());
-                self.result.result_gauge_graph_type = play.displayed_summary().gauge_type as i32;
-                self.result.result_rule_switched_at = Some(Instant::now());
-                self.refresh_result_skin_load_numbers();
+            if pressed && !repeat {
+                self.change_result_rule(1);
             }
             return true;
         }
@@ -91,6 +103,18 @@ impl WinitApp {
             return true;
         }
         if self.handle_result_ir_scroll_control(input) {
+            return true;
+        }
+        if matches!(kind, ResultControlKind::Chart)
+            && control.e_action().is_none()
+            && control.has_shortcut(InputActionConfig::SelectExportVideo)
+            && digit_to_replay_slot(&control).is_none()
+            && scene_result_action(input).is_none()
+        {
+            if pressed && !repeat && self.result_input_ready() && self.result.result_exit.is_none()
+            {
+                self.export_result_video();
+            }
             return true;
         }
         if pressed
@@ -171,6 +195,7 @@ impl WinitApp {
                 canonical_hash: self.result.finished_course_hash.clone(),
                 rian_hash_v1: self.result.finished_course_rian_hash_v1.clone(),
                 bms_ir_course_key: self.result.finished_course_bms_ir_key.clone(),
+                double_option: course.battle_option().score_bucket(),
             }
         } else {
             let Some(finished) = &self.result.finished_play else {
@@ -319,6 +344,7 @@ impl WinitApp {
             }
         };
         if saved {
+            self.select.details.get_mut().invalidate();
             self.select.replay_slot_cache.replace(None);
             self.notify_replay_slot_saved(slot);
             tracing::info!(slot, "saved result replay slot");
@@ -546,7 +572,7 @@ impl WinitApp {
         }
         if !self.select.select_ir.select_scope(
             &self.boot.profile_config.ir,
-            self.selected_chart_sha256(),
+            self.selected_ranking_sha256(),
             scope,
         ) {
             return false;
@@ -565,7 +591,7 @@ impl WinitApp {
         if !self
             .select
             .select_ir
-            .toggle_scope(&self.boot.profile_config.ir, self.selected_chart_sha256())
+            .toggle_scope(&self.boot.profile_config.ir, self.selected_ranking_sha256())
         {
             return false;
         }

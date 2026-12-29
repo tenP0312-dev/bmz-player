@@ -5,6 +5,10 @@ use winit::platform::windows::EventLoopBuilderExtWindows;
 
 fn enter_result(app: &mut WinitApp, chart_id: i64) {
     app.clear_pending_play_start();
+    show_result_fixture(app, chart_id);
+}
+
+fn show_result_fixture(app: &mut WinitApp, chart_id: i64) {
     app.result.finished_play = Some(debug_boot_finished_play_session());
     app.result.finished_play.as_mut().unwrap().applied_arrange.seed = Some(42);
     app.result.finished_play.as_mut().unwrap().applied_arrange.arrange = ArrangeOption::Random;
@@ -88,6 +92,246 @@ fn with_result_app(test: impl FnOnce(Box<WinitApp>, i64, &std::path::Path)) {
 
 #[test]
 #[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn practice_direct_and_random_start_use_the_chart_rule_before_decide() {
+    use crate::app::play_flow_launch_preload::ChartPlaySourcePolicy;
+    use bmz_core::key_mode::{InputKeyMode, SourceKeyMode};
+
+    with_result_app(|mut app, id, _| {
+        assert_eq!(app.key_mode_for_chart(id), SourceKeyMode::K5);
+        app.boot.profile_config.activate_play_mode(InputKeyMode::K5);
+        app.boot.profile_config.play.rule_mode = RuleMode::Dx;
+        app.boot.profile_config.play.gauge_auto_shift = GaugeAutoShiftConfig::BestClear;
+        app.boot.profile_config.activate_play_mode(InputKeyMode::K7);
+        app.boot.profile_config.play.rule_mode = RuleMode::Beatoraja;
+        app.select.gauge_option = GaugeTypeConfig::Hard;
+        app.select.gauge_auto_shift_option = GaugeAutoShiftConfig::Off;
+        app.select.session_mode = SessionMode::Practice;
+        let selected = app.current_select_play_options();
+        for direct in [true, false] {
+            if direct {
+                app.enter_practice(id, PracticeCliOverrides::default());
+            } else {
+                app.start_chart_with_policy(id, ChartPlaySourcePolicy::RequireExactHash);
+            }
+            let decide = app.play.pending_decide.take().unwrap();
+            let practice = decide.launch.into_practice_session().unwrap();
+            assert_eq!(app.boot.profile_config.active_source_mode, SourceKeyMode::K7);
+            assert_eq!(app.current_select_play_options(), selected);
+            assert_eq!(practice.rules.rule_mode, RuleMode::Dx);
+            assert_eq!(practice.property.start_gauge, 100);
+            assert_eq!(decide.options.gauge_auto_shift, GaugeAutoShiftConfig::BestClear);
+            let pending = app.play.pending_play_preload.take().unwrap();
+            let loaded = pending.rx.recv_timeout(Duration::from_secs(15)).unwrap().result.unwrap();
+            assert_eq!(loaded.preloaded.score_key.rule_mode, practice.rules.rule_mode);
+            if !direct {
+                app.play.preloaded_play_session = Some(loaded);
+                app.play.practice_session = Some(practice);
+                app.enter_play_scene(id, decide.options, decide.snapshot);
+                app.refresh_practice_preview_snapshot();
+                assert_eq!(app.boot.profile_config.active_source_mode, SourceKeyMode::K5);
+                let preview = app.play.practice_session.as_ref().unwrap();
+                assert_eq!(preview.rules.rule_mode, RuleMode::Dx);
+                assert!(app.play.last_play_snapshot.as_ref().unwrap().practice_preview);
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn lr2_preloaded_layout_never_reselects_the_primary_rule() {
+    use crate::screens::play_session::build_prepared_play_session_from_preloaded;
+    use bmz_core::key_mode::{InputKeyMode, SourceKeyMode};
+    with_result_app(|mut app, _, path| {
+        let path = path.with_file_name("lr2-layout.bms");
+        // An empty channel 21 switches only OpenLR2's layout scan to 14K.
+        std::fs::write(
+            &path,
+            "#BPM 120\n#WAV01 a.wav\n#00111:01\n#00115:01\n#00118:01\n#00119:01\n#00121:00\n",
+        )
+        .unwrap();
+        let id = crate::storage::import::import_chart_file(
+            &mut app.boot.library_db,
+            &path,
+            None,
+            Some(1),
+            0,
+        )
+        .unwrap()
+        .chart_id;
+        app.boot.profile_config.activate_play_mode(InputKeyMode::K14);
+        app.boot.profile_config.play.rule_mode = RuleMode::Dx;
+        app.boot.profile_config.activate_play_mode(InputKeyMode::K7);
+        app.boot.profile_config.play.rule_mode = RuleMode::Lr2;
+        assert_eq!(app.key_mode_for_chart(id), SourceKeyMode::K7);
+        let options = app.play_start_options();
+        app.start_play_preload(id, options.clone());
+        // Force the fast path: the worker has published the rebuilt chart before Decide ends.
+        let loaded = app
+            .play
+            .pending_play_preload
+            .as_ref()
+            .unwrap()
+            .rx
+            .recv_timeout(Duration::from_secs(15))
+            .unwrap()
+            .result
+            .unwrap();
+        let snapshot = app.decide_snapshot_for_chart(id);
+        app.enter_play_scene(id, options, snapshot);
+        assert_eq!(app.boot.profile_config.active_source_mode, SourceKeyMode::K7);
+        assert_eq!(app.boot.profile_config.active_play_mode, InputKeyMode::K14);
+        let play = build_prepared_play_session_from_preloaded(
+            loaded.preloaded,
+            &app.boot.profile_config,
+            loaded.session_options,
+            Box::new(loaded.input),
+        );
+        assert_eq!(play.score_key.rule_mode, RuleMode::Lr2);
+        assert_eq!(play.session.rule_mode, play.score_key.rule_mode);
+        assert!(!play.score_save_disabled);
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn result_retries_restart_the_recording_and_keep_manual_play_separate() {
+    use crate::ln_policy::{LnPolicySetting, LnScorePolicy};
+    use crate::screens::play_session::build_prepared_play_session_from_preloaded;
+    use crate::storage::replay::ReplayFile;
+    use bmz_core::time::TimeUs;
+
+    with_result_app(|mut app, _, path| {
+        let path = path.with_file_name("clock.bms");
+        std::fs::write(&path, "#TITLE Retry\n#BPM 120\n#RANK 1\n#DEFEXRANK 82\n#WAV01 a.wav\n#00011:01\n#00159:0101\n")
+            .unwrap();
+        let imported = crate::storage::import::import_chart_file(
+            &mut app.boot.library_db,
+            &path,
+            None,
+            Some(1),
+            0,
+        )
+        .unwrap();
+        let id = imported.chart_id;
+        app.boot.profile_config.play.rule_mode = RuleMode::Lr2;
+        app.boot.profile_config.play.additional_rules = vec![RuleMode::Dx];
+        app.boot.profile_config.play.ln_mode_policy = LnPolicySetting::AutoLn;
+        let event = bmz_core::replay::ReplayEvent {
+            applied_after: None,
+            lane: Lane::Key1,
+            kind: bmz_core::input::InputKind::Press,
+            time: TimeUs(1_000_000),
+            device_kind: bmz_core::input::InputDeviceKind::Keyboard,
+            scratch_direction: None,
+        };
+        let mut file = ReplayFile::new(
+            imported.chart.identity.file_sha256,
+            1,
+            None,
+            ArrangeOption::Normal,
+            Some(1729),
+            None,
+            vec![event],
+        );
+        file.recorded_beatoraja_rule = true;
+        file.ln_policy = "ForceCn".into();
+        let receive = |app: &mut WinitApp| {
+            let pending = app.play.pending_play_preload.take().unwrap();
+            pending.rx.recv_timeout(Duration::from_secs(15)).unwrap().result.unwrap()
+        };
+        app.start_external_replay(Ok(file));
+        let initial = app.play.last_play_snapshot.as_ref().unwrap();
+        assert_eq!(initial.total_notes, 3);
+        // #DEFEXRANK is relative to 7K NORMAL (75%).
+        assert_eq!(initial.judge_rank, Some(82 * 75 / 100));
+        assert_eq!(
+            initial.rule_mode_index,
+            crate::skin_extension::rule_mode_index(RuleMode::Beatoraja)
+        );
+        let recorded = receive(&mut app).preloaded;
+        assert_eq!(recorded.score_key.rule_mode, RuleMode::Beatoraja);
+        assert_eq!(recorded.score_key.ln_policy, LnScorePolicy::ForceCn);
+        assert_eq!(recorded.chart.metadata.start_note_margin, TimeUs(1_000_000));
+        assert_eq!(bmz_gameplay::score::scored_note_count(&recorded.chart), 3);
+
+        // R, KEY5 and KEY7 must all replay the same input from the beginning.
+        // Each retry supplies the next Result's own launch, without a slot.
+        for key in [None, Some("C"), Some("V")] {
+            app.finish_pending_play_start();
+            show_result_fixture(&mut app, id);
+            let finished = app.result.finished_play.as_mut().unwrap();
+            finished.replay_playback = true;
+            finished.result.chart_sha256 = imported.chart.identity.file_sha256;
+            if let Some(name) = key {
+                control_event(&mut app, PhysicalControl::KeyboardKey(name.into()), true);
+                app.apply_result_action(ResultAction::Leave, false);
+            } else {
+                app.apply_result_action(ResultAction::Retry, false);
+            }
+            app.result.result_exit.as_mut().unwrap().started_at =
+                Instant::now() - Duration::from_secs(60);
+            app.advance_result_exit();
+            if let Some(name) = key {
+                control_event(&mut app, PhysicalControl::KeyboardKey(name.into()), false);
+            }
+            assert!(app.result.finished_play.is_none(), "{key:?}");
+            let options = &app.play.pending_play_start.as_ref().unwrap().options;
+            let player = options.replay_player.as_ref().expect("retry lost replay input");
+            assert_eq!(player.events, [event]);
+            assert_eq!(player.next_index, 0);
+            assert_eq!(options.arrange_seed, Some(1729));
+            assert!(!options.autoplay);
+            let loaded = receive(&mut app);
+            let again = &loaded.preloaded;
+            assert_eq!(again.score_key, recorded.score_key);
+            assert_eq!(again.chart.metadata.start_note_margin, TimeUs(1_000_000));
+            assert_eq!(bmz_gameplay::score::scored_note_count(&again.chart), 3);
+            let play = build_prepared_play_session_from_preloaded(
+                loaded.preloaded,
+                &app.boot.profile_config,
+                loaded.session_options,
+                Box::new(loaded.input),
+            );
+            assert_eq!(play.session.rule_mode, RuleMode::Beatoraja);
+            assert_eq!(play.session.comparisons.len(), 1);
+            assert_eq!(play.session.comparisons[0].session.rule_mode, RuleMode::Dx);
+        }
+
+        // A subsequent human attempt must still use the selected profile.
+        // Even a supplied cache from another scoring context must be rejected.
+        enter_result(&mut app, id);
+        app.result.finished_play.as_mut().unwrap().applied_arrange =
+            recorded.applied_arrange.clone();
+        app.play.play_media_cache = Some(PlayMediaCache {
+            chart_id: id,
+            prepared_chart: Some(recorded.prepared_chart()),
+            chart_normalization_gain: 1.0,
+            bga_frames: Default::default(),
+            bga_animations: Default::default(),
+            bga_assets: vec![],
+            video_bga_decoders: Default::default(),
+        });
+        app.retry_last_chart_with_mode(ResultRetryMode::SameArrange);
+        let initial = app.play.last_play_snapshot.as_ref().unwrap();
+        assert_eq!(initial.total_notes, 2);
+        assert_eq!(initial.judge_rank, Some(50)); // LR2 reads #RANK 1.
+        assert_eq!(initial.rule_mode_index, crate::skin_extension::rule_mode_index(RuleMode::Lr2));
+        let retry = receive(&mut app).preloaded;
+        assert!(!Arc::ptr_eq(&recorded.chart, &retry.chart));
+        assert_eq!(retry.score_key.rule_mode, RuleMode::Lr2);
+        assert_eq!(retry.score_key.ln_policy, LnScorePolicy::ForceLn);
+        assert_eq!(retry.chart.metadata.start_note_margin, TimeUs(2_000_000));
+        assert_eq!(bmz_gameplay::score::scored_note_count(&retry.chart), 2);
+        assert_eq!(
+            retry.applied_arrange.bms_random_choices,
+            recorded.applied_arrange.bms_random_choices
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
 fn external_replay_drop_selects_by_hash_and_discards_stale_loads() {
     use crate::storage::replay::{ReplayFile, save_replay};
     with_result_app(|mut app, chart_id, path| {
@@ -128,7 +372,9 @@ fn external_replay_drop_selects_by_hash_and_discards_stale_loads() {
         assert_eq!(app.view_state(), AppViewState::Select);
         assert!(app.jobs.dropped_replay.is_none());
         assert!(app.smoke.left_overlay_toast.is_none());
-        save_replay(&file, &replay(hash)).unwrap();
+        app.boot.profile_config.play.assist.auto_scratch = true;
+        app.boot.profile_config.play.assist.mark_note = true;
+        save_replay(&file, &replay(hash).with_freq_semitones(-3)).unwrap();
         let bytes = std::fs::read(&file).unwrap();
         app.set_search_mode(true);
         app.open_dropped_file(path);
@@ -149,6 +395,11 @@ fn external_replay_drop_selects_by_hash_and_discards_stale_loads() {
             app.boot.library_db.verified_chart_source_with_bytes(pending.chart_id).unwrap();
         assert_eq!(source.source.chart.sha256, hash);
         assert!(pending.options.replay_player.is_some());
+        assert!(pending.options.read_archive_assets);
+        assert!(pending.options.assist.mark_note);
+        assert!(!pending.options.assist.auto_scratch);
+        assert_eq!(pending.options.freq_semitones, -3);
+        assert_eq!(pending.options.playback_rate_percent, 84);
         assert!(!app.select.search.is_active());
         assert!(!app.can_open_select_drop());
         assert_eq!(std::fs::read(file).unwrap(), bytes);
@@ -197,6 +448,8 @@ fn exiting_select_viewer_saves_select_settings_without_resuming_select() {
         options.arrange = ArrangeOption::Mirror;
         options.gauge = GaugeTypeConfig::Hard;
         options.target = TargetOption::IrTop;
+        options.gauge_auto_shift = GaugeAutoShiftConfig::Continue;
+        options.bottom_shiftable_gauge = BottomShiftableGaugeConfig::Normal;
         options.hs_fix = HsFixOption::MinBpm;
         app.set_select_play_options(options);
         let previous_hispeed = app.boot.profile_config.lane.hispeed;
@@ -210,6 +463,7 @@ fn exiting_select_viewer_saves_select_settings_without_resuming_select() {
         app.audio.select_bgm_pending = false;
         app.open_dropped_file(path);
         assert!(app.viewer_mode && app.select_viewer.is_some());
+        assert_ne!(app.select.target_option, options.target);
         let snapshot = app.play.last_play_snapshot.as_ref().unwrap();
         assert_eq!(snapshot.difficulty_tables.joined(), "sl12");
         assert_eq!(snapshot.table_text_primary, "Fixture table");
@@ -237,6 +491,8 @@ fn exiting_select_viewer_saves_select_settings_without_resuming_select() {
         assert_eq!(saved_options.arrange, options.arrange);
         assert_eq!(saved_options.gauge, options.gauge);
         assert_eq!(saved_options.target, options.target);
+        assert_eq!(saved_options.gauge_auto_shift, options.gauge_auto_shift);
+        assert_eq!(saved_options.bottom_shiftable_gauge, options.bottom_shiftable_gauge);
         assert_eq!(saved_options.hs_fix, options.hs_fix);
         assert_eq!(saved_options.session_mode, SessionMode::Normal);
         assert_eq!(saved.lane.hispeed, previous_hispeed);
@@ -315,6 +571,9 @@ fn chart_drop_viewer_is_transient_and_resumes_normal_play() {
         app.select.selected_index = 2;
         app.select.session_mode = SessionMode::Normal;
         app.select.hs_fix_option = HsFixOption::MinBpm;
+        app.select.gauge_auto_shift_option = GaugeAutoShiftConfig::Continue;
+        app.select.bottom_shiftable_gauge_option = BottomShiftableGaugeConfig::Normal;
+        let selected_options = app.current_select_play_options();
         let selected_modes = app.boot.profile_config.active_play_mode;
         let app_roots = app
             .boot
@@ -420,6 +679,7 @@ fn chart_drop_viewer_is_transient_and_resumes_normal_play() {
         assert_eq!(app.select.selected_index, 2);
         assert_eq!(app.select.session_mode, SessionMode::Normal);
         assert_eq!(app.select.hs_fix_option, HsFixOption::MinBpm);
+        assert_eq!(app.current_select_play_options(), selected_options);
         assert_eq!(app.boot.profile_config.active_play_mode, selected_modes);
         assert_eq!(
             app.boot
@@ -500,6 +760,70 @@ fn finish_replay_fixture(
 }
 
 #[test]
+#[ignore = "requires isolated Winit, GPU, BMZ_TEST_FFMPEG and BMZ_TEST_NVENC_WORKER"]
+fn result_video_export_shortcut_queues_unsaved_play_once_without_leaving() {
+    with_result_app(|mut app, chart_id, path| {
+        enter_result(&mut app, chart_id);
+        app.boot.app_paths.resource_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data")
+            .canonicalize()
+            .unwrap();
+        app.boot.profile_config.skin = Default::default();
+        app.ui.video_export.configure_result_test();
+        app.boot.profile_config.input.ui.bindings.push(
+            crate::config::profile_config::BindingConfigEntry {
+                device: "keyboard".into(),
+                control: "F6".into(),
+                action: Some(InputActionConfig::SelectExportVideo),
+                lane: None,
+                keyboard_slot: None,
+                scratch: None,
+            },
+        );
+        app.test_apply_input_config();
+        let key = PhysicalControl::KeyboardKey("F6".into());
+        let press = |app: &mut WinitApp, repeat| {
+            app.route_finished_play_keyboard(&app.test_input(&key, true, repeat), false);
+        };
+        press(&mut app, false);
+        assert!(!app.ui.video_export.is_running());
+        let finished = finish_replay_fixture(&mut app, path, 1234, FinishResultMode::Normal);
+        let id = finished.stored.score_history_id;
+        app.result.finished_play = Some(finished);
+        press(&mut app, true);
+        assert!(!app.ui.video_export.is_running());
+        press(&mut app, false);
+        assert!(app.ui.video_export.is_running());
+        assert!(app.result.result_exit.is_none());
+        assert!(app.boot.score_db.replay_path_for_history(id).unwrap().is_none());
+        assert!(app.result.finished_play.as_ref().unwrap().stored.pending_replay.is_some());
+        app.result.finished_play = None;
+        let text = Localizer::new(app.boot.profile_config.ui.locale());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let message = loop {
+            if let Some(message) = app.ui.video_export.poll(text) {
+                break message;
+            }
+            assert!(Instant::now() < deadline, "export timeout");
+            std::thread::sleep(Duration::from_millis(30));
+        };
+        let files = std::fs::read_dir(app.boot.app_paths.data_dir.join("videos"))
+            .unwrap_or_else(|err| panic!("{message}: {err}"));
+        let json = files
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .unwrap_or_else(|| panic!("{message}"));
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap();
+        assert_eq!(metadata["replay"]["played_at"], 1234);
+        assert_eq!(metadata["replay"]["events"].as_array().unwrap().len(), 1);
+        assert!(app.boot.score_db.replay_path_for_history(id).unwrap().is_none());
+        assert!(!app.ui.video_export.is_running());
+    });
+}
+
+#[test]
 #[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
 fn result_replay_digits_and_skin_save_with_auto_save_off() {
     with_result_app(|mut app, chart_id, path| {
@@ -539,7 +863,7 @@ fn result_replay_digits_and_skin_save_with_auto_save_off() {
         for code in [KeyCode::Digit1, KeyCode::Numpad2, KeyCode::Digit3] {
             press(&mut app, code, false);
         }
-        app.execute_result_skin_event(318);
+        app.execute_result_skin_event(318, 0);
         let mut args = FluentArgs::new();
         args.set("slot", 4);
         assert_eq!(
@@ -561,6 +885,15 @@ fn result_replay_digits_and_skin_save_with_auto_save_off() {
         .unwrap();
         assert_eq!(file.events.len(), 1);
         assert_eq!(file.events[0].time, bmz_core::time::TimeUs(10));
+
+        app.result.finished_play = None;
+        app.boot.profile_config.play.rule_mode = key.rule_mode;
+        app.boot.profile_config.play.freq_semitones = 5;
+        assert!(app.try_start_replay_for_chart(chart_id, 0, false));
+        let options = &app.play.pending_play_start.as_ref().unwrap().options;
+        assert!(!options.autoplay);
+        assert_eq!(options.freq_semitones, file.recorded_freq_semitones());
+        assert_eq!(options.replay_player.as_ref().unwrap().events[0].time, file.events[0].time);
     });
 }
 
@@ -585,7 +918,7 @@ fn course_replay_manual_save_after_the_last_stage_uses_the_same_history_file() {
         app.advance_course_after_finish(last);
         assert!(app.is_course_intermediate_result());
         assert!(app.boot.score_db.replay_path_for_history(last_id).unwrap().is_none());
-        app.execute_result_skin_event(19);
+        app.execute_result_skin_event(19, 0);
         let last_path = app.boot.score_db.replay_path_for_history(last_id).unwrap().unwrap();
         app.finish_course_after_intermediate_result();
         let course = app.result.finished_course.as_ref().unwrap();
@@ -594,7 +927,7 @@ fn course_replay_manual_save_after_the_last_stage_uses_the_same_history_file() {
         assert!(app.boot.score_db.replay_path_for_history(first_id).unwrap().is_none());
         let AppSceneSnapshot::Result(snapshot) = app.scene_snapshot() else { panic!() };
         assert!(!snapshot.replay_saved);
-        app.execute_result_skin_event(316);
+        app.execute_result_skin_event(316, 0);
         let AppSceneSnapshot::Result(snapshot) = app.scene_snapshot() else { panic!() };
         assert!(snapshot.replay_saved);
         assert_eq!(snapshot.saved_replay_slots, [false, true, false, false]);
@@ -609,17 +942,102 @@ fn course_replay_manual_save_after_the_last_stage_uses_the_same_history_file() {
 
 #[test]
 #[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
+fn course_replay_retries_restart_at_stage_one_and_keep_the_recorded_limit() {
+    use crate::app::tests::{course_sources::course_definition, course_transitions::active_course};
+    use crate::storage::replay::ReplayFile;
+
+    with_result_app(|mut app, chart_id, _| {
+        let sha = app.boot.library_db.chart_sha256_by_chart_id(chart_id).unwrap().unwrap();
+        let definition = course_definition(chart_id, sha);
+        let course_id = app.boot.library_db.upsert_course("test", &definition, 0, 1).unwrap();
+        for (limit, mode) in
+            [(1, ResultRetryMode::DifferentArrange), (2, ResultRetryMode::SameArrange)]
+        {
+            let mut course = active_course(course_id, &definition, limit);
+            course.ir_charts = resolve_course_chart_sources(
+                &app.boot.library_db,
+                &mut course.definition,
+                Some(limit),
+            )
+            .unwrap();
+            course.replay_stage_limit = Some(limit);
+            course.auto_advance_intermediate_results = true;
+            for (i, entry) in course.entry_results.iter_mut().enumerate() {
+                entry.finished.replay_playback = true;
+                let file = ReplayFile::new(
+                    sha,
+                    1,
+                    None,
+                    ArrangeOption::Random,
+                    Some(101 + i as i64),
+                    None,
+                    vec![],
+                );
+                crate::screens::play_start::apply_replay(&mut course.entry_start_options[i], &file)
+                    .unwrap();
+            }
+            app.play.active_course = Some(course);
+            app.finish_active_course();
+            assert!(app.result.finished_course.as_ref().unwrap().course_score_id.is_none());
+            app.retry_course_with_mode(mode);
+            assert_eq!(app.view_state(), AppViewState::Decide);
+            assert!(app.result.finished_course.is_none());
+            assert!(app.result.finished_play.is_none());
+            let course = app.play.active_course.as_mut().unwrap();
+            assert_eq!(course.current_index, 0);
+            assert!(course.entry_results.is_empty());
+            assert_eq!(course.replay_stage_limit, Some(limit));
+            assert!(course.auto_advance_intermediate_results);
+            for i in 0..limit {
+                course.current_index = i;
+                let (_, _, options) = course.next_stage_start().unwrap();
+                assert!(options.replay_player.is_some());
+                assert_eq!(options.arrange_seed, Some(101 + i as i64));
+                assert!(options.initial_gauge_values.is_none());
+                assert!(options.initial_course_combo.is_none());
+            }
+            course.current_index = limit;
+            assert!(course.next_stage_start().is_none());
+            app.abort_pending_play_start();
+        }
+        assert!(app.boot.score_db.recent_history(10, 0).unwrap().is_empty());
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Winit event loop and offscreen GPU; run alone with --ignored"]
 fn result_rule_controls_cycle_only_comparisons_and_preserve_replay_digits() {
     use crate::screens::play_finish::ComparisonResult;
     use crate::screens::result_model::ResultLaneDetails;
     use bmz_gameplay::rule::RuleMode;
     with_result_app(|mut app, chart_id, path| {
         enter_result(&mut app, chart_id);
+        app.execute_result_skin_event(345, 1);
+        assert_eq!(app.result.finished_play.as_ref().unwrap().display_index, 0);
+        assert!(app.result.result_rule_switched_at.is_none());
         let key4 = PhysicalControl::KeyboardKey("D".into());
-        assert!(app.handle_result_control(&app.test_input(&key4, true, false)));
-        assert!(app.result.result_exit.is_some());
+        assert!(app.result_input_ready());
+        for (lane, control) in [
+            (Lane::Key2, PhysicalControl::KeyboardKey("S".into())),
+            (Lane::Key4, key4.clone()),
+            (Lane::Key2, PhysicalControl::GamepadButton("Button2".into())),
+            (Lane::Key4, PhysicalControl::GamepadButton("Button4".into())),
+        ] {
+            let input = app.test_input(&control, true, false);
+            assert_eq!(input.scene().ui_lane(), Some(lane), "{control:?}");
+            if input.is_keyboard() {
+                app.route_finished_play_keyboard(&input, false);
+            } else {
+                app.route_gamepad_button(&input);
+            }
+            assert!(app.result.result_exit.is_none(), "single: {control:?}");
+            assert!(app.result.result_rule_switched_at.is_none());
+            app.handle_course_intermediate_control(&input);
+            assert!(app.result.result_exit.is_none(), "between stages: {control:?}");
+            app.handle_course_result_control(&input);
+            assert!(app.result.result_exit.is_none(), "course: {control:?}");
+        }
 
-        enter_result(&mut app, chart_id);
         let play = app.result.finished_play.as_mut().unwrap();
         play.rule_mode = RuleMode::Beatoraja;
         let chart = bmz_chart::import::import_chart(path, Some(1), false).unwrap().chart;
@@ -627,7 +1045,6 @@ fn result_rule_controls_cycle_only_comparisons_and_preserve_replay_digits() {
             &chart,
             &play.result,
             &play.applied_arrange,
-            play.summary.key_mode,
             &[false; bmz_core::lane::LANE_COUNT],
         );
         let mut summary = play.summary.clone();
@@ -726,6 +1143,44 @@ fn result_rule_controls_cycle_only_comparisons_and_preserve_replay_digits() {
         let graph = app.result.result_gauge_graph_type;
         assert!(app.handle_result_control(&two));
         assert_ne!(app.result.result_gauge_graph_type, graph);
+
+        // With two comparisons the direction of a skin click is observable.
+        let play = app.result.finished_play.as_mut().unwrap();
+        let mut other = play.comparisons[0].clone();
+        other.rule = RuleMode::Lr2Oraja;
+        other.summary.ex_score = 23;
+        play.comparisons.push(other);
+        play.display_index = 0;
+        let primary = play.summary.ex_score;
+        crate::skin_loader::set_decoded_skin_context(
+            &mut app.renderer,
+            SkinKind::Result,
+            default_skin_manifest(),
+            serde_json::from_value(serde_json::json!({
+                "type":7, "input":1000, "fadeout":3000, "w":100, "h":100,
+                "destination":[{"id":"rules","act":"scoring_rule","click":0,
+                    "dst":[{"x":0,"y":0,"w":100,"h":100}]}]
+            }))
+            .unwrap(),
+            None,
+            vec![],
+            false,
+        );
+        app.result.result_scene_started_at = Instant::now();
+        app.execute_result_skin_event(345, -1);
+        assert_eq!(app.result.finished_play.as_ref().unwrap().display_index, 0);
+        app.result.result_scene_started_at = Instant::now() - Duration::from_secs(2);
+        app.handle_result_skin_click(MouseButton::Right, 0.5, 0.5);
+        assert_eq!(app.current_result_summary().unwrap().ex_score, 23);
+        app.handle_result_skin_click(MouseButton::Left, 0.5, 0.5);
+        assert_eq!(app.current_result_summary().unwrap().ex_score, primary);
+        app.execute_result_skin_event(345, 0);
+        assert_eq!(app.current_result_summary().unwrap().ex_score, 17);
+        assert_eq!(app.result.result_gauge_graph_type, graph_type);
+        assert_eq!(app.result.finished_play.as_ref().unwrap().summary.ex_score, primary);
+        app.begin_result_exit(ResultExitAction::Leave);
+        app.execute_result_skin_event(345, -1);
+        assert_eq!(app.result.finished_play.as_ref().unwrap().display_index, 1);
     });
 }
 
@@ -746,7 +1201,7 @@ fn result_rule_settings_keep_same_song_retry_media() {
             let before = ProfileSettingsSnapshot::capture(&app.boot.profile_config);
             let generation = app.play.play_preload_generation;
             if primary_change {
-                app.boot.profile_config.play.set_primary_rule(RuleMode::Dx);
+                app.boot.profile_config.play.rule_mode = RuleMode::Dx;
             } else {
                 app.boot.profile_config.play.additional_rules.push(RuleMode::Dx.into());
             }

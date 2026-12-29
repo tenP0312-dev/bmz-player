@@ -1,5 +1,6 @@
 use super::*;
 use crate::storage::replay::{ReplayFile, ReplayTomlTooLarge};
+use bmz_core::key_mode::SourceKeyMode;
 
 pub(super) struct DroppedReplay {
     pub(super) rx: Receiver<Result<ReplayFile>>,
@@ -53,12 +54,19 @@ fn external_replay_reports_unsupported_scheme_on_either_side() {
 
 impl WinitApp {
     pub(super) fn reset_selected_replay_slot(&mut self) {
-        self.select.selected_replay_slot =
-            normalize_replay_slot(self.selected_item_replay_slots(), None);
+        self.select.selected_replay_slot = normalize_replay_slot(self.display_replay_slots(), None);
     }
 
     pub(super) fn normalize_selected_replay_slot(&mut self) {
-        let slots = self.selected_item_replay_slots();
+        // A refresh may not include the active Battle bucket. Keep the user's
+        // selection until the matching slots are known (display and actions normalize it).
+        if let Some(key) = self.selected_replay_key()
+            && key.double_option != crate::select_options::DoubleOptionScoreBucket::Off
+            && self.select.replay_slot_cache.borrow().as_ref().is_none_or(|c| c.0 != key)
+        {
+            return;
+        }
+        let slots = self.display_replay_slots();
         self.select.selected_replay_slot =
             normalize_replay_slot(slots, self.select.selected_replay_slot);
     }
@@ -69,7 +77,7 @@ impl WinitApp {
 
     pub(super) fn cycle_selected_replay_slot(&mut self, direction: i32) -> bool {
         let slots = self.selected_item_replay_slots();
-        let current = self.select.selected_replay_slot;
+        let current = normalize_replay_slot(slots, self.select.selected_replay_slot);
         let next = cycle_replay_slot(slots, current, direction);
         self.select.selected_replay_slot = next;
         if next == current {
@@ -109,41 +117,65 @@ impl WinitApp {
         }
     }
 
-    pub(super) fn selected_chart_replay_slots(&self) -> [bool; 4] {
-        let Some(row) = self.selected_chart_row() else {
+    pub(super) fn display_replay_slots(&self) -> [bool; 4] {
+        let Some(item) = self.select.select_items.get(self.select.selected_index) else {
             return [false; 4];
         };
-        let Some(chart) = row.chart.as_ref() else {
-            return [false; 4];
-        };
-        let key_mode = KeyMode::from_str_opt(&chart.mode).unwrap_or_default();
+        let SelectItem::Chart(row) = item else { return replay_slots_for_item(item) };
+        let Some(key) = self.selected_replay_key() else { return [false; 4] };
+        if let Some((cached, slots)) = *self.select.replay_slot_cache.borrow()
+            && cached == key
+        {
+            return slots;
+        }
         let source = crate::judge_plugins::select_score_source(
             &self.boot.app_paths,
             &self.boot.profile_paths,
-            &self.boot.profile_config.play,
+            &self.boot.profile_config,
         );
-        let key = crate::storage::score_db::ScoreKey::with_options(
+        if row.score_key(source.ln, source.modes) == Some(key) {
+            row.replay_slots
+        } else {
+            [false; 4]
+        }
+    }
+
+    pub(super) fn selected_replay_key(&self) -> Option<ScoreKey> {
+        let chart = self.selected_chart_row()?.chart.as_ref()?;
+        let key_mode = chart.source_key_mode().unwrap_or(SourceKeyMode::K7);
+        let source = crate::judge_plugins::select_score_source(
+            &self.boot.app_paths,
+            &self.boot.profile_paths,
+            &self.boot.profile_config,
+        );
+        let settings = self.boot.profile_config.source_options_for(key_mode);
+        let rule = source.modes.resolve(Some(key_mode.raw()), source.ln).1;
+        let key_mode = chart.mode_for_rule(rule).unwrap_or(key_mode);
+        Some(ScoreKey::with_options(
             chart.sha256,
-            crate::ln_policy::score_ln_policy(
-                self.boot.profile_config.play.ln_mode_policy,
-                chart.ln_profile,
-            ),
+            crate::ln_policy::score_ln_policy(settings.ln_mode_policy, chart.ln_profile),
             self.select.double_option.normalize_for_key_mode(key_mode).score_bucket(),
-            source.rule_mode,
-        );
+            rule,
+        ))
+    }
+
+    pub(super) fn selected_chart_replay_slots(&self) -> [bool; 4] {
+        let Some(key) = self.selected_replay_key() else { return [false; 4] };
         if let Some((cached_key, slots)) = *self.select.replay_slot_cache.borrow()
             && cached_key == key
         {
             return slots;
         }
-        let slots = self
+        let slots = match self
             .with_select_score_db(|score_db, _| score_db.replay_slots_for_chart(key))
             .unwrap_or_else(|| Ok([None, None, None, None]))
-            .map(|slots| slots.map(|slot| slot.is_some()))
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "failed to load replay slots for selected score bucket");
-                [false; 4]
-            });
+        {
+            Ok(slots) => slots.map(|slot| slot.is_some()),
+            Err(error) => {
+                tracing::warn!(%error,"failed to load replay slots for selected score bucket");
+                return [false; 4];
+            }
+        };
         self.select.replay_slot_cache.replace(Some((key, slots)));
         slots
     }
@@ -184,6 +216,9 @@ impl WinitApp {
         if self.arena_blocks_normal_start() {
             return;
         }
+        if self.arena_refuses_ordinary_play() {
+            return;
+        }
         let text = Localizer::new(self.boot.profile_config.ui.locale());
         let replay_file = match result {
             Ok(file) => file,
@@ -193,7 +228,7 @@ impl WinitApp {
                 return;
             }
         };
-        if replay_file.version > crate::storage::replay::REPLAY_FILE_VERSION {
+        if !replay_file.supported_version() {
             self.show_left_overlay_toast(text.text("toast-replay-unsupported"));
             return;
         }
@@ -214,18 +249,10 @@ impl WinitApp {
                 return;
             }
         };
-        let s_random_scheme = match replay_file.effective_s_random_scheme() {
-            Ok(scheme) => scheme,
+        let mut options = match self.chart_replay_options(chart_id, &replay_file) {
+            Ok(options) => options,
             Err(error) => {
-                tracing::warn!(%error, "replay arrangement scheme is unsupported");
-                self.show_left_overlay_toast(text.text("toast-replay-unsupported"));
-                return;
-            }
-        };
-        let s_random_scheme_2p = match replay_file.effective_s_random_scheme_2p() {
-            Ok(scheme) => Some(scheme),
-            Err(error) => {
-                tracing::warn!(%error, "replay 2P arrangement scheme is unsupported");
+                tracing::warn!(?error, "unsupported replay arrangement");
                 self.show_left_overlay_toast(text.text("toast-replay-unsupported"));
                 return;
             }
@@ -243,65 +270,46 @@ impl WinitApp {
                 return;
             }
         };
-        let player = replay_file.player();
-        let freq_semitones = replay_file.recorded_freq_semitones();
-        let options = PlayStartOptions {
-            read_archive_assets: true,
-            judge_plugin,
-            additional_plugins: Vec::new(),
-            compare_with_plugin_main: false,
-            session_mode: SessionMode::Normal,
-            autoplay: false,
-            key_mode_conversion: self.boot.profile_config.play.key_mode_conversion,
-            seven_to_nine_pattern: self.boot.profile_config.play.seven_to_nine_pattern,
-            seven_to_nine_type: self.boot.profile_config.play.seven_to_nine_type,
-            seven_to_nine_rule_mode: self.boot.profile_config.play.seven_to_nine_rule_mode,
-            score_save_disabled: false,
-            playback_rate_percent: crate::config::play::freq_playback_rate_percent(freq_semitones),
-            freq_semitones,
-            freq_audio_mode: replay_file.freq_audio_mode,
-            assist: self.boot.profile_config.play.assist.replay_display_options(),
-            replay_player: Some(player),
-            battle_target: None,
-            chart_zero_time: TimeUs(0),
-            gauge: Some(self.select.gauge_option),
-            replay_gauge_override: replay_file.recorded_gauge_type(),
-            gauge_auto_shift: self.select.gauge_auto_shift_option,
-            bottom_shiftable_gauge: self.select.bottom_shiftable_gauge_option,
-            arrange: replay_file.arrange_option(),
-            arrange_2p: replay_file.arrange_2p_option(),
-            double_option: replay_file.double_option(),
-            hs_fix: self.select.hs_fix_option,
-            target: self.select.target_option,
-            resolved_target: None,
-            arrange_seed: replay_file.arrange_seed,
-            arrange_seed_2p: replay_file.arrange_seed_2p,
-            arrange_seed_borrowed: false,
-            random_trainer_seed: None,
-            legacy_arrange_seed: replay_file.uses_legacy_seed_scheme(),
-            s_random_scheme,
-            s_random_scheme_2p,
-            h_random_threshold_ms: replay_file.h_random_threshold_ms,
-            bms_random_seed: None,
-            lr2_seed: replay_file.lr2_seed,
-            mirror_lr2_arrangement: false,
-            bms_random_choices: replay_file.bms_random_choices.clone(),
-            bms_switch_choices: replay_file.bms_switch_choices.clone(),
-            arrange_pattern: replay_file.lane_shuffle_pattern.clone(),
-            reuse_applied_arrangement: false,
-            initial_gauge_value: None,
-            initial_gauge_values: None,
-            initial_course_combo: None,
-            judge_constraint: bmz_core::course::CourseJudgeConstraint::Normal,
-            speed_constraint: bmz_core::course::CourseSpeedConstraint::Free,
-            ln_mode_override: None,
-            course_gauge_override: None,
-            course_gauge_property_override: None,
-        };
+        options.judge_plugin = judge_plugin;
         self.start_chart_with_options(chart_id, options);
         if self.select.search.is_active() && self.view_state() == AppViewState::Play {
             self.set_search_mode(false);
         }
+    }
+
+    fn chart_replay_options(
+        &mut self,
+        chart_id: i64,
+        replay: &ReplayFile,
+    ) -> Result<PlayStartOptions> {
+        let play = &self.boot.profile_config.play;
+        let mut options = PlayStartOptions {
+            read_archive_assets: true,
+            session_mode: SessionMode::Normal,
+            key_mode_conversion: play.key_mode_conversion,
+            seven_to_nine_pattern: play.seven_to_nine_pattern,
+            seven_to_nine_type: play.seven_to_nine_type,
+            seven_to_nine_rule_mode: play.seven_to_nine_rule_mode,
+            assist: play.assist,
+            gauge: Some(self.select.gauge_option),
+            gauge_auto_shift: self.select.gauge_auto_shift_option,
+            bottom_shiftable_gauge: self.select.bottom_shiftable_gauge_option,
+            hs_fix: self.select.hs_fix_option,
+            target: self.select.target_option,
+            ..Default::default()
+        };
+        let source = self.key_mode_for_chart(chart_id);
+        if source != self.boot.profile_config.active_source_mode {
+            let settings = self.boot.profile_config.source_options_for(source);
+            options.gauge_auto_shift = settings.gauge_auto_shift;
+            options.bottom_shiftable_gauge = settings.bottom_shiftable_gauge;
+            options.target = target_option_from_profile(settings.target);
+        }
+        crate::screens::play_start::apply_replay(&mut options, replay)?;
+        // A dropped replay can be for a different mode than the current row.
+        // The input preview worker clones the profile before entering Play.
+        self.activate_chart_profile(source, self.play_skin_key_mode_for_chart(chart_id, &options));
+        Ok(options)
     }
 
     pub(super) fn start_replay_chart_with_options(
@@ -310,6 +318,9 @@ impl WinitApp {
         options: PlayStartOptions,
         show_decide: bool,
     ) {
+        if self.arena_refuses_ordinary_play() {
+            return;
+        }
         if show_decide {
             self.begin_decide_for_chart(chart_id, options);
         } else {
@@ -338,8 +349,11 @@ impl WinitApp {
         let source = crate::judge_plugins::select_score_source(
             &self.boot.app_paths,
             &self.boot.profile_paths,
-            &self.boot.profile_config.play,
+            &self.boot.profile_config,
         );
+        if self.arena_refuses_ordinary_play() {
+            return false;
+        }
         let chart = match crate::screens::play_session::load_source_chart_for_chart(
             &self.boot.library_db,
             chart_id,
@@ -352,15 +366,16 @@ impl WinitApp {
             }
         };
         let sha = chart.identity.file_sha256;
-        let key_mode = chart.metadata.key_mode;
+        let key_mode = chart.source_key_mode();
+        let settings = self.boot.profile_config.source_options_for(key_mode);
+        let rule = source.modes.resolve(Some(key_mode.raw()), source.ln).1;
+        let key_mode =
+            crate::play_key_modes::playback_source_mode(&chart, rule, Default::default());
         let key = crate::storage::score_db::ScoreKey::with_options(
             sha,
-            crate::ln_policy::score_ln_policy_for_chart(
-                self.boot.profile_config.play.ln_mode_policy,
-                &chart,
-            ),
+            crate::ln_policy::score_ln_policy_for_chart(settings.ln_mode_policy, &chart),
             self.select.double_option.normalize_for_key_mode(key_mode).score_bucket(),
-            source.rule_mode,
+            rule,
         );
         // 判定プラグインを選んでいるときは、その記録先のスロット（パスは記録先が基準）。
         let Some(slot_record) = self
@@ -384,12 +399,17 @@ impl WinitApp {
             None => self.boot.profile_paths.root_dir.clone(),
         };
         let abs_path = record_root.join(&slot_record.replay_path);
-        let replay_file = match crate::storage::replay::load_slot_replay_allowing_plugin(
-            &abs_path,
-            sha,
-            slot_record.ln_policy,
-            slot_record.double_option,
-        ) {
+        let loaded = if source.plugin.is_some() {
+            crate::storage::replay::load_slot_replay_allowing_plugin(
+                &abs_path,
+                sha,
+                slot_record.ln_policy,
+                slot_record.double_option,
+            )
+        } else {
+            crate::storage::replay::load_replay_slot(&abs_path, &slot_record)
+        };
+        let replay_file = match loaded {
             Ok(file) => file,
             Err(error) => {
                 tracing::warn!(%error, path = %abs_path.display(), "replay load failed");
@@ -409,80 +429,22 @@ impl WinitApp {
                 return false;
             }
         };
-        let s_random_scheme = match replay_file.effective_s_random_scheme() {
-            Ok(scheme) => scheme,
+        let mut options = match self.chart_replay_options(chart_id, &replay_file) {
+            Ok(options) => options,
             Err(error) => {
-                tracing::warn!(%error, path = %abs_path.display(), "replay arrangement scheme is unsupported");
+                tracing::warn!(?error, path = %abs_path.display(), "unsupported replay arrangement");
                 return false;
             }
         };
-        let s_random_scheme_2p = match replay_file.effective_s_random_scheme_2p() {
-            Ok(scheme) => Some(scheme),
-            Err(error) => {
-                tracing::warn!(%error, path = %abs_path.display(), "replay 2P arrangement scheme is unsupported");
-                return false;
-            }
-        };
-        let player = replay_file.player();
-        let freq_semitones = replay_file.recorded_freq_semitones();
-        let options = PlayStartOptions {
-            read_archive_assets: true,
-            judge_plugin,
-            additional_plugins: Vec::new(),
-            compare_with_plugin_main: false,
-            session_mode: SessionMode::Normal,
-            autoplay: false,
-            key_mode_conversion: self.boot.profile_config.play.key_mode_conversion,
-            seven_to_nine_pattern: self.boot.profile_config.play.seven_to_nine_pattern,
-            seven_to_nine_type: self.boot.profile_config.play.seven_to_nine_type,
-            seven_to_nine_rule_mode: self.boot.profile_config.play.seven_to_nine_rule_mode,
-            score_save_disabled: false,
-            playback_rate_percent: crate::config::play::freq_playback_rate_percent(freq_semitones),
-            freq_semitones,
-            freq_audio_mode: replay_file.freq_audio_mode,
-            assist: self.boot.profile_config.play.assist.replay_display_options(),
-            replay_player: Some(player),
-            battle_target: None,
-            chart_zero_time: TimeUs(0),
-            gauge: Some(self.select.gauge_option),
-            replay_gauge_override: replay_file.recorded_gauge_type(),
-            gauge_auto_shift: self.select.gauge_auto_shift_option,
-            bottom_shiftable_gauge: self.select.bottom_shiftable_gauge_option,
-            arrange: replay_file.arrange_option(),
-            arrange_2p: replay_file.arrange_2p_option(),
-            double_option: replay_file.double_option(),
-            hs_fix: self.select.hs_fix_option,
-            target: self.select.target_option,
-            resolved_target: None,
-            arrange_seed: replay_file.arrange_seed,
-            arrange_seed_2p: replay_file.arrange_seed_2p,
-            arrange_seed_borrowed: false,
-            random_trainer_seed: None,
-            legacy_arrange_seed: replay_file.uses_legacy_seed_scheme(),
-            s_random_scheme,
-            s_random_scheme_2p,
-            h_random_threshold_ms: replay_file.h_random_threshold_ms,
-            bms_random_seed: None,
-            lr2_seed: replay_file.lr2_seed,
-            mirror_lr2_arrangement: false,
-            bms_random_choices: replay_file.bms_random_choices.clone(),
-            bms_switch_choices: replay_file.bms_switch_choices.clone(),
-            arrange_pattern: replay_file.lane_shuffle_pattern.clone(),
-            reuse_applied_arrangement: false,
-            initial_gauge_value: None,
-            initial_gauge_values: None,
-            initial_course_combo: None,
-            judge_constraint: bmz_core::course::CourseJudgeConstraint::Normal,
-            speed_constraint: bmz_core::course::CourseSpeedConstraint::Free,
-            ln_mode_override: None,
-            course_gauge_override: None,
-            course_gauge_property_override: None,
-        };
+        options.judge_plugin = judge_plugin;
         self.start_replay_chart_with_options(chart_id, options, show_decide);
         true
     }
 
     pub(super) fn start_replay_for_selected(&mut self, slot: u8) -> bool {
+        if self.arena_refuses_ordinary_play() {
+            return false;
+        }
         if self.select.course_builder.is_some() {
             self.show_select_course_builder_chart_required();
             return false;
@@ -542,11 +504,15 @@ impl WinitApp {
             tracing::warn!(course_id, slot, "course identity unavailable for replay slot");
             return false;
         };
+        let settings = self
+            .boot
+            .profile_config
+            .source_options_for(self.course_config_mode(&stored.definition));
         let ln_policy =
             match crate::screens::select_model::normalized_course_ln_policy_for_definition(
                 &self.boot.library_db,
                 &stored.definition,
-                self.boot.profile_config.play.ln_mode_policy,
+                settings.ln_mode_policy,
             ) {
                 Ok(policy) => policy,
                 Err(error) => {
@@ -554,7 +520,7 @@ impl WinitApp {
                     return false;
                 }
             };
-        let rule_mode = self.boot.profile_config.play.rule_mode;
+        let rule_mode = settings.rule_mode;
         match self.boot.score_db.course_replay_slot(
             &identity.course_hash,
             ln_policy,

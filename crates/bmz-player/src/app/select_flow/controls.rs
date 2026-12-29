@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::arena_flow::session::ExitPress;
 
 impl WinitApp {
     /// 選曲・モード選択での終了/戻る操作を1回分だけ取り出す。
@@ -7,6 +8,15 @@ impl WinitApp {
     /// - Escape長押しの完了、または長押し時間0のEscape → モード選択へ戻る。
     ///   Viewerだけはモード選択を持たないので、従来どおり終了する。
     pub(super) fn take_select_exit_action(&mut self) -> Option<SelectExitAction> {
+        // The Escape that left an arena room has to be released first.
+        let exit = ExitPress {
+            escape_held: self.input.keyboard_key_held("Escape"),
+            requested: &mut self.select.select_exit_requested,
+            started_at: &mut self.select.select_exit_hold_started_at,
+        };
+        if self.arena.swallows_exit(exit) {
+            return None;
+        }
         let view = self.view_state();
         let in_select_view = matches!(view, AppViewState::Select);
         let quit_requested = self.select.select_exit_requested;
@@ -155,10 +165,13 @@ impl WinitApp {
 
     pub(super) fn select_exit_hold_snapshot(&self) -> ExitHoldSnapshot {
         ExitHoldSnapshot {
+            // In an arena room the press does not close the application: the room lines show
+            // its progress.
             elapsed_ms: self
                 .select
                 .select_exit_hold_started_at
                 .or_else(|| self.select.select_back_hold.progress_started_at())
+                .filter(|_| !self.arena_blocks_ordinary_play())
                 .map(|started| started.elapsed().as_millis().min(i32::MAX as u128) as i32),
             duration_ms: self.boot.profile_config.select.exit_hold_ms.min(i32::MAX as u32) as i32,
         }
@@ -311,7 +324,10 @@ impl WinitApp {
             0
         } else if detail_options {
             self.select.option_session.panel
-        } else if self.lr2_select_active() || self.owned_key_filter_active() {
+        } else if self.select.option_session.opened_by_click
+            || self.lr2_select_active()
+            || self.owned_key_filter_active()
+        {
             self.select.option_session.lr2_panel_for_holds(start_held, select_held)
         } else {
             self.reset_option_session_for_modal();
@@ -363,6 +379,10 @@ impl WinitApp {
     }
 
     pub(super) fn begin_settings_edit(&mut self, entry_id: SettingsEntryId) {
+        if !settings_entry_editable(&self.boot.profile_config, entry_id) {
+            tracing::debug!(?entry_id, "settings edit ignored: setting is not applied");
+            return;
+        }
         self.select.settings_edit = Some(SelectSettingsEditSession::Profile(
             SettingsEditSession::capture(&self.boot.profile_config, entry_id),
         ));
@@ -692,6 +712,14 @@ impl WinitApp {
         if !changed {
             return;
         }
+        if let Some(before) = &before {
+            let freq_before = before.freq_semitones();
+            if self.arena_limit_freq(freq_before)
+                && self.boot.profile_config.play.freq_semitones == freq_before
+            {
+                return;
+            }
+        }
         if let Some(entry_id) = profile_entry {
             self.apply_profile_settings_changes(
                 before.as_ref().expect("profile edit captured settings"),
@@ -754,6 +782,10 @@ impl WinitApp {
             return;
         }
 
+        // An edit to a non-selected mode leaves the cursor's IR context
+        // unchanged, but RANDOM SELECT can still start a chart from that mode.
+        self.select.select_ir.clear();
+        self.select.details.get_mut().invalidate();
         // 同じフォルダの難易度ランプ・クリアオプション履歴は、読んだ記録先（判定ルール）のものを
         // 譜面・フォルダごとに覚えている。判定ルールやプラグインが変わったら、別の記録の値を
         // 見せないよう捨てる。
@@ -761,7 +793,7 @@ impl WinitApp {
         let score_source = crate::judge_plugins::select_score_source(
             &self.boot.app_paths,
             &self.boot.profile_paths,
-            &self.boot.profile_config.play,
+            &self.boot.profile_config,
         );
         if before.judge_plugin != after.judge_plugin
             || before.plugin_gauge_kind != after.plugin_gauge_kind
@@ -772,8 +804,8 @@ impl WinitApp {
                 score_source.score_db.clone(),
                 self.boot.profile_paths.root_dir.clone(),
                 &self.select.folder_stack,
-                self.boot.profile_config.play.ln_mode_policy,
-                score_source.rule_mode,
+                score_source.ln,
+                score_source.modes,
             ) {
                 Ok(runtime) => self.select.select_folder_summaries = runtime,
                 Err(error) => tracing::warn!(%error, "failed to rebuild folder summaries"),
@@ -787,24 +819,28 @@ impl WinitApp {
                 let text = Localizer::new(self.boot.profile_config.ui.locale());
                 self.show_left_overlay_toast(text.format("toast-select-judge-plugin", &args));
             }
-            self.select.replay_slot_cache.replace(None);
+        }
+        self.select.replay_slot_cache.replace(None);
+        for item in &mut self.select.select_items {
+            if let SelectItem::Chart(row) = item {
+                row.replay_slots = [false; 4];
+            }
         }
         self.select.select_folder_summaries.sync_score_context(
             &mut self.select.select_items,
-            self.boot.profile_config.play.ln_mode_policy,
-            score_source.rule_mode,
+            score_source.ln,
+            score_source.modes,
         );
         self.reload_select_items();
         self.invalidate_play_preload();
-        if before.ln_mode_policy != after.ln_mode_policy {
-            self.play.play_media_cache = None;
-        } else if let Some(cache) = &mut self.play.play_media_cache {
-            // The prepared chart carries the old ScoreKey. Its media can be reused.
+        if let Some(cache) = &mut self.play.play_media_cache {
+            // Rule or LN edits in any slot can invalidate the prepared chart's
+            // ScoreKey. BGA assets and decoders are independent of both.
             cache.prepared_chart = None;
         }
         tracing::info!(
-            rule_mode = after.rule_mode.as_str(),
-            ln_mode = after.ln_mode_policy.display_label(),
+            modes = ?after.modes,
+            fallback_ln = after.fallback_ln.display_label(),
             "applied profile score context to select"
         );
     }
@@ -933,6 +969,8 @@ impl WinitApp {
     pub(super) fn toggle_gauge_auto_shift(&mut self) {
         self.select.gauge_auto_shift_option =
             cycle_gauge_auto_shift_option(self.select.gauge_auto_shift_option);
+        self.boot.profile_config.play.gauge_auto_shift = self.select.gauge_auto_shift_option;
+        self.finish_selected_play_mode_edit();
         tracing::info!(
             gauge_auto_shift = gauge_auto_shift_as_str(self.select.gauge_auto_shift_option),
             "gauge auto shift changed"
@@ -940,8 +978,12 @@ impl WinitApp {
     }
 
     pub(super) fn toggle_visual_offset_auto_adjust(&mut self) {
+        if !self.begin_judge_timing_edit() {
+            return;
+        }
         self.boot.profile_config.judge.visual_offset_auto_adjust =
             !self.boot.profile_config.judge.visual_offset_auto_adjust;
+        self.boot.profile_config.sync_active_play_mode();
         self.boot.profile_config.updated_at = now_unix_seconds();
         self.sync_realtime_profile_settings();
         tracing::info!(
@@ -1093,6 +1135,8 @@ impl WinitApp {
             TargetCycle::Previous => self.select.target_option.cycle_prev(),
             TargetCycle::Next => self.select.target_option.cycle(),
         };
+        self.boot.profile_config.play.target = target_config_from_option(self.select.target_option);
+        self.finish_selected_play_mode_edit();
         tracing::info!(target = self.select.target_option.as_str(), "target option changed");
     }
 
@@ -1140,17 +1184,21 @@ impl WinitApp {
         true
     }
 
-    pub(super) fn adjust_visual_offset_ms(&mut self, delta_ms: i32) -> bool {
+    fn begin_judge_timing_edit(&mut self) -> bool {
         let runtime_mode = crate::app::select_flow_mode_config::play_config_key_mode_for_runtime(
-            self.play
-                .active_play
-                .as_ref()
-                .map(|active| active.running.session.play_config_key_mode),
-            self.play.pending_play_start.as_ref().map(|pending| pending.play_config_key_mode),
+            self.play.active_play.as_ref().map(|active| active.running.session.key_modes().input()),
+            self.play.pending_play_start.as_ref().map(|pending| pending.key_modes.input()),
         );
         if let Some(key_mode) = runtime_mode {
-            self.boot.profile_config.activate_play_mode(key_mode);
-        } else if !self.begin_selected_play_mode_edit() {
+            self.boot.profile_config.activate_input_mode(key_mode);
+            true
+        } else {
+            self.begin_selected_play_mode_edit()
+        }
+    }
+
+    pub(super) fn adjust_visual_offset_ms(&mut self, delta_ms: i32) -> bool {
+        if !self.begin_judge_timing_edit() {
             return false;
         }
         let changed = crate::config::settings_registry::adjust_settings_value(
@@ -1239,9 +1287,12 @@ impl WinitApp {
                             self.selected_play_config_key_mode(),
                             self.current_select_play_options(),
                         );
-                        if let Err(error) =
-                            self.ui.video_export.start(row, &self.boot.app_paths, &profile, false)
-                        {
+                        if let Err(error) = self.ui.video_export.start(
+                            crate::ui::chart_tools::VideoExportTarget::Select(row),
+                            &self.boot.app_paths,
+                            &profile,
+                            false,
+                        ) {
                             self.show_left_overlay_toast(format!("{error:#}"));
                         }
                     }

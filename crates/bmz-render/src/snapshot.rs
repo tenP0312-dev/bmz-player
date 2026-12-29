@@ -2,19 +2,26 @@ use std::sync::Arc;
 
 use bmz_chart::model::LongNoteMode;
 use bmz_core::judge::{Judge, TimingSide};
-use bmz_core::lane::{KeyMode, LANE_COUNT, Lane};
+use bmz_core::key_mode::{LayoutKeyMode, PlayKeyModes};
+use bmz_core::lane::{LANE_COUNT, Lane};
 use bmz_core::time::TimeUs;
 use bmz_gameplay::session::SkinRuntimeEvent;
 
+mod key_modes;
+pub use key_modes::{SkinConversionButtons, SkinKeyState, SkinPlayKeys};
+
 pub use crate::chart_graph::BpmGraphSegment;
 use crate::skin_offset::SkinOffsetValues;
+
+/// The `rule_mode_index` of the LR2 rule (the player's `skin_extension::rule_mode_index`).
+pub const LR2_RULE_MODE_INDEX: usize = 3;
 
 /// Play skin が fadeout 時間も timer=2 destination も持たない場合の黒フェード時間。
 pub const DEFAULT_PLAY_FADEOUT_DURATION_MS: i32 = 500;
 
 pub use bmz_skin_document::{
-    ResultEarlyLateGraphBucket, ResultGaugeGraphPoint, ResultJudgeGraphBucket,
-    ResultNoteGraphBucket, ResultTimingDistribution, ResultTimingPoint,
+    KeyPressCounts, KeyPressTotals, ResultEarlyLateGraphBucket, ResultGaugeGraphPoint,
+    ResultJudgeGraphBucket, ResultNoteGraphBucket, ResultTimingDistribution, ResultTimingPoint,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -120,22 +127,12 @@ pub struct SkinAttemptState {
     /// Select: selected saved best; Decide/Play: entry best; Result: pre-save best.
     /// None means no linked history, independently of score provenance.
     pub best_score_options: Option<SkinBestScoreOptions>,
-    /// BATTLE / キーモード変換前の譜面キーモード。
-    pub source_key_mode: Option<KeyMode>,
-    /// skinが描画する変換後のキーモード。Selectでは開始予定値。
-    pub effective_key_mode: Option<KeyMode>,
-    pub seven_to_six: bool,
-    pub seven_to_eight: bool,
-    /// beatoraja ref 360互換。7K TO 9K無効時は0、有効時は1..=6。
-    pub seven_to_nine_pattern: u8,
-    /// beatoraja ref 361互換。0=FIXED, 1=NO MASHING, 2=ALTERNATION。
-    pub seven_to_nine_type: u8,
+    pub keys: SkinKeyState,
     /// [`SKIN_SOURCE_LN_UNDEFINED_BIT`] などのbit mask。Noneは譜面未確定。
     pub source_ln_profile_bits: Option<u8>,
     /// 0=NORMAL, 1=PRACTICE, 2=AUTOPLAY, 3=AUTO BATTLE, 4=G-BATTLE。
     pub session_mode_index: Option<usize>,
     pub ghost_display: u8,
-    pub double_option_index: Option<usize>,
     pub hsfix_index: Option<usize>,
     pub gauge_auto_shift_index: Option<usize>,
     pub bottom_shiftable_gauge_index: Option<usize>,
@@ -148,19 +145,25 @@ pub struct SkinAttemptState {
 }
 
 impl SkinAttemptState {
+    /// Chart-only snapshot before arrangement details are attached.
+    pub fn resolved(modes: PlayKeyModes) -> Self {
+        Self { keys: SkinKeyState::Resolved(SkinPlayKeys::new(modes)), ..Default::default() }
+    }
+
     /// 譜面preloadで確定した値を反映し、まだ取得できないprofile由来値は保持する。
     pub fn merge_known(&mut self, newer: Self) {
         // Keep our score baseline: chart preload / same-arrange retry caches can
         // carry an absent or older best, unrelated to this attempt's entry best.
-        self.source_key_mode = newer.source_key_mode.or(self.source_key_mode);
-        self.effective_key_mode = newer.effective_key_mode.or(self.effective_key_mode);
-        self.seven_to_six = newer.seven_to_six;
-        self.seven_to_eight = newer.seven_to_eight;
-        self.seven_to_nine_pattern = newer.seven_to_nine_pattern;
-        self.seven_to_nine_type = newer.seven_to_nine_type;
+        use SkinKeyState::{Planned, Resolved, Select, Unknown};
+        match (self.keys, newer.keys) {
+            // Keyless updates can still contain current profile or chart facts.
+            (_, Unknown) => {}
+            // Older phases carry other stale values too (e.g. the slot's HS-FIX).
+            (Resolved(_), Select { .. } | Planned(_)) | (Planned(_), Select { .. }) => return,
+            (_, keys) => self.keys = keys,
+        }
         self.source_ln_profile_bits = newer.source_ln_profile_bits.or(self.source_ln_profile_bits);
         self.session_mode_index = newer.session_mode_index.or(self.session_mode_index);
-        self.double_option_index = newer.double_option_index.or(self.double_option_index);
         self.hsfix_index = newer.hsfix_index.or(self.hsfix_index);
         self.gauge_auto_shift_index = newer.gauge_auto_shift_index.or(self.gauge_auto_shift_index);
         self.bottom_shiftable_gauge_index =
@@ -328,6 +331,30 @@ pub struct OverlaySnapshot {
     pub text: String,
     /// 右上に常時表示する FPS 文字列。
     pub fps_text: String,
+    /// 対戦の部屋にいる間、左上に出し続ける行。通知と進捗はこの下へずらす。
+    pub arena_lines: Vec<String>,
+}
+
+/// Display settings read by beatoraja / LR2 buttons 80 and 82.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SkinDisplayOptions {
+    pub exclusive_fullscreen: bool,
+    pub vsync_off: bool,
+}
+
+impl SkinDisplayOptions {
+    pub fn screen_mode_index(self) -> i32 {
+        i32::from(!self.exclusive_fullscreen)
+    }
+
+    pub fn vsync_index(self) -> i32 {
+        i32::from(!self.vsync_off)
+    }
+
+    /// The two screen buttons use 0 for exclusive or unsynced and 1 otherwise.
+    pub fn button_indices(self) -> [(i32, i32); 2] {
+        [(80, self.screen_mode_index()), (82, self.vsync_index())]
+    }
 }
 
 /// BMZ skin extension logical inputs in E1/E2/E3/E4/UI Left/Right/Up/Down order.
@@ -336,11 +363,13 @@ pub struct SkinLogicalInputSnapshot {
     pub held: [bool; bmz_skin_document::SKIN_BMZ_INPUT_COUNT],
     /// Held keyboard keys as a bit set of libGDX keycodes, for Lua `main_state.key_pressed`.
     pub keyboard: [u64; 4],
+    pub lua_input: bmz_skin_document::SkinLuaInput,
     /// Current system / key / BGM volumes (0.0..=1.0), read by number 57..59 and
     /// Lua `main_state.volume_*` in every scene.
     pub audio_volumes: [f32; 3],
     /// Profile FREQ in semitones (-12..=12), read by LR2 number 66 / slider 26 in every scene.
     pub freq_semitones: i8,
+    pub display: SkinDisplayOptions,
 }
 
 impl Default for SkinLogicalInputSnapshot {
@@ -348,9 +377,11 @@ impl Default for SkinLogicalInputSnapshot {
         Self {
             held: [false; bmz_skin_document::SKIN_BMZ_INPUT_COUNT],
             keyboard: [0; 4],
+            lua_input: Default::default(),
             // The renderer's previous fixed value outside Select.
             audio_volumes: [1.0; 3],
             freq_semitones: 0,
+            display: SkinDisplayOptions::default(),
         }
     }
 }
@@ -819,7 +850,6 @@ pub struct RenderSnapshot {
     pub table_text_secondary: String,
     /// beatoraja `TEXT_TABLE3` (1003): 表内レベル + 表名。
     pub table_text_fallback: String,
-    pub key_mode: KeyMode,
     pub visible_notes: LaneArray<Vec<VisibleNote>>,
     /// Mine ノーツ。スコア対象外で、専用のスプライト（赤系）で描く。
     pub visible_mines: LaneArray<Vec<VisibleMine>>,
@@ -832,6 +862,8 @@ pub struct RenderSnapshot {
     pub fast_slow_threshold_enabled: bool,
     /// このフレームで発生した key logger 等の skin runtime 向けイベント。
     pub skin_events: Vec<SkinRuntimeEvent>,
+    /// Profile-wide totals including manual presses from this play.
+    pub key_press_totals: Option<Arc<KeyPressTotals>>,
     /// HitErrorVisualizer 用の直近判定タイミング (ms)。
     pub hit_error_ring: HitErrorRingSnapshot,
     /// Full combo timer elapsed ms (skin timer 48/49). None while inactive.
@@ -899,6 +931,13 @@ pub struct RenderSnapshot {
     pub chart_text_overlay: bool,
 }
 
+impl RenderSnapshot {
+    /// A chartless placeholder needs a lane board, but has no source identity.
+    pub fn layout_key_mode(&self) -> LayoutKeyMode {
+        self.skin_attempt.keys.layout_key_mode()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HitErrorRingSnapshot {
     pub values: [i64; bmz_gameplay::hit_error::HIT_ERROR_RING_LEN],
@@ -952,11 +991,19 @@ pub struct FastSlowJudgeCounts {
 
 impl FastSlowJudgeCounts {
     pub fn fast_total(self) -> u32 {
-        self.fast_great + self.fast_good + self.fast_bad + self.fast_poor + self.fast_empty_poor
+        self.fast_great
+            .saturating_add(self.fast_good)
+            .saturating_add(self.fast_bad)
+            .saturating_add(self.fast_poor)
+            .saturating_add(self.fast_empty_poor)
     }
 
     pub fn slow_total(self) -> u32 {
-        self.slow_great + self.slow_good + self.slow_bad + self.slow_poor + self.slow_empty_poor
+        self.slow_great
+            .saturating_add(self.slow_good)
+            .saturating_add(self.slow_bad)
+            .saturating_add(self.slow_poor)
+            .saturating_add(self.slow_empty_poor)
     }
 }
 
@@ -967,6 +1014,8 @@ pub enum NoteVisualKind {
     LnStart,
     LnEnd,
     Invisible,
+    /// The recorded press is independent of the chart note under its outline.
+    ReplayInput(Option<(Judge, TimingSide)>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1032,9 +1081,19 @@ pub struct VisibleLongNote {
     pub mode: LongNoteMode,
     pub head_y: f32,
     pub tail_y: f32,
+    /// CONSTANT の表示境界で胴体を打ち切り、実際の終端がまだ見えていない。
+    pub tail_clipped: bool,
     pub alpha: f32,
     /// 胴体の表示状態。胴体画像の切り替えに使う。
     pub body_state: LongBodyState,
+}
+
+impl VisibleLongNote {
+    pub(crate) fn show_tail_cap(&self, show_ln_tail: bool) -> bool {
+        !self.tail_clipped
+            && self.tail_y < 1.0
+            && (show_ln_tail || !matches!(self.mode, LongNoteMode::Ln | LongNoteMode::Hln))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

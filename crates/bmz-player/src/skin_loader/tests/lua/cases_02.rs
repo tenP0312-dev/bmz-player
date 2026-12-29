@@ -1,6 +1,82 @@
 use super::*;
 
 #[test]
+fn result_arrange_predicates_follow_both_sides_without_a_stale_spiral_label() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("result.luaskin");
+    std::fs::write(
+        &path,
+        r#"
+        local state = require('main_state')
+        local skin = {type=7,w=200,h=100,text={},destination={}}
+        for i, ref in ipairs({42,43,344,345}) do
+            for _, value in ipairs({2,5,10,11}) do
+                local id = ref .. '-' .. value
+                table.insert(skin.text, {id=id, size=12, constantText=id})
+                table.insert(skin.destination, {
+                    id=id, draw=function() return state.number(ref)==value end,
+                    dst={{x=0,y=15*i,w=100,h=12}}
+                })
+            end
+        end
+        table.insert(skin.text, {id='literal', size=12, constantText='SPIRAL'})
+        table.insert(skin.destination, {id='literal',
+            draw=function() return state.number(344)==5 end, dst={{x=0,y=0,w=100,h=12}}})
+-- Even NORMAL/NORMAL must draw this skin, not the fallback result screen.
+table.insert(skin.text, {id='base',size=12,constantText='BASE'})
+table.insert(skin.destination, {id='base',dst={{x=0,y=80,w=100,h=12}}})
+        return skin
+    "#,
+    )
+    .unwrap();
+    for mode in [bmz_skin::LuaSkinRuntimeMode::Auto, bmz_skin::LuaSkinRuntimeMode::Compat] {
+        let loaded = bmz_skin::load_lua_skin_with_runtime_state(
+            &path,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &LuaLoadRuntimeState { runtime_mode: mode, ..Default::default() },
+        )
+        .unwrap();
+        let mut skin = SkinContext::from_manifest_and_document(
+            bmz_render::skin::default_skin_manifest(),
+            loaded.document,
+            [],
+        );
+        skin.set_lua_draw_runtime(loaded.lua_runtime.map(|runtime| {
+            Arc::new(LuaSkinDrawRuntimeAdapter::new(runtime))
+                as Arc<dyn bmz_render::skin::SkinLuaDrawRuntime>
+        }));
+        let mut scene = bmz_render::sample::sample_result_scene();
+        let mut timers = DynamicTimerRuntime::default();
+        for (left, right, expected) in [
+            ("RANDOM", "SPIRAL", vec!["42-2", "43-5", "344-2", "345-5"]),
+            ("SPIRAL", "MF-RANDOM", vec!["42-5", "43-2", "344-5", "345-11", "SPIRAL"]),
+            ("F-RANDOM", "RANDOM", vec!["42-2", "43-2", "344-10", "345-2"]),
+            ("NORMAL", "NORMAL", vec![]),
+        ] {
+            let AppSceneSnapshot::Result(result) = &mut scene else { unreachable!() };
+            result.skin_attempt = bmz_render::snapshot::SkinAttemptState::resolved(
+                bmz_core::key_mode::PlayKeyModes::from_import(bmz_core::lane::KeyMode::K14),
+            );
+            result.arrange = left.into();
+            result.arrange_2p = right.into();
+            let plan = DrawPlan::from_scene_with_skin(&scene, &skin, &mut timers);
+            let labels: Vec<_> = plan
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    DrawCommand::Text { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let mut expected = expected;
+            expected.push("BASE");
+            assert_eq!(labels, expected, "{mode:?} {left} / {right}");
+        }
+    }
+}
+
+#[test]
 fn result_rule_switch_updates_json_and_live_lua_without_reloading() {
     let directory = tempfile::tempdir().unwrap();
     let skins = [
@@ -175,7 +251,9 @@ fn mz_select_result_uses_runtime_decisions_and_draws_note_graphs() {
         elapsed_ms: 500,
         result_failed: Some(false),
         total_notes: 100,
-        key_mode: KeyMode::K7,
+        skin_attempt: bmz_render::snapshot::SkinAttemptState::resolved(
+            bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K7),
+        ),
         ..bmz_render::skin::SkinDrawState::default()
     };
     let items = context.static_document_items_for_result_state_and_text(
@@ -436,7 +514,7 @@ fn ecfn_play14_judge1_combo_is_right_of_judge_with_score_graph_when_available() 
 
     let region = bmz_render::skin::lane_judge_region(
         Lane::Key8,
-        bmz_core::lane::KeyMode::K14,
+        bmz_core::key_mode::LayoutKeyMode::K14,
         decoded.document.judge_region_count(),
     );
     assert_eq!(region, 1);

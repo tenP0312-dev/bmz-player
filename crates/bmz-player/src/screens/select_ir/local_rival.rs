@@ -3,6 +3,13 @@ use crate::paths::{AppPaths, resolve_profile_paths};
 use crate::storage::migration::SCORE_DB_VERSION;
 use crate::storage::score_db::{BestScoreSummary, ScoreDatabase, ScoreKey};
 
+// v52–56 add key counters, import cleanup state and LR2 layouts. Keep v51 rivals usable,
+// but require the latest schema again for any subsequent, unreviewed migration.
+const REQUIRED_RIVAL_DB_VERSION: i32 = match SCORE_DB_VERSION {
+    52..=56 => 51,
+    latest => latest,
+};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LocalRivalTarget {
     path: std::path::PathBuf,
@@ -45,7 +52,7 @@ fn load_local_rival_scores(path: &Path) -> Result<Vec<BestScoreSummary>, LocalRi
         .conn()
         .pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
         .map_err(LocalRivalLoadError::load_failed)?;
-    let required = SCORE_DB_VERSION;
+    let required = REQUIRED_RIVAL_DB_VERSION;
     if found < required {
         return Err(LocalRivalLoadError::OutdatedSchema { found, required });
     }
@@ -170,7 +177,7 @@ impl SelectIrRanking {
                 }),
             });
         }
-        self.active_rival_snapshot(key.chart_sha256, ln_mode, key.ln_policy, key.double_option)
+        self.active_rival_snapshot(key, ln_mode)
     }
 
     pub fn local_rival_target_for(&self, key: ScoreKey) -> Option<ResolvedTarget> {
@@ -184,8 +191,7 @@ impl SelectIrRanking {
         if self.local_rival.name().is_some() {
             return self.local_rival_target_for(key).map(|target| target.ex_score);
         }
-        self.active_rival_score(key.chart_sha256, ln_mode, key.ln_policy, key.double_option)
-            .map(|score| score.ex_score)
+        self.active_rival_score(key, ln_mode).map(|score| score.ex_score)
     }
 }
 
@@ -365,8 +371,36 @@ mod tests {
     }
 
     #[test]
+    fn rivals_remain_readable_without_optional_key_counts_and_lr2_layouts() {
+        for version in 51..=56 {
+            check_read_only_rival(version);
+        }
+    }
+
+    fn check_read_only_rival(version: i32) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("score.db");
+        let mut db = ScoreDatabase::open(&path).unwrap();
+        let before = SCORE_MIGRATIONS.partition_point(|m| m.version <= version);
+        run_migrations(db.conn_mut(), &SCORE_MIGRATIONS[..before]).unwrap();
+        db.insert_score(&record(
+            LnScorePolicy::AutoLn,
+            DoubleOptionScoreBucket::Off,
+            RuleMode::Beatoraja,
+            10,
+        ))
+        .unwrap();
+        drop(db);
+        let before = std::fs::read(&path).unwrap();
+        let scores = load_local_rival_scores(&path).unwrap();
+        assert_eq!(scores.len(), 1);
+        assert_eq!(scores[0].ex_score, 20);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
     fn outdated_schemas_request_an_update_without_modifying_the_source() {
-        for version in [1, 36, 39, 40] {
+        for version in [1, 36, 39, 40, 49] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("score.db");
             let mut db = ScoreDatabase::open(&path).unwrap();
@@ -388,7 +422,7 @@ mod tests {
             wait_until(&mut state, &target, |state| state.error.is_some());
             let error = state.error.take().unwrap();
             assert!(matches!(error, LocalRivalLoadError::OutdatedSchema { found, required }
-                    if found == version && required == SCORE_DB_VERSION));
+                    if found == version && required == REQUIRED_RIVAL_DB_VERSION));
             assert_eq!(error.message_key(), "local-rival-schema-outdated");
             assert!(state.scores.is_empty());
             assert_eq!(std::fs::read(&path).unwrap(), before);

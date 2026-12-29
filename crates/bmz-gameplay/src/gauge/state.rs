@@ -84,6 +84,34 @@ pub(super) fn gauge_closes_play_on_zero(gauge_type: GaugeType) -> bool {
 
 impl SingleGaugeState {
     pub fn apply(&mut self, index: GaugeJudgeIndex, rate: f32) {
+        if let (Some(rule), Some(hp)) = (self.definition.legacy, self.legacy_hp) {
+            // ApplyJudgeNote: the 0.6 scale and the death lock both use the HP
+            // before this judgement, truncated and floored to an even integer.
+            let judge = match index {
+                GaugeJudgeIndex::Pg => 5,
+                GaugeJudgeIndex::Gr => 4,
+                GaugeJudgeIndex::Gd => 3,
+                GaugeJudgeIndex::Bd => 2,
+                GaugeJudgeIndex::Pr => 1,
+                GaugeJudgeIndex::Epr => 0,
+            };
+            let even = (hp as i32) / 2 * 2;
+            let mut damage = rule.damage[judge] * f64::from(rate);
+            if even <= 30 && rule.guts && judge <= 2 {
+                damage *= 0.6;
+            }
+            let mut next = hp + damage;
+            if rule.floor_two && next <= 2.0 {
+                next = 2.0;
+            }
+            // LR2: >= 100 becomes 100, then < 0 becomes 0.
+            next = next.clamp(0.0, 100.0);
+            if even <= 0 {
+                next = 0.0;
+            }
+            self.set_legacy_hp(rule, next);
+            return;
+        }
         self.apply_increase(self.definition.values[index as usize] * rate);
     }
 
@@ -121,6 +149,9 @@ impl SingleGaugeState {
     }
 
     pub fn is_qualified(&self) -> bool {
+        if let Some(hp) = self.legacy_hp {
+            return self.value > 0.0 && hp >= f64::from(self.definition.border);
+        }
         match self.definition.fail_on_floor {
             Some(false) => self.value >= self.definition.border,
             _ => self.value > 0.0 && self.value >= self.definition.border,
@@ -137,9 +168,28 @@ impl SingleGaugeState {
         ((f64::from(self.value) / step + 1e-6).floor() * step) as f32
     }
 
+    /// LR2: store the exact HP. A closing gauge below 2 is shown as 0,
+    /// matching LR2, which stops play once HP < 2.
+    fn set_legacy_hp(&mut self, rule: LegacyGaugeRule, hp: f64) {
+        self.legacy_hp = Some(hp);
+        self.value = if !rule.floor_two && hp < 2.0 { self.definition.min } else { hp as f32 };
+    }
+
     /// Mine 用の直接減算（beatoraja は `Gauge.addValue(-damage)` 相当）。
     /// 通常の `apply` と違って guts 補正を入れず、min..=max にだけクランプする。
     pub fn apply_mine(&mut self, damage: f64) {
+        if let (Some(rule), Some(hp)) = (self.definition.legacy, self.legacy_hp) {
+            // ApplyJudgeMine: no 0.6 scale and no death lock; GROOVE / EASY
+            // stop at 2 even in a course.
+            let mut next = hp - damage;
+            if rule.floor_two && next <= 2.0 {
+                next = 2.0;
+            }
+            // LR2: >= 100 becomes 100, then < 0 becomes 0.
+            next = next.clamp(0.0, 100.0);
+            self.set_legacy_hp(rule, next);
+            return;
+        }
         if self.is_frozen() {
             return;
         }
@@ -149,11 +199,16 @@ impl SingleGaugeState {
     }
 
     pub fn apply_potion(&mut self, recovery: f64) {
-        if !self.is_frozen() && recovery.is_finite() && recovery > 0.0 {
-            self.value =
-                (self.value + recovery as f32).clamp(self.definition.min, self.definition.max);
-            self.snap_to_grid();
+        if self.is_frozen() || !recovery.is_finite() || recovery <= 0.0 {
+            return;
         }
+        // LR2 judges from the exact HP, so a recovery must reach it too.
+        if let (Some(rule), Some(hp)) = (self.definition.legacy, self.legacy_hp) {
+            self.set_legacy_hp(rule, (hp + recovery).clamp(0.0, 100.0));
+            return;
+        }
+        self.value = (self.value + recovery as f32).clamp(self.definition.min, self.definition.max);
+        self.snap_to_grid();
     }
 
     /// プラグインのゲージは 1/10000 の格子に揃える（`f32` の足し算の誤差で、しきい値ちょうどの値が

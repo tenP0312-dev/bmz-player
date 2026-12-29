@@ -45,7 +45,13 @@ fn course_play_snapshot_uses_fallback_metadata_when_chart_row_is_absent() {
     .expect("library chart metadata");
     let mut snapshot = RenderSnapshot::default();
 
-    apply_chart_metadata_to_snapshot(&mut snapshot, &chart, 123, best_ex_score);
+    apply_chart_metadata_to_snapshot(
+        &mut snapshot,
+        &chart,
+        123,
+        best_ex_score,
+        bmz_gameplay::rule::RuleMode::Beatoraja,
+    );
 
     assert_eq!(snapshot.title, "Resolved Song");
     assert_eq!(snapshot.subtitle, "Resolved Subtitle");
@@ -100,9 +106,9 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
             max_bpm: 128.0,
             main_bpm: 128.0,
             total_gauge: 260.0,
-            judge_rank: Some(2),
+            judge_rank: Some(75),
             note_judge_window: None,
-            key_mode: KeyMode::K7,
+
             has_long_notes: false,
             long_note_mode: bmz_chart::model::LongNoteMode::Ln,
             judge_counts: crate::screens::result_model::ResultJudgeCounts {
@@ -173,6 +179,7 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
         course_id: 1,
         course_score_id: None,
         course_played_at: None,
+        ln_policy_setting: crate::ln_policy::LnPolicySetting::ForceLn,
         ln_policy: crate::ln_policy::LnScorePolicy::ForceLn,
         rule_mode: bmz_gameplay::rule::RuleMode::Beatoraja,
         title: "Course Title".to_string(),
@@ -280,6 +287,11 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
     course.entry_summaries[0].chart_md5 = Some([1; 16]);
     course.entry_summaries[1].chart_md5 = Some([2; 16]);
     course.entry_summaries[1].chart_sha256 = Some([3; 32]);
+    course.entry_summaries[0].arrange = "MIRROR".to_string();
+    course.entry_summaries[0].arrange_2p = "R-RANDOM".to_string();
+    course.entry_summaries[1].arrange = "RANDOM".to_string();
+    course.entry_summaries[1].arrange_2p = "MIRROR".to_string();
+    course.entry_summaries[1].lane_shuffle_pattern = vec![3, 1, 4, 2, 7, 5, 6];
     // Stage BP 7 + 30 and CB 2 + 30; the course BP 37 includes 5 empty POOR.
     course.entry_summaries[0].bp = 7;
     course.entry_summaries[0].cb = 2;
@@ -289,6 +301,8 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
     assert_eq!(summary.chart_md5, Some([2; 16]));
     assert_eq!(summary.chart_sha256, Some([3; 32]));
     assert_eq!(summary.note_judge_window, Some(last_window));
+    assert_eq!((summary.arrange.as_str(), summary.arrange_2p.as_str()), ("RANDOM", "MIRROR"));
+    assert!(summary.lane_shuffle_pattern.is_empty());
     assert_eq!(summary.title, "Course Title");
     assert_eq!(summary.genre, "DAN");
     assert_eq!(summary.clear_type, ClearType::Hard);
@@ -340,14 +354,17 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
     let aggregate = course_result_summary_for_skin(&prepared.course_result);
     assert_eq!(aggregate.target_ex_score, Some(370));
     assert_eq!(aggregate.effective_target_name.as_deref(), Some("COURSE TARGET"));
-    let number_values = result_lua_runtime_number_values_for_summary(&summary);
+    let number_values = result_lua_runtime_number_values_for_summary(&summary, false);
     assert_eq!(summary.last_played_at, None);
     assert_eq!(number_values.get(&243), Some(&i32::MIN));
     let mut saved_course = course.clone();
     saved_course.course_played_at = Some(1_700_000_000);
     let saved_summary = course_result_summary_for_skin(&saved_course);
     assert_eq!(saved_summary.last_played_at, Some(1_700_000_000));
-    assert_eq!(result_lua_runtime_number_values_for_summary(&saved_summary)[&243], 1_700_000_000);
+    assert_eq!(
+        result_lua_runtime_number_values_for_summary(&saved_summary, false)[&243],
+        1_700_000_000
+    );
     assert_eq!(number_values.get(&74), Some(&400));
     assert_eq!(number_values.get(&110), Some(&160));
     assert_eq!(number_values.get(&113), Some(&2));
@@ -381,17 +398,15 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
     assert!((summary.graph.bpm_graph_segments[1].start_ratio - 1.0 / 3.0).abs() < 0.001);
     assert_eq!(summary.graph.bpm_graph_segments[1].end_ratio, 1.0);
 
-    summary.judge_rank = Some(3);
+    summary.judge_rank = Some(100);
     summary.long_note_mode = bmz_chart::model::LongNoteMode::Hcn;
-    summary.arrange = "RANDOM".to_string();
-    summary.arrange_2p = "MIRROR".to_string();
     summary.target = crate::select_options::TargetOption::RankAaa;
     let mut runtime_state = lua_runtime_state_for_result(
         false,
         None,
         true,
         false,
-        KeyMode::K7,
+        bmz_render::snapshot::SkinKeyState::Unknown,
         number_values,
         [None; bmz_core::lane::LANE_COUNT],
         "Player",
@@ -408,7 +423,10 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
     course.bp = 217;
     let failed = course_result_summary_for_skin(&course);
     assert_eq!((failed.bp, failed.cb), (217, 212));
-    assert_eq!(result_lua_runtime_number_values_for_summary(&failed)[&425], 212);
+    assert_eq!((failed.arrange.as_str(), failed.arrange_2p.as_str()), ("RANDOM", "MIRROR"));
+    let values = result_lua_runtime_number_values_for_summary(&failed, false);
+    assert_eq!(values[&425], 212);
+    assert_eq!(values[&427], 212);
     course.stage_charts = [("12", "ANOTHER"), ("", ""), ("9", "HYPER")]
         .map(|(play_level, difficulty_name)| crate::screens::course_session::CourseStageChartInfo {
             play_level: play_level.to_string(),
@@ -430,6 +448,7 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
     assert_eq!(runtime_state.text_values.get(&1003).map(String::as_str), Some("Table ★12"));
     assert_eq!(runtime_state.text_values.get(&150).map(String::as_str), Some("Stage 1"));
     assert_eq!(runtime_state.option_values.get(&180), Some(&false));
+    assert_eq!(runtime_state.number_values[&400], 100);
     assert_eq!(runtime_state.option_values.get(&183), Some(&true));
     assert_eq!(runtime_state.option_values.get(&184), Some(&false));
     assert_eq!(runtime_state.event_index_values.get(&308), Some(&2));
@@ -437,12 +456,13 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
     assert_eq!(runtime_state.event_index_values.get(&43), Some(&1));
     assert_eq!(runtime_state.event_index_values.get(&344), Some(&2));
     assert_eq!(runtime_state.event_index_values.get(&345), Some(&1));
-    summary.arrange = "F-RANDOM".to_string();
-    summary.arrange_2p = "MF-RANDOM".to_string();
+    course.entry_summaries[1].arrange = "F-RANDOM".to_string();
+    course.entry_summaries[1].arrange_2p = "MF-RANDOM".to_string();
+    let extended = course_result_summary_for_skin(&course);
     let mut extended_runtime_state = bmz_skin::LuaLoadRuntimeState::default();
     apply_result_summary_lua_load_state(
         &mut extended_runtime_state,
-        &summary,
+        &extended,
         "Table",
         "★12",
         "Table ★12",
@@ -477,6 +497,10 @@ fn course_result_summary_for_skin_uses_aggregate_course_values() {
     assert_eq!(course.saved_replay_slots, [false, true, true, false]);
     assert_eq!(summary.replay_slots, course.replay_slots);
     assert_eq!(summary.saved_replay_slots, course.saved_replay_slots);
+
+    course.entry_summaries.clear();
+    let unplayed = course_result_summary_for_skin(&course);
+    assert_eq!((unplayed.arrange.as_str(), unplayed.arrange_2p.as_str()), ("NORMAL", "NORMAL"));
 }
 
 #[test]
@@ -575,6 +599,42 @@ fn course_metadata_metrics_use_stored_ln_counts_and_double_multiplier() {
     .unwrap();
     assert!(!score_enabled_snapshot.has_score_disabling_key_mode_conversion);
 
+    let mut opponent = options.clone();
+    opponent[1].session_mode = SessionMode::GBattle;
+    let single_side = course_play_metrics_from_chart_metadata(
+        &definition,
+        crate::ln_policy::LnPolicySetting::ForceCn,
+        &opponent,
+        vec![first.clone(), second.clone()],
+    )
+    .unwrap();
+    assert_eq!(single_side.metrics.total_notes, 101 + 202);
+
+    let mut retry = options.clone();
+    retry[1].double_option = DoubleOption::BattleAutoScratch;
+    let disabled = |entries: &[PlayStartOptions]| {
+        course_play_metrics_from_chart_metadata(
+            &definition,
+            crate::ln_policy::LnPolicySetting::ForceCn,
+            entries,
+            vec![first.clone(), second.clone()],
+        )
+        .unwrap()
+        .has_score_disabling_key_mode_conversion
+    };
+    assert!(!disabled(&retry), "native BATTLE AS keeps its own score bucket");
+    retry[1].beatoraja_replay_layout =
+        Some(crate::storage::replay::BeatorajaReplayLayout::DoubleMirror { modifiers: None });
+    assert!(disabled(&retry), "the second stage alone must block a course score");
+    retry[1].double_option = DoubleOption::Battle;
+    assert!(!disabled(&retry), "manual scratch uses the ordinary arrangement order");
+    retry[1].double_option = DoubleOption::Off;
+    retry[1].beatoraja_replay_layout =
+        Some(crate::storage::replay::BeatorajaReplayLayout::Modified {
+            modifiers: serde_json::from_value(serde_json::json!({"mineMode": 1})).unwrap(),
+        });
+    assert!(disabled(&retry), "a single modified stage must block the whole course score");
+
     let mut options = options;
     options[0].seven_to_nine_rule_mode = crate::config::profile_config::SevenToNineRuleMode::Keys9;
 
@@ -665,32 +725,39 @@ fn course_intermediate_result_keeps_rounded_clear_type_for_skin_display() {
 #[test]
 fn course_stage_result_options_match_at_load_and_draw() {
     use CourseStageMarker::*;
-    use bmz_render::skin::lua_main_state_option;
+    use bmz_render::skin::{lua_main_state_option, test_skin_ops};
 
     let AppSceneSnapshot::Result(mut snapshot) = bmz_render::sample::sample_result_scene() else {
         panic!("sample result scene");
     };
     snapshot.clear_type = ClearType::NoPlay;
-    for (marker, expected) in [
-        (Some(Stage1), 280),
-        (Some(Stage2), 281),
-        (Some(Stage3), 282),
-        (Some(Stage4), 283),
-        (Some(Final), 289),
-        (None, 0),
+    for (marker, stage_option, course_result) in [
+        (Some(Stage1), 280, false),
+        (Some(Stage2), 281, false),
+        (Some(Stage3), 282, false),
+        (Some(Stage4), 283, false),
+        (Some(Final), 289, false),
+        (None, 0, false),
+        (None, 0, true),
     ] {
         let mut load = bmz_skin::LuaLoadRuntimeState::default();
-        if marker.is_some() {
+        let in_course = marker.is_some() || course_result;
+        if in_course {
             apply_course_mode_lua_options(&mut load, marker);
         }
         snapshot.course_stage = marker;
+        snapshot.course_result.definition_stage_count = if course_result { 4 } else { 0 };
         for failed in [false, true] {
             snapshot.result_failed = failed;
+            snapshot.course_result.stage_count =
+                if course_result { 4 - u32::from(failed) } else { 0 };
             let draw = bmz_render::plan::result_skin_draw_state(&snapshot, 0);
             for id in [280, 281, 282, 283, 289, 290] {
-                let enabled = id == expected || (id == 290 && marker.is_some());
+                let enabled = id == stage_option || (id == 290 && in_course);
                 assert_eq!(load.option_values.get(&id).copied().unwrap_or(false), enabled);
                 assert_eq!(lua_main_state_option(id, &[], &draw), enabled);
+                assert_eq!(test_skin_ops(&[id], &[], &draw), enabled);
+                assert_eq!(test_skin_ops(&[-id], &[], &draw), !enabled);
             }
             assert_eq!(lua_main_state_option(90, &[], &draw), !failed);
             assert_eq!(lua_main_state_option(91, &[], &draw), failed);
@@ -793,6 +860,33 @@ fn result_entry_sound_clear_type_uses_raw_result_for_course_stage() {
 
     finished.result.clear_type = ClearType::Failed;
     assert_eq!(result_entry_clear_type_for_sound(&finished), ClearType::Failed);
+}
+
+#[test]
+fn course_ir_selection_matches_the_battle_option_applied_at_start() {
+    use crate::select_options::{DoubleOption, DoubleOptionScoreBucket as Bucket};
+
+    let mut row = select_course_row(2, 2);
+    let mut options = PlayStartOptions::default();
+    for (selected, auto_scratch, expected) in [
+        (DoubleOption::Flip, true, Bucket::Off),
+        (DoubleOption::Flip.cycle(), true, Bucket::BattleAutoScratch),
+        (DoubleOption::Battle, false, Bucket::Battle),
+        (DoubleOption::BattleAutoScratch, false, Bucket::BattleAutoScratch),
+    ] {
+        options.assist.auto_scratch = auto_scratch;
+        for (mode, eligible) in [(KeyMode::K7, true), (KeyMode::K14, false)] {
+            row.may_have_battle_stage = eligible;
+            let bucket = row.ir_double_option(selected, auto_scratch);
+            assert_eq!(bucket, if eligible { expected } else { Bucket::Off });
+            options.double_option = selected;
+            let applied = options
+                .key_options()
+                .resolve(bmz_core::key_mode::SourceKeyMode::new(mode))
+                .double_option();
+            assert_eq!(bucket, applied.score_bucket());
+        }
+    }
 }
 
 #[test]

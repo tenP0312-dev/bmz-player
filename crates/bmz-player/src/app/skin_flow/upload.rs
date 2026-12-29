@@ -191,11 +191,11 @@ impl WinitApp {
                 self.result.finished_play.as_ref().map(|finished| &finished.summary)
             }
         }?;
-        let candidates: Vec<PathBuf> =
-            lr2_play_skin_candidates(self.skin.skin_catalog.get(), summary.key_mode)
-                .into_iter()
-                .filter_map(|path| self.boot.app_paths.resolve_path_ref(path).ok())
-                .collect();
+        let slot = summary.skin_attempt.keys.modes().map(|m| m.input()).unwrap_or_default();
+        let candidates: Vec<PathBuf> = lr2_play_skin_candidates(self.skin.skin_catalog.get(), slot)
+            .into_iter()
+            .filter_map(|path| self.boot.app_paths.resolve_path_ref(path).ok())
+            .collect();
         let (played_skin, played_lr2) = match &assets.play_skin {
             Some((path, lr2)) => (Some(path.as_path()), *lr2),
             None => (None, false),
@@ -353,15 +353,17 @@ impl WinitApp {
                 self.result.finished_play.as_ref().map(|finished| finished.displayed_summary())
             }
         };
-        let key_mode = summary.map(|summary| summary.key_mode).unwrap_or_default();
-        let number_values =
-            summary.map(result_lua_runtime_number_values_for_summary).unwrap_or_default();
+        let keys = summary.map(|summary| summary.skin_attempt.keys).unwrap_or_default();
+        let autoplay = self.current_result_autoplay();
+        let number_values = summary
+            .map(|summary| result_lua_runtime_number_values_for_summary(summary, autoplay))
+            .unwrap_or_default();
         let mut runtime_state = lua_runtime_state_for_result(
             table_song,
             ir_name,
             self.result_score_save_enabled_for_slot(slot),
-            self.current_result_autoplay(),
-            key_mode,
+            autoplay,
+            keys,
             number_values,
             self.result_lane_scores_for_slot(slot),
             &self.boot.profile_config.display_name,
@@ -425,6 +427,9 @@ impl WinitApp {
         }
         runtime_state.runtime_mode = self.skin.lua_runtime_mode;
         runtime_state.screen_size = self.renderer.render_target_size();
+        runtime_state.event_index_values.extend(
+            skin_display_events::skin_display_options(&self.boot.app_config.video).button_indices(),
+        );
         let binding = self
             .renderer
             .result_skin_document()
@@ -449,11 +454,7 @@ impl WinitApp {
         };
         let slot = *slot;
         let Ok(resolved) = self.boot.app_paths.resolve_path_ref(path) else { return };
-        if !resolved
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| matches!(ext, "lua" | "luaskin"))
-        {
+        if !crate::skin_loader::is_lua_skin_path(&resolved) {
             return;
         }
         let current = self.result_lua_runtime_state(

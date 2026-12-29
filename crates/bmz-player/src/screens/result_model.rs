@@ -5,7 +5,6 @@ use std::time::Duration;
 use bmz_chart::model::{LongNoteMode, PlayableChart};
 use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::ids::NoteId;
-use bmz_core::lane::KeyMode;
 use bmz_gameplay::gauge::gauge_total_for_key_mode;
 use bmz_gameplay::result::PlayResult;
 use bmz_gameplay::score::JudgeCounts;
@@ -54,7 +53,6 @@ pub struct ResultSummary {
     pub judge_rank: Option<i32>,
     /// Final effective note judge window in chart time, frozen at session finish.
     pub note_judge_window: Option<bmz_gameplay::judge::model::JudgeWindow>,
-    pub key_mode: KeyMode,
     /// LN policy / course constraint適用後の実効譜面にLNが含まれるか。
     pub has_long_notes: bool,
     /// LN policy / course constraint適用後の実効LN種別。
@@ -183,6 +181,7 @@ impl ResultSummary {
         result: &PlayResult,
         stored: &StoredPlayResult,
         chart: &bmz_chart::model::PlayableChart,
+        judge_percent: i32,
     ) -> Self {
         let metadata = &chart.metadata;
         let duration_ms = (chart.end_time.0 / 1_000).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
@@ -194,7 +193,9 @@ impl ResultSummary {
             last_played_at: None,
             fail_measure: None,
             skin_attempt: bmz_render::snapshot::SkinAttemptState {
-                effective_key_mode: Some(metadata.key_mode),
+                keys: bmz_render::snapshot::SkinKeyState::Resolved(
+                    bmz_render::snapshot::SkinPlayKeys::new(metadata.key_modes),
+                ),
                 ln_mode_index: Some(crate::skin_extension::long_note_mode_index(
                     metadata.long_note_mode,
                 )),
@@ -220,13 +221,12 @@ impl ResultSummary {
             max_bpm: initial_bpm,
             main_bpm: initial_bpm,
             total_gauge: gauge_total_for_key_mode(
-                metadata.key_mode,
+                metadata.key_modes.rule(),
                 metadata.total,
                 result.total_notes,
             ) as f32,
-            judge_rank: metadata.judge_rank,
+            judge_rank: Some(judge_percent),
             note_judge_window: None,
-            key_mode: metadata.key_mode,
             has_long_notes: !chart.long_notes.is_empty(),
             long_note_mode: metadata.long_note_mode,
             judge_counts: ResultJudgeCounts::from_judge_counts(&result.score.judges),
@@ -471,7 +471,9 @@ impl ResultGraphCollector {
         if chart.metadata.conditional.is_some() {
             graph.bpm_graph_segments = bmz_render::chart_graph::build_bpm_graph_segments(chart);
         }
-        if let Some(gauge) = failed_gauge {
+        if let Some(gauge) = failed_gauge
+            && chart.end_time.0 <= bmz_render::chart_graph::MAX_GRAPH_DURATION_US
+        {
             fill_failed_gauge_tail(
                 &mut graph,
                 gauge,
@@ -565,27 +567,28 @@ fn populate_result_note_graphs(
     chart: &PlayableChart,
     judgements: &HashMap<NoteId, ResultJudgementDetail>,
 ) {
-    let seconds = bmz_render::chart_graph::note_graph_seconds(chart)
-        .max(graph.judge_graph_density.len())
-        .max(1);
+    let mut seconds = bmz_render::chart_graph::note_graph_seconds(chart);
+    if seconds == 0 {
+        graph.judge_graph_density.clear();
+    } else {
+        seconds = seconds.max(graph.judge_graph_density.len());
+    }
     let mut judge_buckets = vec![ResultJudgeGraphBucket::default(); seconds];
     let mut early_late_buckets = vec![ResultEarlyLateGraphBucket::default(); seconds];
     let mut timing_points = Vec::new();
 
     for (note, second) in bmz_render::chart_graph::judge_graph_notes(chart, seconds) {
-        let Some(detail) = judgements.get(&note.id) else {
-            judge_buckets[second].values[0] = judge_buckets[second].values[0].saturating_add(1);
-            early_late_buckets[second].values[0] =
-                early_late_buckets[second].values[0].saturating_add(1);
-            continue;
-        };
+        let detail = judgements.get(&note.id);
+        if seconds > 0 {
+            let state = detail.map_or(0, |d| beatoraja_note_state(d.judge));
+            let early_late = detail.map_or(0, |d| beatoraja_early_late_state(state, d));
+            let judge = &mut judge_buckets[second].values[state];
+            *judge = judge.saturating_add(1);
+            let timing = &mut early_late_buckets[second].values[early_late];
+            *timing = timing.saturating_add(1);
+        }
 
-        let state = beatoraja_note_state(detail.judge);
-        judge_buckets[second].values[state] = judge_buckets[second].values[state].saturating_add(1);
-        let early_late = beatoraja_early_late_state(state, detail);
-        early_late_buckets[second].values[early_late] =
-            early_late_buckets[second].values[early_late].saturating_add(1);
-
+        let Some(detail) = detail else { continue };
         let delta_us = -detail.delta.0;
         timing_points.push(ResultTimingPoint {
             time_ms: clamp_us_to_ms(note.time.0),
@@ -729,6 +732,9 @@ impl PlayJudgeGraphTracker {
             }
             note.timing_us = Some(us);
             self.timing_changed = true;
+        }
+        if self.judge.is_empty() {
+            return;
         }
         let state = beatoraja_note_state(detail.judge);
         let early_late = beatoraja_early_late_state(state, detail);

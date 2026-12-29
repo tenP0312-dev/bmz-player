@@ -22,6 +22,11 @@ impl ReplaySeekCache {
         Self { replay: None, layout: Some((interval_us, capacity)), disable_hcn_batch: true }
     }
 
+    #[cfg(test)]
+    pub(super) fn checkpoint_count(&self) -> usize {
+        self.replay.as_ref().map_or(0, |replay| replay.checkpoints.len())
+    }
+
     /// Prepare a freshly built session at the requested chart time.
     pub fn prepare(&mut self, session: &mut GameSession, target: TimeUs) {
         prepare_viewer_seek_inner(session, target, Some(self));
@@ -50,16 +55,20 @@ impl ReplaySeekCache {
         {
             return;
         }
-        let rules = Rules::from_session(session);
-        let events = &session.replay_player.as_ref().unwrap().events;
+        let Some(rules) = Rules::from_session(session) else { return };
+        let player = session.replay_player.as_ref().unwrap();
         if !self.replay.as_ref().is_some_and(|replay| {
             Arc::ptr_eq(&replay.chart, &session.chart)
                 && replay.rules == rules
-                && replay.events == *events
+                && replay.events == player.events
+                && replay.late_batch_starts == player.late_batch_starts
+                && replay.input_grace == player.input_grace
         }) {
             self.replay = Some(Box::new(CachedReplay {
                 chart: Arc::clone(&session.chart),
-                events: events.clone(),
+                events: player.events.clone(),
+                late_batch_starts: player.late_batch_starts.clone(),
+                input_grace: player.input_grace.clone(),
                 rules,
                 checkpoints: Vec::new(),
             }));
@@ -92,18 +101,24 @@ impl ReplaySeekCache {
 struct CachedReplay {
     chart: Arc<PlayableChart>,
     events: Vec<bmz_core::replay::ReplayEvent>,
+    late_batch_starts: Vec<usize>,
+    input_grace: Vec<bmz_core::replay::ReplayScorePosition>,
     rules: Rules,
     checkpoints: Vec<(TimeUs, Box<ScoringState>)>,
 }
 
 #[derive(PartialEq)]
 struct Rules {
+    comparisons: Vec<Rules>,
+    ready_holds: Vec<bmz_core::replay::ReplayReadyHold>,
     base_windows: JudgeWindows,
     rates: crate::judge::window::JudgeWindowRates,
     algorithm: crate::judge::model::JudgeAlgorithm,
     rule_mode: RuleMode,
-    key_mode: KeyMode,
+    key_modes: bmz_core::key_mode::PlayKeyModes,
     judge_rate: u16,
+    legacy_bmson_rank: bool,
+    legacy_rank_headers: bool,
     gauge: GaugeState,
     course_combo: (bool, u32, u32),
     empty_poor_breaks_combo: bool,
@@ -112,14 +127,23 @@ struct Rules {
 }
 
 impl Rules {
-    fn from_session(session: &GameSession) -> Self {
-        Self {
+    fn from_session(session: &GameSession) -> Option<Self> {
+        let replay = session.replay_player.as_ref()?;
+        Some(Self {
+            comparisons: session
+                .comparisons
+                .iter()
+                .map(|c| Self::from_session(&c.session))
+                .collect::<Option<_>>()?,
+            ready_holds: replay.ready_holds.clone(),
             base_windows: session.base_judge_windows,
-            rates: session.judge.window_rates,
-            algorithm: session.judge.algorithm,
+            rates: session.judge.core.window_rates,
+            algorithm: session.judge.core.algorithm,
             rule_mode: session.rule_mode,
-            key_mode: session.primary_key_mode,
+            key_modes: session.key_modes(),
             judge_rate: session.replay_judge_rate_percent,
+            legacy_bmson_rank: replay.legacy_bmson_rank,
+            legacy_rank_headers: replay.legacy_rank_headers,
             gauge: session.gauge.clone(),
             course_combo: (
                 session.course_combo_carry_active,
@@ -129,7 +153,7 @@ impl Rules {
             empty_poor_breaks_combo: session.score.empty_poor_breaks_combo,
             play_keysound_on_miss: session.play_keysound_on_miss,
             auto_keysound: session.audio_mix.auto_keysound,
-        }
+        })
     }
 }
 
@@ -138,6 +162,7 @@ impl Rules {
 macro_rules! scoring_state {
     ($($field:ident: $ty:ty),+ $(,)?) => {
         struct ScoringState {
+            comparisons: Vec<ScoringState>,
             replay_cursor: (usize, Option<TimeUs>),
             processed_time: Option<TimeUs>,
             $($field: $ty,)+
@@ -147,6 +172,7 @@ macro_rules! scoring_state {
             fn capture(session: &GameSession) -> Self {
                 let replay = session.replay_player.as_ref().unwrap();
                 Self {
+                    comparisons: session.comparisons.iter().map(|c| Self::capture(&c.session)).collect(),
                     replay_cursor: (replay.next_index, replay.next_scoring_time),
                     processed_time: session.conditional.processed_time,
                     $($field: Clone::clone(&session.$field),)+
@@ -154,6 +180,9 @@ macro_rules! scoring_state {
             }
 
             fn restore(&self, session: &mut GameSession) {
+                for (state, comparison) in self.comparisons.iter().zip(&mut session.comparisons) {
+                    state.restore(&mut comparison.session);
+                }
                 let replay = session.replay_player.as_mut().unwrap();
                 (replay.next_index, replay.next_scoring_time) = self.replay_cursor;
                 session.conditional.processed_time = self.processed_time;
@@ -183,4 +212,5 @@ scoring_state! {
     state: PlayState,
     scoring_closed_at: Option<TimeUs>,
     last_hcn_gauge_at: Option<TimeUs>,
+    lane_hcn_gauge_at: [Option<TimeUs>; LANE_COUNT],
 }

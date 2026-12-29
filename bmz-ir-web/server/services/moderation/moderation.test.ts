@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { createClient } from '@libsql/client'
 import { drizzle } from 'drizzle-orm/libsql'
 import { and, eq, isNull } from 'drizzle-orm'
@@ -36,7 +36,10 @@ mock.module('hub:db', () => ({ db, schema }))
 const deleteBlob = mock(async () => {})
 mock.module('hub:blob', () => ({ blob: { delete: deleteBlob, del: deleteBlob } }))
 
-const runtimeConfig = { ir: { adminUserIds: 'admin', providerKey: 'bmz-test' } }
+const runtimeConfig = {
+  ir: { adminUserIds: 'admin', providerKey: 'bmz-test' },
+  session: { name: 'bmz-session' },
+}
 Object.assign(globalThis, {
   defineEventHandler: (handler: unknown) => handler,
   getRouterParam: h3.getRouterParam,
@@ -83,6 +86,7 @@ const {
   changeUserModeration,
   getChartModerationDetail,
   listAuditLogs,
+  parsePage,
   searchCharts,
   searchUsers,
 } = await import('./admin')
@@ -91,6 +95,12 @@ const refreshHandler = (await import('../../api/v1/auth/refresh.post')).default 
 const logoutHandler = (await import('../../api/v1/auth/logout.post')).default as Handler
 const registerHandler = (await import('../../api/v1/auth/register.post')).default as Handler
 const scoresPostHandler = (await import('../../api/v1/scores.post')).default as Handler
+const batchHandler = (await import('../../api/v1/scores/batch.post')).default as Handler
+const replayUrlHandler = (await import('../../api/v1/scores/[id]/replay/upload-url.post'))
+  .default as Handler
+const replayUploadHandler = (await import('../../api/v1/scores/[id]/replay/upload.put'))
+  .default as Handler
+const ownScoresHandler = (await import('../../api/v1/me/scores.get')).default as Handler
 const accountDeleteHandler = (await import('../../api/v1/account/index.delete')).default as Handler
 const chartDeleteHandler = (await import('../../api/v1/charts/[sha256]/self-scores.delete'))
   .default as Handler
@@ -115,6 +125,8 @@ const rivalScoresHandler = (await import('../../api/v1/rivals/[playerId]/scores.
   .default as Handler
 const playerDetailHandler = (await import('../../api/v1/players/[id]/index.get')).default as Handler
 const scoreDetailHandler = (await import('../../api/v1/scores/[id]/index.get')).default as Handler
+const scoreDeleteHandler = (await import('../../api/v1/scores/[id]/index.delete'))
+  .default as Handler
 const replayHandler = (await import('../../api/v1/scores/[id]/replay/index.get')).default as Handler
 const courseRankingHandler = (await import('../../api/v1/courses/[hash]/ranking.get'))
   .default as Handler
@@ -180,8 +192,9 @@ function event(options: {
   params?: Record<string, string>
   body?: Record<string, unknown>
   token?: string
+  headers?: Record<string, string>
 }): H3Event {
-  const headers: Record<string, string> = { host: 'ir.example.invalid' }
+  const headers: Record<string, string> = { host: 'ir.example.invalid', ...options.headers }
   if (options.token) headers.authorization = `Bearer ${options.token}`
   if (options.body) headers['content-type'] = 'application/json'
   return {
@@ -239,6 +252,136 @@ test('score 400 logs only the rejection category and normalized release', async 
   } finally {
     log.mockRestore()
   }
+})
+
+test('score deletion requires same-origin evidence for cookie sessions only', async () => {
+  const web = await createAuthTokens('alice')
+  const session = { user: { id: 'alice' }, secure: { sessionGroupId: web.sessionGroupId } }
+  const original = (globalThis as Record<string, unknown>).getUserSession
+  Object.assign(globalThis, { getUserSession: async () => session })
+  const remove = (id: string, headers: Record<string, string>) => {
+    const request = event({ method: 'DELETE', params: { id } })
+    Object.assign(request.node.req.headers, headers)
+    return scoreDeleteHandler(request)
+  }
+  try {
+    const user = { id: 'alice' }
+    const { score_id: id } = await submitScore(user, submission({ key: 'cookie' }), [], 10)
+    const params = { sha256: CHART_A }
+    const { player_id, revision } = await chartDeleteSummaryHandler(event({ params }))
+    const body = { scope: 'all_buckets', player_id, revision }
+    await expectHttpError(chartDeleteHandler(event({ method: 'DELETE', params, body })), 403)
+    await expectHttpError(remove(id!, {}), 403)
+    await expectHttpError(remove(id!, { authorization: 'Bearer ' }), 403)
+    await expectHttpError(remove(id!, { 'sec-fetch-site': 'none' }), 403)
+    await expectHttpError(
+      remove(id!, { origin: 'http://other.example.invalid', 'sec-fetch-site': 'same-origin' }),
+      403,
+    )
+    await expectHttpError(remove(id!, { referer: 'invalid' }), 403)
+    await expectHttpError(remove(id!, { 'sec-fetch-site': 'cross-site' }), 403)
+    expect(await db.select().from(schema.scores)).toHaveLength(1)
+    await remove(id!, { origin: 'http://ir.example.invalid' })
+
+    const desktop = await createAuthTokens('alice', { clientType: 'desktop' })
+    const accepted: Record<string, string>[] = [
+      { referer: 'http://ir.example.invalid/charts' },
+      { 'sec-fetch-site': 'same-origin' },
+      { authorization: `Bearer ${desktop.accessToken}` },
+    ]
+    for (const [index, headers] of accepted.entries()) {
+      const score = await submitScore(user, submission({ key: `accepted-${index}` }), [], 10)
+      await remove(score.score_id!, headers)
+    }
+    expect(await db.select().from(schema.scores)).toHaveLength(0)
+  } finally {
+    Object.assign(globalThis, { getUserSession: original })
+  }
+})
+
+describe('cookie-authenticated mutations', () => {
+  const origin = 'http://ir.example.invalid'
+  const original = (globalThis as Record<string, unknown>).getUserSession
+  beforeEach(async () => {
+    const { sessionGroupId } = await createAuthTokens('admin')
+    const session = { user: { id: 'admin' }, secure: { sessionGroupId } }
+    Object.assign(globalThis, { getUserSession: async () => session })
+  })
+  afterEach(() => {
+    Object.assign(globalThis, { getUserSession: original })
+  })
+
+  test('only reads and authenticated Bearer requests can omit origin evidence', async () => {
+    for (const method of ['GET', 'HEAD', 'OPTIONS']) {
+      expect((await requireIrUser(event({ method }))).id).toBe('admin')
+    }
+    const { accessToken: token } = await createAuthTokens('alice', { clientType: 'desktop' })
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      await expectHttpError(requireIrUser(event({ method })), 403)
+      await expectHttpError(requireIrUser(event({ method, token: ' ' })), 403)
+      await expectHttpError(requireIrUser(event({ method, token: 'invalid' })), 401)
+      expect((await requireIrUser(event({ method, token }))).id).toBe('alice')
+      expect((await requireIrUser(event({ method, headers: { origin } }))).id).toBe('admin')
+    }
+  })
+
+  test('a conflicting source cannot be rescued by another header', async () => {
+    for (const headers of [
+      { origin, 'sec-fetch-site': 'same-site' },
+      { origin, 'sec-fetch-site': 'cross-site' },
+      { origin: 'null', referer: origin },
+      { origin: origin + ':8080', 'sec-fetch-site': 'same-origin' },
+      { referer: 'https://ir.example.invalid/path', 'sec-fetch-site': 'same-origin' },
+    ]) {
+      await expectHttpError(requireIrUser(event({ method: 'POST', headers })), 403)
+    }
+  })
+
+  test('score submissions stop before consuming quota or writing scores', async () => {
+    const post = (body: Record<string, unknown>) => event({ method: 'POST', body })
+    await expectHttpError(scoresPostHandler(post({ ...submission() })), 403)
+    await expectHttpError(batchHandler(post({ scores: [submission()] })), 403)
+    await expectHttpError(courseScoresPostHandler(post(coursePayload([CHART_A], 'csrf'))), 403)
+    expect(await db.select().from(schema.authRateLimits)).toHaveLength(0)
+    expect(await db.select().from(schema.scores)).toHaveLength(0)
+    expect(await db.select().from(schema.courseScores)).toHaveLength(0)
+    await batchHandler(
+      event({ method: 'POST', headers: { origin }, body: { scores: [submission()] } }),
+    )
+    expect(await db.select().from(schema.scores)).toHaveLength(1)
+  })
+
+  test('replay requests cannot prepare an upload or start a write', async () => {
+    const payload = submission()
+    payload.replay = { hash: 'a'.repeat(64), format: 'bmz-replay-v1' }
+    const { score_id: id } = await submitScore({ id: 'admin' }, payload, [], 10)
+    const params = { id: id! }
+    await expectHttpError(replayUrlHandler(event({ method: 'POST', params })), 403)
+    await expectHttpError(replayUploadHandler(event({ method: 'PUT', params })), 403)
+    expect(await db.select().from(schema.authRateLimits)).toHaveLength(0)
+    expect(await db.select().from(schema.replayObjects)).toHaveLength(0)
+  })
+
+  test('admin changes are rejected before policy or audit writes', async () => {
+    const logs = await db.select().from(schema.moderationAuditLogs)
+    const body = { minimum_version: '0.5.4', expected_revision: 0 }
+    await expectHttpError(clientVersionPutHandler(event({ method: 'PUT', body })), 403)
+    await expectHttpError(
+      userStatusHandler(
+        event({
+          method: 'POST',
+          params: { id: 'alice' },
+          body: { status: 'banned', reason: 'test', expected_revision: 0 },
+        }),
+      ),
+      403,
+    )
+    expect(await db.select().from(schema.irClientVersionPolicies)).toHaveLength(0)
+    expect(await db.select().from(schema.userModeration)).toHaveLength(0)
+    expect(await db.select().from(schema.moderationAuditLogs)).toEqual(logs)
+    await clientVersionPutHandler(event({ method: 'PUT', headers: { origin }, body }))
+    expect(await db.select().from(schema.irClientVersionPolicies)).toHaveLength(1)
+  })
 })
 
 test('chart deletion rejects another account’s confirmation even at the same revision', async () => {
@@ -689,6 +832,7 @@ describe('account moderation and authentication', () => {
     const login = await loginHandler(
       event({
         method: 'POST',
+        headers: { origin: 'http://ir.example.invalid' },
         body: { email: 'alice@example.invalid', password: 'alice-password' },
       }),
     )
@@ -736,6 +880,7 @@ describe('account moderation and authentication', () => {
       loginHandler(
         event({
           method: 'POST',
+          headers: { origin: 'http://ir.example.invalid' },
           body: { email: 'alice@example.invalid', password: 'alice-password' },
         }),
       ),
@@ -745,7 +890,11 @@ describe('account moderation and authentication', () => {
     // 誤ったパスワードでは BAN の有無を返さない。
     await expectHttpError(
       loginHandler(
-        event({ method: 'POST', body: { email: 'alice@example.invalid', password: 'wrong' } }),
+        event({
+          method: 'POST',
+          headers: { origin: 'http://ir.example.invalid' },
+          body: { email: 'alice@example.invalid', password: 'wrong' },
+        }),
       ),
       401,
     )
@@ -777,6 +926,7 @@ describe('account moderation and authentication', () => {
     const login = await loginHandler(
       event({
         method: 'POST',
+        headers: { origin: 'http://ir.example.invalid' },
         body: { email: 'alice@example.invalid', password: 'alice-password' },
       }),
     )
@@ -799,6 +949,7 @@ describe('account moderation and authentication', () => {
     const login = await loginHandler(
       event({
         method: 'POST',
+        headers: { origin: 'http://ir.example.invalid' },
         body: { email: 'alice@example.invalid', password: 'alice-password' },
       }),
     )
@@ -923,6 +1074,7 @@ describe('account moderation and authentication', () => {
       loginHandler(
         event({
           method: 'POST',
+          headers: { origin: 'http://ir.example.invalid' },
           body: { email: 'alice@example.invalid', password: 'alice-password' },
         }),
       ),
@@ -1347,7 +1499,14 @@ describe('login, refresh, ban, and logout races', () => {
     const originalGetUserSession = (globalThis as Record<string, unknown>).getUserSession
     Object.assign(globalThis, { getUserSession: async () => session })
     try {
-      interruptBefore('insert', () => logout(undefined))
+      interruptBefore('insert', () =>
+        logoutHandler(
+          event({
+            method: 'POST',
+            headers: { cookie: 'bmz-session=web', origin: 'http://ir.example.invalid' },
+          }),
+        ),
+      )
       expect(await rotateRefreshToken(web.refreshToken, now)).toBeNull()
     } finally {
       Object.assign(globalThis, { getUserSession: originalGetUserSession })
@@ -1791,6 +1950,89 @@ function coursePayload(charts: string[], key: string, exScore = 100) {
 }
 
 describe('rankings, courses, and aggregates', () => {
+  for (const [route, handler] of [
+    ['', courseDetailHandler],
+    ['/ranking', courseRankingHandler],
+    ['/self-scores', courseSelfScoresHandler],
+  ] as const) {
+    test(`invalid course hash returns 400 for /courses/[hash]${route}`, async () => {
+      const { accessToken: token } = await createAuthTokens('alice')
+      const request = event({
+        path: `/api/v1/courses/invalid${route}`,
+        params: { hash: 'invalid' },
+        token,
+      })
+      await expectHttpError(handler(request), 400)
+    })
+
+    if (!route) continue
+    test(`invalid course rule returns 400 for /courses/[hash]${route}`, async () => {
+      const { accessToken: token } = await createAuthTokens('alice')
+      const payload = coursePayload([CHART_A, CHART_B], 'query-validation')
+      await submitCourseScore({ id: 'alice' }, payload)
+      const hash = payload.course.course_hash
+      const request = (rule: string) =>
+        handler(
+          event({
+            path: `/api/v1/courses/${hash}${route}?rule_mode=${rule}`,
+            params: { hash },
+            token,
+          }),
+        )
+      await expectHttpError(request('invalid'), 400)
+      await expectHttpError(request('Dx&rule_mode=Beatoraja'), 400)
+      await request('ALL')
+      await request('Beatoraja')
+    })
+  }
+
+  test('list pagination normalizes fractional parameters before querying SQLite', async () => {
+    const hash = computeCourseHash([CHART_A], {})
+    const { accessToken: token } = await createAuthTokens('alice')
+    const routes = [
+      [chartsIndexHandler, '/api/v1/charts'],
+      [coursesIndexHandler, '/api/v1/courses'],
+      [playersIndexHandler, '/api/v1/players'],
+      [courseSelfScoresHandler, `/api/v1/courses/${hash}/self-scores`],
+    ] as const
+
+    for (const [handler, path] of routes) {
+      const load = (query: string) =>
+        handler(event({ path: `${path}?${query}`, token, params: { hash } }))
+      const page = await load('limit=1.9&offset=1.5')
+      expect(page.pagination).toMatchObject({ limit: 1, offset: 1 })
+      expect(page).toEqual(await load('limit=1&offset=1'))
+      expect((await load('limit=0&offset=-1')).pagination).toMatchObject({ limit: 50, offset: 0 })
+      expect((await load('limit=invalid&offset=Infinity')).pagination).toMatchObject({
+        limit: 50,
+        offset: 0,
+      })
+      expect((await load('limit=123&offset=100001')).pagination).toMatchObject({
+        limit: 100,
+        offset: 100001,
+      })
+      expect((await load('limit=-1&offset=1e30')).pagination).toMatchObject({
+        limit: 1,
+        offset: Number.MAX_SAFE_INTEGER,
+      })
+    }
+  })
+
+  test('account and admin pagination keep their own defaults and bounds', async () => {
+    const { accessToken: token } = await createAuthTokens('alice')
+    const load = (query: string) =>
+      ownScoresHandler(event({ path: `/api/v1/me/scores?${query}`, token }))
+    expect((await load('')).pagination).toMatchObject({ limit: 100, offset: 0 })
+    expect((await load('limit=600&offset=123456')).pagination).toMatchObject({
+      limit: 500,
+      offset: 100000,
+    })
+    expect((await load('limit=0&offset=1.5')).pagination).toMatchObject({ limit: 1, offset: 1 })
+    expect(parsePage({}, 25)).toEqual({ limit: 25, offset: 0 })
+    expect(parsePage({ limit: '500', offset: '123456' })).toEqual({ limit: 100, offset: 100000 })
+    expect(parsePage({ limit: '0', offset: '1.5' })).toEqual({ limit: 1, offset: 1 })
+  })
+
   test('course details use public score policies when chart metadata is incomplete', async () => {
     const charts = [CHART_A, CHART_B]
     for (const [id, policy] of [
@@ -1819,6 +2061,91 @@ describe('rankings, courses, and aggregates', () => {
     expect(await load()).toMatchObject({
       course: { ln_policies: [], ln_profile: { has_undefined_ln: true } },
     })
+  })
+
+  test('a retry cannot move a legacy course attempt to a battle best', async () => {
+    const { accessToken: token } = await createAuthTokens('alice')
+    const payload = coursePayload([CHART_A], 'legacy-course')
+    const post = (double_option?: string) =>
+      courseScoresPostHandler(
+        event({
+          method: 'POST',
+          token,
+          body: { ...payload, play_options: { ...payload.play_options, double_option } },
+        }),
+      )
+    const original = await post()
+    // After migration 0030 the old Worker can persist the history but fail its best upsert.
+    await db.delete(schema.bestCourseScores)
+    await expectHttpError(post('battle'), 409)
+    await expectHttpError(post('battle_auto_scratch'), 409)
+    expect(await db.select().from(schema.bestCourseScores)).toHaveLength(0)
+    expect(await post('off')).toMatchObject({
+      course_score_id: original.course_score_id,
+      best_updated: true,
+    })
+    expect(await db.select().from(schema.courseScores)).toHaveLength(1)
+  })
+
+  test('course bests, ranks and history isolate each double option before ranking', async () => {
+    const charts = [CHART_A, CHART_B]
+    const hash = computeCourseHash(charts, {})
+    const { accessToken: token } = await createAuthTokens('alice')
+    const submit = (id: string, key: string, ex: number, option?: string) => {
+      const payload = coursePayload(charts, key, ex)
+      return submitCourseScore(
+        { id },
+        {
+          ...payload,
+          play_options: { ...payload.play_options, double_option: option },
+        },
+      )
+    }
+    await submit('alice', 'old', 100)
+    await submit('alice', 'flip', 90, 'flip')
+    await submit('alice', 'battle', 250, 'battle')
+    await submit('alice', 'as', 350, 'battle_auto_scratch')
+    await submit('bob', 'better', 300, 'battle')
+    const bests = await db
+      .select()
+      .from(schema.bestCourseScores)
+      .where(eq(schema.bestCourseScores.playerId, 'alice'))
+    expect(Object.fromEntries(bests.map((s) => [s.doubleOption, s.exScore]))).toEqual({
+      off: 100,
+      battle: 250,
+      battle_auto_scratch: 350,
+    })
+    for (const [option, ex, rank, total, count] of [
+      ['off', 100, 1, 1, 2],
+      ['battle', 250, 2, 2, 1],
+      ['battle_auto_scratch', 350, 1, 1, 1],
+    ] as const) {
+      const query = option === 'off' ? '' : `&double_option=${option}`
+      const request = (route: string) =>
+        event({
+          path: `/api/v1/courses/${hash}/${route}?limit=1${query}`,
+          params: { hash },
+          token,
+        })
+      const ranking = await courseRankingHandler(request('ranking'))
+      expect(ranking.rule.double_option).toBe(option)
+      expect(ranking.ranking.pagination.total).toBe(total)
+      expect(ranking.ranking.self).toMatchObject({
+        rank,
+        entry: { score: { double_option: option, ex_score: ex } },
+      })
+      const history = await courseSelfScoresHandler(request('self-scores'))
+      expect(history.pagination.total).toBe(count)
+      expect(history.scores[0].double_option).toBe(option)
+    }
+    await expect(
+      courseRankingHandler(
+        event({
+          path: `/api/v1/courses/${hash}/ranking?double_option=invalid`,
+          params: { hash },
+        }),
+      ),
+    ).rejects.toMatchObject({ statusCode: 400 })
   })
 
   test('course rankings and self history return the client version of each score', async () => {

@@ -42,6 +42,11 @@ pub(super) struct PendingProfileChange {
 }
 
 impl PendingProfileChange {
+    /// Whether the active profile is still going to change.
+    pub(super) fn switches_profile(&self) -> bool {
+        self.action.activates()
+    }
+
     fn new(action: ProfileManagerAction, stage: ProfileChangeStage) -> Self {
         Self { action, stage, cancelled: false }
     }
@@ -84,7 +89,7 @@ fn queue_profile_select_skin(
     profile: &ProfileConfig,
     pipeline: &mut SkinPipelineRuntime,
     runtime_mode: bmz_skin::LuaSkinRuntimeMode,
-    experimental_detail_options: bool,
+    app_config: &AppConfig,
     player_stats: &PlayerStatsSnapshot,
 ) -> Result<u64> {
     let skin = &profile.skin;
@@ -106,13 +111,17 @@ fn queue_profile_select_skin(
             generation,
             path,
             SkinKind::Select,
-            crate::app::skin_loading::select_skin_options(options, experimental_detail_options),
+            crate::app::skin_loading::select_skin_options(
+                options,
+                app_config.select.experimental_detail_options,
+            ),
             if trimmed.is_empty() { BTreeMap::new() } else { skin.select_files.clone() },
             lua_runtime_state_with_mode(
-                lua_runtime_state_with_skin_offsets(
-                    FrontendLuaLoadInputs::from_profile(profile, player_stats)
+                lua_runtime_state_with_skin_settings(
+                    FrontendLuaLoadInputs::from_profile(profile, player_stats, app_config)
                         .select_lua_runtime_state(None),
                     &skin.select_offsets,
+                    skin.numeric(SkinSlot::Select),
                 ),
                 runtime_mode,
             ),
@@ -165,14 +174,14 @@ fn prepare_profile_action(
     profile.config.play.session_mode = Some(SessionMode::Normal);
     profile.config.play.auto_play = false;
     let score_source =
-        crate::judge_plugins::select_score_source(paths, &profile.paths, &profile.config.play);
+        crate::judge_plugins::select_score_source(paths, &profile.paths, &profile.config);
     let folder_summaries = SelectFolderSummaryRuntime::new(
         paths.library_db.clone(),
         score_source.score_db,
         profile.paths.root_dir.clone(),
         &[],
-        profile.config.play.ln_mode_policy,
-        score_source.rule_mode,
+        score_source.ln,
+        score_source.modes,
     )?;
     let player_stats = match profile.score_db.player_stats() {
         Ok(stats) => player_stats_snapshot_from_stats(&stats),
@@ -197,6 +206,7 @@ impl WinitApp {
             && self.select.key_config_edit.is_none()
             && self.jobs.pending_replay_import.is_none()
             && self.jobs.pending_song_import.is_none()
+            && self.jobs.import_deletion.is_none()
             // 手動IR操作は旧profileのDB・認証情報を使う。実行中は切り替えない。
             && !self.jobs.ir_manual.is_busy()
             && self.jobs.updates.pending_handoff.is_none()
@@ -228,6 +238,14 @@ impl WinitApp {
         }
         if matches!(&action, ProfileManagerAction::Switch(id) if id == &self.boot.profile_config.id)
         {
+            return;
+        }
+        // The room keeps the profile it was entered with: a switch would change the settings it is
+        // told, also past the FREQ limit.
+        if action.activates() && self.arena.session.is_some() {
+            let message = Localizer::new(self.boot.profile_config.ui.locale())
+                .text("profile-manager-arena-locked");
+            self.finish_profile_change(&action, Err(anyhow::anyhow!(message)));
             return;
         }
         // debounce中の編集も旧profileへ保存する。CLIの一時上書きは既存save APIが除く。
@@ -279,6 +297,16 @@ impl WinitApp {
 
     pub(super) fn poll_profile_change(&mut self) {
         let Some(mut pending) = self.jobs.profile_change.take() else { return };
+        // Keep the retiring writer reachable from exit preparation even when
+        // the app closes during profile switching. Never wait in this callback.
+        if let Some(mut profile) = self.play.key_press_profile.take() {
+            if !profile.poll_finish() {
+                self.play.key_press_profile = Some(profile);
+                self.jobs.profile_change = Some(pending);
+                return;
+            }
+            profile.finish();
+        }
         if pending.cancelled {
             self.poll_cancelled_profile_change(pending);
             return;
@@ -399,7 +427,7 @@ impl WinitApp {
             profile,
             &mut self.skin.skin_pipeline,
             self.skin.lua_runtime_mode,
-            self.boot.app_config.select.experimental_detail_options,
+            &self.boot.app_config,
             player_stats,
         )
     }
@@ -548,6 +576,8 @@ impl WinitApp {
         self.select.selection_generation = self.select.selection_generation.wrapping_add(1);
         self.jobs.download_selections.clear();
         self.select.select_items.clear();
+        *self.select.details.get_mut() = Default::default();
+        *self.select.lr2_select_cache.get_mut() = Default::default();
         self.select.selected_replay_slot = None;
         *self.select.replay_slot_cache.borrow_mut() = None;
         self.select.select_folder_summaries = prepared.folder_summaries;

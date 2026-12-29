@@ -168,6 +168,7 @@ pub(super) fn select_row_bar_image_index(row: &SelectRowSnapshot) -> usize {
         SelectRowKind::Song if !row.in_library => 4,
         SelectRowKind::Course | SelectRowKind::RandomCourse if !row.in_library => 4,
         SelectRowKind::NoSong => 4,
+        SelectRowKind::Config if row.setting_inactive => 4,
         SelectRowKind::Song => 0,
         SelectRowKind::Folder => 1,
         SelectRowKind::TableFolder
@@ -201,6 +202,7 @@ pub(super) fn select_row_bar_text_index(row: &SelectRowSnapshot) -> usize {
         SelectRowKind::Song if !row.in_library => 8,
         SelectRowKind::Course | SelectRowKind::RandomCourse if !row.in_library => 8,
         SelectRowKind::NoSong => 8,
+        SelectRowKind::Config if row.setting_inactive => 8,
         SelectRowKind::Song => 2,
         SelectRowKind::Folder => 4,
         SelectRowKind::TableFolder
@@ -414,12 +416,16 @@ pub(super) fn effective_skin_key_mode(state: &SkinDrawState) -> Option<KeyMode> 
         {
             return None;
         }
-        return state.skin_attempt.effective_key_mode.or(state.select_chart_key_mode);
+        return state
+            .skin_attempt
+            .keys
+            .effective_key_mode()
+            .or_else(|| state.select_chart_key_mode.map(SourceKeyMode::raw));
     }
-    if let Some(key_mode) = state.skin_attempt.effective_key_mode {
+    if let Some(key_mode) = state.skin_attempt.keys.effective_key_mode() {
         return Some(key_mode);
     }
-    Some(state.key_mode)
+    Some(state.rule_key_mode().raw())
 }
 
 pub(super) fn skin_key_mode_number(mode: KeyMode) -> i32 {

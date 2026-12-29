@@ -26,6 +26,7 @@ pub struct SkinDrawState {
     pub logical_input_held: [bool; SKIN_BMZ_INPUT_COUNT],
     /// Held keyboard keys as libGDX keycodes, for Lua `main_state.key_pressed`.
     pub keyboard_held: [u64; 4],
+    pub lua_input: bmz_skin_document::SkinLuaInput,
     /// Elapsed milliseconds since the latest aggregate false-to-true press edge.
     pub logical_input_press_ms: [Option<i32>; SKIN_BMZ_INPUT_COUNT],
     /// E1/E2 aggregate timer while either input remains held.
@@ -43,11 +44,10 @@ pub struct SkinDrawState {
     pub play_timer_ms: Option<i32>,
     pub rhythm_timer_ms: Option<i32>,
     pub quarter_note_elapsed_ms: Option<i32>,
-    pub key_mode: KeyMode,
     pub skin_attempt: SkinAttemptState,
     pub select_bar_elapsed_ms: i32,
     pub select_option_panel_elapsed_ms: i32,
-    pub select_option_panel_off_elapsed_ms: [Option<i32>; 6],
+    pub select_option_panel_off_elapsed_ms: [Option<i32>; 7],
     pub select_option_panel: u8,
     pub detail_options: Option<Arc<crate::scene::detail_options::DetailOptionsSnapshot>>,
     pub detail_options_scroll: f32,
@@ -210,8 +210,10 @@ pub struct SkinDrawState {
     /// 1=EARLY/FAST, -1=LATE/SLOW, None=表示フィルタで非表示。
     pub judge_lane_timing_sign: [Option<i8>; SKIN_BMZ_JUDGE_LANE_COUNT],
     /// BMZ拡張: 判定領域×Scratch/鍵盤別のタイミング差ms。
-    /// 符号は 押下時刻 - note時刻 (FAST=負)。Noneなら非表示。
+    /// 符号は 押下時刻 - note時刻 (FAST=負)。Noneなら未判定。
     pub judge_lane_timing_ms: [Option<i32>; SKIN_BMZ_JUDGE_LANE_COUNT],
+    /// BMZの閾値設定でタイミング差を非表示にするチャンネル。
+    pub judge_lane_timing_ms_suppressed: [bool; SKIN_BMZ_JUDGE_LANE_COUNT],
     /// OFFSET_LIFT (id=3) の y 値 (skin canvas pixel 単位)。リフト量に応じて要素をシフトする。
     pub offset_lift_px: i32,
     /// OFFSET_LANECOVER (id=4) の y 値 (skin canvas pixel 単位)。レーンカバー位置インジケータのシフト。
@@ -346,11 +348,13 @@ pub struct SkinDrawState {
     /// 選曲バーのスクロール位置 0.0-1.0。
     pub select_scroll_progress: f32,
     /// 選曲画面の master/key/bgm 音量 0.0-1.0。
+    pub mixer: bmz_core::audio_mixer::MixerSettings,
     pub select_master_volume: f32,
     pub select_key_volume: f32,
     pub select_bgm_volume: f32,
     /// profile の FREQ（半音、-12..=12）。LR2 number 66 / slider 26 が読む。
     pub freq_semitones: i8,
+    pub display: crate::snapshot::SkinDisplayOptions,
     /// Rate applied to displayed BPM numbers. Graphs retain chart-space BPM.
     pub playback_rate_percent: u16,
     /// 選択中バーにバナー画像があるか (OPTION_NO_BANNER=192 / OPTION_BANNER=193)。
@@ -368,7 +372,7 @@ pub struct SkinDrawState {
     pub difficulty_tables: crate::snapshot::DifficultyTableMemberships,
     /// 現在の曲の #DIFFICULTY code。0=OTHER, 1=BEGINNER, 2=NORMAL, 3=HYPER, 4=ANOTHER, 5=INSANE。
     pub difficulty: i64,
-    /// 現在の曲の #RANK / 判定ランク。0..4 は VERYHARD..VERYEASY、10 以上は直接倍率。
+    /// 現在の曲の判定倍率（%）。SongData.judge と同じく変換済み。
     pub judge_rank: Option<i32>,
     /// Effective note judge window in chart time for timing graph bands.
     pub note_judge_window: Option<bmz_gameplay::judge::model::JudgeWindow>,
@@ -439,6 +443,8 @@ pub struct SkinDrawState {
     pub keylogger_nps: u32,
     /// 表示列ごとの判定数、直近16押下とチャタリングのタイマー。
     pub keylogger: KeyLoggerFrame,
+    pub key_log: Option<bmz_skin_document::SkinKeyLogFrame>,
+    pub key_press_totals: Option<Arc<crate::snapshot::KeyPressTotals>>,
     pub keylogger_exclude_cool: bool,
     /// 過去ベスト max combo (ref 172)。
     pub best_max_combo: Option<u32>,
@@ -565,10 +571,18 @@ pub struct SkinDrawState {
     /// 設定項目の編集モード中 (`in_settings` と併用)。
     pub settings_editing: bool,
     /// 選曲中の曲行キーモード。beatoraja OPTION_MODE_* (160..164) 用。
-    pub select_chart_key_mode: Option<KeyMode>,
+    pub select_chart_key_mode: Option<SourceKeyMode>,
 }
 
 impl SkinDrawState {
+    pub fn layout_key_mode(&self) -> LayoutKeyMode {
+        self.skin_attempt.keys.layout_key_mode()
+    }
+
+    pub fn rule_key_mode(&self) -> RuleKeyMode {
+        self.skin_attempt.keys.rule_key_mode()
+    }
+
     pub(in crate::skin) fn displayed_rule_mode_index(&self) -> usize {
         self.skin_attempt.display_rule_index.unwrap_or(self.rule_mode_index)
     }
@@ -602,6 +616,7 @@ impl Default for SkinDrawState {
             runtime_flags: HashMap::new(),
             logical_input_held: [false; SKIN_BMZ_INPUT_COUNT],
             keyboard_held: [0; 4],
+            lua_input: Default::default(),
             logical_input_press_ms: [None; SKIN_BMZ_INPUT_COUNT],
             e1_e2_press_ms: None,
             e1_e2_release_ms: None,
@@ -612,11 +627,10 @@ impl Default for SkinDrawState {
             play_timer_ms: None,
             rhythm_timer_ms: None,
             quarter_note_elapsed_ms: None,
-            key_mode: KeyMode::default(),
             skin_attempt: SkinAttemptState::default(),
             select_bar_elapsed_ms: 0,
             select_option_panel_elapsed_ms: 0,
-            select_option_panel_off_elapsed_ms: [None; 6],
+            select_option_panel_off_elapsed_ms: [None; 7],
             select_option_panel: 0,
             detail_options: None,
             detail_options_scroll: 0.0,
@@ -728,6 +742,7 @@ impl Default for SkinDrawState {
             judge_lane_index: [None; SKIN_BMZ_JUDGE_LANE_COUNT],
             judge_lane_timing_sign: [None; SKIN_BMZ_JUDGE_LANE_COUNT],
             judge_lane_timing_ms: [None; SKIN_BMZ_JUDGE_LANE_COUNT],
+            judge_lane_timing_ms_suppressed: [false; SKIN_BMZ_JUDGE_LANE_COUNT],
             offset_lift_px: 0,
             offset_lanecover_px: 0,
             offset_hidden_cover_px: 0,
@@ -795,10 +810,12 @@ impl Default for SkinDrawState {
             select_bga_expanded: false,
             select_kaleid_target: 0,
             select_scroll_progress: 0.0,
+            mixer: Default::default(),
             select_master_volume: 1.0,
             select_key_volume: 1.0,
             select_bgm_volume: 1.0,
             freq_semitones: 0,
+            display: Default::default(),
             playback_rate_percent: 100,
             select_has_banner: false,
             select_has_document: false,
@@ -849,6 +866,8 @@ impl Default for SkinDrawState {
             fast_slow_counts: None,
             keylogger_nps: 0,
             keylogger: KeyLoggerFrame::default(),
+            key_log: None,
+            key_press_totals: None,
             keylogger_exclude_cool: false,
             best_max_combo: None,
             target_max_combo: None,

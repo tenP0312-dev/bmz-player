@@ -3,21 +3,21 @@ use super::play::{
     TARGET_GREEN_NUMBER_MAX, TARGET_GREEN_NUMBER_MIN, format_freq, quantize_hispeed,
 };
 use super::profile_config::{
-    AssistLongNoteMode, AssistMineMode, AssistOptionConfig, AssistScrollMode, BgaExpandConfig,
-    BgaModeConfig, BottomShiftableGaugeConfig, CLASSIC_HISPEED_STEP_MIN, CLASSIC_HISPEED_STEP_UNIT,
-    ChartReplicationModeConfig, DifficultyDisplay, DifficultyTableLevelDisplay, DoubleOptionConfig,
-    FLOATING_HISPEED_STEP_MIN, FLOATING_HISPEED_STEP_UNIT, FastSlowDisplayScope,
-    GaugeAutoShiftConfig, GaugeTypeConfig, GhostTargetConfig, HISPEED_CHANGE_RATIO_MAX,
-    HISPEED_CHANGE_RATIO_MIN, HISPEED_CHANGE_RATIO_UNIT, HISPEED_STEP_MAX,
-    HISPEED_TRANSITION_MS_MAX, HispeedChangeTypeConfig, HispeedConfigPreset,
-    HispeedDirectionConfig, HsFixConfig, JudgeAlgorithmConfig, KeyModeConversionConfig, LaneConfig,
-    MOUSE_SCRATCH_DISTANCE_MAX, MOUSE_SCRATCH_DISTANCE_MIN, MOUSE_SCRATCH_STOP_MS_MAX,
-    MOUSE_SCRATCH_STOP_MS_MIN, MouseScratchMode, PLAY_EXIT_HOLD_MAX_MS, PLAY_EXIT_HOLD_MIN_MS,
-    ProfileConfig, RELEASE_BOUNCE_MS_MAX, RandomOptionConfig, ReplaySlotRule,
-    SRandomCorrectionConfig, SelectButtonAction, SelectInputModeConfig, SevenToNinePattern,
-    SevenToNineRuleMode, SevenToNineType, SongPreviewMode, TargetOptionConfig,
-    normalize_classic_hispeed_step, normalize_floating_hispeed_step,
-    normalize_hispeed_change_ratio,
+    AdditionalRule, AssistLongNoteMode, AssistMineMode, AssistOptionConfig, AssistScrollMode,
+    BgaExpandConfig, BgaModeConfig, BottomShiftableGaugeConfig, CLASSIC_HISPEED_STEP_MIN,
+    CLASSIC_HISPEED_STEP_UNIT, ChartReplicationModeConfig, DifficultyDisplay,
+    DifficultyTableLevelDisplay, DoubleOptionConfig, FLOATING_HISPEED_STEP_MIN,
+    FLOATING_HISPEED_STEP_UNIT, FastSlowDisplayScope, GaugeAutoShiftConfig, GaugeTypeConfig,
+    GhostTargetConfig, HISPEED_CHANGE_RATIO_MAX, HISPEED_CHANGE_RATIO_MIN,
+    HISPEED_CHANGE_RATIO_UNIT, HISPEED_STEP_MAX, HISPEED_TRANSITION_MS_MAX,
+    HispeedChangeTypeConfig, HispeedConfigPreset, HispeedDirectionConfig, HsFixConfig,
+    JudgeAlgorithmConfig, KeyModeConversionConfig, LaneConfig, MOUSE_SCRATCH_DISTANCE_MAX,
+    MOUSE_SCRATCH_DISTANCE_MIN, MOUSE_SCRATCH_STOP_MS_MAX, MOUSE_SCRATCH_STOP_MS_MIN,
+    MouseCursorMode, MouseScratchMode, PLAY_EXIT_HOLD_MAX_MS, PLAY_EXIT_HOLD_MIN_MS, ProfileConfig,
+    RELEASE_BOUNCE_MS_MAX, RandomOptionConfig, ReplaySlotRule, SRandomCorrectionConfig,
+    SelectButtonAction, SelectInputModeConfig, SevenToNinePattern, SevenToNineRuleMode,
+    SevenToNineType, SongPreviewMode, TargetOptionConfig, normalize_classic_hispeed_step,
+    normalize_floating_hispeed_step, normalize_hispeed_change_ratio,
 };
 use bmz_core::{freq::FreqAudioMode, lane::KeyMode};
 use bmz_gameplay::rule::RuleMode;
@@ -25,6 +25,28 @@ use bmz_gameplay::rule::RuleMode;
 use crate::i18n::AppLocale;
 use crate::ln_policy::LnPolicySetting;
 use crate::select_options::SessionMode;
+
+/// 一部のルールで使う設定は補足を表示し、どのルールでも使わない間だけ操作を止める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsAvailability {
+    Available,
+    AvailableWithNote { note_key: &'static str },
+    Unavailable { reason_key: &'static str },
+}
+
+impl SettingsAvailability {
+    pub const fn is_available(self) -> bool {
+        !matches!(self, Self::Unavailable { .. })
+    }
+
+    pub const fn message_key(self) -> Option<&'static str> {
+        match self {
+            Self::Available => None,
+            Self::AvailableWithNote { note_key } => Some(note_key),
+            Self::Unavailable { reason_key } => Some(reason_key),
+        }
+    }
+}
 
 impl SettingsEntryId {
     pub const VOLUME_ENTRIES: &'static [Self] = &[
@@ -80,6 +102,7 @@ impl SettingsEntryId {
         Self::HideMisslayerOnGood,
         Self::PlayKeysoundOnMiss,
         Self::EndPlayAtLastNote,
+        Self::AssistEasyEqualDamage,
         Self::PlayExitHoldMs,
         Self::NoteRetention,
         Self::ReadyFirstNotes,
@@ -146,6 +169,7 @@ impl SettingsEntryId {
         Self::HispeedTransitionMs,
         Self::InvertE2KeyGreenNumber,
         Self::ShowHiddenNotes,
+        Self::ShowReplayInputs,
     ];
 
     pub const fn visible_for_hispeed_config(self, preset: HispeedConfigPreset) -> bool {
@@ -160,6 +184,27 @@ impl SettingsEntryId {
             | Self::NoteDisplayDurationMs
             | Self::HispeedAutoAdjust => preset.supports_floating(),
             _ => true,
+        }
+    }
+
+    /// 現在のprofileでその設定が使われるか。
+    pub fn availability(self, profile: &ProfileConfig) -> SettingsAvailability {
+        if self != Self::JudgeAlgorithm {
+            return SettingsAvailability::Available;
+        }
+        let play = &profile.play;
+        let lr2 = AdditionalRule::Builtin(RuleMode::Lr2);
+        let primary_lr2 = play.rule_mode == RuleMode::Lr2;
+        if primary_lr2 && play.additional_rules.iter().all(|rule| *rule == lr2) {
+            SettingsAvailability::Unavailable {
+                reason_key: "settings-entry-unavailable-judge-algorithm-lr2",
+            }
+        } else if primary_lr2 || play.additional_rules.contains(&lr2) {
+            SettingsAvailability::AvailableWithNote {
+                note_key: "settings-entry-note-judge-algorithm-lr2",
+            }
+        } else {
+            SettingsAvailability::Available
         }
     }
 
@@ -228,7 +273,8 @@ impl SettingsEntryId {
         Self::ReplaySlot4Rule,
     ];
 
-    pub const UI_ENTRIES: &'static [Self] = &[Self::Language, Self::ShowFps, Self::UiScale];
+    pub const UI_ENTRIES: &'static [Self] =
+        &[Self::Language, Self::ShowFps, Self::UiScale, Self::MouseCursorMode];
 
     pub fn is_play_setting(self) -> bool {
         Self::PLAY_ENTRIES.contains(&self)
@@ -258,6 +304,7 @@ impl SettingsEntryId {
             Self::FastSlowDisplayScope => "FAST/SLOW MODE",
             Self::FastSlowDisplayThresholdMs => "FAST/SLOW LIMIT",
             Self::RuleMode => "RULE MODE",
+            Self::PrimaryIr => "PRIMARY IR",
             Self::LnModePolicy => "LN MODE",
             Self::Gauge => "GAUGE",
             Self::GaugeAutoShift => "GAUGE SHIFT",
@@ -313,11 +360,13 @@ impl SettingsEntryId {
             Self::HideMisslayerOnGood => "MISSLAYER GOOD CLEAR",
             Self::PlayKeysoundOnMiss => "MISS KEYSOUND",
             Self::EndPlayAtLastNote => "END AT LAST NOTE",
+            Self::AssistEasyEqualDamage => "ASSIST EASY = EASY DAMAGE",
             Self::NoteRetention => "NOTE RETENTION",
             Self::ReadyFirstNotes => "READY FIRST NOTES",
             Self::OneBassInput => "ONE BASS",
             Self::ShowLnTailCap => "LN TAIL CAP",
             Self::ShowHiddenNotes => "SHOW HIDDEN NOTES",
+            Self::ShowReplayInputs => "SHOW REPLAY INPUTS",
             Self::GuideSe => "GUIDE SE",
             Self::ChartReplicationMode => "CHART REPLICATION",
             Self::Hispeed => "CLASSIC HS",
@@ -399,6 +448,7 @@ impl SettingsEntryId {
             Self::AutoKeysound => "AUTO KEYSOUND",
             Self::AutoKeysoundFallback => "AUTO KEYSOUND EMPTY POOR",
             Self::AutoKeysoundMine => "AUTO KEYSOUND MINE",
+            Self::MouseCursorMode => "MOUSE CURSOR",
         }
     }
 
@@ -428,6 +478,7 @@ impl SettingsEntryId {
                 "settings-entry-description-fast-slow-display-threshold"
             }
             Self::RuleMode => "settings-entry-description-rule-mode",
+            Self::PrimaryIr => "settings-entry-description-primary-ir",
             Self::LnModePolicy => "settings-entry-description-ln-mode-policy",
             Self::Gauge => "settings-entry-description-gauge",
             Self::GaugeAutoShift => "settings-entry-description-gauge-auto-shift",
@@ -487,11 +538,13 @@ impl SettingsEntryId {
             Self::HideMisslayerOnGood => "settings-entry-description-hide-misslayer-on-good",
             Self::PlayKeysoundOnMiss => "settings-entry-description-play-keysound-on-miss",
             Self::EndPlayAtLastNote => "settings-entry-description-end-play-at-last-note",
+            Self::AssistEasyEqualDamage => "settings-entry-description-assist-easy-equal-damage",
             Self::NoteRetention => "settings-entry-description-note-retention",
             Self::ReadyFirstNotes => "settings-entry-description-ready-first-notes",
             Self::OneBassInput => "settings-entry-description-one-bass-input",
             Self::ShowLnTailCap => "settings-entry-description-show-ln-tail-cap",
             Self::ShowHiddenNotes => "settings-entry-description-show-hidden-notes",
+            Self::ShowReplayInputs => "settings-entry-description-show-replay-inputs",
             Self::GuideSe => "settings-entry-description-guide-se",
             Self::ChartReplicationMode => "settings-entry-description-chart-replication-mode",
             Self::Hispeed => "settings-entry-description-hispeed",
@@ -595,6 +648,7 @@ impl SettingsEntryId {
             Self::AutoKeysound => "settings-entry-description-auto-keysound",
             Self::AutoKeysoundFallback => "settings-entry-description-auto-keysound-fallback",
             Self::AutoKeysoundMine => "settings-entry-description-auto-keysound-mine",
+            Self::MouseCursorMode => "settings-entry-description-mouse-cursor-mode",
         }
     }
 }
@@ -608,7 +662,7 @@ mod value;
 pub use adjust::eight_key_hispeed_lane;
 pub(crate) use entries::SettingsSnapshot;
 pub use entries::{SettingsEntryId, adjust_settings_value, format_settings_value};
-pub(crate) use support::{format_bottom_shiftable_gauge, format_hispeed_mode};
+pub(crate) use support::{RULE_MODES, format_bottom_shiftable_gauge, format_hispeed_mode};
 pub use value::settings_adjust_step;
 
 use support::*;
@@ -669,6 +723,125 @@ mod tests {
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::JudgeAlgorithm, 1));
         assert_eq!(profile.judge.judge_algorithm, JudgeAlgorithmConfig::Combo);
         assert_eq!(format_settings_value(&profile, SettingsEntryId::JudgeAlgorithm), "COMBO");
+    }
+
+    #[test]
+    fn judge_algorithm_is_unavailable_only_for_lr2_alone() {
+        let mut profile = ProfileConfig::new_default("default", "Default", 0);
+        for rule in [RuleMode::Beatoraja, RuleMode::Lr2Oraja, RuleMode::Dx] {
+            profile.play.rule_mode = rule;
+            assert_eq!(
+                SettingsEntryId::JudgeAlgorithm.availability(&profile),
+                SettingsAvailability::Available,
+                "{rule:?}"
+            );
+        }
+        profile.play.rule_mode = RuleMode::Lr2;
+        assert_eq!(
+            SettingsEntryId::JudgeAlgorithm.availability(&profile),
+            SettingsAvailability::Unavailable {
+                reason_key: "settings-entry-unavailable-judge-algorithm-lr2"
+            }
+        );
+        for id in SettingsEntryId::ALL.iter().copied() {
+            if id != SettingsEntryId::JudgeAlgorithm {
+                assert_eq!(id.availability(&profile), SettingsAvailability::Available, "{id:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn judge_algorithm_stays_editable_for_each_rule_paired_with_lr2() {
+        let mut profile = ProfileConfig::new_default("default", "Default", 0);
+        let id = SettingsEntryId::JudgeAlgorithm;
+        for other in [RuleMode::Beatoraja, RuleMode::Lr2Oraja, RuleMode::Dx] {
+            for (primary, comparison) in [(RuleMode::Lr2, other), (other, RuleMode::Lr2)] {
+                profile.play.rule_mode = primary;
+                profile.play.additional_rules = vec![comparison.into()];
+                profile.judge.judge_algorithm = JudgeAlgorithmConfig::Combo;
+                assert!(id.availability(&profile).is_available());
+                assert!(adjust_settings_value(&mut profile, id, 1));
+                assert_eq!(profile.judge.judge_algorithm, JudgeAlgorithmConfig::Duration);
+            }
+        }
+        profile.play.rule_mode = RuleMode::Lr2;
+        profile.play.additional_rules = vec![RuleMode::Lr2.into()];
+        assert!(!adjust_settings_value(&mut profile, id, 1));
+        assert_eq!(profile.judge.judge_algorithm, JudgeAlgorithmConfig::Duration);
+    }
+
+    #[test]
+    fn lr2_blocks_judge_algorithm_adjust_and_keeps_stored_value() {
+        let mut profile = ProfileConfig::new_default("default", "Default", 0);
+        profile.judge.judge_algorithm = JudgeAlgorithmConfig::Duration;
+        profile.play.rule_mode = RuleMode::Lr2;
+        for delta in [1, -1] {
+            assert!(!adjust_settings_value(&mut profile, SettingsEntryId::JudgeAlgorithm, delta));
+            assert_eq!(profile.judge.judge_algorithm, JudgeAlgorithmConfig::Duration);
+        }
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::JudgeAlgorithm), "DURATION");
+        profile.play.rule_mode = RuleMode::Beatoraja;
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::JudgeAlgorithm, 1));
+        assert_eq!(profile.judge.judge_algorithm, JudgeAlgorithmConfig::Lowest);
+    }
+
+    #[test]
+    fn lr2_blocks_judge_algorithm_adjust_in_both_directions_for_every_value() {
+        for value in JudgeAlgorithmConfig::ORDER.iter().copied() {
+            let mut profile = ProfileConfig::new_default("default", "Default", 0);
+            profile.judge.judge_algorithm = value;
+            profile.play.rule_mode = RuleMode::Lr2;
+            for delta in [1, -1] {
+                assert!(
+                    !adjust_settings_value(&mut profile, SettingsEntryId::JudgeAlgorithm, delta),
+                    "{value:?} {delta}"
+                );
+                assert_eq!(profile.judge.judge_algorithm, value, "{value:?} {delta}");
+            }
+        }
+    }
+
+    #[test]
+    fn judge_algorithm_adjusts_for_every_non_lr2_rule() {
+        for rule in RuleMode::ALL.into_iter().filter(|&rule| rule != RuleMode::Lr2) {
+            let mut profile = ProfileConfig::new_default("default", "Default", 0);
+            profile.play.rule_mode = rule;
+            profile.judge.judge_algorithm = JudgeAlgorithmConfig::Combo;
+            assert!(
+                SettingsEntryId::JudgeAlgorithm.availability(&profile).is_available(),
+                "{rule:?}"
+            );
+            assert!(
+                adjust_settings_value(&mut profile, SettingsEntryId::JudgeAlgorithm, 1),
+                "{rule:?}"
+            );
+            assert_eq!(profile.judge.judge_algorithm, JudgeAlgorithmConfig::Duration, "{rule:?}");
+        }
+    }
+
+    #[test]
+    fn judge_algorithm_round_trip_through_lr2_restores_stored_value() {
+        let mut profile = ProfileConfig::new_default("default", "Default", 0);
+        profile.judge.judge_algorithm = JudgeAlgorithmConfig::Lowest;
+        profile.play.rule_mode = RuleMode::Lr2;
+        assert!(!SettingsEntryId::JudgeAlgorithm.availability(&profile).is_available());
+        profile.play.rule_mode = RuleMode::Beatoraja;
+        assert!(SettingsEntryId::JudgeAlgorithm.availability(&profile).is_available());
+        assert_eq!(profile.judge.judge_algorithm, JudgeAlgorithmConfig::Lowest);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::JudgeAlgorithm), "LOWEST");
+    }
+
+    #[test]
+    fn cycling_rule_mode_through_lr2_keeps_judge_algorithm() {
+        let mut profile = ProfileConfig::new_default("default", "Default", 0);
+        profile.judge.judge_algorithm = JudgeAlgorithmConfig::Lowest;
+        let mut seen_lr2 = false;
+        for _ in 0..4 {
+            assert!(adjust_settings_value(&mut profile, SettingsEntryId::RuleMode, 1));
+            seen_lr2 |= profile.play.rule_mode == RuleMode::Lr2;
+            assert_eq!(profile.judge.judge_algorithm, JudgeAlgorithmConfig::Lowest);
+        }
+        assert!(seen_lr2);
     }
 
     #[test]
@@ -837,19 +1010,28 @@ mod tests {
     }
 
     #[test]
-    fn display_entries_end_with_hs_animation_e2_key_green_inversion_and_hidden_notes() {
+    fn display_entries_finish_with_scroll_controls_and_note_overlays() {
         let display = SettingsEntryId::DISPLAY_ENTRIES;
         assert_eq!(
-            &display[display.len() - 4..],
+            &display[display.len() - 5..],
             &[
                 SettingsEntryId::ConstantFadeMs,
                 SettingsEntryId::HispeedTransitionMs,
                 SettingsEntryId::InvertE2KeyGreenNumber,
                 SettingsEntryId::ShowHiddenNotes,
+                SettingsEntryId::ShowReplayInputs,
             ]
         );
 
         let mut profile = ProfileConfig::new_default("default", "Default", 0);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::ShowReplayInputs), "OFF");
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::ShowReplayInputs, 1));
+        assert!(profile.play.show_replay_inputs);
+        assert!(!profile.play.show_hidden_notes);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::ShowReplayInputs), "ON");
+        assert!(adjust_settings_value(&mut profile, SettingsEntryId::ShowReplayInputs, -1));
+        assert!(!profile.play.show_replay_inputs);
+
         let step = settings_adjust_step(SettingsEntryId::HispeedTransitionMs);
         assert_eq!(step, 10);
         assert_eq!(format_settings_value(&profile, SettingsEntryId::HispeedTransitionMs), "150 ms");

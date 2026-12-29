@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use bmz_chart::import::error::ImportWarning;
 use bmz_chart::model::{LongNoteMode, LongNoteStarts, NoteKind, PlayableChart, TimingEventKind};
+use bmz_core::key_mode::RuleKeyMode;
+use bmz_core::key_mode::{PlayKeyModes, SourceKeyMode};
 use bmz_core::lane::Lane;
-use bmz_gameplay::gauge::gauge_total_for_key_mode;
+use bmz_gameplay::gauge::gauge_total_for_source;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -60,14 +62,18 @@ pub(crate) fn library_path_key(path: &Path) -> String {
 
 // v13 re-imports unchanged charts with the extended CJK text detection.
 // Version 14 was used by development builds for nanosecond timestamps. Reserve it.
-pub const CHART_IMPORT_VERSION: i64 = 13;
+// v15 refreshes cached preview selections and resource warnings after case fallback.
+// v16 keeps rank provenance and resolves rank commands in active branch order.
+// v17 reads PMS rank and the LR2 DSC mode. Neither can be derived from the cached mode.
+pub const CHART_IMPORT_VERSION: i64 = 17;
 pub(super) const NANOSECOND_IMPORT_VERSION: i64 = 14;
 
 pub(super) fn metadata_version(version: i64) -> i64 {
     if version == NANOSECOND_IMPORT_VERSION { 13 } else { version }
 }
-// v5 analyzes scheduled keysounds and counts each LN start once.
-pub const CHART_LOUDNESS_ANALYSIS_VERSION: i64 = 5;
+// v7 measures K-weighted loudness and keeps the unweighted sample peak.
+// v8 also accounts for source-rate PCM and its playback slices.
+pub const CHART_LOUDNESS_ANALYSIS_VERSION: i64 = 8;
 const MAX_ANALYSIS_DISTRIBUTION_SECONDS: usize = 10 * 60;
 
 pub struct LibraryDatabase {
@@ -122,6 +128,9 @@ pub struct ChartListItem {
     pub has_mines: bool,
     pub has_bms_random: bool,
     pub judge_rank: Option<i32>,
+    pub judge_rank_kind: Option<bmz_chart::model::JudgeRankKind>,
+    pub lr2_rank: Option<i32>,
+    pub lr2_dsc: bool,
     /// Effective BMS-scale TOTAL (`model.getTotal()` after BMSON normalization).
     /// Unset BMS charts store `0.0`.
     pub bms_total: f64,
@@ -131,6 +140,55 @@ pub struct ChartListItem {
 }
 
 impl ChartListItem {
+    /// Unconverted chart identity. Older rows may have no usable mode hint.
+    pub(crate) fn source_key_mode(&self) -> Option<SourceKeyMode> {
+        SourceKeyMode::from_str_opt(&self.mode)
+    }
+
+    /// The original mode selects the rule and LN policy. Only then does LR2 interpret DSC.
+    pub(crate) fn mode_for_rule(
+        &self,
+        rule: bmz_gameplay::rule::RuleMode,
+    ) -> Option<SourceKeyMode> {
+        if self.lr2_dsc && rule == bmz_gameplay::rule::RuleMode::Lr2 {
+            Some(SourceKeyMode::K9)
+        } else {
+            self.source_key_mode()
+        }
+    }
+
+    pub(crate) fn judge_percent(&self, rule: bmz_gameplay::rule::RuleMode) -> i32 {
+        let mode =
+            PlayKeyModes::native(self.mode_for_rule(rule).unwrap_or(SourceKeyMode::K7)).rule();
+        self.judge_percent_for_key_mode(mode, rule)
+    }
+
+    pub(crate) fn judge_percent_for_key_mode(
+        &self,
+        mode: RuleKeyMode,
+        rule: bmz_gameplay::rule::RuleMode,
+    ) -> i32 {
+        use bmz_chart::model::{JudgeRankKind, JudgeRankSpec};
+        let spec = if rule == bmz_gameplay::rule::RuleMode::Lr2
+            && let Some(value) = self.lr2_rank
+        {
+            Some(JudgeRankSpec { value, kind: JudgeRankKind::BmsRank })
+        } else {
+            // Before the first v16 scan the old DB only knows the raw number.
+            self.judge_rank.map(|value| JudgeRankSpec {
+                value,
+                kind: self.judge_rank_kind.unwrap_or(if value >= 5 {
+                    JudgeRankKind::BmsonJudgeRank
+                } else {
+                    JudgeRankKind::BmsRank
+                }),
+            })
+        };
+        bmz_gameplay::judge::window::judge_rank_spec_to_percent_optional_for_keymode_and_rule_mode(
+            spec, mode, rule,
+        )
+    }
+
     pub const fn scored_total_notes(&self, policy: LnScorePolicy) -> u32 {
         self.ln_counts.scored_total_notes(self.total_notes, policy)
     }

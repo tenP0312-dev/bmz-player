@@ -1309,6 +1309,12 @@ pub const SCORE_MIGRATIONS: &[Migration] = &[
                AND cb = fast_bad + slow_bad + fast_poor + slow_poor
                AND NOT EXISTS (SELECT 1 FROM score_history_sources AS s
                    WHERE s.score_history_id = h.id AND s.source != 'score_db_aggregate');",
+            // Transfer the same proven count before the evidence is discarded.
+            "WITH repair AS (SELECT MIN(p.fast_poor, SUM(r.empty_poor)) AS n
+                FROM imported_note_repairs r JOIN score_history h ON r.id=h.id
+                CROSS JOIN player_stats p WHERE h.normal_best_eligible=1)
+             UPDATE player_stats SET fast_poor=fast_poor-n,fast_empty_poor=fast_empty_poor+n
+             FROM repair WHERE n>0;",
             "UPDATE score_history SET bp = bp + r.remaining,
                  cb = cb + r.remaining - r.empty_poor,
                  fast_poor = fast_poor - r.empty_poor,
@@ -1462,5 +1468,57 @@ pub const SCORE_MIGRATIONS: &[Migration] = &[
             playtime_seconds INTEGER,
             downloaded INTEGER NOT NULL DEFAULT 0
         );"],
+    },
+    // 本家の v50〜v55 は、フォークの v50 の後ろへ 1 つずつずらしてある（`repair_upstream_lineage`）。
+    Migration {
+        version: 51,
+        statements: &[
+            "ALTER TABLE score_history ADD COLUMN freq_semitones INTEGER;",
+            "ALTER TABLE course_scores ADD COLUMN freq_semitones INTEGER;",
+        ],
+    },
+    Migration {
+        version: 52,
+        statements: &[
+            "CREATE TABLE key_press_counts (
+                local_date INTEGER NOT NULL,
+                side INTEGER NOT NULL CHECK(side BETWEEN 0 AND 1),
+                skin_offset INTEGER NOT NULL CHECK(skin_offset BETWEEN 0 AND 26),
+                presses INTEGER NOT NULL CHECK(presses >= 0),
+                PRIMARY KEY (side, skin_offset, local_date)
+             ) WITHOUT ROWID;",
+        ],
+    },
+    Migration {
+        version: 53,
+        statements: &[
+            "CREATE TABLE imported_key_press_counts (
+                local_date INTEGER NOT NULL,
+                side INTEGER NOT NULL CHECK(side BETWEEN 0 AND 1),
+                skin_offset INTEGER NOT NULL CHECK(skin_offset BETWEEN 0 AND 26),
+                presses INTEGER NOT NULL CHECK(typeof(presses) = 'integer' AND presses >= 0),
+                PRIMARY KEY (side, skin_offset, local_date)
+             ) WITHOUT ROWID;",
+        ],
+    },
+    Migration { version: 54, statements: &[include_str!("import_cleanup.sql")] },
+    Migration {
+        version: 55,
+        statements: &[
+            "CREATE TABLE score_history_lr2_pms (
+                score_history_id INTEGER PRIMARY KEY REFERENCES score_history(id) ON DELETE CASCADE,
+                lr2_seed INTEGER NOT NULL,
+                lane_shuffle_pattern BLOB
+             );",
+        ],
+    },
+    Migration {
+        version: 56,
+        statements: &[
+            "CREATE TABLE score_history_lr2_s_random (
+                score_history_id INTEGER PRIMARY KEY REFERENCES score_history(id) ON DELETE CASCADE,
+                layout_json TEXT NOT NULL
+             );",
+        ],
     },
 ];

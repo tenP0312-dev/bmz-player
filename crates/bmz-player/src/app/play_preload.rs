@@ -20,7 +20,6 @@ pub(super) enum PlayPreloadSource {
         library_db_path: PathBuf,
         // Keep the temporary database openable until cancelled workers release it.
         viewer_library: Option<Arc<bootstrap::ViewerLibraryCleanup>>,
-        normalization_output_gain: f32,
         verified_chart_bytes: Option<Arc<Vec<u8>>>,
     },
     Cached {
@@ -39,11 +38,14 @@ impl PendingPlayPreload {
         generation: u64,
         chart_id: i64,
         session_options: PlaySessionOptions,
+        profile: &ProfileConfig,
         source: PlayPreloadSource,
         audio_preparation: Arc<std::sync::Mutex<()>>,
         previous_pcm: Option<StretchPcmRelease>,
     ) -> Self {
         let input = SharedInputBackend::default();
+        let replay_profile =
+            session_options.needs_replay_presses().then(|| Box::new(profile.clone()));
         let gamepad_slots = session_options.gamepad_slots;
         let audio_progress = Arc::new(AtomicU32::new(0));
         let prepared_chart = Arc::new(OnceLock::new());
@@ -76,6 +78,15 @@ impl PendingPlayPreload {
                         &worker_progress,
                         cancelled,
                     )?;
+                    // Do not block the window thread or hold the audio preparation
+                    // lock during replay scoring. Cancellation discards the whole trace.
+                    if let Some(profile) = replay_profile {
+                        preloaded.prepare_replay_presses(
+                            &profile,
+                            &mut session_options,
+                            cancelled,
+                        )?;
+                    }
                     if !session_options.session_mode.is_practice()
                         && session_options.freq_audio_mode == bmz_core::freq::FreqAudioMode::Speed
                         && session_options.playback_rate_percent != 100
@@ -135,7 +146,7 @@ impl PlayPreloadSource {
         prepared: &OnceLock<PreparedPlayChart>,
         skin_chart_state: &PlaySkinChartState,
         progress: &AtomicU32,
-        cancelled: impl Fn() -> bool,
+        cancelled: impl Fn() -> bool + Sync,
     ) -> Result<PreloadedPlaySession> {
         anyhow::ensure!(!cancelled(), "play preload cancelled");
         let report_progress = |loaded, total| {
@@ -145,7 +156,6 @@ impl PlayPreloadSource {
             Self::Import {
                 library_db_path,
                 viewer_library: _viewer_library,
-                normalization_output_gain,
                 verified_chart_bytes,
             } => {
                 let library = LibraryDatabase::open(&library_db_path)?;
@@ -154,7 +164,6 @@ impl PlayPreloadSource {
                         &library,
                         chart_id,
                         &*options,
-                        normalization_output_gain,
                         verified_chart_bytes.as_deref().map(Vec::as_slice),
                         |chart| {
                             let _ = prepared.set(chart.clone());
@@ -182,6 +191,7 @@ impl PlayPreloadSource {
                     &plan,
                     &*options,
                     report_progress,
+                    &cancelled,
                 )?;
                 anyhow::ensure!(!cancelled(), "play preload cancelled");
                 // 曲ごとの音量・内訳・記録に使うので、セッションの設定にミックスを載せる
@@ -211,6 +221,7 @@ impl PlayPreloadSource {
                     &*options,
                     normalization_gain,
                     report_progress,
+                    cancelled,
                 )
             }
         }
@@ -218,12 +229,30 @@ impl PlayPreloadSource {
 }
 
 impl WinitApp {
+    /// Resolve once per launch path so the Decide count, Lua load state,
+    /// retry cache and the chart worker use the same score identity.
+    pub(super) fn play_scoring_settings(
+        &self,
+        options: &PlayStartOptions,
+        source: bmz_core::key_mode::SourceKeyMode,
+    ) -> (LnPolicySetting, RuleMode) {
+        let profile = self.boot.profile_config.source_options_for(source);
+        let (ln, rule) = self.fixed_ln_policy_and_rule().unwrap_or_else(|| {
+            (options.replay_ln_setting.unwrap_or(profile.ln_mode_policy), profile.rule_mode)
+        });
+        (ln, options.playback_rule(rule))
+    }
+
     pub(super) fn spawn_play_preload(
         &mut self,
         chart_id: i64,
         options: PlayStartOptions,
         source: PlayPreloadSource,
     ) -> u64 {
+        if self.arena_refuses_at_lowest_level(chart_id) {
+            self.invalidate_play_preload();
+            return self.play.play_preload_generation;
+        }
         #[cfg(windows)]
         let pad_deadline = {
             let deadline = Instant::now() + Duration::from_secs(5);
@@ -231,20 +260,17 @@ impl WinitApp {
                 && self.gamepad.as_ref().is_some_and(|pad| !pad.gamepad_ready(deadline)))
             .then_some(deadline)
         };
-        let key_mode = self.play_skin_key_mode_for_chart(chart_id, &options);
+        let (source_mode, play_mode) = self.chart_modes_for_start(chart_id, Some(&options));
+        let input_mode = options.key_options().resolve(play_mode).modes().input();
+        let scoring = self.play_scoring_settings(&options, source_mode);
         let profile = &self.boot.profile_config;
         let mut options = play_preload_session_options(
             &self.play_session_app_config(),
             profile,
-            key_mode,
+            input_mode,
             options,
         );
-        (options.ln_policy_setting, options.rule_mode) = self
-            .play
-            .active_course
-            .as_ref()
-            .map(|course| (course.ln_policy_setting, course.rule_mode))
-            .unwrap_or((profile.play.ln_mode_policy, profile.play.rule_mode));
+        (options.ln_policy_setting, options.rule_mode) = scoring;
         options.read_archive_assets = true;
         // ビュワーの一時 DB はほかの書き手が無いので、読み込みの接続でそのまま書く。
         if let PlayPreloadSource::Import { library_db_path, viewer_library: None, .. } = &source {
@@ -276,6 +302,7 @@ impl WinitApp {
             generation,
             chart_id,
             options,
+            profile,
             source,
             self.play.play_audio_preparation.clone(),
             previous_pcm,
@@ -292,13 +319,11 @@ impl WinitApp {
 pub(super) fn play_preload_session_options(
     app_config: &AppConfig,
     profile: &ProfileConfig,
-    key_mode: KeyMode,
+    mode: bmz_core::key_mode::InputKeyMode,
     mut options: PlayStartOptions,
 ) -> PlaySessionOptions {
-    // G-BATTLE's prepared chart can include a second side while play settings use the source mode.
-    options.hs_fix = hs_fix_option_from_profile(profile.play_mode_config(key_mode).hs_fix);
+    options.hs_fix = hs_fix_option_from_profile(profile.play_mode_config(mode).hs_fix);
     let mut session_options = play_session_options_from_start(app_config, options);
-    session_options.play_config_key_mode = Some(key_mode);
     session_options.ready_first_notes = profile.play.ready_first_notes;
     session_options.load_audio_mix = Some(crate::config::play::audio_mix_from_profile(profile));
     session_options

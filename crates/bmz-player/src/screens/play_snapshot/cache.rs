@@ -28,11 +28,15 @@ pub struct PlaySkinChartFacts {
 #[derive(Debug, Clone)]
 pub struct PlayRenderSnapshotCache {
     pub(crate) skin_chart: Arc<PlaySkinChartFacts>,
-    pub(super) conditional_revision: usize,
+    /// Resolved scoring count for the player, excluding display-only opponents.
+    pub(crate) player_note_count: u32,
+    conditional_revision: usize,
     pub(super) judge_graph_density: Arc<[u8]>,
     pub(super) bpm_graph_segments: Arc<[bmz_render::chart_graph::BpmGraphSegment]>,
     /// All notes unjudged; the gameplay thread publishes later judge states.
     pub(crate) play_note_graphs: PlayNoteGraphs,
+    /// 0秒のBPM変更を含む表示用の値。HS-FIX STARTは譜面ヘッダの初期BPMを使う。
+    pub(super) start_bpm: f64,
     pub(super) min_bpm: f64,
     pub(super) max_bpm: f64,
     pub(super) has_bpm_stop: bool,
@@ -40,10 +44,10 @@ pub struct PlayRenderSnapshotCache {
     pub(super) end_of_note_time: TimeUs,
     pub(super) scroll_integral: ScrollIntegralCache,
     pub(super) missed_notes: super::missed_notes::MissedNoteFallCache,
-    /// SPEED イベントの `(time_us, factor)`。beatoraja と同じく時間で補間する。
-    pub(super) speed_segments: Arc<[(f64, f64)]>,
     /// 始点 tick 順。判定の保持状態を参照するために元のペア番号を記録する。
     pub(super) long_note_index: Arc<[LongNoteIndexEntry]>,
+    /// 元のペア番号順。逆スクロールでは始点順の索引を使わない。
+    pub(super) dummy_longs: Arc<[bool]>,
     pub(super) bga_events: BgaEventCache,
     /// READY-only preview of the first hit notes. `None` unless the play launch turned the
     /// profile option on, so Viewer, video export and Practice never show it.
@@ -83,7 +87,23 @@ impl PlayRenderSnapshotCache {
         let end = events.partition_point(|event| event.time <= time);
         events[..end].last()
     }
+
+    pub(super) fn refreshed_for_branch(&self, chart: &PlayableChart) -> Option<Self> {
+        (self.conditional_revision != chart.metadata.conditional_revision
+            || self.dummy_longs.len() != chart.long_notes.len())
+        .then(|| Self::from_chart(chart))
+    }
+
+    /// Cache a single transformed chart. Build a new cache for a different chart or layout.
     pub fn from_chart(chart: &PlayableChart) -> Self {
+        Self::for_rule(chart, None, bmz_gameplay::rule::RuleMode::Beatoraja)
+    }
+
+    pub(crate) fn for_rule(
+        chart: &PlayableChart,
+        replay: Option<&bmz_gameplay::replay::ReplayPlayer>,
+        rule: bmz_gameplay::rule::RuleMode,
+    ) -> Self {
         let judge_graph_density = Arc::from(build_judge_graph_density(chart).into_boxed_slice());
         let bpm_graph_segments = Arc::from(build_bpm_graph_segments(chart).into_boxed_slice());
         let play_note_graphs = play_note_graphs_for_chart(chart);
@@ -97,14 +117,6 @@ impl PlayRenderSnapshotCache {
         let end_of_note_time = end_of_note_time(chart);
         let scroll_integral = ScrollIntegralCache::from_segments(
             chart.scroll_events.iter().map(|event| (event.tick.0 as f64, event.factor)),
-        );
-        let speed_segments = Arc::from(
-            chart
-                .speed_events
-                .iter()
-                .map(|event| (event.time.0 as f64, event.factor))
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
         );
         let mut long_note_index: Vec<_> = chart
             .long_notes
@@ -128,6 +140,7 @@ impl PlayRenderSnapshotCache {
             TimingMap::from_chart_timing_events(chart.metadata.initial_bpm, &chart.timing_events);
         let missed_notes = super::missed_notes::MissedNoteFallCache::new(chart, &timing);
         Self {
+            player_note_count: player_note_count(chart),
             skin_chart: Arc::new(PlaySkinChartFacts {
                 length_ms: crate::screens::play_session::beatoraja_chart_last_time(chart).0.max(0)
                     / 1_000,
@@ -138,7 +151,7 @@ impl PlayRenderSnapshotCache {
                 genre: chart.metadata.genre.clone(),
                 difficulty_name: chart.metadata.difficulty_name.clone(),
                 play_level: chart.metadata.play_level.clone(),
-                judge_rank: chart.metadata.judge_rank,
+                judge_rank: Some(bmz_gameplay::session::skin_judge_percent(chart, replay, rule)),
                 has_long_notes: !chart.long_notes.is_empty(),
                 min_bpm,
                 max_bpm,
@@ -148,6 +161,7 @@ impl PlayRenderSnapshotCache {
             judge_graph_density,
             bpm_graph_segments,
             play_note_graphs,
+            start_bpm: timing.bpm_at_time(TimeUs(0)),
             min_bpm,
             max_bpm,
             has_bpm_stop,
@@ -155,8 +169,8 @@ impl PlayRenderSnapshotCache {
             end_of_note_time,
             scroll_integral,
             missed_notes,
-            speed_segments,
             long_note_index: long_note_index.into(),
+            dummy_longs: chart.dummy_long_flags().into(),
             bga_events,
             ready_first_notes: None,
         }
@@ -165,6 +179,9 @@ impl PlayRenderSnapshotCache {
 
 fn play_note_graphs_for_chart(chart: &PlayableChart) -> PlayNoteGraphs {
     let seconds = bmz_render::chart_graph::note_graph_seconds(chart);
+    if seconds == 0 {
+        return PlayNoteGraphs::default();
+    }
     let notes = bmz_render::chart_graph::build_note_graph_buckets(chart, seconds);
     let mut judge = vec![ResultJudgeGraphBucket::default(); seconds];
     let mut early_late = vec![ResultEarlyLateGraphBucket::default(); seconds];

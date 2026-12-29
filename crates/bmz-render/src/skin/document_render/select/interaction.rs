@@ -470,11 +470,9 @@ macro_rules! skin_document_render_select_interaction_methods {
                 return Some(SkinClickTarget::Event { event_id, click: destination.click });
             }
             if let Some(image) = images.get(destination.id.as_str())
-                && image.lr2_panel.is_none_or(|panel| {
-                    panel == 0
-                        || (panel == -1 && state.select_option_panel == 0)
-                        || panel == i32::from(state.select_option_panel)
-                })
+                && image
+                    .lr2_panel
+                    .is_none_or(|panel| panel < 0 || panel == i32::from(state.select_option_panel))
                 && destination.clickable.or(image.clickable).unwrap_or(image.act.is_some())
                 && let Some(event_id) = image.act
             {
@@ -536,8 +534,7 @@ macro_rules! skin_document_render_select_interaction_methods {
         ) -> Option<SkinSliderHit> {
             let writer = slider.event.unwrap_or(slider.slider_type);
             if !slider.changeable
-                || !(matches!(writer, 1 | 7 | 8 | 17..=19 | 26)
-                    || lua_act_callback_id(writer).is_some())
+                || !(matches!(writer, 1 | 7 | 8 | 10..=26) || lua_act_callback_id(writer).is_some())
             {
                 return None;
             }

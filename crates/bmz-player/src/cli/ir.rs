@@ -22,15 +22,7 @@ pub(super) fn parse_ir_command(rest: &[String]) -> Result<Command> {
                     other => bail!("unknown flag for ir login: {other}"),
                 }
             }
-            let email = if crate::ir::bokutachi::is_provider(&provider) {
-                anyhow::ensure!(
-                    email.is_none() && password.is_none(),
-                    "Bokutachi uses an API key prompted on stdin; omit --id, --email and --password"
-                );
-                String::new()
-            } else {
-                email.ok_or_else(|| anyhow::anyhow!("ir login requires --id <ID>"))?
-            };
+            let email = email.ok_or_else(|| anyhow::anyhow!("ir login requires --id <ID>"))?;
             // BMS-IR のパスワードは、履歴やプロセス一覧に残る引数では受け取らない。
             anyhow::ensure!(
                 password.is_none() || !crate::ir::bms_ir::is_bms_ir_provider(&provider),

@@ -1,5 +1,13 @@
 use super::*;
+use crate::screens::practice::PracticeCursorAction;
 use crate::screens::select_model::SelectCourseRow;
+use crate::ui::{
+    EguiChartTools, EguiDeviceStatus, EguiLibraryActions, EguiLibraryInput, EguiOutput,
+    EguiOverlayInput, EguiResultInput, EguiSelectInput, EguiSettingsInput, SkinConfigAction,
+    SongRescan,
+};
+use bmz_core::key_mode::InputKeyMode;
+use bmz_core::key_mode::SourceKeyMode;
 use bmz_render::renderer::WgpuPresentMode;
 
 mod render;
@@ -19,6 +27,39 @@ fn egui_scene_name(scene_kind: AppSceneKind) -> &'static str {
         AppSceneKind::Play => "Play",
         AppSceneKind::Result => "Result",
     }
+}
+
+fn skin_settings_paths(
+    skin: &SkinConfig,
+    requested: Option<&str>,
+) -> [(String, bool, BTreeMap<String, String>); 19] {
+    // Only the requested path needs its slot options (Qwilight option visibility).
+    let slot = |kind: SkinSlot, path: &String, options: &BTreeMap<String, String>| {
+        let options =
+            if requested == Some(path.as_str()) { options.clone() } else { BTreeMap::new() };
+        (path.clone(), kind.is_play(), options)
+    };
+    [
+        slot(SkinSlot::Select, &skin.select, &skin.select_options),
+        slot(SkinSlot::Decide, &skin.decide, &skin.decide_options),
+        slot(SkinSlot::Title, &skin.title, &skin.title_options),
+        slot(SkinSlot::ModeSelect, &skin.mode_select, &skin.mode_select_options),
+        slot(SkinSlot::Result, &skin.result, &skin.result_options),
+        slot(SkinSlot::Play4, &skin.play4, &skin.play4_options),
+        slot(SkinSlot::Play5, &skin.play5, &skin.play5_options),
+        slot(SkinSlot::Play6, &skin.play6, &skin.play6_options),
+        slot(SkinSlot::Play7, &skin.play7, &skin.play7_options),
+        slot(SkinSlot::Play8, &skin.play8, &skin.play8_options),
+        slot(SkinSlot::Play9, &skin.play9, &skin.play9_options),
+        slot(SkinSlot::Play10, &skin.play10, &skin.play10_options),
+        slot(SkinSlot::Play14, &skin.play14, &skin.play14_options),
+        slot(SkinSlot::Play24, &skin.play24, &skin.play24_options),
+        slot(SkinSlot::Play48, &skin.play48, &skin.play48_options),
+        slot(SkinSlot::Battle5, &skin.battle5, &skin.battle5_options),
+        slot(SkinSlot::Battle7, &skin.battle7, &skin.battle7_options),
+        slot(SkinSlot::Battle24, &skin.battle24, &skin.battle24_options),
+        slot(SkinSlot::CourseResult, &skin.course_result, &skin.course_result_options),
+    ]
 }
 
 fn practice_panel_context(
@@ -58,7 +99,7 @@ impl WinitApp {
         self.select.select_scene_started_at = now;
         self.restart_select_bar_timer_without_scroll(now);
         self.select.option_panel_started_at = now;
-        self.select.option_panel_off_started_at = [None; 6];
+        self.select.option_panel_off_started_at = [None; 7];
     }
 
     pub(super) fn arm_select_scene_timers_after_render(
@@ -78,7 +119,7 @@ impl WinitApp {
         self.select.select_scene_started_at = now;
         self.restart_select_bar_timer_without_scroll(now);
         self.select.option_panel_started_at = now;
-        self.select.option_panel_off_started_at = [None; 6];
+        self.select.option_panel_off_started_at = [None; 7];
     }
 
     pub(super) fn current_frame_limit(&self) -> u32 {
@@ -214,6 +255,7 @@ impl WinitApp {
         let profile_change_available = self.profile_change_allowed();
         if let Some(egui) = self.ui.egui.as_mut() {
             egui.set_profile_change_available(profile_change_available);
+            egui.set_profile_switch_locked(self.arena.session.is_some());
         }
         let Some(window) = self.window.clone() else {
             return;
@@ -224,6 +266,7 @@ impl WinitApp {
         }
         self.update_skin_preview();
         let scene_kind = self.current_scene_kind();
+        let can_delete_imports = self.can_delete_imports();
         if scene_kind == AppSceneKind::Select {
             if self.play.active_play.is_none() && self.play.pending_play_start.is_none() {
                 if std::mem::take(&mut self.audio.pending_audio_apply) {
@@ -234,6 +277,14 @@ impl WinitApp {
                 }
             }
             self.sync_selected_play_mode();
+            if let Some(egui) = &self.ui.egui {
+                egui.observe_play_mode(
+                    &self.boot.profile_config.id,
+                    self.selected_source_key_mode().map(SourceKeyMode::raw),
+                    self.select.select_mode_filter.key_mode(),
+                    self.select.list_loader.loading(),
+                );
+            }
         }
         let scene = egui_scene_name(scene_kind);
         let is_result = scene_kind == AppSceneKind::Result;
@@ -262,14 +313,26 @@ impl WinitApp {
 
         // コース graph は egui を Option から取り出した後、clone せず参照で渡す。
         let download_scope = self.bulk_download_scope();
+        let arena = self.arena_ui_view();
         let course_result = self.result.finished_course.as_ref().filter(|_| is_result);
         let play_result = self.result.finished_play.as_ref().filter(|_| is_result);
         let course_preview = self.egui_course_preview(scene_kind);
+        use crate::ui::chart_tools::VideoExportTarget;
         let chart_tool_target = match self.select.select_items.get(self.select.selected_index) {
             Some(SelectItem::Chart(row))
                 if scene_kind == AppSceneKind::Select && row.chart.is_some() =>
             {
-                Some(row)
+                Some(VideoExportTarget::Select(row))
+            }
+            _ if !course_stage_result && !course_result_active => {
+                let ready =
+                    is_result && self.result.result_exit.is_none() && self.result_input_ready();
+                play_result.map(|play| VideoExportTarget::Result {
+                    play,
+                    chart_id: self.play.last_started_chart_id,
+                    table: &self.play.play_table_text_secondary,
+                    ready,
+                })
             }
             _ => None,
         };
@@ -301,13 +364,12 @@ impl WinitApp {
         let front_exit_hold = self.front_exit_hold_panel();
         let soft_keyboard_panel = self.soft_keyboard_panel();
         let ir_hint_allowed = self.ir_hint_allowed();
-        let mut practice_panel_ctx = practice_panel_context(
+        let practice = practice_panel_context(
             self.play.practice_session.as_mut(),
             practice_media_ready,
             practice_input_enabled,
             practice_default_position,
         );
-        let result_ir_panel = self.result.result_ir.as_mut();
         let update_dialog = self.jobs.updates.dialog().filter(|_| update_allowed);
         let obs_connection_status = self
             .integrations
@@ -329,65 +391,92 @@ impl WinitApp {
         let mut output = egui.run(
             &window,
             EguiRunContext {
-                downloads: &self.jobs.chart_downloads,
-                download_preview: &self.jobs.bulk_download,
-                download_scope,
                 info: &info,
-                app_config: &mut self.boot.app_config,
-                profile_config: &mut self.boot.profile_config,
-                random_trainer: &mut self.select.random_trainer,
-                skin_meta: &skin_meta,
-                skin_catalog: self.skin.skin_catalog.get(),
-                course_result,
-                play_result,
-                result_started_at: self.result.result_scene_started_at,
-                course_stage_result,
-                course_preview: course_preview.as_ref(),
-                chart_tool_target,
-                chart_tool_profile: &export_profile,
-                video_export: &mut self.ui.video_export,
-                course_editor,
-                nonstop_editor: &mut self.ui.nonstop_editor.session,
-                select_course_builder: self.select.course_builder.as_mut().map(|builder| {
-                    SelectCourseBuilderData {
-                        definition: &mut builder.definition,
-                        chart_titles: &builder.chart_titles,
-                        max_entries: crate::course::LOCAL_COURSE_MAX_ENTRIES,
-                    }
-                }),
-                practice: practice_panel_ctx.as_mut(),
-                quick_menu: quick_menu_panel.as_ref(),
-                front_menu: front_menu_panel.as_ref(),
-                front_exit_hold: front_exit_hold.as_ref(),
-                ir_hint_allowed,
-                soft_keyboard: soft_keyboard_panel.as_ref(),
-                result_ir: result_ir_panel,
-                profile_root: &self.boot.profile_paths.root_dir,
-                app_paths: &self.boot.app_paths,
-                difficulty_tables: &self.select.difficulty_tables,
-                song_scan_status: song_scan_status.filter(|_| system_progress_visible),
-                non_recursive_empty_roots: &self.jobs.song_scan.non_recursive_empty_roots,
-                table_fetch_status: table_fetch_status.as_deref(),
                 log_buffer: &self.ui.log_buffer,
+                settings: EguiSettingsInput {
+                    app_config: &mut self.boot.app_config,
+                    profile_config: &mut self.boot.profile_config,
+                    app_paths: &self.boot.app_paths,
+                    profile_root: &self.boot.profile_paths.root_dir,
+                    skin_meta: &skin_meta,
+                    skin_catalog: self.skin.skin_catalog.get(),
+                },
+                devices: EguiDeviceStatus {
+                    obs_connection_status: &obs_connection_status,
+                    connected_gamepads: &connected_gamepads,
+                    active_keyboard_backend: keyboard_backend_status,
+                    active_gamepad_backend: self
+                        .gamepad
+                        .as_ref()
+                        .map(crate::input::capture::InputCapture::name),
+                    audio_stream_info: self
+                        .audio
+                        .audio_runtime
+                        .as_ref()
+                        .map(AudioRuntime::stream_info),
+                    audio_open_error: self.audio.audio_open_error.as_deref(),
+                },
+                library: EguiLibraryInput {
+                    can_delete_imports,
+                    downloads: &self.jobs.chart_downloads,
+                    download_preview: &self.jobs.bulk_download,
+                    download_scope,
+                    difficulty_tables: &self.select.difficulty_tables,
+                    song_scan_status: song_scan_status.filter(|_| system_progress_visible),
+                    non_recursive_empty_roots: &self.jobs.song_scan.non_recursive_empty_roots,
+                    table_fetch_status: table_fetch_status.as_deref(),
+                },
+                select: EguiSelectInput {
+                    random_trainer: &mut self.select.random_trainer,
+                    course_preview: course_preview.as_ref(),
+                    course_editor,
+                    course_builder: self.select.course_builder.as_mut().map(|builder| {
+                        SelectCourseBuilderData {
+                            definition: &mut builder.definition,
+                            chart_titles: &builder.chart_titles,
+                            max_entries: crate::course::LOCAL_COURSE_MAX_ENTRIES,
+                        }
+                    }),
+                    removal_review: self
+                        .jobs
+                        .song_scan
+                        .review
+                        .as_ref()
+                        .and_then(|r| r.approved.as_ref())
+                        .map(|files| files.len()),
+                    delete_score_dialog: self.select.delete_score_dialog.as_mut(),
+                },
+                result: EguiResultInput {
+                    course: course_result,
+                    play: play_result,
+                    started_at: self.result.result_scene_started_at,
+                    course_stage: course_stage_result,
+                    ir: self.result.result_ir.as_mut(),
+                },
+                practice,
                 update_dialog,
-                delete_score_dialog: self.select.delete_score_dialog.as_mut(),
-                obs_connection_status: &obs_connection_status,
+                arena,
+                chart_tools: EguiChartTools {
+                    target: chart_tool_target,
+                    profile: &export_profile,
+                    video_export: &mut self.ui.video_export,
+                },
                 bmsir_arena: &mut self.integrations.arena,
-                connected_gamepads: &connected_gamepads,
-                active_keyboard_backend: keyboard_backend_status,
-                active_gamepad_backend: self
-                    .gamepad
-                    .as_ref()
-                    .map(crate::input::capture::InputCapture::name),
-                audio_stream_info: self.audio.audio_runtime.as_ref().map(AudioRuntime::stream_info),
-                audio_open_error: self.audio.audio_open_error.as_deref(),
+                nonstop_editor: &mut self.ui.nonstop_editor.session,
+                overlays: EguiOverlayInput {
+                    quick_menu: quick_menu_panel.as_ref(),
+                    front_menu: front_menu_panel.as_ref(),
+                    front_exit_hold: front_exit_hold.as_ref(),
+                    ir_hint_allowed,
+                    soft_keyboard: soft_keyboard_panel.as_ref(),
+                },
             },
         );
-        if egui.finish_ir_auth(&mut self.boot.profile_config, &self.boot.profile_paths, || {
-            self.jobs.config_saver.flush();
+        if self.finish_egui_profile_edits(&profile_before.settings, |profile, paths, flush| {
+            egui.finish_ir_auth(profile, paths, flush)
         }) {
             // The auth commit already saved this frame's profile edits.
-            output.save_profile_config = false;
+            output.settings.save_profile = false;
             egui.settings_save_finished(false, Ok(()));
         }
         self.ui.egui = Some(egui);
@@ -424,7 +513,9 @@ impl WinitApp {
                     scene,
                     practice_overlay,
                     select_course_builder,
-                    self.jobs.updates.has_dialog() || self.select.delete_score_dialog.is_some(),
+                    self.jobs.updates.has_dialog()
+                        || self.select.delete_score_dialog.is_some()
+                        || self.jobs.song_scan.review.is_some(),
                     self.boot.profile_config.play.active_judge_plugin.is_some(),
                     self.ir_hint_allowed() && egui.ir_hint_wanted(&self.boot.profile_config),
                 )
@@ -480,8 +571,7 @@ impl WinitApp {
         if self.ui.egui.as_ref().is_some_and(|egui| egui.take_skin_catalog_refresh()) {
             self.skin.skin_catalog =
                 SkinCatalogState::ready(scan_skin_catalog(&self.boot.app_paths));
-            self.skin.skin_defs_cache.clear();
-            self.skin.skin_header_checks.clear();
+            self.clear_skin_header_caches();
         }
         if self.ui.egui.as_ref().is_some_and(|egui| egui.take_qwilight_lane_covers_changed()) {
             self.forget_qwilight_skin_defs();
@@ -489,36 +579,7 @@ impl WinitApp {
         let skin = &self.boot.profile_config.skin;
         let requested =
             self.ui.egui.as_ref().and_then(|egui| egui.skin_settings_path(skin)).map(str::to_owned);
-        // Only the requested path needs its slot options (Qwilight option visibility).
-        let slot = |path: &String, play: bool, options: &BTreeMap<String, String>| {
-            let options = if requested.as_deref() == Some(path.as_str()) {
-                options.clone()
-            } else {
-                BTreeMap::new()
-            };
-            (path.clone(), play, options)
-        };
-        let paths = [
-            slot(&skin.select, false, &skin.select_options),
-            slot(&skin.decide, false, &skin.decide_options),
-            slot(&skin.title, false, &skin.title_options),
-            slot(&skin.mode_select, false, &skin.mode_select_options),
-            slot(&skin.result, false, &skin.result_options),
-            slot(&skin.play4, true, &skin.play4_options),
-            slot(&skin.play5, true, &skin.play5_options),
-            slot(&skin.play6, true, &skin.play6_options),
-            slot(&skin.play7, true, &skin.play7_options),
-            slot(&skin.play8, true, &skin.play8_options),
-            slot(&skin.play9, true, &skin.play9_options),
-            slot(&skin.play10, true, &skin.play10_options),
-            slot(&skin.play14, true, &skin.play14_options),
-            slot(&skin.play24, true, &skin.play24_options),
-            slot(&skin.play48, true, &skin.play48_options),
-            slot(&skin.battle5, true, &skin.battle5_options),
-            slot(&skin.battle7, true, &skin.battle7_options),
-            slot(&skin.battle24, true, &skin.battle24_options),
-            slot(&skin.course_result, true, &skin.course_result_options),
-        ];
+        let paths = skin_settings_paths(skin, requested.as_deref());
         let [
             select,
             decide,
@@ -643,53 +704,22 @@ impl WinitApp {
         }
         // 無効設定や未解決 identity でも、この Result 滞在中の判定は一度にする。
         self.result.finished_course_ir_attempted = true;
-        let Some((
-            course_hash,
-            rian_course_hash_v1,
-            bms_ir_course_key,
-            gauge,
-            ln_policy,
-            rule_mode,
-        )) = self.course_result_ir_target()
-        else {
+        let Some(course) = self.result.finished_course.as_ref() else {
             return;
         };
-        let score_id = self
-            .result
-            .finished_course
-            .as_ref()
-            .and_then(|course| course.course_score_id)
-            .unwrap_or_default();
+        let Some(target) = self.course_result_ir_target(course) else {
+            return;
+        };
         self.result.result_ir = crate::screens::result_ir::spawn_course_result_ir_task(
             self.boot.profile_paths.root_dir.clone(),
             self.boot.profile_paths.score_db.clone(),
             self.boot.profile_paths.network_db.clone(),
             self.boot.app_paths.logs_dir.clone(),
             &self.boot.profile_config.ir,
-            score_id,
-            crate::screens::result_ir::ResultIrCourseHashes {
-                library_course_id: self
-                    .result
-                    .finished_course
-                    .as_ref()
-                    .map(|course| course.course_id),
-                entry_kaleid: self
-                    .result
-                    .finished_course
-                    .as_ref()
-                    .map(|course| self.course_kaleid_provenance(course))
-                    .unwrap_or_default(),
-                local: course_hash,
-                rian_v1: rian_course_hash_v1,
-                bms_ir: bms_ir_course_key,
-            },
-            gauge,
-            ln_policy,
-            rule_mode,
+            target,
+            self.course_kaleid_provenance(course),
         );
-        if let (Some(state), Some(course)) =
-            (self.result.result_ir.as_mut(), self.result.finished_course.as_ref())
-        {
+        if let Some(state) = self.result.result_ir.as_mut() {
             state.apply_local_submission_outcome(None, &course.ir_ineligible);
         }
     }
@@ -725,10 +755,10 @@ impl WinitApp {
             finished.stored.score_history_id,
             crate::storage::common::hash_to_hex(&finished.result.chart_sha256),
             finished.summary.chart_md5.as_ref().map(|md5| crate::storage::common::hash_to_hex(md5)),
+            finished.ranking_total_notes(),
             finished.ln_policy,
             finished.double_option,
             finished.rule_mode,
-            self.bokutachi_result_ranking_game(finished),
         );
         if let Some(state) = self.result.result_ir.as_mut() {
             state.apply_local_submission_outcome(
@@ -753,10 +783,10 @@ impl WinitApp {
             &self.boot.profile_config.ir,
             chart_sha256_hex,
             finished.summary.chart_md5.as_ref().map(|md5| crate::storage::common::hash_to_hex(md5)),
+            finished.ranking_total_notes(),
             finished.ln_policy,
             finished.double_option,
             finished.rule_mode,
-            self.bokutachi_result_ranking_game(finished),
             finished.kaleid.clone(),
         );
         let Some(mut state) = state else {
@@ -784,7 +814,6 @@ impl WinitApp {
         if finished.summary.folder_ir_disabled {
             return None;
         }
-        let bokutachi_game = self.bokutachi_result_ranking_game(finished);
         let context = select_ir_cache_context(
             self.boot.profile_config.play.ln_mode_policy,
             finished.ln_policy,
@@ -807,33 +836,14 @@ impl WinitApp {
             rule_mode,
             sha256,
             md5,
-            bokutachi_game,
+            finished.ranking_total_notes(),
         ))
     }
 
     fn poll_result_ir_into_select_cache(&mut self) {
         let rankings = self.result.result_ir.as_mut().map(|state| state.poll()).unwrap_or_default();
         for ranking in rankings {
-            if let Some(game) = ranking.bokutachi_game {
-                if let Some(finished) = &self.result.finished_play {
-                    let context = select_ir_cache_context(
-                        self.boot.profile_config.play.ln_mode_policy,
-                        finished.ln_policy,
-                        finished.double_option,
-                        finished.rule_mode,
-                    );
-                    self.select.select_ir.invalidate_bokutachi_chart(
-                        &self.boot.profile_config.ir,
-                        &context,
-                        game,
-                        finished.result.chart_sha256,
-                    );
-                }
-            } else {
-                self.select
-                    .select_ir
-                    .cache_result_global_ranking(&ranking.chart_sha256_hex, &ranking.ranking);
-            }
+            self.select.select_ir.cache_loaded_result(&self.boot.profile_config.ir, ranking);
         }
     }
 
@@ -928,9 +938,10 @@ impl WinitApp {
         let ir_config = self.boot.profile_config.ir.clone();
         if let Some(course) = selected_course {
             let context = format!(
-                "course:{}:{}:{}:{}:{}",
+                "course:{}:{}:{}:{}:{}:{}",
                 course.course_hash,
                 course.rian_course_hash_v1,
+                course.double_option.ir_value(),
                 course.gauge,
                 course.ln_policy,
                 course.rule_mode.as_str()
@@ -944,48 +955,97 @@ impl WinitApp {
             return;
         }
 
-        let (selected, selected_md5, ln_profile, key_mode) =
-            match self.select.select_items.get(self.select.selected_index) {
-                Some(SelectItem::Chart(row)) => (
-                    self.selected_chart_ir_sha256(),
-                    row.score_md5(),
-                    row.chart.as_ref().map(|chart| chart.ln_profile).unwrap_or_default(),
-                    row.chart.as_ref().and_then(|chart| KeyMode::from_str_opt(&chart.mode)),
-                ),
-                _ => (None, None, crate::ln_policy::ChartLnProfile::default(), None),
-            };
-        let configured_ln_policy = self.boot.profile_config.play.ln_mode_policy;
-        let ln_policy = crate::ln_policy::score_ln_policy(configured_ln_policy, ln_profile);
-        let double_option = self
-            .select
-            .double_option
-            .normalize_for_key_mode(key_mode.unwrap_or_default())
-            .score_bucket();
-        let rule_mode = self.boot.profile_config.play.rule_mode;
-        let bokutachi_game = key_mode.and_then(|mode| self.bokutachi_select_ranking_game(mode));
-        let context =
-            select_ir_cache_context(configured_ln_policy, ln_policy, double_option, rule_mode);
+        let filter = self.selected_chart_ir_filter();
+        let context = select_ir_cache_context(
+            self.boot.profile_config.play.ln_mode_policy,
+            filter.ln_policy,
+            filter.double_option,
+            filter.rule_mode,
+        );
         self.select.select_ir.update(
             &ir_config,
             &self.boot.profile_paths.root_dir,
             &context,
+            filter.ln_policy,
+            filter.double_option,
+            filter.rule_mode,
+            self.selected_chart_ir_sha256(),
+            filter.md5,
+            filter.total_notes,
+        );
+    }
+
+    /// The cursor and play options can change between two egui frames.
+    pub(super) fn selected_ranking_sha256(&self) -> Option<[u8; 32]> {
+        let sha256 = self.selected_chart_ir_sha256()?;
+        self.select
+            .select_ir
+            .matches_selection(
+                &self.boot.profile_config.ir,
+                sha256,
+                self.selected_chart_ir_filter(),
+            )
+            .then_some(sha256)
+    }
+
+    fn selected_chart_ir_filter(&self) -> crate::ir::ranking::BmsIrChartFilter {
+        let row = self.selected_chart_row();
+        let chart = row.and_then(|row| row.chart.as_ref());
+        let ln_profile = chart.map(|chart| chart.ln_profile).unwrap_or_default();
+        let key_mode = chart.and_then(|chart| chart.source_key_mode());
+        let configured_ln_policy = self.boot.profile_config.play.ln_mode_policy;
+        let ln_policy = crate::ln_policy::score_ln_policy(configured_ln_policy, ln_profile);
+        let bms_ir = crate::ir::provider_key::primary_provider_config(&self.boot.profile_config.ir)
+            .is_some_and(crate::ir::bms_ir::is_bms_ir_config);
+        let source = key_mode.unwrap_or(SourceKeyMode::K7);
+        let (double_option, conversion) = if bms_ir {
+            let auto_scratch = self.boot.profile_config.play.assist.auto_scratch
+                || self.boot.profile_config.cli_auto_scratch();
+            // Opening the opponent picker must keep the ranking it was opened from.
+            let resolved = crate::play_key_modes::PlayKeyOptions::for_profile(
+                self.select.session_mode,
+                false,
+                self.select.double_option.apply_auto_scratch_assist(auto_scratch),
+                self.boot.profile_config.play.key_mode_conversion,
+            )
+            .resolve(source);
+            (resolved.double_option(), resolved.conversion())
+        } else {
+            (self.select.double_option.normalize_for_key_mode(source), Default::default())
+        };
+        let double_option = double_option.score_bucket();
+        crate::ir::ranking::BmsIrChartFilter {
             ln_policy,
             double_option,
-            rule_mode,
-            selected,
-            selected_md5,
-            bokutachi_game,
-        );
+            rule_mode: self.boot.profile_config.play.rule_mode,
+            md5: row.and_then(|row| row.score_md5()),
+            total_notes: chart.and_then(|chart| {
+                crate::ir::ranking::library_total_notes(chart, ln_policy, double_option, conversion)
+            }),
+        }
+    }
+
+    /// Runs as soon as the BMZ menu has taken this frame's input. An IR login or logout that
+    /// finishes now writes the profile to disk by itself, so the arena's FREQ limit comes first.
+    pub(super) fn finish_egui_profile_edits(
+        &mut self,
+        before: &ProfileSettingsSnapshot,
+        finish_ir_auth: impl FnOnce(&mut ProfileConfig, &crate::paths::ProfilePaths, &dyn Fn()) -> bool,
+    ) -> bool {
+        self.arena_limit_freq(before.freq_semitones());
+        let saver = &self.jobs.config_saver;
+        finish_ir_auth(&mut self.boot.profile_config, &self.boot.profile_paths, &|| saver.flush())
     }
 
     fn apply_egui_output(
         &mut self,
         window: &Window,
-        output: crate::ui::EguiOutput,
+        output: EguiOutput,
         profile_before: EguiProfileBefore,
     ) {
+        let EguiOutput { frame, settings, library, scene } = output;
         self.reconcile_rian_table_identity();
-        self.apply_front_menu_output(output.front_menu);
+        self.apply_front_menu_output(scene.front_menu);
         self.sync_front_settings();
         self.sync_front_nonstop_editor();
         if profile_before.experimental_detail_options
@@ -996,32 +1056,33 @@ impl WinitApp {
         }
         self.apply_profile_settings_changes(&profile_before.settings, None);
         self.apply_egui_input_config(window, &profile_before.app_input);
-        self.renderer.set_egui_frame(output.frame);
-        if let Some(action) = output.key_config_action {
+        self.renderer.set_egui_frame(frame);
+        if let Some(action) = settings.devices.key_config {
             self.apply_egui_key_config_action(action);
         }
-        if !output.soft_keyboard_actions.is_empty() {
-            self.apply_text_input_mouse_actions(&output.soft_keyboard_actions);
+        if !scene.soft_keyboard.is_empty() {
+            self.apply_text_input_mouse_actions(&scene.soft_keyboard);
         }
-        if output.practice_leave {
-            self.stop_play_like_escape("practice egui leave requested");
-            return;
+        match scene.practice {
+            PracticeCursorAction::Leave => {
+                self.stop_play_like_escape("practice egui leave requested");
+                return;
+            }
+            PracticeCursorAction::Start => self.start_practice_round(),
+            PracticeCursorAction::None => self.refresh_practice_preview_snapshot(),
         }
-        if output.practice_start {
-            self.start_practice_round();
-        } else {
-            self.refresh_practice_preview_snapshot();
+        for action in scene.arena {
+            self.apply_arena_ui_action(action);
         }
-        if let Some(action) = output.course_editor_action {
+        if let Some(action) = scene.course_editor {
             self.apply_course_editor_action(action);
         }
-        if let Some(action) = output.select_course_builder_action {
+        if let Some(action) = scene.course_builder {
             self.apply_select_course_builder_action(action);
         }
         self.apply_egui_video_config(window);
 
-        let apply_obs_config = output.obs_enabled_changed;
-        if output.save_app_config {
+        if settings.save_app {
             let result = self.save_app_config_now();
             if let Some(egui) = self.ui.egui.as_mut() {
                 egui.settings_save_finished(
@@ -1039,61 +1100,32 @@ impl WinitApp {
                 Err(error) => tracing::error!(%error, "failed to save app config"),
             }
         }
-        if apply_obs_config {
+        if settings.devices.sync_obs {
             self.sync_obs_controller();
         }
-        if output.check_for_update {
+        if settings.check_for_update {
             self.spawn_update_check("manual update check", true);
         }
-        if let Some(action) = output.update_dialog_action {
+        if let Some(action) = settings.update_dialog {
             self.handle_update_dialog_action(action);
         }
-        if output.request_open_delete_score_dialog {
+        if let Some(action) = scene.removal_action {
+            self.review_song_removals(action);
+        }
+        if scene.open_delete_score_dialog {
             self.open_delete_score_dialog_for_selected();
         }
-        if let Some(action) = output.delete_score_dialog_action {
+        if let Some(action) = scene.delete_score_dialog {
             self.handle_delete_score_dialog_action(action);
         }
-        if output.apply_audio_output {
+        if settings.devices.reopen_audio {
             self.reopen_audio_output();
         }
-        if let Some(pending) = output.ir_site_settings_saved {
+        if let Some(pending) = settings.ir_site_settings_saved {
             self.apply_ir_site_settings_saved(pending);
         }
-        if !output.table_fetch_urls.is_empty() {
-            self.spawn_table_fetches(output.table_fetch_urls, "egui table fetch".to_string());
-        }
-        for command in output.download_commands {
-            self.apply_download_command(command);
-        }
-        if output.merged_songs_changed || output.table_sources_changed {
-            self.reload_select_items();
-        }
-        for request in output.song_scan_requests {
-            self.spawn_song_scan_request(request);
-        }
-        if output.trigger_song_rescan || output.trigger_full_song_rescan {
-            self.load_songs_and_reload(output.trigger_full_song_rescan);
-        }
-        if let Some(request) = output.score_import_request {
-            self.import_external_scores(request);
-        }
-        if let Some(request) = output.replay_import_request {
-            self.spawn_beatoraja_replay_import(request);
-        }
-        if output.cancel_replay_import {
-            self.cancel_beatoraja_replay_import();
-        }
-        if let Some(request) = output.song_import_request {
-            self.spawn_beatoraja_song_import(request);
-        }
-        if output.cancel_song_import {
-            self.cancel_beatoraja_song_import();
-        }
-        if output.cancel_song_scan {
-            self.cancel_song_scan();
-        }
-        if output.save_profile_config {
+        self.apply_egui_library_actions(library);
+        if settings.save_profile {
             let result = self.save_profile_config_now();
             if let Some(egui) = self.ui.egui.as_mut() {
                 egui.settings_save_finished(
@@ -1106,21 +1138,61 @@ impl WinitApp {
                 Err(error) => tracing::error!(%error, "failed to save profile config"),
             }
         }
-        if output.reset_skin_config {
-            self.reset_skin_config_from_disk();
-        } else if output.skin_reload_request.any() {
-            if output.skin_reload_request.any_reload() {
-                self.skin.skin_preview.invalidate();
-            }
-            if output.skin_reload_request.offsets {
-                self.apply_profile_skin_offsets_to_active_play();
-            }
-            if output.skin_reload_request.any_reload() {
-                self.reload_skins(output.skin_reload_request);
+        match settings.skin {
+            SkinConfigAction::None => {}
+            SkinConfigAction::Reset => self.reset_skin_config_from_disk(),
+            SkinConfigAction::Apply(request) => {
+                if request.offsets {
+                    self.apply_profile_skin_offsets_to_active_play();
+                }
+                if request.any_reload() {
+                    self.skin.skin_preview.invalidate();
+                    self.reload_skins(request);
+                }
             }
         }
-        if let Some(action) = output.profile_action {
+        // Apply all edits against the profile that produced this frame before switching.
+        if let Some(action) = settings.profile_change {
             self.request_profile_change(action);
+        }
+    }
+
+    fn apply_egui_library_actions(&mut self, library: EguiLibraryActions) {
+        if !library.table_fetch_urls.is_empty() {
+            self.spawn_table_fetches(library.table_fetch_urls, "egui table fetch".to_string());
+        }
+        for command in library.downloads {
+            self.apply_download_command(command);
+        }
+        if library.refresh_select {
+            self.reload_select_items();
+        }
+        for request in library.song_scans {
+            self.spawn_song_scan_request(request);
+        }
+        if let Some(mode) = library.rescan {
+            self.load_songs_and_reload(mode == SongRescan::All);
+        }
+        if let Some(request) = library.imports.delete {
+            self.start_import_deletion(request);
+        }
+        if let Some(request) = library.imports.score {
+            self.import_external_scores(request);
+        }
+        if let Some(request) = library.imports.replay {
+            self.spawn_beatoraja_replay_import(request);
+        }
+        if library.imports.cancel_replay {
+            self.cancel_beatoraja_replay_import();
+        }
+        if let Some(request) = library.imports.songs {
+            self.spawn_beatoraja_song_import(request);
+        }
+        if library.imports.cancel_songs {
+            self.cancel_beatoraja_song_import();
+        }
+        if library.cancel_scan {
+            self.cancel_song_scan();
         }
     }
 
@@ -1360,7 +1432,7 @@ impl WinitApp {
         if pending.lane_actions.is_empty() {
             return;
         }
-        self.boot.profile_config.activate_play_mode(pending.play_config_key_mode);
+        self.boot.profile_config.activate_input_mode(pending.key_modes.input());
         apply_lane_state_to_profile(
             &mut self.boot.profile_config,
             Some(pending.lane.display_hispeed()),
@@ -1389,7 +1461,7 @@ impl WinitApp {
             return false;
         };
         let session = &active_play.running.session;
-        self.boot.profile_config.activate_play_mode(session.play_config_key_mode);
+        self.boot.profile_config.activate_input_mode(session.key_modes().input());
         apply_lane_state_to_profile(
             &mut self.boot.profile_config,
             Some(session.hispeed),
@@ -1404,9 +1476,9 @@ impl WinitApp {
             .play
             .active_play
             .as_ref()
-            .map(|active| active.running.session.play_config_key_mode)
+            .map(|active| active.running.session.key_modes().input())
             .or_else(|| {
-                self.play.pending_play_start.as_ref().map(|pending| pending.play_config_key_mode)
+                self.play.pending_play_start.as_ref().map(|pending| pending.key_modes.input())
             })
             .or_else(|| {
                 if self.detail_edit_panel_open() {
@@ -1415,17 +1487,17 @@ impl WinitApp {
                     self.selected_play_config_key_mode()
                 }
             })
-            .unwrap_or(KeyMode::K7);
+            .unwrap_or(InputKeyMode::K7);
         self.save_play_options_for_mode(key_mode, hispeed, reason);
     }
 
     pub(super) fn save_play_options_for_mode(
         &mut self,
-        key_mode: KeyMode,
+        key_mode: InputKeyMode,
         hispeed: Option<f32>,
         reason: &'static str,
     ) {
-        self.boot.profile_config.activate_play_mode(key_mode);
+        self.boot.profile_config.activate_input_mode(key_mode);
         let (hispeed, lane_state) = lane_state_for_profile_save(
             active_course_speed_locked(self.play.active_course.as_ref()),
             hispeed,
@@ -1489,6 +1561,162 @@ fn frame_idle_control_flow(fps: u32, wayland_frame_callbacks: bool) -> ControlFl
         // A compositor callback wakes winit. Poll would spin at Unlimited FPS
         // while Wayland is withholding RedrawRequested until that callback.
         ControlFlow::Wait
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[test]
+#[ignore = "creates a Winit event loop; run alone with --ignored"]
+fn select_ir_inputs_recheck_options_before_the_next_frame() {
+    use crate::config::profile_config::IrProviderConfig;
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+
+    let event_loop =
+        EventLoop::<AppUserEvent>::with_user_event().with_any_thread(true).build().unwrap();
+    let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+    let mut boot = data.boot();
+    boot.app_config.input.gamepad_enabled = false;
+    let (maintenance_tx, _) = tokio::sync::watch::channel(false);
+    let mut app = WinitApp::new(
+        boot,
+        AppOptions { viewer_play: true, ..Default::default() },
+        Instant::now(),
+        None,
+        None,
+        Arc::new(AtomicBool::new(false)),
+        event_loop.create_proxy(),
+        LogBuffer::default(),
+        maintenance_tx,
+        None,
+    )
+    .unwrap();
+    app.viewer_mode = false;
+    app.viewer_waiting = false;
+    app.ui.focused = true;
+    let mut provider = IrProviderConfig::bms_ir();
+    provider.provider_key = provider.provider.clone();
+    provider.enabled = true;
+    provider.base_url = "https://select-input.test".into();
+    provider.account_id = "123".into();
+    app.boot.profile_config.ir.primary_provider = provider.provider_key.clone();
+    app.boot.profile_config.ir.providers = vec![provider];
+    app.select.select_items = vec![SelectItem::Chart(super::tests::select_chart_row(1))];
+    app.select.selected_index = 0;
+    app.select.double_option = DoubleOption::Off;
+
+    // Only queue the first request. All following inputs precede the next frame.
+    app.update_egui_select_ir(AppSceneKind::Select);
+    assert_eq!(app.selected_ranking_sha256(), Some([1; 32]));
+    app.select.double_option = DoubleOption::Battle;
+    assert_eq!(app.selected_ranking_sha256(), None);
+    app.select.double_option = DoubleOption::Off;
+    app.boot.profile_config.play.key_mode_conversion = KeyModeConversionConfig::SevenToSix;
+    assert_eq!(app.selected_ranking_sha256(), None);
+    app.boot.profile_config.play.key_mode_conversion = KeyModeConversionConfig::Off;
+    assert!(app.open_select_ir_battle());
+    assert!(app.select.ir_battle.active);
+    assert_eq!(app.selected_ranking_sha256(), Some([1; 32]));
+    // Without an IR response the seven fixed choices still fill the whole slider.
+    app.apply_select_scroll_slider(1.0);
+    assert_eq!(app.select.ir_battle.cursor, 6);
+    app.apply_select_scroll_slider(0.0);
+    assert_eq!(app.select.ir_battle.cursor, 0);
+}
+
+#[cfg(test)]
+mod skin_settings_tests {
+    use super::*;
+    use crate::app::skin_catalog::skin_defs_from_path;
+
+    #[test]
+    fn skin_settings_classify_common_and_play_slots() {
+        let skin = SkinConfig {
+            select: "select".into(),
+            decide: "decide".into(),
+            title: "title".into(),
+            mode_select: "mode_select".into(),
+            result: "result".into(),
+            play4: "play4".into(),
+            play5: "play5".into(),
+            play6: "play6".into(),
+            play7: "play7".into(),
+            play8: "play8".into(),
+            play9: "play9".into(),
+            play10: "play10".into(),
+            play14: "play14".into(),
+            play24: "play24".into(),
+            play48: "play48".into(),
+            battle5: "battle5".into(),
+            battle7: "battle7".into(),
+            battle24: "battle24".into(),
+            course_result: "course_result".into(),
+            ..Default::default()
+        };
+        let paths = skin_settings_paths(&skin, None);
+        assert_eq!(
+            paths.each_ref().map(|(path, play, _)| (path.as_str(), *play)),
+            [
+                ("select", false),
+                ("decide", false),
+                ("title", false),
+                ("mode_select", false),
+                ("result", false),
+                ("play4", true),
+                ("play5", true),
+                ("play6", true),
+                ("play7", true),
+                ("play8", true),
+                ("play9", true),
+                ("play10", true),
+                ("play14", true),
+                ("play24", true),
+                ("play48", true),
+                ("battle5", true),
+                ("battle7", true),
+                ("battle24", true),
+                ("course_result", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn course_result_settings_only_load_declared_offsets() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("skins")).unwrap();
+        let course = root.join("skins/course.json");
+        let play = root.join("skins/play.json");
+        std::fs::write(&course, r#"{"type":15,"w":640,"h":480}"#).unwrap();
+        std::fs::write(&play, r#"{"type":0,"w":640,"h":480}"#).unwrap();
+        let app_paths = crate::paths::AppPaths::from_dirs(
+            root.to_path_buf(),
+            root.to_path_buf(),
+            root.to_path_buf(),
+            root.to_path_buf(),
+        );
+        let skin = SkinConfig {
+            course_result: course.to_string_lossy().into_owned(),
+            play7: play.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let load = |requested: &str| {
+            let (path, play, options) = skin_settings_paths(&skin, Some(requested))
+                .into_iter()
+                .find(|(path, _, _)| path == requested)
+                .unwrap();
+            skin_defs_from_path(&app_paths, &skin, &path, play, Some(&options))
+        };
+        assert!(load(&skin.course_result).offset.is_empty());
+        std::fs::write(
+            &course,
+            r#"{"type":15,"w":640,"h":480,"offset":[{"name":"Course label","id":123,"x":true}]}"#,
+        )
+        .unwrap();
+        let offsets = load(&skin.course_result).offset;
+        assert_eq!(offsets.len(), 1);
+        assert_eq!((offsets[0].id, offsets[0].name.as_str()), (123, "Course label"));
+        assert!(offsets[0].x);
+        assert!(load(&skin.play7).offset.iter().any(|offset| offset.id == 10));
     }
 }
 

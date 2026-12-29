@@ -41,11 +41,11 @@ impl WinitApp {
                 let input = &self.boot.profile_config.input;
                 visual.binding = crate::config::play::lane_binding_for_chart_with_slots(
                     input,
-                    visual.key_mode,
+                    start.key_modes.input(),
                     slots,
                 );
                 self.play.play_option_input = Some(PlayOptionInput::new(
-                    visual.key_mode,
+                    start.key_modes.input(),
                     visual.binding.clone(),
                     input,
                     slots,
@@ -81,6 +81,11 @@ impl WinitApp {
                             Ok(mut prepared) => {
                                 // The translator is built only when this session opens.
                                 prepared.session_options.gamepad_slots = slots;
+                                apply_preloaded_hs_fix(
+                                    &self.boot.profile_config,
+                                    &mut prepared.preloaded,
+                                    &mut prepared.session_options,
+                                );
                                 if let Some(diagnostic) =
                                     prepared.preloaded.chart.metadata.kaleid.diagnostics.first()
                                 {
@@ -260,9 +265,11 @@ impl WinitApp {
             return;
         };
 
+        self.publish_prepared_decide_chart(chart_id, &prepared);
+
         // Archive metadata becomes an absolute generation path in the worker.
         // Publish these images during Decide/LOAD, before audio completes.
-        let folder = chart_asset_folder(&prepared.chart)
+        let folder = chart_asset_folder(&prepared.chart, prepared.ir_source.as_deref())
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default();
         if Path::new(&prepared.chart.metadata.stage_file).is_absolute() {
@@ -283,22 +290,36 @@ impl WinitApp {
             }
         }
 
-        let pending_options = self
-            .play
-            .pending_play_start
-            .as_ref()
-            .filter(|pending| pending.chart_id == chart_id && !pending.prepared_chart_applied)
-            .map(|pending| pending.options.clone());
-        let Some(options) = pending_options else {
+        // Playのスキンが譜面より後に確定した場合も、READYと同じ時刻で表示する。
+        let playstart = self.play_skin_playstart_offset();
+        let Some(pending) =
+            self.play.pending_play_start.as_ref().filter(|p| p.chart_id == chart_id)
+        else {
             return;
         };
-        let battle_presentation = uses_battle_presentation(
-            self.key_mode_for_chart(chart_id),
-            prepared.chart.metadata.key_mode,
-            options.session_mode,
-            options.battle_target.is_some(),
-        );
+        let modes = prepared.chart.metadata.key_modes;
+        let mode_changed = pending.key_modes != modes;
+        let input_changed = pending.key_modes.input() != modes.input();
+        let skin_changed = self.play.last_play_snapshot.as_ref().is_some_and(|snapshot| {
+            !snapshot.skin_attempt.keys.matches_play(prepared.skin_attempt.keys)
+        });
+        if !mode_changed
+            && !skin_changed
+            && pending.prepared_lane_is_current(&self.boot.profile_config, playstart)
+        {
+            return;
+        }
+        let mut options = pending.options.clone();
         let app_config = self.play_session_app_config();
+        let gamepad_slots = self.play_preload_gamepad_slots(chart_id).unwrap_or_default();
+        if input_changed {
+            self.activate_play_start_key_mode(modes.input(), &mut options);
+        }
+        let refreshed = skin_changed.then(|| {
+            let attempt = self.queue_play_skin_for_chart(chart_id, &options, None, Some(&prepared));
+            self.wait_for_requested_skin(SkinKind::Play);
+            attempt
+        });
         let speed_locked = active_course_speed_locked(self.play.active_course.as_ref());
         let hashes = ChartTableHashes::from(&prepared.chart.identity);
         self.refresh_play_difficulty_tables(hashes);
@@ -306,16 +327,21 @@ impl WinitApp {
         let Some(snapshot) = &mut self.play.last_play_snapshot else {
             return;
         };
-        apply_prepared_chart_to_render_snapshot(
+        snapshot.time = playstart;
+        if let Some((attempt, best_ex_score)) = refreshed {
+            snapshot.skin_attempt.best_score_options = attempt.best_score_options;
+            snapshot.best_ex_score = best_ex_score;
+            snapshot.projected_best_ex_score = snapshot.best_ex_score.map(|_| 0);
+        }
+        let initialize =
+            mode_changed.then(|| play_session_options_from_start(&app_config, options.clone()));
+        Self::apply_prepared_play_visuals(
             snapshot,
-            &prepared.chart,
-            &prepared.render_snapshot_cache,
-            prepared.score_key.rule_mode,
-            battle_presentation,
+            &prepared,
+            &self.boot.profile_config,
+            initialize.as_ref(),
         );
         snapshot.difficulty_tables = difficulty_tables;
-        snapshot.skin_attempt.merge_known(prepared.skin_attempt);
-        apply_play_arrange_to_snapshot(snapshot, &prepared.applied_arrange);
         ResolvedTarget::apply_to_loading_snapshot(
             options.resolved_target.as_ref(),
             options.target,
@@ -325,6 +351,11 @@ impl WinitApp {
         if let Some(pending) =
             self.play.pending_play_start.as_mut().filter(|pending| pending.chart_id == chart_id)
         {
+            if let Some(input) =
+                pending.resolve_key_modes(modes, &self.boot.profile_config, gamepad_slots)
+            {
+                self.play.play_option_input = Some(input);
+            }
             pending.rebase_lane_to_prepared_chart(
                 &prepared.chart,
                 snapshot,
@@ -340,6 +371,47 @@ impl WinitApp {
             bpm_graph_segments = snapshot.bpm_graph_segments.len(),
             "published prepared chart to play skin before media completion"
         );
+        if input_changed {
+            self.sync_play_control_holds_from_pressed_controls();
+        }
+    }
+
+    /// A conditional branch can change the mode while Decide is already visible.
+    /// Update each snapshot once and request new skins only if their key properties changed.
+    fn publish_prepared_decide_chart(&mut self, chart_id: i64, prepared: &PreparedPlayChart) {
+        let Some(decide) =
+            self.play.pending_decide.as_mut().filter(|d| d.chart_id == chart_id && !d.cancel)
+        else {
+            return;
+        };
+        let snapshot = &mut decide.snapshot;
+        if matches!(snapshot.skin_attempt.keys, bmz_render::snapshot::SkinKeyState::Resolved(_)) {
+            return;
+        }
+        let changed = !snapshot.skin_attempt.keys.matches_play(prepared.skin_attempt.keys);
+        snapshot.skin_attempt.merge_known(prepared.skin_attempt);
+        snapshot.judge_rank = prepared.render_snapshot_cache.skin_chart.judge_rank;
+        snapshot.total_notes = prepared.render_snapshot_cache.player_note_count;
+        snapshot.rule_mode_index =
+            crate::skin_extension::rule_mode_index(prepared.score_key.rule_mode);
+        snapshot.ln_score_policy_index =
+            Some(crate::skin_extension::ln_score_policy_index(prepared.score_key.ln_policy));
+        let input = prepared.chart.metadata.key_modes.input();
+        let config = self.boot.profile_config.play_mode_config(input);
+        snapshot.skin_attempt.hsfix_index =
+            Some(crate::skin_extension::hsfix_index(hs_fix_option_from_profile(config.hs_fix)));
+        snapshot.note_display_duration_ms = Self::configured_note_display_duration_ms(&config);
+        if changed {
+            let options = decide.options.clone();
+            let mut updated = snapshot.clone();
+            (updated.skin_attempt, updated.best_ex_score) =
+                self.queue_play_skin_for_chart(chart_id, &options, None, Some(prepared));
+            self.reload_decide_skin_for_chart(&updated, false);
+            self.request_scene_skin(SkinKind::Decide);
+            if let Some(decide) = &mut self.play.pending_decide {
+                decide.snapshot = updated;
+            }
+        }
     }
 
     fn abort_failed_play_preload(&mut self, chart_id: i64, generation: u64, error: &str) -> bool {
@@ -387,6 +459,7 @@ impl WinitApp {
         // too, otherwise it will enter Play later with no worker left to finish.
         self.play.pending_decide = None;
         self.play.pending_play_start = None;
+        self.play.replay_retry = None;
         self.play.pre_start_rearrange_requested = false;
         self.play.active_play = None;
         self.play.play_ending = None;
@@ -498,6 +571,7 @@ impl WinitApp {
                     self.boot.profile_config.play.h_random_threshold_bpm,
                 ),
             ),
+            lr2_placement: crate::screens::play_session::Lr2PlacementMode::Auto,
             ..Default::default()
         };
         options.assist.auto_scratch |= cli_auto_scratch;
@@ -556,56 +630,53 @@ impl WinitApp {
                     .and_then(|preloaded| preloaded.session_options.resolved_target.as_ref())
                     .is_some_and(ResolvedTarget::has_adopted_score)
             });
-        let source = self
-            .play
-            .active_play
-            .as_ref()
-            .map(|active| {
+        let (score_key, target, local_best_ex_score, chart, total_notes) =
+            if let Some(active) = &self.play.active_play {
+                let session = &active.running.gameplay.session;
                 (
                     active.running.score_key,
                     active.running.target_option,
                     active.running.best_ex_score,
-                    active.running.gameplay.session.chart.metadata.kaleid.clone(),
-                    active.running.gameplay.session.chart.identity.file_md5,
-                    active
-                        .running
-                        .applied_arrange
-                        .source_key_mode
-                        .unwrap_or(active.running.gameplay.session.chart.metadata.key_mode),
+                    &session.chart,
+                    crate::ir::ranking::play_total_notes(
+                        &session.assist,
+                        active.running.applied_arrange.key_mode_conversion,
+                        session.scored_total_notes,
+                    ),
                 )
-            })
-            .or_else(|| {
-                self.play.preloaded_play_session.as_ref().map(|preloaded| {
-                    (
-                        preloaded.preloaded.score_key,
-                        preloaded.session_options.target,
-                        self.with_play_score_db(
-                            preloaded.session_options.judge_plugin.as_ref(),
-                            preloaded.preloaded.score_key,
-                            |db, key| db.best_ex_score(key).ok().flatten(),
-                        )
-                        .flatten(),
-                        preloaded.preloaded.chart.metadata.kaleid.clone(),
-                        preloaded.preloaded.chart.identity.file_md5,
-                        preloaded
-                            .preloaded
-                            .applied_arrange
-                            .source_key_mode
-                            .unwrap_or(preloaded.preloaded.chart.metadata.key_mode),
+            } else if let Some(preloaded) = &self.play.preloaded_play_session {
+                let session = &preloaded.preloaded;
+                (
+                    session.score_key,
+                    preloaded.session_options.target,
+                    self.with_play_score_db(
+                        preloaded.session_options.judge_plugin.as_ref(),
+                        session.score_key,
+                        |db, key| db.best_ex_score(key).ok().flatten(),
                     )
-                })
-            });
-        let Some((score_key, target, local_best_ex_score, provenance, chart_md5, key_mode)) =
-            source
-        else {
-            return;
-        };
+                    .flatten(),
+                    &session.chart,
+                    crate::ir::ranking::play_total_notes(
+                        &session.assist_runtime,
+                        session.applied_arrange.key_mode_conversion,
+                        session.render_snapshot_cache.player_note_count,
+                    )
+                    .filter(|_| {
+                        !preloaded
+                            .session_options
+                            .replay_player
+                            .as_ref()
+                            .is_some_and(|p| p.recorded_judge_assist)
+                    }),
+                )
+            } else {
+                return;
+            };
         let ir_blocked =
             crate::ir::provider_key::primary_provider_config(&self.boot.profile_config.ir)
                 .is_some_and(|provider| {
-                    !crate::ir::bokutachi::is_config(provider)
-                        && crate::ir::kaleid::select_ranking_block_reason(provider, &provenance)
-                            .is_some()
+                    crate::ir::kaleid::select_ranking_block_reason(provider, &chart.metadata.kaleid)
+                        .is_some()
                 });
         let context = select_ir_cache_context(
             self.boot.profile_config.play.ln_mode_policy,
@@ -613,7 +684,6 @@ impl WinitApp {
             score_key.double_option,
             score_key.rule_mode,
         );
-        let bokutachi_game = self.bokutachi_select_ranking_game(key_mode);
         // 曲を決めて読み込んでいる間（Decide / preload）だけ、プレイ用のIR一覧を全件取り始める。
         // プレイ中は新しく要求しない。判定プラグインのプレイは一覧を出さないので取らない。
         if self.play.active_play.is_none()
@@ -628,13 +698,15 @@ impl WinitApp {
                 &self.boot.profile_config.ir,
                 &self.boot.profile_paths.root_dir,
                 &context,
-                score_key.ln_policy,
-                score_key.double_option,
-                score_key.rule_mode,
                 self.play.play_preload_generation,
                 score_key.chart_sha256,
-                Some(chart_md5),
-                bokutachi_game,
+                crate::ir::ranking::BmsIrChartFilter {
+                    md5: Some(chart.identity.file_md5),
+                    total_notes,
+                    ln_policy: score_key.ln_policy,
+                    double_option: score_key.double_option,
+                    rule_mode: score_key.rule_mode,
+                },
             );
         }
         if target_adopted || ir_blocked || !target.uses_ir_ranking() {
@@ -648,8 +720,8 @@ impl WinitApp {
             score_key.double_option,
             score_key.rule_mode,
             Some(score_key.chart_sha256),
-            Some(chart_md5),
-            bokutachi_game,
+            Some(chart.identity.file_md5),
+            total_notes,
         );
         let resolved = self.select.select_ir.resolved_target_for(
             &self.boot.profile_config.ir,
@@ -668,6 +740,7 @@ impl WinitApp {
             if let Some(decide) = &mut self.play.pending_decide
                 && decide.chart_id == preloaded.chart_id
             {
+                decide.options.resolved_target = Some(resolved.clone());
                 decide.snapshot.effective_target_name = Some(resolved.display_name().to_string());
             }
         }

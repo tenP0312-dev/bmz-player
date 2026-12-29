@@ -12,7 +12,7 @@
 | BMS-IR Arena（WebSocket） | `crates/bmz-bmsir-arena`、`arena/` | 開いたときだけ | 利用者が「Arena を開く」を押すまで何も接続しない。宛先は `ensure_arena_url_allowed` が BMS-IR の origin に限る（[Arena](ARENA.md)） |
 | BMZ 公式 IR | `ir/bmz_official.rs` | 止める | クライアント生成時に BMS-IR 以外の origin を拒否（`ensure_ir_origin_allowed`）。provider 一覧からも除外 |
 | rianIR | `ir/rian_ir*` | 止める | 同上 |
-| Bokutachi | `ir/bokutachi/` | 止める | `BokutachiClient::new` で BMS-IR 以外の origin を拒否。provider 一覧からも除外（本家で後から追加された接続） |
+| Bokutachi | （削除済み） | なし | 本家が v0.5.6 までに対応を終了。古い設定は読み込み時に外す |
 | カスタム IR provider | 設定 UI・`ir login` | 止める | 一覧は BMS-IR の 1 枠のみ。追加・種別選択の UI を外し、`ir login` は BMS-IR 以外を拒否（既定も `bms-ir`） |
 | 本家のリリース確認・更新ダウンロード（GitHub `hyrorre/bmz-player`） | `update.rs` | 止める | `ONLINE_UPDATES_ENABLED = false`。確認・ダウンロードの入口で終了。手動確認は「無効」と表示 |
 | Discord Rich Presence | `discord_presence.rs` | 止める | 曲名等を Discord へ公開するため。`DISCORD_PRESENCE_ENABLED = false` |

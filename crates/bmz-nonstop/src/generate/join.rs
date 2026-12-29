@@ -212,7 +212,7 @@ fn pair_ok(
     prev: &PlayableChart,
     next: &PlayableChart,
 ) -> bool {
-    let mut probe = MixPlan::new("probe", prev.metadata.key_mode);
+    let mut probe = MixPlan::new("probe", prev.metadata.key_modes.source().raw());
     probe.tracks = vec![tp.clone(), tn.clone()];
     probe.transitions = vec![transition.clone()];
     compile(&probe, &[prev.clone(), next.clone()]).is_ok()

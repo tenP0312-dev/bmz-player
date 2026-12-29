@@ -1,4 +1,5 @@
 use super::*;
+use bmz_core::key_mode::InputKeyMode;
 
 #[cfg(target_os = "windows")]
 #[test]
@@ -43,7 +44,7 @@ fn qwilight_offset_settings_update_installed_play_without_queuing_decodes() {
     let path_label = path.to_string_lossy().to_string();
     app.boot.profile_config.skin.play7 = path_label.clone();
     app.skin.last_play_skin_signature = Some(play_skin_signature(
-        KeyMode::K7,
+        InputKeyMode::K7,
         SessionMode::Normal,
         &path_label,
         &Default::default(),
@@ -206,14 +207,14 @@ fn qwilight_saved_adjustments_reload_and_move_layout_for_each_key_mode() {
             number_values: BTreeMap::from([(bmz_render::skin::SKIN_REF_BMZ_KEY_MODE, mode)]),
             ..Default::default()
         };
-        apply_skin_offsets_to_lua_runtime_state(&mut state, offsets);
+        apply_skin_settings_to_lua_runtime_state(&mut state, offsets, &Default::default());
         state
     };
     let defaults = state_for(7, &[]);
     let adjusted = state_for(7, &saved.play7_offsets);
     let signature = |state| {
         play_skin_signature(
-            KeyMode::K7,
+            InputKeyMode::K7,
             SessionMode::Normal,
             &saved.play7,
             &BTreeMap::new(),
@@ -707,8 +708,11 @@ fn lua_runtime_offsets_keep_names_distinct_and_runtime_ids_last_wins() {
         SkinOffsetConfig { name: Some("First".to_string()), id: 42, x: 10, ..Default::default() },
         SkinOffsetConfig { name: Some("Second".to_string()), id: 42, x: 20, ..Default::default() },
     ];
-    let state =
-        lua_runtime_state_with_skin_offsets(bmz_skin::LuaLoadRuntimeState::default(), &offsets);
+    let state = lua_runtime_state_with_skin_settings(
+        bmz_skin::LuaLoadRuntimeState::default(),
+        &offsets,
+        &Default::default(),
+    );
 
     assert_eq!(state.offset_values["First"].x, 10);
     assert_eq!(state.offset_values["Second"].x, 20);
@@ -721,7 +725,7 @@ fn play_skin_signature_changes_for_each_preload_generation() {
     let files = BTreeMap::new();
     let runtime_state = bmz_skin::LuaLoadRuntimeState::default();
     let first = play_skin_signature(
-        KeyMode::K7,
+        InputKeyMode::K7,
         SessionMode::Normal,
         "play.luaskin",
         &options,
@@ -730,7 +734,7 @@ fn play_skin_signature_changes_for_each_preload_generation() {
         10,
     );
     let same_entry = play_skin_signature(
-        KeyMode::K7,
+        InputKeyMode::K7,
         SessionMode::Normal,
         "play.luaskin",
         &options,
@@ -739,7 +743,7 @@ fn play_skin_signature_changes_for_each_preload_generation() {
         10,
     );
     let next_entry = play_skin_signature(
-        KeyMode::K7,
+        InputKeyMode::K7,
         SessionMode::Normal,
         "play.luaskin",
         &options,
@@ -1178,7 +1182,7 @@ fn lr2_play_skin_candidates_prefer_the_played_key_mode_and_skip_lua() {
         ..Default::default()
     };
     assert_eq!(
-        lr2_play_skin_candidates(&catalog, KeyMode::K14),
+        lr2_play_skin_candidates(&catalog, InputKeyMode::K14),
         [
             "data:skins/A/dp.lr2skin",
             "data:skins/A/a7.lr2skin",
@@ -1186,7 +1190,7 @@ fn lr2_play_skin_candidates_prefer_the_played_key_mode_and_skip_lua() {
             "data:skins/A/battle.lr2skin"
         ]
     );
-    assert_eq!(lr2_play_skin_candidates(&catalog, KeyMode::K7)[0], "data:skins/A/a7.lr2skin");
+    assert_eq!(lr2_play_skin_candidates(&catalog, InputKeyMode::K7)[0], "data:skins/A/a7.lr2skin");
 }
 
 #[test]

@@ -1,7 +1,11 @@
 use super::*;
 
 pub fn is_rian_ir_provider(provider: &str) -> bool {
-    matches!(provider.trim().to_ascii_lowercase().as_str(), "rian-ir" | "rianir")
+    let key = provider.trim().to_ascii_lowercase();
+    matches!(key.as_str(), RIAN_IR_PROVIDER | "rianir")
+        || key.strip_prefix("rian-ir-").is_some_and(|suffix| {
+            suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
 }
 
 pub fn is_rian_ir_config(provider: &IrProviderConfig) -> bool {
@@ -45,6 +49,7 @@ pub fn body_for_rule_mode(rule_mode: RuleMode) -> &'static str {
         RuleMode::Beatoraja => "beatoraja",
         RuleMode::Lr2Oraja => "LR2oraja",
         RuleMode::Dx => "DX MODE",
+        RuleMode::Lr2 => RuleMode::Lr2.as_str(),
     }
 }
 

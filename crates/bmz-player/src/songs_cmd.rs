@@ -388,7 +388,7 @@ pub fn resolve_song_scan_target(
         if !path.exists() {
             bail!("path does not exist: {target}");
         }
-        if !path.is_dir() && !(path.is_file() && crate::chart_source::is_archive_file(path)) {
+        if !(path.is_dir() || (path.is_file() && crate::chart_source::is_archive_file(path))) {
             bail!("path is not a directory or supported archive: {target}");
         }
         return Ok(vec![PathEntry {
@@ -531,13 +531,25 @@ fn load_songs(
     let verb = if force { "Reloading" } else { "Scanning" };
     let discovery = if scan_config.use_everything { "everything" } else { "native" };
     println!("{verb} {} root(s) with {discovery} discovery...", roots.len());
-    let mut report = scan_songs(&mut library_db, &roots, &scan_config, now, force)
-        .with_context(|| format!("failed to scan song roots (force={force})"))?;
+    let mut report = crate::storage::scan::scan_before_cleanup(
+        &mut library_db,
+        &roots,
+        &scan_config,
+        now,
+        force,
+        &ScanPause::default(),
+        |_| {},
+    )
+    .with_context(|| format!("failed to scan song roots (force={force})"))?;
     let scope_start = std::time::Instant::now();
-    if target.is_none() {
-        report.summary.removed_files +=
-            library_db.reconcile_configured_song_roots(&library_roots)?;
-    } else {
+    library_db.finish_song_scan(&mut report, target.is_none().then_some(&library_roots), None)?;
+    if !report.removals.is_empty() {
+        eprintln!(
+            "Retained {} registrations. Rescan in Select to review removals.",
+            report.removals.len()
+        );
+    }
+    if target.is_some() {
         library_db.register_partial_song_roots(&roots)?;
     }
     let scope_ms = scope_start.elapsed().as_millis();

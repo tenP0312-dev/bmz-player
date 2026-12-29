@@ -49,6 +49,9 @@ pub(super) fn skin_timer_elapsed_ms(timer: Option<i32>, state: &SkinDrawState) -
         Some(1) => state.start_input_ms,
         Some(2) => state.fadeout_ms,
         Some(3) => state.failed_ms,
+        Some(id @ 240..=245) => {
+            state.judge_lane_ms[BEATORAJA_SPLIT_JUDGE_SLOTS[(id - 240) as usize]]
+        }
         Some(SKIN_TIMER_BMZ_INPUT_BASE..=SKIN_TIMER_BMZ_INPUT_LAST) => {
             state.logical_input_press_ms[(timer.unwrap() - SKIN_TIMER_BMZ_INPUT_BASE) as usize]
         }
@@ -87,9 +90,9 @@ pub(super) fn skin_timer_elapsed_ms(timer: Option<i32>, state: &SkinDrawState) -
         Some(44) => state.gauge_max_ms,
         Some(45) => state.gauge_max_2p_ms,
         Some(11) => Some(state.select_bar_elapsed_ms),
-        Some(21..=26) => (state.select_option_panel == (timer.unwrap() - 20) as u8)
+        Some(21..=27) => (state.select_option_panel == (timer.unwrap() - 20) as u8)
             .then_some(state.select_option_panel_elapsed_ms),
-        Some(31..=36) => state.select_option_panel_off_elapsed_ms[(timer.unwrap() - 31) as usize],
+        Some(31..=37) => state.select_option_panel_off_elapsed_ms[(timer.unwrap() - 31) as usize],
         Some(348..=352) => score_target_timer_elapsed_ms(timer.unwrap(), state),
         Some(46) => state.judge_ms[0],
         Some(47) => state.judge_ms[1],
@@ -112,7 +115,7 @@ pub(super) fn skin_timer_elapsed_ms(timer: Option<i32>, state: &SkinDrawState) -
         }
         Some(id) => {
             if let Some(kind) = SkinKeyProperty::for_timer(id)
-                && let Some(lane) = kind.lane(id, state.key_mode)
+                && let Some(lane) = kind.lane(id, state.layout_key_mode())
             {
                 let i = lane.index();
                 return match kind {

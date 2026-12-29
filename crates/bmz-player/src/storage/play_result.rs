@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use bmz_core::clear::ClearType;
+use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::input::{InputDeviceKind, InputKind};
 use bmz_core::replay::ReplayEvent;
 use bmz_gameplay::judge::model::JudgeAlgorithm;
@@ -10,15 +10,17 @@ use bmz_gameplay::result::PlayResult;
 use crate::config::profile_config::{ReplayConfig, ReplaySlotRule};
 use crate::ln_policy::LnScorePolicy;
 use crate::paths::ProfilePaths;
-use crate::screens::play_session::SRandomScheme;
+use crate::screens::play_session::{SRandomScheme, is_fixed_lr2_flip, is_lr2_s_random};
 use crate::select_options::{ArrangeOption, DoubleOption, DoubleOptionScoreBucket};
 
 use super::replay::{
-    ReplayFile, ReplaySizes, replay_file_name, save_replay_with_hash_and_size, saved_replay_info,
+    RecordedGaugeAutoShift, ReplayFile, ReplayInputs, ReplaySizes, replay_file_name,
+    save_replay_with_hash_and_size, saved_replay_info,
 };
 use super::score_db::{
-    CourseReplayRecord, CourseReplaySlotRecord, CourseStageReplay, ReplaySlotRecord, ScoreDatabase,
-    ScoreInsertMode, ScoreRecord, ScoreRecordMetadata,
+    CourseReplayRecord, CourseReplaySlotRecord, CourseStageReplay, Lr2BattleLayout,
+    Lr2HistoryLayout, Lr2PmsLayout, ReplaySlotRecord, ScoreDatabase, ScoreInsertMode, ScoreRecord,
+    ScoreRecordMetadata,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -41,6 +43,7 @@ pub struct StoredPlayResult {
 #[derive(Debug, Clone)]
 pub struct StorePlayResultRequest {
     pub(crate) ir_privacy: crate::ir::folder_privacy::PlayIrPrivacy,
+    pub(crate) source_key_mode: Option<bmz_core::key_mode::SourceKeyMode>,
     pub played_at: i64,
     pub playtime_seconds: u32,
     pub ln_policy: LnScorePolicy,
@@ -50,11 +53,21 @@ pub struct StorePlayResultRequest {
     pub applied_double_option: DoubleOption,
     pub random_seed: Option<i64>,
     pub gauge_option: String,
+    /// Gauge the play started with. The result gauge differs after auto-shift.
+    pub start_gauge: GaugeType,
+    pub gauge_auto_shift: RecordedGaugeAutoShift,
+    pub assist_easy_equal_damage: bool,
+    pub bmz_chart_modifiers: Option<super::replay::RecordedBmzModifiers>,
     pub rule_mode: String,
     pub assist_mask: u32,
     pub replay_events: Vec<ReplayEvent>,
+    pub late_batch_starts: Vec<usize>,
+    pub input_grace: Vec<bmz_core::replay::ReplayScorePosition>,
+    pub post_settlement_events: Vec<ReplayEvent>,
+    pub ready_holds: Vec<bmz_core::replay::ReplayReadyHold>,
     pub judge_algorithm: JudgeAlgorithm,
     pub judge_window_rates: Option<bmz_gameplay::judge::window::JudgeWindowRates>,
+    pub configured_judge_window_rates: Option<bmz_gameplay::judge::window::JudgeWindowRates>,
     pub branch_decisions: Option<Vec<bmz_core::replay::BranchDecision>>,
     pub kaleid: Option<bmz_chart::kaleid::KaleidPlayEvidence>,
     pub arrange: ArrangeOption,
@@ -68,7 +81,7 @@ pub struct StorePlayResultRequest {
     pub s_random_scheme: SRandomScheme,
     pub s_random_scheme_2p: Option<SRandomScheme>,
     pub h_random_threshold_ms: Option<u32>,
-    /// LR2 FREQ semitones the play ran at; 0 is not written to the replay.
+    /// LR2 FREQ semitones applied to the play.
     pub freq_semitones: i8,
     pub freq_audio_mode: bmz_core::freq::FreqAudioMode,
     pub arrange_pattern: Option<Vec<u8>>,
@@ -125,6 +138,63 @@ pub struct CandidateMetrics {
     pub clear_rank: u8,
 }
 
+impl StorePlayResultRequest {
+    /// Capture the resolved play, even if the player chose not to save input
+    /// replays. Do not include the display-only second side of a battle.
+    fn lr2_history_layout(&self) -> Option<Lr2HistoryLayout> {
+        use bmz_core::key_mode::SourceKeyMode;
+        let source = self.source_key_mode?;
+        let modifiers = self.bmz_chart_modifiers.filter(|m| m.active());
+        // Native nine-key tables (including mirrored copies) may have no
+        // equivalent 24-bit seed. A modified S-RANDOM needs more than the
+        // schema 54 seed and pattern to reconstruct its LN and mine placement.
+        if source == SourceKeyMode::K9
+            && (matches!(
+                self.arrange,
+                ArrangeOption::Normal | ArrangeOption::Mirror | ArrangeOption::Random
+            ) || (self.arrange == ArrangeOption::SRandom
+                && self.s_random_scheme == SRandomScheme::OpenLr2V1
+                && modifiers.is_none()))
+            && !self.arrange_2p.is_per_note()
+            && let Some(seed) = self.lr2_seed
+        {
+            return Some(Lr2HistoryLayout::Pms(Lr2PmsLayout {
+                seed,
+                pattern: self.arrange_pattern.clone(),
+            }));
+        }
+        let fixed_flip = source.is_double()
+            && is_fixed_lr2_flip(self.applied_double_option, self.arrange, self.arrange_2p);
+        if !matches!(
+            source,
+            SourceKeyMode::K5
+                | SourceKeyMode::K7
+                | SourceKeyMode::K9
+                | SourceKeyMode::K10
+                | SourceKeyMode::K14
+        ) || self.applied_double_option.is_battle()
+            || !(fixed_flip
+                || is_lr2_s_random(self.arrange)
+                || (source.is_double() && is_lr2_s_random(self.arrange_2p)))
+        {
+            return None;
+        }
+        Some(Lr2HistoryLayout::Placement(Lr2BattleLayout {
+            source_key_mode: source.raw(),
+            lr2_seed: self.lr2_seed,
+            arrange_seed: self.arrange_seed,
+            arrange_seed_2p: self.arrange_seed_2p,
+            s_random_scheme: self.s_random_scheme.as_str().into(),
+            s_random_scheme_2p: self.s_random_scheme_2p.map(|scheme| scheme.as_str().into()),
+            h_random_threshold_ms: self.h_random_threshold_ms,
+            lane_shuffle_pattern: self.arrange_pattern.clone(),
+            bms_random_choices: self.bms_random_choices.clone(),
+            bms_switch_choices: self.bms_switch_choices.clone(),
+            bmz_chart_modifiers: modifiers,
+        }))
+    }
+}
+
 pub fn store_play_result(
     score_db: &mut ScoreDatabase,
     profile_paths: &ProfilePaths,
@@ -154,6 +224,7 @@ pub fn store_play_result_with_judge_plugin(
 ) -> Result<StoredPlayResult> {
     let arrange = request.arrange;
     let arrange_2p = request.arrange_2p;
+    let freq_semitones = bmz_core::freq::clamp_freq_semitones(request.freq_semitones);
     let rule_mode = bmz_gameplay::rule::RuleMode::from_str_opt(&request.rule_mode)
         .unwrap_or(bmz_gameplay::rule::RuleMode::Beatoraja);
     let device_type = classify_replay_device_type(&request.replay_events);
@@ -161,6 +232,11 @@ pub fn store_play_result_with_judge_plugin(
     let mut pending = None;
 
     let keep_replay = request.save_replay && request.update_score && !result.autoplay;
+    let layout = if keep_replay && rule_mode == bmz_gameplay::rule::RuleMode::Lr2 {
+        request.lr2_history_layout()
+    } else {
+        None
+    };
     let (replay_path, replay_sha256, replay_sizes) = if keep_replay {
         let mut replay = ReplayFile::new_with_policy(
             result.chart_sha256,
@@ -172,11 +248,17 @@ pub fn store_play_result_with_judge_plugin(
             arrange_2p,
             request.arrange_seed,
             request.arrange_pattern,
-            request.replay_events,
+            ReplayInputs {
+                events: request.replay_events,
+                late_batch_starts: request.late_batch_starts,
+                input_grace: request.input_grace,
+                post_settlement_events: request.post_settlement_events,
+                ready_holds: request.ready_holds,
+                kaleid: request.kaleid.clone(),
+            },
         )
         .with_branch_decisions(request.branch_decisions)
         .with_judge_window_rates(request.judge_window_rates)
-        .with_kaleid_evidence(request.kaleid.clone())
         .with_randomization(
             request.arrange_seed_2p,
             request.bms_random_choices,
@@ -186,12 +268,19 @@ pub fn store_play_result_with_judge_plugin(
         .with_s_random_schemes(request.s_random_scheme, request.s_random_scheme_2p)
         .with_playback_metadata(
             request.applied_double_option,
-            result.gauge_type,
+            request.start_gauge,
             request.h_random_threshold_ms,
         )
-        .with_freq_semitones(request.freq_semitones);
+        .with_gauge_auto_shift(request.gauge_auto_shift)
+        .with_assist_easy_equal_damage(request.assist_easy_equal_damage)
+        .with_freq_semitones(freq_semitones);
         replay.freq_audio_mode = request.freq_audio_mode;
         replay.judge_plugin = judge_plugin;
+        replay.rule_mode = Some(rule_mode);
+        replay.configured_judge_window_rates = request.configured_judge_window_rates;
+        if let Some(modifiers) = request.bmz_chart_modifiers {
+            replay = replay.with_bmz_modifiers(modifiers);
+        }
         replay.lr2_seed = request.lr2_seed;
         replay.judge_algorithm = Some(request.judge_algorithm);
         if replay_config.auto_save_enabled() {
@@ -232,12 +321,14 @@ pub fn store_play_result_with_judge_plugin(
         .with_playtime_seconds(request.playtime_seconds),
     );
     record.clear_type = request.mode.stored_clear_type(result.clear_type);
+    record.freq_semitones = Some(freq_semitones);
     let score_history_id = if request.update_score {
         score_db.insert_play_score(
             &record,
             request.mode.score_insert_mode(),
             request.kaleid.as_ref(),
             &request.ir_privacy,
+            layout,
         )?
     } else {
         score_db.update_score_clear_only(&record)?;

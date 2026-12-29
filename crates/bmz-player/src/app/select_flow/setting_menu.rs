@@ -106,7 +106,7 @@ impl WinitApp {
 
     fn refresh_setting_menu(&mut self) {
         let target = self.selected_play_skin_target();
-        let (path, options, _) = target.settings_key(&self.boot.profile_config.skin);
+        let (path, options) = target.settings_key(&self.boot.profile_config.skin);
         let defs = self.skin_defs_for_path(&path, true, &options);
         let p = &self.boot.profile_config;
         let locale = p.ui.locale();
@@ -240,7 +240,7 @@ impl WinitApp {
             }
             SettingMenuItem::Skin(name) => {
                 let target = self.selected_play_skin_target();
-                let (path, options, _) = target.settings_key(&self.boot.profile_config.skin);
+                let (path, options) = target.settings_key(&self.boot.profile_config.skin);
                 let defs = self.skin_defs_for_path(&path, true, &options);
                 let Some(index) = defs.property.iter().position(|option| option.name == *name)
                 else {

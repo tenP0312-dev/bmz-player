@@ -189,14 +189,18 @@ fn simple_scroll_time_line_range_uses_visible_seconds_only() {
     use bmz_chart::timing::build_timing_map;
 
     let timing_map = build_timing_map(120.0, Vec::new());
+    let chart = chart();
     let upper_tick = timing_map.time_to_tick_f64(TimeUs(184_000_000));
     assert_eq!(
-        visible_time_line_seconds(&timing_map, 600, TimeUs(180_100_000), Some(upper_tick)),
+        visible_time_line_seconds(&chart, &timing_map, 600, TimeUs(180_100_000), Some(upper_tick)),
         181..185
     );
     // SCROLL/SPEED path keeps all candidates because negative SCROLL can make
     // past lines visible again.
-    assert_eq!(visible_time_line_seconds(&timing_map, 600, TimeUs(180_100_000), None), 1..601);
+    assert_eq!(
+        visible_time_line_seconds(&chart, &timing_map, 600, TimeUs(180_100_000), None),
+        1..601
+    );
 }
 
 #[test]
@@ -220,7 +224,8 @@ fn simple_scroll_time_line_range_handles_stop_tick_boundaries() {
             <= timing_map.time_to_tick_f64(TimeUs(1_100_000))
     );
 
-    let visible = visible_time_line_seconds(&timing_map, 5, TimeUs(0), Some(during_stop_tick));
+    let visible =
+        visible_time_line_seconds(&chart(), &timing_map, 5, TimeUs(0), Some(during_stop_tick));
     for second in 1..=5 {
         let tick = timing_map.time_to_tick_f64(TimeUs(second * 1_000_000));
         assert_eq!(visible.contains(&second), tick <= during_stop_tick);
@@ -493,7 +498,7 @@ fn judged_notes_remain_visible_until_their_scheduled_time() {
         },
     );
     assert_eq!(outcome.events.len(), 1);
-    assert_eq!(session.judge.lanes[Lane::Key1.index()].next_note_index, 1);
+    assert_eq!(session.judge.core.lanes[Lane::Key1.index()].next_note_index, 1);
 
     let before_scheduled_time = build_render_snapshot(&session, TimeUs(990_000), &[], None);
     assert_eq!(before_scheduled_time.visible_notes[Lane::Key1.index()].len(), 1);
@@ -521,7 +526,9 @@ fn note_retention_keeps_unjudged_tap_on_judge_line_until_poor() {
     assert_eq!(notes[0].processed_judge, None);
 
     let miss_time = TimeUs(
-        1_000_000_i64.saturating_add(session.judge.window_set.note.bad_slow_us).saturating_add(1),
+        1_000_000_i64
+            .saturating_add(session.judge.core.window_set.note.bad_slow_us)
+            .saturating_add(1),
     );
     let outcome = session.judge.process_misses(&session.chart, miss_time);
     assert_eq!(outcome.events.len(), 1);
@@ -611,13 +618,13 @@ fn build_render_snapshot_culls_past_and_far_future_notes() {
 #[test]
 fn build_render_snapshot_keeps_k9_missed_tap_on_judge_line_then_falls() {
     let mut chart = chart();
-    chart.metadata.key_mode = KeyMode::K9;
+    chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K9);
     chart.lane_notes[Lane::Key1.index()] = vec![tap_note(1, Lane::Key1, 0, 0)];
     let profile = ProfileConfig::new_default("default", "Default", 1);
     let mut session = build_game_session(Arc::new(chart), &profile, PlaySessionOptions::default());
     session.hispeed = 1.0;
     assert!(!session.note_retention);
-    let delay_us = session.judge.window_set.note.empty_poor_slow_us;
+    let delay_us = session.judge.core.window_set.note.empty_poor_slow_us;
     assert_eq!(delay_us, 175_000);
 
     // POOR 確定前でも、判定時刻を過ぎた未判定ノーツは判定ライン上に残る。
@@ -627,7 +634,7 @@ fn build_render_snapshot_keeps_k9_missed_tap_on_judge_line_then_falls() {
     assert_eq!(notes[0].pms_miss_fall, Some(0.0));
     assert_eq!(notes[0].y, 0.0);
 
-    session.judge.judged_notes.insert(NoteId(1), Judge::Poor);
+    session.judge.core.judged_notes.insert(NoteId(1), Judge::Poor);
     let falling = build_render_snapshot(&session, TimeUs(delay_us + 500_000), &[], None);
     let notes = &falling.visible_notes[Lane::Key1.index()];
     assert_eq!(notes.len(), 1);
@@ -647,8 +654,8 @@ fn build_render_snapshot_keeps_k7_missed_tap_only_for_dst2_skins() {
     let profile = ProfileConfig::new_default("default", "Default", 1);
     let mut session = build_game_session(Arc::new(chart), &profile, PlaySessionOptions::default());
     session.hispeed = 1.0;
-    assert_eq!(session.chart.metadata.key_mode, KeyMode::K7);
-    let delay_us = session.judge.window_set.note.empty_poor_slow_us;
+    assert_eq!(session.chart.layout_key_mode().raw(), KeyMode::K7);
+    let delay_us = session.judge.core.window_set.note.empty_poor_slow_us;
     assert!(delay_us > 100_000);
 
     let without_dst2 = build_render_snapshot(&session, TimeUs(100_000), &[], None);
@@ -658,7 +665,7 @@ fn build_render_snapshot_keeps_k7_missed_tap_only_for_dst2_skins() {
     let waiting = build_render_snapshot(&session, TimeUs(100_000), &[], None);
     assert_eq!(waiting.visible_notes[Lane::Key1.index()][0].pms_miss_fall, Some(0.0));
 
-    session.judge.judged_notes.insert(NoteId(1), Judge::Poor);
+    session.judge.core.judged_notes.insert(NoteId(1), Judge::Poor);
     let falling = build_render_snapshot(&session, TimeUs(delay_us + 500_000), &[], None);
     let notes = &falling.visible_notes[Lane::Key1.index()];
     assert_eq!(notes.len(), 1);
@@ -668,11 +675,11 @@ fn build_render_snapshot_keeps_k7_missed_tap_only_for_dst2_skins() {
 #[test]
 fn build_render_snapshot_leaves_k9_hit_notes_to_the_skin() {
     let mut chart = chart();
-    chart.metadata.key_mode = KeyMode::K9;
+    chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K9);
     let profile = ProfileConfig::new_default("default", "Default", 1);
     let mut session = build_game_session(Arc::new(chart), &profile, PlaySessionOptions::default());
     session.hispeed = 1.0;
-    session.judge.judged_notes.insert(NoteId(1), Judge::Great);
+    session.judge.core.judged_notes.insert(NoteId(1), Judge::Great);
 
     // 早押しのノーツは判定時刻まで通常の位置で渡し、DST_NOTE2 による非表示は描画側で決める。
     let early = build_render_snapshot(&session, TimeUs(990_000), &[], None);

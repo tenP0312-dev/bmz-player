@@ -1,20 +1,41 @@
 use super::super::projection::PlayfieldView;
 use super::*;
+use bmz_gameplay::replay::ReplayPress;
+
+pub(in crate::screens::play_snapshot) fn clear_visible_playfield(snapshot: &mut RenderSnapshot) {
+    for notes in snapshot.visible_notes.iter_mut() {
+        notes.clear();
+    }
+    for mines in snapshot.visible_mines.iter_mut() {
+        mines.clear();
+    }
+    for potions in snapshot.visible_potions.iter_mut() {
+        potions.clear();
+    }
+    snapshot.visible_free_zones.clear();
+    snapshot.visible_long_notes.clear();
+    snapshot.bar_lines.clear();
+    snapshot.bpm_lines.clear();
+    snapshot.stop_lines.clear();
+    snapshot.time_lines.clear();
+}
 
 pub(in crate::screens::play_snapshot) fn populate_visible_playfield(
     snapshot: &mut RenderSnapshot,
     session: &PlayfieldView<'_>,
     chart_now: TimeUs,
     cache: &PlayRenderSnapshotCache,
-    lane_render_now: TimeUs,
+    position: ScrollPosition,
 ) {
     // playstart 中は見た目の基準だけ 0 に固定し、音声時刻は負値のまま維持する。
+    let lane_render_now = position.lane_now;
     if lane_render_now.0 < 0 {
         return;
     }
-    let scroll_time = scroll_render_time(lane_render_now);
+    let scroll_time = lane_render_now;
     let reflection = session.timing_map.bpm_reflection_at(scroll_time);
     let scroll = ScrollContext {
+        chart: session.chart,
         timing_map: session.timing_map,
         render_time: scroll_time,
         hispeed: session.hispeed,
@@ -22,12 +43,12 @@ pub(in crate::screens::play_snapshot) fn populate_visible_playfield(
         lookahead_ticks: TICKS_PER_MEASURE as f64,
         scroll_integral: &cache.scroll_integral,
         reflection_tick: reflection.map(|point| point.tick.0 as f64),
-        speed: render_speed(&cache.speed_segments, session.constant_enabled, scroll_time),
+        speed: position.speed,
     };
-    let cursor_tick = scroll.cursor_tick(scroll_time);
+    let cursor_tick = position.tick;
     let tick_upper_bound = scroll.simple_tick_upper_bound(cursor_tick);
 
-    if snapshot.judge_area && !session.player_two {
+    if snapshot.judge_area && session.opponent_layout.is_none() {
         let judge_now = session.timing_map.reflected_judge_time(lane_render_now);
         snapshot.judge_area_key_y =
             judge_area_edges(&scroll, cursor_tick, judge_now, session.judge.window_set.note);
@@ -44,7 +65,10 @@ pub(in crate::screens::play_snapshot) fn populate_visible_playfield(
         tick_upper_bound,
         cache,
     );
-    if !session.player_two {
+    if session.opponent_layout.is_none() {
+        if !session.replay_presses.is_empty() {
+            populate_replay_presses(snapshot, session, &scroll, cursor_tick, tick_upper_bound);
+        }
         populate_visible_guide_lines(
             snapshot,
             session,
@@ -77,13 +101,14 @@ fn populate_visible_notes(
 ) {
     // 9KEYS は既定 skin も見逃しノーツを落とす。それ以外は skin の DST_NOTE2 がある場合だけ残す。
     let reflected = scroll.reflection_tick.is_some();
-    let keep_missed_notes =
-        !reflected && (snapshot.key_mode == KeyMode::K9 || session.missed_note_fall);
+    let keep_missed_notes = !reflected
+        && (snapshot.layout_key_mode() == bmz_core::key_mode::LayoutKeyMode::K9
+            || session.missed_note_fall);
     let note_lower_time = (!reflected && !keep_missed_notes).then_some(lane_render_now);
     let missed = keep_missed_notes.then(|| {
         cache.missed_notes.frame(lane_render_now, session.judge.window_set.note.empty_poor_slow_us)
     });
-    for &lane in session.chart.metadata.key_mode.active_lanes() {
+    for &lane in session.chart.layout_key_mode().active_lanes() {
         if scratch_notes_hidden(snapshot, session, lane) {
             continue;
         }
@@ -230,6 +255,87 @@ fn populate_visible_notes(
     }
 }
 
+fn populate_replay_presses(
+    snapshot: &mut RenderSnapshot,
+    session: &PlayfieldView<'_>,
+    scroll: &ScrollContext<'_>,
+    cursor_tick: f64,
+    tick_upper_bound: Option<f64>,
+) {
+    // The trace is sorted by press time, independent of the replay delivery
+    // order. Append it after the notes so even an exact hit has a visible rim.
+    visit_replay_presses(
+        session.replay_presses,
+        scroll,
+        cursor_tick,
+        tick_upper_bound,
+        |press, tick| {
+            if !scratch_notes_hidden(snapshot, session, press.lane)
+                && let Some(y) = scroll.visible_y_at_tick(tick, press.time, cursor_tick)
+                && let Some(alpha) = constant_object_alpha(session, scroll.render_time, press.time)
+            {
+                snapshot.visible_notes[press.lane.index()].push(VisibleNote {
+                    lane: press.lane,
+                    time: press.time,
+                    y,
+                    alpha,
+                    kind: NoteVisualKind::ReplayInput(press.judgement),
+                    processed_judge: None,
+                    pms_miss_fall: None,
+                });
+            }
+        },
+    );
+}
+
+fn visit_replay_presses(
+    presses: &[ReplayPress],
+    scroll: &ScrollContext<'_>,
+    cursor_tick: f64,
+    upper: Option<f64>,
+    mut visit: impl FnMut(&ReplayPress, f64),
+) {
+    // Expire by real time. Each negative BPM starts a new run of decreasing
+    // judgement times; a later run can be visible even when the first isn't.
+    let reflections = scroll.timing_map.bpm_reflections();
+    let mut rest = &presses[presses.partition_point(|p| p.time < scroll.render_time)..];
+    while let Some(first) = rest.first() {
+        let next = reflections.partition_point(|point| point.time <= first.time);
+        let end = reflections
+            .get(next)
+            .map_or(rest.len(), |point| rest.partition_point(|p| p.time < point.time));
+        let (mut run, after) = rest.split_at(end);
+        rest = after;
+        let anchor = reflections[..next].last();
+        let tick_at = |press: &ReplayPress| {
+            let time = anchor.map_or(press.time, |point| {
+                bmz_chart::timing::reflect_time(press.time, point.time)
+            });
+            scroll.tick_at_time(time)
+        };
+        // Only a strictly forward scroll integral yields an upper bound. With
+        // reverse SCROLL or SPEED retain the exact visibility test for every press.
+        if let Some(upper) = upper
+            && anchor.is_some()
+        {
+            run = &run[run.partition_point(|p| tick_at(p) > upper)..];
+        }
+        for press in run {
+            let tick = tick_at(press);
+            if upper.is_some_and(|upper| {
+                if anchor.is_some() {
+                    scroll.scroll_delta(cursor_tick, tick) < 0.0
+                } else {
+                    tick > upper
+                }
+            }) {
+                break;
+            }
+            visit(press, tick);
+        }
+    }
+}
+
 fn scratch_notes_hidden(
     snapshot: &RenderSnapshot,
     session: &PlayfieldView<'_>,
@@ -291,9 +397,13 @@ fn populate_visible_guide_lines(
     }
 
     let end_second = (session.chart.end_time.0.max(0) / 1_000_000).min(21_600);
-    for second in
-        visible_time_line_seconds(session.timing_map, end_second, visible_from, tick_upper_bound)
-    {
+    for second in visible_time_line_seconds(
+        session.chart,
+        session.timing_map,
+        end_second,
+        visible_from,
+        tick_upper_bound,
+    ) {
         let time = TimeUs(second.saturating_mul(1_000_000));
         let Some(alpha) = constant_object_alpha(session, scroll_time, time) else {
             continue;
@@ -336,6 +446,7 @@ fn populate_visible_long_notes(
     tick_upper_bound: Option<f64>,
 ) {
     let visible_from = scroll.visibility_start(scroll_time);
+    let mut limit = ConstantBodyLimit::new(session, scroll_time);
     for zone in &session.chart.metadata.free_zones {
         if zone.end_time < visible_from || scratch_notes_hidden(snapshot, session, zone.lane) {
             continue;
@@ -346,8 +457,11 @@ fn populate_visible_long_notes(
             zone.start_time,
             cursor_tick,
         );
-        let tail =
-            scroll.endpoint_progress(zone.end_tick, zone.end_sub_tick, zone.end_time, cursor_tick);
+        let end = (zone.end_tick, zone.end_sub_tick, zone.end_time);
+        let Some((tail, _)) = body_tail(limit.as_mut(), scroll, cursor_tick, zone.start_time, end)
+        else {
+            continue;
+        };
         if tail < 0.0 || head > 1.0 {
             continue;
         }
@@ -379,13 +493,21 @@ fn populate_visible_long_notes(
             long.start_time,
             cursor_tick,
         );
-        let tail =
-            scroll.endpoint_progress(long.end_tick, long.end_sub_tick, long.end_time, cursor_tick);
+        let end = (long.end_tick, long.end_sub_tick, long.end_time);
+        let Some((tail, tail_clipped)) =
+            body_tail(limit.as_mut(), scroll, cursor_tick, long.start_time, end)
+        else {
+            continue;
+        };
         if tail < 0.0 || head > 1.0 {
             continue;
         }
         let mode = long.mode.unwrap_or(session.chart.metadata.long_note_mode);
-        let body_state = long_body_state(session, chart_now, pair_index, long, mode);
+        let body_state = if cache.dummy_longs[pair_index] {
+            LongBodyState::Inactive
+        } else {
+            long_body_state(session, chart_now, pair_index, long, mode)
+        };
         if scroll.reflection_tick.is_some()
             && session.judge.judged_notes.contains_key(&long.start_note_id)
             && session.judge.lanes[long.lane.index()]
@@ -400,10 +522,60 @@ fn populate_visible_long_notes(
             mode,
             head_y: head.clamp(0.0, 1.0),
             tail_y: tail.clamp(0.0, 1.0),
+            tail_clipped,
             alpha,
             body_state,
         });
     }
+}
+
+/// beatoraja `LaneRenderer` stops a CONSTANT body at the boundary its notes use.
+/// LNs and BMZ free zones share it, and its position is resolved once per frame.
+struct ConstantBodyLimit {
+    time: TimeUs,
+    y: Option<f32>,
+}
+
+impl ConstantBodyLimit {
+    fn new(session: &PlayfieldView<'_>, render_now: TimeUs) -> Option<Self> {
+        session
+            .constant_enabled
+            .then(|| Self { time: constant_boundary(session, render_now), y: None })
+    }
+}
+
+/// Tail progress and whether CONSTANT cut the body before its actual end.
+/// The position alone cannot distinguish a clipped end during a STOP or slow scroll.
+/// Even during a positive fade the body has no drawable length yet.
+fn body_tail(
+    limit: Option<&mut ConstantBodyLimit>,
+    scroll: &ScrollContext<'_>,
+    cursor_tick: f64,
+    start: TimeUs,
+    (end_tick, end_sub_tick, end): (ChartTick, u32, TimeUs),
+) -> Option<(f32, bool)> {
+    let endpoint = || (scroll.endpoint_progress(end_tick, end_sub_tick, end, cursor_tick), false);
+    let Some(limit) = limit else {
+        return Some(endpoint());
+    };
+    if limit.time <= start {
+        return None;
+    }
+    if limit.time >= end {
+        return Some(endpoint());
+    }
+    let time = limit.time;
+    let y = *limit.y.get_or_insert_with(|| {
+        let tick = scroll.tick_at_time(time);
+        scroll.progress_from_delta(scroll.scroll_delta(cursor_tick, tick))
+    });
+    Some((y, true))
+}
+
+fn constant_boundary(session: &PlayfieldView<'_>, render_now: TimeUs) -> TimeUs {
+    let duration_ms =
+        crate::config::play::duration_ms_from_green_number(session.target_green_number.max(1));
+    TimeUs(render_now.0.saturating_add(i64::from(duration_ms) * 1_000))
 }
 
 pub(super) fn constant_object_alpha(
@@ -414,10 +586,7 @@ pub(super) fn constant_object_alpha(
     if !session.constant_enabled {
         return Some(1.0);
     }
-    let duration_ms =
-        crate::config::play::duration_ms_from_green_number(session.target_green_number.max(1));
-    let target = render_now.0.saturating_add(i64::from(duration_ms).saturating_mul(1_000));
-    let difference = object_time.0.saturating_sub(target);
+    let difference = object_time.0.saturating_sub(constant_boundary(session, render_now).0);
     let fade_us = i64::from(session.constant_fade_ms).saturating_mul(1_000);
     if fade_us >= 0 {
         if difference < 0 {
@@ -443,9 +612,6 @@ fn long_body_state(
     long: &bmz_chart::model::LongNotePair,
     mode: LongNoteMode,
 ) -> LongBodyState {
-    if session.chart.is_dummy_long(long) {
-        return LongBodyState::Inactive;
-    }
     let lane_index = long.lane.index();
     if mode == LongNoteMode::Hln {
         return match session.judge.hln_bodies.iter().find(|body| {
@@ -473,6 +639,73 @@ fn long_body_state(
         if timer.inclease { LongBodyState::HcnActive } else { LongBodyState::HcnDamage }
     } else {
         LongBodyState::Inactive
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn replay_press_candidates_match_a_full_scan_before_and_after_bpm_reflections() {
+    use bmz_chart::model::TimingEvent;
+
+    // Twenty minutes at 100 presses/s. After a reflection even an input at the
+    // very end can share a visible position with one near the beginning.
+    let presses: Vec<_> = (0..=120_000)
+        .map(|i| ReplayPress { lane: Lane::Key1, time: TimeUs(i * 10_000), judgement: None })
+        .collect();
+    let reflections = [600, 900].map(|second| TimingEvent {
+        tick: ChartTick(second * 1_920),
+        sub_tick: 0,
+        time: TimeUs(second as i64 * 1_000_000),
+        kind: TimingEventKind::BpmReflection,
+    });
+    let forward = ScrollIntegralCache::from_segments([]);
+    let reverse = ScrollIntegralCache::from_segments([(1_152_000.0, -1.0)]);
+    let chart = crate::screens::play_snapshot::tests::chart();
+    for (count, render_time, integral) in [
+        (0, 0, &forward),
+        (1, 0, &forward),
+        (2, 450_000_000, &forward),
+        (2, 599_990_000, &forward),
+        (2, 600_000_000, &forward),
+        (2, 700_000_000, &forward),
+        (2, 900_000_000, &forward),
+        (2, 910_000_000, &reverse),
+    ] {
+        let map = TimingMap::from_chart_timing_events(120.0, &reflections[..count]);
+        let render_time = TimeUs(render_time);
+        let scroll = ScrollContext {
+            chart: &chart,
+            timing_map: &map,
+            render_time,
+            hispeed: 4.0,
+            visible_lane_fraction: 1.0,
+            lookahead_ticks: f64::from(TICKS_PER_MEASURE),
+            scroll_integral: integral,
+            reflection_tick: map.bpm_reflection_at(render_time).map(|point| point.tick.0 as f64),
+            speed: 1.0,
+        };
+        let cursor = map.time_to_tick_f64(render_time);
+        let expected: Vec<_> = presses
+            .iter()
+            .filter(|p| p.time >= render_time)
+            .filter_map(|p| {
+                let tick = map.time_to_tick_f64(map.reflected_judge_time(p.time));
+                Some((p.time, scroll.visible_y_at_tick(tick, p.time, cursor)?))
+            })
+            .collect();
+        let mut actual = Vec::new();
+        let mut candidates = 0;
+        let upper = scroll.simple_tick_upper_bound(cursor);
+        visit_replay_presses(&presses, &scroll, cursor, upper, |p, tick| {
+            candidates += 1;
+            if let Some(y) = scroll.visible_y_at_tick(tick, p.time, cursor) {
+                actual.push((p.time, y));
+            }
+        });
+        assert_eq!(actual, expected, "{count} reflections, {render_time:?}");
+        if render_time == TimeUs(0) {
+            assert_eq!(candidates, if count == 0 { 51 } else { 102 });
+        }
     }
 }
 

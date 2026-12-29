@@ -11,7 +11,7 @@ use bmz_chart::import::{BmsRandomSource, ImportResult};
 use bmz_nonstop::{CompiledMix, Issue, MixPlan};
 
 use super::preload::{
-    TransformedPlayChart, build_audio_engine_for_chart_with_progress,
+    LegacySource, TransformedPlayChart, build_audio_engine_for_chart_with_progress,
     load_source_chart_import_with_random, prepare_preloaded_play_audio, transform_chart_for_play,
 };
 use super::*;
@@ -123,6 +123,7 @@ pub fn load_nonstop_mix(
     plan: &MixPlan,
     options: &PlaySessionOptions,
     on_progress: impl FnMut(usize, usize),
+    cancelled: impl Fn() -> bool + Sync,
 ) -> Result<LoadedNonstopMix, NonstopLoadError> {
     let problems = nonstop_option_problems(options);
     if !problems.is_empty() {
@@ -177,18 +178,21 @@ pub fn load_nonstop_mix(
         },
         &options,
         false,
+        LegacySource::NotLegacy,
     );
 
-    let (mut audio, sample_report) =
-        build_audio_engine_for_chart_with_progress(&chart, options.sample_rate, on_progress)
-            .map_err(|e| NonstopLoadError::Audio(format!("{e:#}")))?;
+    let (mut audio, sample_report) = build_audio_engine_for_chart_with_progress(
+        &chart,
+        options.sample_rate,
+        on_progress,
+        cancelled,
+    )
+    .map_err(|e| NonstopLoadError::Audio(format!("{e:#}")))?;
     audio.set_mix_tracks(compiled.sound_ranges());
 
     let skin_attempt = bmz_render::snapshot::SkinAttemptState {
-        source_key_mode: Some(plan.key_mode),
-        effective_key_mode: Some(chart.metadata.key_mode),
         has_bga: Some(chart.metadata.has_bga),
-        ..Default::default()
+        ..bmz_render::snapshot::SkinAttemptState::resolved(chart.metadata.key_modes)
     };
     let chart_length_ms = u64::try_from(compiled.layout.total_ms()).unwrap_or_default();
     let chart = Arc::new(chart);
@@ -397,7 +401,7 @@ mod tests {
 
         let options =
             PlaySessionOptions { autoplay: true, sample_rate: 48_000, ..Default::default() };
-        let loaded = load_nonstop_mix(&db, &plan, &options, |_, _| {}).unwrap();
+        let loaded = load_nonstop_mix(&db, &plan, &options, |_, _| {}, || false).unwrap();
         assert!(loaded.preloaded.score_save_disabled);
         assert!(loaded.play.compiled.warnings.is_empty());
         let profile = ProfileConfig::new_default("default", "Default", 1);
@@ -531,6 +535,7 @@ mod tests {
             session.scored_total_notes,
             session.state,
             false,
+            session.rule_mode,
         );
         let manual = nonstop_record(
             &plan,
@@ -568,11 +573,12 @@ mod tests {
         let mut plan = MixPlan::new("x", KeyMode::K7);
         plan.tracks.push(MixTrack::new("ab".repeat(32)));
 
-        let missing = load_nonstop_mix(&db, &plan, &PlaySessionOptions::default(), |_, _| {});
+        let missing =
+            load_nonstop_mix(&db, &plan, &PlaySessionOptions::default(), |_, _| {}, || false);
         assert!(matches!(missing, Err(NonstopLoadError::MissingChart { track: 0, .. })));
 
         let options = PlaySessionOptions { playback_rate_percent: 150, ..Default::default() };
-        let blocked = load_nonstop_mix(&db, &plan, &options, |_, _| {});
+        let blocked = load_nonstop_mix(&db, &plan, &options, |_, _| {}, || false);
         assert!(
             matches!(blocked, Err(NonstopLoadError::UnsupportedOptions(names)) if names == ["FREQ"])
         );

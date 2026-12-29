@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use bmz_chart::model::{NoteKind, PlayableChart};
 use bmz_core::ids::NoteId;
 use bmz_core::input::{InputDeviceKind, InputEvent, InputKind, InputSource, ScratchDirection};
@@ -10,6 +12,12 @@ pub struct AutoplayController {
     lanes: [bool; LANE_COUNT],
     next_scratch_direction: [ScratchDirection; LANE_COUNT],
     held_scratches: Vec<(Lane, NoteId, Option<ScratchDirection>)>,
+    /// The position a seek resumed at. A note before it that is stored after the cursor (notes
+    /// less than a millisecond apart can be stored out of time order) is never played.
+    not_before: Option<TimeUs>,
+    /// Notes already walked before a branch that the replacing chart stores at or after the
+    /// cursor. They are skipped once and never played again. Empty outside that case.
+    played: HashSet<NoteId>,
 }
 
 impl Default for AutoplayController {
@@ -19,8 +27,21 @@ impl Default for AutoplayController {
             lanes: [true; LANE_COUNT],
             next_scratch_direction: [ScratchDirection::Down; LANE_COUNT],
             held_scratches: Vec::new(),
+            not_before: None,
+            played: HashSet::new(),
         }
     }
+}
+
+/// An AUTO input with the note it plays, for the LR2 poll.
+#[derive(Debug, Clone, Copy)]
+pub struct AutoEdge {
+    pub input: InputEvent,
+    pub note_id: NoteId,
+    /// The first poll time at which the note is pressed. A note stored after one that is
+    /// later in time waits for it, as it does in OpenLR2's lane cursor, so this is the
+    /// latest time up to the note in its lane's storage order.
+    pub due: TimeUs,
 }
 
 impl AutoplayController {
@@ -45,41 +66,57 @@ impl AutoplayController {
     }
 
     pub fn poll_until(&mut self, chart: &PlayableChart, now: TimeUs) -> Vec<InputEvent> {
+        self.poll_edges_until(chart, now).into_iter().map(|edge| edge.input).collect()
+    }
+
+    /// `poll_until` with the note of each input. A lane's inputs come in the order its notes
+    /// are stored, which is not their time order when the notes are less than a millisecond
+    /// apart (OpenLR2 stores them by their truncated milliseconds).
+    pub fn poll_edges_until(&mut self, chart: &PlayableChart, now: TimeUs) -> Vec<AutoEdge> {
         let mut out = Vec::new();
-        for &lane in chart.metadata.key_mode.active_lanes() {
+        for &lane in chart.layout_key_mode().active_lanes() {
             if !self.is_lane_enabled(lane) {
                 continue;
             }
             let lane_index = lane.index();
             let notes = chart.notes_for_lane(lane);
+            let mut due = TimeUs(i64::MIN);
             while let Some(note) = notes.get(self.next_note_index[lane_index]) {
                 if note.time > now {
                     break;
                 }
                 self.next_note_index[lane_index] += 1;
+                if !self.played.is_empty() && self.played.remove(&note.id) {
+                    continue;
+                }
+                if self.not_before.is_some_and(|start| note.time < start) {
+                    continue;
+                }
+                due = due.max(note.time);
+                let edge = |input| AutoEdge { input, note_id: note.id, due };
                 match note.kind {
                     NoteKind::Tap | NoteKind::LongStart => {
                         let scratch_direction = self.next_scratch_direction(lane);
                         if note.kind == NoteKind::LongStart && scratch_direction.is_some() {
                             self.held_scratches.push((lane, note.id, scratch_direction));
                         }
-                        out.push(InputEvent {
+                        out.push(edge(InputEvent {
                             lane,
                             kind: InputKind::Press,
                             time: note.time,
                             source: InputSource::Auto,
                             device_kind: InputDeviceKind::Keyboard,
                             scratch_direction,
-                        });
+                        }));
                     }
-                    NoteKind::LongEnd => out.push(InputEvent {
+                    NoteKind::LongEnd => out.push(edge(InputEvent {
                         lane,
                         kind: InputKind::Release,
                         time: note.time,
                         source: InputSource::Auto,
                         device_kind: InputDeviceKind::Keyboard,
                         scratch_direction: self.release_scratch(chart, lane, note.id),
-                    }),
+                    })),
                     NoteKind::Invisible
                     | NoteKind::Mine
                     | NoteKind::Potion
@@ -110,15 +147,31 @@ impl AutoplayController {
                 self.held_scratches.push((pair.lane, pair.start_note_id, None));
             }
         }
-        self.resume_at(chart, start_time);
+        self.played.clear();
+        self.not_before = Some(start_time);
+        for &lane in chart.layout_key_mode().active_lanes() {
+            self.next_note_index[lane.index()] =
+                chart.first_note_index_at_or_after(lane, start_time);
+        }
     }
 
-    /// A conditional branch moves the cursors but retains already played heads.
-    pub(crate) fn resume_at(&mut self, chart: &PlayableChart, start_time: TimeUs) {
-        for &lane in chart.metadata.key_mode.active_lanes() {
-            self.next_note_index[lane.index()] =
-                chart.notes_for_lane(lane).partition_point(|note| note.time < start_time);
+    /// A conditional branch replaced `old` with `new`. Each lane continues after the notes it has
+    /// already walked, found by ID. `not_before`, the held scratches and the scratch direction are
+    /// kept.
+    pub(crate) fn rebind_chart(&mut self, old: &PlayableChart, new: &PlayableChart) {
+        let mut carried = HashSet::new();
+        for lane in Lane::ALL {
+            let index = lane.index();
+            let old_notes = old.notes_for_lane(lane);
+            let walked = self.next_note_index[index].min(old_notes.len());
+            let mut done: HashSet<NoteId> = old_notes[..walked].iter().map(|n| n.id).collect();
+            done.extend(old_notes.iter().map(|n| n.id).filter(|id| self.played.contains(id)));
+            let new_notes = new.notes_for_lane(lane);
+            let cursor = new_notes.iter().take_while(|n| done.contains(&n.id)).count();
+            carried.extend(new_notes[cursor..].iter().map(|n| n.id).filter(|id| done.contains(id)));
+            self.next_note_index[index] = cursor;
         }
+        self.played = carried;
     }
 
     fn release_scratch(
@@ -234,6 +287,119 @@ mod tests {
 
         assert_eq!(inputs.len(), 1);
         assert_eq!(inputs[0].time, TimeUs(2_000_000));
+    }
+
+    /// A note stored behind the resume cursor that lies before the seek position is not played
+    /// (and does not flip the scratch direction); the note at the position is played once.
+    #[test]
+    fn autoplay_seek_does_not_play_a_past_note_stored_after_the_cursor() {
+        let chart =
+            chart_with_scratch_taps([TimeUs(2_002_000), TimeUs(2_002_250), TimeUs(2_001_500)]);
+        for (seek, expected) in [
+            (
+                2_002_000,
+                vec![(2_002_000, ScratchDirection::Down), (2_002_250, ScratchDirection::Up)],
+            ),
+            (
+                2_001_000,
+                vec![
+                    (2_002_000, ScratchDirection::Down),
+                    (2_002_250, ScratchDirection::Up),
+                    (2_001_500, ScratchDirection::Down),
+                ],
+            ),
+            (2_002_100, vec![(2_002_250, ScratchDirection::Down)]),
+        ] {
+            let mut autoplay = AutoplayController::default();
+            autoplay.skip_before(&chart, TimeUs(seek));
+            let edges = autoplay.poll_edges_until(&chart, TimeUs(2_003_000));
+            let got: Vec<_> = edges
+                .iter()
+                .map(|edge| (edge.input.time.0, edge.input.scratch_direction.unwrap()))
+                .collect();
+            assert_eq!(got, expected, "seek {seek}");
+        }
+    }
+
+    /// A branch between the polls keeps a note that the lane stores behind a later one and that
+    /// AUTO has not pressed yet.
+    #[test]
+    fn autoplay_branch_keeps_an_unplayed_note_stored_behind_a_later_one() {
+        let chart = chart_with_scratch_taps([
+            TimeUs(2_002_000),
+            TimeUs(2_002_250),
+            TimeUs(2_001_500),
+            TimeUs(2_004_000),
+        ]);
+        let mut autoplay = AutoplayController::default();
+        assert!(autoplay.poll_edges_until(&chart, TimeUs(2_001_799)).is_empty());
+        autoplay.rebind_chart(&chart, &chart);
+        let edges = autoplay.poll_edges_until(&chart, TimeUs(2_005_000));
+        let got: Vec<_> = edges
+            .iter()
+            .map(|e| (e.input.time.0, e.due.0, e.input.scratch_direction.unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (2_002_000, 2_002_000, ScratchDirection::Down),
+                (2_002_250, 2_002_250, ScratchDirection::Up),
+                (2_001_500, 2_002_250, ScratchDirection::Down),
+                (2_004_000, 2_004_000, ScratchDirection::Up),
+            ]
+        );
+    }
+
+    /// A note AUTO has pressed is not pressed again after a branch.
+    #[test]
+    fn autoplay_branch_does_not_replay_a_played_note() {
+        let chart = chart_with_scratch_taps([
+            TimeUs(2_002_000),
+            TimeUs(2_002_250),
+            TimeUs(2_001_500),
+            TimeUs(2_004_000),
+        ]);
+        let mut autoplay = AutoplayController::default();
+        let first = autoplay.poll_edges_until(&chart, TimeUs(2_002_100));
+        assert_eq!(first.iter().map(|e| e.input.time.0).collect::<Vec<_>>(), [2_002_000]);
+        autoplay.rebind_chart(&chart, &chart);
+        let rest = autoplay.poll_edges_until(&chart, TimeUs(2_005_000));
+        assert_eq!(
+            rest.iter().map(|e| e.input.time.0).collect::<Vec<_>>(),
+            [2_002_250, 2_001_500, 2_004_000]
+        );
+    }
+
+    /// A played note that the replacing chart stores behind a new one is skipped once.
+    #[test]
+    fn autoplay_branch_skips_a_played_note_the_new_chart_stores_later() {
+        let old = chart_with_scratch_taps([TimeUs(1_500_300)]);
+        let mut new = chart_with_scratch_taps([TimeUs(1_500_700), TimeUs(1_500_300)]);
+        let notes = &mut new.lane_notes[Lane::Scratch.index()];
+        notes[0].id = NoteId(2);
+        notes[1].id = NoteId(1);
+        let mut autoplay = AutoplayController::default();
+        let edges = autoplay.poll_edges_until(&old, TimeUs(1_500_599));
+        assert_eq!(edges.len(), 1);
+        autoplay.rebind_chart(&old, &new);
+        let edges = autoplay.poll_edges_until(&new, TimeUs(1_501_000));
+        assert_eq!(edges.iter().map(|e| e.note_id).collect::<Vec<_>>(), [NoteId(2)]);
+        autoplay.rebind_chart(&new, &new);
+        assert!(autoplay.poll_edges_until(&new, TimeUs(1_502_000)).is_empty());
+    }
+
+    /// A branch after a seek keeps the seek position: the past note stays unplayed.
+    #[test]
+    fn autoplay_branch_keeps_the_seek_position() {
+        let chart =
+            chart_with_scratch_taps([TimeUs(2_002_000), TimeUs(2_002_250), TimeUs(2_001_500)]);
+        let mut autoplay = AutoplayController::default();
+        autoplay.skip_before(&chart, TimeUs(2_002_100));
+        autoplay.rebind_chart(&chart, &chart);
+        let edges = autoplay.poll_edges_until(&chart, TimeUs(2_003_000));
+        let got: Vec<_> =
+            edges.iter().map(|e| (e.input.time.0, e.input.scratch_direction.unwrap())).collect();
+        assert_eq!(got, [(2_002_250, ScratchDirection::Down)]);
     }
 
     fn chart_with_scratch_taps<const N: usize>(times: [TimeUs; N]) -> PlayableChart {

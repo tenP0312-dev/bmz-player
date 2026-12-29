@@ -559,13 +559,8 @@ pub(super) fn lua_main_state_text_values(
     if draw_state.front.is_some() {
         refs.extend(SKIN_TEXT_BMZ_FRONT_VERSION..=SKIN_TEXT_BMZ_FRONT_ITEM_STATUS_LAST);
     }
-    for (lane, score) in Lane::ALL
-        .iter()
-        .copied()
-        .zip(draw_state.result_lane_scores.iter())
-        .take(draw_state.key_mode.pattern_len())
-    {
-        if score.is_some() {
+    for &lane in draw_state.skin_attempt.keys.input_key_mode().active_lanes() {
+        if draw_state.result_lane_scores[lane.index()].is_some() {
             refs.push(SkinLaneValue::Rank.id(lane));
             refs.push(SkinLaneValue::ExRate.id(lane));
         }
@@ -589,7 +584,9 @@ pub(super) fn lua_main_state_text_values(
 }
 
 fn rule_mode_label(index: usize) -> &'static str {
-    bmz_gameplay::rule::RuleMode::ALL.get(index).map_or("", |rule| rule.display_name())
+    use bmz_gameplay::rule::RuleMode;
+    // RuleMode::ALL keeps the skin's rule indices, including LR2 (3).
+    RuleMode::ALL.get(index).copied().map_or("", RuleMode::display_name)
 }
 
 /// BMZ has no per-chart rule fallback or separate native scoring scale.
@@ -698,6 +695,10 @@ pub fn lua_main_state_number(ref_id: i32, state: &SkinDrawState) -> i64 {
 
 /// 通常の数値描画では非表示のまま、Luaと数値式にはbeatoraja互換の欠損値を渡す。
 pub(in crate::skin) fn lua_missing_number(ref_id: i32, state: &SkinDrawState) -> Option<i64> {
+    // ScoreDataProperty initializes BEST_RATE to zero, even without ScoreData.
+    if matches!(ref_id, 183 | 184) {
+        return Some(0);
+    }
     if matches!(ref_id, 1163 | 1164)
         && state.select_screen
         && state.select_row_kind == SelectRowKind::Song
@@ -706,7 +707,8 @@ pub(in crate::skin) fn lua_missing_number(ref_id: i32, state: &SkinDrawState) ->
         // beatorajaでは難易度表の未所持譜面にも譜面情報があり、譜面長の初期値は0。
         return Some(0);
     }
-    (matches!(ref_id, 243..=249 | 380..=399 | 1163 | 1164)
+    (matches!(ref_id, 85..=89 | 102 | 103 | 115 | 116 | 122 | 123 | 135 | 136 | 155..=158 | 285..=289)
+        || matches!(ref_id, 243..=249 | 380..=400 | 528..=533 | 1163 | 1164)
         || (SKIN_NUMBER_CHART_RADAR_FIRST..=SKIN_NUMBER_CHART_RADAR_LAST).contains(&ref_id)
         || matches!(
             SkinLaneValue::decode(ref_id),

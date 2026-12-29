@@ -1,3 +1,4 @@
+pub mod audio_mixer;
 pub mod chart;
 pub mod clear;
 pub mod course;
@@ -5,6 +6,7 @@ pub mod freq;
 pub mod ids;
 pub mod input;
 pub mod judge;
+pub mod key_mode;
 pub mod lane;
 pub mod latency;
 pub mod replay;

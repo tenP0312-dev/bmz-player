@@ -7,7 +7,26 @@ fn menu_collapse_id() -> egui::Id {
     egui::Id::new(MENU_WINDOW_ID).with("collapsing")
 }
 
+impl EguiLayer {
+    #[cfg(all(test, windows))]
+    pub(crate) fn open_import_tab_for_test(&mut self, replay: bool) {
+        self.open_advanced_settings();
+        let mut navigation = SettingsNavigation::load(&self.ctx);
+        navigation.page = SettingsPage::Import;
+        navigation.subpages[SettingsPage::Import as usize] = usize::from(replay);
+        navigation.store(&self.ctx);
+    }
+
+    pub(crate) fn video_export_visible(&self) -> bool {
+        self.visible
+            && SettingsNavigation::load(&self.ctx).page == SettingsPage::VideoExport
+            && egui::collapsing_header::CollapsingState::load(&self.ctx, menu_collapse_id())
+                .is_none_or(|state| state.is_open())
+    }
+}
+
 pub(super) fn open_menu_window(ctx: &egui::Context, visible: &mut bool) {
+    PlayModeTab::reset(ctx);
     *visible = true;
     let id = menu_collapse_id();
     if let Some(mut collapse) = egui::collapsing_header::CollapsingState::load(ctx, id) {
@@ -46,6 +65,8 @@ pub(super) enum SettingsPage {
     RandomTrainer,
     VideoExport,
     Debug,
+    /// 開発用の接続先を指定して起動したときだけ一覧に出す。
+    Arena,
 }
 
 impl SettingsPage {
@@ -71,6 +92,7 @@ impl SettingsPage {
             | Self::NonstopEditor
             | Self::RandomTrainer
             | Self::VideoExport
+            | Self::Arena
             | Self::Debug => return None,
         })
     }
@@ -118,6 +140,7 @@ impl SettingsPage {
                 | Self::RandomTrainer
                 | Self::VideoExport
                 | Self::Debug
+                | Self::Arena
         )
     }
 
@@ -129,11 +152,11 @@ impl SettingsPage {
     /// 入力をその場で保存するページ。コース作成とノンストップミックスは「保存」で保存するので、
     /// 自動保存の案内を出さない。
     fn saves_automatically(self) -> bool {
-        !matches!(self, Self::CourseEditor | Self::NonstopEditor)
+        !matches!(self, Self::CourseEditor | Self::NonstopEditor | Self::Arena)
     }
 
     /// 「ツール」の中で切り替えるページ（左から順）。
-    pub(super) const TOOLS: [Self; 7] = [
+    pub(super) const TOOLS: [Self; 8] = [
         Self::Downloads,
         Self::SongMerge,
         Self::RandomTrainer,
@@ -141,11 +164,12 @@ impl SettingsPage {
         Self::NonstopEditor,
         Self::VideoExport,
         Self::Debug,
+        Self::Arena,
     ];
 
     /// 全ページ（左の列の順）。ライセンスは列の下に固定して別に出し、
     /// ツールのページ（[`Self::TOOLS`]）は「ツール」1つにまとめて出す。
-    pub(super) const ENTRIES: [Self; 20] = [
+    pub(super) const ENTRIES: [Self; 21] = [
         Self::Play,
         Self::HispeedLane,
         Self::Video,
@@ -165,6 +189,7 @@ impl SettingsPage {
         Self::CourseEditor,
         Self::NonstopEditor,
         Self::VideoExport,
+        Self::Arena,
         Self::Debug,
     ];
 
@@ -182,6 +207,7 @@ impl SettingsPage {
             Self::NonstopEditor => "menu-nonstop-editor",
             Self::RandomTrainer => "menu-random-trainer",
             Self::VideoExport => "chart-tools-export",
+            Self::Arena => "settings-nav-arena",
             Self::Debug => "menu-debug",
             _ => unreachable!("tab pages are labelled by their tab"),
         })
@@ -193,6 +219,18 @@ pub(super) struct SettingsNavigation {
     pub(super) page: SettingsPage,
     /// 最後に開いたツール。左の列の「ツール」を選んだときに開く。
     last_tool: Option<SettingsPage>,
+    /// アリーナのページを一覧に出すか。
+    pub(super) arena: bool,
+}
+
+impl SettingsNavigation {
+    pub(super) fn show_arena(ctx: &egui::Context, show: bool) {
+        let mut navigation = Self::load(ctx);
+        if navigation.arena != show {
+            navigation.arena = show;
+            navigation.store(ctx);
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -424,6 +462,10 @@ impl SettingsNavigation {
         state.store(ctx);
     }
 
+    pub(super) fn score_import_selected(&self) -> bool {
+        self.page == SettingsPage::Songs
+    }
+
     pub(super) fn accepts_key_capture(&self) -> bool {
         self.page == SettingsPage::KeyConfig
     }
@@ -612,6 +654,11 @@ pub(super) fn build_menu_window_as(
         ui.label(format!("{}: {profile_name}", tr!(text, "settings-nav-profile")));
         ui.separator();
         let mut navigation = SettingsNavigation::load(ctx);
+        if !navigation.arena && navigation.page == SettingsPage::Arena {
+            navigation.page = SettingsPage::General;
+        }
+        let arena = navigation.arena;
+        let listed = |page: SettingsPage| arena || page != SettingsPage::Arena;
         let body_height = (ui.available_height() - 60.0).max(40.0);
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), body_height),
@@ -631,7 +678,10 @@ pub(super) fn build_menu_window_as(
                                 .show(ui, |ui| {
                                     ui.set_width(160.0);
                                     for page in SettingsPage::ENTRIES {
-                                        if page == SettingsPage::Licenses || page.is_tool() {
+                                        if page == SettingsPage::Licenses
+                                            || page.is_tool()
+                                            || !listed(page)
+                                        {
                                             continue;
                                         }
                                         let label = page.label(text);
@@ -689,6 +739,9 @@ pub(super) fn build_menu_window_as(
                         if navigation.page.is_tool() {
                             ui.horizontal_wrapped(|ui| {
                                 for page in SettingsPage::TOOLS {
+                                    if !listed(page) {
+                                        continue;
+                                    }
                                     let label = page.label(text);
                                     ui.selectable_value(&mut navigation.page, page, label);
                                 }
@@ -1308,7 +1361,12 @@ mod tests {
             frame(Vec::new()).1
         };
         let tool_labels: Vec<_> =
-            SettingsPage::TOOLS.into_iter().map(|page| page.label(text)).collect();
+            // アリーナは、部屋を使えるときだけ出る。
+            SettingsPage::TOOLS
+                .into_iter()
+                .filter(|page| *page != SettingsPage::Arena)
+                .map(|page| page.label(text))
+                .collect();
 
         // ツール以外のページでは、ツールのページ名は出ない。
         frame(Vec::new());
@@ -1413,43 +1471,26 @@ mod tests {
             let mut texts = Vec::new();
             for _ in 0..2 {
                 let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    let mut path = String::new();
-                    let mut kind = ScoreImportKind::default();
-                    let mut device = InputDeviceKind::Keyboard;
-                    let mut overwrite = false;
-                    let mut score_request = None;
-                    let mut replay_request = None;
-                    let mut song_request = None;
-                    let mut cancel = false;
-                    let mut song_import = SongImportUi::default();
-                    build_score_import_section(
+                    let library = EguiLibraryInput {
+                        can_delete_imports: true,
+                        downloads: &Default::default(),
+                        download_preview: &Default::default(),
+                        download_scope: None,
+                        difficulty_tables: &[],
+                        song_scan_status: None,
+                        non_recursive_empty_roots: &Default::default(),
+                        table_fetch_status: None,
+                    };
+                    build_library_settings_sections(
                         ui,
-                        &mut path,
-                        &mut kind,
-                        &mut device,
-                        "",
-                        "",
-                        &mut score_request,
+                        &mut AppConfig::default(),
+                        &library,
                         text,
-                    );
-                    build_replay_import_section(
-                        ui,
-                        &mut path,
-                        &mut device,
-                        &mut overwrite,
-                        "",
-                        "",
-                        None,
-                        &mut replay_request,
-                        &mut cancel,
-                        text,
-                    );
-                    build_song_import_section(
-                        ui,
-                        &mut song_import,
-                        &mut song_request,
-                        &mut cancel,
-                        text,
+                        &mut LibrarySettingsState::default(),
+                        &mut SongImportUi::default(),
+                        Path::new("."),
+                        Path::new("profiles/default"),
+                        &mut EguiLibraryActions::default(),
                     );
                 });
                 texts = output
@@ -1742,7 +1783,7 @@ mod tests {
         tracker.sync_before(&app, &profile);
         app.input.gamepad_slot_runtime_device_ids = [Some(42), None];
         app.downloads.legacy_save_dir = "legacy".into();
-        profile.active_play_mode = KeyMode::K14;
+        profile.active_play_mode = bmz_core::key_mode::InputKeyMode::K14;
         profile.input.analog_scratch_timeout_ms = 999;
         profile.skin.legacy_offsets.push(SkinOffsetConfig::default());
         profile.ui.language = "ja-JP".into();
@@ -1797,6 +1838,11 @@ mod tests {
         assert_eq!(tracker.finish(&app, &profile), SettingsDiff::default());
 
         // NaN floats remain stable across unchanged frames.
+        profile.lane.classic_hispeed_step = f32::NAN;
+        profile.normalize_play_mode_configs();
+        let steps = profile.play_mode.get_mut("9k").unwrap().adjustments.as_mut().unwrap();
+        steps.hispeed_change_ratio = f32::NAN;
+        steps.floating_hispeed_step = f32::NAN;
         profile.lane.hispeed = f32::NAN;
         profile.play.assist.scroll_rate = f64::NAN;
         tracker.sync_before(&app, &profile);
@@ -1805,5 +1851,14 @@ mod tests {
         tracker.sync_before(&app, &profile);
         assert_eq!(tracker.finish(&app, &profile), SettingsDiff::default());
         assert_eq!(tracker.clone_count(), clones_after_nan_sync);
+        profile
+            .play_mode
+            .get_mut("9k")
+            .unwrap()
+            .adjustments
+            .as_mut()
+            .unwrap()
+            .hispeed_change_ratio = 0.25;
+        assert!(tracker.finish(&app, &profile).profile);
     }
 }

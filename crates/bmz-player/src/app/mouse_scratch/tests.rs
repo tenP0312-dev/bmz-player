@@ -1,7 +1,8 @@
 use super::*;
 use crate::config::play::lane_binding_for_chart;
 use crate::config::profile_config::ProfileConfig;
-use bmz_core::lane::{KeyMode, Lane};
+use bmz_core::key_mode::InputKeyMode;
+use bmz_core::lane::Lane;
 
 const MS: u128 = 1_000_000;
 const STOP: u128 = 150 * MS;
@@ -52,12 +53,12 @@ fn mouse_scratch_bindings_exist_only_when_enabled_and_for_scratch_modes() {
     let resolve = |input: &crate::config::profile_config::ProfileInputConfig, mode| {
         lane_binding_for_chart(input, mode).resolve_entry(MOUSE_SCRATCH_DEVICE_ID, &up)
     };
-    assert_eq!(resolve(&input, KeyMode::K7), None);
+    assert_eq!(resolve(&input, InputKeyMode::K7), None);
 
     input.mouse_scratch = MouseScratchMode::Vertical;
-    let entry = resolve(&input, KeyMode::K7).unwrap();
+    let entry = resolve(&input, InputKeyMode::K7).unwrap();
     assert_eq!(entry.lane, Lane::Scratch);
     assert_eq!(entry.scratch_direction, Some(ScratchDirection::Up));
-    assert_eq!(resolve(&input, KeyMode::K14).map(|entry| entry.lane), Some(Lane::Scratch));
-    assert_eq!(resolve(&input, KeyMode::K9), None);
+    assert_eq!(resolve(&input, InputKeyMode::K14).map(|entry| entry.lane), Some(Lane::Scratch));
+    assert_eq!(resolve(&input, InputKeyMode::K9), None);
 }

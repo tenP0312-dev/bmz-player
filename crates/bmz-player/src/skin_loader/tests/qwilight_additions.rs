@@ -226,7 +226,9 @@ fn qwilight_lane_timing_follows_fast_slow_mode_and_threshold_in_play_and_replay(
             let mut snapshot = RenderSnapshot {
                 time,
                 play_elapsed_time: time,
-                key_mode: KeyMode::K6,
+                skin_attempt: bmz_render::snapshot::SkinAttemptState::resolved(
+                    bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K6),
+                ),
                 replay_playback,
                 recent_judgements: vec![DisplayJudgement {
                     lane: Lane::Key1,
@@ -242,6 +244,7 @@ fn qwilight_lane_timing_follows_fast_slow_mode_and_threshold_in_play_and_replay(
                 // Raw events must not bypass the display filter.
                 skin_events: vec![SkinRuntimeEvent {
                     sequence: 1,
+                    press_judgement: None,
                     kind: SkinRuntimeEventKind::Judgement(JudgementEvent::new(
                         None,
                         Lane::Key1,

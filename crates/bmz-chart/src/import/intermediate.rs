@@ -19,6 +19,20 @@ pub struct IntermediateChart {
     /// CNOBJ / HCNOBJ / HLNOBJ。種別ごとの最後の有効定義を記述順に保持する。
     pub typed_lnobj: Vec<(u16, LongNoteMode)>,
     pub long_end_sounds: Vec<IntermediateLayeredSound>,
+    /// The lane each invisible note was declared on, before `#4K` / `#6K` / `#8K` moved it
+    /// (in the order of `objects`). Empty for other key modes.
+    pub qwilight_invisible_sources: Vec<QwilightInvisibleSource>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct QwilightInvisibleSource {
+    pub measure: u32,
+    pub position_num: u32,
+    pub position_den: u32,
+    /// The lane after the move.
+    pub moved: Lane,
+    /// The lane the object was declared on.
+    pub declared: Lane,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -43,10 +57,16 @@ pub struct IntermediateMetadata {
     pub difficulty_name: String,
     pub judge_rank: Option<i32>,
     pub judge_rank_spec: Option<JudgeRankSpec>,
+    pub legacy_judge_rank_spec: Option<JudgeRankSpec>,
+    pub lr2_rank: Option<i32>,
+    pub lr2_total: Option<i32>,
+    pub lr2_branch_headers: Option<crate::model::Lr2ScoringHeaders>,
     pub initial_bpm: f64,
     pub total: Option<f64>,
     /// BMSON `info.total` is a percentage of beatoraja's default BMS TOTAL.
     pub total_is_bmson_percent: bool,
+    pub bmson_popn_5k: bool,
+    pub bmson_section_measures: std::ops::Range<u32>,
     pub stage_file: String,
     pub banner_file: String,
     pub backbmp_file: String,
@@ -86,6 +106,7 @@ pub struct IntermediateResources {
 #[derive(Debug, Clone, Copy)]
 pub struct MetricSoundSlice {
     pub wav_key: u16,
+    pub channel: u32,
     pub resolution: u64,
     pub pulse: u64,
     pub origin: u64,

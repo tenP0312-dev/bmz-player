@@ -47,7 +47,7 @@ pub fn sample_select_scene() -> AppSceneSnapshot {
         skin_offsets: Default::default(),
         selection_time: TimeUs(345_000),
         option_panel_time: TimeUs(0),
-        option_panel_off_times: [None; 6],
+        option_panel_off_times: [None; 7],
         option_panel: 0,
         detail_options: None,
         detail_options_scroll: 0.0,
@@ -118,6 +118,7 @@ pub fn sample_select_scene() -> AppSceneSnapshot {
         lift_enabled: true,
         hidden_enabled: false,
         hispeed_auto_adjust: false,
+        mixer: Default::default(),
         master_volume: 1.0,
         key_volume: 1.0,
         bgm_volume: 1.0,
@@ -167,7 +168,7 @@ pub fn sample_play_scene() -> AppSceneSnapshot {
         ..Default::default()
     };
 
-    for (index, lane) in snapshot.key_mode.active_lanes().iter().copied().enumerate() {
+    for (index, lane) in snapshot.layout_key_mode().active_lanes().iter().copied().enumerate() {
         snapshot.visible_notes[lane.index()].push(VisibleNote {
             lane,
             time: TimeUs(12_500_000 + index as i64 * 80_000),
@@ -205,6 +206,7 @@ pub fn sample_play_scene() -> AppSceneSnapshot {
         mode: LongNoteMode::Ln,
         head_y: 0.0,
         tail_y: 0.45,
+        tail_clipped: false,
         alpha: 1.0,
         body_state: LongBodyState::Processing,
     });
@@ -213,6 +215,7 @@ pub fn sample_play_scene() -> AppSceneSnapshot {
         mode: LongNoteMode::Hcn,
         head_y: 0.3,
         tail_y: 0.82,
+        tail_clipped: false,
         alpha: 1.0,
         body_state: LongBodyState::Inactive,
     });
@@ -274,9 +277,9 @@ pub fn sample_result_scene() -> AppSceneSnapshot {
         max_bpm: 180.0,
         main_bpm: 150.0,
         total_gauge: 260.0,
-        judge_rank: Some(2),
+        judge_rank: Some(75),
         note_judge_window: None,
-        key_mode: bmz_core::lane::KeyMode::K7,
+
         has_long_notes: true,
         ln_mode_index: 1,
         rule_mode_index: 0,

@@ -1,4 +1,4 @@
-//! Deterministic, device-independent Play scene video generation.
+//! Deterministic, device-independent single-song video generation.
 #[cfg(windows)]
 use crate::cli::{VideoCodec, VideoEncoder};
 use crate::{cli::VideoExportOptions, paths::AppPaths};
@@ -25,6 +25,7 @@ mod media;
 mod prepare;
 pub(crate) mod queued;
 mod result;
+mod scenes;
 mod simulation;
 mod size_fit;
 mod timing;
@@ -32,6 +33,24 @@ mod timing;
 mod worker;
 #[doc(hidden)]
 pub use queued::queued_worker_entry;
+
+// Windows gives the executable's main thread 1 MiB. In debug builds, parsing
+// the snapshot and preparing Play on top of async main can exceed that stack.
+fn run_worker(work: impl FnOnce() -> Result<()> + Send) -> Result<()> {
+    #[cfg(all(windows, debug_assertions))]
+    {
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("video-export-worker".into())
+                .stack_size(4 * 1024 * 1024)
+                .spawn_scoped(scope, work)?
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+    }
+    #[cfg(not(all(windows, debug_assertions)))]
+    work()
+}
 #[cfg(windows)]
 #[doc(hidden)]
 pub use worker::direct_worker_entry;
@@ -53,7 +72,8 @@ fn random_id() -> Result<uuid::Uuid> {
 }
 
 pub fn run(options: VideoExportOptions, paths: &AppPaths, profile_id: Option<&str>) -> Result<()> {
-    run_with_snapshot(options, paths, profile_id, None, None)
+    // Software exports can run entirely in the CLI process, without a child worker.
+    run_worker(|| run_with_snapshot(options, paths, profile_id, None, None))
 }
 
 fn run_with_snapshot(
@@ -97,7 +117,7 @@ fn prepare_export(
     profile_id: Option<&str>,
     profile: Option<queued::QueuedExportProfile>,
 ) -> Result<prepare::ExportInputs> {
-    crate::stdio::stderr_line(format_args!("Preparing offline Play export..."));
+    crate::stdio::stderr_line(format_args!("Preparing offline video export..."));
     let started = Instant::now();
     let inputs = prepare::load_inputs_with_profile(options, paths, profile_id, profile)?;
     crate::stdio::stderr_line(format_args!(
@@ -189,11 +209,7 @@ fn run_attempt(
     let skin_started = Instant::now();
     let manifest =
         crate::skin_loader::load_default_skin_into_renderer_from_paths(&mut renderer, paths)?;
-    let skin_key_mode = if prepared.mode.is_battle() {
-        prepared.play.session.play_config_key_mode
-    } else {
-        prepared.play.session.chart.metadata.key_mode
-    };
+    let skin_key_mode = prepared.play.session.key_modes().input();
     let selection = crate::skin_loader::play_skin_selection_for_session(
         &prepared.profile.skin,
         skin_key_mode,
@@ -208,7 +224,6 @@ fn run_attempt(
         &prepared.play,
         &prepared.profile,
         prepared.best,
-        skin_key_mode,
         prepared.mode,
     );
     runtime_state.screen_size = renderer.render_target_size();
@@ -243,8 +258,7 @@ fn run_attempt(
     .decode_inline();
     let timing =
         media.presentation_timing(simulation::SceneTiming::from_document(&decoded.document));
-    let result_manifest = manifest.clone();
-    crate::skin_loader::install_decoded_skin(&mut renderer, decoded, manifest)?;
+    crate::skin_loader::install_decoded_skin(&mut renderer, decoded, manifest.clone())?;
     phases.skin = skin_started.elapsed().saturating_sub(phases.media_load);
     prepared.play.audio.spectrum().set_enabled(renderer.play_skin_document().is_some_and(
         |document| {
@@ -288,7 +302,7 @@ fn run_attempt(
             "bms_switch_choices": prepared.play.applied_arrange.bms_switch_choices,
             "lane_pattern": prepared.play.applied_arrange.pattern,
         },
-        "interval": "play_skin_entry_through_exit", "sample_rate": 48000,
+        "interval": if options.skip_decide {"play_skin_entry_through_exit"} else {"scenes"}, "sample_rate": 48000,
         "result_us": 0,
         "physical_input_offset_us": 0,
     }));
@@ -321,9 +335,26 @@ fn run_attempt(
     simulation.bga_videos = media.video_durations();
     phases.setup = setup_started.elapsed();
     let started = Instant::now();
-    let mut last_progress = Instant::now();
-    let mut frame = 0;
+    let mut timeline =
+        scenes::Timeline::new(options, simulation.estimated_exit_us() + result_us.unwrap_or(0));
+    if !options.skip_decide {
+        let initial_mix = simulation.prepared.profile.audio_mix.clone();
+        let decide = scenes::Screen::load(&simulation, &media, &mut renderer, &manifest, paths)?;
+        decide.render(
+            &mut timeline,
+            &mut renderer,
+            &mut media,
+            &mut encoder,
+            &mut simulation.prepared.profile,
+            renderer_error,
+        )?;
+        if simulation.prepared.profile.audio_mix != initial_mix {
+            simulation.sync_audio_mix();
+        }
+    }
+    let first = timeline.frame;
     loop {
+        let frame = timeline.frame - first;
         let scene_us = options.fps.time_us(frame);
         let simulate_started = Instant::now();
         simulation
@@ -358,41 +389,35 @@ fn run_attempt(
             );
             Ok(())
         })?;
-        timing::ExportTiming::measure(&mut phases.capture, || encoder.capture())
+        timing::ExportTiming::measure(&mut phases.capture, || timeline.capture(&mut encoder))
             .map_err(|error| crate::disk_space::explain_export_error(error, output))?;
-        frame += 1;
-        if last_progress.elapsed().as_secs() >= 1 {
-            let seconds = scene_us as f64 / 1_000_000.0;
-            let speed = seconds / started.elapsed().as_secs_f64().max(0.001);
-            let estimated = (simulation.estimated_exit_us() + result_us.unwrap_or(0)).max(1) as f64;
-            let remaining = (estimated / 1_000_000.0 - seconds).max(0.0) / speed.max(0.001);
-            let progress = (100.0 * scene_us as f64 / estimated).clamp(0.0, 99.0) as u8;
-            crate::stdio::stderr_line(format_args!(
-                "{frame} frames | {seconds:.2}s | {speed:.2}x | ETA {remaining:.0}s | {progress}%"
-            ));
-            last_progress = Instant::now();
-        }
     }
+    let play_frames = timeline.frame - first;
+    timeline.finish_scene("play", first, &skin_path);
     if let Some(duration_us) = result_us {
         let request = result::LoadRequest {
             options,
             duration_us,
             paths,
-            manifest: result_manifest,
+            manifest,
             stagefile_size: media.stagefile_size,
         };
         match result::ResultStage::load(&simulation, &mut renderer, request) {
             Ok(stage) => {
-                frame = stage.render(
+                let start = timeline.frame;
+                let result_skin = stage.skin_path.clone();
+                let frames = stage.render(
                     &mut simulation,
                     &mut renderer,
                     &mut encoder,
                     options,
                     output,
-                    frame,
+                    play_frames,
                 )?;
+                timeline.frame = first + frames;
+                timeline.finish_scene("result", start, &result_skin);
                 if let Some(metadata) = metadata.as_mut() {
-                    metadata["interval"] = "play_skin_entry_through_result".into();
+                    metadata["interval"] = "scenes".into();
                     metadata["result_us"] = duration_us.into();
                 }
             }
@@ -404,6 +429,13 @@ fn run_attempt(
             }
         }
     }
+    // Play keeps its own sample origin so prepending Decide never moves a judgement.
+    // At fractional FPS, the difference of two floors can leave one sample.
+    let frame = timeline.frame;
+    let expected = options.fps.samples(frame) - options.fps.samples(first);
+    if expected > simulation.cursor {
+        encoder.audio(&[0.0, 0.0])?;
+    }
     if let Some(metadata) = metadata.as_mut() {
         if let Some(options) = metadata["options"].as_object_mut() {
             // 一時ファイルのパスと表示設定はメタデータへ残さない。
@@ -412,15 +444,16 @@ fn run_attempt(
         metadata["hand_camera_frames"] =
             hand_camera.as_ref().map_or(0, |track| track.frames()).into();
         metadata["frames"] = frame.into();
-        metadata["audio_samples"] = simulation.cursor.into();
+        metadata["audio_samples"] = options.fps.samples(frame).into();
+        metadata["scenes"] = timeline.scenes.into();
         metadata["scene_exit_us"] = simulation.exit_us.into();
         metadata["ex_score"] = simulation.prepared.play.session.score.ex_score().into();
         metadata["judge_counts"] =
             serde_json::json!(format!("{:?}", simulation.prepared.play.session.score));
     }
     phases.frames = started.elapsed();
-    let duration =
-        (options.fps.time_us(frame) as f64 / 1_000_000.0).max(simulation.cursor as f64 / 48_000.0);
+    let duration = (options.fps.time_us(frame) as f64 / 1_000_000.0)
+        .max((options.fps.samples(first) + simulation.cursor) as f64 / 48_000.0);
     let fitted = timing::ExportTiming::measure(&mut phases.finish, || {
         encoder
             .finish(options, output, metadata, duration)

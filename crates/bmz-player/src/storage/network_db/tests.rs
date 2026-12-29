@@ -11,6 +11,86 @@ fn open_network_db() -> NetworkDatabase {
     NetworkDatabase::from_connection(conn)
 }
 
+#[test]
+fn migration_retires_only_unfinished_jobs_for_the_removed_provider() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    configure_connection(&conn).unwrap();
+    let before = NETWORK_MIGRATIONS.partition_point(|migration| migration.version < 14);
+    run_migrations(&mut conn, &NETWORK_MIGRATIONS[..before]).unwrap();
+    conn.execute_batch(
+        "INSERT INTO ir_score_jobs (provider, kind, local_score_id, chart_sha256, ln_policy,
+            payload_json, status, created_at, updated_at, submission_key) VALUES
+        ('bokutachi', 'score', 1, '', '', '{}', 'pending', 1, 1, 'a'),
+        ('Bokutachi', 'course', 2, '', '', '{}', 'failed', 1, 1, 'b'),
+        ('bokutachi', 'course', 3, '', '', '{}', 'sending', 1, 1, 'c'),
+        ('bokutachi', 'score', 4, '', '', '{}', 'succeeded', 1, 1, 'd'),
+        ('bmz', 'score', 1, '', '', '{}', 'pending', 1, 1, 'a');",
+    )
+    .unwrap();
+
+    run_migrations(&mut conn, NETWORK_MIGRATIONS).unwrap();
+    let statuses = conn
+        .prepare("SELECT status FROM ir_score_jobs ORDER BY id")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(statuses, ["ineligible", "ineligible", "ineligible", "succeeded", "pending"]);
+}
+
+#[test]
+fn retired_terminal_jobs_stay_in_history_and_out_of_the_queue() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    configure_connection(&conn).unwrap();
+    let before = NETWORK_MIGRATIONS.partition_point(|migration| migration.version < 14);
+    run_migrations(&mut conn, &NETWORK_MIGRATIONS[..before]).unwrap();
+    let mut db = NetworkDatabase::from_connection(conn);
+    let terminal = [(IrJobKind::Score, 1, "no_change"), (IrJobKind::Course, 3, "not_cleared")];
+    for (kind, local, status) in terminal {
+        let id = enqueue_listed_job(&mut db, "bokutachi", "old", kind, local);
+        db.conn
+            .execute("UPDATE ir_score_jobs SET status = ?1 WHERE id = ?2", (status, id))
+            .unwrap();
+    }
+    let retired = enqueue_listed_job(&mut db, "bokutachi", "old", IrJobKind::Score, 2);
+    let pending = enqueue_listed_job(&mut db, "bmz", "new", IrJobKind::Score, 1);
+    run_migrations(&mut db.conn, NETWORK_MIGRATIONS).unwrap();
+
+    for (kind, local, status) in terminal {
+        assert_eq!(
+            db.ir_score_jobs_for_local_score(kind, local)
+                .unwrap()
+                .iter()
+                .find(|job| job.provider == "bokutachi")
+                .unwrap()
+                .status,
+            status
+        );
+        let count = db.unfinished_ir_score_job_count_for_kind("bokutachi", "old", kind).unwrap();
+        let matching = db
+            .count_matching_unfinished_ir_score_jobs("bokutachi", "old", kind, |_| Ok(true))
+            .unwrap();
+        let backlog = db
+            .ir_score_job_backlog_for_kind(
+                "bokutachi",
+                "old",
+                kind,
+                100,
+                IrJobRetryFilter::IgnoreBackoff,
+            )
+            .unwrap();
+        assert_eq!((count, matching, backlog), (0, 0, IrScoreJobBacklog::default()));
+    }
+    // The ordinary queue still includes ineligible jobs for individual review.
+    let filter = IrScoreJobListFilter::default();
+    let listed = db.list_ir_score_jobs(&filter).unwrap();
+    assert_eq!(db.count_ir_score_jobs(&filter).unwrap(), 2);
+    assert_eq!(listed.iter().map(|job| job.id).collect::<Vec<_>>(), [pending, retired]);
+    let jobs = db.claim_pending_ir_score_jobs(100, 10, true).unwrap();
+    assert_eq!(jobs.iter().map(|job| job.id).collect::<Vec<_>>(), [pending]);
+}
+
 fn enqueue_test_job(db: &mut NetworkDatabase, local_score_id: i64, now: i64) -> i64 {
     db.enqueue_ir_score_job(&NewIrScoreJob {
         provider: "bmz-official".to_string(),
@@ -471,42 +551,33 @@ fn ir_score_jobs_round_trip_and_dedupe_by_provider_account_kind_score() {
 #[test]
 fn cleanup_removes_selected_provider_records_for_removed_local_scores() {
     let mut db = open_network_db();
-    let score_job = db
-        .enqueue_ir_score_job(&NewIrScoreJob {
-            provider: "bmz".to_string(),
-            account_id: "account-1".to_string(),
-            kind: IrJobKind::Score,
+    for kind in [IrJobKind::Score, IrJobKind::Attestation, IrJobKind::Replay, IrJobKind::Course] {
+        let job_id = db
+            .enqueue_ir_score_job(&NewIrScoreJob {
+                provider: "bmz".into(),
+                account_id: "account-1".into(),
+                kind,
+                local_score_id: 42,
+                chart_sha256: [1; 32],
+                ln_policy: LnScorePolicy::AutoLn,
+                payload_json: "{}".into(),
+                now: 100,
+            })
+            .unwrap();
+        db.insert_ir_score_submission(&NewIrScoreSubmission {
+            job_id,
+            provider: "bmz".into(),
+            account_id: "account-1".into(),
+            kind,
             local_score_id: 42,
-            chart_sha256: [1; 32],
-            ln_policy: LnScorePolicy::AutoLn,
-            payload_json: "{}".to_string(),
-            now: 100,
+            remote_score_id: "remote-42".into(),
+            status: "succeeded".into(),
+            submitted_at: 101,
+            log_path: String::new(),
+            error: String::new(),
         })
         .unwrap();
-    db.enqueue_ir_score_job(&NewIrScoreJob {
-        provider: "bmz".to_string(),
-        account_id: "account-1".to_string(),
-        kind: IrJobKind::Attestation,
-        local_score_id: 42,
-        chart_sha256: [0; 32],
-        ln_policy: LnScorePolicy::AutoLn,
-        payload_json: "{}".to_string(),
-        now: 100,
-    })
-    .unwrap();
-    db.insert_ir_score_submission(&NewIrScoreSubmission {
-        job_id: score_job,
-        provider: "bmz".to_string(),
-        account_id: "account-1".to_string(),
-        kind: IrJobKind::Score,
-        local_score_id: 42,
-        remote_score_id: "remote-42".to_string(),
-        status: "succeeded".to_string(),
-        submitted_at: 101,
-        log_path: String::new(),
-        error: String::new(),
-    })
-    .unwrap();
+    }
     db.enqueue_ir_score_job(&NewIrScoreJob {
         provider: "other".to_string(),
         account_id: "account-2".to_string(),
@@ -530,22 +601,19 @@ fn cleanup_removes_selected_provider_records_for_removed_local_scores() {
     );
     assert_eq!(
         db.purge_ir_records_for_local_scores("bmz", "account-1", &[42]).unwrap(),
-        IrLocalScoreCleanupReport { removed_jobs: 2, removed_submissions: 1 }
+        IrLocalScoreCleanupReport { removed_jobs: 3, removed_submissions: 3 }
     );
-    let ledger_count: i64 = db
-        .conn()
-        .query_row("SELECT COUNT(*) FROM ir_score_success_ledger", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(ledger_count, 0);
-    let remaining: Vec<(String, String)> = db
-        .conn()
-        .prepare("SELECT provider, account_id FROM ir_score_jobs ORDER BY id")
-        .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    assert_eq!(remaining, vec![("other".to_string(), "account-2".to_string())]);
+    for table in ["ir_score_jobs", "ir_score_submissions", "ir_score_success_ledger"] {
+        let kinds = db.conn().prepare(&format!(
+            "SELECT kind FROM {table} WHERE provider = 'bmz' AND account_id = 'account-1' AND local_score_id = 42"
+        )).unwrap().query_map([], |row| row.get::<_, String>(0)).unwrap()
+          .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(kinds, ["course"], "{table}");
+    }
+    let jobs = db.ir_score_jobs_for_local_score(IrJobKind::Score, 42).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].provider, "other");
+    assert_eq!(jobs[0].account_id, "account-2");
 }
 
 #[test]
@@ -902,6 +970,30 @@ fn ir_score_job_failure_honors_retry_after() {
 }
 
 #[test]
+fn paused_release_checks_the_attempt_even_when_reclaimed_in_the_same_second() {
+    let mut db = open_network_db();
+    let id = enqueue_test_job(&mut db, 1, 90);
+    let first = db.claim_pending_ir_score_jobs(100, 1, false).unwrap();
+    db.mark_ir_score_job_failed(id, 100, "retry later", Some(600)).unwrap();
+    let second = db.claim_pending_ir_score_jobs(100, 1, true).unwrap().remove(0);
+    assert_eq!(second.attempt_count, 1);
+    db.prepare_delete_local_scores(&[1]).unwrap();
+    db.release_claimed_ir_score_jobs(&first, 100).unwrap();
+    assert_eq!(db.ir_score_jobs_for_local_score(IrJobKind::Score, 1).unwrap()[0].status, "sending");
+    assert!(
+        !db.release_paused_sending_ir_score_job(first[0].id, first[0].sending_lease(100), 101)
+            .unwrap()
+    );
+    assert!(
+        db.release_paused_sending_ir_score_job(second.id, second.sending_lease(100), 102).unwrap()
+    );
+    let paused = db.ir_score_jobs_for_local_score(IrJobKind::Score, 1).unwrap().remove(0);
+    assert_eq!((paused.status.as_str(), paused.updated_at), ("failed", 102));
+    assert_eq!((paused.attempt_count, paused.next_attempt_at), (1, 700));
+    assert_eq!(paused.last_error, "retry later");
+}
+
+#[test]
 fn claiming_ir_jobs_marks_the_whole_batch_sending() {
     let mut db = open_network_db();
     let first = enqueue_test_job(&mut db, 1, 100);
@@ -920,6 +1012,25 @@ fn claiming_ir_jobs_marks_the_whole_batch_sending() {
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap();
     assert_eq!(statuses, vec!["sending", "sending"]);
+}
+
+#[test]
+fn failed_claim_rolls_back_the_entire_batch() {
+    let mut db = open_network_db();
+    let first = enqueue_test_job(&mut db, 1, 100);
+    let second = enqueue_test_job(&mut db, 2, 100);
+    db.conn()
+        .execute_batch(
+            "CREATE TRIGGER fail_second_claim BEFORE UPDATE OF status ON ir_score_jobs
+         WHEN NEW.status = 'sending' AND OLD.local_score_id = 2
+         BEGIN SELECT RAISE(ABORT, 'test claim failure'); END;",
+        )
+        .unwrap();
+    let error = db.claim_pending_ir_score_jobs(101, 2, false).unwrap_err();
+    assert!(error.to_string().contains("test claim failure"));
+    let pending = db.pending_ir_score_jobs(101, 2).unwrap();
+    assert_eq!(pending.iter().map(|job| job.id).collect::<Vec<_>>(), [first, second]);
+    assert!(pending.iter().all(|job| job.status == "pending" && job.updated_at == 100));
 }
 
 #[test]
@@ -1131,7 +1242,7 @@ fn ineligible_jobs_require_a_selected_retry_and_do_not_starve_bulk_sync() {
     let mut db = open_network_db();
     let rejected = enqueue_test_job(&mut db, 1, 100);
     let pending = enqueue_test_job(&mut db, 2, 100);
-    db.reject_bokutachi_chart(rejected, 101, "chart not registered").unwrap();
+    db.mark_ir_score_job_status(rejected, IrScoreJobStatus::Ineligible, 101, "excluded").unwrap();
     assert_eq!(
         db.unfinished_ir_score_job_count_for_kind("bmz-official", "account-1", IrJobKind::Score)
             .unwrap(),
@@ -1204,6 +1315,27 @@ fn stale_sending_ir_score_jobs_are_retried() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].id, job_id);
     assert_eq!(pending[0].status, "sending");
+
+    let (provider, account, kind) = ("bmz-official", "account-1", IrJobKind::Score);
+    let retry = IrJobRetryFilter::RespectBackoff;
+    for (now, eligible) in [(499, false), (500, true)] {
+        let listed =
+            db.pending_ir_score_jobs_for_kind(provider, account, kind, now, 1, retry).unwrap();
+        let backlog =
+            db.ir_score_job_backlog_for_kind(provider, account, kind, now, retry).unwrap();
+        assert_eq!(backlog.claimable, u32::from(eligible));
+        assert_eq!(backlog.leased, u32::from(!eligible));
+        assert_eq!(listed.len(), usize::from(eligible));
+        let claimed = db
+            .claim_pending_ir_score_jobs_for_kind(provider, account, kind, now, 1, retry)
+            .unwrap();
+        assert_eq!(claimed.len(), listed.len());
+        if eligible {
+            assert_eq!((listed[0].id, claimed[0].id), (job_id, job_id));
+            assert_eq!((claimed[0].status.as_str(), claimed[0].updated_at), ("sending", 200));
+        }
+    }
+    assert!(db.claim_pending_ir_score_jobs(500, 10, true).unwrap().is_empty());
 }
 
 #[test]

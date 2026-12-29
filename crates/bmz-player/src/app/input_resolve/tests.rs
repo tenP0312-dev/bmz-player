@@ -3,6 +3,7 @@
 //! 各テストは [`Pipeline`] へ backend と同じ [`ControlInputEvent`] を入れ、押下集合の追跡、
 //! [`resolve_input`] による解決、画面側の Action 決定までを通す。
 
+use bmz_core::key_mode::InputKeyMode;
 use bmz_core::lane::{KeyMode, Lane};
 use bmz_gameplay::input::backend::{DeviceId, DeviceTimestamp, PhysicalControl};
 use winit::event::ElementState;
@@ -31,6 +32,85 @@ const SPARE: DeviceId = DeviceId(0x1003);
 
 fn profile() -> ProfileConfig {
     ProfileConfig::new_default("input-test", "Input Test", 0)
+}
+
+#[test]
+fn select_defaults_migrate_once_and_stay_cleared_after_reload() {
+    use crate::config::play_input::normalize_profile_input;
+    use InputActionConfig::*;
+
+    let shortcuts = [
+        (SelectFavoriteSong, KeyCode::F8),
+        (SelectFavoriteChart, KeyCode::F9),
+        (SelectDifficultyFilter, KeyCode::Digit0),
+        (SelectDifficultyFilter, KeyCode::Numpad0),
+        (SelectReplayPlay, KeyCode::Digit5),
+        (SelectReplayPlay, KeyCode::Numpad5),
+    ];
+    let mut input = profile().input;
+    input.ui.version = 7;
+    input
+        .ui
+        .bindings
+        .retain(|entry| !shortcuts.iter().any(|(action, _)| entry.action == Some(*action)));
+    normalize_profile_input(&mut input);
+    let mut pipeline = Pipeline::new(input.clone(), both_slots());
+    for (action, code) in shortcuts {
+        assert!(pipeline.press(key(code, true)).has_shortcut(action), "{code:?}");
+    }
+    for action in
+        [SelectFavoriteSong, SelectFavoriteChart, SelectDifficultyFilter, SelectReplayPlay]
+    {
+        clear_action(&mut input, action, KeyBindingSlot::KeyboardPrimary);
+    }
+    let mut reloaded = toml::from_str(&toml::to_string(&input).unwrap()).unwrap();
+    normalize_profile_input(&mut reloaded);
+    for config in [input, reloaded] {
+        let mut pipeline = Pipeline::new(config, both_slots());
+        for (action, code) in shortcuts {
+            assert!(!pipeline.press(key(code, true)).has_shortcut(action), "{code:?}");
+        }
+    }
+}
+
+#[test]
+fn select_migration_respects_legacy_start_e_keys_and_reassigned_actions() {
+    use InputActionConfig::*;
+
+    let mut input = profile().input;
+    input.ui.version = 7;
+    input.start_key = Some("F8".into());
+    for action in
+        [SelectFavoriteSong, SelectFavoriteChart, SelectDifficultyFilter, SelectReplayPlay]
+    {
+        clear_action(&mut input, action, KeyBindingSlot::KeyboardPrimary);
+    }
+    set_action(&mut input, E3, KeyBindingSlot::KeyboardPrimary, "Numpad0");
+    set_action(&mut input, SelectFavoriteChart, KeyBindingSlot::KeyboardPrimary, "F2");
+    set_action(&mut input, SelectReplayPlay, KeyBindingSlot::Controller, "Button22");
+    crate::config::play_input::normalize_profile_input(&mut input);
+    let mut pipeline = Pipeline::new(input, both_slots());
+    for (action, code) in [
+        (SelectFavoriteSong, KeyCode::F8),
+        (SelectFavoriteChart, KeyCode::F9),
+        (SelectDifficultyFilter, KeyCode::Digit0),
+        (SelectReplayPlay, KeyCode::Digit5),
+    ] {
+        assert!(!pipeline.press(key(code, true)).has_shortcut(action), "{code:?}");
+    }
+    assert!(pipeline.press(key(KeyCode::F2, true)).has_shortcut(SelectFavoriteChart));
+    assert!(pipeline.press(pad(LEFT, "Button22", true)).has_shortcut(SelectReplayPlay));
+}
+
+#[test]
+fn empty_current_ui_bindings_are_distinct_from_missing_legacy_bindings() {
+    let mut input = profile().input;
+    input.ui.bindings.clear();
+    crate::config::play_input::normalize_profile_input(&mut input);
+    assert!(input.ui.bindings.is_empty());
+    let mut legacy: ProfileInputConfig = toml::from_str("").unwrap();
+    crate::config::play_input::normalize_profile_input(&mut legacy);
+    assert_eq!(legacy.ui, profile().input.ui);
 }
 
 #[test]
@@ -67,6 +147,40 @@ fn midi_input_resolves_separately_from_pads_and_survives_pad_resync() {
 }
 
 #[test]
+fn pad_resync_and_releases_preserve_midi_holds_with_the_same_device_id() {
+    use crate::config::key_config::restore_key_mode_defaults;
+    use crate::input::gamepad::gamepad_device_id_from_stable_id;
+
+    let device = gamepad_device_id_from_stable_id("same-id-pad");
+    let mut input = profile().input;
+    restore_key_mode_defaults(&mut input, KeyMode::K7, KeyBindingSlot::Midi).unwrap();
+    let mut pipeline = Pipeline::new(input, GamepadSlotMap::from_device_ids([Some(device), None]));
+    let midi = |pressed| ControlInputEvent {
+        physical: Some(PhysicalControl::Midi("Note47".into())),
+        ..pad(device, "Button9", pressed)
+    };
+    let button = |pressed| pad(device, "Button10", pressed);
+    let held = |pipeline: &Pipeline| {
+        let (e1, e2, _) = pipeline.holds();
+        (e1, e2)
+    };
+    assert_eq!(pipeline.press(midi(true)).slot, None);
+    assert_eq!(pipeline.press(button(true)).slot, Some(PlayerSide::P1));
+    assert_eq!(held(&pipeline), (true, true));
+    pipeline.event(midi(false));
+    assert_eq!(held(&pipeline), (false, true));
+    pipeline.event(midi(true));
+    pipeline.event(button(false));
+    assert_eq!(held(&pipeline), (true, false));
+    pipeline.event(button(true));
+    assert_eq!(held(&pipeline), (true, true));
+    pipeline.runtime.replace_gamepad_pressed_controls(&[]);
+    assert_eq!(held(&pipeline), (true, false));
+    pipeline.event(midi(false));
+    assert_eq!(held(&pipeline), (false, false));
+}
+
+#[test]
 fn random_trainer_resolves_assigned_keyboard_and_controller_shortcuts_during_play() {
     let mut profile = profile();
     let action = InputActionConfig::OpenRandomTrainer;
@@ -83,6 +197,66 @@ fn random_trainer_resolves_assigned_keyboard_and_controller_shortcuts_during_pla
 
 fn both_slots() -> GamepadSlotMap {
     GamepadSlotMap::from_device_ids([Some(LEFT), Some(RIGHT)])
+}
+
+#[test]
+fn lua_assigned_input_indices_follow_the_active_layout_and_scratch_direction() {
+    use ScratchDirection::{Down, Up};
+    for (mode, lane, scratch, expected) in [
+        (KeyMode::K4, Lane::Key4, None, 3),
+        (KeyMode::K6, Lane::Key4, None, 4),
+        (KeyMode::K8, Lane::Key8, None, 7),
+        (KeyMode::K9, Lane::Key9, None, 8),
+        (KeyMode::K5, Lane::Scratch, Some(Up), 5),
+        (KeyMode::K5, Lane::Scratch, Some(Down), 6),
+        (KeyMode::K7, Lane::Scratch, None, 7),
+        (KeyMode::K7, Lane::Scratch, Some(Down), 8),
+        (KeyMode::K10, Lane::Key8, None, 7),
+        (KeyMode::K10, Lane::Scratch2, Some(Down), 13),
+        (KeyMode::K14, Lane::Key8, None, 9),
+        (KeyMode::K14, Lane::Scratch2, Some(Up), 16),
+        (KeyMode::K14, Lane::Scratch2, Some(Down), 17),
+        (KeyMode::K24, Lane::Key24, None, 23),
+        (KeyMode::K24, Lane::WheelUp, None, 24),
+        (KeyMode::K24, Lane::WheelDown, None, 25),
+        (KeyMode::K48, Lane::Key25, None, 26),
+        (KeyMode::K48, Lane::Key48, None, 49),
+        (KeyMode::K48, Lane::WheelUp2, None, 50),
+        (KeyMode::K48, Lane::WheelDown2, None, 51),
+    ] {
+        let resolved =
+            ResolvedLane { mode, lane, scratch, side: lane_side(lane), scene_scratch: None };
+        assert_eq!(resolved.skin_input_index(), Some(expected), "{resolved:?}");
+    }
+    let mut profile = profile();
+    set_key(
+        &mut profile.input,
+        KeyMode::K14,
+        LaneConfig::Key9,
+        KeyBindingSlot::Controller2P,
+        "Button22",
+    );
+    let mut pipe = Pipeline::new(profile.input, both_slots());
+    pipe.start_play(KeyMode::K14);
+    pipe.event(pad(RIGHT, "Button22", true));
+    let snapshot = crate::app::skin_logical_input_snapshot_from_resolved(
+        pipe.runtime.pressed_sources().map(|(device, control)| {
+            (
+                pipe.scene.resolve_control(device, control, pipe.input_slots()),
+                pipe.play.as_ref().unwrap().resolve_control(device, control),
+            )
+        }),
+        pipe.runtime.skin_keyboard(),
+    );
+    assert_eq!(snapshot.lua_input.assigned_inputs, 1 << 10);
+    pipe.runtime.suppress_select_navigation_holds();
+    let mut held = bmz_skin::SkinLuaInput::default();
+    for (device, control) in pipe.runtime.navigation_held_sources() {
+        pipe.play.as_ref().unwrap().resolve_control(device, control).add_held_lua_input(&mut held);
+    }
+    assert_eq!(held.assigned_inputs, 1 << 10);
+    pipe.event(pad(RIGHT, "Button22", false));
+    assert_eq!(pipe.runtime.navigation_held_sources().count(), 0);
 }
 
 fn set_key(
@@ -146,6 +320,7 @@ impl Pipeline {
 
     /// プレイセッションを始める。`mode` は現在の設定対象モード。
     fn start_play(&mut self, mode: KeyMode) {
+        let mode = bmz_core::key_mode::PlayKeyModes::from_import(mode).input();
         self.play = Some(crate::app::PlayOptionInput::new(
             mode,
             crate::config::play::lane_binding_for_chart_with_slots(&self.input, mode, self.slots),
@@ -796,6 +971,42 @@ fn keyboard_defaults_are_resolver_owned() {
 }
 
 #[test]
+fn result_shortcuts_follow_scene_bindings_when_the_play_mode_differs() {
+    let mut input = profile().input;
+    let slot = KeyBindingSlot::KeyboardPrimary;
+    set_key(&mut input, KeyMode::K14, LaneConfig::Key9, slot, "Enter");
+    set_key(&mut input, KeyMode::K14, LaneConfig::Key11, slot, "R");
+    set_key(&mut input, KeyMode::K9, LaneConfig::Key4, slot, "Escape");
+
+    // Keep the last chart's bindings available as they are on Result.
+    // Only the scene's KEY2/4 suppress shortcuts, including 2P and R/E4.
+    for (select, played) in [
+        (SelectInputModeConfig::Key7Key14, KeyMode::K9),
+        (SelectInputModeConfig::Key9, KeyMode::K14),
+    ] {
+        input.select_input_mode = select;
+        let mut pipeline = Pipeline::new(input.clone(), both_slots());
+        pipeline.start_play(played);
+        for (code, mode, number, shortcut) in [
+            (KeyCode::Enter, KeyMode::K14, 2, ResultAction::Leave),
+            (KeyCode::KeyR, KeyMode::K14, 4, ResultAction::Retry),
+            (KeyCode::Escape, KeyMode::K9, 4, ResultAction::Leave),
+        ] {
+            let event = pipeline.event(key(code, true));
+            let scene_key = event.scene().lane().and_then(ResolvedLane::side_key);
+            let play_key = event.play().unwrap().lane().and_then(ResolvedLane::side_key);
+            if mode == played {
+                assert_eq!((scene_key, play_key), (None, Some(number)));
+                assert_eq!(result_action(&event), Some(shortcut));
+            } else {
+                assert_eq!((scene_key, play_key), (Some(number), None));
+                assert_eq!(result_action(&event), None);
+            }
+        }
+    }
+}
+
+#[test]
 fn nine_key_key8_key9_are_not_the_2p_side() {
     let mut profile = profile();
     profile.input.select_input_mode = SelectInputModeConfig::Key9;
@@ -1114,7 +1325,7 @@ fn lane_markers_survive_save_and_reload_and_stay_out_of_play_bindings() {
     // プレイと競合検出は marker を割り当てとして扱わない。
     let binding = crate::config::play::lane_binding_for_chart_with_slots(
         &loaded.input,
-        KeyMode::K14,
+        InputKeyMode::K14,
         both_slots(),
     );
     assert!(
@@ -1123,8 +1334,12 @@ fn lane_markers_survive_save_and_reload_and_stay_out_of_play_bindings() {
             .iter()
             .all(|entry| !entry.control.is_empty())
     );
-    pipeline.play =
-        Some(crate::app::PlayOptionInput::new(KeyMode::K14, binding, &loaded.input, both_slots()));
+    pipeline.play = Some(crate::app::PlayOptionInput::new(
+        InputKeyMode::K14,
+        binding,
+        &loaded.input,
+        both_slots(),
+    ));
     let play = pipeline.event(pad(RIGHT, "Button1", true));
     assert_eq!(play.play().and_then(ResolvedControl::ui_key), None);
 }

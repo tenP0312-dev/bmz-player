@@ -8,7 +8,10 @@ use bmz_chart::timing::TimingMap;
 use bmz_core::ids::{NoteId, SoundId};
 use bmz_core::input::{InputEvent, InputKind, InputSource, ScratchDirection};
 use bmz_core::judge::{Judge, TimingSide};
-use bmz_core::lane::{KeyMode, LANE_COUNT, Lane};
+use bmz_core::key_mode::LayoutKeyMode;
+#[cfg(test)]
+use bmz_core::lane::KeyMode;
+use bmz_core::lane::{LANE_COUNT, Lane};
 use bmz_core::time::TimeUs;
 
 use crate::autoplay::AutoplayController;
@@ -16,7 +19,7 @@ use crate::gauge::GaugeState;
 use crate::hit_error::HitErrorRing;
 use crate::input::system::InputSystem;
 use crate::input::translator::{InputTimestampAnchor, InputTimingContext};
-use crate::judge::engine::JudgeEngine;
+use crate::judge::engine::{JudgeEngine, Progression};
 use crate::judge::model::{
     JudgeOutcome, JudgeWindow, JudgeWindows, JudgementEvent, KeySoundEvent, KeySoundTrigger,
     MineHitEvent,
@@ -38,13 +41,16 @@ const SCRATCH_ANGLE_PERIOD_MS: i64 = 2_160;
 const CHART_KEY_FUTURE_SLACK_US: i64 = 1_000_000;
 
 mod audio;
+mod comparison;
 pub mod conditional;
 mod frame;
+mod free_zone_seek;
 mod hcn;
 mod idle_ticks;
 mod input;
 mod judgement;
 pub mod latency;
+mod legacy_poll;
 pub mod mix;
 mod opponent;
 mod replay_seek;

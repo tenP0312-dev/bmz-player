@@ -8,6 +8,46 @@ use crate::storage::score_db::BestScoreSummary;
 
 use super::*;
 
+#[test]
+fn discord_reports_the_players_controls_for_battle_and_converted_charts() {
+    use crate::gameplay_runtime::PlaySessionObservation;
+    use crate::screens::play_session::{PlaySessionOptions, build_game_session};
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    for (layout, options, expected) in [
+        (
+            KeyMode::K14,
+            PlaySessionOptions { session_mode: SessionMode::GBattle, ..Default::default() },
+            "7Keys",
+        ),
+        (
+            KeyMode::K14,
+            PlaySessionOptions { double_option: DoubleOption::Battle, ..Default::default() },
+            "14Keys",
+        ),
+        (
+            KeyMode::K9,
+            PlaySessionOptions {
+                key_mode_conversion: KeyModeConversionConfig::SevenToNine,
+                seven_to_nine_rule_mode: crate::config::profile_config::SevenToNineRuleMode::Keys7,
+                ..Default::default()
+            },
+            "9Keys",
+        ),
+    ] {
+        let mut chart = app_test_chart();
+        chart.metadata.key_modes = options
+            .key_options()
+            .resolve(bmz_core::key_mode::SourceKeyMode::new(KeyMode::K7))
+            .modes();
+        assert_eq!(chart.layout_key_mode().raw(), layout);
+        let session = build_game_session(std::sync::Arc::new(chart), &profile, options);
+        assert_eq!(
+            discord_key_mode_label(&PlaySessionObservation::from_session(&session)),
+            expected
+        );
+    }
+}
+
 fn installed_lr2_test_root() -> PathBuf {
     std::env::var_os("BMZ_TEST_LR2_SKIN_ROOT")
         .map(PathBuf::from)
@@ -58,6 +98,7 @@ fn select_keys_9k() -> SceneInputResolver {
 }
 
 fn play_option_input_for(input: &ProfileInputConfig, key_mode: KeyMode) -> PlayOptionInput {
+    let key_mode = bmz_core::key_mode::PlayKeyModes::from_import(key_mode).input();
     PlayOptionInput::new(
         key_mode,
         crate::config::play::lane_binding_for_chart(input, key_mode),
@@ -266,6 +307,9 @@ pub(super) fn select_chart_row(index: usize) -> SelectChartRow {
             has_mines: false,
             has_bms_random: false,
             judge_rank: Some(1),
+            judge_rank_kind: Some(bmz_chart::model::JudgeRankKind::BmsRank),
+            lr2_rank: None,
+            lr2_dsc: false,
             bms_total: 200.0,
             ln_profile: Default::default(),
             ln_counts: Default::default(),
@@ -322,6 +366,7 @@ pub(super) fn select_course_row(resolved_count: usize, entry_count: usize) -> Se
         entry_count,
         resolved_count,
         common_key_mode: None,
+        may_have_battle_stage: true,
         total_notes: 100,
         total_length_ms: 90_000,
         min_bpm: 128.0,
@@ -432,6 +477,9 @@ impl WinitApp {
     }
 }
 
+#[cfg(windows)]
+#[path = "tests/arena.rs"]
+mod arena;
 #[path = "tests/autoplay_folder.rs"]
 mod autoplay_folder;
 #[path = "tests/boot_chart.rs"]

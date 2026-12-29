@@ -1,7 +1,6 @@
 use super::*;
 use crate::skin::{PreparedNoteLayout, SkinImageScale, TextureRegion};
 use crate::snapshot::VisibleNote;
-use bmz_core::judge::Judge;
 
 pub(super) fn push_document_playfield(
     commands: &mut Vec<DrawCommand>,
@@ -23,7 +22,7 @@ pub(super) fn push_document_playfield(
     for rect in clips.into_iter().flatten() {
         append_document_item(commands, skin, skin_state, SkinRenderItem::PushClip { rect });
     }
-    let notes = skin.prepare_note_layout(snapshot.key_mode, skin_state);
+    let notes = skin.prepare_note_layout(snapshot.layout_key_mode(), skin_state);
     for zone in &snapshot.visible_free_zones {
         if let Some(rect) = notes.body_rect(zone.lane, zone.head_y, zone.tail_y) {
             append_document_item(
@@ -43,7 +42,7 @@ pub(super) fn push_document_playfield(
             commands,
             skin,
             skin_state,
-            snapshot.key_mode,
+            snapshot.layout_key_mode(),
             layout.board,
             snapshot.lift,
             bar,
@@ -55,7 +54,7 @@ pub(super) fn push_document_playfield(
         skin,
         skin_state,
         snapshot,
-        snapshot.key_mode,
+        snapshot.layout_key_mode(),
         layout.board,
         snapshot.lift,
         &snapshot.skin_offsets,
@@ -125,7 +124,7 @@ fn push_document_long_notes(
             continue;
         }
         let start = commands.len();
-        if let Some(rect) = notes.body_rect(body.lane, body.head_y, body.tail_y)
+        if let Some(rect) = notes.long_body_rect(body)
             && let Some(item) = notes.body_item(body.lane, rect, body.mode, body.body_state)
         {
             append_document_item(commands, skin, skin_state, item);
@@ -139,10 +138,8 @@ fn push_document_long_notes(
         {
             append_document_item(commands, skin, skin_state, item);
         }
-        if (!matches!(body.mode, LongNoteMode::Ln | LongNoteMode::Hln)
-            || snapshot.show_ln_tail_cap
-            || notes.has_independent_tail_cap(body.lane))
-            && body.tail_y < 1.0
+        if body
+            .show_tail_cap(snapshot.show_ln_tail_cap || notes.has_independent_tail_cap(body.lane))
             && let Some(rect) = notes.note_rect(body.lane, body.tail_y, note_height)
             && let Some(item) =
                 notes.cap_item_for_state(body.lane, rect, body.mode, true, body.body_state)
@@ -173,7 +170,9 @@ fn push_document_lane(
                 let Some(mut rect) = document_note_rect(notes, lane, note, note_height) else {
                     continue;
                 };
-                if snapshot.key_mode == KeyMode::K9 && note.kind != NoteVisualKind::Invisible {
+                if snapshot.layout_key_mode() == bmz_core::key_mode::LayoutKeyMode::K9
+                    && note.kind != NoteVisualKind::Invisible
+                {
                     apply_note_expansion(&mut rect, skin.document_note_expansion_scale(skin_state));
                 }
                 // beatoraja は見逃しノーツを markprocessednote によらず通常画像で描く。
@@ -184,13 +183,14 @@ fn push_document_lane(
                     NoteVisualKind::LnStart => notes.cap_item(lane, rect, LongNoteMode::Ln, false),
                     NoteVisualKind::LnEnd => notes.cap_item(lane, rect, LongNoteMode::Ln, true),
                     NoteVisualKind::Tap => notes.tap_item(lane, rect, processed),
-                    NoteVisualKind::Invisible => None,
+                    NoteVisualKind::Invisible | NoteVisualKind::ReplayInput(_) => None,
                 };
                 if let Some(item) = item {
                     append_document_item(commands, skin, skin_state, item);
                 } else {
                     let color = match note.kind {
                         NoteVisualKind::Invisible => HIDDEN_NOTE_OUTLINE,
+                        NoteVisualKind::ReplayInput(judgement) => replay_input_outline(judgement),
                         _ if processed => PROCESSED_NOTE_OUTLINE,
                         _ => continue,
                     };

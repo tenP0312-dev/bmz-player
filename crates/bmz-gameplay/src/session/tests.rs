@@ -146,6 +146,14 @@ fn chart_with_mine(time: TimeUs, damage: f64) -> PlayableChart {
     chart
 }
 
+fn with_opponent_layout(mut chart: PlayableChart) -> PlayableChart {
+    use bmz_core::key_mode::{KeyTransformation, PlayKeyModes};
+
+    chart.metadata.key_modes =
+        PlayKeyModes::try_new(chart.source_key_mode(), KeyTransformation::OpponentBattle).unwrap();
+    chart
+}
+
 fn session_with_autoplay(chart: PlayableChart) -> GameSession {
     session_with_autoplay_chart(Arc::new(chart))
 }
@@ -161,8 +169,6 @@ fn session_with_autoplay_chart(chart: Arc<PlayableChart>) -> GameSession {
         conditional: Default::default(),
         session_mode_index: 0,
         chart: Arc::clone(&chart),
-        play_config_key_mode: chart.metadata.key_mode,
-        primary_key_mode: chart.metadata.key_mode,
         scored_total_notes: scored_note_count(&chart),
         assist: Default::default(),
         timing_map: Arc::new(timing_map),
@@ -266,6 +272,7 @@ fn session_with_autoplay_chart(chart: Arc<PlayableChart>) -> GameSession {
         bga_stretch: 1,
         show_ln_tail_cap: false,
         show_hidden_notes: false,
+        show_replay_inputs: false,
         practice_source_hidden_notes: None,
         hide_auto_scratch_notes: false,
         auto_scratch_lanes: [false; LANE_COUNT],
@@ -283,6 +290,7 @@ fn session_with_autoplay_chart(chart: Arc<PlayableChart>) -> GameSession {
         natural_result_settled_at: None,
         last_hcn_gauge_at: None,
         gauge_zero_at: None,
+        lane_hcn_gauge_at: std::array::from_fn(|_| None),
     }
 }
 
@@ -391,14 +399,44 @@ mod cases_04;
 mod chart_miss_text;
 #[path = "tests/floating_hispeed_mark.rs"]
 mod floating_hispeed_mark;
+#[path = "tests/free_zone_seek.rs"]
+mod free_zone_seek;
 #[path = "tests/hln.rs"]
 mod hln_tests;
 #[path = "tests/judgement_display_time.rs"]
 mod judgement_display_time;
 #[path = "tests/kaleid.rs"]
 mod kaleid_tests;
+#[path = "tests/legacy.rs"]
+mod legacy;
+#[path = "tests/legacy_auto.rs"]
+mod legacy_auto;
+#[path = "tests/legacy_branch_slots.rs"]
+mod legacy_branch_slots;
+#[path = "tests/legacy_closure.rs"]
+mod legacy_closure;
+#[path = "tests/legacy_extra_lanes.rs"]
+mod legacy_extra_lanes;
+#[path = "tests/legacy_hold.rs"]
+mod legacy_hold;
+#[path = "tests/legacy_long_end.rs"]
+mod legacy_long_end;
+#[path = "tests/legacy_overlap.rs"]
+mod legacy_overlap;
+#[path = "tests/legacy_progression.rs"]
+mod legacy_progression;
+#[path = "tests/legacy_replay.rs"]
+mod legacy_replay;
+#[path = "tests/legacy_seven_to_nine.rs"]
+mod legacy_seven_to_nine;
+#[path = "tests/legacy_start.rs"]
+mod legacy_start;
 #[path = "tests/long_end.rs"]
 mod long_end_tests;
+#[path = "tests/lr2_conditional.rs"]
+mod lr2_conditional;
+#[path = "tests/lr2_hln_free_zone.rs"]
+mod lr2_hln_free_zone;
 #[path = "tests/optional_play_behaviors.rs"]
 mod optional_play_behaviors;
 #[path = "tests/performance.rs"]
@@ -409,5 +447,7 @@ mod plugin_rule;
 mod replay_speed;
 #[path = "tests/result_settlement.rs"]
 mod result_settlement;
+#[path = "tests/rule_comparison.rs"]
+mod rule_comparison;
 #[path = "tests/rule_golden.rs"]
 mod rule_golden;

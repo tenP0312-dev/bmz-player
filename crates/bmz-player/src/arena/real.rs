@@ -5,8 +5,8 @@
 
 use std::path::Path;
 
-use bmz_arena::session::ChartCheckRequest;
-use bmz_arena::{
+use bmz_bmsir_arena::session::ChartCheckRequest;
+use bmz_bmsir_arena::{
     ArenaController, ArenaHandle, ArenaLogin, ArenaPanelState, Hello, LoginError, RulesetProfile,
     ScreenState,
 };
@@ -58,12 +58,12 @@ fn screen_state(screen: ArenaScreen) -> ScreenState {
     }
 }
 
-/// `Lr2Oraja` は `lr2`、`Beatoraja` は `oraja`。`Dx` に Arena のルールはない。
+/// `Lr2Oraja` は `lr2`、`Beatoraja` は `oraja`。`Dx`・`Lr2` に Arena のルールはない。
 pub(crate) fn ruleset_profile(rule_mode: RuleMode) -> Option<RulesetProfile> {
     match rule_mode {
         RuleMode::Lr2Oraja => Some(RulesetProfile::Lr2),
         RuleMode::Beatoraja => Some(RulesetProfile::Oraja),
-        RuleMode::Dx => None,
+        RuleMode::Dx | RuleMode::Lr2 => None,
     }
 }
 
@@ -191,7 +191,7 @@ impl ArenaSlot {
                 return Err(OpenError::NoCredentials);
             }
         };
-        let hello = bmz_arena::build_hello(ArenaLogin {
+        let hello = bmz_bmsir_arena::build_hello(ArenaLogin {
             account_id: &credentials.account_id,
             game_token: &credentials.access_token,
             ruleset_profile,
@@ -199,7 +199,7 @@ impl ArenaSlot {
             body_version: env!("CARGO_PKG_VERSION"),
         })
         .map_err(|LoginError::NoCredentials| OpenError::NoCredentials)?;
-        let url = bmz_arena::arena_ws_url(base_url).map_err(|error| {
+        let url = bmz_bmsir_arena::arena_ws_url(base_url).map_err(|error| {
             tracing::error!(%error, "arena: no connection URL");
             OpenError::EndpointRefused
         })?;

@@ -4,6 +4,7 @@ use super::*;
 use bmz_core::ids::NoteId;
 use bmz_gameplay::judge::model::HlnBodyVisualState;
 use bmz_gameplay::judge::model::{JudgeWindows, LaneJudgeState};
+use bmz_gameplay::replay::ReplayPress;
 use bmz_gameplay::session::HcnLaneTimer;
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -17,7 +18,7 @@ pub(super) struct PlayfieldJudgeView<'a> {
 }
 
 pub(super) struct PlayfieldView<'a> {
-    pub player_two: bool,
+    pub opponent_layout: Option<bmz_core::key_mode::LayoutKeyMode>,
     pub chart: &'a PlayableChart,
     pub timing_map: &'a TimingMap,
     pub judge: PlayfieldJudgeView<'a>,
@@ -32,19 +33,27 @@ pub(super) struct PlayfieldView<'a> {
     pub target_green_number: u32,
     /// Practice の区間切り出し前から不可視だったノーツ。`None` ならすべてを表示対象にする。
     pub practice_source_hidden_notes: Option<&'a HashSet<NoteId>>,
+    pub replay_presses: &'a [ReplayPress],
+}
+
+fn visible_replay_presses(session: &GameSession) -> Option<&Arc<[ReplayPress]>> {
+    if !session.show_replay_inputs {
+        return None;
+    }
+    session.replay_player.as_ref()?.display_presses.as_ref()
 }
 
 impl<'a> From<&'a GameSession> for PlayfieldView<'a> {
     fn from(session: &'a GameSession) -> Self {
         Self {
-            player_two: false,
+            opponent_layout: None,
             chart: &session.chart,
             timing_map: &session.timing_map,
             judge: PlayfieldJudgeView {
                 hln_bodies: Cow::Owned(session.judge.hln_body_visuals().collect()),
-                lanes: &session.judge.lanes,
-                judged_notes: &session.judge.judged_notes,
-                window_set: session.judge.window_set,
+                lanes: &session.judge.core.lanes,
+                judged_notes: &session.judge.core.judged_notes,
+                window_set: session.judge.core.window_set,
             },
             lane_hcn_timer: &session.lane_hcn_timer,
             hispeed: session.hispeed,
@@ -56,6 +65,7 @@ impl<'a> From<&'a GameSession> for PlayfieldView<'a> {
             constant_fade_ms: session.constant_fade_ms,
             target_green_number: session.target_green_number,
             practice_source_hidden_notes: session.practice_source_hidden_notes.as_deref(),
+            replay_presses: visible_replay_presses(session).map_or(&[], Arc::as_ref),
         }
     }
 }
@@ -82,6 +92,7 @@ pub(crate) struct PlayfieldProjection {
     constant_fade_ms: i32,
     target_green_number: u32,
     practice_source_hidden_notes: Option<Arc<HashSet<NoteId>>>,
+    replay_presses: Option<Arc<[ReplayPress]>>,
     visual_offset_us: i64,
     published_time: TimeUs,
     duration_lane_cover: f32,
@@ -94,6 +105,8 @@ pub(crate) struct PlayfieldProjection {
 
 impl PlayfieldProjection {
     pub(crate) fn pool(session: &GameSession, cache: &PlayRenderSnapshotCache) -> [Arc<Self>; 3] {
+        let refreshed = cache.refreshed_for_branch(&session.chart);
+        let cache = refreshed.as_ref().unwrap_or(cache);
         let timing_map = Arc::clone(&session.timing_map);
         let capacity = session.chart.lane_notes.iter().map(Vec::len).sum();
         std::array::from_fn(|_| {
@@ -104,8 +117,8 @@ impl PlayfieldProjection {
                 cache: cache.clone(),
                 judged_notes: HashMap::with_capacity(capacity),
                 hln_bodies: Vec::new(),
-                lanes: session.judge.lanes,
-                window_set: session.judge.window_set,
+                lanes: session.judge.core.lanes,
+                window_set: session.judge.core.window_set,
                 lane_hcn_timer: session.lane_hcn_timer,
                 hispeed: session.hispeed,
                 hispeed_transition: None,
@@ -117,6 +130,7 @@ impl PlayfieldProjection {
                 constant_fade_ms: session.constant_fade_ms,
                 target_green_number: session.target_green_number,
                 practice_source_hidden_notes: session.practice_source_hidden_notes.clone(),
+                replay_presses: None,
                 visual_offset_us: session.offsets.visual_offset_us,
                 published_time: session.audio_clock.now(),
                 duration_lane_cover: 0.0,
@@ -133,8 +147,9 @@ impl PlayfieldProjection {
 
     pub(crate) fn update(&mut self, session: &GameSession, time: TimeUs) {
         if let Some(opponent) = session.opponent.independent.as_ref().filter(|opponent| {
-            !opponent.display_uses_primary_arrangement
-                || opponent.chart.metadata.kaleid.source.conditional
+            session.key_modes().has_display_only_opponent()
+                && (!opponent.display_uses_primary_arrangement
+                    || opponent.chart.metadata.kaleid.source.conditional)
         }) {
             let projection = self.opponent.get_or_insert_with(|| OpponentProjection::new(opponent));
             projection.update(opponent);
@@ -148,17 +163,17 @@ impl PlayfieldProjection {
         }
         self.hln_bodies.clear();
         self.hln_bodies.extend(session.judge.hln_body_visuals());
-        if self.judged_notes.capacity() == session.judge.judged_notes.capacity() {
+        if self.judged_notes.capacity() == session.judge.core.judged_notes.capacity() {
             // Equal-sized tables can copy buckets without rehashing. Retain the
             // preallocated pool capacity while the producer's map is growing.
-            self.judged_notes.clone_from(&session.judge.judged_notes);
+            self.judged_notes.clone_from(&session.judge.core.judged_notes);
         } else {
             self.judged_notes.clear();
             self.judged_notes
-                .extend(session.judge.judged_notes.iter().map(|(&id, &judge)| (id, judge)));
+                .extend(session.judge.core.judged_notes.iter().map(|(&id, &judge)| (id, judge)));
         }
-        self.lanes = session.judge.lanes;
-        self.window_set = session.judge.window_set;
+        self.lanes = session.judge.core.lanes;
+        self.window_set = session.judge.core.window_set;
         self.lane_hcn_timer = session.lane_hcn_timer;
         self.hispeed = session.hispeed;
         self.hispeed_transition = None;
@@ -170,6 +185,7 @@ impl PlayfieldProjection {
         self.constant_fade_ms = session.constant_fade_ms;
         self.target_green_number = session.target_green_number;
         self.practice_source_hidden_notes.clone_from(&session.practice_source_hidden_notes);
+        self.replay_presses = visible_replay_presses(session).cloned();
         self.visual_offset_us = session.offsets.visual_offset_us;
         self.published_time = time;
         self.duration_lane_cover = if session.lane_cover_visible {
@@ -196,7 +212,7 @@ impl PlayfieldProjection {
         self.skin_timers.apply(snapshot);
         set_scratch_angle_offsets(
             &mut snapshot.skin_offsets,
-            self.chart.metadata.key_mode,
+            self.chart.layout_key_mode(),
             play_elapsed_time,
             &self.lane_scratch_angle_delta_ms,
         );
@@ -234,7 +250,7 @@ impl PlayfieldProjection {
             self.cache.end_of_note_time,
         );
         let view = PlayfieldView {
-            player_two: false,
+            opponent_layout: None,
             chart: &self.chart,
             timing_map: &self.timing_map,
             judge: PlayfieldJudgeView {
@@ -255,37 +271,17 @@ impl PlayfieldProjection {
             constant_fade_ms: self.constant_fade_ms,
             target_green_number: self.target_green_number,
             practice_source_hidden_notes: self.practice_source_hidden_notes.as_deref(),
+            replay_presses: self.replay_presses.as_deref().unwrap_or_default(),
         };
-        for notes in snapshot.visible_notes.iter_mut() {
-            notes.clear();
-        }
-        for mines in snapshot.visible_mines.iter_mut() {
-            mines.clear();
-        }
-        for potions in snapshot.visible_potions.iter_mut() {
-            potions.clear();
-        }
-        snapshot.visible_free_zones.clear();
-        snapshot.visible_long_notes.clear();
-        snapshot.bar_lines.clear();
-        snapshot.bpm_lines.clear();
-        snapshot.stop_lines.clear();
-        snapshot.time_lines.clear();
+        super::build::visible::clear_visible_playfield(snapshot);
         apply_chart_text(snapshot, &self.chart, chart_now, self.chart_miss_text);
         snapshot.now_bpm = self.timing_map.bpm_at_time(lane_now);
         snapshot.playback_rate_percent = Some(self.playback_rate_percent);
         snapshot.bpm_change_preview =
             bpm_change_preview(&self.cache.bpm_changes, lane_now, self.playback_rate_percent);
-        let cursor_tick = self.timing_map.time_to_tick_f64(scroll_render_time(lane_now));
-        let multiplier = current_scroll_multiplier_from_segments(
-            &self.cache.scroll_integral,
-            render_speed(
-                &self.cache.speed_segments,
-                self.constant_enabled,
-                scroll_render_time(lane_now),
-            ),
-            cursor_tick,
-        );
+        let position =
+            ScrollPosition::new(&self.chart, &self.timing_map, lane_now, self.constant_enabled);
+        let multiplier = position.multiplier(&self.cache.scroll_integral);
         snapshot.note_display_duration_ms = display_duration_ms_for_bpm_hispeed(
             effective_bpm_for_playback_rate(snapshot.now_bpm, self.playback_rate_percent) as f32,
             self.hispeed,
@@ -319,10 +315,10 @@ impl PlayfieldProjection {
             &view,
             chart_now,
             &self.cache,
-            lane_now,
+            position,
         );
         if let Some(opponent) = &self.opponent {
-            let mode = self.chart.metadata.key_mode;
+            let mode = self.chart.layout_key_mode();
             for lane in mode.active_lanes().iter().filter(|&&lane| mode.is_second_player(lane)) {
                 snapshot.visible_notes[lane.index()].clear();
                 snapshot.visible_mines[lane.index()].clear();
@@ -331,10 +327,11 @@ impl PlayfieldProjection {
             snapshot.visible_long_notes.retain(|note| !mode.is_second_player(note.lane));
             snapshot.visible_free_zones.retain(|zone| !mode.is_second_player(zone.lane));
             let opponent_view = PlayfieldView {
-                player_two: true,
+                opponent_layout: Some(mode),
                 hide_auto_scratch_notes: false,
-                // Practice は対戦相手を持たない。相手の譜面は自分の ID 集合と対応しない。
+                // 相手の譜面は練習範囲外のノートを除いてあり、自分の ID 集合は使わない。
                 practice_source_hidden_notes: None,
+                replay_presses: &[],
                 chart: &opponent.chart,
                 timing_map: &opponent.timing_map,
                 judge: PlayfieldJudgeView {
@@ -351,7 +348,12 @@ impl PlayfieldProjection {
                 &opponent_view,
                 chart_now,
                 &opponent.cache,
-                lane_now,
+                ScrollPosition::new(
+                    &opponent.chart,
+                    &opponent.timing_map,
+                    lane_now,
+                    self.constant_enabled,
+                ),
             );
         }
     }
@@ -381,44 +383,67 @@ struct OpponentProjection {
 
 impl OpponentProjection {
     fn new(opponent: &bmz_gameplay::session::BattleOpponentSession) -> Self {
+        let chart = opponent.display_chart();
         Self {
-            chart: opponent.chart.clone(),
+            chart: chart.clone(),
             timing_map: TimingMap::from_chart_timing_events(
-                opponent.chart.metadata.initial_bpm,
-                &opponent.chart.timing_events,
+                chart.metadata.initial_bpm,
+                &chart.timing_events,
             ),
-            cache: PlayRenderSnapshotCache::from_chart(&opponent.chart),
+            cache: PlayRenderSnapshotCache::from_chart(chart),
             judged_notes: HashMap::new(),
             hln_bodies: Vec::new(),
-            lanes: opponent.judge.lanes,
-            window_set: opponent.judge.window_set,
+            lanes: opponent.judge.core.lanes,
+            window_set: opponent.judge.core.window_set,
             lane_hcn_timer: opponent.lane_hcn_timer,
         }
     }
     fn update(&mut self, opponent: &bmz_gameplay::session::BattleOpponentSession) {
-        if !Arc::ptr_eq(&self.chart, &opponent.chart) {
-            self.chart = opponent.chart.clone();
+        let chart = opponent.display_chart();
+        if !Arc::ptr_eq(&self.chart, chart) {
+            self.chart = chart.clone();
             self.timing_map = TimingMap::from_chart_timing_events(
-                opponent.chart.metadata.initial_bpm,
-                &opponent.chart.timing_events,
+                chart.metadata.initial_bpm,
+                &chart.timing_events,
             );
-            self.cache = PlayRenderSnapshotCache::from_chart(&opponent.chart);
+            self.cache = PlayRenderSnapshotCache::from_chart(chart);
         }
-        self.judged_notes.clone_from(&opponent.judge.judged_notes);
+        self.judged_notes.clone_from(&opponent.judge.core.judged_notes);
         self.hln_bodies.clear();
         self.hln_bodies.extend(opponent.judge.hln_body_visuals());
-        self.lanes = opponent.judge.lanes;
-        self.window_set = opponent.judge.window_set;
+        self.lanes = opponent.judge.core.lanes;
+        self.window_set = opponent.judge.core.window_set;
         self.lane_hcn_timer = opponent.lane_hcn_timer;
+        if let Some(section) = opponent.practice_section() {
+            // The cut chart has different pair indices from the replay judge.
+            use bmz_gameplay::session::HoldTimerSource;
+            self.hln_bodies.retain_mut(|body| {
+                let id = opponent.chart.long_notes[body.pair_index].start_note_id;
+                let Some(index) = section.pair_index(id) else { return false };
+                body.pair_index = index;
+                true
+            });
+            for &key in chart.layout_key_mode().active_lanes() {
+                let lane = &mut self.lanes[key.index()];
+                lane.next_note_index = section.lane_cursor(key, lane.next_note_index);
+                lane.next_mine_index = section.lane_cursor(key, lane.next_mine_index);
+                lane.active_long = lane.active_long.and_then(|mut active| {
+                    active.pair_index = section.pair_index(active.start_note_id)?;
+                    Some(active)
+                });
+                let timer = &mut self.lane_hcn_timer[key.index()];
+                *timer = timer.filter(|timer| {
+                    let (HoldTimerSource::Hcn(id) | HoldTimerSource::Hln(id)) = timer.source;
+                    section.pair_index(id).is_some()
+                });
+            }
+        }
     }
 }
 
 impl PlayfieldView<'_> {
     pub(super) fn output_lane(&self, lane: Lane) -> Lane {
-        if !self.player_two {
-            return lane;
-        }
-        self.chart.metadata.key_mode.battle_mode().map_or(lane, |mode| mode.flipped_lane(lane))
+        self.opponent_layout.map_or(lane, |mode| mode.flipped_lane(lane))
     }
 }
 

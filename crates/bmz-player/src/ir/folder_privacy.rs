@@ -217,7 +217,7 @@ impl JobPrivacyCheck {
         let policy = FolderPrivacy::new(&roots);
         let scores = score_db_path
             .try_exists()?
-            .then(|| ScoreDatabase::open_ir_read_only(score_db_path))
+            .then(|| ScoreDatabase::open_interactive_read_only(score_db_path))
             .transpose()?;
         let library = open_library(profile_root, &policy)?;
         Ok(Self { roots, policy, scores, library })
@@ -406,11 +406,6 @@ pub(crate) enum RequestPrivacy {
         library_course_id: Option<i64>,
         local_course_score_id: Option<i64>,
     },
-    Job {
-        profile_root: PathBuf,
-        score_db_path: PathBuf,
-        job: Box<crate::storage::network_db::IrScoreJobRecord>,
-    },
 }
 
 impl RequestPrivacy {
@@ -418,7 +413,8 @@ impl RequestPrivacy {
         match self {
             Self::Chart { profile_root, local_score_id, sha256, md5 } => {
                 if let Some(id) = local_score_id.filter(|id| *id > 0) {
-                    let scores = ScoreDatabase::open_ir_read_only(&profile_root.join("score.db"))?;
+                    let scores =
+                        ScoreDatabase::open_interactive_read_only(&profile_root.join("score.db"))?;
                     let play = scores.play_ir_privacy(id)?;
                     let history_hash = match sha256 {
                         Some(_) => None,
@@ -431,9 +427,6 @@ impl RequestPrivacy {
             }
             Self::Course { profile_root, library_course_id, local_course_score_id } => {
                 check_course(profile_root, *library_course_id, *local_course_score_id)
-            }
-            Self::Job { profile_root, score_db_path, job } => {
-                check_job(profile_root, score_db_path, job)
             }
         }
     }
@@ -448,7 +441,8 @@ pub(crate) fn check_course(
     let history = local_course_score_id
         .filter(|id| *id > 0)
         .map(|id| {
-            ScoreDatabase::open_ir_read_only(&profile_root.join("score.db"))?.course_ir_privacy(id)
+            ScoreDatabase::open_interactive_read_only(&profile_root.join("score.db"))?
+                .course_ir_privacy(id)
         })
         .transpose()?;
     if history.as_ref().is_some_and(|(disabled, _)| *disabled) {
@@ -530,7 +524,7 @@ pub(crate) fn check_remote_score(
     if ids.is_empty() {
         return Err(FolderIrDisabled.into());
     }
-    let scores = ScoreDatabase::open_ir_read_only(&paths.score_db)?;
+    let scores = ScoreDatabase::open_interactive_read_only(&paths.score_db)?;
     for id in ids {
         let hash = scores.chart_sha256_for_history(id)?.ok_or(FolderIrDisabled)?;
         if policy.blocks_history(&scores, &library, id, &hash)? {

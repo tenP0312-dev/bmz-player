@@ -219,6 +219,7 @@ pub fn migrate_collection_db(path: &Path) -> Result<()> {
 
 pub fn run_migrations(conn: &mut Connection, migrations: &[Migration]) -> Result<()> {
     repair_kaleid_migration_collisions(conn, migrations)?;
+    repair_upstream_lineage(conn, migrations)?;
     let current_version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
 
     for migration in migrations {
@@ -275,6 +276,47 @@ fn repair_kaleid_migration_collisions(
         }
     }
     tx.pragma_update(None, "user_version", next_version)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// 本家（hyrorre/bmz-player）とフォークは、library / score の v50 を別々の内容で使った。
+/// フォークの v50 を残し、本家の v50 以降を 1 つ後ろへずらしてあるので、本家の版で
+/// 作られた DB はここで見分け、欠けているフォークの v50 を足して番号を 1 つ進める。
+///
+/// - score: 本家の v50 以降は `freq_semitones` があり、フォークの `score_history_play_details` が無い。
+/// - library: フォークの v50 は表を変えないので、本家の v50（`judge_rank_kind` がある）と
+///   v53（`lr2_dsc` がある）だけを見分ければよい。本家の v51 / v52 は読み直しの印だけで、
+///   もう一度流しても結果は同じ。
+fn repair_upstream_lineage(conn: &mut Connection, migrations: &[Migration]) -> Result<()> {
+    const FORK_VERSION: i32 = 50;
+    let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version < FORK_VERSION {
+        return Ok(());
+    }
+    let Some(fork) = migrations.iter().find(|m| m.version == FORK_VERSION) else {
+        return Ok(());
+    };
+    let is = |list: &[Migration]| {
+        list.iter().any(|m| m.version == FORK_VERSION && m.statements == fork.statements)
+    };
+    let upstream = if is(SCORE_MIGRATIONS) {
+        column_exists(conn, "score_history", "freq_semitones")?
+            && !table_exists(conn, "score_history_play_details")?
+    } else if is(LIBRARY_MIGRATIONS) {
+        (version == 50 && column_exists(conn, "charts", "judge_rank_kind")?)
+            || (version == 53 && column_exists(conn, "charts", "lr2_dsc")?)
+    } else {
+        false
+    };
+    if !upstream {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    for statement in fork.statements {
+        tx.execute_batch(statement)?;
+    }
+    tx.pragma_update(None, "user_version", version + 1)?;
     tx.commit()?;
     Ok(())
 }
@@ -431,6 +473,75 @@ mod tests {
             .unwrap()
             .query_row("SELECT COUNT(*) FROM charts WHERE has_document IS NULL", [], |r| r.get(0))
             .unwrap()
+    }
+
+    /// 本家の番号で並べた移行。フォークの v50 が無く、以降が 1 つずつ小さい。
+    fn upstream_numbered(migrations: &[Migration]) -> Vec<Migration> {
+        migrations
+            .iter()
+            .filter(|m| m.version != 50)
+            .map(|m| Migration {
+                version: if m.version > 50 { m.version - 1 } else { m.version },
+                statements: m.statements,
+            })
+            .collect()
+    }
+
+    fn schema(conn: &Connection) -> Vec<(String, String)> {
+        conn.prepare("SELECT name, COALESCE(sql, '') FROM sqlite_master ORDER BY name")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn user_version(conn: &Connection) -> i32 {
+        conn.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap()
+    }
+
+    /// フォークの v50 までの DB も、本家の v50 以降の DB も、同じ最新の表になる。
+    #[test]
+    fn fork_and_upstream_databases_reach_the_same_latest_schema() {
+        for migrations in [LIBRARY_MIGRATIONS, SCORE_MIGRATIONS] {
+            let score = std::ptr::eq(migrations, SCORE_MIGRATIONS);
+            let finish = |conn: &mut Connection| {
+                if score { run_score_migrations(conn) } else { run_migrations(conn, migrations) }
+            };
+            let latest = migrations.last().unwrap().version;
+            let mut fresh = Connection::open_in_memory().unwrap();
+            finish(&mut fresh).unwrap();
+            assert_eq!(user_version(&fresh), latest);
+
+            let mut fork = Connection::open_in_memory().unwrap();
+            let end = migrations.partition_point(|m| m.version <= 50);
+            run_migrations(&mut fork, &migrations[..end]).unwrap();
+            assert_eq!(user_version(&fork), 50);
+            finish(&mut fork).unwrap();
+            assert_eq!(user_version(&fork), latest);
+            assert_eq!(schema(&fork), schema(&fresh), "fork v50, score={score}");
+
+            let numbered = upstream_numbered(migrations);
+            for version in 50..latest {
+                let mut upstream = Connection::open_in_memory().unwrap();
+                let end = numbered.partition_point(|m| m.version <= version);
+                // 見分けて直す処理を通さず、本家の版が作ったままの状態にする。
+                for migration in &numbered[..end] {
+                    for statement in migration.statements {
+                        upstream.execute_batch(statement).unwrap();
+                    }
+                }
+                upstream.pragma_update(None, "user_version", version).unwrap();
+                finish(&mut upstream).unwrap();
+                assert_eq!(user_version(&upstream), latest, "upstream v{version}, score={score}");
+                let names =
+                    |conn| schema(conn).into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+                assert_eq!(names(&upstream), names(&fresh), "upstream v{version}, score={score}");
+                // 開き直しても、もう一度は直さない。
+                finish(&mut upstream).unwrap();
+                assert_eq!(user_version(&upstream), latest);
+            }
+        }
     }
 
     #[test]
@@ -610,6 +721,18 @@ mod tests {
         assert!(versions.windows(2).all(|pair| pair[0] < pair[1]), "{versions:?}");
     }
 
+    // The current scanner writes rank columns. Remove those columns after
+    // seeding rows so migration tests reopen a genuine pre-v50 schema.
+    fn restore_pre_rank_library(conn: &Connection, version: i32) {
+        conn.execute_batch(
+            "ALTER TABLE charts DROP COLUMN judge_rank_kind;
+             ALTER TABLE charts DROP COLUMN lr2_rank;
+             ALTER TABLE charts DROP COLUMN lr2_dsc;",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", version).unwrap();
+    }
+
     #[test]
     fn lnmode_migration_reimports_only_charts_with_stale_lnmode_diagnostics() {
         use crate::config::app_config::{PathEntry, ScanConfig};
@@ -630,11 +753,7 @@ mod tests {
             .unwrap();
         }
         let path = folder.path().join("library.db");
-        let mut conn = Connection::open(&path).unwrap();
-        let before =
-            LIBRARY_MIGRATIONS.partition_point(|m| m.version < library::LNMODE_REIMPORT_VERSION);
-        run_migrations(&mut conn, &LIBRARY_MIGRATIONS[..before]).unwrap();
-        drop(conn);
+        migrate_library_db(&path).unwrap();
         let roots = [PathEntry {
             path: songs.to_string_lossy().into_owned(),
             enabled: true,
@@ -694,6 +813,7 @@ mod tests {
         // An unchanged file keeps its saved provenance on an ordinary rescan.
         assert_eq!(scan(&mut db).skipped, 3);
         assert!(chart(&db, "padded").1.partial());
+        restore_pre_rank_library(db.conn(), library::LNMODE_REIMPORT_VERSION - 1);
         drop(db);
 
         migrate_library_db(&path).unwrap();
@@ -709,6 +829,93 @@ mod tests {
         assert_eq!(padded, chart(&db, "plain").1);
         // A genuinely invalid value keeps its diagnostic and IR restriction.
         assert!(chart(&db, "invalid").1.partial());
+        assert_eq!(scan(&mut db).skipped, 3);
+    }
+
+    #[test]
+    fn conditional_lr2_rank_migration_reimports_only_dynamic_conditional_charts() {
+        use crate::config::app_config::{PathEntry, ScanConfig};
+        use crate::storage::library_db::{CHART_IMPORT_VERSION, LibraryDatabase};
+        use bmz_gameplay::rule::RuleMode;
+
+        let folder = tempfile::tempdir().unwrap();
+        let songs = folder.path().join("songs");
+        std::fs::create_dir(&songs).unwrap();
+        let head = "#BPM 120\n#WAV01 a.wav\n#RANK 1\n#DEFEXRANK 150\n#00111:01\n";
+        let branches =
+            "#CONDITIONAL 1\n#WHEN SCORE>=1\n#00211:01\n#DEFAULT\n#00411:01\n#ENDCONDITIONAL\n";
+        for (title, body) in [
+            ("dynamic", format!("{head}{branches}")),
+            ("static", format!("{head}#00411:01\n")),
+            ("plain", "#BPM 120\n#WAV01 a.wav\n#00111:01\n".to_string()),
+        ] {
+            std::fs::write(songs.join(format!("{title}.bms")), format!("#TITLE {title}\n{body}"))
+                .unwrap();
+        }
+        let path = folder.path().join("library.db");
+        migrate_library_db(&path).unwrap();
+        let roots = [PathEntry {
+            path: songs.to_string_lossy().into_owned(),
+            enabled: true,
+            recursive: true,
+            disable_ir: false,
+        }];
+        let config = ScanConfig {
+            follow_symlinks: false,
+            use_everything: false,
+            auto_rescan_on_startup: false,
+            rescan_missing_files: true,
+            bulk_index_rebuild: true,
+            skip_playing_check: false,
+            refresh_provisional_in_background: false,
+            threads: 0,
+        };
+        let scan = |db: &mut LibraryDatabase| {
+            crate::storage::scan::scan_song_roots(db, &roots, &config, 1_700_000_051, false)
+                .unwrap()
+                .summary
+        };
+        let row = |db: &LibraryDatabase, title: &str| -> (i64, i64, Option<i64>) {
+            db.conn()
+                .query_row(
+                    "SELECT id, import_version, lr2_rank FROM charts WHERE title = ?1",
+                    [title],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap()
+        };
+
+        let mut db = LibraryDatabase::open(&path).unwrap();
+        assert_eq!(scan(&mut db).imported, 3);
+        // The current importer stores the rank of a dynamic chart too.
+        assert_eq!(row(&db, "dynamic").2, Some(1));
+        assert_eq!(row(&db, "static").2, Some(1));
+        assert_eq!(row(&db, "plain").2, Some(2));
+        // Reproduce what the earlier importer saved, and its schema version.
+        db.conn().execute("UPDATE charts SET lr2_rank = NULL WHERE title = 'dynamic'", []).unwrap();
+        db.conn()
+            .pragma_update(None, "user_version", library::CONDITIONAL_LR2_RANK_REIMPORT_VERSION - 1)
+            .unwrap();
+        // An unchanged file keeps what it has on an ordinary rescan.
+        assert_eq!(scan(&mut db).skipped, 3);
+        assert_eq!(row(&db, "dynamic").2, None);
+        db.conn().execute("ALTER TABLE charts DROP COLUMN lr2_dsc", []).unwrap();
+        drop(db);
+
+        migrate_library_db(&path).unwrap();
+        let mut db = LibraryDatabase::open(&path).unwrap();
+        // 後の移行も同じ譜面に付け直すので、残る印は新しい方の値になる。
+        assert_eq!(row(&db, "dynamic").1, -2);
+        assert_eq!(row(&db, "static").1, CHART_IMPORT_VERSION);
+        assert_eq!(row(&db, "plain").1, CHART_IMPORT_VERSION);
+        let summary = scan(&mut db);
+        assert_eq!((summary.imported, summary.skipped), (1, 2));
+        let (id, version, lr2_rank) = row(&db, "dynamic");
+        assert_eq!(version, CHART_IMPORT_VERSION);
+        assert_eq!(lr2_rank, Some(1));
+        let item = db.list_charts_by_ids(&[id]).unwrap().pop().unwrap();
+        assert_eq!(item.judge_percent(RuleMode::Lr2), 50);
+        assert_eq!(item.judge_percent(RuleMode::Beatoraja), 112);
         assert_eq!(scan(&mut db).skipped, 3);
     }
 
@@ -782,11 +989,7 @@ mod tests {
             .unwrap();
         }
         let path = folder.path().join("library.db");
-        let mut conn = Connection::open(&path).unwrap();
-        let before =
-            LIBRARY_MIGRATIONS.partition_point(|m| m.version < library::BASE62_REIMPORT_VERSION);
-        run_migrations(&mut conn, &LIBRARY_MIGRATIONS[..before]).unwrap();
-        drop(conn);
+        migrate_library_db(&path).unwrap();
         let roots = [PathEntry {
             path: songs.to_string_lossy().into_owned(),
             enabled: true,
@@ -843,6 +1046,7 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(scan(&mut db).skipped, 3);
+        restore_pre_rank_library(db.conn(), library::BASE62_REIMPORT_VERSION - 1);
         drop(db);
 
         migrate_library_db(&path).unwrap();
@@ -880,11 +1084,7 @@ mod tests {
                 .unwrap();
         }
         let path = folder.path().join("library.db");
-        let mut conn = Connection::open(&path).unwrap();
-        let before = LIBRARY_MIGRATIONS
-            .partition_point(|m| m.version < library::BMSON_SOUND_REIMPORT_VERSION);
-        run_migrations(&mut conn, &LIBRARY_MIGRATIONS[..before]).unwrap();
-        drop(conn);
+        migrate_library_db(&path).unwrap();
         let roots = [PathEntry {
             path: songs.to_string_lossy().into_owned(),
             enabled: true,
@@ -909,7 +1109,7 @@ mod tests {
                 ELSE 'BmsonToBmsBgaEventObjIdOutOfRange' END, 'legacy warning', 0
             FROM chart_file_links links JOIN charts ON charts.id = links.chart_id;").unwrap();
         assert_eq!(scan(&mut db).skipped, 2);
-        db.conn().pragma_update(None, "user_version", old_version).unwrap();
+        restore_pre_rank_library(db.conn(), old_version);
         drop(db);
 
         migrate_library_db(&path).unwrap();

@@ -16,6 +16,10 @@ pub(in crate::ui) fn build_profile_manager_section(
                 ui.label(tr!(text, "profile-manager-unavailable"));
                 ui.disable();
             }
+            let locked = state.switch_locked;
+            if locked {
+                ui.label(tr!(text, "profile-manager-arena-locked"));
+            }
             let profiles = match state.summaries.get_or_load(app_paths) {
                 Ok(profiles) => profiles,
                 Err(error) => {
@@ -47,7 +51,7 @@ pub(in crate::ui) fn build_profile_manager_section(
                     });
                 if ui
                     .add_enabled(
-                        state.selected_id != profile.id,
+                        !locked && state.selected_id != profile.id,
                         egui::Button::new(tr!(text, "profile-manager-switch")),
                     )
                     .clicked()
@@ -66,7 +70,12 @@ pub(in crate::ui) fn build_profile_manager_section(
                 ui.label(tr!(text, "profile-display-name"));
                 ui.text_edit_singleline(&mut state.create_display_name);
             });
-            ui.checkbox(&mut state.create_activate, tr!(text, "profile-manager-activate"));
+            let mut create_activate = state.create_activate && !locked;
+            let checkbox =
+                egui::Checkbox::new(&mut create_activate, tr!(text, "profile-manager-activate"));
+            if ui.add_enabled(!locked, checkbox).changed() {
+                state.create_activate = create_activate;
+            }
             if ui.button(tr!(text, "profile-manager-create")).clicked() {
                 let id = state.create_id.trim().to_string();
                 let display_name =
@@ -74,7 +83,7 @@ pub(in crate::ui) fn build_profile_manager_section(
                 action = Some(ProfileManagerAction::Create {
                     id,
                     display_name,
-                    activate: state.create_activate,
+                    activate: create_activate,
                 });
             }
 
@@ -102,7 +111,12 @@ pub(in crate::ui) fn build_profile_manager_section(
                 ui.label(tr!(text, "profile-display-name"));
                 ui.text_edit_singleline(&mut state.copy_display_name);
             });
-            ui.checkbox(&mut state.copy_activate, tr!(text, "profile-manager-activate"));
+            let mut copy_activate = state.copy_activate && !locked;
+            let checkbox =
+                egui::Checkbox::new(&mut copy_activate, tr!(text, "profile-manager-activate"));
+            if ui.add_enabled(!locked, checkbox).changed() {
+                state.copy_activate = copy_activate;
+            }
             if ui.button(tr!(text, "profile-manager-copy")).clicked() {
                 let source_id = state.copy_source_id.trim().to_string();
                 let target_id = state.copy_target_id.trim().to_string();
@@ -111,7 +125,7 @@ pub(in crate::ui) fn build_profile_manager_section(
                     source_id,
                     id: target_id,
                     display_name,
-                    activate: state.copy_activate,
+                    activate: copy_activate,
                 });
             }
 
@@ -135,9 +149,13 @@ mod tests {
         let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
         let boot = data.boot();
         profile_cmd::create_profile(&data.paths, "other", None, false).unwrap();
-        for (available, busy, editable) in
-            [(true, false, true), (false, false, true), (true, true, true), (true, false, false)]
-        {
+        for (available, busy, editable, switch_locked) in [
+            (true, false, true, false),
+            (false, false, true, false),
+            (true, true, true, false),
+            (true, false, false, false),
+            (true, false, true, true),
+        ] {
             let ctx = egui::Context::default();
             SettingsNavigation::select(&ctx, SettingsPage::General);
             let text = Localizer::new(AppLocale::En);
@@ -145,6 +163,7 @@ mod tests {
                 selected_id: "other".into(),
                 available,
                 busy,
+                switch_locked,
                 ..Default::default()
             };
             let mut actions = Vec::new();
@@ -188,7 +207,7 @@ mod tests {
                     },
                 ]);
             }
-            if available && !busy && editable {
+            if available && !busy && editable && !switch_locked {
                 assert!(
                     matches!(actions.as_slice(), [ProfileManagerAction::Switch(id)] if id == "other")
                 );
@@ -203,6 +222,65 @@ mod tests {
                 "default"
             );
         }
+    }
+
+    #[test]
+    fn profile_manager_still_creates_while_switching_is_locked() {
+        let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+        let boot = data.boot();
+        let ctx = egui::Context::default();
+        SettingsNavigation::select(&ctx, SettingsPage::General);
+        let text = Localizer::new(AppLocale::En);
+        let mut state = ProfileManagerUiState {
+            available: true,
+            switch_locked: true,
+            create_id: "new".into(),
+            create_activate: true,
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        let mut frame = |events| {
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                actions.extend(build_profile_manager_section(
+                    ui,
+                    &data.paths,
+                    &boot.profile_config,
+                    &mut state,
+                    true,
+                    text,
+                ));
+            })
+        };
+        frame(vec![]);
+        let output = frame(vec![]);
+        let find = |label: String| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(shown) if shown.galley.job.text == label => {
+                    Some(shown.galley.rect.translate(shown.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+        };
+        assert!(find(text.text("profile-manager-arena-locked")).is_some(), "the reason is shown");
+        let pos = find(text.text("profile-manager-create")).expect("create button is visible");
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        assert!(
+            matches!(
+                actions.as_slice(),
+                [ProfileManagerAction::Create { id, activate: false, .. }] if id == "new"
+            ),
+            "{actions:?}"
+        );
     }
 
     #[test]

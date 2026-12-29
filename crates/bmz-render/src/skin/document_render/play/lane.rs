@@ -13,7 +13,7 @@ macro_rules! skin_document_render_play_lane_public_methods {
         fn note_lane_area(
             &self,
             lane: Lane,
-            key_mode: KeyMode,
+            key_mode: LayoutKeyMode,
             enabled_options: &[i32],
         ) -> Option<Rect> {
             let note = self.note.as_ref()?;
@@ -48,8 +48,8 @@ macro_rules! skin_document_render_play_lane_public_methods {
 
         fn primary_note_lane_height_px(&self) -> Option<i32> {
             let enabled_options = self.enabled_options();
-            self.note_lane_area(Lane::Scratch, KeyMode::K7, &enabled_options)
-                .or_else(|| self.note_lane_area(Lane::Key1, KeyMode::K7, &enabled_options))
+            self.note_lane_area(Lane::Scratch, LayoutKeyMode::K7, &enabled_options)
+                .or_else(|| self.note_lane_area(Lane::Key1, LayoutKeyMode::K7, &enabled_options))
                 .map(|area| {
                     if self.note.as_ref().is_some_and(|note| note.lr2_horizontal) {
                         ((1.0 - area.x).max(0.0) * self.w.max(1) as f32).round() as i32
@@ -69,7 +69,7 @@ macro_rules! skin_document_render_play_lane_methods {
         fn note_group_render_items(
             &self,
             note_y: f32,
-            key_mode: KeyMode,
+            key_mode: LayoutKeyMode,
             state: &SkinDrawState,
             sources: &HashMap<String, SkinDocumentTexture>,
         ) -> Vec<SkinRenderItem> {
@@ -83,7 +83,7 @@ macro_rules! skin_document_render_play_lane_methods {
             &self,
             destinations: &[SkinDestinationDef],
             note_y: f32,
-            key_mode: KeyMode,
+            key_mode: LayoutKeyMode,
             state: &SkinDrawState,
             sources: &HashMap<String, SkinDocumentTexture>,
         ) -> Vec<SkinRenderItem> {
@@ -160,16 +160,16 @@ macro_rules! skin_document_render_play_lane_methods {
             items
         }
 
-        fn notes_destination_offset(&self, state: &SkinDrawState) -> SkinOffsetValue {
+        fn notes_destination_offset(&self, state: &SkinDrawState) -> NoteOffset {
             let enabled_options = self.enabled_options();
             let Some(destination) = self
                 .all_destinations(&enabled_options)
                 .into_iter()
-                .find(|destination| destination.id == "notes")
+                .find(|destination| destination.id == notes_marker_id(self))
             else {
-                return SkinOffsetValue::default();
+                return NoteOffset::default();
             };
-            normalized_destination_offset_ids(destination)
+            let offset = normalized_destination_offset_ids(destination)
                 .into_iter()
                 .filter_map(|id| effective_skin_offset(id, state))
                 .fold(SkinOffsetValue::default(), |mut total, offset| {
@@ -179,39 +179,21 @@ macro_rules! skin_document_render_play_lane_methods {
                     total.h = total.h.saturating_add(offset.h);
                     total.a = total.a.saturating_add(offset.a);
                     total
-                })
-        }
-
-        fn apply_notes_offset_to_rect(&self, rect: Rect, state: &SkinDrawState) -> Rect {
-            let offset = self.notes_destination_offset(state);
+                });
+            let anchor = skin_offset_anchor(match self.notes_offset_center {
+                NotesOffsetCenter::Skin => destination.offset_center,
+                center => i32::from(center),
+            });
+            let pivot = anchor.unwrap_or(Point { x: 0.0, y: 0.0 });
             let canvas_w = self.w.max(1) as f32;
             let canvas_h = self.h.max(1) as f32;
-            let offset_w = offset.w as f32 / canvas_w;
-            let offset_h = offset.h as f32 / canvas_h;
-            Rect {
-                // beatoraja `LaneRenderer.drawLane` はノートの左下を固定したまま
-                // `dstw = width + offsetW`, `dsth = scale + offsetH` とする。
-                x: rect.x + offset.x as f32 / canvas_w,
-                y: rect.y - offset.y as f32 / canvas_h - offset_h,
-                width: rect.width + offset_w,
-                height: rect.height + offset_h,
-            }
-        }
-
-        fn apply_notes_offset_to_long_body_rect(&self, rect: Rect, state: &SkinDrawState) -> Rect {
-            let offset = self.notes_destination_offset(state);
-            let canvas_w = self.w.max(1) as f32;
-            let canvas_h = self.h.max(1) as f32;
-            let offset_w = offset.w as f32 / canvas_w;
-            let offset_h = offset.h as f32 / canvas_h;
-            Rect {
-                // beatoraja `drawLongNote` の BODY 高は `height - scale`。
-                // キャップ高 `scale` に offsetH を加えた分だけ BODY を短くし、
-                // キャップとの共有境界を維持する。
-                x: rect.x + offset.x as f32 / canvas_w,
-                y: rect.y - offset.y as f32 / canvas_h,
-                width: rect.width + offset_w,
-                height: rect.height - offset_h,
+            NoteOffset {
+                x: (offset.x as f32 - offset.w as f32 * pivot.x) / canvas_w,
+                y: (offset.y as f32 - offset.h as f32 * pivot.y) / canvas_h,
+                w: offset.w as f32 / canvas_w,
+                h: offset.h as f32 / canvas_h,
+                alpha: offset.a,
+                anchored: anchor.is_some(),
             }
         }
     };

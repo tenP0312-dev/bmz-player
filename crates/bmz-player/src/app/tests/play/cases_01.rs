@@ -1,4 +1,5 @@
 use super::*;
+use bmz_core::key_mode::{InputKeyMode, LayoutKeyMode};
 
 #[test]
 fn smoke_play_frame_counter_only_exits_at_the_requested_count() {
@@ -66,7 +67,7 @@ fn restore_setting_keeps_the_profile_offset_from_the_auto_adjusted_value() {
 }
 
 fn adjust_visual_offset_ms_for_test(profile: &mut ProfileConfig, key_mode: KeyMode, delta: i32) {
-    profile.activate_play_mode(key_mode);
+    profile.activate_play_mode(bmz_core::key_mode::PlayKeyModes::from_import(key_mode).input());
     assert!(crate::config::settings_registry::adjust_settings_value(
         profile,
         crate::config::settings_registry::SettingsEntryId::VisualOffsetMs,
@@ -83,7 +84,7 @@ fn pending_play_visual_offset_change_updates_load_snapshot_through_realtime_sync
     adjust_visual_offset_ms_for_test(&mut profile, KeyMode::K14, 8);
     sync_play_realtime_profile_settings(
         None,
-        Some(KeyMode::K14),
+        Some(InputKeyMode::K14),
         &mut last_play_snapshot,
         &profile,
     );
@@ -93,13 +94,16 @@ fn pending_play_visual_offset_change_updates_load_snapshot_through_realtime_sync
 
     for enabled in [true, false] {
         profile.judge.visual_offset_auto_adjust = !profile.judge.visual_offset_auto_adjust;
+        profile.activate_play_mode(InputKeyMode::K7);
+        profile.judge.visual_offset_auto_adjust = !enabled;
         sync_play_realtime_profile_settings(
             None,
-            Some(KeyMode::K14),
+            Some(InputKeyMode::K14),
             &mut last_play_snapshot,
             &profile,
         );
         assert_eq!(last_play_snapshot.as_ref().unwrap().judge_timing_auto_adjust, enabled);
+        profile.activate_play_mode(InputKeyMode::K14);
     }
 }
 
@@ -111,7 +115,7 @@ fn prepared_play_visual_offset_change_updates_session_and_snapshot_before_worker
         &profile,
         crate::screens::play_session::PlaySessionOptions::default(),
     );
-    let key_mode = session.play_config_key_mode;
+    let key_mode = session.key_modes().input().raw();
     let mut gameplay = crate::gameplay_runtime::GameplayClient::new(session);
     let applied_arrange = crate::screens::play_session::AppliedArrange::default();
     let mut last_play_snapshot = Some(RenderSnapshot::default());
@@ -128,6 +132,7 @@ fn prepared_play_visual_offset_change_updates_session_and_snapshot_before_worker
 
     for enabled in [true, false] {
         profile.judge.visual_offset_auto_adjust = !profile.judge.visual_offset_auto_adjust;
+        profile.play.show_replay_inputs = enabled;
         sync_play_realtime_profile_settings(
             Some((&mut gameplay, &applied_arrange)),
             None,
@@ -135,8 +140,47 @@ fn prepared_play_visual_offset_change_updates_session_and_snapshot_before_worker
             &profile,
         );
         let session = gameplay.prepared_session().unwrap();
+        assert_eq!(session.show_replay_inputs, enabled);
         assert_eq!(session.input_offset_auto_adjust_enabled, enabled);
         assert_eq!(last_play_snapshot.as_ref().unwrap().judge_timing_auto_adjust, enabled);
+    }
+}
+
+#[test]
+fn realtime_profile_sync_resets_timing_auto_adjust_when_either_offset_changes() {
+    use bmz_gameplay::session::InputOffsetAutoAdjustState;
+
+    let mut profile = ProfileConfig::new_default("default", "Default", 1);
+    profile.judge.visual_offset_auto_adjust = true;
+    let session = crate::screens::play_session::build_game_session(
+        std::sync::Arc::new(app_test_chart()),
+        &profile,
+        crate::screens::play_session::PlaySessionOptions::default(),
+    );
+    let key_mode = session.key_modes().input().raw();
+    let mut gameplay = crate::gameplay_runtime::GameplayClient::new(session);
+    let applied_arrange = crate::screens::play_session::AppliedArrange::default();
+    let mut last_play_snapshot = None;
+    let pending = InputOffsetAutoAdjustState { sum_delta_us: -31_000, count: 7 };
+    let empty = InputOffsetAutoAdjustState::default();
+
+    for (visual_delta_ms, input_offset_us, expected) in
+        [(0, 0, pending), (5, 0, empty), (0, 3_000, empty)]
+    {
+        assert!(gameplay.edit(move |session| session.input_offset_auto_adjust = Some(pending)));
+        if visual_delta_ms != 0 {
+            adjust_visual_offset_ms_for_test(&mut profile, key_mode, visual_delta_ms);
+        }
+        profile.judge.input_offset_us = input_offset_us;
+        sync_play_realtime_profile_settings(
+            Some((&mut gameplay, &applied_arrange)),
+            None,
+            &mut last_play_snapshot,
+            &profile,
+        );
+        let session = gameplay.prepared_session().unwrap();
+        assert_eq!(session.input_offset_auto_adjust, Some(expected));
+        assert_eq!(session.offsets.input_offset_us, input_offset_us);
     }
 }
 
@@ -192,10 +236,10 @@ fn pending_play_input_updates_keybeam_before_session_install() {
     let profile = ProfileConfig::new_default("default", "Default", 1);
     let binding = crate::config::play::lane_binding_for_chart_with_slots(
         &profile.input,
-        KeyMode::K7,
+        InputKeyMode::K7,
         Default::default(),
     );
-    let mut visual = PendingPlayVisualInput::new(KeyMode::K7, binding, false);
+    let mut visual = PendingPlayVisualInput::new(binding, false);
     let press = physical_key_to_device_input(
         PhysicalKey::Code(KeyCode::KeyZ),
         ElementState::Pressed,
@@ -207,7 +251,7 @@ fn pending_play_input_updates_keybeam_before_session_install() {
     let mut snapshot = RenderSnapshot::default();
     crate::screens::play_snapshot::refresh_pending_play_input_visuals(
         &mut snapshot,
-        visual.key_mode,
+        bmz_core::key_mode::LayoutKeyMode::K7,
         visual.lane_keyon_started_at,
         visual.lane_keyoff_started_at,
         visual.lane_scratch_angle_delta_ms,
@@ -227,7 +271,7 @@ fn pending_play_input_updates_keybeam_before_session_install() {
     visual.apply_event(&release, TimeUs(160_000));
     crate::screens::play_snapshot::refresh_pending_play_input_visuals(
         &mut snapshot,
-        visual.key_mode,
+        LayoutKeyMode::K7,
         visual.lane_keyon_started_at,
         visual.lane_keyoff_started_at,
         visual.lane_scratch_angle_delta_ms,
@@ -243,10 +287,10 @@ fn pending_play_input_state_hands_off_without_resetting_keybeam_timer() {
     let profile = ProfileConfig::new_default("default", "Default", 1);
     let binding = crate::config::play::lane_binding_for_chart_with_slots(
         &profile.input,
-        KeyMode::K7,
+        InputKeyMode::K7,
         Default::default(),
     );
-    let mut visual = PendingPlayVisualInput::new(KeyMode::K7, binding, false);
+    let mut visual = PendingPlayVisualInput::new(binding, false);
     let press = physical_key_to_device_input(
         PhysicalKey::Code(KeyCode::KeyZ),
         ElementState::Pressed,
@@ -303,7 +347,7 @@ fn pending_gamepad_axis_reaches_ready_even_after_last_placeholder_frame() {
             &profile,
             crate::screens::play_session::PlaySessionOptions::default(),
         );
-        let mut visual = PendingPlayVisualInput::new(KeyMode::K7, binding.clone(), suppress);
+        let mut visual = PendingPlayVisualInput::new(binding.clone(), suppress);
         let input = SharedInputBackend::default();
         input.push_shared_event(event(InputKind::Press));
         if early {
@@ -328,10 +372,10 @@ fn pending_play_input_suppresses_human_keybeam_for_full_autoplay() {
     let profile = ProfileConfig::new_default("default", "Default", 1);
     let binding = crate::config::play::lane_binding_for_chart_with_slots(
         &profile.input,
-        KeyMode::K7,
+        InputKeyMode::K7,
         Default::default(),
     );
-    let mut visual = PendingPlayVisualInput::new(KeyMode::K7, binding, true);
+    let mut visual = PendingPlayVisualInput::new(binding, true);
     let press = physical_key_to_device_input(
         PhysicalKey::Code(KeyCode::KeyZ),
         ElementState::Pressed,
@@ -417,6 +461,44 @@ fn speed_key_press_and_release_scale_the_chart_clock_and_speed_pcm() {
     let high = HashSet::from([(W_KEYBOARD_DEVICE_ID, PhysicalControl::KeyboardKey("4".into()))]);
     assert_eq!(effective_autoplay_replay_playback_rate(&low, Some(&play_input), 50), 25);
     assert_eq!(effective_autoplay_replay_playback_rate(&high, Some(&play_input), 200), 300);
+}
+
+#[test]
+fn playback_rate_keys_require_full_autoplay_or_replay() {
+    use crate::gameplay_runtime::PlaySessionObservation;
+    use crate::screens::play_session::{PlaySessionOptions, build_game_session};
+    use bmz_core::key_mode::SourceKeyMode;
+
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    for (session_mode, double_option, auto_scratch, replay, expected) in [
+        (SessionMode::Normal, DoubleOption::Off, false, false, false),
+        (SessionMode::Normal, DoubleOption::Off, true, false, false),
+        (SessionMode::Normal, DoubleOption::BattleAutoScratch, false, false, false),
+        (SessionMode::GBattle, DoubleOption::Off, false, false, false),
+        (SessionMode::GBattle, DoubleOption::Off, true, false, false),
+        (SessionMode::Autoplay, DoubleOption::Off, false, false, true),
+        (SessionMode::AutoplayBattle, DoubleOption::Off, false, false, true),
+        (SessionMode::Normal, DoubleOption::Off, false, true, true),
+        (SessionMode::Normal, DoubleOption::BattleAutoScratch, false, true, true),
+    ] {
+        let mut options = PlaySessionOptions {
+            session_mode,
+            double_option,
+            replay_player: replay.then(Default::default),
+            ..Default::default()
+        };
+        options.assist.auto_scratch = auto_scratch;
+        let mut chart = app_test_chart();
+        chart.metadata.key_modes =
+            options.key_options().resolve(SourceKeyMode::new(KeyMode::K7)).modes();
+        let session = build_game_session(std::sync::Arc::new(chart), &profile, options);
+        let observation = PlaySessionObservation::from_session(&session);
+        assert_eq!(
+            session_uses_playback_rate_keys(&observation),
+            expected,
+            "{session_mode:?} {double_option:?} auto_scratch={auto_scratch} replay={replay}"
+        );
+    }
 }
 
 #[test]
@@ -877,8 +959,7 @@ fn play_exit_hold_zero_ms_exits_immediately_on_e1_e2_chord() {
         PlayStartOptions::default(),
         &snapshot,
         &app.boot.profile_config,
-        KeyMode::K7,
-        KeyMode::K7,
+        bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K7),
         Default::default(),
     ));
     app.play.last_play_snapshot = Some(snapshot);
@@ -1074,6 +1155,7 @@ fn quick_retry_is_refused_outside_single_normal_play() {
         QuickRetryEndingFacts { failed: true, pre_start_abort: false, course: true, ..base },
         QuickRetryEndingFacts { failed: true, pre_start_abort: false, practice: true, ..base },
         QuickRetryEndingFacts { failed: true, pre_start_abort: false, autoplay: true, ..base },
+        QuickRetryEndingFacts { failed: true, pre_start_abort: false, replay: true, ..base },
     ] {
         assert_eq!(quick_retry_ending(facts), None, "{facts:?}");
     }
@@ -1199,12 +1281,14 @@ fn play_option_control_toggles_floating_with_e4_and_e2() {
 fn play_skin_input_mirrors_e4_to_e1_only_in_play() {
     let mut skin_input = SkinLogicalInputSnapshot::default();
     skin_input.held[3] = true;
+    skin_input.lua_input.e_buttons[3] = true;
 
     let mut play = AppSceneSnapshot::Play(Default::default());
     apply_skin_logical_input_to_scene(&mut play, skin_input);
     let AppSceneSnapshot::Play(play) = play else { unreachable!() };
     assert!(play.skin_input.held[0]);
     assert!(play.skin_input.held[3]);
+    assert_eq!(play.skin_input.lua_input.e_buttons, [false, false, false, true]);
 
     let mut decide = AppSceneSnapshot::Decide(Default::default());
     apply_skin_logical_input_to_scene(&mut decide, skin_input);

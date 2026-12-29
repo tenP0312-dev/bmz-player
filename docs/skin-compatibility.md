@@ -27,7 +27,7 @@ Playの終了演出（[Issue #250](https://github.com/tenP0312-dev/bmz-player/is
 [描画テスト](../crates/bmz-player/src/skin_loader/tests/keyboard.rs)ではBMZ標準3種と
 beatoraja標準の `play24.json`、`play24double.json`、`play24.luaskin` を対象にします。
 
-beatoraja 開発版の採点ルール文字列 1011〜1015 に対応します。数値と名前で参照でき、単曲リザルトでは表示ルールを切り替えると 1012 と 1014 が追従します。BMZ 拡張の ref 1987 と option 1988〜1990 も表示ルールに追従します。判定プラグインの名前は BMZ 独自の text 1991 と option 1992 で出します（beatoraja 互換ではありません。内蔵 3 ルールの番号は変えていません。[仕様](skin.md#bmz-judge-plugin-refs)）。BMZ 固有のルール名とコースの扱いは [採点ルールの文字列](skin.md#beatoraja-採点ルールの文字列) を参照してください。
+beatoraja 開発版の採点ルール文字列 1011〜1015 に対応します。数値と名前で参照でき、単曲リザルトでは表示ルールを切り替えると 1012 と 1014 が追従します。BMZ 拡張の ref 1987 と option 1988〜1991 も表示ルールに追従します。判定プラグインの名前は BMZ 独自の text 1991 と option 1992 で出します（beatoraja 互換ではありません。内蔵 3 ルールの番号は変えていません。[仕様](skin.md#bmz-judge-plugin-refs)）。BMZ 固有のルール名とコースの扱いは [採点ルールの文字列](skin.md#beatoraja-採点ルールの文字列) を参照してください。
 
 現在の譜面が所属する難易度表を、Luaの`main_state.difficulty_tables()`とLua / JSONの
 text・option `20400..=20411`から参照できます。BMZ独自拡張です。
@@ -112,6 +112,14 @@ CLEAR演出は空POOR等の受付終了を含む結果の自然確定時に始�
 WMIIのステージ表示などで使う[option 280〜283・289・290](skin.md#コースの各曲リザルトとステージ表示)と
 [回帰テスト](../crates/bmz-player/src/app/tests/course.rs)を参照してください。
 
+WMII_FHDのPlayは、描画時にステージ名を選ぶ旧版と、読み込み時にPractice用の画像を選ぶ新版に対応します。
+[Practiceの同期](skin.md#practiceの表示と共有モジュール)と
+[通常・Practice・Autoplay・コースの表示テスト](../crates/bmz-skin/src/tests/cases_05.rs)、
+[ステージの組み立てと次ランク差のテスト](../crates/bmz-skin/src/tests/cases_06.rs)を参照してください。
+`cargo test -p bmz-skin --locked --lib -- wmii_fhd_play_ wmii_fhd_result_ wmii_beatoraja_branch` は、
+`BMZ_INSTALLED_SKIN_ROOT` に絶対パスで指定したフォルダー（既定はリポジトリの `data/skins`）直下の `WMII_FHD` を使います。
+外部素材がない場合は検査を省くため、版の比較時は各版の `play` に5・7・10・14鍵のAC版とWide版が揃っていることを確認します。
+
 Resultのお気に入りは、単曲・コース曲間で`act = 89 / 90`に対応します。
 WMII_FHDの画像（`ref = 90`）とKaleidのLuaテキスト（`main_state.event_index(90)`）は同じ譜面の登録状態を参照します。
 スキンにボタンがなくても選曲と共通のF8 / F9割り当てで操作できます。2状態・コース最終での制限は
@@ -123,6 +131,7 @@ WMII_FHDの画像（`ref = 90`）とKaleidのLuaテキスト（`main_state.event
 | 開いているフォルダ | beatorajaと同じく`ref=1000`に、開いているフォルダの名前を上の階層から順に「名前 > 」でつないで渡します（例: `COURSE > コース名 > `）。一番上の一覧では空です。同じフォルダの譜面一覧は開いた譜面のフルタイトル、コースの課題曲一覧はコース名を名前にします。[仕様](select-folders.md#スキンに表示するフォルダ名)、[回帰テスト](../crates/bmz-player/src/app/tests/select/cases_05.rs)、[描画テスト](../crates/bmz-render/src/skin/tests/select/cases_06.rs) |
 | アーティスト名 | 選曲中の譜面で `ref=14/15/16` を参照できます。beatoraja の `getFullArtist()` は主作者が空でも副作者の前に半角スペースを付けます。BMZ はこの場合、副作者名だけを返します。[仕様](skin.md#アーティスト名のtext-ref) |
 | LR2選曲バーの分類・装飾 | NEW COURSE・コース一覧・機能フォルダ・検索履歴をLR2の画像番号で描画します。NEWはルートと配下を新曲、設定カテゴリ（音量・音声など）は通常フォルダ（W-MIXの青）、設定入口・戻る・閉じるはライバルフォルダ（W-MIXの赤）、その他の仮想フォルダは分類階層を含めカスタムフォルダの画像とします（BMZ表示方針）。op 1..5、新着譜面のBAR_TITLE切替、各曲のライバルEXに応じたランプとBAR_RIVAL勝敗表示に対応します。BAR_RANKとフォルダの新着タイトル判定は未対応です。[仕様](skin.md#lr2のselect--result)、[回帰テスト](../crates/bmz-render/src/skin/tests/result/lr2.rs) |
+| 選曲のパネルとスキンボタン | パネル1〜7の開閉とタイマー、KEY MODE CONVERT（355）、DOUBLE MIRROR SCRATCH（356）、表示モード（80）、垂直同期（82）に対応します。LOCAL BATTLEは含みません。[仕様](skin.md#select-rival-and-chart-replication)、[操作テスト](../crates/bmz-player/src/app/tests/select/settings_controls.rs)、[タイマーテスト](../crates/bmz-render/src/skin/tests/select/cases_04.rs) |
 | LR2選曲バーの描画順 | 各BAR部品の最初のDST位置をinclude先も含めて保持し、通常画像・パネル・マスクと同じ宣言順で描画します。条件分岐では有効なdestination自身の位置を使います。発光の中央位置とJSON / Luaの行ごとの描画は維持します。[仕様](skin.md#lr2のselect--result)、[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lr2/select_bar_order.rs) |
 | JSON / Lua / LR2読込 | JSON、`.luaskin` / `.lua`、LR2 CSV skinを読み込みます。[decode API](../crates/bmz-skin/src/lib.rs)、[app側decode](../crates/bmz-player/src/skin_loader/decode/document.rs)です。LR2全命令の完全互換を意味しない |
 | 1件だけのoffset定義 | Lua / LR2の数値正規化で定義配列を保持します。LITONE5 Selectの読み込みと、後続画面へ渡すCONTINUE素材の取得失敗を修正しました。[記録](../notes/2026/2026-10-30-litone5-load-compatibility.md)、[回帰テスト](../crates/bmz-skin/src/lr2/tests/litone.rs) |
@@ -142,12 +151,12 @@ WMII_FHDの画像（`ref = 90`）とKaleidのLuaテキスト（`main_state.event
 | JSON document | numeric/string IDの正規化、include、property条件等です。[schema / loader](../crates/bmz-skin-document/src/lib.rs) |
 | JSONの緩い構文 | libGDX互換で、コメント、カンマの省略・末尾カンマ、Shift_JISのファイル、`wrapping`の文字列真偽値を受け入れます。値の間のカンマ省略は未対応です。[仕様](skin.md#jsonの構文と文字コード)、[回帰テスト](../crates/bmz-skin-document/src/tests.rs) |
 | BMS `#TEXT`（BMZ拡張） | チャンネル99の譜面テキストをtext 20100 / option 20101 / timer 20102、`#TEXT00`のミス表示をtext 20103 / option 20104 / timer 20105としてJSON・Lua・LR2 CSVの既存text部品へ公開します。beatoraja / LR2には無い機能で、既存ID・描画順は変更しません。[仕様](skin.md#bmz-chart-text-refs)、[skin loaderテスト](../crates/bmz-player/src/skin_loader/tests/chart_text.rs)、[BMS解析テスト](../crates/bmz-chart/src/import/tests/chart_text.rs) |
-| Select DETAIL OPTIONS | 本体のexperimental設定ON（既定OFF）かつ`type: 5`、`bmzDetailOptions: 1`、`bmzDetailOptionsNumbers: true`のスキンで通常 / 詳細の2パネルを有効化します。E1短押し固定 / 長押し一時表示、E2押下で切替します。21項目、数値行と19320..19337の増減eventに対応します。19300/19400帯のsnapshot API、19500..20075の選択肢セルです。デフォルトselect.jsonは中央選択の環状7列＋補助2列、全選択肢を縦並びにします。`bmzDetailScroll`で描画とhitを補間します。未宣言・0・未知version・スキンなしは旧Assist表示・固定7鍵操作を維持し、新UIは重ねません。旧E2 option/timer、Assist固定eventの意味は維持します。[仕様](select-detail-options.md)、[描画・hitテスト](../crates/bmz-player/src/skin_loader/tests/detail_options.rs) |
+| Select DETAIL OPTIONS | 本体のexperimental設定ON（既定OFF）かつ`type: 5`、`bmzDetailOptions: 1`、`bmzDetailOptionsNumbers: true`のスキンで通常 / 詳細の2パネルを有効化します。E1短押し固定 / 長押し一時表示、E2押下で切替します。26項目、数値行と19320..19337の増減eventに対応します。19300/19400帯のsnapshot API、19500..20075の選択肢セルです。デフォルトselect.jsonは中央選択の環状7列＋補助2列、全選択肢を縦並びにします。`bmzDetailScroll`で描画とhitを補間します。未宣言・0・未知version・スキンなしは旧Assist表示・固定7鍵操作を維持し、新UIは重ねません。旧E2 option/timer、Assist固定eventの意味は維持します。[仕様](select-detail-options.md)、[描画・hitテスト](../crates/bmz-player/src/skin_loader/tests/detail_options.rs) |
 | mz-select DETAIL OPTIONS | 既存パネル素材とバージョン/IR欄のbitmap fontを再利用し、環状7列＋補助2列を半透明で表示します。timer 22/32、300msの登場・退場に対応し、通常↔詳細の切り替えでは退出と登場を並行再生します。退場中は最後の表示データを保持し、退出側の操作だけを無効化します。パネルなしへ閉じる間は背後のクリックも遮断します。部品の正常ロード時だけ対応宣言し、旧optionpanel3/4のE2開閉表示を置換します。実験的な詳細オプションOFF・部品無効・欠落・失敗時とBMZ以外では旧Assist表示・固定鍵操作を使用します。[仕様](select-detail-options.md#mz-select)、[テスト](../crates/bmz-player/src/skin_loader/tests/mz_detail_options.rs) |
 | mz-select G-BATTLE相手情報 | 左下に配置オプション・鍵盤順・CHART REPLICATIONの値を表示します。既存の半透明黒地・左白線・ビットマップ文字・オプション画像・リザルト鍵盤素材を流用します。相手名・項目ラベル・ゲージ名は出しません。相手一覧を開いている間だけ旧ランキング / rival data / ir data本文を隠します。NO DATA / LOADING / NOT FIXEDを区別してNO PLAYと同じ灰色にし、自分の設定で補完しません。[仕様](skin.md#g-battle一覧の相手情報)、[テスト](../crates/bmz-player/src/skin_loader/tests/mz_battle_info.rs) |
 | Luxez-Flat G-BATTLE相手情報 | SPはRIVAL DATA欄、10K/14Kは左下のIR DATA / SCORE DETAIL欄へ表示します。DPの左右オプション・配置を上下に分け、右の既存RIVAL DATA / SCORE DATAを残します。既存素材・字体を流用し、鍵盤はResultと同じ25×35px・27px間隔です。未取得・読み込み中・可変配置はNO PLAYと同じ灰色にし、一覧を閉じると元の本文へ復帰します。[仕様](skin.md#g-battle一覧の相手情報)、[テスト](../crates/bmz-player/src/skin_loader/tests/luxe_battle_info.rs) |
 | Luxez-Flat DETAIL OPTIONS | 紫の角丸枠・黒い値欄・オレンジのカーソルを再利用します。見出し等は既存bitmap font、値欄はNoto Sans CJK Mediumです。7可視列＋補助2列、半透明、300msの開閉と通常↔詳細の並行アニメーションです。正常ロード時のみ宣言し、旧E2のtimerなしhover領域も置換します。実験的な詳細オプションOFF・部品無効・欠落・失敗時とBMZ以外は旧Assistです。[仕様](select-detail-options.md#luxez-flat)、[テスト](../crates/bmz-player/src/skin_loader/tests/luxe_detail_options.rs) |
-| ADFX02 / ECFN DETAIL OPTIONS | 別途導入する拡張済みECFNに対応します。既存option.pngの直線枠・黒い値欄・オレンジのカーソル、同梱源暎エムゴを使用します。7可視列＋補助2列と共通21項目です。200msフェードで通常↔詳細の退出・登場を並行再生し、暗幕は1枚です。正常ロード時のみ宣言し、実験的な詳細オプションOFF・部品欠落・失敗時とBMZ以外は3パネル方式です。本体同梱には追加しません。[仕様](select-detail-options.md#adfx02--ecfn)、[明示実行テスト](../crates/bmz-player/src/skin_loader/tests/ecfn_detail_options.rs) |
+| ADFX02 / ECFN DETAIL OPTIONS | 別途導入する拡張済みECFNに対応します。既存option.pngの直線枠・黒い値欄・オレンジのカーソル、同梱源暎エムゴを使用します。7可視列＋補助2列と共通26項目です。SCORE / IRにはGAUGEと同じ緑枠を使います。200msフェードで通常↔詳細の退出・登場を並行再生し、暗幕は1枚です。正常ロード時のみ宣言し、実験的な詳細オプションOFF・部品欠落・失敗時とBMZ以外は3パネル方式です。本体同梱には追加しません。[仕様](select-detail-options.md#adfx02--ecfn)、[明示実行テスト](../crates/bmz-player/src/skin_loader/tests/ecfn_detail_options.rs) |
 | ADFX02 / ECFN基本拡張 | 通常パネルの1P/2P配置を拡張ref 344/345による12種類へ拡張します。既存画像の文字・枠・加算カーソルを再利用し、元の領域に収めます。上部は`bmz_select_mode`で4K/6K/8Kを含むフィルター名、option 19168でFORCEを表示します。クリックevent 11/308とLN/CN/HCNの画像は維持します。experimental詳細パネルとは独立し、モジュール欠落・構築失敗・BMZ以外では元の表示を保持します。[記録](../notes/2026/2026-10-05-ecfn-bmz-extensions.md)、[明示実行テスト](../crates/bmz-player/src/skin_loader/tests/ecfn_extensions.rs) |
 | ADFX02 / ECFN G-BATTLE相手情報 | グラフ下の空きにG-BATTLE DATA窓を追加し、配置オプション・鍵盤順・CHART REPLICATIONの値を3列で表示します。SCORE DATA窓の見出し帯・枠・縁の陰影を等倍で組み直し、文字は窓と同じ源暎エムゴ＋黒縁、区切りはPLAY DATAと同じ1px線です。鍵盤は同梱StarseekerのResult鍵盤を31×29px・28px間隔で流用します。相手名・項目ラベル・ゲージ名は出さず、NO DATA / LOADING / NOT FIXEDは数字の淡い0と同じ50%不透明度です。他のBMZ拡張と独立し、欠落・失敗時とBMZ以外は従来の画面です。本体同梱には追加しません。[仕様](skin.md#g-battle一覧の相手情報)、[明示実行テスト](../crates/bmz-player/src/skin_loader/tests/ecfn_battle_info.rs) |
 | ADFX02 / ECFN・Starseeker BPM変化予告 | 別途導入する7Kプレイスキンに、拡張ref 19060〜19069の「変化前 » 変化後」をOFF / TYPE A〜Dで追加します。数字はPGREAT時の±ms画像を等倍・最大3桁、「»」は同梱源暎エムゴです。1Pはレーン右、2Pはレーン左へ寄せ、Starseekerではレーン外のfast/slow・スコア差分の上へずらします。BMZ以外・OFF・構築失敗では追加しません。本体同梱には追加しません。[記録](../notes/2026/2026-10-14-adfx02-bpm-preview.md)、[明示実行テスト](../crates/bmz-player/src/skin_loader/tests/adfx02_bpm_preview.rs) |
@@ -158,6 +167,7 @@ WMII_FHDの画像（`ref = 90`）とKaleidのLuaテキスト（`main_state.event
 | LR2の合成 | 画像・画像数字・テキストは区間ごとの合成指定を使います。加算（2 / 5）、減算（3）、乗算（4 / 11）、反転（9 / 10）に対応します。5の挙動はOpenLR2付属のDxLibで測定しました。[検証範囲](../notes/2026/2026-12-12-lr2-csv-rendering.md)・[GPUテスト](../crates/bmz-render/src/renderer/tests/cases_05.rs) |
 | LR2 Playの鍵数条件 | option 160..164は譜面の鍵数を優先します。Score Graphや`#SETOPTION`と組み合わせたincludeの分岐、画像番号、キャッシュの再利用を確認します。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lr2/scenes.rs) |
 | LR2の条件付き代入と描画順 | 同じIDへの代入を宣言順に反映し、ロード時の条件で画像番号を決めます。includeをまたぐ種類別のSRCと分岐ごとの先頭DST位置を保持します。[仕様](skin.md#lr2の条件分岐)、[変換テスト](../crates/bmz-skin/src/lr2/tests/play_compat.rs)、[描画順テスト](../crates/bmz-player/src/skin_loader/tests/lr2/select_bar_order.rs) |
+| 選曲ミキサー | LR2（WMIX HD）とbeatoraja 0.9.0（ModernChic）の数値IDによるボタン20〜29、スライダー10〜16・20〜25を音声設定と共有します。音響処理はBMZ独自です。[仕様](settings.md#オーディオミキサー)、[回帰テスト](../crates/bmz-render/src/skin/tests/select/lr2_slider.rs) |
 | LR2スライダーのalpha | `blend=0`はDSTのalphaを無視し、素材の透過を維持します。WMIX HDの選曲スクロールバーを含みます。開始時刻・ループ・つまみ位置・ドラッグを確認します。[回帰テスト](../crates/bmz-render/src/skin/tests/select/lr2_slider.rs) |
 | LR2 DST / SRC animation | 区間ごとの三次accとblend/filter/center、SRC/DSTが同じ時計の場合の画像cycle原点を保持します。数字はSRC時計で更新 |
 | LR2 PlayのSRC/DSTと分岐 | 種類別のSRC保持、既定画像の条件付き置換、ロード時の通常 / AUTO等の分岐、複合ELSEの否定を保持します。[仕様](skin.md#lr2のplay描画)、[変換テスト](../crates/bmz-skin/src/lr2/tests/play_compat.rs) |
@@ -175,13 +185,16 @@ WMII_FHDの画像（`ref = 90`）とKaleidのLuaテキスト（`main_state.event
 | LR2 system font | `#FONT`の番号・宣言サイズに基づく幅制限とDST高さ、typeの縁取りを適用します。DxLib固有の太さ・AA方式は未対応 |
 | LR2 2P数値 | Play ref=120..136を2Pの実スコア・コンボ・判定数・達成率・スコア差へ接続します。ref=120は確定値で、カウントアップ補間は未対応 |
 | BGAの色・透明度 | destinationのRGBAをBase / Layer / Layer2 / POORのtintと乗算します。Ambientにも合成前に適用します。[core/resolve](../crates/bmz-render/src/skin/document_render/core/resolve.rs)、[回帰テスト](../crates/bmz-render/src/skin/tests/play/ambient.rs) |
-| destination変換 | `center`、`offset` / `offsets`、`filter`の処理があります。[geometry](../crates/bmz-render/src/skin/geometry.rs)、[animation](../crates/bmz-render/src/skin/animation.rs)、[core評価](../crates/bmz-render/src/skin/document_render/core/)です。オブジェクトごとの適用経路は個別に確認する |
+| destination変換 | `center`、`offset` / `offsets`、`filter`に対応します。`offsetcenter`で通常・相対オブジェクト、クリップ、ノーツの拡縮基準点を指定できます。[geometry](../crates/bmz-render/src/skin/geometry.rs)、[animation](../crates/bmz-render/src/skin/animation.rs)、[core評価](../crates/bmz-render/src/skin/document_render/core/) |
+| Notes Offset Center | プレイスキンのノーツの拡縮基準をスキン既定・下・中央・上から選べます。LNの両端・胴体、不可視ノーツ枠、リプレイ入力枠にも適用します。[仕様](skin.md#判定線とノーツの描画順)、[レイアウトテスト](../crates/bmz-render/src/skin/tests/play/prepared_layout.rs)、[描画テスト](../crates/bmz-render/src/plan/tests/hidden_notes.rs)、[LR2 CSV テスト](../crates/bmz-player/src/skin_loader/tests/lr2/scenes.rs) |
+| Playの鍵盤・スクラッチ別判定 | beatorajaのtimer 240〜245、数値528〜533、領域別EARLY/LATE条件とその名前に対応します。[仕様とID一覧](skin.md#beatoraja-の鍵盤スクラッチ別判定) |
 | stretch | static imageに加えslider・hiddenCover・judge・BGA等の適用経路があります。[graph/image](../crates/bmz-render/src/skin/document_render/graph/image.rs)、[judge](../crates/bmz-render/src/skin/document_render/play/judge.rs)、[core/resolve](../crates/bmz-render/src/skin/document_render/core/resolve.rs) |
 | graph | type `101/102/110..115/140..149`の値解決に対応します。通常の画像グラフは`divx` / `divy`で分割した画像から`timer` / `cycle`でフレームを選び、スコア率などに応じて塗りつぶします。[graph値](../crates/bmz-render/src/skin/state_values/graph.rs)、[graph描画](../crates/bmz-render/src/skin/document_render/graph/image.rs) |
 | Antiqueのロード進捗 | graph type `102`の幅と数値ref `165`が音声・BGAの進捗に追従します。destinationの`blend=9`でバーが通過した部分の文字と背景を反転し、READY開始時にロード表示を隠します。[仕様](skin.md#playのロード進捗)、[GPUテスト](../crates/bmz-player/src/skin_loader/tests/lua/antique_progress.rs) |
 | songlistの`graph` | フォルダ行のランプ分布に加え、LR2oraja Endless Dreamと同様に曲バーへ進捗を描きます。対象は[譜面ダウンロード](chart-downloads.md#進捗と操作)と[動画出力](video-export.md#選曲画面から出力する)です。[描画](../crates/bmz-render/src/skin/document_render/select/graph.rs) |
 | 自動演奏レーンのノーツ画像 | BMZ拡張です。JSON / Luaの`note.auto`とLR2の`SRC_AUTO_*`で、AUTO SCRATCH / BATTLE ASの皿を別の画像で描きます。未定義の部分は通常の画像です。[仕様](skin.md#自動演奏レーンのノーツbmz拡張)、[描画テスト](../crates/bmz-render/src/skin/tests/play/prepared_layout.rs)、[Luaテスト](../crates/bmz-skin/src/tests/cases_06.rs) |
-| Playターゲットスコア | 数値ref `121/151`は最終値、`153`は進行値との差分です。グラフ`114`は進行値、`115`は最終値を最大EX SCOREに対する割合で返します。value / text / Luaの共通処理で解決します。[仕様](skin.md#play-target-score-refs)、[回帰テスト](../crates/bmz-render/src/skin/tests/graphs_more.rs) |
+| スコア率・判定割合 | Select / Play / Result / Course Resultのグラフ・スライダー `140..145/147` は総ノーツ基準です。数値の整数部・小数部と実行時の `float_number` に対応します。読み込み時の `float_number` は0です。比較ルール表示中は主ルールのターゲットを隠します。[仕様](skin.md#score-rate-refs)、[回帰テスト](../crates/bmz-render/src/skin/tests/score_rates.rs) |
+| Playターゲットスコア | 数値ref `121/151/271`は最終値、`153`は進行値との差分です。グラフ`114`は進行値、`115`は最終値を最大EX SCOREに対する割合で返します。value / text / Luaの共通処理で解決します。[仕様](skin.md#play-target-score-refs)、[回帰テスト](../crates/bmz-render/src/skin/tests/graphs_more.rs) |
 | Mine sprite | JSON / Luaの`note.mine`を使い、指定がない場合はデフォルトtextureへfallbackします。[note描画](../crates/bmz-render/src/skin/document_render/play/note.rs)、[plan](../crates/bmz-render/src/plan/play/document.rs) |
 | Selectの`judgegraph`背景 | type 0の背景を密度10刻みの帯で塗り、ピークに応じた縦軸で拡縮します。Luxe Flat等の標準描画へ適用し、`backTexOff=1`では非表示です。[仕様](skin.md#selectのノート分布グラフ)、[回帰テスト](../crates/bmz-render/src/skin/state_values/note_graph.rs) |
 | PlayのFAST/SLOW閾値 | 標準の判定詳細、改造LR2のref 210、BMZのScratch／鍵盤別表示が対象です。Lua/JSONでは数値ref 19170から1Pの表示方向を取得でき、同梱のRmz-skinがDefaultで使います。閾値0では誤差があるPGREATだけ方向を表示します。[仕様](skin.md#標準のfastslow文字表示)、[検証記録](../notes/2026/2026-12-03-play-skin-fast-slow-threshold.md) |
@@ -193,7 +206,9 @@ WMII_FHDの画像（`ref = 90`）とKaleidのLuaテキスト（`main_state.event
 | Playの`hiterrorvisualizer` | 内部画像の線幅・タイミング位置をdestinationへ拡縮し、FASTを左、SLOWを右に描きます。履歴の減衰・判定色・POOR透過・中央線・EMAの線／三角に対応します。EMAだけの設定も表示します。[仕様](skin.md#playのヒットエラービジュアライザー)、[描画テスト](../crates/bmz-render/src/skin/tests/hit_error.rs)、[実スキン・GPUテスト](../crates/bmz-player/src/skin_loader/tests/lua/hit_error.rs) |
 | LR2のレーン上端 | BMZ拡張の `#LANETOP` で、縦スクロールの固定上端を指定できます。SUDDEN+の透過はスキンのカバー画像が決めます。[仕様](skin.md#lr2のレーン上端)、[回帰テスト](../crates/bmz-player/src/screens/play_snapshot/tests/lr2_lanetop.rs) |
 | PMS見逃しノーツ | `note.dst2` / `DST_NOTE2`による判定ライン上の待機・落下・消滅と、処理済みノーツの即時非表示に対応します。キーモードによらず、`dst2`を持つスキンに適用します。[仕様](skin.md#playの見逃しノーツと判定領域)、[描画テスト](../crates/bmz-render/src/skin/tests/play/cases_04.rs)、[snapshotテスト](../crates/bmz-player/src/screens/play_snapshot/tests/cases_01.rs) |
-| PeacefulPlayのKEY LOGGER | 押下ノーツ・判定数グラフ・NPS・チャタリング警告を、BMZの入力履歴で描きます。表示列はボタン点灯のkey-on timerから求め、7 to 9版のレーン割り当てに従います。[仕様](skin.md#peacefulplay互換のキーロガー)、[runtimeテスト](../crates/bmz-render/src/skin/tests/runtime/cases_01.rs)、[decodeテスト](../crates/bmz-skin/src/tests/cases_06.rs) |
+| Luaの打鍵履歴 | beatoraja 0.9.0の押下／解放timer、判定、レーン別の回数・比率、時間内の打鍵数、打鍵間隔、チャタリングtimer、`key_log_total` の[日別・通算打鍵数](score-persistence.md#日別通算打鍵数)をPlayで利用できます。[仕様と例](skin.md#luaの打鍵履歴)、[Lua描画テスト](../crates/bmz-player/src/skin_loader/tests/lua/key_log.rs) |
+| PeacefulPlayのKEY LOGGER | 0.9.0同梱版はLuaの打鍵履歴を使い、従来版は表示列をkey-on timerから求めます。7 to 9版はスキンの列割り当てを反映します。[仕様](skin.md#peacefulplay互換のキーロガー)、[runtimeテスト](../crates/bmz-render/src/skin/tests/runtime/cases_01.rs)、[decodeテスト](../crates/bmz-skin/src/tests/cases_06.rs)、[0.9.0同梱版の描画テスト](../crates/bmz-player/src/skin_loader/tests/lua/key_log/peaceful_play.rs) |
+| 打鍵密度と連打分布 | beatoraja 0.9.0の3種類の密度、時系列グラフ、連打の分布と値の変換に対応しています。[仕様・上限](skin.md#打鍵密度と連打分布)、[集計テスト](../crates/bmz-skin/src/lua/key_density/registry/tests.rs)、[Lua描画テスト](../crates/bmz-player/src/skin_loader/tests/lua/key_log/analytics.rs) |
 | 判定領域 | judgeの`index`ごとの領域を、キーモード内のレーン番号から選びます。9KEYSの3領域はKEY1-3 / KEY4-6 / KEY7-9です。5K/7K/24Kの対戦表示は通常スキン使用時も1P/2Pを分離し、通常DPの共通1領域・左右2領域は維持します。[仕様](skin.md#battle-session-skin)、[対戦・通常DPの回帰テスト](../crates/bmz-render/src/plan/tests/judge_regions.rs)、[レーン対応テスト](../crates/bmz-render/src/skin/tests/play/cases_06.rs) |
 | Resultのゲージ伸び演出 | Result画面のゲージは、`starttime`〜`endtime`（既定0〜500ms、画面時間）で最小値（ASSIST EASY / EASY / NORMALは2、他は0）から最後の値まで伸びます。最後の値は超えません。Playは従来どおり現在値です。LR2の`#SRC_GROOVEGAUGE`は17・18列目を渡します。[回帰テスト](../crates/bmz-render/src/skin/tests/gauge_result_stretch.rs) |
 | RANDOM gauge animation | `type=0`のanimationをシーンごとのruntime stateで更新します。[GaugeAnimationRuntime](../crates/bmz-render/src/skin/runtime/gauge_animation.rs)です。parts・flashの一致確認は下記の未検証項目を参照 |
@@ -201,7 +216,7 @@ WMII_FHDの画像（`ref = 90`）とKaleidのLuaテキスト（`main_state.event
 | 文字の影 | `shadowOffset`だけの指定でも、beatorajaと同じく文字色の半分の明るさで描きます。[仕様](skin.md#text-opacity) |
 | フォント解決 | 同梱フォントを優先し、OSフォントへfallbackします。スキンが指定したフォントに無い文字も、既定フォントとOSの記号・絵文字フォントで補います（BMZ拡張）。ビットマップフォント文中の補った文字は、ページ画像から推定した塗りと縁取りで描きます（BMZ拡張、[仕様](skin.md#ビットマップフォント文中のベクター文字の見た目)）。path / memory bytes / TTC indexを扱います。[bmz-font](../crates/bmz-font/src/system.rs) |
 | Unicode・カラー絵文字 | BMZ拡張です。書記素クラスタ、ZWJ・国旗・肌色修飾、異体字セレクタ、COLR v0/v1・CBDT・sbixのカラーグリフを描きます。OpenType SVGは未対応です。[仕様](skin.md#カラー絵文字)、[テスト](../crates/bmz-render/src/renderer/tests/unicode_text.rs) |
-| SCROLL / SPEED | SCROLLの区間積分と、SPEEDイベント間の線形補間を実装します。見かけ距離にはnote位置のSPEED倍率を適用します。[scroll.rs](../crates/bmz-player/src/screens/play_snapshot/scroll.rs)、[snapshotテスト](../crates/bmz-player/src/screens/play_snapshot/tests/cases_03.rs) |
+| SCROLL / SPEED | SCROLLは区間ごとに積分し、SPEEDは拍位置で線形補間します。現在のSPEED倍率をレーン全体に掛けます。CONSTANT中はSPEEDを1.0として扱います。[HS仕様](hs.md)、[scroll.rs](../crates/bmz-player/src/screens/play_snapshot/scroll.rs)、[snapshotテスト](../crates/bmz-player/src/screens/play_snapshot/tests/cases_03.rs) |
 
 destinationの`clip_x` / `clip_y` / `clip_w` / `clip_h`は、継承・補間・offsetを含めて
 GPU scissorへ反映します。notes・songlist・judgeの外枠、Ambient合成後の制限にも対応します。
@@ -251,6 +266,7 @@ closure/module stateを維持し、frameごとのmain_stateを参照します。
 | Lua文字列の`act` / `timer` | act script、関数・数値を返すtimer式を永続VMへ保持します。destinationの任意timer関数も描画時に評価し、クリックは最後の結果を参照します。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/events.rs) |
 | Lua destinationの入れ子`op` | beatorajaと同じく入れ子table・booleanを条件から除外し、他の条件を維持します。ORには解釈しません。SocialSkinのSelectにある条件の合成fixtureと7K Playのロードを確認します。[回帰テスト](../crates/bmz-skin/src/tests/lua_document_conversion.rs) |
 | 推論の順序 | tableのfieldを固定順で変換し、`pairs`順に依存しません。Luxe Flat Selectのランク画像とスコアレート帯を確認します。[回帰テスト](../crates/bmz-skin/src/tests/lua_inference_order.rs) |
+| Result の採点ルール切替 | [イベント 345](skin.md#result-の採点ルール切替) で単曲の比較成績を順送り・逆送りできます。JSON / Lua の `act` と Lua の `customEvents` に対応します。 |
 | Resultのパネル宣言 | 通常・コースのJSON / Luaで[`resultPanel`](skin.md#resultのパネル切り替えbmz拡張)を指定すると、BMZがキー、クリック、表示、切り替えタイマーを管理します。以下のパネル変数の同期は未指定時だけ適用します。 |
 | Resultのパネル状態 | `Expand_op` / callbackが直接保持する`result_mode`を現在のパネルへ同期します。WMII FHDのIR利用可否でパネルを変更する描画条件はLuaで評価し、Luaボタンの切替をBMZの現在パネルへ反映します。[AutoとCompatの回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/result_panels.rs)、[Luxe FlatとWMIIの作業記録](../notes/2026/2026-10-03-result-panel-lua-state.md) |
 | Resultのパネルと入力 | 数値コールバックが更新したパネルは同じ描画中の後続の表示条件から参照できます。E2のパネル切替はBMZが行い、WMII FHDの入力処理による反転は表示しません。BMZが受け付けたE2はそのフレームから切替先を表示し、入力待機中のE2では1フレームも切り替えません。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/result_panels.rs)、[値の書き込みのテスト](../crates/bmz-skin/src/tests/cases_03.rs) |
@@ -266,6 +282,8 @@ closure/module stateを維持し、frameごとのmain_stateを参照します。
 | BMZ拡張 `text.numberRef` の符号と桁指定 | LuaとJSONの`showPlus`、`digit`、`zeropadding` / `padding`に対応します。`showPlus: true`で正数とゼロに`+`を付けます。`digit`は符号を含む最小文字数で、値の全桁を表示します。[仕様と使用例](skin.md#bmz-default-json-skin)、[回帰テスト](../crates/bmz-render/src/skin/tests/core/cases_04.rs) |
 | 譜面ハッシュのtext `1030` / `1031` | Select / Decide / Play / Resultで元ファイルのMD5 / SHA256を小文字の16進数で返します。ロード時にも供給し、未所持譜面は既知のハッシュ、欠損は空文字です。[全画面テスト](../crates/bmz-render/src/plan/tests/chart_hashes.rs)、[名前・数値ID](../crates/bmz-render/src/skin/tests/property_names.rs) |
 | `main_state.screen_width` / `screen_height` | 全sceneの物理出力pixel寸法です。未接続は0、exportは動画出力寸法です。ロード時に読むskinのcache・resize再decodeと、runtimeだけ読むskinの状態維持に対応します。[回帰テスト](../crates/bmz-player/src/skin_loader/tests/lua/screen_size.rs) |
+| Lua のキーコード | `key_pressed` と `key_just_pressed` はどちらも [beatoraja 0.9.0 のキー番号](skin.md#lua-のキーボード入力)を使います。Windows の Raw Input と winit で同じ表を使います。 |
+| Lua の入力参照（上流 `d3cfb9a`） | `key_just_pressed`、`input_pressed`、START / SELECT、マウスの押下・押下開始・座標の全 8 関数に対応。BMZ は E1〜E4 の押下関数も提供します。[仕様](skin.md#bmz-logical-input-refs)・[Lua 回帰テスト](../crates/bmz-skin/src/tests/lua_api_extensions.rs) |
 | 数値ref `17..19` / `30..37` / `333`のロード時値 | Select / Decideのロード時にprofile全体の累計プレイ時間・プレイ数・判定累計・累計ノーツを渡します。mz-selectのプレイヤーランク（経験値・ランク・ゲージ）とプロフィール統計に対応します。プレイ後のSelect再入場で再decodeします。「今日の成果」・プレイ曲ログ・リセットは、BMZ対応版のmz-selectが日次統計ref `1930..1959`とevent `-10100`を参照します。[仕様](skin.md#select--decideのロード時のプレイヤー統計)、[回帰テスト](../crates/bmz-player/src/app/skin_loading/startup_tests.rs) |
 | 数値ref `243..249` / `lastplay_*` | Selectの最終保存日時とResultの今回保存日時です。ローカル年月日時分秒です。欠損はLuaでINT_MIN、数字画像は非表示です。BEST日時helperとは分離します。保存条件と移行は[score-persistence.md](score-persistence.md) |
 | 数値ref `378` / `379`（LR2oraja Endless Dream） | `378`は最後に保存したプレイのUnix秒（なし=0）、`379`はゲージが0になった最初の位置を4/4拍子1小節=1で数えた整数部（0始まり、なし=-1）です。仕様は[SKIN_BEHAVIOR_SPEC](bmsir/SKIN_BEHAVIOR_SPEC.md)で、実物のLITONEでの確認は未実施です。Play中の値と、Selectに戻った後の保持（次のプレイ開始で消去）にも対応します。詳細は[skin.md](skin.md) |
@@ -278,7 +296,9 @@ closure/module stateを維持し、frameごとのmain_stateを参照します。
 | `main_state.audio_*` | ロード時は宣言的な音声命令、`act` / `customEvents`内では実行時に全sceneで鳴らします。音量の省略は1.0です。`audio_preload` / `audio_dispose`は無作用でtrueを返します。[app側テスト](../crates/bmz-player/src/skin_audio.rs) |
 | `main_state.volume_*` / `set_volume_*` | runtime VMで現在のマスター / キー / BGM音量を読み書きします。書き込みはSelectの音量スライダーと同じくプロファイルへ保存します。[runtimeテスト](../crates/bmz-skin/src/tests/lua_runtime_events.rs) |
 | `skin_config.enabled_options` | ヘッダのproperty順の選択opです。読んだopだけを文書の依存値に記録します |
+| CustomNumber / `skin_config.number` | JSON / Lua の整数項目の範囲・初期値と、プロフィール別の編集・保存に対応します。Luaでは読込時と実行時に宣言した名前で取得できます。[仕様](skin.md#スキンの数値設定customnumber)、[Luaテスト](../crates/bmz-skin/src/tests/cases_01.rs) |
 | file / module解決 | Lua / JSON / LR2共通の`SkinPathContext`の許可rootに限定します。require / dofile / loadfile、include、source、font/page、audio、PMchara、DXA、wildcardを扱う。ライブラリ外の既存指定は[entryごとの再許可](skin.md#スキンのファイル参照と外部スキンの許可)が必要 |
+| パスの大小文字 | 完全一致を優先し、ASCIIの大小文字の差を階層ごとに補正します。入れ子のwildcardと保存済みの選択にも対応します。[許可範囲とリンクの回帰テスト](../crates/bmz-skin-assets/src/path_policy_tests.rs) |
 | `filepath`で選択したフォルダ内の素材 | Lua / JSONの`source.path`と`font.path`で選択先に子素材がない場合は、beatorajaと同様に欠損として扱います。[仕様](skin.md#スキンのファイル参照と外部スキンの許可)、[回帰テスト](../crates/bmz-player/src/skin_loader/tests/paths.rs) |
 | `os` / `io` | clock / date / time / difftime等の限定API、仮想ファイル読込です。`io`の書き込みはディスクへ書かずメモリに残し、同じ起動中は後のロードでも読み戻せます。`os.date`はLuaJの書式指定子に対応します。任意のOS操作を許可しない。[仕様](skin.md#メモリ上のスキンファイル)、[回帰テスト](../crates/bmz-skin/src/tests/lua_skin_files.rs) |
 | `bit32` | LuaJ（Lua 5.2）のbit32です。[LuaJ実行結果との比較テスト](../crates/bmz-skin/src/tests/lua_stdlib_compat.rs) |
@@ -335,4 +355,7 @@ timerの単位・OFF値・書き込み制約・失敗時の値は[skin.md](skin.
 
 外部スキンの存在を条件にするテストは、素材が無いと早期returnする場合があります。
 テスト成功件数だけで、そのスキンを検証したと判断しないでください。
+CustomNumberの実データ確認では、`BMZ_MODERN_CHIC_090_DIR` にbeatoraja 0.9.0同梱の
+`skin/ModernChic` の絶対パスを指定し、`cargo test -p bmz-skin --locked --lib modern_chic_090_custom_numbers` を実行します。
+5K・7K・10K・14Kで判定ラインの初期値、保存値、上限を超えた値から生成した描画データを比較します。
 検証コマンドの選択は[AGENTS.md](../AGENTS.md)に集約します。

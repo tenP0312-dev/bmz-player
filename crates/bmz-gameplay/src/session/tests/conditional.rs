@@ -78,6 +78,46 @@ fn same_time_snapshot_and_actual_count_are_frame_rate_independent() {
 }
 
 #[test]
+fn replay_comparison_follows_the_recorded_branch_before_and_after_a_seek() {
+    let chart = Arc::new(imported(
+        "#00011:01\n#CONDITIONAL 1\n#WHEN AUTO==1\n#00211:0101\n#DEFAULT\n#00211:01\n#ENDCONDITIONAL",
+    ));
+    let decision =
+        bmz_core::replay::BranchDecision { block: 0, branch: 0, time: TimeUs(2_000_000) };
+    for seek in [false, true] {
+        let mut primary = session_with_autoplay_chart(Arc::clone(&chart));
+        primary.autoplay = None;
+        primary.replay_player =
+            Some(ReplayPlayer { branch_decisions: Some(vec![decision]), ..Default::default() });
+        primary.conditional = super::super::conditional::ConditionalRuntime::from_player(
+            primary.replay_player.as_ref(),
+        );
+        let mut other = session_with_autoplay_chart(Arc::clone(&chart));
+        other.autoplay = None;
+        other.replay_player = Some(ReplayPlayer::default());
+        primary.comparisons.push(RuleComparison::new(other));
+        if seek {
+            prepare_viewer_seek(&mut primary, TimeUs(3_000_000));
+        }
+        advance(&mut primary, 8_000_000, &mut ScheduledSoundQueue::new());
+        let other = &primary.comparisons[0].session;
+        assert_eq!(primary.conditional.decisions[0].branch, 0);
+        assert_eq!(primary.conditional.decisions, other.conditional.decisions);
+        // Reporting a different calculated branch can copy the primary chart.
+        let notes = |session: &GameSession| {
+            session.chart.lane_notes[Lane::Key1.index()]
+                .iter()
+                .map(|note| (note.id, note.time))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(notes(&primary), notes(other));
+        assert_eq!(other.scored_total_notes, 3);
+        assert_eq!(other.score.past_notes, 3);
+        assert!(other.scoring_closed_at.is_some());
+    }
+}
+
+#[test]
 fn comparison_uses_the_primary_branch_and_shares_its_rebound_chart() {
     let chart = Arc::new(imported(
         "#00011:01\n#CONDITIONAL 1\n#WHEN AUTO==1\n#00211:0101\n#DEFAULT\n#00211:01\n#ENDCONDITIONAL",
@@ -108,13 +148,13 @@ fn comparison_keeps_an_early_long_head_when_the_primary_branch_replaces_it() {
     primary.comparisons.push(RuleComparison::new(other));
     let other = &mut primary.comparisons[0].session;
     process_session_input(other, human_press(TimeUs(1_990_000)));
-    assert!(other.judge.lanes[Lane::Key1.index()].active_long.is_some());
+    assert!(other.judge.core.lanes[Lane::Key1.index()].active_long.is_some());
     let mut audio = ScheduledSoundQueue::new();
     advance(&mut primary, 2_000_000, &mut audio);
     assert!(primary.chart.long_notes.is_empty());
     let other = &primary.comparisons[0].session;
     assert_eq!(other.chart.long_notes.len(), 1);
-    assert!(other.judge.lanes[Lane::Key1.index()].active_long.is_some());
+    assert!(other.judge.core.lanes[Lane::Key1.index()].active_long.is_some());
     advance(&mut primary, 6_000_000, &mut audio);
     let other = &primary.comparisons[0].session;
     assert_eq!(other.score.past_notes, other.scored_total_notes);
@@ -266,6 +306,133 @@ fn pending_branch_prevents_full_combo_and_result_settlement() {
     assert_eq!(s.scored_total_notes, 2);
     assert_eq!(s.score.ex_score(), 4);
     assert!(s.full_combo_started_at.is_some());
+}
+
+fn conditional_battle(independent: bool, threshold: u32) -> GameSession {
+    let body = if independent {
+        format!(
+            "#00011:01\n#CONDITIONAL 3\n#WHEN COMBO>={threshold}\n#00411:01\n#DEFAULT\n#ENDCONDITIONAL"
+        )
+    } else {
+        format!(
+            "#PLAYER 3\n#00011:01\n#00021:01\n#CONDITIONAL 3\n#WHEN COMBO>={threshold}\n#00411:01\n#00421:01\n#DEFAULT\n#ENDCONDITIONAL"
+        )
+    };
+    let mut session = session_with_autoplay(imported(&body));
+    if independent {
+        let mut rival = super::result_settlement::independent_replay(
+            session_with_autoplay(imported(&body)),
+            ReplayPlayer::default(),
+        );
+        rival.replay_player = None;
+        rival.autoplay = Some(AutoplayController::default());
+        session.opponent.independent = Some(rival);
+    } else {
+        session.display_only_lane_mask[Lane::Key8.index()] = true;
+        session.scored_total_notes = crate::score::scored_note_count_excluding_lanes(
+            &session.chart,
+            &session.display_only_lane_mask,
+        );
+        session.opponent.score = Some(ScoreState::default());
+        session.opponent.gauge = Some(GaugeState::new(
+            bmz_core::clear::GaugeType::Normal,
+            160.0,
+            session.scored_total_notes,
+        ));
+    }
+    session
+}
+
+#[test]
+fn empty_final_branch_starts_both_timers_at_the_decision_even_after_a_stall() {
+    for independent in [false, true] {
+        for split in [false, true] {
+            let mut session = conditional_battle(independent, 2);
+            let mut audio = ScheduledSoundQueue::new();
+            if split {
+                advance(&mut session, 0, &mut audio);
+            }
+            advance(&mut session, 7_000_000, &mut audio);
+            let rival = session.opponent.display_state(session.scored_total_notes).unwrap();
+            assert_eq!(session.full_combo_started_at, Some(TimeUs(6_000_000)), "split={split}");
+            assert_eq!(
+                rival.full_combo_elapsed_ms(TimeUs(7_000_000)),
+                Some(1_000),
+                "independent={independent} split={split}"
+            );
+        }
+    }
+}
+
+#[test]
+fn viewer_prefix_waits_for_an_independent_opponents_own_branch() {
+    let mut session = session_with_autoplay(imported("#00011:01"));
+    session.opponent = conditional_battle(true, 1).opponent;
+    prepare_viewer_seek(&mut session, TimeUs(1_000_000));
+    assert_eq!(session.full_combo_started_at, Some(TimeUs(1_000_000)));
+    let rival = session.opponent.independent.as_ref().unwrap();
+    assert_eq!(rival.score.combo, 1);
+    assert_eq!(rival.full_combo_started_at, None);
+}
+
+#[test]
+fn both_battle_timers_wait_for_the_branch_and_its_last_note() {
+    for independent in [false, true] {
+        let mut session = conditional_battle(independent, 1);
+        let mut audio = ScheduledSoundQueue::new();
+        for (time, total, combo, expected) in [
+            (0, 1, 1, None),
+            (6_000_000, 2, 1, None),
+            (8_000_000, 2, 2, Some(0)),
+            (9_000_000, 2, 2, Some(1_000)),
+        ] {
+            advance(&mut session, time, &mut audio);
+            let rival = session.opponent.display_state(session.scored_total_notes).unwrap();
+            assert_eq!((rival.total_notes, rival.score.combo), (total, combo));
+            assert_eq!(
+                rival.full_combo_elapsed_ms(TimeUs(time)),
+                expected,
+                "independent={independent} t={time}"
+            );
+            assert_eq!(session.full_combo_started_at, expected.map(|_| TimeUs(8_000_000)));
+        }
+    }
+}
+
+#[test]
+fn independent_replay_missing_the_added_note_never_starts_full_combo() {
+    let body = "#00011:01\n#CONDITIONAL 3\n#WHEN COMBO>=1\n#00411:01\n#DEFAULT\n#ENDCONDITIONAL";
+    let mut session = session_with_autoplay(imported(body));
+    let events =
+        [(InputKind::Press, 0), (InputKind::Release, 100_000)].map(|(kind, time)| ReplayEvent {
+            applied_after: None,
+            lane: Lane::Key1,
+            kind,
+            time: TimeUs(time),
+            device_kind: InputDeviceKind::Keyboard,
+            scratch_direction: None,
+        });
+    let mut replay = ReplayPlayer::new(events.into());
+    replay.branch_decisions = Some(vec![bmz_core::replay::BranchDecision {
+        block: 0,
+        branch: 0,
+        time: TimeUs(6_000_000),
+    }]);
+    let mut rival =
+        super::result_settlement::independent_replay(session_with_autoplay(imported(body)), replay);
+    rival.conditional =
+        super::super::conditional::ConditionalRuntime::from_player(rival.replay_player.as_ref());
+    session.opponent.independent = Some(rival);
+    let mut audio = ScheduledSoundQueue::new();
+    advance(&mut session, 0, &mut audio);
+    let rival = session.opponent.independent.as_ref().unwrap();
+    assert_eq!(rival.score.combo, 1);
+    assert_eq!(rival.full_combo_started_at, None);
+    advance(&mut session, 9_000_000, &mut audio);
+    let rival = session.opponent.independent.as_ref().unwrap();
+    assert_eq!((rival.scored_total_notes, rival.score.bp()), (2, 1));
+    assert_eq!(rival.full_combo_started_at, None);
+    assert_eq!(session.full_combo_started_at, Some(TimeUs(8_000_000)));
 }
 
 #[test]
@@ -427,31 +594,10 @@ fn battle_players_select_independently_before_same_time_inputs() {
     for step in [1_000, 9_000_000] {
         let body = "#00011:01\n#00111:01\n#CONDITIONAL 1\n#WHEN COMBO>=1\n#00212:0101\n#DEFAULT\n#00212:01\n#ENDCONDITIONAL";
         let mut session = session_with_autoplay(imported(body));
-        let opponent = session_with_autoplay(imported(body));
-        session.opponent.independent = Some(BattleOpponentSession {
-            ghost: None,
-            replay_judge_rate_percent: 100,
-            conditional: Default::default(),
-            chart: opponent.chart,
-            key_mode: opponent.primary_key_mode,
-            scored_total_notes: opponent.scored_total_notes,
-            judge: opponent.judge,
-            base_judge_windows: opponent.base_judge_windows,
-            rule_mode: opponent.rule_mode,
-            score: opponent.score,
-            gauge: opponent.gauge,
-            replay_player: Some(ReplayPlayer::new(Vec::new())),
-            autoplay: None,
-            display_uses_primary_arrangement: false,
-            publish_display_judgements: true,
-            gauge_increase_started_at: None,
-            gauge_max_started_at: None,
-            full_combo_started_at: None,
-            lane_keyon_started_at: std::array::from_fn(|_| Default::default()),
-            lane_key_hold: std::array::from_fn(|_| Default::default()),
-            lane_hcn_timer: std::array::from_fn(|_| Default::default()),
-            last_hcn_gauge_at: None,
-        });
+        session.opponent.independent = Some(super::result_settlement::independent_replay(
+            session_with_autoplay(imported(body)),
+            ReplayPlayer::new(Vec::new()),
+        ));
         let mut audio = ScheduledSoundQueue::new();
         let mut time = 0;
         while time < 9_000_000 {

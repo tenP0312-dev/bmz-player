@@ -24,18 +24,185 @@ fn select_app(mut boot: BootstrappedApp, event_loop: &EventLoop<AppUserEvent>) -
     app
 }
 
+#[test]
+#[ignore = "creates an isolated Winit event loop; run alone"]
+fn import_deletion_obeys_the_menu_scene_and_replay_import_lifetimes() {
+    use crate::ui::ImportDeleteRequest;
+    use bmz_gameplay::input::backend::DeviceTimestamp;
+
+    fn finish_deletion_job(app: &mut WinitApp) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.jobs.import_deletion.is_some() {
+            app.poll_import_deletion();
+            assert!(Instant::now() < deadline, "import deletion timed out");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    let event_loop =
+        EventLoop::<AppUserEvent>::with_user_event().with_any_thread(true).build().unwrap();
+    let (data, mut app, [chart, ..]) = super::autoplay_folder::folder_autoplay_app(&event_loop);
+    assert!(!app.can_delete_imports());
+    app.first_frame_startup_completed = true;
+    // The completed IR download can launch a battle without a new input event.
+    app.select.ir_battle.pending = Some(mpsc::channel().1);
+    assert!(!app.can_delete_imports());
+    app.select.ir_battle.pending = None;
+    app.boot
+        .score_db
+        .conn()
+        .execute("INSERT INTO imported_key_press_counts VALUES(1,1,1,5)", [])
+        .unwrap();
+    #[allow(deprecated)]
+    let window =
+        event_loop.create_window(Window::default_attributes().with_visible(false)).unwrap();
+    let mut ui = EguiLayer::new(&window, false, vec![], app.jobs.ir_manual.clone());
+    ui.open_import_tab_for_test(false);
+    app.window = Some(Arc::new(window));
+    app.ui.egui = Some(ui);
+    app.run_egui_frame(None);
+
+    // A preview finishing after F1 closes and reopens the menu must not reappear.
+    app.start_import_deletion(ImportDeleteRequest::Preview(None));
+    assert!(app.jobs.import_deletion.is_some());
+    app.ui.egui.as_mut().unwrap().toggle();
+    app.ui.egui.as_mut().unwrap().toggle();
+    finish_deletion_job(&mut app);
+    assert!(!app.ui.egui.as_ref().unwrap().import_deletion_blocks_input());
+
+    let replay = || ImportBeatorajaReplaysRequest::new(data.paths.data_dir.join("missing-replay"));
+    app.start_import_deletion(ImportDeleteRequest::Preview(None));
+    app.spawn_beatoraja_replay_import(replay());
+    assert!(app.jobs.pending_replay_import.is_none());
+    finish_deletion_job(&mut app);
+    assert!(app.ui.egui.as_ref().unwrap().blocks_game_input(false));
+    app.run_egui_frame(None);
+    assert!(app.ui.egui.as_ref().unwrap().import_deletion_blocks_input());
+    app.spawn_beatoraja_replay_import(replay());
+    assert!(app.jobs.pending_replay_import.is_none());
+
+    app.ui.egui.as_mut().unwrap().open_import_tab_for_test(true);
+    app.run_egui_frame(None);
+    assert!(!app.ui.egui.as_ref().unwrap().import_deletion_blocks_input());
+    assert!(!app.ui.egui.as_ref().unwrap().blocks_game_input(false));
+    app.spawn_beatoraja_replay_import(replay());
+    assert!(app.jobs.pending_replay_import.is_some());
+    app.ui.egui.as_mut().unwrap().open_import_tab_for_test(false);
+    app.start_import_deletion(ImportDeleteRequest::Preview(None));
+    assert!(app.jobs.import_deletion.is_none());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.jobs.pending_replay_import.is_some() {
+        app.poll_pending_replay_import();
+        assert!(Instant::now() < deadline, "replay import timed out");
+        thread::sleep(Duration::from_millis(1));
+    }
+
+    app.start_import_deletion(ImportDeleteRequest::Preview(None));
+    finish_deletion_job(&mut app);
+    assert!(app.ui.egui.as_ref().unwrap().import_deletion_blocks_input());
+    app.ui.egui.as_mut().unwrap().open_skin_settings();
+    app.run_egui_frame(None);
+    assert!(!app.ui.egui.as_ref().unwrap().import_deletion_blocks_input());
+
+    app.ui.egui.as_mut().unwrap().open_import_tab_for_test(false);
+    app.start_import_deletion(ImportDeleteRequest::Preview(None));
+    finish_deletion_job(&mut app);
+    assert!(app.ui.egui.as_ref().unwrap().import_deletion_blocks_input());
+    app.viewer_mode = true;
+    app.viewer_waiting = true;
+    app.play.last_play_snapshot = Some(Default::default());
+    assert_eq!(app.current_scene_kind(), AppSceneKind::Play);
+    app.run_egui_frame(None);
+    assert!(!app.ui.egui.as_ref().unwrap().import_deletion_blocks_input());
+    let path = app.boot.profile_paths.score_db.clone();
+    let confirm = || {
+        let db = ScoreDatabase::open(&path).unwrap();
+        let plan =
+            crate::storage::score_db::delete_imports::ImportDeletion::preview(db, None).unwrap();
+        ImportDeleteRequest::Confirm(Box::new(plan))
+    };
+    let imported_rows = |app: &WinitApp| {
+        app.boot
+            .score_db
+            .conn()
+            .query_row("SELECT count(*) FROM imported_key_press_counts", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    app.start_import_deletion(ImportDeleteRequest::Preview(None));
+    assert!(app.jobs.import_deletion.is_none());
+    app.start_import_deletion(confirm());
+    assert!(app.jobs.import_deletion.is_none());
+    assert_eq!(imported_rows(&app), 1);
+
+    app.viewer_mode = false;
+    app.viewer_waiting = false;
+    app.play.last_play_snapshot = None;
+    app.play.pending_play_start = Some(PendingPlayStart::from_snapshot(
+        chart,
+        Default::default(),
+        &RenderSnapshot::default(),
+        &app.boot.profile_config,
+        bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K7),
+        Default::default(),
+    ));
+    assert_eq!(app.current_scene_kind(), AppSceneKind::Play);
+    app.start_import_deletion(confirm());
+    assert!(app.jobs.import_deletion.is_none());
+    app.play.pending_play_start = None;
+
+    // Closing F1 must not let Enter start a chart until the write has been applied.
+    let play_selected = |app: &mut WinitApp, ns| {
+        app.select.select_items = vec![SelectItem::Chart(select_chart_row(chart as usize))];
+        app.select.selected_index = 0;
+        for state in [ElementState::Pressed, ElementState::Released] {
+            app.route_keyboard_input(&Stroke {
+                physical_key: PhysicalKey::Code(KeyCode::Enter),
+                state,
+                repeat: false,
+                timestamp: DeviceTimestamp::MonotonicNs(ns),
+                text: None,
+                native: false,
+            });
+        }
+    };
+    app.run_egui_frame(None);
+    assert_eq!(app.current_scene_kind(), AppSceneKind::Select);
+    app.start_import_deletion(confirm());
+    assert!(app.jobs.import_deletion.is_some());
+    app.ui.egui.as_mut().unwrap().toggle();
+    app.run_egui_frame(None);
+    play_selected(&mut app, 1_000_000_000);
+    assert_eq!(app.current_scene_kind(), AppSceneKind::Select);
+    app.execute_select_skin_event(15, 0);
+    assert_eq!(app.current_scene_kind(), AppSceneKind::Select);
+    assert!(app.ui.egui.as_ref().unwrap().blocks_game_input(false));
+    finish_deletion_job(&mut app);
+    assert_eq!(imported_rows(&app), 0);
+    assert!(!app.ui.egui.as_ref().unwrap().blocks_game_input(false));
+    wait_for_select_list(&mut app);
+    play_selected(&mut app, 2_000_000_000);
+    assert_eq!(app.current_scene_kind(), AppSceneKind::Decide);
+}
+
 fn finish_unchanged_scan(app: &mut WinitApp, roots: &[PathEntry]) {
     let (tx, finished) = mpsc::channel();
     app.jobs.song_scan.pending = Some(PendingSongScan {
         scanned_roots: Vec::new(),
         finished,
         progress: std::sync::Weak::new(),
-        library_roots: Some(roots.to_vec()),
+        library_roots: Some((roots.to_vec(), mpsc::channel().1)),
         scope: SongScanScope::Startup,
         download_ids: Vec::new(),
         download_dirs: Vec::new(),
     });
-    tx.send(Ok(SongScanResult { report: Default::default(), downloaded: Vec::new() })).unwrap();
+    let mut report = ScanReport::default();
+    let cleanup_error = app
+        .check_scan_roots(roots)
+        .and_then(|()| app.boot.library_db.finish_song_scan(&mut report, Some(roots), None))
+        .err();
+    tx.send(Ok(SongScanResult { report, cleanup_error, downloaded: Vec::new() })).unwrap();
     // Removing obsolete registrations runs on the library writer.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -59,6 +226,8 @@ fn startup_scan_refreshes_removed_root_even_when_no_charts_changed() {
     crate::config::app_config::normalize_song_root_paths(&mut boot.app_config.songs.roots);
     let mut app = select_app(boot, &event_loop);
     app.save_app_config_now().unwrap();
+    // Publish the saved spelling and bundled sample just as bootstrap does.
+    app.publish_song_scope().unwrap();
     let roots = crate::songs_cmd::configured_library_roots(&app.boot.app_config, &data.paths);
     let song_root = app.boot.app_config.songs.roots[0].path.clone();
     let contains_root = |app: &WinitApp| {
@@ -96,8 +265,9 @@ fn startup_scan_refreshes_removed_root_even_when_no_charts_changed() {
 
 #[test]
 #[ignore = "creates an isolated Winit event loop; run alone"]
-fn library_rescan_applies_ir_folder_settings_before_debounced_save() {
+fn select_ranking_cache_is_invalidated_by_mode_edits_and_ir_folder_settings() {
     use crate::screens::result_ir::{ResultIrRanking, ResultIrRankingEntry};
+    use bmz_core::key_mode::InputKeyMode;
 
     let event_loop =
         EventLoop::<AppUserEvent>::with_user_event().with_any_thread(true).build().unwrap();
@@ -119,29 +289,83 @@ fn library_rescan_applies_ir_folder_settings_before_debounced_save() {
     let mut app = select_app(boot, &event_loop);
     app.first_frame_startup_completed = true;
     assert!(app.select_maintenance_allowed());
-    app.select.select_ir.cache_result_global_ranking(
-        &crate::storage::common::hash_to_hex(&sha),
-        &ResultIrRanking {
-            scope: crate::ir::types::IrRankingScope::Global,
-            entries: vec![ResultIrRankingEntry {
-                rank: 1,
-                player_name: "test".into(),
-                ex_score: 2,
-                clear: "Normal".into(),
-                bp: 0,
-                max_combo: 1,
-            }],
-            clear_rate: None,
-            clear_counts: None,
-            self_rank: None,
-            self_index: None,
-            previous_rank: None,
-            total: Some(1),
-        },
-    );
+    let cache_ranking = |app: &mut WinitApp| {
+        app.select.select_ir.cache_result_global_ranking(
+            &crate::storage::common::hash_to_hex(&sha),
+            &ResultIrRanking {
+                all_rules: None,
+                scope: crate::ir::types::IrRankingScope::Global,
+                entries: vec![ResultIrRankingEntry {
+                    origin: None,
+                    rank: 1,
+                    player_name: "test".into(),
+                    ex_score: 2,
+                    clear: "Normal".into(),
+                    bp: 0,
+                    max_combo: 1,
+                }],
+                clear_rate: None,
+                clear_counts: None,
+                self_rank: None,
+                self_index: None,
+                previous_rank: None,
+                total: Some(1),
+            },
+        )
+    };
     let cached_target = |app: &WinitApp| {
         app.select.select_ir.resolved_target_for(&ir, Some(sha), TargetOption::IrTop, None)
     };
+    // The fixture chart is 5K. Edit its primary rule from the 7K cursor,
+    // then verify the old target is unavailable before any cursor change.
+    app.boot.profile_config.activate_play_mode(InputKeyMode::K7);
+    cache_ranking(&mut app);
+    assert!(cached_target(&app).is_some());
+    let before = SelectScoreContext::from_profile(&app.boot.profile_config);
+    app.boot.profile_config.activate_play_mode(InputKeyMode::K5);
+    app.boot.profile_config.play.rule_mode = bmz_gameplay::rule::RuleMode::Dx;
+    app.boot.profile_config.activate_play_mode(InputKeyMode::K7);
+    app.sync_changed_select_score_context(before);
+    assert!(cached_target(&app).is_none());
+    wait_for_select_list(&mut app);
+
+    // Both inactive and active LN edits invalidate the scored chart while
+    // keeping the same file's media reusable on retry.
+    let prepared = crate::screens::play_session::prepare_play_chart(
+        &app.boot.library_db,
+        chart_id,
+        &Default::default(),
+        false,
+    )
+    .unwrap();
+    for active in [InputKeyMode::K7, InputKeyMode::K5] {
+        app.boot.profile_config.activate_play_mode(active);
+        app.play.play_media_cache = Some(PlayMediaCache {
+            chart_id,
+            prepared_chart: Some(prepared.clone()),
+            chart_normalization_gain: 0.75,
+            bga_frames: Default::default(),
+            bga_animations: Default::default(),
+            bga_assets: Vec::new(),
+            video_bga_decoders: Default::default(),
+        });
+        let before = SelectScoreContext::from_profile(&app.boot.profile_config);
+        if active == InputKeyMode::K7 {
+            app.boot.profile_config.source_options.get_mut("5k").unwrap().ln_mode_policy =
+                crate::ln_policy::LnPolicySetting::ForceCn;
+        } else {
+            app.boot.profile_config.play.ln_mode_policy =
+                crate::ln_policy::LnPolicySetting::ForceHcn;
+        }
+        app.sync_changed_select_score_context(before);
+        let cache = app.play.play_media_cache.as_ref().unwrap();
+        assert!(cache.prepared_chart.is_none());
+        assert_eq!(cache.chart_normalization_gain, 0.75);
+        wait_for_select_list(&mut app);
+    }
+    app.boot.profile_config.activate_play_mode(InputKeyMode::K7);
+
+    cache_ranking(&mut app);
     assert!(cached_target(&app).is_some());
     assert!(app.select.applied_ir_roots.is_empty());
     app.boot.app_config.songs.roots[0].disable_ir = true;
@@ -156,7 +380,11 @@ fn library_rescan_applies_ir_folder_settings_before_debounced_save() {
     assert!(app.select.applied_ir_roots.is_empty());
     assert!(!load_policy().blocks_path(&chart));
     let pending = app.jobs.song_scan.pending.take().unwrap();
-    pending.finished.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    let (roots, check) = pending.library_roots.unwrap();
+    let reply = check.recv_timeout(Duration::from_secs(10)).unwrap();
+    reply.send(app.check_scan_roots(&roots)).unwrap();
+    let result = pending.finished.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    assert!(result.cleanup_error.is_none());
 }
 
 #[test]

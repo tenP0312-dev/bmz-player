@@ -13,7 +13,7 @@ use crate::ln_policy::LnPolicySetting;
 use crate::screens::play_start::PlayStartOptions;
 use crate::select_options::{ArrangeOption, DoubleOption, SessionMode};
 
-use bmz_arena::protocol::RulesetProfile;
+use bmz_bmsir_arena::protocol::RulesetProfile;
 
 /// `play_option = 1P + 10 * 2P + 100 * FLIP`. 0..=5 are NORMAL, MIRROR, RANDOM,
 /// R-RANDOM, S-RANDOM, SPIRAL; every other BMZ arrange is sent as NORMAL.

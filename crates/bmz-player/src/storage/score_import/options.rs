@@ -257,6 +257,7 @@ pub(super) fn imported_score_record(
     ln_policy: LnScorePolicy,
 ) -> ScoreRecord {
     ScoreRecord {
+        freq_semitones: None,
         chart_sha256,
         ln_policy,
         double_option: crate::select_options::DoubleOptionScoreBucket::Off,

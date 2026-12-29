@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
+use bmz_core::lane::KeyMode;
 use serde::{Deserialize, Serialize};
 
 use crate::paths::normalize_library_path;
@@ -302,6 +303,9 @@ pub struct ScreenshotConfig {
     pub dir: String,
     #[serde(default = "default_true")]
     pub copy_to_clipboard: bool,
+    /// 場面ごとのファイル名の形。空なら既定の名前。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub filename_templates: BTreeMap<ScreenshotScene, String>,
     /// 撮影したときに音を鳴らす（既定はOFF）。音は `screenshot` のシステムSE。
     #[serde(default)]
     pub sound: bool,
@@ -339,6 +343,16 @@ impl ScreenshotFormat {
             Self::Jpeg => "jpg",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenshotScene {
+    Select,
+    Decide,
+    Play,
+    Result,
+    CourseResult,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,6 +400,10 @@ pub enum ObsTrigger {
 }
 
 impl ObsTrigger {
+    pub fn supports_key_mode(self) -> bool {
+        matches!(self, Self::PlayStart | Self::PlayEnd)
+    }
+
     pub const ALL: [Self; 12] = [
         Self::MainStart,
         Self::MainEnd,
@@ -405,8 +423,37 @@ impl ObsTrigger {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObsRule {
     pub trigger: ObsTrigger,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "obs_key_mode")]
+    pub key_mode: Option<KeyMode>,
     #[serde(flatten)]
     pub action: ObsRuleAction,
+}
+
+impl ObsRule {
+    pub(crate) fn has_unsupported_key_mode(&self) -> bool {
+        self.key_mode.is_some() && !self.trigger.supports_key_mode()
+    }
+}
+
+// Keep OBS rules readable as "7K" without changing KeyMode's shared wire format.
+mod obs_key_mode {
+    use super::*;
+
+    pub fn serialize<S: serde::Serializer>(
+        mode: &Option<KeyMode>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        mode.map(KeyMode::as_str).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<KeyMode>, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        KeyMode::from_str_opt(&value)
+            .map(Some)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown OBS key mode: {value}")))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -453,6 +500,7 @@ impl ObsConfig {
             if let Some(scene) = self.scenes.get(key).filter(|scene| !scene.trim().is_empty()) {
                 rules.push(ObsRule {
                     trigger,
+                    key_mode: None,
                     action: ObsRuleAction::SwitchScene { scene_name: scene.trim().to_owned() },
                 });
             }
@@ -461,7 +509,7 @@ impl ObsConfig {
                 ObsActionConfig::StartRecord => ObsRuleAction::StartRecord,
                 ObsActionConfig::StopRecord => ObsRuleAction::StopRecord,
             };
-            rules.push(ObsRule { trigger, action });
+            rules.push(ObsRule { trigger, key_mode: None, action });
         }
         rules
     }
@@ -528,6 +576,7 @@ impl Default for ScreenshotConfig {
             sound: false,
             sound_volume: default_screenshot_sound_volume(),
             format: ScreenshotFormat::Png,
+            filename_templates: BTreeMap::new(),
         }
     }
 }

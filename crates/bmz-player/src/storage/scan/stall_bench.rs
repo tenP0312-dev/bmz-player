@@ -179,7 +179,11 @@ fn probe_phase(db_path: &Path, root: &Path, phase: &Phase, roots: &[PathEntry]) 
                 let _ = read.search_charts_limited("Synthetic 1234", 100);
                 search.push(started.elapsed());
                 let started = Instant::now();
-                let _ = read.chart_modes_in_song_roots(&song_roots);
+                let _ = read.chart_modes_in_song_roots(
+                    &song_roots,
+                    crate::config::profile_config::ProfileConfig::new_default("b", "B", 0)
+                        .score_modes(),
+                );
                 modes.push(started.elapsed());
             }
         }

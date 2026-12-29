@@ -8,8 +8,8 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
-    fs::{self, File},
-    io::Read,
+    fs::{self, File, TryLockError},
+    io::{self, Read},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -125,13 +125,22 @@ pub(super) fn pending_complete(root: &Path) -> Result<Option<bool>> {
 }
 
 pub fn new_work_dir(root: &Path) -> Result<WorkDir> {
+    new_work_dir_with(root, |_| {})
+}
+
+pub(super) fn new_work_dir_with(root: &Path, before_lock: impl FnOnce(&Path)) -> Result<WorkDir> {
     let base = root.join(crate::WORK_DIR);
     reject_link(&base)?;
     fs::create_dir_all(&base)?;
     let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_nanos();
     let path = base.join(format!("job-{stamp}-{}", std::process::id()));
     fs::create_dir(&path)?;
+    // A concurrent startup can already see this directory. Until the lease
+    // itself is locked, keep the pruner out with a lock on the directory.
+    let creating = File::open(&path)?;
+    creating.lock_shared().context("lock the new update directory")?;
     let lease = File::options().read(true).write(true).create_new(true).open(path.join(LEASE))?;
+    before_lock(&path);
     lease.try_lock().context("lock the update work directory")?;
     Ok(WorkDir { path, lease })
 }
@@ -156,7 +165,9 @@ pub fn prepare(
     ensure!(super::available_space(work)? >= needed, "insufficient disk space for the update");
     let extracted = super::extract(archive, &work.join(STAGE), version, &mut checkpoint)?;
     ensure!(extracted.manifest.target == old.target, "update target mismatch");
-    plan(root, &old, &extracted.manifest)?;
+    if !plan(root, &old, &extracted.manifest)?.carry.is_empty() {
+        check_restore_support(work, rename_no_replace)?;
+    }
     atomic_json(
         &work.join(PREPARED),
         &Prepared {
@@ -370,6 +381,11 @@ pub fn apply_reporting(
         }),
     )?;
     let plan = plan(root, &old, &new)?;
+    // User files may have appeared after the download. Do this before even
+    // creating the backup or publishing a journal that might need a rollback.
+    if !plan.carry.is_empty() {
+        check_restore_support(work, rename_no_replace)?;
+    }
     let directory = work
         .file_name()
         .and_then(|name| name.to_str())
@@ -612,11 +628,28 @@ fn read_journal(root: &Path) -> Result<Journal> {
     Ok(journal)
 }
 
+/// Exercise the same operation used for rollback on the package file system.
+/// Never emulate it with an existence check followed by an overwriting rename.
+pub(super) fn check_restore_support(
+    work: &Path,
+    rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<()> {
+    let original = work.join("restore-probe");
+    let moved = work.join("restore-probe-moved");
+    fs::create_dir(&original)?;
+    if let Err(error) = rename(&original, &moved) {
+        let _ = fs::remove_dir(&original);
+        return Err(error).context(
+            "restoring user files requires renameat2 with RENAME_NOREPLACE; update manually",
+        );
+    }
+    fs::remove_dir(moved)?;
+    Ok(())
+}
+
 /// A sync tool can recreate a user's file or directory even under the updater locks.
 /// Never replace that copy, including when it appears during the recovery itself.
 fn restore_user_entry(staged: &Path, live: &Path) -> Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-
     match fs::symlink_metadata(staged) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -628,6 +661,15 @@ fn restore_user_entry(staged: &Path, live: &Path) -> Result<()> {
     }
     let parent = live.parent().context("missing parent")?;
     fs::create_dir_all(parent)?;
+    rename_no_replace(staged, live)?;
+    File::open(staged.parent().context("missing staged parent")?)?.sync_all()?;
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+fn rename_no_replace(staged: &Path, live: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+
     let from = std::ffi::CString::new(staged.as_os_str().as_bytes())?;
     let to = std::ffi::CString::new(live.as_os_str().as_bytes())?;
     // SAFETY: both paths remain NUL-terminated and alive for the syscall.
@@ -642,10 +684,8 @@ fn restore_user_entry(staged: &Path, live: &Path) -> Result<()> {
         )
     };
     if result != 0 {
-        return Err(std::io::Error::last_os_error().into());
+        return Err(io::Error::last_os_error());
     }
-    File::open(staged.parent().context("missing staged parent")?)?.sync_all()?;
-    File::open(parent)?.sync_all()?;
     Ok(())
 }
 
@@ -722,39 +762,71 @@ pub fn recover(root: &Path) -> Result<Option<Recovered>> {
 /// process still holds their lease. Directories of finished updates keep the user's changed
 /// files and stay; a staging tree that their cleanup left behind is removed again.
 pub fn prune_stale_jobs(root: &Path) -> Result<()> {
+    prune_stale_jobs_with(root, |path| fs::remove_dir_all(path))
+}
+
+pub(super) fn prune_stale_jobs_with(
+    root: &Path,
+    mut remove: impl FnMut(&Path) -> io::Result<()>,
+) -> Result<()> {
     let base = root.join(crate::WORK_DIR);
     if !base.try_exists()? || pending_update(root)? {
         return Ok(());
     }
     reject_link(&base)?;
     for item in fs::read_dir(&base)? {
-        let item = item?;
-        let name = item.file_name();
-        if !name.to_str().is_some_and(|name| name.starts_with("job-"))
-            || !item.file_type()?.is_dir()
+        // Another startup can finish the cleanup after read_dir yielded this entry.
+        if let Err(error) = item.and_then(|item| prune_job(item, &mut remove))
+            && error.kind() != io::ErrorKind::NotFound
         {
-            continue;
+            return Err(error.into());
         }
-        let job = item.path();
-        if applied_job(&job) {
-            if exists(&job.join(STAGE)) {
-                let _ = fs::remove_dir_all(job.join(STAGE));
-            }
-            continue;
+    }
+    Ok(())
+}
+
+fn claim_for_cleanup(file: &File) -> io::Result<bool> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+fn prune_job(
+    item: fs::DirEntry,
+    remove: &mut impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if !item.file_name().to_str().is_some_and(|name| name.starts_with("job-"))
+        || !item.file_type()?.is_dir()
+    {
+        return Ok(());
+    }
+    let job = item.path();
+    let directory = File::open(&job)?;
+    if !claim_for_cleanup(&directory)? {
+        return Ok(());
+    }
+    // Keep both locks through removal, even after lease.lock is unlinked.
+    let lease = match File::open(job.join(LEASE)) {
+        Ok(file) if claim_for_cleanup(&file)? => Some(file),
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    if applied_job(&job) {
+        if exists(&job.join(STAGE)) {
+            let _ = fs::remove_dir_all(job.join(STAGE));
         }
-        let stale = match File::open(job.join(LEASE)) {
-            Ok(lease) => lease.try_lock().is_ok(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => item
-                .metadata()?
-                .modified()
-                .ok()
-                .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|age| age > UNLEASED_GRACE),
-            Err(error) => return Err(error.into()),
-        };
-        if stale {
-            fs::remove_dir_all(&job)?;
-        }
+    } else if lease.is_some()
+        || directory
+            .metadata()?
+            .modified()
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > UNLEASED_GRACE)
+    {
+        remove(&job)?;
     }
     Ok(())
 }

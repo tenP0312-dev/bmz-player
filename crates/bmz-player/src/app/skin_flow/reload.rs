@@ -1,6 +1,21 @@
 use super::*;
+use bmz_core::key_mode::InputKeyMode;
 
 impl WinitApp {
+    /// Header-only edits leave the profile and the LR2 snapshot key unchanged.
+    pub(super) fn clear_skin_header_caches(&mut self) {
+        self.skin.skin_defs_cache.clear();
+        self.skin.skin_header_checks.clear();
+        self.select.lr2_skin_settings.clear_cache();
+    }
+
+    fn current_play_preload(&self) -> Option<&PendingPlayPreload> {
+        self.play
+            .pending_play_preload
+            .as_ref()
+            .filter(|pending| pending.generation == self.play.play_preload_generation)
+    }
+
     /// 現在の profile config のスキンパスを renderer へ再適用する。
     ///
     /// 起動時と同じ `load_skin_textures` 経路を使い、JSON スキンは
@@ -8,9 +23,7 @@ impl WinitApp {
     pub(super) fn reload_skins(&mut self, mut request: SkinReloadRequest) {
         let skin = self.boot.profile_config.skin.clone();
         if self.skin.skin_pipeline.update_access(&skin.external_access) {
-            self.skin.skin_defs_cache.clear();
-            self.skin.skin_header_checks.clear();
-            self.select.lr2_skin_settings.clear_cache();
+            self.clear_skin_header_caches();
             self.skin.skin_video_sources.clear();
             self.audio.skin_lua_audio = Default::default();
             self.result.result_skin_audio = None;
@@ -54,22 +67,26 @@ impl WinitApp {
         } else {
             request.select.then(|| self.select_load_chart_snapshot())
         };
+        let decide_rank = self.play.pending_decide.as_ref().and_then(|decide| {
+            self.current_play_preload()
+                .filter(|pending| pending.chart_id == decide.chart_id)
+                .map(|pending| pending.skin_chart_state.clone())
+        });
         let (pending_select, pending_decide, _pending_result) = reload_skin_textures(
             &self.boot.app_paths,
             &mut self.skin.skin_pipeline,
             texture_request,
-            FrontendLuaLoadInputs {
-                rule_mode: self.boot.profile_config.play.rule_mode,
-                player_name: &self.boot.profile_config.display_name,
-                ir_name: result_ir_skin_name(&self.boot.profile_config.ir),
-                select_rival_name: self.select.select_ir.active_rival_display_name(),
-                player_stats: &self.select.player_stats,
-            },
+            FrontendLuaLoadInputs::from_select(
+                &self.boot.profile_config,
+                &self.boot.app_config,
+                &self.select,
+            ),
             &skin,
             self.skin.lua_runtime_mode,
             self.boot.app_config.select.experimental_detail_options,
             select_last_played_at,
             frontend_chart.as_ref(),
+            decide_rank,
         );
         // タイトル・モード選択のスキンを空にした（または読めない）ときは、前のスキンを外す。
         for (enabled, kind) in
@@ -112,10 +129,14 @@ impl WinitApp {
         {
             let selection = play_skin_selection_for_session(&skin, key_mode, session_mode);
             let mut offset_state = runtime_state.clone();
-            offset_state.offset_values.clear();
-            offset_state.offset_id_values.clear();
-            apply_skin_offsets_to_lua_runtime_state(&mut offset_state, selection.offsets);
+            apply_skin_settings_to_lua_runtime_state(
+                &mut offset_state,
+                selection.offsets,
+                selection.numeric,
+            );
+            let same_numeric = runtime_state.skin_numeric == offset_state.skin_numeric;
             if request.offsets
+                && same_numeric
                 && old_path == selection.path.trim()
                 && old_options == *selection.options
                 && old_files == *selection.files
@@ -146,6 +167,7 @@ impl WinitApp {
                 return;
             }
             let play_options_only = self.play.active_play.is_some()
+                && same_numeric
                 && old_path == selection.path.trim()
                 && old_files == *selection.files
                 && old_options != *selection.options;
@@ -217,7 +239,7 @@ impl WinitApp {
             return;
         }
         self.discard_skin_prewarm(kind);
-        self.reload_skin_for_scene_entry_with_chart(kind, None);
+        self.reload_skin_for_scene_entry_with_chart(kind, None, None);
         self.request_scene_skin(kind);
     }
 
@@ -227,13 +249,11 @@ impl WinitApp {
         frontend_skin_load(
             &self.boot.app_paths,
             SkinKind::Select,
-            FrontendLuaLoadInputs {
-                rule_mode: self.boot.profile_config.play.rule_mode,
-                player_name: &self.boot.profile_config.display_name,
-                ir_name: result_ir_skin_name(&self.boot.profile_config.ir),
-                select_rival_name: self.select.select_ir.active_rival_display_name(),
-                player_stats: &self.select.player_stats,
-            },
+            FrontendLuaLoadInputs::from_select(
+                &self.boot.profile_config,
+                &self.boot.app_config,
+                &self.select,
+            ),
             &self.boot.profile_config.skin,
             self.skin.lua_runtime_mode,
             self.boot.app_config.select.experimental_detail_options,
@@ -248,8 +268,16 @@ impl WinitApp {
     /// 決めるskinがある。起動時のdecodeは選択曲を持たず、難易度未定義（150）として読む。
     /// Queue only: the caller starts Play decoding and prepares presentation
     /// images before waiting for this Decide skin.
-    pub(super) fn reload_decide_skin_for_chart(&mut self, snapshot: &RenderSnapshot) {
-        self.reload_skin_for_scene_entry_with_chart(SkinKind::Decide, Some(snapshot));
+    pub(super) fn reload_decide_skin_for_chart(
+        &mut self,
+        snapshot: &RenderSnapshot,
+        needs_chart_rank: bool,
+    ) {
+        let chart_state = self
+            .current_play_preload()
+            .filter(|_| needs_chart_rank)
+            .map(|pending| pending.skin_chart_state.clone());
+        self.reload_skin_for_scene_entry_with_chart(SkinKind::Decide, Some(snapshot), chart_state);
     }
 
     /// Decide進入以外（skin設定パネル、profile切替等）のDecide再decodeに渡す選択譜面。
@@ -270,7 +298,16 @@ impl WinitApp {
                     .chart
                     .as_ref()
                     .map(|chart| self.decide_snapshot_for_chart(chart.chart_id))
-                    .unwrap_or_default();
+                    .unwrap_or_else(|| RenderSnapshot {
+                        judge_rank: Some(0),
+                        ..Default::default()
+                    });
+                snapshot.judge_rank = selected_judge_rank(
+                    snapshot.judge_rank,
+                    row.chart.is_some(),
+                    self.select_bar_time(),
+                    self.boot.profile_config.play.rule_mode,
+                );
                 snapshot.chart_md5 = row.score_md5();
                 snapshot.chart_sha256 = row.score_sha256();
                 snapshot
@@ -283,6 +320,7 @@ impl WinitApp {
         &mut self,
         kind: SkinKind,
         decide_chart: Option<&RenderSnapshot>,
+        decide_rank: Option<PlaySkinChartState>,
     ) {
         if matches!(kind, SkinKind::Select) {
             self.discard_cli_play_on_select();
@@ -306,18 +344,17 @@ impl WinitApp {
             &self.boot.app_paths,
             &mut self.skin.skin_pipeline,
             request,
-            FrontendLuaLoadInputs {
-                rule_mode: self.boot.profile_config.play.rule_mode,
-                player_name: &self.boot.profile_config.display_name,
-                ir_name: result_ir_skin_name(&self.boot.profile_config.ir),
-                select_rival_name: self.select.select_ir.active_rival_display_name(),
-                player_stats: &self.select.player_stats,
-            },
+            FrontendLuaLoadInputs::from_select(
+                &self.boot.profile_config,
+                &self.boot.app_config,
+                &self.select,
+            ),
             &skin,
             self.skin.lua_runtime_mode,
             self.boot.app_config.select.experimental_detail_options,
             select_last_played_at,
             Some(&frontend_chart),
+            decide_rank,
         );
         let pending = match kind {
             SkinKind::Select => pending_select,
@@ -331,7 +368,7 @@ impl WinitApp {
 
     pub(super) fn apply_active_play_skin_options_fast_path(
         &mut self,
-        key_mode: KeyMode,
+        key_mode: InputKeyMode,
         options: &BTreeMap<String, String>,
     ) -> bool {
         let Some((enabled_options, property_ops)) =
@@ -357,7 +394,7 @@ impl WinitApp {
 
     pub(super) fn play_skin_options_need_full_reload(
         &self,
-        key_mode: KeyMode,
+        key_mode: InputKeyMode,
         trimmed_path: &str,
     ) -> bool {
         let path = if trimmed_path.is_empty() {
@@ -394,17 +431,22 @@ impl WinitApp {
     /// 直前と同じ mode かつ path/options/files が同じなら何もしない。
     pub(super) fn spawn_play_skin_decode_for(
         &mut self,
-        key_mode: KeyMode,
+        key_mode: InputKeyMode,
         session_mode: SessionMode,
         mut runtime_state: bmz_skin::LuaLoadRuntimeState,
     ) {
         runtime_state.runtime_mode = self.skin.lua_runtime_mode;
         runtime_state.screen_size = self.renderer.render_target_size();
+        runtime_state.event_index_values.extend(
+            skin_display_events::skin_display_options(&self.boot.app_config.video).button_indices(),
+        );
         let selection =
             play_skin_selection_for_session(&self.boot.profile_config.skin, key_mode, session_mode);
-        runtime_state.offset_values.clear();
-        runtime_state.offset_id_values.clear();
-        apply_skin_offsets_to_lua_runtime_state(&mut runtime_state, selection.offsets);
+        apply_skin_settings_to_lua_runtime_state(
+            &mut runtime_state,
+            selection.offsets,
+            selection.numeric,
+        );
         let trimmed = selection.path.trim();
         let signature = play_skin_signature(
             key_mode,
@@ -460,10 +502,7 @@ impl WinitApp {
         }
 
         let chart_state = self
-            .play
-            .pending_play_preload
-            .as_ref()
-            .filter(|pending| pending.generation == self.play.play_preload_generation)
+            .current_play_preload()
             .map(|pending| pending.skin_chart_state.clone())
             .or_else(|| {
                 let facts = self

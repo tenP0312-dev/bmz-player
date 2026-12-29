@@ -162,7 +162,7 @@ fn select_keyboard_prefers_custom_7k_bindings_over_default_14k_keys() {
     let keys = SceneInputResolver::from_profile(&profile.input);
     // N/L are also default 14K Key8/Key11. Preserve the selected 7K meaning.
     assert!(resolve_named(&keys, "N").select_lane().map(|lane| lane.lane) == Some(Lane::Key4));
-    assert!(!(resolve_named(&keys, "N").select_lane().map(|lane| lane.lane) == Some(Lane::Key8)));
+    assert_ne!(resolve_named(&keys, "N").select_lane().map(|lane| lane.lane), Some(Lane::Key8));
     assert_eq!(resolve_named(&keys, "N").ui_lane(), Some(Lane::Key4));
     assert!(resolve_named(&keys, "L").select_lane().map(|lane| lane.lane) == Some(Lane::Key7));
     assert!(!resolve_named(&keys, "L").is_ui_key(4));
@@ -529,6 +529,7 @@ fn configurable_mode_filter_shortcut_replaces_digit_one() {
 #[test]
 fn primary_ir_page_url_uses_provider_specific_course_hash() {
     let identity = PrimaryIrPageIdentity::Course {
+        double_option: crate::select_options::DoubleOptionScoreBucket::Battle,
         canonical_hash: Some("canonical".to_string()),
         rian_hash_v1: Some("rian".to_string()),
         bms_ir_course_key: Some("ab".repeat(32)),
@@ -537,7 +538,7 @@ fn primary_ir_page_url_uses_provider_specific_course_hash() {
     generic.base_url = "https://ir.example.test/".to_string();
     assert_eq!(
         primary_ir_page_url(&generic, &identity).unwrap(),
-        "https://ir.example.test/courses/canonical"
+        "https://ir.example.test/courses/canonical?double_option=battle"
     );
 
     let mut rian = crate::config::profile_config::IrProviderConfig::rian_ir();

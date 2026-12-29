@@ -1,4 +1,5 @@
 use super::*;
+use bmz_core::key_mode::RuleKeyMode;
 
 #[test]
 fn freq_recorded_inputs_reproduce_score_and_gauge_for_player_and_opponent() {
@@ -6,7 +7,7 @@ fn freq_recorded_inputs_reproduce_score_and_gauge_for_player_and_opponent() {
         let mut session = session_with_autoplay(chart_with_keysound());
         session.autoplay = None;
         session.base_judge_windows = crate::judge::window::judge_windows_for_keymode_and_rule_mode(
-            bmz_core::lane::KeyMode::K7,
+            RuleKeyMode::K7,
             RuleMode::Beatoraja,
         );
         session
@@ -109,7 +110,6 @@ fn replay_session(mode: LongNoteMode, opponent: bool) -> GameSession {
             ghost: None,
             conditional: Default::default(),
             chart: Arc::clone(&session.chart),
-            key_mode: session.primary_key_mode,
             scored_total_notes: session.scored_total_notes,
             judge: JudgeEngine::new(session.base_judge_window),
             base_judge_windows: session.base_judge_windows,
@@ -128,6 +128,7 @@ fn replay_session(mode: LongNoteMode, opponent: bool) -> GameSession {
             lane_key_hold: std::array::from_fn(|_| Default::default()),
             lane_hcn_timer: std::array::from_fn(|_| Default::default()),
             last_hcn_gauge_at: None,
+            lane_hcn_gauge_at: std::array::from_fn(|_| None),
         });
     } else {
         session.replay_player = Some(replay);
@@ -175,11 +176,11 @@ fn replay_seek_matches_uninterrupted_judgements_gauge_and_held_notes() {
             assert_eq!(seek.lane_keyon_started_at, uninterrupted.lane_keyon_started_at);
             assert_eq!(seek.lane_hcn_timer, uninterrupted.lane_hcn_timer);
             let hold = |session: &GameSession| {
-                format!("{:?}", session.judge.lanes[Lane::Key1.index()].active_long)
+                format!("{:?}", session.judge.core.lanes[Lane::Key1.index()].active_long)
             };
             assert_eq!(hold(&seek), hold(&uninterrupted));
             if target == TimeUs(200_000) {
-                assert!(seek.judge.lanes[Lane::Key1.index()].active_long.is_some());
+                assert!(seek.judge.core.lanes[Lane::Key1.index()].active_long.is_some());
             }
             assert!(seek.pending_keysounds.is_empty());
             assert!(seek.pending_keysound_volumes.is_empty());
@@ -229,7 +230,7 @@ fn playback_trace(
             now = (now + 6_944 * i64::from(rate) / 100).min(checkpoint);
         }
         if let Some(opponent) = &session.opponent.independent {
-            let mut notes: Vec<_> = opponent.judge.judged_notes.iter().collect();
+            let mut notes: Vec<_> = opponent.judge.core.judged_notes.iter().collect();
             notes.sort_by_key(|(id, _)| **id);
             trace.push(format!(
                 "{:?}|{:?}|{}|{}|{}",
@@ -583,6 +584,7 @@ fn seek_fingerprint(session: &GameSession) -> String {
         session.gauge.gauges.iter().map(|g| g.value.to_bits()).collect::<Vec<_>>(),
         session
             .judge
+            .core
             .lanes
             .iter()
             .map(|lane| format!("{:?}", lane.active_long))
@@ -711,6 +713,131 @@ fn seek_batches_stable_hcn_only_between_scoring_boundaries() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn replay_comparisons_restore_ready_holds_before_a_seek_and_freeze_a_failed_gauge() {
+    let mut template = session_with_autoplay(chart_with_mine(TimeUs(100_000), 10.0));
+    template.autoplay = None;
+    template.replay_player = Some(ReplayPlayer {
+        ready_holds: vec![bmz_core::replay::ReplayReadyHold {
+            lane: Lane::Key1,
+            started_at: TimeUs(-100),
+            scratch_direction: None,
+            alternate_scratch: false,
+        }],
+        ..Default::default()
+    });
+    for seek in [false, true] {
+        let mut primary = fresh_seek_session(&template);
+        let mut other = fresh_seek_session(&template);
+        other.replay_player = Some(ReplayPlayer::default());
+        other.gauge = GaugeState::new(bmz_core::clear::GaugeType::Hard, 160.0, 1);
+        other.gauge.set_initial_value(1.0);
+        primary.comparisons.push(RuleComparison::new(other));
+        if seek {
+            prepare_viewer_seek(&mut primary, TimeUs(120_000));
+        }
+        primary.audio_clock.pause_at(TimeUs(150_000));
+        advance_session_frame(&mut primary, &mut TestAudio::default());
+        let other = &primary.comparisons[0].session;
+        assert_eq!(other.state, PlayState::Failed, "seek={seek}");
+        assert_eq!(other.scoring_closed_at, Some(TimeUs(100_000)));
+        assert!(!primary.comparisons[0].interrupted);
+        assert_ne!(primary.state, PlayState::Failed);
+    }
+}
+
+#[test]
+fn replay_comparison_seeks_match_independent_playback_and_invalidate_changed_windows() {
+    let template = replay_session(LongNoteMode::Hcn, false);
+    let mut cache = ReplaySeekCache::with_layout(500_000, 3);
+    // Backwards and forwards across a held HCN, then reuse the same position
+    // with a narrower comparison window while the primary is unchanged.
+    for (rate, target) in
+        [(150, 800_123), (150, 2_750_000), (150, 750_000), (50, 2_750_000), (50, 2_770_000)]
+    {
+        let mut direct = fresh_seek_session(&template);
+        direct.replay_judge_rate_percent = rate;
+        let mut other = fresh_seek_session(&template);
+        other.replay_player = Some(ReplayPlayer::default());
+        other.replay_judge_rate_percent = rate;
+        let mut primary = fresh_seek_session(&template);
+        primary.comparisons.push(RuleComparison::new(other));
+        let mut audio = TestAudio::default();
+        direct.audio_clock.pause_at(TimeUs(target - 1));
+        advance_session_frame(&mut direct, &mut audio);
+        cache.prepare(&mut primary, TimeUs(target));
+        let comparison = &primary.comparisons[0];
+        assert!(comparison.frame_judgements.is_empty());
+        assert_eq!(
+            seek_fingerprint(&comparison.session),
+            seek_fingerprint(&direct),
+            "prefix at {target}, rate {rate}"
+        );
+        for time in [target, 3_060_000, 4_000_000] {
+            for session in [&mut primary, &mut direct] {
+                session.audio_clock.set_playback_rate_percent(25);
+                session.audio_clock.pause_at(TimeUs(time));
+                advance_session_frame(session, &mut audio);
+            }
+            let other = &primary.comparisons[0].session;
+            assert_eq!(seek_fingerprint(other), seek_fingerprint(&direct), "{time}, rate {rate}");
+            assert_eq!(other.scoring_closed_at.is_some(), direct.scoring_closed_at.is_some());
+        }
+    }
+}
+
+#[test]
+fn replay_seek_rebuilds_checkpoints_when_only_delivery_metadata_changes() {
+    use bmz_core::replay::ReplayScorePosition;
+
+    let mut template = replay_session(LongNoteMode::Ln, false);
+    let events = &mut template.replay_player.as_mut().unwrap().events;
+    events[4].applied_after = Some(TimeUs(1_560_000));
+    events[5].applied_after = Some(TimeUs(1_560_000));
+    let mut cache = ReplaySeekCache::with_layout(500_000, 4);
+    let mut prepare = |template: &GameSession, target, expected| {
+        let mut session = fresh_seek_session(template);
+        cache.prepare(&mut session, TimeUs(target));
+        assert_eq!(cache.checkpoint_count(), expected, "seek to {target}");
+    };
+    prepare(&template, 500_000, 1);
+    prepare(&template, 1_000_000, 2);
+    template.replay_player.as_mut().unwrap().late_batch_starts = vec![5];
+    prepare(&template, 1_500_000, 1);
+    prepare(&template, 2_000_000, 2);
+    template.replay_player.as_mut().unwrap().input_grace =
+        vec![ReplayScorePosition { input_count: 5, time: TimeUs(1_559_000) }];
+    prepare(&template, 2_500_000, 1);
+}
+
+#[test]
+fn replay_seek_invalidates_checkpoints_when_rank_compatibility_changes() {
+    use bmz_chart::model::{ChartSourceFormat, JudgeRankKind, JudgeRankSpec};
+
+    let mut template = replay_session(LongNoteMode::Ln, false);
+    let metadata = &mut Arc::make_mut(&mut template.chart).metadata;
+    metadata.source_format = ChartSourceFormat::Bmson;
+    metadata.legacy_judge_rank_spec =
+        Some(JudgeRankSpec { value: 0, kind: JudgeRankKind::BmsRank });
+    // Move the first tap 30ms past its note, between the two GREAT windows.
+    template.replay_player.as_mut().unwrap().events[4].time = TimeUs(1_530_000);
+    let target = TimeUs(2_300_000);
+    for (bmson, headers) in [(true, false), (false, true)] {
+        let mut cache = ReplaySeekCache::with_layout(1_000_000, 2);
+        let mut first = fresh_seek_session(&template);
+        cache.prepare(&mut first, target);
+        let mut cold = fresh_seek_session(&template);
+        let replay = cold.replay_player.as_mut().unwrap();
+        replay.legacy_bmson_rank = bmson;
+        replay.legacy_rank_headers = headers;
+        let mut warm = fresh_seek_session(&cold);
+        prepare_viewer_seek(&mut cold, target);
+        assert_ne!(first.score.ex_score(), cold.score.ex_score(), "{bmson} {headers}");
+        cache.prepare(&mut warm, target);
+        assert_eq!(seek_fingerprint(&warm), seek_fingerprint(&cold), "{bmson} {headers}");
     }
 }
 
@@ -994,10 +1121,11 @@ fn random_replay_session(mode: LongNoteMode, seed: u64, hard: bool) -> GameSessi
 
 fn assert_replay_seek_matches_scoring_every_tick(mode: LongNoteMode, seed: u64) {
     let state = |session: &GameSession| {
-        let mut judged: Vec<_> = session.judge.judged_notes.iter().collect();
+        let mut judged: Vec<_> = session.judge.core.judged_notes.iter().collect();
         judged.sort_unstable_by_key(|(id, _)| id.0);
         let cursors: Vec<_> = session
             .judge
+            .core
             .lanes
             .iter()
             .map(|lane| (lane.next_note_index, lane.next_mine_index))

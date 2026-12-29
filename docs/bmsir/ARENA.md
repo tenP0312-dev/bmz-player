@@ -1,4 +1,4 @@
-# BMS-IR Arena（別 crate `bmz-arena`・段階 B1：接続の土台）
+# BMS-IR Arena（別 crate `bmz-bmsir-arena`・段階 B1：接続の土台）
 
 このフォークは、BMS-IR の対戦サービス Arena に接続できます。
 仕様の全体は [SPEC_ARENA_FOUNDATION.md](SPEC_ARENA_FOUNDATION.md)、運用上の決定は [README](README.md) にあります。
@@ -11,7 +11,7 @@ Arena oraja は使わないときも動いていて重いのが問題でした�
 | 状態 | 動いているもの |
 |---|---|
 | 閉じている（起動直後・既定） | **なし**。スレッド・tokio の runtime・ソケット・タイマー・チャンネルを作りません。BMS-IR のログイン情報（keyring）も読みません。毎フレームの処理もありません。`ArenaSlot` が `None` を 1 つ持つだけです |
-| 開いている | `bmz-arena` の接続スレッド 1 本（tokio の current-thread）。画面が変わったときだけ、本体から `state` を伝えます |
+| 開いている | `bmz-bmsir-arena` の接続スレッド 1 本（tokio の current-thread）。画面が変わったときだけ、本体から `state` を伝えます |
 | 閉じる | スレッドへ停止を伝えて、ソケットを閉じます（本体は待ちません）。終了時だけスレッドの終わりまで待ちます |
 
 - 「開く／閉じる」は、BMZ メニュー → IR の「BMS-IR Arena」のボタンと、モード選択の「アリーナ」です。開いたままは保存しません。次の起動では閉じています。
@@ -21,7 +21,7 @@ Arena oraja は使わないときも動いていて重いのが問題でした�
 - モード選択へ戻る操作（Escape 長押し・クイックメニューの「モード選択へ」・E2/E4）では、どの選曲から戻っても開いている Arena を閉じます
   （「閉じる」と同じ処理）。モード選択に出ている間は何も動きません。
 - 開いたあとに、プロファイルの切り替え・ルールの変更が起きたら、自動で閉じます（画面が変わったときに確かめます）。
-- Cargo feature `arena`（既定 ON）を切ると、`bmz-arena` はビルドされず、Arena のコードも UI も入りません。
+- Cargo feature `arena`（既定 ON）を切ると、`bmz-bmsir-arena` はビルドされず、Arena のコードも UI も入りません。
 
 ```sh
 # Arena なしのビルド（Linux の例。ほかの feature はそのまま）
@@ -32,18 +32,18 @@ cargo build -p bmz-player --no-default-features --features asio,pulseaudio,pipew
 
 | 場所 | 責務 |
 |---|---|
-| `crates/bmz-arena/src/protocol.rs` | メッセージの型と JSON の読み書き、`passmd5` |
-| `crates/bmz-arena/src/session.rs` | 入出力を持たない状態機械（時刻は呼び出し側から渡す） |
-| `crates/bmz-arena/src/connection.rs` | 専用スレッド（tokio の current-thread + tokio-tungstenite）と window スレッド側のハンドル。**スレッドを作るのは `ArenaController::spawn` の 1 か所だけ** |
-| `crates/bmz-arena/src/lib.rs` | 接続先 URL、`hello` の組み立て |
+| `crates/bmz-bmsir-arena/src/protocol.rs` | メッセージの型と JSON の読み書き、`passmd5` |
+| `crates/bmz-bmsir-arena/src/session.rs` | 入出力を持たない状態機械（時刻は呼び出し側から渡す） |
+| `crates/bmz-bmsir-arena/src/connection.rs` | 専用スレッド（tokio の current-thread + tokio-tungstenite）と window スレッド側のハンドル。**スレッドを作るのは `ArenaController::spawn` の 1 か所だけ** |
+| `crates/bmz-bmsir-arena/src/lib.rs` | 接続先 URL、`hello` の組み立て |
 | `crates/bmz-player/src/arena/` | 差し込み口 `ArenaSlot`。feature ON は `real.rs`、OFF は何もしない `stub.rs`。`chart_lookup.rs`（曲 DB を読み取りで引く。feature ON のみ） |
 | `crates/bmz-player/src/ui/auxiliary_panels/arena.rs` | 選曲画面のルーム・推薦のパネル（開いて接続済みのときだけ） |
-| `crates/bmz-player/src/ui/arena_panel.rs` | 「開く／閉じる」と接続状態の表示 |
+| `crates/bmz-player/src/ui/bmsir_arena_panel.rs` | 「開く／閉じる」と接続状態の表示 |
 | `crates/bmz-player/src/app/integrations.rs` | 画面が変わったときだけ `ArenaSlot::set_screen` / `close_if_stale` を呼ぶ |
 
-`bmz-arena` は `bmz-player` にも `bmz-gameplay` にも依存しません。ルール（`RuleMode`）、
+`bmz-bmsir-arena` は `bmz-player` にも `bmz-gameplay` にも依存しません。ルール（`RuleMode`）、
 BMS-IR のログイン、接続先を BMS-IR に限る確認（`fork_policy::ensure_arena_url_allowed`）は本体が行い、
-結果だけを `bmz-arena` に渡します。ゲームプレイのスレッド、スコアの保存、リプレイ、IR の provider、
+結果だけを `bmz-bmsir-arena` に渡します。ゲームプレイのスレッド、スコアの保存、リプレイ、IR の provider、
 G-BATTLE の区分には手を入れていません。
 
 ## B1 の範囲（B2-1 の範囲は後ろの節）
@@ -81,7 +81,7 @@ G-BATTLE の区分には手を入れていません。
 
 ## テスト
 
-- `cargo test -p bmz-arena`：プロトコル・状態機械・偽サーバー（テスト内の loopback）との接続。
+- `cargo test -p bmz-bmsir-arena`：プロトコル・状態機械・偽サーバー（テスト内の loopback）との接続。
 - `cargo test -p bmz-player --lib -- arena fork_policy`：「閉じている箱は何も作らず、接続しない」、
   「開くと hello が届く／閉じるとスレッドが止まりソケットが閉じ、再接続もしない」、
   ログインなし・DX・BMS-IR 以外の宛先では開けない、プロファイル・ルールの変更で閉じる。
@@ -90,7 +90,7 @@ G-BATTLE の区分には手を入れていません。
 ## 手元で確かめる（実機・未確認）
 
 1. BMZ を起動して選曲まで進め、Arena のサーバーへ何もつながらないこと（ログに接続の記録がなく、
-   OS のスレッド一覧に `bmz-arena` がないこと）。
+   OS のスレッド一覧に `bmz-bmsir-arena` がないこと）。
 2. BMS-IR にログインしていない状態で「Arena を開く」を押すと、「BMS-IR にログインしていません」と出て、スレッドができないこと。
 3. BMS-IR にログインして「Arena を開く」を押し、サーバー側が BMZ を許可していれば「接続済み」になること。
    許可前なら「拒否されました。このビルドは更新が必要です」になり、再接続を繰り返さないこと。
@@ -138,7 +138,7 @@ B2 の残りです。`option_select` から `start_at` まで、自分で曲を�
 - 試合の処理（`sync_arena_play`）は、`ArenaSlot::is_open` が真のときだけ動きます。閉じているときは `arena_play` が残っていれば捨てるだけです。
 - `arena_blocks_normal_start`・`arena_report_loaded`・`arena_start_gate`・`arena_play_abandoned` は、閉じている（または `arena_play` が無い）ときは何もせず、
   通常のプレイの流れそのままです。`effective_ln_policy_and_rule` は、コース → プロファイルの今までの決め方と同じ結果を返します。
-- Arena なしのビルド（feature `arena` OFF）では、これらは何もしない版に置き換わります（`app/arena_flow.rs` の末尾）。
+- Arena なしのビルド（feature `arena` OFF）では、これらは何もしない版に置き換わります（`app/bmsir_arena_flow.rs` の末尾）。
 
 ### 流れ
 
@@ -153,7 +153,7 @@ B2 の残りです。`option_select` から `start_at` まで、自分で曲を�
 `play_option` は `1P + 10 × 2P + 100 × FLIP`（`options.rs`）。H-RANDOM、ALL-SCR、RANDOM-EX、S-RANDOM-EX、F-RANDOM、MF-RANDOM は NORMAL、
 BATTLE と BATTLE AS は Off として送ります。SP（7KEY）は 1 の位だけです。
 
-### 曲を始める入口（`app/arena_flow.rs`）
+### 曲を始める入口（`app/bmsir_arena_flow.rs`）
 
 `prepare` を受けたフレームで、選曲または結果画面なら `start_chart_with_options` を呼びます。
 リトライ・直接起動と同じ入口なので、プレロード、READY の演出、音声の開始、`gameplay` スレッドへの引き渡しは変えていません。
@@ -223,7 +223,7 @@ Arena の 1 曲で当てはめるものは、次の 2 か所だけに置きま�
   サーバーが受け取り済みなら重複した `seq` は `invalid_final` で捨てられるだけで、試合は終わらない。
 - 切れたときに残す試合は、`start` を受けた後・プレイ中・`final` 後、および `play_ready` 送信済みの読み込み。
   それ以外はサーバーが `match_reserved` ほかの写しを送り直す。残した試合に写し（`match_reserved`、`chart`、`prepare`、`option_select`、`start`）が
-  もう一度来ても、曲は始め直さない（`prepare` が来ても `app/arena_flow.rs` が同じ試合の曲を起動しない）。
+  もう一度来ても、曲は始め直さない（`prepare` が来ても `app/bmsir_arena_flow.rs` が同じ試合の曲を起動しない）。
 - `hello_ok` の `active_match_id` が空、または別の試合なら、手元の試合を捨てる。
 - ルーム：`arena_status.player.queue.room_code` を読み、サーバーにルームが残っていれば同じコードで画面に戻す。
   参加者の一覧は次の `room_status` で埋まる（再接続の直後には届かない。資料に再同期のメッセージがない）。サーバーに無ければ手元も消す。
@@ -270,7 +270,7 @@ Arena の 1 曲で当てはめるものは、次の 2 か所だけに置きま�
 
 ## 段階 B4：仕上げ
 
-B1〜B3 を `ARENA_SERVER_MESSAGES.md` と突き合わせて、次を直しました（すべてテスト付き。`crates/bmz-arena/src/live_final_tests.rs`）。
+B1〜B3 を `ARENA_SERVER_MESSAGES.md` と突き合わせて、次を直しました（すべてテスト付き。`crates/bmz-bmsir-arena/src/live_final_tests.rs`）。
 
 | 直したもの | 内容 |
 |---|---|

@@ -59,8 +59,8 @@ use super::decode::{BmsTextEncoding, decode_bms_source};
 use super::error::{ImportError, ImportWarning};
 use super::intermediate::{
     BmpDef, BpmDef, IntermediateBgaKind, IntermediateChart, IntermediateMetadata,
-    IntermediateObject, IntermediateObjectKind, IntermediateResources, MeasureInfo, StopDef,
-    WavDef,
+    IntermediateObject, IntermediateObjectKind, IntermediateResources, MeasureInfo,
+    QwilightInvisibleSource, StopDef, WavDef,
 };
 
 use crate::model::{JudgeRankKind, JudgeRankSpec, LongNoteMode};
@@ -90,6 +90,49 @@ use text::*;
 use timing::*;
 
 pub(crate) const MAX_SUPPORTED_MEASURE: u32 = 100_000;
+
+/// The text OpenLR2 reads: the BMS source with the encoding and `#RANDOM` resolved, as the file
+/// stands for LR2. The BMZ extension note lines are still in it (see `blank_extension_lines`).
+pub(crate) fn openlr2_resolved_source(
+    path: &Path,
+    bytes: &[u8],
+    encoding: Option<BmsTextEncoding>,
+    source: &BmsRandomSource,
+) -> Result<String, ImportError> {
+    let mut text = decode_bms_source(path, (bytes, encoding), &mut Vec::new())?.into_owned();
+    // OpenLR2 reads the bytes as they are and drops a line that does not start with '#':
+    // with a UTF-8 BOM the first line is lost (the BMZ decoder removes the BOM).
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        text = text.find('\n').map_or_else(String::new, |end| text[end..].to_string());
+    }
+    Ok(resolve_kaleid_source(
+        &text,
+        false,
+        source,
+        &mut Vec::new(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .0)
+}
+
+#[cfg(test)]
+pub(crate) fn openlr2_resolved_text(
+    path: &Path,
+    bytes: &[u8],
+    encoding: Option<BmsTextEncoding>,
+    source: &BmsRandomSource,
+) -> Result<String, ImportError> {
+    // The extension notes are layered on afterwards from the BMZ load; OpenLR2
+    // must not read the same lines as BGM, BPM, STOP, bar length or BGA.
+    Ok(blank_extension_lines(&openlr2_resolved_source(path, bytes, encoding, source)?))
+}
+
+/// Blanks the lines of the BMZ extension notes, keeping the line count.
+pub(crate) fn blank_extension_lines(text: &str) -> String {
+    kaleid::blank_extension_note_lines(text)
+}
+
 const SPARSE_BMS_MESSAGE_OBJECT_THRESHOLD: usize = 8_192;
 const SPARSE_BMS_MARKER_HEADER: &str = "BMZSPARSE";
 
@@ -169,7 +212,7 @@ pub(super) fn import_bms_bytes_to_intermediate(
 ) -> Result<IntermediateChart, ImportError> {
     let identity = compute_chart_identity(source.0);
     let text = decode_bms_source(source_path, source, warnings)?;
-    import_with_layout::<KeyLayoutBeat>(
+    let mut chart = import_with_layout::<KeyLayoutBeat>(
         source_path,
         (&text, identity),
         ChartKeyLayout::beat(),
@@ -178,7 +221,91 @@ pub(super) fn import_bms_bytes_to_intermediate(
         bms_switch_choices,
         lr2_random_state,
         warnings,
-    )
+    )?;
+    correct_lr2_headers(&mut chart, source_path, source, &text, random_source)?;
+    Ok(chart)
+}
+
+fn correct_lr2_headers(
+    chart: &mut IntermediateChart,
+    source_path: &Path,
+    source: (&[u8], Option<BmsTextEncoding>),
+    text: &str,
+    random_source: &BmsRandomSource,
+) -> Result<(), ImportError> {
+    use super::openlr2::{rank_header, total_header};
+    if super::openlr2::wide_text_bom(source.0) {
+        chart.metadata.lr2_rank = None;
+        chart.metadata.lr2_total = None;
+    } else if source.0.starts_with(&[0xEF, 0xBB, 0xBF])
+        && (chart.metadata.has_bms_random
+            || text
+                .lines()
+                .next()
+                .is_some_and(|line| rank_header(line).is_some() || total_header(line).is_some()))
+    {
+        // The first line was visible to BMZ but not to OpenLR2. It may even
+        // select a different branch. Resolve the same bytes as the play loader.
+        if text.lines().next().is_some_and(declares_bms_random) {
+            // A comparison follows the performed branch. Keep its values before
+            // computing the independent LR2 scan used by the song list.
+            chart.metadata.lr2_branch_headers = Some(crate::model::Lr2ScoringHeaders {
+                rank: chart.metadata.lr2_rank,
+                total: chart.metadata.lr2_total,
+            });
+        }
+        let mut resolved = openlr2_resolved_source(source_path, source.0, source.1, random_source)?;
+        if chart.metadata.conditional.is_none()
+            && let Some(narrowed) =
+                super::openlr2::dropped_conditional_text(source.0, text, &resolved)
+        {
+            // A dropped #CONDITIONAL program is read as its common part and DEFAULT branches.
+            resolved = narrowed;
+        }
+        let text = blank_extension_lines(&resolved);
+        chart.metadata.lr2_rank = text.lines().filter_map(rank_header).next_back();
+        chart.metadata.lr2_total = text.lines().filter_map(total_header).next_back();
+    }
+    Ok(())
+}
+
+/// A BOM hid a RANDOM directive from the LR2 loader. Read the ordinary
+/// scoring headers on the lines LR2 actually kept, without drawing again.
+pub(super) fn scoring_headers_on_lr2_branch(
+    text: &str,
+    raw_headers: &BTreeMap<String, String>,
+) -> crate::model::BmsScoringHeaders {
+    let mut headers = String::new();
+    for line in text.lines() {
+        let Some(body) = line.trim_start().strip_prefix('#') else { continue };
+        let (name, _) = split_bms_header_command(body.trim_start());
+        if (name.eq_ignore_ascii_case("RANK") || name.eq_ignore_ascii_case("TOTAL"))
+            && !is_empty_metadata_command(line)
+        {
+            headers.push_str(line);
+            headers.push('\n');
+        }
+    }
+    // Keep bms-rs' TOTAL parsing and the rank used by older replays.
+    let bms = parse_bms::<KeyLayoutBeat, _, _, _>(
+        &headers,
+        default_config_with_rng(JavaRandom::new(0)).key_mapper::<KeyLayoutBeat>(),
+    );
+    let parsed = bms.bms.as_ref().map(build_metadata).unwrap_or_default();
+    crate::model::BmsScoringHeaders {
+        rank: text.lines().filter_map(parse_rank_header).next_back(),
+        legacy_rank: legacy_defexrank(raw_headers).or(parsed.judge_rank_spec),
+        total: parsed.total,
+    }
+}
+
+/// Whether the LR2 `#RANDOM` resolver moves its `#IF` state at `line`, so the lines after it can
+/// belong to another branch than the lines before it. The LR2 resolver drops every control line
+/// (as an empty line), but only `#RANDOM`, `#IF` and `#ENDIF` move the state; `#SWITCH` and the
+/// rest, `#SETRANDOM`, `#ELSE` / `#ELSEIF`, `#ENDRANDOM`, the `#END IF` typos and `#ELSEWHEN` and
+/// the other `#CONDITIONAL` directives leave it as it is.
+pub(super) fn lr2_resolver_moves_branch_state(line: &str) -> bool {
+    lr2_resolver::moves_branch_state(line)
 }
 
 pub fn import_pms_to_intermediate(
@@ -239,11 +366,11 @@ pub(super) fn import_pms_bytes_to_intermediate(
     // PMS previously decoded once before layout detection and again after it.
     // Keep the existing diagnostic order while reusing the decoded text.
     warnings.extend_from_within(decode_start..decode_end);
-    let source = (&*text, compute_chart_identity(source.0));
-    match variant {
+    let decoded = (&*text, compute_chart_identity(source.0));
+    let mut chart = match variant {
         PmsKeyLayout::Standard => import_with_layout::<KeyLayoutPms>(
             source_path,
-            source,
+            decoded,
             ChartKeyLayout::pms(PmsKeyLayout::Standard),
             random_source,
             bms_random_choices,
@@ -253,7 +380,7 @@ pub(super) fn import_pms_bytes_to_intermediate(
         ),
         PmsKeyLayout::BmeType => import_with_layout::<KeyLayoutPmsBmeType>(
             source_path,
-            source,
+            decoded,
             ChartKeyLayout::pms(PmsKeyLayout::BmeType),
             random_source,
             bms_random_choices,
@@ -261,7 +388,9 @@ pub(super) fn import_pms_bytes_to_intermediate(
             lr2_random_state,
             warnings,
         ),
-    }
+    }?;
+    correct_lr2_headers(&mut chart, source_path, source, &text, random_source)?;
+    Ok(chart)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -321,7 +450,9 @@ fn import_with_layout<T: KeyLayoutMapper>(
             random_source,
             warnings,
         )?;
-        apply_raw_judge_rank_headers(&mut chart, &bms_headers);
+        if let Some(spec) = legacy_defexrank(&bms_headers) {
+            chart.metadata.legacy_judge_rank_spec = Some(spec);
+        }
         if chart.metadata.source_url.is_empty() {
             chart.metadata.source_url = bms_headers.get("URL").cloned().unwrap_or_default();
         }
@@ -517,7 +648,9 @@ fn parse_prepared_with_layout<T: KeyLayoutMapper>(
     let bms_headers = source.bms_headers;
     intermediate.metadata.has_bms_random = source.has_bms_random;
     intermediate.metadata.miss_text = source_texts.miss_text;
-    apply_raw_judge_rank_headers(&mut intermediate, &bms_headers);
+    apply_rank_headers(&mut intermediate, source.judge_rank, &bms_headers);
+    intermediate.metadata.lr2_rank = source.lr2_rank;
+    intermediate.metadata.lr2_total = source.lr2_total;
     intermediate.metadata.source_url = bms
         .metadata
         .url
@@ -580,6 +713,7 @@ pub(super) fn build_intermediate_from_bms_with_extra_objects<T: KeyLayoutMapper>
         lnobj_wav_key: None, // bms-rs 側で吸収済み
         typed_lnobj: Vec::new(),
         long_end_sounds: Vec::new(),
+        qwilight_invisible_sources: Vec::new(),
     };
 
     intermediate.metadata.has_bga = intermediate
@@ -601,17 +735,56 @@ pub(super) fn build_intermediate_from_bms_with_extra_objects<T: KeyLayoutMapper>
     );
     intermediate.metadata.key_mode =
         detect_key_mode_from_bms_headers(bms, layout).unwrap_or(lane_key_mode);
-    normalize_qwilight_lanes(&mut intermediate.objects, intermediate.metadata.key_mode);
+    intermediate.qwilight_invisible_sources =
+        normalize_qwilight_lanes(&mut intermediate.objects, intermediate.metadata.key_mode);
 
     Ok(intermediate)
 }
 
-fn normalize_qwilight_lanes(objects: &mut [IntermediateObject], key_mode: KeyMode) {
+/// The lane `#4K` / `#6K` / `#8K` moves a note of `lane` to, as BMZ's loader does
+/// (`#8K` puts the scratch on KEY1 and KEY1..KEY7 on KEY2..KEY8).
+pub(crate) fn qwilight_lane(key_mode: KeyMode, lane: Lane) -> Lane {
+    match key_mode {
+        KeyMode::K4 => match lane {
+            Lane::Key4 => Lane::Key3,
+            Lane::Key5 => Lane::Key4,
+            lane => lane,
+        },
+        KeyMode::K6 => match lane {
+            Lane::Key5 => Lane::Key4,
+            Lane::Key6 => Lane::Key5,
+            Lane::Key7 => Lane::Key6,
+            lane => lane,
+        },
+        KeyMode::K8 => match lane {
+            Lane::Scratch => Lane::Key1,
+            Lane::Key1 => Lane::Key2,
+            Lane::Key2 => Lane::Key3,
+            Lane::Key3 => Lane::Key4,
+            Lane::Key4 => Lane::Key5,
+            Lane::Key5 => Lane::Key6,
+            Lane::Key6 => Lane::Key7,
+            Lane::Key7 => Lane::Key8,
+            lane => lane,
+        },
+        _ => lane,
+    }
+}
+
+/// Moves the notes as the loader does, and returns where each invisible note was declared.
+fn normalize_qwilight_lanes(
+    objects: &mut [IntermediateObject],
+    key_mode: KeyMode,
+) -> Vec<QwilightInvisibleSource> {
+    let mut sources = Vec::new();
     if !matches!(key_mode, KeyMode::K4 | KeyMode::K6 | KeyMode::K8) {
-        return;
+        return sources;
     }
 
     for object in objects {
+        let (measure, position_num, position_den) =
+            (object.measure, object.position_num, object.position_den);
+        let invisible = matches!(object.kind, IntermediateObjectKind::InvisibleNote { .. });
         let lane = match &mut object.kind {
             IntermediateObjectKind::VisibleNote { lane, .. }
             | IntermediateObjectKind::InvisibleNote { lane, .. }
@@ -619,32 +792,19 @@ fn normalize_qwilight_lanes(objects: &mut [IntermediateObject], key_mode: KeyMod
             | IntermediateObjectKind::MineNote { lane, .. } => lane,
             _ => continue,
         };
-        *lane = match key_mode {
-            KeyMode::K4 => match *lane {
-                Lane::Key4 => Lane::Key3,
-                Lane::Key5 => Lane::Key4,
-                lane => lane,
-            },
-            KeyMode::K6 => match *lane {
-                Lane::Key5 => Lane::Key4,
-                Lane::Key6 => Lane::Key5,
-                Lane::Key7 => Lane::Key6,
-                lane => lane,
-            },
-            KeyMode::K8 => match *lane {
-                Lane::Scratch => Lane::Key1,
-                Lane::Key1 => Lane::Key2,
-                Lane::Key2 => Lane::Key3,
-                Lane::Key3 => Lane::Key4,
-                Lane::Key4 => Lane::Key5,
-                Lane::Key5 => Lane::Key6,
-                Lane::Key6 => Lane::Key7,
-                Lane::Key7 => Lane::Key8,
-                lane => lane,
-            },
-            _ => *lane,
-        };
+        let declared = *lane;
+        *lane = qwilight_lane(key_mode, declared);
+        if invisible {
+            sources.push(QwilightInvisibleSource {
+                measure,
+                position_num,
+                position_den,
+                moved: *lane,
+                declared,
+            });
+        }
     }
+    sources
 }
 
 /// Qwilight / BMSE 拡張ヘッダ (`#4K`, `#6K`, `#8K`) からキーモードを読む。

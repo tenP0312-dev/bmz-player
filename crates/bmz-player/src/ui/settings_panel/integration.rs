@@ -1,5 +1,91 @@
 use super::*;
-use crate::config::app_config::ScreenshotFormat;
+use crate::config::app_config::{ScreenshotConfig, ScreenshotFormat, ScreenshotScene};
+
+fn build_screenshot_filename_settings(
+    ui: &mut egui::Ui,
+    config: &mut ScreenshotConfig,
+    text: Localizer,
+) {
+    egui::CollapsingHeader::new(tr!(text, "settings-screenshot-filename")).show(ui, |ui| {
+        ui.label(tr!(text, "settings-screenshot-filename-help"));
+        ui.horizontal_wrapped(|ui| {
+            for token in [
+                "{date}",
+                "{time}",
+                "{timestamp}",
+                "{scene}",
+                "{folder}",
+                "{title}",
+                "{subtitle}",
+                "{full_title}",
+                "{artist}",
+                "{subartist}",
+                "{full_artist}",
+                "{genre}",
+                "{level}",
+                "{table}",
+                "{play_level}",
+                "{clear}",
+                "{rank}",
+                "{ex_score}",
+                "{rate}",
+            ] {
+                ui.monospace(token);
+            }
+        });
+        for scene in ScreenshotScene::ALL {
+            let label = match scene {
+                ScreenshotScene::Select => tr!(text, "skin-scene-select"),
+                ScreenshotScene::Decide => tr!(text, "skin-scene-decide"),
+                ScreenshotScene::Play => tr!(text, "settings-screenshot-play"),
+                ScreenshotScene::Result => tr!(text, "skin-scene-result"),
+                ScreenshotScene::CourseResult => tr!(text, "skin-scene-course-result"),
+            };
+            ui.push_id(scene as u8, |ui| {
+                ui.label(label);
+                let mut template = config
+                    .filename_templates
+                    .get(&scene)
+                    .filter(|value| !crate::screenshot_filename::template_body(value).is_empty())
+                    .cloned()
+                    .unwrap_or_default();
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut template)
+                        .hint_text(scene.default_template())
+                        .desired_width(f32::INFINITY),
+                );
+                match crate::screenshot_filename::preview(&template, scene) {
+                    Ok(example) => {
+                        ui.small(
+                            tr!(text, "settings-screenshot-preview", "name" => example.as_str()),
+                        );
+                    }
+                    Err(error) => {
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            tr!(text, "settings-screenshot-invalid"),
+                        )
+                        .on_hover_text(error.to_string());
+                    }
+                }
+                if edit.changed() {
+                    config.set_filename_template(scene, template);
+                }
+            });
+        }
+    });
+}
+
+fn disconnected_gamepad_id(stable_id: &str) -> String {
+    format!("{stable_id:.20}...")
+}
+
+#[test]
+fn disconnected_gamepad_id_truncates_at_a_character_boundary() {
+    assert_eq!(disconnected_gamepad_id("1234567890123456789鍵盤"), "1234567890123456789鍵...");
+    assert_eq!(disconnected_gamepad_id("🎹音源"), "🎹音源...");
+    assert_eq!(disconnected_gamepad_id("123456789012345678901"), "12345678901234567890...");
+}
 
 pub(super) fn build_integration_settings_sections(
     ui: &mut egui::Ui,
@@ -81,7 +167,7 @@ pub(super) fn build_integration_settings_sections(
         ui,
         config,
         state.obs_scene_picker,
-        state.obs_connection_status,
+        state.devices.obs_connection_status,
         text,
     );
 
@@ -178,6 +264,7 @@ pub(super) fn build_integration_settings_sections(
                 tr!(text, "settings-screenshot-sound-volume"),
                 "settings-info-screenshot-sound-volume",
             );
+            build_screenshot_filename_settings(ui, &mut config.screenshot, text);
         });
 
     SettingsSection::for_heading(SettingsHeading::InputDevices, text)
@@ -198,7 +285,7 @@ pub(super) fn build_integration_settings_sections(
                     AppSettingsEntryId::InputKeyboardBackend.description_key(),
                 );
             if cfg!(windows) {
-                ui.label(state.active_keyboard_backend);
+                ui.label(state.devices.active_keyboard_backend);
             }
             #[cfg(target_os = "macos")]
             if config.input.backend == InputBackendKind::MacOsGameController {
@@ -298,7 +385,7 @@ pub(super) fn build_integration_settings_sections(
                     .info(&label, AppSettingsEntryId::InputGamepadBackend.description_key());
                 setting_help(ui, text, &label, "settings-input-gamepad-backend-help");
             });
-            let backend = match state.active_gamepad_backend {
+            let backend = match state.devices.active_gamepad_backend {
                 Some(name) if name != crate::input::capture::InputCapture::KEYBOARD_ONLY => {
                     name.to_owned()
                 }
@@ -333,15 +420,16 @@ pub(super) fn build_integration_settings_sections(
                 .info("MIDI", AppSettingsEntryId::MidiEnabled.description_key());
             ui.separator();
             ui.label(tr!(text, "settings-input-controller-assignment"));
+            let connected_gamepads = state.devices.connected_gamepads;
             ui.label(tr!(
                 text,
                 "settings-input-connected-count",
-                "count" => state.connected_gamepads.iter().filter(|pad| pad.is_connected).count()
+                "count" => connected_gamepads.iter().filter(|pad| pad.is_connected).count()
             ));
-            if state.connected_gamepads.is_empty() {
+            if connected_gamepads.is_empty() {
                 ui.label(tr!(text, "settings-input-no-gamepads"));
             } else {
-                for pad in state.connected_gamepads {
+                for pad in connected_gamepads {
                     let status = if pad.is_connected {
                         tr!(text, "common-connected")
                     } else {
@@ -356,30 +444,26 @@ pub(super) fn build_integration_settings_sections(
             ] {
                 let current = config.input.gamepad_slot_device_ids[slot_index].as_deref();
                 let selected_text = match current {
-                    Some(stable_id) => state
-                        .connected_gamepads
+                    Some(stable_id) => connected_gamepads
                         .iter()
                         .find(|pad| pad.stable_id == stable_id)
                         .map(|pad| format!("#{} {}", pad.backend_id, pad.name))
                         .unwrap_or_else(|| {
-                            let end = stable_id.len().min(20);
                             tr!(
                                 text,
                                 "settings-input-device-disconnected",
-                                "device" => format!("{}...", &stable_id[..end])
+                                "device" => disconnected_gamepad_id(stable_id)
                             )
                         }),
                     None => config.input.gamepad_slot_gilrs_ids[slot_index]
                         .and_then(|id| {
-                            state.connected_gamepads.iter().find(|pad| pad.backend_id == id).map(
-                                |pad| {
-                                    tr!(
-                                        text,
-                                        "settings-input-legacy-device",
-                                        "device" => format!("#{} {}", pad.backend_id, pad.name)
-                                    )
-                                },
-                            )
+                            connected_gamepads.iter().find(|pad| pad.backend_id == id).map(|pad| {
+                                tr!(
+                                    text,
+                                    "settings-input-legacy-device",
+                                    "device" => format!("#{} {}", pad.backend_id, pad.name)
+                                )
+                            })
                         })
                         .unwrap_or_else(|| tr!(text, "settings-input-auto-order")),
                 };
@@ -396,7 +480,7 @@ pub(super) fn build_integration_settings_sections(
                         {
                             config.input.gamepad_slot_gilrs_ids[slot_index] = None;
                         }
-                        for pad in state.connected_gamepads {
+                        for pad in state.devices.connected_gamepads {
                             if ui
                                 .selectable_value(
                                     &mut config.input.gamepad_slot_device_ids[slot_index],
@@ -414,8 +498,7 @@ pub(super) fn build_integration_settings_sections(
             }
             ui.horizontal(|ui| {
                 if ui.button(tr!(text, "settings-input-auto-assign")).clicked() {
-                    let connected: Vec<String> = state
-                        .connected_gamepads
+                    let connected: Vec<String> = connected_gamepads
                         .iter()
                         .filter(|pad| pad.is_connected)
                         .map(|pad| pad.stable_id.clone())

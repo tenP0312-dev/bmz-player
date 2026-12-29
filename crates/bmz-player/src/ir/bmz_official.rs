@@ -109,8 +109,10 @@ pub struct IrRankingRequest {
 
 #[derive(Debug, Clone)]
 pub struct IrCourseRankingRequest {
+    pub double_option: DoubleOptionScoreBucket,
     pub gauge: String,
     pub ln_policy: String,
+    pub rule_mode: RuleMode,
     pub limit: u32,
 }
 
@@ -675,7 +677,9 @@ impl BmzOfficialIrClient {
         let mut url = self.base_url.join(&format!("/api/v1/courses/{course_hash}/ranking"))?;
         url.query_pairs_mut()
             .append_pair("gauge", &request.gauge)
+            .append_pair("double_option", request.double_option.ir_value())
             .append_pair("ln_policy", &request.ln_policy)
+            .append_pair("rule_mode", request.rule_mode.as_str())
             .append_pair("limit", &request.limit.to_string());
         Ok(url)
     }
@@ -972,6 +976,55 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn course_ranking_filters_the_requested_rule_and_leaves_lr2_local() {
+        use crate::bootstrap::profile_tests::ProfileTestDir;
+        use crate::ir::ranking::{CourseRankingTarget, LocalOnlyRule, fetch_course_ranking};
+
+        let data = ProfileTestDir::new();
+        let boot = data.boot();
+        let root = &boot.profile_paths.root_dir;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let mut target = CourseRankingTarget {
+            library_course_id: None,
+            local_course_score_id: None,
+            course_hash: "ab".repeat(32),
+            rian_course_hash_v1: String::new(),
+            bms_ir_course_key: None,
+            gauge: "Class".into(),
+            ln_policy: "ForceCn".into(),
+            double_option: DoubleOptionScoreBucket::Battle,
+            rule_mode: RuleMode::Lr2,
+        };
+        let error = fetch_course_ranking(root, "bmz-test", &base, None, &target).await.unwrap_err();
+        assert!(error.is::<LocalOnlyRule>());
+        for rule in RuleMode::ALL.into_iter().filter(|&rule| rule != RuleMode::Lr2) {
+            target.rule_mode = rule;
+            let serve = async {
+                let path = format!(
+                    "/api/v1/courses/{}/ranking?gauge=Class&double_option=battle&ln_policy=ForceCn&rule_mode={}&limit=20",
+                    target.course_hash,
+                    rule.as_str()
+                );
+                let mut stream = replay_request(&listener, &path).await;
+                let body = serde_json::json!({"course": {"course_hash": target.course_hash}, "ranking": {"scope": "global"}}).to_string();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(reply.as_bytes()).await.unwrap();
+            };
+            let fetch = fetch_course_ranking(root, "bmz-test", &base, None, &target);
+            let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                tokio::join!(fetch, serve)
+            })
+            .await
+            .unwrap();
+            assert_eq!(result.unwrap().course.course_hash, target.course_hash);
+        }
+    }
+
     #[test]
     fn course_ranking_url_includes_rule_filters() {
         let client = BmzOfficialIrClient::anonymous("https://ir.example.test").unwrap();
@@ -979,8 +1032,10 @@ mod tests {
             .course_ranking_url(
                 &"ab".repeat(32),
                 &IrCourseRankingRequest {
+                    double_option: DoubleOptionScoreBucket::Battle,
                     gauge: "Class".to_string(),
                     ln_policy: "AutoLn".to_string(),
+                    rule_mode: RuleMode::Dx,
                     limit: 20,
                 },
             )
@@ -989,7 +1044,7 @@ mod tests {
         assert_eq!(
             url.as_str(),
             format!(
-                "https://ir.example.test/api/v1/courses/{}/ranking?gauge=Class&ln_policy=AutoLn&limit=20",
+                "https://ir.example.test/api/v1/courses/{}/ranking?gauge=Class&double_option=battle&ln_policy=AutoLn&rule_mode=Dx&limit=20",
                 "ab".repeat(32)
             )
         );

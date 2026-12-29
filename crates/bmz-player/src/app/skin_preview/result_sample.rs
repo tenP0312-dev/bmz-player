@@ -12,13 +12,14 @@ use bmz_core::course::{
     CourseConstraints, CourseDefinition, CourseEntry, CourseKind, CourseTrophy,
 };
 use bmz_core::judge::{Judge, TimingSide};
+use bmz_core::key_mode::RuleKeyMode;
 use bmz_gameplay::gauge::{GaugeProperty, GaugeState, gauge_total_for_key_mode};
 use bmz_gameplay::hit_error::HitErrorRing;
 use bmz_gameplay::judge::model::JudgementEvent;
 use bmz_gameplay::result::PlayResult;
 use bmz_gameplay::rule::RuleMode;
 use bmz_gameplay::score::ScoreState;
-use bmz_gameplay::session::{PlayState, ResultJudgementDetail};
+use bmz_gameplay::session::{PlayState, ResultJudgementDetail, skin_judge_percent};
 use bmz_render::scene::{ResultLaneScore, ResultSnapshot};
 
 use super::*;
@@ -53,6 +54,8 @@ pub(super) fn sample_profile(skin: &SkinConfig, course: bool) -> ProfileConfig {
     let mut profile = ProfileConfig::new_default("preview", PREVIEW_PLAYER_NAME, 0);
     profile.skin.result_offsets =
         if course { skin.course_result_offsets.clone() } else { skin.result_offsets.clone() };
+    let slot = if course { SkinSlot::CourseResult } else { SkinSlot::Result };
+    profile.skin.set_numeric(SkinSlot::Result, skin.numeric(slot).clone());
     profile
 }
 
@@ -133,7 +136,8 @@ fn sample_stage(
     course_score: &mut ScoreState,
 ) -> SampleStage {
     let chart = sample_chart(stage);
-    let key_mode = chart.metadata.key_mode;
+    let key_modes = chart.metadata.key_modes;
+    let rule_key_mode = key_modes.rule();
     let total_notes = bmz_gameplay::score::scored_note_count(&chart);
     let mut notes: Vec<_> =
         chart.lane_notes.iter().flatten().filter(|note| note.kind == NoteKind::Tap).collect();
@@ -141,12 +145,12 @@ fn sample_stage(
 
     let mut gauge = GaugeState::new_with_property(
         gauge_type,
-        gauge_total_for_key_mode(key_mode, chart.metadata.total, total_notes),
+        gauge_total_for_key_mode(rule_key_mode, chart.metadata.total, total_notes),
         total_notes,
-        GaugeProperty::from_keymode(key_mode),
+        GaugeProperty::from_keymode(rule_key_mode),
     );
     gauge.set_initial_values(carry);
-    let mut score = ScoreState::for_rule_mode(key_mode, SAMPLE_RULE);
+    let mut score = ScoreState::for_rule_mode(rule_key_mode, SAMPLE_RULE);
     let mut collector = ResultGraphCollector::for_runtime(&chart);
     let mut ring = HitErrorRing::default();
     let mut judgements = HashMap::new();
@@ -193,6 +197,7 @@ fn sample_stage(
         total_notes,
         PlayState::Finished,
         false,
+        SAMPLE_RULE,
     );
     let stored = StoredPlayResult {
         score_history_id: 0,
@@ -211,15 +216,19 @@ fn sample_stage(
     };
     let auto_scratch = [false; LANE_COUNT];
     let lane_scores =
-        ResultLaneDetails::new(&chart, &result, &applied_arrange, key_mode, &auto_scratch)
-            .skin_scores();
-    let mut summary = ResultSummary::from_play_result(&result, &stored, &chart);
+        ResultLaneDetails::new(&chart, &result, &applied_arrange, &auto_scratch).skin_scores();
+    let mut summary = ResultSummary::from_play_result(
+        &result,
+        &stored,
+        &chart,
+        skin_judge_percent(&chart, None, SAMPLE_RULE),
+    );
     summary.graph = Arc::new(graph);
     // 実在しない譜面なので、難易度表などを引く手がかりは残さない。
     summary.chart_md5 = None;
     summary.chart_sha256 = None;
     summary.last_played_at = Some(SAMPLE_PLAYED_AT);
-    summary.skin_attempt.source_key_mode = Some(key_mode);
+    summary.skin_attempt.keys = bmz_render::snapshot::SkinAttemptState::resolved(key_modes).keys;
     summary.skin_attempt.session_mode_index = Some(0);
     summary.arrange = applied_arrange.arrange.as_str().to_string();
     summary.lane_shuffle_pattern = vec![3, 1, 4, 2, 7, 5, 6];
@@ -262,7 +271,7 @@ fn apply_sample_comparison(summary: &mut ResultSummary) {
 
 /// 1曲のリザルトの見本。
 pub(super) fn sample_result() -> ResultSample {
-    let mut combo = ScoreState::for_rule_mode(KeyMode::K7, SAMPLE_RULE);
+    let mut combo = ScoreState::for_rule_mode(RuleKeyMode::K7, SAMPLE_RULE);
     let stage = sample_stage(0, GaugeType::Normal, &[], &mut combo);
     let mut summary = stage.finished.summary;
     apply_sample_comparison(&mut summary);
@@ -271,7 +280,7 @@ pub(super) fn sample_result() -> ResultSample {
 
 /// 4曲の段位コースのリザルトの見本。
 pub(super) fn sample_course_result() -> ResultSample {
-    let mut combo = ScoreState::for_rule_mode(KeyMode::K7, SAMPLE_RULE);
+    let mut combo = ScoreState::for_rule_mode(RuleKeyMode::K7, SAMPLE_RULE);
     let mut carry = Vec::new();
     let mut entry_results = Vec::new();
     for stage in 0..SAMPLE_STAGES.len() {

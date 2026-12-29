@@ -3,6 +3,7 @@ use crate::config::profile_config::ProfileConfig;
 use crate::screens::play_session::{PlaySessionOptions, build_game_session};
 use bmz_audio::clock::AudioClock;
 use bmz_chart::model::{LongNotePair, LongNoteStyle, ScrollEvent, SpeedEvent, TimingEvent};
+use bmz_core::lane::KeyMode;
 use bmz_gameplay::judge::model::{ActiveLongNote, LongNoteEndRef};
 use std::sync::atomic::AtomicU64;
 
@@ -78,6 +79,118 @@ fn hidden_notes_follow_the_projection_clock() {
 }
 
 #[test]
+fn replay_presses_use_chart_time_and_follow_stop_offset_fade_and_the_projection_clock() {
+    use bmz_core::input::InputKind;
+    use bmz_core::replay::ReplayEvent;
+    use bmz_gameplay::replay::ReplayPlayer;
+
+    let mut chart = chart();
+    chart.timing_events.push(TimingEvent {
+        tick: ChartTick(960),
+        sub_tick: 0,
+        time: TimeUs(500_000),
+        kind: TimingEventKind::Stop { duration_us: 200_000 },
+    });
+    chart.lane_notes[Lane::Key1.index()][0].time = TimeUs(1_200_000);
+    let mut profile = ProfileConfig::new_default("test", "Test", 1);
+    profile.play.show_replay_inputs = true;
+    let hit = ReplayEvent {
+        time: TimeUs(1_200_000),
+        lane: Lane::Key1,
+        kind: InputKind::Press,
+        device_kind: Default::default(),
+        applied_after: None,
+        scratch_direction: None,
+    };
+    let options = PlaySessionOptions {
+        replay_player: Some(ReplayPlayer::new(vec![hit, ReplayEvent { lane: Lane::Key3, ..hit }])),
+        ..Default::default()
+    };
+    let mut session = build_game_session(Arc::new(chart), &profile, options);
+    session.hispeed = 1.0;
+    session.lift = 0.0;
+    session.offsets.visual_offset_us = 20_000;
+    session.constant_enabled = true;
+    session.constant_fade_ms = 500;
+    session.target_green_number = 300;
+    let cache = PlayRenderSnapshotCache::from_chart(&session.chart);
+    let [projection, ..] = PlayfieldProjection::pool(&session, &cache);
+    let mut snapshot = base(&session, TimeUs(0), &cache);
+    let mut clock = ProjectionClock::default();
+    let mut stopped_y = None;
+    for time in [0, 520_000, 620_000, 900_000, 1_180_000, 1_180_001] {
+        projection.project(&mut snapshot, TimeUs(time), &mut clock);
+        let expected = build_render_snapshot(&session, TimeUs(time), &[], None);
+        assert_eq!(snapshot.visible_notes, expected.visible_notes);
+        let notes = &snapshot.visible_notes[Lane::Key1.index()];
+        let empty = &snapshot.visible_notes[Lane::Key3.index()];
+        if time == 0 || time > 1_180_000 {
+            assert!(notes.is_empty() && empty.is_empty());
+            continue;
+        }
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0].kind, NoteVisualKind::Tap);
+        assert!(matches!(notes[1].kind, NoteVisualKind::ReplayInput(Some((Judge::PGreat, _)))));
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].kind, NoteVisualKind::ReplayInput(None));
+        for marker in [&notes[1], &empty[0]] {
+            assert_eq!(marker.time, hit.time);
+            assert_eq!((marker.y, marker.alpha), (notes[0].y, notes[0].alpha));
+        }
+        if time < 700_000 {
+            assert!(notes[1].alpha > 0.0 && notes[1].alpha < 1.0);
+            assert_eq!(*stopped_y.get_or_insert(notes[1].y), notes[1].y);
+        }
+        if time == 1_180_000 {
+            assert_eq!(notes[1].y, 0.0);
+        }
+    }
+}
+
+#[test]
+fn replay_presses_follow_reflected_judgement_positions_but_expire_by_input_time() {
+    let mut chart = chart();
+    chart.lane_notes[Lane::Key1.index()][0].tick = ChartTick(1728);
+    chart.lane_notes[Lane::Key1.index()][0].time = TimeUs(900_000);
+    chart.timing_events.push(TimingEvent {
+        tick: ChartTick(1920),
+        sub_tick: 0,
+        time: TimeUs(1_000_000),
+        kind: TimingEventKind::BpmReflection,
+    });
+    let mut session = session(chart);
+    session.replay_player = Some(bmz_gameplay::replay::ReplayPlayer {
+        display_presses: Some(Arc::from([ReplayPress {
+            lane: Lane::Key1,
+            time: TimeUs(1_100_000),
+            judgement: Some((Judge::PGreat, TimingSide::Slow)),
+        }])),
+        ..Default::default()
+    });
+    let hidden = build_render_snapshot(&session, TimeUs(800_000), &[], None);
+    assert_eq!(hidden.visible_notes[Lane::Key1.index()].len(), 1);
+    let cache = PlayRenderSnapshotCache::from_chart(&session.chart);
+    let mut prepared = hidden.clone();
+    session.hispeed = 1.5;
+    update_render_snapshot_play_options(&mut prepared, &session, TimeUs(800_000));
+    for enabled in [true, false, true] {
+        session.show_replay_inputs = enabled;
+        super::super::refresh_prepared_playfield(&mut prepared, &session, &cache);
+        let expected = build_render_snapshot(&session, TimeUs(800_000), &[], None);
+        assert_playfield_eq(&prepared, &expected);
+    }
+    session.hispeed = 1.0;
+    let before = build_render_snapshot(&session, TimeUs(800_000), &[], None);
+    let notes = &before.visible_notes[Lane::Key1.index()];
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[1].y, notes[0].y);
+    let at = build_render_snapshot(&session, TimeUs(1_100_000), &[], None);
+    assert_eq!(at.visible_notes[Lane::Key1.index()][1].y, 0.0);
+    let after = build_render_snapshot(&session, TimeUs(1_101_000), &[], None);
+    assert_eq!(after.visible_notes[Lane::Key1.index()].len(), 1);
+}
+
+#[test]
 fn cached_projection_recomputes_all_skin_timers_across_ready_beats_and_event_boundaries() {
     let mut session = session(mixed_chart());
     session.audio_clock.pause_at(TimeUs(-1_000_000));
@@ -93,7 +206,7 @@ fn cached_projection_recomputes_all_skin_timers_across_ready_beats_and_event_bou
     session.opponent.gauge_increase_started_at = Some(TimeUs(30_999));
     session.opponent.gauge_max_started_at = Some(TimeUs(250_999));
     let long = &session.chart.long_notes[0];
-    session.judge.lanes[long.lane.index()].active_long = Some(ActiveLongNote {
+    session.judge.core.lanes[long.lane.index()].active_long = Some(ActiveLongNote {
         pair_index: 0,
         mode: LongNoteMode::Ln,
         start_note_id: long.start_note_id,
@@ -109,8 +222,12 @@ fn cached_projection_recomputes_all_skin_timers_across_ready_beats_and_event_bou
         pending_release: None,
     });
     for (lane, inclease) in [(Lane::Key4, false), (Lane::Key5, true)] {
-        session.lane_hcn_timer[lane.index()] =
-            Some(HcnLaneTimer { inclease, since: TimeUs(500_999), passing_count_us: 0 });
+        session.lane_hcn_timer[lane.index()] = Some(HcnLaneTimer {
+            source: bmz_gameplay::session::HoldTimerSource::Hcn(bmz_core::ids::NoteId(1)),
+            inclease,
+            since: TimeUs(500_999),
+            passing_count_us: 0,
+        });
     }
     let cache = PlayRenderSnapshotCache::from_chart(&session.chart);
     let mut pool = PlayfieldProjection::pool(&session, &cache);
@@ -127,7 +244,7 @@ fn cached_projection_recomputes_all_skin_timers_across_ready_beats_and_event_bou
     session.lane_keyon_started_at.fill(None);
     session.lane_keyoff_started_at.fill(None);
     session.lane_hcn_timer.fill(None);
-    session.judge.lanes[Lane::Key3.index()].active_long = None;
+    session.judge.core.lanes[Lane::Key3.index()].active_long = None;
     session.full_combo_started_at = None;
     session.natural_result_settled_at = None;
     session.gauge_increase_started_at = None;
@@ -293,12 +410,118 @@ fn mixed_chart() -> PlayableChart {
 }
 
 #[test]
+fn dummy_flags_match_lane_search_for_all_kinds_and_missing_starts() {
+    let mut chart = mixed_chart();
+    let id = chart.long_notes[0].start_note_id;
+    chart.long_notes[1].start_note_id = id;
+    chart.long_notes.push(chart.long_notes[0].clone());
+    for kind in [
+        NoteKind::LongStart,
+        NoteKind::DummyTap,
+        NoteKind::DummyMine,
+        NoteKind::DummyPotion,
+        NoteKind::DummyLongStart,
+        NoteKind::DummyLongEnd,
+    ] {
+        chart.lane_notes[Lane::Key3.index()][0].kind = kind;
+        let expected: Vec<_> =
+            chart.long_notes.iter().map(|pair| chart.is_dummy_long(pair)).collect();
+        assert_eq!(chart.dummy_long_flags(), expected, "{kind:?}");
+    }
+}
+
+#[test]
+fn reverse_scroll_rebuilds_a_shorter_pair_index_even_at_the_same_revision() {
+    let mut chart = mixed_chart();
+    chart.scroll_events.push(ScrollEvent {
+        tick: ChartTick(3_840),
+        time: TimeUs(2_000_000),
+        factor: -1.0,
+    });
+    let last = chart.long_notes.pop().unwrap();
+    let stale = PlayRenderSnapshotCache::from_chart(&chart);
+    chart.long_notes.push(last);
+    let session = session(chart);
+    let now = TimeUs(900_000);
+    let [projection, ..] = PlayfieldProjection::pool(&session, &stale);
+    let mut snapshot = base(&session, now, &stale);
+    projection.project(&mut snapshot, now, &mut Default::default());
+    assert_eq!(snapshot.visible_long_notes.len(), 3);
+}
+
+#[test]
+fn dummy_long_bodies_follow_pair_indices_and_refresh_when_a_branch_changes() {
+    let now = TimeUs(900_000);
+    let body = |snapshot: &RenderSnapshot, lane| {
+        snapshot.visible_long_notes.iter().find(|note| note.lane == lane).unwrap().body_state
+    };
+    for reverse_scroll in [false, true] {
+        let mut chart = mixed_chart();
+        // Key3 starts after Key5 but comes first in chart order. They share an ID.
+        let id = chart.long_notes[2].start_note_id;
+        let pair = &mut chart.long_notes[0];
+        pair.start_note_id = id;
+        pair.mode = Some(LongNoteMode::Hcn);
+        pair.start_tick = ChartTick(1_344);
+        pair.start_time = TimeUs(700_000);
+        let head = &mut chart.lane_notes[Lane::Key3.index()][0];
+        head.id = id;
+        head.tick = pair.start_tick;
+        head.time = pair.start_time;
+        if reverse_scroll {
+            chart.scroll_events.push(ScrollEvent {
+                tick: ChartTick(3_840),
+                time: TimeUs(2_000_000),
+                factor: -1.0,
+            });
+        }
+        let mut session = session(chart);
+        for lane in [Lane::Key3, Lane::Key5] {
+            session.lane_hcn_timer[lane.index()] = Some(HcnLaneTimer {
+                source: bmz_gameplay::session::HoldTimerSource::Hcn(id),
+                inclease: true,
+                since: TimeUs(700_000),
+                passing_count_us: 0,
+            });
+        }
+        let cache = PlayRenderSnapshotCache::from_chart(&session.chart);
+        let [mut projection, ..] = PlayfieldProjection::pool(&session, &cache);
+        let mut snapshot = base(&session, now, &cache);
+        projection.project(&mut snapshot, now, &mut Default::default());
+        assert_eq!(body(&snapshot, Lane::Key5), LongBodyState::HcnActive);
+        // A later dummy sharing the same ID on Key5 must only suppress that lane.
+        let chart = Arc::make_mut(&mut session.chart);
+        let lane = &mut chart.lane_notes[Lane::Key5.index()];
+        lane.insert(1, NoteEvent { kind: NoteKind::DummyLongStart, ..lane[0].clone() });
+        chart.metadata.conditional_revision += 1;
+        let direct = build_render_snapshot_with_target_and_bga_frames_cached(
+            &session,
+            now,
+            &[],
+            None,
+            None,
+            None,
+            &BgaFrameCatalog::new(),
+            &cache,
+        );
+        assert_eq!(body(&direct, Lane::Key3), LongBodyState::HcnActive);
+        assert_eq!(body(&direct, Lane::Key5), LongBodyState::Inactive);
+        Arc::get_mut(&mut projection).unwrap().update(&session, now);
+        projection.project(&mut snapshot, now, &mut Default::default());
+        assert_eq!(snapshot.visible_long_notes, direct.visible_long_notes);
+        let [fresh, ..] = PlayfieldProjection::pool(&session, &cache);
+        fresh.project(&mut snapshot, now, &mut Default::default());
+        assert_eq!(snapshot.visible_long_notes, direct.visible_long_notes);
+    }
+}
+
+#[test]
 fn auto_scratch_visibility_matches_live_projection_and_direct_snapshots() {
     use crate::config::profile_config::AssistOptionConfig;
     use crate::select_options::DoubleOption;
 
     let mut chart = mixed_chart();
-    chart.metadata.key_mode = KeyMode::K14;
+    chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K14);
     for (lane, id_offset) in [(Lane::Scratch, 10), (Lane::Scratch2, 20)] {
         for source in [Lane::Key3, Lane::Key1, Lane::Key2] {
             let mut notes = chart.notes_for_lane(source).to_vec();
@@ -320,6 +543,12 @@ fn auto_scratch_visibility_matches_live_projection_and_direct_snapshots() {
         chart.long_notes.push(long);
     }
     chart.long_notes.sort_by_key(|long| long.start_time);
+    let mut battle = chart.clone();
+    battle.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K7);
+    battle.lane_notes[Lane::Scratch2.index()].clear();
+    battle.long_notes.retain(|long| long.lane != Lane::Scratch2);
+    crate::screens::play_session::apply_double_option(&mut battle, DoubleOption::BattleAutoScratch);
+    let battle = Arc::new(battle);
     let chart = Arc::new(chart);
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
     profile.play.show_hidden_notes = true;
@@ -352,7 +581,9 @@ fn auto_scratch_visibility_matches_live_projection_and_direct_snapshots() {
         ),
     ] {
         profile.play.hide_auto_scratch_notes = hide_notes;
-        let mut session = build_game_session(chart.clone(), &profile, options);
+        let source =
+            if options.double_option == DoubleOption::BattleAutoScratch { &battle } else { &chart };
+        let mut session = build_game_session(Arc::clone(source), &profile, options);
         let now = TimeUs(0);
         session.hispeed = 1.0;
         session.audio_clock.pause_at(now);
@@ -448,12 +679,47 @@ fn hispeed_motion_projects_every_object_with_cubic_easing_across_publications_an
 }
 
 #[test]
+fn speed_projection_follows_stretched_measures_bpm_and_stop() {
+    use bmz_chart::import::{AssetLookup, BmsRandomSource, import_chart_bytes_with_assets};
+
+    let chart = import_chart_bytes_with_assets(
+        std::path::Path::new("speed-position.bms"),
+        b"#TITLE SPEED\n#BPM 120\n#BPM01 240\n#STOP01 48\n#WAV01 a.wav\n\
+          #SPEED01 1\n#SPEED02 3\n#00002:0.5\n#00102:1.5\n#000SP:01\n#002SP:02\n\
+          #00108:01\n#00109:01\n#00111:000100\n",
+        BmsRandomSource::Seed(Some(1)),
+        AssetLookup::Declared,
+    )
+    .unwrap()
+    .chart;
+    let session = session(chart);
+    let cache = PlayRenderSnapshotCache::from_chart(&session.chart);
+    let pool = PlayfieldProjection::pool(&session, &cache);
+    let mut clock = ProjectionClock::default();
+    let mut projected = base(&session, TimeUs(0), &cache);
+    // Eight beats between SPEED points. The note is on beat four.
+    // At beat two BPM doubles and STOP holds the cursor for 250 ms.
+    for (us, y, duration) in [
+        (1_000_000, 0.75, 667),
+        (1_125_000, 0.75, 667),
+        (1_250_000, 0.75, 667),
+        (1_500_000, 0.4375, 571),
+    ] {
+        let now = TimeUs(us);
+        pool[0].project(&mut projected, now, &mut clock);
+        assert_playfield_eq(&projected, &build_render_snapshot(&session, now, &[], None));
+        assert_eq!(projected.visible_notes[Lane::Key1.index()][0].y, y, "{us}");
+        assert_eq!(projected.note_display_duration_ms, duration, "{us}");
+    }
+}
+
+#[test]
 fn projection_matches_existing_playfield_rules_and_published_judgements() {
     for key_mode in [KeyMode::K7, KeyMode::K9] {
         for fade in [-100, 0, 100] {
             for constant in [false, true] {
                 let mut chart = mixed_chart();
-                chart.metadata.key_mode = key_mode;
+                chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(key_mode);
                 chart.timing_events = vec![
                     TimingEvent {
                         tick: ChartTick(1152),
@@ -475,6 +741,7 @@ fn projection_matches_existing_playfield_rules_and_published_judgements() {
                 });
                 chart.speed_events.push(SpeedEvent {
                     tick: ChartTick(1000),
+                    sub_tick: 0,
                     time: TimeUs(520_833),
                     factor: 1.5,
                 });
@@ -488,9 +755,9 @@ fn projection_matches_existing_playfield_rules_and_published_judgements() {
                 session.lane_cover = 0.25;
                 session.hidden_enabled = true;
                 session.offsets.visual_offset_us = 15_000;
-                session.judge.judged_notes.insert(NoteId(1), Judge::Poor);
+                session.judge.core.judged_notes.insert(NoteId(1), Judge::Poor);
                 let long = &session.chart.long_notes[0];
-                session.judge.lanes[long.lane.index()].active_long = Some(ActiveLongNote {
+                session.judge.core.lanes[long.lane.index()].active_long = Some(ActiveLongNote {
                     pair_index: 0,
                     mode: LongNoteMode::Ln,
                     start_note_id: long.start_note_id,
@@ -506,6 +773,7 @@ fn projection_matches_existing_playfield_rules_and_published_judgements() {
                     pending_release: None,
                 });
                 session.lane_hcn_timer[Lane::Key5.index()] = Some(HcnLaneTimer {
+                    source: bmz_gameplay::session::HoldTimerSource::Hcn(bmz_core::ids::NoteId(1)),
                     inclease: false,
                     since: TimeUs(500_000),
                     passing_count_us: 0,
@@ -582,7 +850,7 @@ fn published_buffers_are_immutable_and_reuse_map_capacity() {
     let free = Arc::get_mut(&mut pool[1]).unwrap();
     let capacity = free.judged_notes.capacity();
     for judge in [Judge::PGreat, Judge::Poor, Judge::Good] {
-        session.judge.judged_notes.insert(NoteId(1), judge);
+        session.judge.core.judged_notes.insert(NoteId(1), judge);
         free.update(&session, TimeUs(500_000));
         assert_eq!(free.judged_notes[&NoteId(1)], judge);
         assert_eq!(free.judged_notes.capacity(), capacity);

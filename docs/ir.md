@@ -2,7 +2,6 @@
 
 BMZ公式IRのAPIと、BMZ Player側のIRクライアントの現在の仕様をまとめた文書です。
 rianIRとの互換は[rianIR互換プロバイダー](rian-ir.md)、アシスト・特殊モードを含むスコアの保存・送信条件は[スコア保存・アシスト・IR送信条件](score-persistence.md)を参照してください。
-Bokutachiへの新規7K／14K／9K単曲・コース各曲の送信、譜面別ランキング、BMS 7K／14Kの段位更新は[Bokutachi](bokutachi.md)を参照してください。
 設計時の案・未決事項・実装タスクの経緯は[BMZ IRの設計記録](../notes/2026/2026-06-04-bmz-ir-design.md)にあります。
 KaleidBeat拡張を含むスコアの扱いは[KaleidBeat拡張のスコア](#kaleidbeat拡張のスコア)にまとめています。
 
@@ -37,7 +36,26 @@ AUTOのfallbackをundefined部分へ適用した結果が単一種別なら`rule
 
 ## API一覧
 
-認証が必要なAPIは、Webのcookie sessionか、BMZ Player向けのbearer access tokenで呼び出します。
+認証が必要なAPIは、WebのセッションCookieか、BMZ Player向けのBearerトークンで呼び出します。
+Cookieで認証した更新要求には、スコアの単曲・一括送信、リプレイ、設定変更、削除、管理操作を含めて同一オリジンの確認が必要です。
+`GET`、`HEAD`、`OPTIONS`にはこの確認を行いません。
+
+### 送信元の確認（CSRF対策）
+
+1. `Sec-Fetch-Site`の値が`same-site`や`cross-site`など、`same-origin`と`none`以外なら拒否します。
+2. `Origin`があれば、リクエスト先のスキーム・ホスト・ポートと照合します。`null`や不一致の場合はほかのヘッダーで補えません。
+3. `Origin`がなければ`Referer`のオリジンを照合します。どちらもなければ`Sec-Fetch-Site: same-origin`が必要です。
+
+送信元を確認できない場合は403を返します。Cloudflare WorkersではWorkerが受け取ったリクエストのURLを照合に使います。
+
+| 操作 | 送信元の確認とCookieの扱い |
+|---|---|
+| ログイン・登録で`client_type`を省略、または`web`を指定 | Cookieがまだない場合も送信元を確認し、成功時にWebセッションを設定します。 |
+| ログイン・登録で`desktop`を指定 | 送信元のヘッダーは不要です。トークンを発行し、既存のCookieには触れません。 |
+| 通常の認証付きAPIに空でないBearerトークンを指定 | Bearer認証を優先し、送信元のヘッダーは不要です。無効なトークンはCookieが有効でも401です。 |
+| `POST /api/v1/auth/refresh` | 本文の`refresh_token`で更新します。Cookieは変更しません。 |
+| `POST /api/v1/auth/logout` | WebセッションのCookieまたはH3のセッションヘッダーがあれば、トークンを併用していても、すべての失効処理に先立って送信元を確認します。トークンだけなら確認は不要です。 |
+| `DELETE /api/_auth/session` | NuxtによるCookieの消去にも送信元の確認が必要です。この操作だけではサーバー側のトークンは失効しません。 |
 
 ### 認証とアカウント
 
@@ -184,7 +202,8 @@ ON にすると、起動ごと（ログインし直したとき）に `/api/bmz-
 
 ## 認証と秘密情報
 
-- BMZ Playerは、email + passwordで`/api/v1/auth/login`へログインし、access tokenとrefresh tokenを受け取ります。Webは`nuxt-auth-utils`のcookie sessionを使います。OAuth / OIDCのdevice flowは使いません。
+- BMZ Playerはメールアドレス、パスワード、`"client_type": "desktop"`を`/api/v1/auth/login`へ送り、access tokenとrefresh tokenを受け取ります。Webは`nuxt-auth-utils`のセッションCookieを使います。ログイン・登録で`client_type`を指定する場合、`web`と`desktop`以外の値は400になります。OAuth / OIDCのdevice flowは使いません。
+- Webでプロフィールやメールアドレスを変更してもログインは維持されます。パスワード変更と退会では、対象アカウントのセッションを失効させます。これらの操作をBearer認証で行った場合、ブラウザのCookieは書き換えません。
 - refresh tokenはrotation方式です。BMZ Player側はプロセス内のmutexでrefreshを直列化します。サーバーは直前に`rotated`になったtokenの再利用を並行retryとみなし、新しいtokenを含むsession全体の失効はしません。
 - BMZ IRのログインとrefreshの応答は`provider_key`を返します。BMZ Playerはこの値を、credentials・device key・`ir_score_jobs.provider`・`primary_provider`の識別子に使います。ローカルのIRは`bmz-dev`、本番のIRは`bmz`を返します。サーバー側では`NUXT_IR_PROVIDER_KEY`で明示的に変更できます。
 - 認証情報には接続先のorigin（scheme、host、port）を保存します。設定行のoriginが保存値と異なる場合、その行は未ログインとして扱います。ログアウトで別originの認証情報を削除することはありません。
@@ -202,6 +221,7 @@ ON にすると、起動ごと（ログインし直したとき）に `/api/bmz-
 | `File`（既定） | プロファイル配下のJSONファイル（unixでは0600） |
 | `Os` | OSのcredential store（Keychain / Credential Manager / Secret Service）。既存のファイルは初回のアクセス時に移します |
 
+- Windowsで既存の認証情報や署名鍵のファイルを置換するとき、共有違反・ロック違反、または読み取り専用属性のない通常ファイルへのアクセス拒否が発生した場合は、同じ一時ファイルで2、4、8、16ms後に順次再試行します。置換前に元のファイルは削除しません。
 - OSのcredential storeでは、serviceを`bmz.ir.<provider_key>`（token）と`bmz.ir-device-key.<provider_key>`（署名鍵）、userをプロファイルディレクトリの絶対パスにします。同じマシンの複数のプロファイルが衝突しないようにするためです。
 - 既定をファイルにしているのは、開発時にKeychainの許可ダイアログが出ないようにするためです。
 - LinuxのビルドはSecret Service用にlibdbusが必要です。
@@ -245,10 +265,17 @@ role = "submit_only"
 - **BMS-IRフォークでは、providerはBMS-IRの1枠のみです**（[BMS-IR専用化](bmsir/BMSIR_ONLY.md)）。以下は本家の説明です。
 - フォークの画面には、IRの選択・providerのチェック・URL・署名鍵・最終ログインの欄はありません。`primary_provider` が空でも、ログイン中のBMS-IRを使います。`enabled = false` でログイン中のプロファイルは送らず、画面の「スコアを送る」で戻します。項目と保存する値は変えていません。
 - 認証情報を付けた要求に BMS-IR が `401` を返すと、その起動の間、画面で「もう一度ログインしてください」と案内します。
-- 先頭の4枠は、BMZ IR / rianIR / BMS-IR / Bokutachiの固定枠です。無効にしてもプロファイルに残し、BMZ メニューでは削除・種別の変更ができません。
-- 5枠目以降は、BMZ / rianIR互換のプロトコルを選ぶカスタムURL用です。プロトコルと`base_url`はログイン前に設定します。
+- 先頭の3枠は、BMZ IR / rianIR / BMS-IRの固定枠です。無効にしてもプロファイルに残し、BMZ メニューでは削除・種別の変更ができません。
+- 4枠目以降は、BMZ / rianIR互換のプロトコルを選ぶカスタムURL用です。プロトコルと`base_url`はログイン前に設定します。
 - 保存するのは、`provider`、`provider_key`、`base_url`、`enabled`、`account_display_name`、`account_id`、`send_policy`、`role`、`last_login_at`、`last_success_at`です。token・client secret・署名用の秘密鍵は保存しません。
 - `IrProviderConfig.provider`は表示名・実装の種別として残し、識別には`provider_key`を使います。
+
+### 旧設定の移行
+
+旧版のBokutachi設定は、プロファイルの読み込み時に除外し、次の保存時に設定ファイルから消えます。
+Primaryに指定していた場合は指定を解除し、先頭の有効なログイン済みプロバイダーを使います。
+`network.db`の移行（v14）で、旧送信先の送信待ち・失敗・送信中のジョブを再送対象外にします。
+ローカルのスコア、送信履歴、保存済みの認証情報は削除しません。
 
 ### 送信ポリシー
 
@@ -377,11 +404,15 @@ POST /api/v1/scores?include=rankings&ranking_scopes=global,self_and_rivals&ranki
 各項目の扱いは次のとおりです。
 
 - `played_at`は、BMZ Playerからはunix秒で送ります。ISO文字列も受け付け、サーバーで正規化して保存します。クライアントの時計に由来する値なので、順位や監査の基準時刻にはサーバーが付ける`server_received_at`を使います。
+- 単曲・コースともに`result.played_at`の省略と`null`を許可します。日時に変換できない値は保存前に400で拒否し、一括送信では該当する項目だけを拒否します。
 - `play_count` / `clear_count`は送りません。サーバーが投稿履歴から集計します。
 - `device_type`はスコアを記録した主な入力デバイスです。判定のルールは[判定・EXスコア・クリアランプ](#判定exスコアクリアランプ)を参照してください。ランキングを分ける条件ではなく、表示・検索・検証の補助に使います。
 - `rule.ln_policy`は、プロファイルの設定と譜面のLN情報からBMZが正規化した値で、ランキング・best・集計の単位に使います。`rule.effective_ln_mode`は実際に降らせたLNの種別を示す補助情報です。`chart.ln_profile`はサーバーが譜面情報を補完・検証するための参考情報で、bestを分ける単位にはしません。
 - `play_options.double_option`はランキングを分ける単位で、`off` / `battle` / `battle_auto_scratch`のどれかです（`flip`は`off`として扱います）。実際に適用したDPオプションは`applied_double_option`（`off` / `flip` / `battle` / `battle_auto_scratch`）に入れ、個別のスコアの履歴に残します。
+- 単曲の即時送信と一括送信では、元譜面の`chart.mode`を`rule.key_mode`にも使います。`rule.play_mode`は元から10K / 14K / 48Kなら`double`、それ以外は`single`です。
 - D-BATTLE / BATTLE ASの`chart.mode`・`rule.key_mode`は元譜面の5K / 7K / 24Kです。`chart.notes`の種別別件数と既定TOTALは、LNポリシーを適用した元のレーン構成から求めます。自動演奏する皿やホイールも含みます。`result.notes`は実際の採点対象数です。BATTLE ASでは自動演奏した両側のスクラッチまたはホイールを除き、一括送信でも記録時の採点対象数を送ります（[スコア保存](score-persistence.md#auto-scratchの採点)）。
+- G-BATTLEでも`chart.mode`と`rule.key_mode`は元の5K / 7K / 24K、`rule.play_mode`は`single`、`double_option`は`off`です。対戦相手の有無にかかわらず、表示用の2Pレーンをノーツ内訳や既定TOTALに含めません。元から10K / 14K / 48Kの譜面はDPのままです。
+- SPのG-BATTLEでは2Pに自分の配置を複製しても、保存・送信するseedは1P分だけです。表示用の2P配置は記録せず、`arrange_2p`は`normal`を送ります。
 - BMZでプレイしたBATTLE ASのスコアには、`play_options.auto_scratch_scoring = "unscored"`を付けます。自動演奏したスクラッチを採点から外したことを示します。サーバーは、この印が無い`battle_auto_scratch`のスコアのうち、`source_kind`が`local`または省略されたものを旧採点として扱います。`accepted = false`（`rejection_reason = "battle_auto_scratch_legacy_scoring"`）で保存し、bestとランキングに含めません。応答も`accepted: false`です。旧クライアントは`accepted`を見ないため、jobは完了し、再送しません。beatorajaなどの取り込み記録は印が無くても受理します。
 - D1 migration 0021は、0020の旧採点判定で除外された取り込み記録を復元し、受理済みのBATTLE ASからbestを指標ごとに再構築します。復元した記録は元のスコアIDを維持し、同じidempotency keyで再送した場合も受理済みとして返ります。
 - BMZ IRの本人スコア取得APIは、印付きの記録に`auto_scratch_scoring`を返します。`download-scores`は、この印を返さない旧サーバーから受け取ったBMZプレイ由来のBATTLE ASを取り込み対象から外します。
@@ -424,7 +455,7 @@ Cloudflare WorkerではNitroが本文をbuffer化する前に、Nodeの開発用
 ### KaleidBeat拡張のスコア
 
 KaleidBeat拡張を使った譜面と、拡張に部分対応した結果も、原本の譜面単位のランキングへ集約します。
-機能ごとの解釈とBMS-IR・rianIR・Bokutachiでの条件は[KaleidBeat拡張](kaleid.md#機能別ir条件)を参照してください。
+機能ごとの解釈とBMS-IR・rianIRでの条件は[KaleidBeat拡張](kaleid.md#機能別ir条件)を参照してください。
 
 - HLNの構成、解釈情報、動的分岐の採択経路を保存します。
 - ノーツ数が異なる分岐ごとに、独立したベストを許容します。
@@ -445,6 +476,7 @@ KaleidBeat拡張を使った譜面と、拡張に部分対応した結果も、�
 - 新しいプレイのkeyは、queueへ入れる前に`bmz-score-v2-<UUID v4>`を一度だけ生成し、payloadに保存します。HTTPのretryでは保存済みのkeyを使います。ローカルのscore IDは、keyの一意性には使いません。
 - 通常のリザルトの送信では、既存スコアの再送や既存jobの再enqueueはしません。
 - local backfillのkeyは、`score_history`ごとに永続化したUUIDを使います。score DBのmigrationで既存の履歴にkeyを割り当て、新しい履歴は保存のtransaction内で生成します。同じ履歴を再実行したり、DBを開き直したりしてもkeyは変わりません。別のプロファイルで同じhistory IDになっても、keyは衝突しません。プロファイルのDBを複製した後に、それぞれで別の履歴を追加した場合も、新しいkeyを生成します。
+- 外部スコアを削除してから同じプロファイルへ取り込み直すと、元の送信キーを引き継ぎます。旧履歴 ID で同じ送信先・アカウントへ送信済みの場合、通常の一括送信と再送のどちらでも新しい履歴 ID からは送信しません。[外部スコアのキー保存](score-persistence.md#ir送信条件)
 - dry-runはkeyを割り当てません。既存のqueueからの再送では、保存済みのpayloadとkeyをそのまま使います。
 - 同じプレイヤー・同じ`idempotency_key`で、保存済みのプレイ内容と一致する投稿には、既存の`score_id`を返し、履歴とbestは変えません。譜面のSHA-256、ルール、成績、判定の内訳、プレイオプション、リプレイ情報などが異なる場合は409 Conflictを返します。retryごとに変わり得るevidence、client version、譜面の表示用metadataは比較しません。旧形式のkeyも受け付けますが、衝突時は同じく409を返します。
 
@@ -762,10 +794,17 @@ Workerの更新前にD1のmigration `0018_score_cleanup_consistency.sql`と`0019
 
 ## コーススコア
 
+- コース詳細・ランキング・本人履歴のパスのハッシュは小文字の16進数64桁です。形式が不正な場合や、ランキング・本人履歴で無効な`rule_mode`を指定した場合は400を返します。公開対象のコースが見つからない場合、詳細とランキングは404を返します。
 - コースのidentityは`course_hash`です。プレイ順の譜面のSHA-256の配列と制約から`{"charts": [...], "constraints": {...}}`を作り、evidenceと同じ規則でcanonical JSONにしたもののSHA-256です。タイトルや出典URLは含めません。サーバーは受け取った定義から再計算し、一致しない場合は拒否します。
 - 初回のコーススコア送信で共有のコース情報を登録します。以降の送信は`NULL`や空文字の項目を補い、保存済みのタイトル・種別・出典URLを保持します。
 - ローカルの`courses.course_key`とは独立に計算します。BMS-IR向けには、LR2互換の長い`course_key`を`course.course_key`として一緒に送ります。BMS-IRから取得した表はサーバーが提供したkeyをそのまま使い、それ以外は標準のDan headerと譜面順のMD5から作ります。rianIR用のhashとは別です。
-- score identityは`course_hash + gauge + ln_policy + rule_mode + scoring`です。段位（class系の制約）ではゲージが制約で決まりますが、通常のコースではユーザーが選ぶため、gaugeを含めます。`ln_policy`は、コース内の全譜面のLN情報とコースのLN制約から、単曲と同じ規則で正規化します。
+- BMZ IRのscore identityは`course_hash + gauge + ln_policy + double_option + rule_mode + scoring`です。段位（class系の制約）ではゲージが制約で決まりますが、通常のコースではユーザーが選ぶため、gaugeを含めます。`ln_policy`は、コース内の全譜面のLN情報とコースのLN制約から、単曲と同じ規則で正規化します。
+- BMZ IRとBMS-IRには段位・コースの`play_options.double_option`を送ります。途中FAILEDを含むプレイ済みの各曲から、最初に適用したD-BATTLE（`battle`）またはBATTLE AS（`battle_auto_scratch`）を採用します。どの曲にも適用しなかった場合はFLIPを含めて`off`です。コース定義のハッシュは変わりません。
+- BMZ Playerはコースランキングの取得時に`rule_mode`を指定し、該当ルールの順位と参加人数を表示します。LR2のランキングはローカルのみです。
+- BMZ IRのランキングと本人履歴（`self-scores`）は`double_option`で区分を指定します。省略時は`off`です。順位・参加人数・自分の順位も区分ごとに集計します。WebのDOUBLEで切り替えられます。
+- 選曲画面とF11では、全曲がBATTLE非対応と分かる場合だけ通常区分に固定します。未所持の譜面などでキーモードが不明でも、コースのハッシュが分かれば選択中の区分を参照できます。AUTO SCRATCHが有効ならD-BATTLEをBATTLE ASとして扱います。Course Resultでは実際にプレイした区分を使います。
+- [移行0030](../server/db/migrations/sqlite/0030_course_double_option.sql)は既存の履歴とベストをIDごと保持し、すべて`off`に移します。旧データからBATTLEを特定できないためです。区分を送らない旧クライアントの投稿も`off`で受け付けます。ローカルの`score.db`に変更はありません。
+- `AssistEasy`ゲージで完走したコースの`result.clear`は`LightAssistEasy`です。従来の`AssistEasy`表記も受理し、同じクリア順位で扱います。途中FAILEDの場合はゲージにかかわらず`Failed`です。
 - bestは、EXスコア、クリア、BP（小さいほうが良い）、最大コンボの順で比べます。比較と更新を同じSQLで行います。
 - 同じプレイヤー・同じ`idempotency_key`の重複投稿には、既存の`course_score_id`を返します。bestの書き込みが完了していなければ再試行し、実際に更新した場合だけ`best_updated=true`を返します。
 - `GET /api/v1/courses/{course_hash}/ranking`はglobalだけで、`gauge` / `ln_policy` / `rule_mode`（それぞれ`ALL`で全体）で絞り込めます。`limit`（1〜200、既定100）と`offset`（0〜100000、既定0）でページを指定します。同点の順位はページをまたいでも同じです。認証付きの取得では、表示範囲外でも`ranking.self`に自分の順位を返します。`ranking.pagination.total`は条件に合う全プレイヤー数です。BMZ Playerは、ログイン済みならコースランキングも認証付きで取得し、Course Resultの自分の順位と参加人数に使います。
@@ -803,7 +842,7 @@ Workerの更新前にD1のmigration `0018_score_cleanup_consistency.sql`と`0019
     ],
     "played_at": 1780569296
   },
-  "play_options": { "device_type": "keyboard", "option": "random", "seed": "123456789", "entry_randomizations": [] },
+  "play_options": { "device_type": "keyboard", "option": "random", "double_option": "off", "seed": "123456789", "entry_randomizations": [] },
   "evidence": { "schema": "bmz-course-score-evidence-v1", "canonical_hash": "...", "client_signature": "...", "public_key_id": "..." },
   "idempotency_key": "..."
 }
@@ -812,6 +851,8 @@ Workerの更新前にD1のmigration `0018_score_cleanup_consistency.sql`と`0019
 ## 一覧APIのソート
 
 一覧APIの`sort`で種別を、`order=asc`または`order=desc`で方向を指定します。検索と公開範囲の絞り込みを反映し、ソートしてから`limit`と`offset`を適用します。
+
+下表の3つの一覧と`/api/v1/courses/{course_hash}/self-scores`は、`limit`を1〜100件（既定50件）、`offset`を0以上（既定0）で受け付けます。`limit=0`は既定の50件です。小数は整数部を使い、有限の数値に変換できない指定は既定値に戻します。
 
 | API | 既定 | ほかの`sort`と既定方向 |
 |---|---|---|
@@ -915,7 +956,8 @@ BMZ IR の管理画面で「クライアントバージョン」を開き、投�
 - refreshでは、旧tokenのrotationを「旧tokenが有効でユーザーがBANされていない」ことを条件にした1文で、新しいtokenの組の追加を「旧tokenがこのrotationの結果のまま残っていてBANされていない」ことを条件にした1文で行います。D1は書き込みを1文ずつ原子的に適用するため、BANがどの時点に割り込んでも、BAN後に有効なtokenは残らず、BANによる失効をrotationで上書きしません。同じtokenでの並行refreshは1つだけが成功します。新しいtokenの追加に失敗した場合はtokenを返さず、ユーザーはログインし直します。
 - ログイン・登録のtokenの組も、「ユーザーがBANされていない」ことを条件にした1文で追加します。BANの確認の後にBANが確定した場合はtokenを発行せず`ACCOUNT_BANNED`を返し、追加の後にBANが確定した場合はBANがそのtokenを失効させます。
 - BANによるセッションの失効と付け替えは、書き込み時点でもユーザーがBAN中の場合だけ行います。refreshがBANを読み取った後に解除・再ログインがあっても、解除後のセッションは失効しません（そのrefreshには、読み取った時点の結果として403を返します）。
-- ログアウト（`POST /api/v1/auth/logout`）は、Bearerのaccess token、bodyの`refresh_token`、Webのcookie sessionのうち、有効（失効しておらず期限内）なものが属するセッショングループ全体を失効させます。グループはサーバー側でtokenから求め、他の端末のセッションには触れません。refreshと同時に実行されても、refreshが先なら新しいtokenも同じグループとして失効し、rotationと新しいtokenの追加の間にログアウトが確定すれば追加が成立しません。失効済み・期限切れのtokenだけを提示した場合は何も変更しませんが、クライアントがローカルのtokenを破棄できるよう、応答は常に成功です。
+- ログアウト（`POST /api/v1/auth/logout`）は、Bearerのaccess token、本文の`refresh_token`、Webセッションに対応するグループを失効させます。提示していない端末のセッションには触れません。Webセッションの送信元を確認できない場合は403を返し、一緒に送られたトークンも失効させません。失効済み・期限切れのトークンだけを提示した場合は、何も変更せず成功を返します。
+- ログアウトとrefreshが同時に実行され、refreshが先に完了した場合、新しいトークンも同じグループとして失効します。rotationと新しいトークンの追加の間にログアウトが確定すれば、追加は成立しません。
 - 制限の判定とscoreの保存は、同じrequestの中で続けて行いますが、1つのtransactionではありません。判定の直後に制限した場合、そのrequestのscoreは保存されることがあります。そのscoreは制限より前に送られたものと同じ扱いになり、制限中は公開の表示から除外され、解除後に表示されます。
 - 公開APIの応答には、制限の理由・メモ・管理者のIDやメールアドレスを含めません。制限中の対象は「存在しない」（404）として扱います。
 
@@ -1020,7 +1062,7 @@ BMZ メニューの「ライブラリ → 曲フォルダ」で「IR通信を無
 - リザルト画面ですぐに送信し、残りはアプリに常駐するworkerが30秒間隔で処理します。
 - リザルト画面は、今回のプレイのスコアを単曲のAPIで送り、ランキングを表示します。この送信はバッチにしません。
 - リザルト画面の残りの枠（1回20件から今回分を引いた件数、`IR_SYNC_BATCH_LIMIT`）と常駐worker（1回に最大20手）は、BMZ IRのscore jobを[バッチ送信](#バッチ送信)で最大50件ずつ送ります。送ったスコア1件あたり240ms（`IR_BACKGROUND_BATCH_SCORE_SPACING_MS`、1分あたり最大250件）を空けます。作成から120秒以内のjob（`IR_BATCH_FRESH_JOB_SECONDS`）はまとめて送らず、リザルト画面のランキング付きの送信に任せます。
-- バッチの対象にならないjob（コース・リプレイ・attestation、BMS-IR・rianIR・Bokutachi、バッチAPIのないサーバー）は、これまでどおり1件ずつ、job間を3.1秒空けて送ります（`IR_SYNC_JOB_SPACING_MS`）。
+- バッチの対象にならないjob（コース・リプレイ・attestation、BMS-IR・rianIR、バッチAPIのないサーバー）は、これまでどおり1件ずつ、job間を3.1秒空けて送ります（`IR_SYNC_JOB_SPACING_MS`）。
 - CLIの`ir sync`、local backfill、BMZ メニューの一括操作は、1回の実行で最大100件を送ります（`IR_CLI_SYNC_BATCH_LIMIT`）。BMZ IRのscore jobはバッチで最大50件ずつ送り、送ったスコア1件あたり160ms（`IR_BATCH_SCORE_SPACING_MS`、1分あたり最大375件）を空けます。それ以外のjobは1件ずつ200ms間隔です（`IR_CLI_SYNC_JOB_SPACING_MS`）。どちらもサーバーの送信の制限（15分6000件・バッチは1分1000件）を下回ります。
 - 対象のjobは取得するときに`sending`としてclaimするため、リザルトの送信と常駐workerが並行しても、同じjobを二重に送りません。
 - CLIの`ir sync`と`ir upload-local --sync`は、単曲の送信では1件ずつclaimし、`[N/100]`の進捗を表示します。バッチ送信ではclaimした範囲を`[N-M/100]`で表示します。Ctrl+Cで残る`sending`は処理中の要求の分（バッチでは最大50件）で、5分後に再び取得します。
@@ -1038,11 +1080,14 @@ BMZ メニューの「ライブラリ → 曲フォルダ」で「IR通信を無
 - 1回の要求の待ち時間は最大60秒です。claimから180秒を過ぎたら新しい要求を始めず、送っていないjobを、試行回数と再試行の時刻を変えずにclaim前の状態（状態と更新時刻）に戻します。lease（300秒）の間に処理を終えるためです。
 - DBの更新・成功台帳の記録などに失敗して送信状態を確定できなかった場合は、送信中のまま残ったjobをclaim前の状態に戻して止めます（通常の一括送信・失敗分の一括の再送とも、次のバッチへ進みません）。サーバーに保存済みのjobも、再開時に同じkeyとpayloadで送り直すと`existing`になります。戻せなかったjobはlease（300秒）の後に再び取得します。
 - サーバーにバッチAPIがない（404 / 405）場合は、claimしたjobを送らずに戻し、そのoriginへのバッチ送信を1時間止めて単曲の送信を使います。1時間後に一度だけ確かめ直します。通信障害・5xx・429・認証エラーでは、単曲の送信へ切り替えません。
+- 単曲送信への切り替え時には、送信前に削除されたジョブの記録や分割送信で確定した結果を引き継ぎます。手動の一括再送では、未処理のジョブだけを単曲送信します。常駐workerとリザルト画面での送信間隔には、切り替え前にHTTPで送った件数も反映します。
 
-jobの状態は`pending` / `sending` / `succeeded` / `failed`です。
+jobの状態は`pending` / `sending` / `succeeded` / `failed` / `ineligible`です。
 
+- 同期の残件数には`pending`、`sending`、`failed`を数えます。キューの一覧には`ineligible`も含めます。旧バージョンの完了状態（`no_change`、`not_cleared`）はDBに残し、残件数と未完了一覧から除外します。
 - `pending` / `failed`は、`next_attempt_at`を過ぎると送信の対象になります。
 - `sending`は通常はworkerが処理中であることを示しますが、プロセスの終了などで残ることがあるため、`updated_at`から300秒（lease）を過ぎたものは再び送信の対象にします。
+- ローカルスコア削除のために送信を一時停止するときは、送信担当が取得した更新時刻と試行回数が両方とも一致する場合に限り、ジョブを戻します。別の担当が引き継いだ送信や、rianIRで結果が未確定の送信は上書きしません。
 - 再試行の間隔は、1分 → 5分 → 30分 → 2時間 → 以降24時間です。429が`Retry-After`を返した場合は、通常のbackoffより優先してその時刻まで待ちます。
 - 成功したjobはpayloadを空にし、同期の後に、30日以内または最新の500件だけを残します。未送信・失敗・送信中のjobは削除しません。
 - サーバーが制限のコード（[エラーコード](#エラーコード)）で拒否したjobは、`failed`のまま`next_attempt_at`を自動再試行が届かない時刻（`IR_JOB_NO_AUTO_RETRY_AT`、9999年末）にし、`last_error`の末尾に`[CHART_BLOCKED]`などのコードを残します。payloadとローカルのスコアは消しません。送信キューの画面では再試行の時刻を表示しません。
@@ -1059,9 +1104,9 @@ jobの状態は`pending` / `sending` / `succeeded` / `failed`です。
 
 ### primary providerとランキングの取得
 
-- `primary_provider`を明示している場合、ランキングの取得・表示はそのproviderだけを使います。空の旧設定では、Bokutachiを除く先頭の有効なproviderを使います。
+- `primary_provider`を明示している場合、ランキングの取得・表示はそのproviderだけを使います。空の場合は、先頭の有効なproviderを使います。
 - submit-onlyのproviderにはスコアを送りますが、送信の応答へランキングを含めるよう要求しません。
-- リザルト画面でのランキングAPIの取得は、通常はprimaryの今回分の送信が終わってから始めます。secondary providerやbacklogの送信は待ちません。Bokutachiでは先に全体ランキングを取得し、リザルト中に今回分の登録結果を確認します。登録成功後の更新に失敗した場合は表示済みの順位を維持して再試行します。
+- リザルト画面でのランキングAPIの取得は、primaryの今回分の送信が終わってから始めます。secondary providerやbacklogの送信は待ちません。
 - リザルト画面のオーバーレイには、送信対象なし・送信対象外・成功・失敗をproviderごとに表示します。
   - 送信対象なしは、送信ポリシーで送らなかったproviderです。
   - 送信対象外は、providerの受入条件で送らなかったproviderです。譜面の拡張解釈・オプション・ルール・コースのIR公開設定などの理由を併記します。IRに送らない判定（DX MODEと判定プラグイン）で遊んだ単曲・コースは、有効な全providerを送信対象外とし、判定名を示す理由を出します。単曲は`kind=score`、コースは`kind=course`のjobを作るときの判定です。
@@ -1162,7 +1207,6 @@ payloadと署名は次のとおりです。
 - 実行中はプロファイルの切り替えを始められません（UIも無効にします）。アプリの終了時は中断を要求し、処理中の要求（バッチでは最大50件）を最大3秒待ちます。待ち切れなかったjobは`sending`のまま残り、5分のleaseの後に再び取得します。
 - 送信キューの画面は、`list_ir_score_jobs` / `ir_score_job_status_counts`で読み、状態ごとの件数、状態のフィルター（既定は失敗）、1ページ50件のページングを持ちます。並びは`failed` → `sending` → `pending` → `succeeded`、次に更新日時の新しい順です。DBの読み込みは別のスレッドで行い、UIスレッドでは開きません。一覧は操作の完了後に自動で読み込み直します。
 - 再送（個別・失敗分の一括）は状態を直接書き換えず、通常の送信と同じclaimを経由し、再試行の待ち時刻（backoff）を無視して送ります。`Immediate`トランザクションの中で`sending`へ更新するため、常駐workerや他のプロセスが送信中のjobは二重に送らず、「送信中のため送らなかった」件数として数えます。失敗分の一括の再送は、開始時点の`failed`の一覧を対象に固定します。そのうちBMZ IRのscore jobは、一覧の中から最大50件ずつバッチで送ります。
-- Bokutachiの対象外ジョブは個別再送だけで再照会します。一括処理の未完了件数にも含めません。Tachiで失敗が確定したインポートの登録やり直しも個別再送に限ります。通常の通信失敗では受付IDを保持して確認を再開します。詳細は[Bokutachiの受付と登録完了](bokutachi.md#受付と登録完了)を参照してください。
 - 決定画面・プレイ画面の表示中は、IR設定と同様に操作できません。
 
 ### 重複したスコアの整理
@@ -1173,7 +1217,9 @@ payloadと署名は次のとおりです。
 - `--apply`は、選んだprovider / accountの明示的な`local_backfill` scoreだけをサーバーで削除し、影響する`best_scores`を残りの履歴から作り直します。ローカルの重複に対応する通常のプレイや、旧形式のIRのscoreは残します。
 - 再集計中に同じプレイヤーの履歴が変わった場合は、最新の履歴を読み直してやり直します。3回続けて競合した場合はHTTP 409を返します。
 - 次に、ローカルのIRのjob / submissionの台帳を削除してから、`score.db`の履歴、`score_best`、`player_stats`を集計し直します。
-- 別のIR accountへの送信済みの候補がある場合は、ローカルの削除を止めます。
+- 単曲の履歴と同じ番号のコース送信記録は残します。
+- 別のIR accountへの送信済みの候補がある場合は、IR側のscore IDが未記録でも削除を止めます。選んだaccountのID未記録分は、ローカルだけを整理します。
+- サーバーへの削除対象がある場合は、選んだ送信先のaccountとログイン中のaccountが一致することも確かめます。一致しない場合はサーバーにもローカルにも削除を適用しません。
 - サーバーへの削除は1 requestあたり最大19 scoreで、batch間を200ms空けます。
 
 `bmz-player ir cleanup-duplicate <HISTORY_ID> [--apply]`は、同じsource kindの中で、譜面のhash、プレイ日時、EX、全判定の内訳、BP、CB、最大コンボ、random seedが一致する履歴がちょうど1件だけあることを確かめてから、指定した履歴を削除します。
@@ -1185,8 +1231,9 @@ payloadと署名は次のとおりです。
 - 選曲スキンでは、`STRING_RIVAL(1)` / `NUMBER_RIVAL_SCORE(271)` / `NUMBER_RIVAL_MAXCOMBO(275)` / `NUMBER_RIVAL_MISSCOUNT(276)` / `OPTION_(NOT_)COMPARE_RIVAL(624/625)`を使えます。
 - リザルト画面には、eguiのオーバーレイも表示します。
 - `TARGET: RIVAL`（`TargetOption::Rival`）は、選曲時に選んだIRライバルのベストEXを、プレイ中のゴーストとリザルトでの差分に使います。
+- IRライバルの成績は主ルールごとに保持します。混在一覧の各行とRANDOM SELECTの抽選先には、その譜面の主ルールで取得した成績だけを使います。未取得のときはライバルの成績を表示せず、配置やシードも引き継ぎません。
 - `ir rivals`を実行すると、`profile.rival.entries`（`source=Ir`）へ同期します。
-- プレイ用のIR一覧は、曲を決めて読み込んでいる間（Decide / play preload）にprimary providerのランキングを全件取得します。BMS-IRが対応していれば[一括取得](#bms-irのランキング一括取得)を1回だけ使います。それ以外はページ取得（`ir/ranking.rs`の`fetch_full_ranking`）で、`GET /api/v1/charts/{sha256}/ranking`（BMS-IRは同等の読み取りAPI）を`limit=200`で`offset`を進めて続けます。サーバーが返したページの大きさと`pagination.total`に従い、本人の行が各ページに付く分は1行として数えます。上限は5000件または40リクエストです。rianIRは1回の応答に全行があり、Bokutachiは自身の上限の1回です。この上限はページ取得だけのもので、一括取得には行数の上限がありません。読み込みだけでIRへは書き込みません。曲を決めるたびに（同じ曲でも）1回だけ取り直し、同じpreloadの中では失敗しても繰り返しません。プレイ開始に間に合わない・失敗したときは、前回の全件と選曲で取得した上位200件のうち取得が新しい方で待たずに始めます。開始時に取得中なら止めずに続け、届いたらプレイ中の一覧を1回だけ差し替えます（開始後に新しい取得は始めず、プレイの終了や中断で止めます）。差し替えは画面側が持つ`Arc`を入れ替えるだけで、判定スレッドには何も送りません。長い一覧の解放は専用のスレッドで行います。クイックリトライでは取り直さず、続きの取得か届いた一覧を使います。TARGET・ゴースト2 / 3、スコアの保存、IR送信には影響しません。取得の状態と失敗の分類はPlayのスキンへ渡します（[取得状態](skin.md#取得状態)）。判定プラグインのプレイでは取得しません（[スキン仕様](skin.md#playのir順位とゴースト23bmz拡張)）。
+- プレイ用のIR一覧は、曲を決めて読み込んでいる間（Decide / play preload）にprimary providerのランキングを全件取得します。BMS-IRが対応していれば[一括取得](#bms-irのランキング一括取得)を1回だけ使います。それ以外はページ取得（`ir/ranking.rs`の`fetch_full_ranking`）で、`GET /api/v1/charts/{sha256}/ranking`（BMS-IRは同等の読み取りAPI）を`limit=200`で`offset`を進めて続けます。サーバーが返したページの大きさと`pagination.total`に従い、本人の行が各ページに付く分は1行として数えます。上限は5000件または40リクエストです。rianIRは1回の応答に全行があります。この上限はページ取得だけのもので、一括取得には行数の上限がありません。読み込みだけでIRへは書き込みません。曲を決めるたびに（同じ曲でも）1回だけ取り直し、同じpreloadの中では失敗しても繰り返しません。プレイ開始に間に合わない・失敗したときは、前回の全件と選曲で取得した上位200件のうち取得が新しい方で待たずに始めます。開始時に取得中なら止めずに続け、届いたらプレイ中の一覧を1回だけ差し替えます（開始後に新しい取得は始めず、プレイの終了や中断で止めます）。差し替えは画面側が持つ`Arc`を入れ替えるだけで、判定スレッドには何も送りません。長い一覧の解放は専用のスレッドで行います。クイックリトライでは取り直さず、続きの取得か届いた一覧を使います。TARGET・ゴースト2 / 3、スコアの保存、IR送信には影響しません。取得の状態と失敗の分類はPlayのスキンへ渡します（[取得状態](skin.md#取得状態)）。判定プラグインのプレイでは取得しません（[スキン仕様](skin.md#playのir順位とゴースト23bmz拡張)）。
 - IRページを開く操作（既定F11）は、primary providerの`<base_url>/charts/<sha256>`、コースでは`<base_url>/courses/<course_hash>`を開きます。
 
 ### Webの表示
@@ -1212,7 +1259,7 @@ payloadと署名は次のとおりです。
 - 単曲・コースのランキングと自己スコア履歴、プレイヤー詳細、ライバル比較では、行の「…」に、送信時のバージョンを`bmz-player 0.5.4`の形式で表示します。単曲ではリプレイダウンロードボタンの下に表示します。ローカル履歴の一括送信では、一括送信に使用したバージョンが表示されます。
 - IR Webの日時は閲覧者のタイムゾーンで表示します。ブラウザのタイムゾーンを`ir-time-zone` Cookieに保存し、SSRもその値で描画します。Cookieがない初回のSSRとhydrationは日本標準時で描画し、表示後にブラウザのタイムゾーンへ切り替えます。譜面・コースのランキング、プレイヤー詳細、自己スコア履歴の日時列では、日付を1行目、時刻を2行目に表示します。画面幅1280px未満では譜面ランキングとプレイヤー詳細の入力・日時列、コースランキングと自己スコア履歴の日時列をたたみます。入力デバイスと日時は行の「…」で表示できます。
 - LNのフィルターと列はLNを含む場合に表示します。定義LNが複数種類ある場合は`AutoLn`、定義LNと未定義LNが共存する場合は`AutoLn`・`AutoCn`・`AutoHcn`を選べます。コースでは構成譜面のLN情報を集約します。IR未登録の構成譜面がある場合は、公開対象のコーススコアに記録されたLN区分も使います。コースのランキングと自己履歴はゲージをまとめて表示します。
-- `OPTION`の配置は10K・14K・48Kのほか、単曲のD-BATTLE・BATTLE ASでも両サイドを表示します。通常の5K・7K・9K・24Kは1P側を表示します。コースは記録された配置を譜面順に表示し、同じ表記をまとめます。配置の保存に対応する前のコーススコアでは`-`を表示します。
+- `OPTION`の配置は10K・14K・48Kと、D-BATTLE・BATTLE ASを適用した5K・7K・24Kで両サイドを表示します。コースでも譜面ごとに判定し、9KなどのBATTLE非対応のSP譜面は1P側だけを表示します。BATTLE区分でキーモードが未登録の曲は両サイドを表示します。配置は譜面順に並べ、同じ表記をまとめます。配置の保存に対応する前のコーススコアでは`-`を表示します。
 
 ### BMS-IR
 
@@ -1222,16 +1269,34 @@ payloadと署名は次のとおりです。
 - 本体から新しく登録して、そのままログインできます（[新規登録](#bms-irの新規登録)）。
 - ログインした後はprimary providerに選べ、既存のqueueから単曲と、最後のコース / 段位のscoreを送ります。
 - ランキング、登録したライバルとbestの同期、BMS-IRの難易度表、サーバーからローカルへの自己スコアの同期を、providerごとのcacheで扱います。ライバルの追加・解除はWebで行います。
+- 単曲・段位・コースのランキングは、BMS-IRのWeb設定「ランキングに含める本体」に従います。たとえば「LR2系すべて」を選ぶと、BMZ Playerで出した自分の記録も一覧から外れます。プレイに使うルールやスコアの送信先は変わりません。
+  - ログイン応答の `capabilities.ranking_all_rules` が `true` の場合、`/ranking` と `/course-ranking` に `all_rules: true` を追加します。従来のルール・LN・BATTLEの指定は維持します。保存済みのgame tokenで起動した場合は最初の取得時に機能を確認します。非対応のサーバーでは従来の要求を使います。
+  - `capabilities.old_ir_ghost` が `true` の場合、単曲の `/ranking` に `old_ir_ghosts: true` を追加し、旧IRの記録についてもゴーストの有無と配置seedを問い合わせます。全ルール取得の対応状況とは独立に判定し、コースには追加しません。
+  - CN / HCNやBATTLEなどで `all_rules.applied` が `false` の場合は同じルールの記録だけを表示します。選曲・リザルト・CLIでは、名前の前にサーバーの `name_prefix`（`[N]`、`[O]`、`[N/s]`、`[O/s]`、`[s]` または空文字）を付けます。Webで非表示にした印は補いません。
+  - リザルトのF1「IR ランキング」とCLIでは、対象本体（`all_rules.clients`）と各記録の本体・ルール（`record.client_kind`、`record.rule_mode`）を確認できます。
+  - 選曲のキャッシュは全ルール取得の可否を保持するログイン単位で分けます。単曲ではSHA-256、MD5、採点対象のノーツ数、ルール、LN、BATTLEの条件が一致した場合だけ、取得中の要求と取得済みの結果を再利用します。MD5やノーツ数の有無が変わった場合も取り直します。
+  - 選曲の表示、G-BATTLEの候補、プレイ目標、リザルトから選曲へ戻す順位やライバル情報も同じ条件で照合します。曲やオプションを変えた直後に、変更前の候補は使いません。
+  - `/score` で全ルール取得を指定できないため、対応時と機能確認前は送信後に `/ranking` を取得します。取得条件の違う送信応答の順位や `previous_rank` は使いません。
+  - 選曲の単曲・コースランキングで一時的な通信障害やサーバーエラーが続いた場合は、取得失敗から10秒以上経って再選択すると再取得します。HTTP 429・503でより長い待ち時間が指定された場合は最大300秒まで待ちます。カーソルを置いたままのときや、曲フォルダの通信禁止・非対応ルールの場合は再試行しません。
+  - 単曲の全体ランキングとライバルの取得中にWebの集計条件が変わった場合、全体と条件が異なるライバル情報は使いません。上と同じ待ち時間が経ってから再選択すると、全体とライバルをまとめて取得し直します。
 - プライマリIRがBMS-IRの場合、選曲の数字キー`7`または対応スキンのライバル選択から、登録済みの相手を1人選べます。選択中の相手のベストを比較とプレイ目標に使います。`NONE`では通常のランプを表示します。DXルールはライバル選択の対象外です。
-- [G-BATTLE](controls.md#g-battle)では、単曲ランキングの`score_id`がある行を決定したときだけ、`POST /api/bmz-player/v1/ghost`でゴーストを取得します。カーソル移動時や登録ライバルのベスト同期時には取得しません。
-  - 応答の`score_id`と判定列から求めたEXを選択した行と照合します。`beatoraja-judge-history`の判定配列と`lr2-ghost-text`の圧縮文字列に対応します。応答は4 MiB、展開後の判定は200万件が上限です。
-  - 有効なゴーストがあればseedがなくても開始できます。`score_id`がない場合、`ghost: null`、不正な応答、通信失敗の場合は、seedがあれば相手側をAUTOPLAYにし、なければエラーを表示します。
-  - 配置seedがない場合や`seed_scheme`が空・欠落・未知の場合は、ローカルのseedで配置します。読み込んだ相手譜面の採点数と判定列の件数（空POORを除く）が合わない場合や動的分岐がある場合は、相手側をAUTOPLAYに切り替えます。
+- [G-BATTLE](controls.md#g-battle)では、単曲ランキングで `score_id` があり、`record.ghost_available` が `true` の行を決定したときだけ、`POST /api/bmz-player/v1/ghost` でゴーストを取得します。カーソル移動時や登録ライバルのベスト同期時には取得しません。
+  - 旧IRの記録（`score_id` が `old-ir:` で始まる行）では、対応を確認したログインのまま、選んだ行を取得したときの `chart_sha256`、`rule_mode`、`ln_policy`、`double_option` を送ります。`chart_md5`、`all_rules`、`total_notes` も元の要求に含めた場合だけ送ります。異なるルールの記録を選んだ場合や `all_rules.applied` が `false` の場合も元の指定を使います。新IRの記録では認証情報と `score_id` だけを送ります。
+  - `record.seed_replayable` が `true` で、形式と値を解釈できるseedだけを配置のプレビューと対戦に使います。従来の応答で利用可否がない場合もseedの形式と範囲を確認します。beatoraja形式ではSPは24 bit、DP・D-BATTLE・BATTLE ASは48 bitまで、LR2形式では0〜32766が有効です。
+  - ランキングの`seed_scheme`はseedの読み方を示します。現在のランキングとゴーストの応答からはS-RANDOMの実際の配置方式を特定できません。LR2形式のseedでも、S-RANDOMにはBMZの既定方式を使います。入力リプレイや[MYBESTの配置記録](score-persistence.md#g-battleのゴースト)にある左右の配置方式は、これらの応答には含まれません。
+  - 応答の`score_id`と判定列から求めたEXを選択した行と照合します。`beatoraja-judge-history`の判定配列・gzip圧縮したBase64url文字列と、`lr2-ghost-text`の圧縮文字列に対応します。応答は4 MiB、展開後の判定は200万件が上限です。
+  - 有効なゴーストがあれば、seedがない場合や無効な場合もローカルのseedで配置して開始できます。`score_id`がない場合、`ghost: null`、不正な応答、通信失敗の場合は、有効なseedがあれば相手側をAUTOPLAYにし、なければエラーを表示します。
+  - 読み込んだ相手譜面の採点数と判定列の件数（空POORを除く）が合わない場合や動的分岐がある場合も、ゴーストは使えません。有効なseedがあれば相手側をAUTOPLAYに切り替え、なければ読み込み時に対戦を中止します。
 - 登録ライバルのベスト同期の`play_seed`は形式を判別できないため、ライバルの配置オプションとローカルのseedを使います。[本番応答の確認記録](../notes/2026/2026-11-17-bms-ir-lr2-seed-review.md)
 - 選曲では、Kaleid解析情報が未記録の旧ライブラリでも、単曲・コースのランキングを取得できます。旧プレイのスコア送信には、プレイ時のKaleid解析情報が必要です。
 - オートプレイ・リプレイ再生のResultで選曲キャッシュを使えない場合は、コース中間の単曲Resultを含め、実際に再生した譜面のKaleid解析情報でランキング取得可否を判定します。
 - BMS / PMSはMD5、BMSONはBMS-IR互換のSHA hashで照合します。
-- 単曲ランキングの取得要求には、譜面のファイルMD5が分かるときだけ`chart_md5`（小文字32桁の16進）を`chart_sha256`と一緒に送ります。サーバーが旧IRの記録を引くときの補助です。BMSONもファイルMD5を計算するため送ります。送らないのは、選曲でライブラリに無く表データにもMD5が無い譜面と、sha256だけを受け取るCLIの`ir ranking`です。
+- 単曲は旧IRの記録を検索できるよう、ファイルMD5が分かる場合に `chart_md5`（小文字32桁の16進）を `chart_sha256` と一緒に送ります。BMSONとCLIの `ir ranking` でも登録済みのMD5を使います。
+- 全ルール取得時は採点対象のノーツ数が分かる場合に `total_notes` も送ります。
+  - CLIと選曲では分岐のある譜面で省略します。
+  - 選曲時のBATTLEは元譜面の2倍、BATTLE AS（BATTLEとAUTO SCRATCHの併用を含む）はスクラッチ・ホイールを除いた数が未確定のため省略します。G-BATTLEでは相手のノーツを含めません。
+  - 読み込み完了後のDecide・Play・リザルトでは、分岐と配置を反映した自分の採点数を使います。通常プレイのAUTO SCRATCHなど、アシストが実際に効いたときは省略します。起動時の `--auto-scratch on` も、譜面を読み込んでからプレイ目標を決めます。
+  - 7Kから6K・8Kへの変換を適用するときは、選曲時も読み込み後も省略します。配置できないノーツがBGMに移ることがあり、問い合わせる元の7K譜面と採点数が異なるためです。
 - 送信の対象は、Beatoraja / LR2orajaのルール、実際のLN / CN / HCN、Off / Flip / Battle / Battle ASの、4 / 5 / 6 / 7 / 8 / 9 / 10 / 14 / 24 / 48Kです。BattleとBattle ASは別の区分、G-BATTLEは通常の区分を使います。4 / 6 / 8KもBMS-IRの正規のキーモードとして送ります。
 - DX、full autoplay、リプレイ再生、プラクティス、実効アシスト、リプレイファイルの送受信、local backfillは対象外です。
 - クリアは`Failed` / `Easy` / `Normal` / `Hard` / `ExHard` / `FullCombo` / `Perfect` / `Max`と、`gauge`が`AssistEasy`の`LightAssistEasy`を送ります。後者はASSIST EASYゲージ（GASの最終ゲージを含む）のクリアで、実効アシストのプレイはqueueに入りません。実効Assistのランプである`AssistEasy`は送りません。ランプを`Easy`などへ置き換えて送ることもしません。
@@ -1271,6 +1336,9 @@ bmz-player ir status                          # key: bmz-dev / connection: OK �
 # 1曲プレイすると、リザルトで送信とリプレイの自動アップロードを行う
 bmz-player ir ranking <SHA256> --ln-policy ForceLn
 ```
+
+`ir ranking` はライブラリに登録済みの譜面なら元譜面のキー数、未登録なら7Kの主ルールを使います。
+主ルールがLR2の場合はローカル専用のため、ランキングを取得しません。
 
 ## 開発環境と実装の入口
 
@@ -1328,6 +1396,17 @@ Worker設定が必要な`cf:types`はbuild後に実行します。
 2. `bun run build` はSQLファイル名の一覧を `.output/server/ir-migrations.json` に記録します。`bun run deploy:check` は一覧と作業ツリー、ルートと生成済み設定のD1 binding `DB` のIDを照合し、本番の `d1_migrations` に全SQLファイル名があることを読み取り専用で確認します。一覧がない場合や異なる場合は再ビルドします。NuxtHubが生成した設定の `_hub_migrations` はこの手順の履歴には使いません。
 3. 不足時は配備を止め、対象DB、バックアップと適用内容を確認し、承認後に `bun run db:migrate:remote` を実行します。migration用のコマンドではルートの `wrangler.jsonc` を明示します。特に `0026_deleted_score_tombstones.sql` はスコア送信・削除に必要です。
 4. `bun run deploy` は配備直前にも同じ確認を行います。照合不能・未適用時は失敗し、migrationの自動適用は行いません。Wranglerのdeployを直接呼ぶとこの確認を通りません。
+
+#### 段位・コースの移行0030
+
+新Workerを事前にビルドし、**DB移行 → Worker更新 → 新クライアント配布**の順で進めます。
+
+1. D1に[移行0030](../server/db/migrations/sqlite/0030_course_double_option.sql)を適用します。既存の履歴とベストは`off`になります。
+2. 直後に0030対応のWorkerを配備し、切り替えを確認します。旧Workerのベスト更新SQLは変更後の一意インデックスに一致しません。復旧時も0030対応のWorkerを使います。
+3. 新Workerへの切り替えを確認してから、段位の`double_option`を送るクライアントを配布します。先行配布済みの場合は、切り替え完了まで段位・コースの送信受付を停止します。
+
+移行中に旧Workerが履歴だけを保存した場合、`off`の投稿は新Workerに同じ送信キー・同じ内容で再送するとベストを復旧できます。
+旧WorkerはD-BATTLE・BATTLE ASも`off`として保存するため、該当する履歴に対して元のBATTLE区分で再送するとHTTP 409になります。別の送信キーで再投稿すると誤った履歴が残るため、対象の履歴とベストを個別に確認してください。
 
 ### DB / blob
 

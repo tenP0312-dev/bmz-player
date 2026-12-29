@@ -15,8 +15,8 @@ pub(super) use real::build_arena_select_panel;
 #[cfg(feature = "arena")]
 mod real {
     use super::*;
-    use bmz_arena::session::{ArenaPanelState, MatchEnd, MatchStage};
-    use bmz_arena::{ArenaHandle, ConnectionStatus};
+    use bmz_bmsir_arena::session::{ArenaPanelState, MatchEnd, MatchStage};
+    use bmz_bmsir_arena::{ArenaHandle, ConnectionStatus};
 
     /// Select-screen Arena panel (rooms and nominations, stage B2). Shown only while
     /// connected. It sends commands to the connection thread and reads its state; it
@@ -273,7 +273,7 @@ mod real {
             }
             "reservation_timeout" => tr!(text, "arena-cancel-reservation-timeout"),
             "server_fault" => tr!(text, "arena-cancel-server-fault"),
-            bmz_arena::session::ROOM_DISBANDED_REASON => {
+            bmz_bmsir_arena::session::ROOM_DISBANDED_REASON => {
                 tr!(text, "arena-cancel-private-room-disbanded")
             }
             _ => tr!(text, "arena-end-cancelled-unknown"),

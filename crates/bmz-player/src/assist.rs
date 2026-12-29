@@ -22,6 +22,7 @@ use crate::random_option_seed::JavaRandom;
 use crate::select_options::ArrangeOption;
 
 mod auto_scratch;
+pub(crate) mod beatoraja;
 mod extra_notes;
 
 pub use auto_scratch::{has_auto_scratch_notes, move_auto_scratch_notes_to_background};
@@ -98,6 +99,28 @@ pub fn merge_auto_scratch_assist_level(
     }
 }
 
+/// Check all raw rates, including scratch rates that do not directly
+/// determine the effective beatoraja grading windows.
+pub(crate) fn has_expanded_judge(config: AssistOptionConfig) -> bool {
+    config.expand_judge
+        && [
+            config.key_pgreat_rate,
+            config.key_great_rate,
+            config.key_good_rate,
+            config.scratch_pgreat_rate,
+            config.scratch_great_rate,
+            config.scratch_good_rate,
+            config.long_note_margin_rate,
+        ]
+        .into_iter()
+        .any(|rate| rate > 100)
+}
+
+pub(crate) fn mark_expanded_judge(runtime: &mut AssistRuntime) {
+    runtime.configured_mask |= EXPAND_JUDGE_MASK;
+    mark_effect(runtime, EXPAND_JUDGE_MASK, AssistLevel::Assist);
+}
+
 /// EXTRA NOTE以外を、譜面依存の有効性を判定しながら適用する。
 ///
 /// 呼び出し位置は LN policy の後、DOUBLE / lane arrange の前とする。
@@ -123,21 +146,10 @@ pub fn apply_chart_assists(
         long_note_mode: config.long_note_mode as i64,
     };
     let mut rng = JavaRandom::new(seed);
+    let scored_before = scored_head_count(chart);
 
-    if config.expand_judge
-        && [
-            config.key_pgreat_rate,
-            config.key_great_rate,
-            config.key_good_rate,
-            config.scratch_pgreat_rate,
-            config.scratch_great_rate,
-            config.scratch_good_rate,
-            config.long_note_margin_rate,
-        ]
-        .into_iter()
-        .any(|rate| rate > 100)
-    {
-        mark_effect(&mut runtime, EXPAND_JUDGE_MASK, AssistLevel::Assist);
+    if has_expanded_judge(config) {
+        mark_expanded_judge(&mut runtime);
     }
 
     match config.scroll_mode {
@@ -183,7 +195,7 @@ pub fn apply_chart_assists(
         mark_effect(&mut runtime, BPM_GUIDE_MASK, AssistLevel::LightAssist);
     }
 
-    refresh_total_notes(chart);
+    apply_scored_note_delta(chart, scored_before);
     runtime
 }
 
@@ -199,6 +211,7 @@ pub fn apply_extra_note_assist(
         return None;
     }
     let first_id = next_note_id(chart);
+    let scored_before = scored_head_count(chart);
     if !extra_notes::add_extra_notes(
         chart,
         config.extra_note_depth,
@@ -208,17 +221,25 @@ pub fn apply_extra_note_assist(
         return None;
     }
     mark_effect(runtime, EXTRA_NOTE_MASK, AssistLevel::Assist);
-    refresh_total_notes(chart);
+    apply_scored_note_delta(chart, scored_before);
     Some(first_id)
 }
 
 pub fn judge_window_rates(
-    config: AssistOptionConfig,
+    mut config: AssistOptionConfig,
     rule_mode: RuleMode,
     constraint: CourseJudgeConstraint,
 ) -> JudgeWindowRates {
+    config.expand_judge &= rule_mode != RuleMode::Dx;
+    configured_judge_window_rates(config, constraint)
+}
+
+pub(crate) fn configured_judge_window_rates(
+    config: AssistOptionConfig,
+    constraint: CourseJudgeConstraint,
+) -> JudgeWindowRates {
     let mut rates = JudgeWindowRates::default();
-    if config.expand_judge && rule_mode != RuleMode::Dx {
+    if config.expand_judge {
         rates.keys = [config.key_pgreat_rate, config.key_great_rate, config.key_good_rate];
         // beatoraja/LR2oraja build the judging window from the key rates only, so
         // scratch notes and long scratch ends follow them as well.
@@ -236,15 +257,25 @@ pub fn judge_window_rates(
     rates
 }
 
-/// 譜面オプションでノーツを変えた後に、譜面の採点対象ノーツ数を数え直す。
-fn refresh_total_notes(chart: &mut PlayableChart) {
-    chart.total_notes = chart
+/// 採点対象のノート数（レーンのノートを数えた値）。
+fn scored_head_count(chart: &PlayableChart) -> usize {
+    chart
         .lane_notes
         .iter()
         .flatten()
         .filter(|note| note.kind.is_scored_head() && !chart.is_free_zone_inner(note.id))
         .count()
-        .min(u32::MAX as usize) as u32;
+}
+
+/// 譜面オプションでノーツを変えた後に、増減した採点対象ノーツの数だけ`total_notes`を変える。
+///
+/// 数え直さない。読み込みが決めた総ノーツ数は、レーンのノートを数えた値と違うことがある
+/// （LR2は、LNが同時刻の地雷を置き換えたとき、OpenLR2と同じく総ノーツ数を1減らす）。
+/// 採点対象が変わらなければ`total_notes`も変わらない。
+pub(crate) fn apply_scored_note_delta(chart: &mut PlayableChart, scored_before: usize) {
+    let after = scored_head_count(chart) as i64;
+    let total = i64::from(chart.total_notes) + after - scored_before as i64;
+    chart.total_notes = total.clamp(0, i64::from(u32::MAX)) as u32;
 }
 
 fn mark_effect(runtime: &mut AssistRuntime, mask: u32, level: AssistLevel) {
@@ -308,15 +339,10 @@ fn initial_scroll_factor(chart: &PlayableChart) -> f64 {
 /// 再計算する。公開 chart model では同じ効果になるよう、時刻を持つ全要素の tick を
 /// 固定 BPM の TimingMap で張り直す。
 fn retime_chart_to_constant_bpm(chart: &mut PlayableChart) {
+    chart.metadata.retimed_to_constant_bpm = true;
     let timing = TimingMap::from_chart_timing_events(chart.metadata.initial_bpm, &[]);
     let tick_at = |time| timing.time_to_tick(time);
-    let position_at = |time| {
-        let tick = timing.time_to_tick_f64(time);
-        (
-            ChartTick(tick as u64),
-            (tick.fract() * bmz_chart::timing::IMPORT_TICK_SCALE as f64) as u32,
-        )
-    };
+    let position_at = |time| constant_position(&timing, time);
     for note in chart.lane_notes.iter_mut().flatten() {
         (note.tick, note.sub_tick) = position_at(note.time);
     }
@@ -338,7 +364,7 @@ fn retime_chart_to_constant_bpm(chart: &mut PlayableChart) {
         event.tick = tick_at(event.time);
     }
     for event in &mut chart.speed_events {
-        event.tick = tick_at(event.time);
+        (event.tick, event.sub_tick) = position_at(event.time);
     }
     for event in &mut chart.judge_rank_events {
         event.tick = tick_at(event.time);
@@ -361,6 +387,11 @@ fn retime_chart_to_constant_bpm(chart: &mut PlayableChart) {
     for line in &mut chart.bar_lines {
         (line.tick, line.sub_tick) = position_at(line.time);
     }
+}
+
+fn constant_position(timing: &TimingMap, time: TimeUs) -> (ChartTick, u32) {
+    let tick = timing.time_to_tick_f64(time);
+    (ChartTick(tick as u64), (tick.fract() * bmz_chart::timing::IMPORT_TICK_SCALE as f64) as u32)
 }
 
 fn remove_long_notes(chart: &mut PlayableChart, rate: f64, rng: &mut JavaRandom) -> bool {
@@ -422,7 +453,7 @@ fn add_long_notes(
         .iter()
         .flat_map(|zone| zone.inner_notes.iter().copied())
         .collect();
-    for &lane in chart.metadata.key_mode.active_lanes() {
+    for &lane in chart.layout_key_mode().active_lanes() {
         let lane_index = lane.index();
         let occupied: BTreeSet<TimeUs> =
             chart.lane_notes[lane_index].iter().map(|note| note.time).collect();
@@ -453,32 +484,10 @@ fn add_long_notes(
             assist_added |= pair_mode != LongNoteMode::Ln;
             let end_id = next_id;
             next_id.0 = next_id.0.saturating_add(1);
-            note.kind = NoteKind::LongStart;
-            additions.push(NoteEvent {
-                id: end_id,
-                lane,
-                kind: NoteKind::LongEnd,
-                tick: end_tick,
-                sub_tick: end_sub_tick,
-                time: end_time,
-                sound: None,
-                layered_sounds: Vec::new(),
-                damage: None,
-            });
-            pairs.push(LongNotePair {
-                lane,
-                style: LongNoteStyle::ChannelPair,
-                mode: Some(pair_mode),
-                start_note_id: note.id,
-                end_note_id: end_id,
-                start_tick: note.tick,
-                start_sub_tick: note.sub_tick,
-                end_tick,
-                end_sub_tick,
-                start_time: note.time,
-                end_time,
-                sound: note.sound,
-            });
+            let (end, pair) =
+                make_long_note(note, pair_mode, end_id, end_time, end_tick, end_sub_tick);
+            additions.push(end);
+            pairs.push(pair);
         }
         chart.lane_notes[lane_index].append(&mut additions);
         chart.lane_notes[lane_index].sort_by_key(|note| (note.time, note.id));
@@ -489,6 +498,43 @@ fn add_long_notes(
         chart.metadata.long_note_mode_defined = true;
     }
     (added, added && assist_added)
+}
+
+fn make_long_note(
+    note: &mut NoteEvent,
+    mode: LongNoteMode,
+    end_id: NoteId,
+    end_time: TimeUs,
+    end_tick: ChartTick,
+    end_sub_tick: u32,
+) -> (NoteEvent, LongNotePair) {
+    note.kind = NoteKind::LongStart;
+    let end = NoteEvent {
+        id: end_id,
+        lane: note.lane,
+        kind: NoteKind::LongEnd,
+        tick: end_tick,
+        sub_tick: end_sub_tick,
+        time: end_time,
+        sound: None,
+        layered_sounds: Vec::new(),
+        damage: None,
+    };
+    let pair = LongNotePair {
+        lane: note.lane,
+        style: LongNoteStyle::ChannelPair,
+        mode: Some(mode),
+        start_note_id: note.id,
+        end_note_id: end_id,
+        start_tick: note.tick,
+        start_sub_tick: note.sub_tick,
+        end_tick,
+        end_sub_tick,
+        start_time: note.time,
+        end_time,
+        sound: note.sound,
+    };
+    (end, pair)
 }
 
 fn remove_mines(chart: &mut PlayableChart) -> bool {
@@ -502,7 +548,7 @@ fn remove_mines(chart: &mut PlayableChart) -> bool {
 
 fn add_mines(chart: &mut PlayableChart, mode: AssistMineMode, rng: &mut JavaRandom) {
     let timeline = chart_timeline(chart);
-    let active_lanes = chart.metadata.key_mode.active_lanes();
+    let active_lanes = chart.layout_key_mode().active_lanes();
     let mut next_id = next_note_id(chart);
     for &(time, (tick, sub_tick)) in &timeline {
         let blank: Vec<bool> =
@@ -555,6 +601,14 @@ fn remove_kaleid_visual_notes(chart: &mut PlayableChart) {
 }
 
 fn chart_timeline(chart: &PlayableChart) -> Vec<(TimeUs, (ChartTick, u32))> {
+    let mut rows = chart_object_rows(chart);
+    for line in &chart.bar_lines {
+        rows.entry(line.time).or_insert((line.tick, line.sub_tick));
+    }
+    rows.into_iter().collect()
+}
+
+fn chart_object_rows(chart: &PlayableChart) -> BTreeMap<TimeUs, (ChartTick, u32)> {
     let mut timeline = BTreeMap::new();
     for note in chart.lane_notes.iter().flatten() {
         timeline.entry(note.time).or_insert((note.tick, note.sub_tick));
@@ -565,10 +619,7 @@ fn chart_timeline(chart: &PlayableChart) -> Vec<(TimeUs, (ChartTick, u32))> {
     for event in &chart.timing_events {
         timeline.entry(event.time).or_insert((event.tick, event.sub_tick));
     }
-    for line in &chart.bar_lines {
-        timeline.entry(line.time).or_insert((line.tick, line.sub_tick));
-    }
-    timeline.into_iter().collect()
+    timeline
 }
 
 fn lane_is_blank_at(chart: &PlayableChart, lane: Lane, time: TimeUs) -> bool {
@@ -579,20 +630,72 @@ fn lane_is_blank_at(chart: &PlayableChart, lane: Lane, time: TimeUs) -> bool {
             .any(|pair| pair.lane == lane && pair.start_time <= time && time < pair.end_time)
 }
 
-fn next_note_id(chart: &PlayableChart) -> NoteId {
-    NoteId(
-        chart
-            .lane_notes
-            .iter()
-            .flatten()
-            .map(|note| note.id.0)
-            .chain(
-                chart.long_notes.iter().flat_map(|pair| [pair.start_note_id.0, pair.end_note_id.0]),
-            )
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1),
-    )
+// Conditional branches can add original notes after an assist has already
+// produced notes on an earlier branch. Keep these ranges disjoint regardless
+// of whether the assist runs before or after the two sides are joined.
+//   [0, 2^29)     imported positions
+//   [2^29, 2^30)  pre-copy assists, including D-BATTLE EXTRA NOTE
+//   [2^30, 2^31)  copies of both ranges above
+//   [2^31, ...)   additions after expansion
+const CONDITIONAL_ASSIST_BASE: u32 = 1 << 29;
+const CONDITIONAL_COPY_BASE: u32 = 2 * CONDITIONAL_ASSIST_BASE;
+
+fn changes_branches(chart: &PlayableChart) -> bool {
+    chart.metadata.conditional.is_some() || chart.metadata.conditional_revision != 0
+}
+
+pub(crate) fn battle_copy_ids(
+    chart: &PlayableChart,
+    opponent: Option<&PlayableChart>,
+) -> impl FnMut(NoteId) -> NoteId + use<> {
+    let mut next = next_note_id(chart);
+    let stable = changes_branches(chart)
+        && next.0 <= CONDITIONAL_COPY_BASE
+        && opponent.is_none_or(|other| highest_note_id(other) < CONDITIONAL_COPY_BASE);
+    move |source| {
+        if stable {
+            NoteId(CONDITIONAL_COPY_BASE + source.0)
+        } else {
+            let id = next;
+            next.0 = next.0.saturating_add(1);
+            id
+        }
+    }
+}
+
+/// The first ID no note of the chart has and no entry of its LR2 times (`legacy_note_ms`) keys.
+/// A note removed by an earlier step can leave its entry behind; a new note must not take its ID,
+/// or it would be judged at the removed note's time.
+pub(crate) fn next_note_id(chart: &PlayableChart) -> NoteId {
+    NoteId(last_reserved_note_id(chart).saturating_add(1))
+}
+
+fn last_reserved_note_id(chart: &PlayableChart) -> u32 {
+    let highest = highest_note_id(chart);
+    if !changes_branches(chart) {
+        return highest;
+    }
+    use bmz_core::key_mode::KeyTransformation;
+    let first_available = match chart.metadata.key_modes.transformation() {
+        KeyTransformation::OpponentBattle | KeyTransformation::DoubleBattle { .. } => {
+            2 * CONDITIONAL_COPY_BASE
+        }
+        _ => CONDITIONAL_ASSIST_BASE,
+    };
+    highest.max(first_available - 1)
+}
+
+/// The largest ID of a note of the chart or a key of its LR2 times.
+fn highest_note_id(chart: &PlayableChart) -> u32 {
+    chart
+        .lane_notes
+        .iter()
+        .flatten()
+        .map(|note| note.id.0)
+        .chain(chart.long_notes.iter().flat_map(|pair| [pair.start_note_id.0, pair.end_note_id.0]))
+        .chain(chart.metadata.legacy_note_ms.iter().flat_map(|table| table.keys().map(|id| id.0)))
+        .max()
+        .unwrap_or(0)
 }
 
 fn random_unit(rng: &mut JavaRandom) -> f64 {
@@ -646,7 +749,9 @@ mod tests {
         PlayableChart {
             identity: compute_chart_identity(b"assist"),
             metadata: ChartMetadata {
-                key_mode: bmz_core::lane::KeyMode::K7,
+                key_modes: bmz_core::key_mode::PlayKeyModes::from_import(
+                    bmz_core::lane::KeyMode::K7,
+                ),
                 initial_bpm: 120.0,
                 ..Default::default()
             },
@@ -736,6 +841,43 @@ mod tests {
         assert_eq!(runtime.level, AssistLevel::None);
         assert!(extra.lane_notes.iter().all(Vec::is_empty));
         assert!(extra.long_notes.is_empty());
+    }
+
+    /// O4-1e: on an ordinary chart (the total is the count of the scored notes of the lanes) every
+    /// option that adds or takes off notes leaves the total at that count, as the recount did.
+    #[test]
+    fn o4_1e_the_delta_update_equals_the_recount_on_an_ordinary_chart() {
+        let text = b"#BPM 120\n#WAV01 a.wav\n#00111:01010101\n#00112:0101\n#00116:0101\n#00151:0001\n#001D3:02\n#00001:01010101\n";
+        let imported = || {
+            bmz_chart::import::import_chart_bytes_with_random_source(
+                std::path::Path::new("o4.bms"),
+                text,
+                bmz_chart::import::BmsRandomSource::Seed(Some(1)),
+                false,
+            )
+            .unwrap()
+            .chart
+        };
+        assert_eq!(imported().total_notes as usize, scored_head_count(&imported()));
+        let configs = [
+            AssistOptionConfig { mine_mode: AssistMineMode::Remove, ..Default::default() },
+            AssistOptionConfig { long_note_mode: AssistLongNoteMode::Remove, ..Default::default() },
+            AssistOptionConfig { mine_mode: AssistMineMode::AddRandom, ..Default::default() },
+            AssistOptionConfig { extra_note_depth: 1, ..Default::default() },
+        ];
+        for config in configs {
+            let mut chart = imported();
+            apply_chart_assists(&mut chart, config, 1);
+            assert_eq!(chart.total_notes as usize, scored_head_count(&chart), "{config:?}");
+            let mut runtime = AssistRuntime::default();
+            apply_extra_note_assist(&mut chart, config, &mut runtime, false);
+            assert_eq!(chart.total_notes as usize, scored_head_count(&chart), "{config:?}");
+        }
+        let mut chart = imported();
+        let before = chart.total_notes;
+        move_auto_scratch_notes_to_background(&mut chart, &[Lane::Scratch]);
+        assert_eq!(chart.total_notes as usize, scored_head_count(&chart));
+        assert_eq!(chart.total_notes, before - 2);
     }
 
     #[test]

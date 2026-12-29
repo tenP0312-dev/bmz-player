@@ -15,10 +15,10 @@ pub fn spawn_result_ir_task(
     local_score_id: i64,
     chart_sha256_hex: String,
     chart_md5_hex: Option<String>,
+    total_notes: Option<u32>,
     ln_policy: LnScorePolicy,
     double_option: DoubleOptionScoreBucket,
     rule_mode: RuleMode,
-    bokutachi_game: Option<crate::ir::bokutachi::Game>,
 ) -> Option<ResultIrState> {
     spawn_result_ir_task_for_target(
         paths.root_dir.clone(),
@@ -31,10 +31,10 @@ pub fn spawn_result_ir_task(
             played_kaleid: None,
             chart_sha256_hex,
             chart_md5_hex,
+            total_notes,
             ln_policy,
             double_option,
             rule_mode,
-            bokutachi_game,
         },
     )
 }
@@ -48,20 +48,25 @@ pub fn cached_result_ir_state(
     ir_config: &IrConfig,
     chart_sha256_hex: String,
     chart_md5_hex: Option<String>,
+    total_notes: Option<u32>,
     ln_policy: LnScorePolicy,
     double_option: DoubleOptionScoreBucket,
     rule_mode: RuleMode,
-    bokutachi_game: Option<crate::ir::bokutachi::Game>,
     played_kaleid: bmz_chart::kaleid::KaleidProvenance,
 ) -> Option<ResultIrState> {
     let provider = crate::ir::provider_key::primary_provider_config(ir_config)?;
     let provider_key = crate::ir::provider_key::configured_provider_key(provider)?;
     let (sender, receiver) = channel();
     Some(ResultIrState {
-        submit: IrSubmitState::Done { submitted: 0, failed: 0, message: None, status: None },
+        submit: IrSubmitState::Done { submitted: 0, failed: 0, message: None },
         provider_submissions: Vec::new(),
         local_submission_notice: None,
-        global: RankingLoadState::Loading,
+        // LR2 rankings are local only: nothing is fetched, so nothing is loading.
+        global: if rule_mode == RuleMode::Lr2 {
+            RankingLoadState::NotRequested
+        } else {
+            RankingLoadState::Loading
+        },
         self_and_rivals: RankingLoadState::NotRequested,
         active_tab: ResultRankingTab::Global,
         chart_restricted: false,
@@ -77,22 +82,21 @@ pub fn cached_result_ir_state(
         global_skin_scroll_offset: 0,
         self_and_rivals_skin_scroll_offset: 0,
         source: ResultIrSource::SelectCache { resolved: false },
-        _bokutachi_result_lifetime: None,
         query: ResultIrTaskQuery {
+            bms_ir_session: crate::ir::bms_ir::RankingSession::for_provider(provider),
             profile_root,
             provider: provider_key.to_string(),
             account_id: provider.account_id.clone(),
             base_url: provider.base_url.clone(),
-            ranking_primary: true,
             target: ResultIrTarget::Chart {
                 local_score_id: 0,
                 played_kaleid: Some(played_kaleid),
                 chart_sha256_hex,
                 chart_md5_hex,
+                total_notes,
                 ln_policy,
                 double_option,
                 rule_mode,
-                bokutachi_game,
             },
         },
         sender,
@@ -106,11 +110,8 @@ pub fn spawn_course_result_ir_task(
     network_db_path: PathBuf,
     logs_dir: PathBuf,
     ir_config: &IrConfig,
-    local_score_id: i64,
-    hashes: ResultIrCourseHashes,
-    gauge: String,
-    ln_policy: String,
-    rule_mode: RuleMode,
+    target: crate::ir::ranking::CourseRankingTarget,
+    entry_kaleid: Vec<bmz_chart::kaleid::KaleidProvenance>,
 ) -> Option<ResultIrState> {
     spawn_result_ir_task_for_target(
         profile_root,
@@ -118,17 +119,7 @@ pub fn spawn_course_result_ir_task(
         network_db_path,
         logs_dir,
         ir_config,
-        ResultIrTarget::Course {
-            library_course_id: hashes.library_course_id,
-            entry_kaleid: hashes.entry_kaleid,
-            local_score_id,
-            course_hash: hashes.local,
-            rian_course_hash_v1: hashes.rian_v1,
-            bms_ir_course_key: hashes.bms_ir,
-            gauge,
-            ln_policy,
-            rule_mode,
-        },
+        ResultIrTarget::Course { target, entry_kaleid },
     )
 }
 
@@ -144,24 +135,14 @@ pub(super) fn spawn_result_ir_task_for_target(
     if !bmz_gameplay::judge_id::JudgeId::Builtin(target.rule_mode()).ir_eligible() {
         return None;
     }
-    // A submit-only provider still needs Result submission feedback, even when
-    // no ranking provider is configured. This does not select a ranking primary.
-    let primary = crate::ir::provider_key::primary_provider_config(ir_config);
-    let provider = primary.or_else(|| {
-        ir_config.providers.iter().find(|p| {
-            p.enabled
-                && crate::ir::bokutachi::is_config(p)
-                && !p.base_url.is_empty()
-                && crate::ir::provider_key::configured_provider_key(p).is_some()
-        })
-    })?;
+    let provider = crate::ir::provider_key::primary_provider_config(ir_config)?;
     let provider_key = crate::ir::provider_key::configured_provider_key(provider)?;
     let query = ResultIrTaskQuery {
+        bms_ir_session: crate::ir::bms_ir::RankingSession::for_provider(provider),
         profile_root,
         provider: provider_key.to_string(),
         account_id: provider.account_id.clone(),
         base_url: provider.base_url.clone(),
-        ranking_primary: primary.is_some(),
         target,
     };
     let mut submission_targets = Vec::new();
@@ -186,25 +167,13 @@ pub(super) fn spawn_result_ir_task_for_target(
         provider_submissions.push(ResultIrProviderSubmission {
             provider_key: configured_key.to_string(),
             display_name: display_name.to_string(),
-            primary: configured_key == provider_key && query.ranking_primary,
+            primary: configured_key == provider_key,
             state: IrSubmitState::Sending,
             ineligible_reason: None,
         });
     }
     let (sender, receiver) = channel();
     let prefetch_global = query.supports_scope(IrRankingScope::Global);
-    let bokutachi_primary = crate::ir::bokutachi::is_provider(&query.provider);
-    let bokutachi_lifetime = super::bokutachi::spawn(
-        &network_db_path,
-        &score_db_path,
-        &logs_dir,
-        ir_config,
-        &query,
-        &submission_targets,
-        &sender,
-        prefetch_global && bokutachi_primary,
-    );
-
     let mut state = ResultIrState {
         local_submission_notice: None,
         submit: IrSubmitState::Sending,
@@ -225,7 +194,6 @@ pub(super) fn spawn_result_ir_task_for_target(
         global_skin_scroll_offset: 0,
         self_and_rivals_skin_scroll_offset: 0,
         source: ResultIrSource::Submission,
-        _bokutachi_result_lifetime: bokutachi_lifetime,
         query: query.clone(),
         sender: sender.clone(),
         receiver,
@@ -234,11 +202,6 @@ pub(super) fn spawn_result_ir_task_for_target(
     let submit_sender = sender.clone();
     let ir_config = ir_config.clone();
     let submit_query = query.clone();
-    let submission_targets_for_task: Vec<_> = submission_targets
-        .into_iter()
-        .filter(|target| !crate::ir::bokutachi::is_provider(&target.provider))
-        .collect();
-    let prefetch_submission_ranking = prefetch_global && !bokutachi_primary;
     // global は Result スキンの NUMBER_IR_RANK / OPTION_IR_* 表示にも使うため、
     // prefetch 設定に関わらず常に取得する。rivals scope のみ設定に従う。
     let prefetch_rivals =
@@ -247,9 +210,6 @@ pub(super) fn spawn_result_ir_task_for_target(
         let now = now_unix_seconds();
         let primary_outcome = async {
             crate::storage::migration::migrate_network_db(&network_db_path)?;
-            if bokutachi_primary {
-                return Ok(IrSyncReport::default());
-            }
             let mut network_db =
                 crate::storage::network_db::NetworkDatabase::open(&network_db_path)?;
             let (kind, local_score_id) = submit_query.target.submission_job();
@@ -279,15 +239,14 @@ pub(super) fn spawn_result_ir_task_for_target(
                 let mut included_global_ranking =
                     included_global_ranking_for_query(&submit_query, &report);
 
-                if !bokutachi_primary && primary_processed > 0 {
+                if primary_processed > 0 {
                     let _ = submit_sender.send(ResultIrEvent::Submit {
                         provider: submit_query.provider.clone(),
-                        status: None,
                         submitted: report.submitted,
                         failed: report.failed,
                         message: report.messages.first().cloned(),
                     });
-                } else if !bokutachi_primary {
+                } else {
                     // 常駐同期が primary job を先に claim した場合だけ、そのjobの
                     // 完了を確認する。secondary provider の応答はランキング取得を待たせない。
                     let primary_target = ResultIrSubmissionTarget {
@@ -305,7 +264,7 @@ pub(super) fn spawn_result_ir_task_for_target(
                     }
                 }
 
-                if prefetch_submission_ranking && included_global_ranking.is_none() {
+                if prefetch_global && included_global_ranking.is_none() {
                     match stored_included_global_ranking(&network_db_path, &submit_query) {
                         Ok(Some(ranking)) => included_global_ranking = Some(ranking),
                         Ok(None) => {}
@@ -316,7 +275,7 @@ pub(super) fn spawn_result_ir_task_for_target(
                     }
                 }
 
-                let other_submission_targets = submission_targets_for_task
+                let other_submission_targets = submission_targets
                     .iter()
                     .filter(|target| {
                         target.provider != submit_query.provider
@@ -328,7 +287,7 @@ pub(super) fn spawn_result_ir_task_for_target(
                 start_ranking_prefetches_then(
                     &submit_query,
                     included_global_ranking,
-                    prefetch_submission_ranking,
+                    prefetch_global,
                     prefetch_rivals,
                     &submit_sender,
                     spawn_ranking_fetch,
@@ -342,7 +301,7 @@ pub(super) fn spawn_result_ir_task_for_target(
                             &logs_dir,
                             &ir_config,
                             &submit_query,
-                            &submission_targets_for_task,
+                            &submission_targets,
                         )
                         .await
                         {
@@ -392,10 +351,9 @@ pub(super) fn spawn_result_ir_task_for_target(
             }
             Err(error) => {
                 let message = format!("{error:#}");
-                for target in &submission_targets_for_task {
+                for target in &submission_targets {
                     let _ = submit_sender.send(ResultIrEvent::Submit {
                         provider: target.provider.clone(),
-                        status: None,
                         submitted: 0,
                         failed: 0,
                         message: Some(message.clone()),
@@ -404,7 +362,7 @@ pub(super) fn spawn_result_ir_task_for_target(
                 start_ranking_prefetches_then(
                     &submit_query,
                     None,
-                    prefetch_submission_ranking,
+                    prefetch_global,
                     prefetch_rivals,
                     &submit_sender,
                     spawn_ranking_fetch,
@@ -546,7 +504,6 @@ pub(super) async fn watch_result_submissions(
                     {
                         events.push(ResultIrEvent::Submit {
                             provider: target.provider.clone(),
-                            status: submission_status_from_jobs(&provider_jobs),
                             submitted,
                             failed,
                             message,
@@ -565,7 +522,6 @@ pub(super) async fn watch_result_submissions(
                     .iter()
                     .map(|target| ResultIrEvent::Submit {
                         provider: target.provider.clone(),
-                        status: None,
                         submitted: 0,
                         failed: 0,
                         message: Some(message.clone()),
@@ -588,13 +544,7 @@ pub(super) async fn watch_result_submissions(
                 .collect::<Vec<_>>();
             let (submitted, failed, message) = submission_result_from_jobs(&provider_jobs)
                 .unwrap_or_else(|| (0, 0, Some("timed out waiting for IR submission".to_string())));
-            ResultIrEvent::Submit {
-                provider: target.provider.clone(),
-                submitted,
-                failed,
-                message,
-                status: submission_status_from_jobs(&provider_jobs),
-            }
+            ResultIrEvent::Submit { provider: target.provider.clone(), submitted, failed, message }
         })
         .collect()
 }
@@ -614,34 +564,11 @@ pub(super) fn result_submission_jobs(
     Ok(jobs)
 }
 
-fn submission_status_from_jobs(jobs: &[IrScoreJobRecord]) -> Option<IrScoreJobStatus> {
-    let [job] = jobs else {
-        return None;
-    };
-    crate::ir::bokutachi::is_provider(&job.provider)
-        .then(|| IrScoreJobStatus::parse(&job.status))
-        .flatten()
-}
-
 pub(super) fn submission_result_from_jobs(
     jobs: &[IrScoreJobRecord],
 ) -> Option<(u32, u32, Option<String>)> {
     if jobs.is_empty() {
         return Some((0, 0, None));
-    }
-    if jobs.iter().all(|job| crate::ir::bokutachi::is_provider(&job.provider)) {
-        let submitted = jobs.iter().filter(|job| job.status == "succeeded").count() as u32;
-        let failed = jobs.iter().filter(|job| job.status == "failed").count() as u32;
-        let message = jobs.iter().find_map(|job| {
-            (!job.last_error.is_empty()).then(|| {
-                if job.status == "ineligible" {
-                    format!("Bokutachi: ineligible: {}", job.last_error)
-                } else {
-                    job.last_error.clone()
-                }
-            })
-        });
-        return Some((submitted, failed, message));
     }
     let failed: Vec<_> =
         jobs.iter().filter(|job| job.status == IrScoreJobStatus::Failed.as_str()).collect();
@@ -685,6 +612,7 @@ pub(super) fn included_global_ranking_for_query(
                 && ranking.local_score_id == *local_score_id
                 && ranking.ranking.chart.sha256 == *chart_sha256_hex
                 && ranking.ranking.ranking.scope == IrRankingScope::Global
+                && query.accepts_included_ranking(&ranking.ranking)
         })
         .map(|ranking| {
             chart_ranking_to_result_ir_ranking_with_previous(
@@ -725,7 +653,9 @@ pub(super) fn included_global_ranking_from_response(
     let ranking =
         response.rankings.get(&IrRankingScope::Global).filter(|ranking| ranking.succeeded)?;
     let data = ranking.data.as_ref().filter(|data| data.chart.sha256 == *chart_sha256_hex)?;
-    Some(chart_ranking_to_result_ir_ranking_with_previous(data, ranking.previous_rank))
+    query
+        .accepts_included_ranking(data)
+        .then(|| chart_ranking_to_result_ir_ranking_with_previous(data, ranking.previous_rank))
 }
 
 pub(super) fn spawn_ranking_fetch(
@@ -757,62 +687,50 @@ pub(super) async fn fetch_result_ranking(
             played_kaleid,
             chart_sha256_hex,
             chart_md5_hex,
+            total_notes,
             ln_policy,
             double_option,
             rule_mode,
-            bokutachi_game,
         } => {
-            if !crate::ir::bokutachi::is_provider(&query.provider) {
-                let provenance = match played_kaleid {
-                    Some(provenance) => provenance.clone(),
-                    None => crate::storage::score_db::ScoreDatabase::open(
-                        &query.profile_root.join("score.db"),
-                    )?
-                    .kaleid_evidence(*local_score_id)?
-                    .map(|evidence| evidence.provenance)
-                    .unwrap_or_default(),
-                };
-                let blocked = if crate::ir::bms_ir::is_bms_ir_provider(&query.provider) {
-                    crate::ir::kaleid::bms_ir_block_reason(&provenance)
-                } else if crate::ir::rian_ir::is_rian_ir_provider(&query.provider) {
-                    crate::ir::kaleid::rian_ir_block_reason(&provenance)
-                } else {
-                    None
-                };
-                if let Some(reason) = blocked {
-                    anyhow::bail!(reason);
-                }
+            let provenance = match played_kaleid {
+                Some(provenance) => provenance.clone(),
+                None => crate::storage::score_db::ScoreDatabase::open(
+                    &query.profile_root.join("score.db"),
+                )?
+                .kaleid_evidence(*local_score_id)?
+                .map(|evidence| evidence.provenance)
+                .unwrap_or_default(),
+            };
+            let blocked = if crate::ir::bms_ir::is_bms_ir_provider(&query.provider) {
+                crate::ir::kaleid::bms_ir_block_reason(&provenance)
+            } else if crate::ir::rian_ir::is_rian_ir_provider(&query.provider) {
+                crate::ir::kaleid::rian_ir_block_reason(&provenance)
+            } else {
+                None
+            };
+            if let Some(reason) = blocked {
+                anyhow::bail!(reason);
             }
             let ranking = fetch_ranking(
                 &ResultIrQuery {
+                    bms_ir_session: query.bms_ir_session.clone(),
                     local_score_id: Some(*local_score_id),
                     profile_root: query.profile_root.clone(),
                     provider: query.provider.clone(),
                     base_url: query.base_url.clone(),
                     chart_sha256_hex: chart_sha256_hex.clone(),
                     chart_md5_hex: chart_md5_hex.clone(),
+                    total_notes: *total_notes,
                     ln_policy: *ln_policy,
                     double_option: *double_option,
                     rule_mode: *rule_mode,
-                    bokutachi_game: *bokutachi_game,
                 },
                 scope,
             )
             .await?;
             Ok(chart_ranking_to_result_ir_ranking(&ranking))
         }
-        ResultIrTarget::Course {
-            library_course_id,
-            entry_kaleid,
-            local_score_id,
-            course_hash,
-            rian_course_hash_v1,
-            bms_ir_course_key,
-            gauge,
-            ln_policy,
-            rule_mode,
-            ..
-        } => {
+        ResultIrTarget::Course { target, entry_kaleid } => {
             if crate::ir::bms_ir::is_bms_ir_provider(&query.provider) {
                 anyhow::ensure!(
                     !entry_kaleid.is_empty(),
@@ -838,16 +756,8 @@ pub(super) async fn fetch_result_ranking(
                 &query.profile_root,
                 &query.provider,
                 &query.base_url,
-                &crate::ir::ranking::CourseRankingTarget {
-                    library_course_id: *library_course_id,
-                    local_course_score_id: Some(*local_score_id),
-                    course_hash: course_hash.clone(),
-                    rian_course_hash_v1: rian_course_hash_v1.clone(),
-                    bms_ir_course_key: bms_ir_course_key.clone(),
-                    gauge: gauge.clone(),
-                    ln_policy: ln_policy.clone(),
-                    rule_mode: *rule_mode,
-                },
+                query.bms_ir_session.as_ref(),
+                target,
             )
             .await?;
             Ok(course_ranking_to_result_ir_ranking(&ranking))
@@ -865,40 +775,6 @@ pub(super) fn now_unix_seconds() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bokutachi_result_status_does_not_depend_on_message_wording() {
-        let mut job = IrScoreJobRecord {
-            id: 1,
-            provider: "bokutachi".into(),
-            account_id: "42".into(),
-            kind: IrJobKind::Course,
-            local_score_id: 1,
-            chart_sha256: [7; 32],
-            ln_policy: LnScorePolicy::ForceLn,
-            payload_json: "{}".into(),
-            status: String::new(),
-            attempt_count: 1,
-            next_attempt_at: 0,
-            last_error: "a diagnostic whose wording may change".into(),
-            created_at: 1,
-            updated_at: 2,
-        };
-        for status in [
-            IrScoreJobStatus::Succeeded,
-            IrScoreJobStatus::NoChange,
-            IrScoreJobStatus::NotCleared,
-            IrScoreJobStatus::Ineligible,
-            IrScoreJobStatus::Failed,
-        ] {
-            job.status = status.as_str().into();
-            assert_eq!(submission_status_from_jobs(std::slice::from_ref(&job)), Some(status));
-            job.last_error.clear();
-            assert_eq!(submission_status_from_jobs(std::slice::from_ref(&job)), Some(status));
-        }
-        job.status = "unexpected".into();
-        assert_eq!(submission_status_from_jobs(&[job]), None);
-    }
 
     #[tokio::test]
     async fn result_watch_finishes_neutrally_for_a_held_pending_job() {
@@ -926,20 +802,20 @@ mod tests {
             .execute("INSERT INTO ir_folder_held_jobs (job_id) VALUES (?1)", [job_id])
             .unwrap();
         let query = ResultIrTaskQuery {
+            bms_ir_session: None,
             profile_root: boot.profile_paths.root_dir.clone(),
             provider: provider.into(),
             account_id: account.into(),
             base_url: "http://127.0.0.1:9".into(),
-            ranking_primary: true,
             target: ResultIrTarget::Chart {
                 local_score_id: 42,
                 played_kaleid: None,
                 chart_sha256_hex: "07".repeat(32),
                 chart_md5_hex: None,
+                total_notes: None,
                 ln_policy: LnScorePolicy::ForceLn,
                 double_option: DoubleOptionScoreBucket::Off,
                 rule_mode: RuleMode::Beatoraja,
-                bokutachi_game: None,
             },
         };
         let targets =
@@ -952,7 +828,7 @@ mod tests {
         .expect("a held job should finish without polling");
         assert!(matches!(
             events.as_slice(),
-            [ResultIrEvent::Submit { status: None, submitted: 0, failed: 0, message: None, .. }]
+            [ResultIrEvent::Submit { submitted: 0, failed: 0, message: None, .. }]
         ));
         assert_eq!(
             boot.network_db.ir_score_jobs_for_local_score(IrJobKind::Score, 42).unwrap()[0].status,
@@ -970,6 +846,7 @@ mod tests {
                 provider: query.provider,
                 scope,
                 result: Ok(ResultIrRanking {
+                    all_rules: None,
                     scope,
                     entries: Vec::new(),
                     clear_rate: None,
@@ -989,24 +866,27 @@ mod tests {
             played_kaleid: None,
             chart_sha256_hex: "chart".to_string(),
             chart_md5_hex: None,
+            total_notes: None,
             ln_policy: LnScorePolicy::AutoLn,
             double_option: DoubleOptionScoreBucket::Off,
             rule_mode,
-            bokutachi_game: None,
         }
     }
 
     fn course_target(rule_mode: RuleMode) -> ResultIrTarget {
         ResultIrTarget::Course {
-            library_course_id: None,
+            target: crate::ir::ranking::CourseRankingTarget {
+                library_course_id: None,
+                local_course_score_id: Some(7),
+                course_hash: "course".to_string(),
+                rian_course_hash_v1: String::new(),
+                bms_ir_course_key: None,
+                double_option: DoubleOptionScoreBucket::Off,
+                gauge: "Normal".to_string(),
+                ln_policy: "AutoLn".to_string(),
+                rule_mode,
+            },
             entry_kaleid: Vec::new(),
-            local_score_id: 7,
-            course_hash: "course".to_string(),
-            rian_course_hash_v1: String::new(),
-            bms_ir_course_key: None,
-            gauge: "Normal".to_string(),
-            ln_policy: "AutoLn".to_string(),
-            rule_mode,
         }
     }
 
@@ -1039,20 +919,20 @@ mod tests {
     #[test]
     fn current_attempt_selects_every_secondary_provider_and_account_before_backlog() {
         let query = ResultIrTaskQuery {
+            bms_ir_session: None,
             profile_root: PathBuf::new(),
             provider: "bmz-official".to_string(),
             account_id: "primary-account".to_string(),
             base_url: "https://ir.example.test".to_string(),
-            ranking_primary: true,
             target: ResultIrTarget::Chart {
                 local_score_id: 42,
                 played_kaleid: None,
                 chart_sha256_hex: "chart".to_string(),
                 chart_md5_hex: None,
+                total_notes: None,
                 ln_policy: LnScorePolicy::AutoLn,
                 double_option: DoubleOptionScoreBucket::Off,
                 rule_mode: RuleMode::Beatoraja,
-                bokutachi_game: None,
             },
         };
         let targets = vec![
@@ -1087,20 +967,20 @@ mod tests {
     #[tokio::test]
     async fn global_ranking_prefetch_is_published_while_followup_work_is_pending() {
         let query = ResultIrTaskQuery {
+            bms_ir_session: None,
             profile_root: PathBuf::new(),
             provider: crate::ir::rian_ir::RIAN_IR_PROVIDER.to_string(),
             account_id: String::new(),
             base_url: "https://rianir.link/".to_string(),
-            ranking_primary: true,
             target: ResultIrTarget::Chart {
                 local_score_id: 42,
                 played_kaleid: None,
                 chart_sha256_hex: "ab".repeat(32),
                 chart_md5_hex: None,
+                total_notes: None,
                 ln_policy: LnScorePolicy::AutoLn,
                 double_option: DoubleOptionScoreBucket::Off,
                 rule_mode: RuleMode::Beatoraja,
-                bokutachi_game: None,
             },
         };
         let (sender, receiver) = channel();
@@ -1141,7 +1021,7 @@ mod tests {
                 assert_eq!(scope, IrRankingScope::Global);
                 assert!(result.unwrap().entries.is_empty());
             }
-            ResultIrEvent::Submit { .. } | ResultIrEvent::BokutachiAccepted { .. } => {
+            ResultIrEvent::Submit { .. } => {
                 panic!("expected a ranking event")
             }
         }

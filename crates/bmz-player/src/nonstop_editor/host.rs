@@ -764,7 +764,7 @@ mod tests {
 
         let options =
             PlaySessionOptions { autoplay: true, sample_rate: 48_000, ..Default::default() };
-        let loaded = load_nonstop_mix(&db, &trial, &options, |_, _| {})
+        let loaded = load_nonstop_mix(&db, &trial, &options, |_, _| {}, || false)
             .expect("the cut-out set loads through the real path");
         assert!(loaded.play.compiled.chart.total_notes > 0);
         assert!(loaded.play.compiled.warnings.is_empty());

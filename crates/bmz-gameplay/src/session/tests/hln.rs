@@ -20,6 +20,7 @@ fn early_hln_changes_body_timer_and_sound_before_the_gauge_starts() {
     chart.lane_notes[lane][0].time = chart.long_notes[0].start_time;
     chart.lane_notes[lane][1].time = chart.long_notes[0].end_time;
     let mut session = session_with_autoplay(chart);
+    session.audio_mix.chart_normalization_gain = 1.5;
     session.autoplay = None;
     session.state = PlayState::Playing;
     session.gauge.set_initial_value(50.0);
@@ -41,7 +42,7 @@ fn early_hln_changes_body_timer_and_sound_before_the_gauge_starts() {
         if reactive {
             assert_eq!(
                 session.pending_keysound_volumes,
-                [(NoteId(1), if held { 1.0 } else { 0.0 })]
+                [(NoteId(1), if held { 1.5 } else { 0.0 })]
             );
         }
     }
@@ -161,6 +162,42 @@ fn hln_body_failure_prevents_later_score_and_tail_sound_in_the_same_frame() {
 }
 
 #[test]
+fn hln_body_failure_discards_a_later_press_from_timing_auto_adjust() {
+    let mut chart = hln_chart();
+    let tap = NoteEvent {
+        id: NoteId(3),
+        lane: Lane::Key2,
+        kind: NoteKind::Tap,
+        tick: ChartTick(192),
+        sub_tick: 0,
+        time: TimeUs(1_000_000),
+        sound: None,
+        layered_sounds: Vec::new(),
+        damage: None,
+    };
+    chart.lane_notes[tap.lane.index()].push(tap);
+    chart.total_notes += 1;
+    let mut session = session_with_autoplay(chart);
+    session.autoplay = None;
+    session.state = PlayState::Playing;
+    session.gauge = GaugeState::new(bmz_core::clear::GaugeType::Hard, 160.0, 200);
+    session.input_offset_auto_adjust = Some(InputOffsetAutoAdjustState::default());
+    process_session_input(&mut session, human_press(TimeUs(0)));
+    process_session_input(&mut session, human_release(TimeUs(100_000)));
+    session.gauge.set_initial_value(1.0);
+    let sample = Some(InputOffsetAutoAdjustState { sum_delta_us: 0, count: 1 });
+    assert_eq!(session.input_offset_auto_adjust, sample);
+
+    let press = InputEvent { lane: Lane::Key2, ..human_press(TimeUs(1_002_000)) };
+    let events = process_session_input(&mut session, press);
+
+    assert_eq!(session.judge.core.judged_notes.get(&NoteId(3)), Some(&Judge::PGreat));
+    assert!(events.is_empty());
+    assert_eq!(session.state, PlayState::Failed);
+    assert_eq!(session.input_offset_auto_adjust, sample);
+}
+
+#[test]
 fn hln_failure_is_not_overwritten_by_finish_after_a_long_frame() {
     let mut session = session_with_autoplay(hln_chart());
     session.autoplay = None;
@@ -215,7 +252,6 @@ fn hln_independent_battle_autoplay_matches_primary() {
         replay_judge_rate_percent: 100,
         conditional: Default::default(),
         chart: Arc::clone(&chart),
-        key_mode: chart.metadata.key_mode,
         scored_total_notes: 1,
         judge: JudgeEngine::new(session.base_judge_window),
         base_judge_windows: session.base_judge_windows,
@@ -233,6 +269,7 @@ fn hln_independent_battle_autoplay_matches_primary() {
         lane_key_hold: std::array::from_fn(|_| Default::default()),
         lane_hcn_timer: std::array::from_fn(|_| Default::default()),
         last_hcn_gauge_at: None,
+        lane_hcn_gauge_at: std::array::from_fn(|_| None),
     });
     let mut audio = TestAudio::default();
     at(&mut session, 1_000_000);

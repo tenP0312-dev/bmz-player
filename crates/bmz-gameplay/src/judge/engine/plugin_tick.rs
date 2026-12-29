@@ -68,10 +68,10 @@ fn first_tick_after(rule: &PluginRule, pair: &LongNotePair, after: i64) -> (i64,
 impl JudgeEngine {
     /// 物理的な押下・離しを覚える（Tick の「押している間」の判定に使う）。
     pub(super) fn note_plugin_key(&mut self, input: InputEvent) {
-        if self.plugin.is_none() {
+        if self.core.plugin.rule.is_none() {
             return;
         }
-        let log = &mut self.plugin_key_log[input.lane.index()];
+        let log = &mut self.core.plugin.key_log[input.lane.index()];
         log.push((input.time.0, input.kind == InputKind::Press));
         if log.len() > KEY_LOG_LIMIT {
             log.remove(0);
@@ -79,7 +79,7 @@ impl JudgeEngine {
     }
 
     fn plugin_key_held_at(&self, lane: Lane, time: i64) -> bool {
-        self.plugin_key_log[lane.index()]
+        self.core.plugin.key_log[lane.index()]
             .iter()
             .rev()
             .find(|(at, _)| *at <= time)
@@ -88,7 +88,9 @@ impl JudgeEngine {
 
     /// プラグインの Tick がゲージ（HCN の 200ms ごとの増減）の代わりになっているか。
     pub fn plugin_ticks_replace_hcn(&self) -> bool {
-        self.plugin
+        self.core
+            .plugin
+            .rule
             .as_ref()
             .is_some_and(|rule| rule.wants(EventKind::Tick) && rule.profile().tick_interval_us > 0)
     }
@@ -96,12 +98,12 @@ impl JudgeEngine {
     /// 前に処理した時刻から `now` までの Tick を、時刻の順に渡す。
     pub(super) fn run_plugin_ticks(&mut self, chart: &PlayableChart, now: TimeUs) -> JudgeOutcome {
         let mut outcome = JudgeOutcome::default();
-        if self.plugin_failure.is_some() || !self.plugin_ticks_replace_hcn() {
+        if self.core.plugin.failure.is_some() || !self.plugin_ticks_replace_hcn() {
             return outcome;
         }
-        let Some(rule) = self.plugin.clone() else { return outcome };
-        let previous = self.plugin_tick_through.unwrap_or(now.0);
-        self.plugin_tick_through = Some(now.0.max(previous));
+        let Some(rule) = self.core.plugin.rule.clone() else { return outcome };
+        let previous = self.core.plugin.tick_through.unwrap_or(now.0);
+        self.core.plugin.tick_through = Some(now.0.max(previous));
         if now.0 <= previous {
             return outcome;
         }
@@ -112,9 +114,9 @@ impl JudgeEngine {
             if pair.end_time.0 <= previous || pair.start_time.0 > now.0 {
                 continue;
             }
-            if (!self.judged_notes.contains_key(&pair.start_note_id)
-                && !self.attempted_notes.contains(&pair.start_note_id))
-                || self.plugin_unheld_starts.contains(&pair.start_note_id)
+            if (!self.core.judged_notes.contains_key(&pair.start_note_id)
+                && !self.core.attempted_notes.contains(&pair.start_note_id))
+                || self.core.plugin.unheld_starts.contains(&pair.start_note_id)
             {
                 continue;
             }
@@ -146,7 +148,7 @@ impl JudgeEngine {
                 Ok(response) => response,
                 Err(error) => {
                     super::plugin::record_failure(
-                        &mut self.plugin_failure,
+                        &mut self.core.plugin.failure,
                         rule.id(),
                         "tick",
                         error,
@@ -166,6 +168,7 @@ impl JudgeEngine {
                 None => {
                     if let Some(delta) = response.gauge_delta {
                         outcome.hold_ticks.push(HoldGaugeEvent {
+                            start_note_id: pair.start_note_id,
                             lane,
                             time: TimeUs(at),
                             increase: delta >= 0,
@@ -181,19 +184,19 @@ impl JudgeEngine {
 
     /// 次の Tick の時刻（gameplay スレッドの起床に使う）。
     pub fn plugin_next_tick(&self, chart: &PlayableChart) -> Option<TimeUs> {
-        if self.plugin_failure.is_some() || !self.plugin_ticks_replace_hcn() {
+        if self.core.plugin.failure.is_some() || !self.plugin_ticks_replace_hcn() {
             return None;
         }
-        let rule = self.plugin.as_ref()?;
-        let through = self.plugin_tick_through?;
+        let rule = self.core.plugin.rule.as_ref()?;
+        let through = self.core.plugin.tick_through?;
         chart
             .long_notes
             .iter()
             .filter(|pair| {
                 pair.end_time.0 > through
-                    && !self.plugin_unheld_starts.contains(&pair.start_note_id)
-                    && (self.judged_notes.contains_key(&pair.start_note_id)
-                        || self.attempted_notes.contains(&pair.start_note_id))
+                    && !self.core.plugin.unheld_starts.contains(&pair.start_note_id)
+                    && (self.core.judged_notes.contains_key(&pair.start_note_id)
+                        || self.core.attempted_notes.contains(&pair.start_note_id))
             })
             .map(|pair| TimeUs(first_tick_after(rule, pair, through).1))
             .min()
@@ -206,8 +209,8 @@ impl JudgeEngine {
         chart: &PlayableChart,
         input: InputEvent,
     ) -> Option<JudgeOutcome> {
-        let rule = self.plugin.clone()?;
-        if self.plugin_failure.is_some()
+        let rule = self.core.plugin.rule.clone()?;
+        if self.core.plugin.failure.is_some()
             || !rule.profile().hcn_repress_event
             || !rule.wants(EventKind::Press)
         {
@@ -218,8 +221,8 @@ impl JudgeEngine {
                 && pair.mode.unwrap_or(chart.metadata.long_note_mode) == LongNoteMode::Hcn
                 && pair.start_time <= input.time
                 && input.time < pair.end_time
-                && self.judged_notes.contains_key(&pair.start_note_id)
-                && !self.plugin_unheld_starts.contains(&pair.start_note_id)
+                && self.core.judged_notes.contains_key(&pair.start_note_id)
+                && !self.core.plugin.unheld_starts.contains(&pair.start_note_id)
         })?;
         let mut event = Event::new(EventKind::Press, input.lane, input.time.0);
         event.aux_time_us = pair.start_time.0;
@@ -229,7 +232,7 @@ impl JudgeEngine {
             Ok(response) => response,
             Err(error) => {
                 super::plugin::record_failure(
-                    &mut self.plugin_failure,
+                    &mut self.core.plugin.failure,
                     rule.id(),
                     "hcn_repress",
                     error,
@@ -247,6 +250,7 @@ impl JudgeEngine {
             );
         } else if let Some(delta) = response.gauge_delta {
             outcome.hold_ticks.push(HoldGaugeEvent {
+                start_note_id: pair.start_note_id,
                 lane: input.lane,
                 time: input.time,
                 increase: delta >= 0,

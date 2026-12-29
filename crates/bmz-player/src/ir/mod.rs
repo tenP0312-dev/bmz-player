@@ -1,7 +1,6 @@
 pub mod backfill;
 pub mod bms_ir;
 pub mod bmz_official;
-pub mod bokutachi;
 pub mod client_hash;
 pub mod course_payload;
 pub mod credentials;
@@ -9,6 +8,8 @@ pub mod device_key;
 pub mod download;
 pub(crate) mod http_error;
 pub use http_error::IrModerationCode;
+#[cfg(test)]
+pub(crate) use http_error::http_response_error_without_body;
 pub(crate) mod folder_privacy;
 pub mod kaleid;
 pub(crate) mod login_rejection;
@@ -25,5 +26,7 @@ pub(crate) mod score_accepted;
 pub mod secret_store;
 pub mod sync;
 pub mod table;
+#[cfg(test)]
+pub(crate) mod test_http;
 pub(crate) mod token_exchange;
 pub mod types;

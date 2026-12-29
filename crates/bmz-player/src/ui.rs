@@ -15,7 +15,8 @@ use bmz_core::lane::KeyMode;
 use bmz_gameplay::input::backend::{DeviceId, PhysicalControl};
 use bmz_gameplay::rule::RuleMode;
 use bmz_render::skin::{
-    SkinDocument, SkinFilepathDef, SkinOffsetDef, SkinPropertyDef, SkinPropertyLabels,
+    NotesOffsetCenter, SkinDocument, SkinFilepathDef, SkinNumberDef, SkinNumericConfig,
+    SkinOffsetDef, SkinPropertyDef, SkinPropertyLabels,
 };
 use bmz_render::skin_offset::SKIN_OFFSET_BAR_LINE;
 use bmz_render::ui::EguiFrame;
@@ -32,6 +33,7 @@ use crate::config::app_config::{
 use crate::config::app_settings_registry::AppSettingsEntryId;
 use crate::config::key_config::{CaptureRejection, CapturedKey, KeyButton};
 use crate::config::play::{TARGET_GREEN_NUMBER_MAX, TARGET_GREEN_NUMBER_MIN};
+use crate::config::profile_config::IrProviderRoleConfig;
 use crate::config::profile_config::{
     AssistLongNoteMode, AssistMineMode, AssistScrollMode, BgaExpandConfig, BgaModeConfig,
     BottomShiftableGaugeConfig, CLASSIC_HISPEED_STEP_MIN, DifficultyDisplay,
@@ -39,15 +41,16 @@ use crate::config::profile_config::{
     FastSlowDisplayScope, GaugeAutoShiftConfig, GaugeTypeConfig, GhostTargetConfig,
     HISPEED_CHANGE_RATIO_MAX, HISPEED_CHANGE_RATIO_MIN, HISPEED_CHANGE_RATIO_UNIT,
     HISPEED_STEP_MAX, HispeedChangeTypeConfig, HispeedConfigPreset, HsFixConfig, IrConfig,
-    IrCredentialStoreConfig, IrProviderConfig, IrProviderRoleConfig, IrSendPolicyConfig,
-    JudgeAlgorithmConfig, ProfileConfig, RELEASE_BOUNCE_MS_MAX, RandomOptionConfig, ReplaySlotRule,
-    SelectButtonAction, SkinConfig, SkinHistoryEntryConfig, SkinOffsetConfig, TargetOptionConfig,
+    IrCredentialStoreConfig, IrProviderConfig, IrSendPolicyConfig, JudgeAlgorithmConfig,
+    ProfileConfig, RELEASE_BOUNCE_MS_MAX, RandomOptionConfig, ReplaySlotRule, SelectButtonAction,
+    SkinConfig, SkinHistoryEntryConfig, SkinOffsetConfig, SkinSlot, TargetOptionConfig,
     normalize_classic_hispeed_step, normalized_ir_base_url,
 };
 use crate::config::settings_catalog::SettingsHeading;
 use crate::config::settings_registry::SettingsEntryId;
 use crate::distribution::{Distribution, DistributionKind, PackageDataLocation, UpdateMethod};
 use crate::i18n::{AppLocale, FluentArgs, Localizer};
+use crate::ir::provider_key::sync_ir_provider_roles;
 use crate::ln_policy::LnPolicySetting;
 use crate::logging::{LogBuffer, LogEntry, LogLevel as TracingLogLevel};
 use crate::paths::AppPaths;
@@ -108,6 +111,8 @@ mod auxiliary_window;
 mod course_editor;
 mod course_form;
 mod nonstop_editor;
+mod play_mode_copy;
+mod play_mode_tab;
 mod profile_panel;
 mod select_course_builder;
 mod settings_info;
@@ -126,6 +131,7 @@ use auxiliary_update::*;
 use auxiliary_window::*;
 use course_editor::*;
 use nonstop_editor::build_nonstop_editor_page;
+use play_mode_tab::PlayModeTab;
 use profile_panel::*;
 use select_course_builder::*;
 use settings_info::*;
@@ -138,11 +144,18 @@ pub(crate) use skin_panel::{
 };
 
 mod arena_panel;
+mod bmsir_arena_panel;
 pub(crate) mod chart_tools;
 mod delete_score_dialog;
 mod download_task_list;
 mod downloads;
 mod fonts;
+pub(crate) use arena_panel::{
+    ArenaHealth, ArenaJoinedView, ArenaPanelState, ArenaRoomView, ArenaSeatView, ArenaUiAction,
+    ArenaUiView,
+};
+pub(crate) use frame::ImportDeleteRequest;
+mod frame;
 mod ir_manual_ui;
 mod ir_site_state;
 mod ir_state;
@@ -153,12 +166,19 @@ mod runtime;
 mod song_merge;
 mod widgets;
 
-use arena_panel::*;
 use auxiliary_arena::*;
+use bmsir_arena_panel::*;
 use delete_score_dialog::*;
 pub use delete_score_dialog::{
     DeleteScoreBucketSummary, DeleteScoreDialogAction, DeleteScoreDialogState,
     DeleteScoreScopeChoice,
+};
+pub(crate) use frame::EguiChartTools;
+pub use frame::{
+    EguiDeviceActions, EguiDeviceStatus, EguiImportActions, EguiLibraryActions, EguiLibraryInput,
+    EguiOutput, EguiOverlayInput, EguiResultInput, EguiRunContext, EguiSceneActions,
+    EguiSelectInput, EguiSettingsActions, EguiSettingsInput, RemovalAction, SkinConfigAction,
+    SongRescan,
 };
 use ir_manual_ui::*;
 pub(crate) use ir_state::register_error_text;
@@ -168,10 +188,10 @@ use model::*;
 pub use model::{
     COURSE_EDITOR_CHART_LIMIT, ChartTitles, CourseEditorAction, CourseEditorChart,
     CourseEditorData, CourseEditorResult, DebugInfo, DownloadUiCommand, EguiKeyConfigAction,
-    EguiKeyConfigInput, EguiKeyConfigSlot, EguiLayer, EguiOutput, EguiRunContext,
-    ProfileManagerAction, SceneSkinDefs, SelectCourseBuilderAction, SelectCourseBuilderData,
-    SkinCandidate, SkinCandidateOrigin, SkinCatalog, SkinConfigMeta, SkinLoadErrorMeta,
-    SkinReloadRequest, SoftKeyboardPanel, SongScanRequest, UpdateDialog, UpdateDialogAction,
+    EguiKeyConfigInput, EguiKeyConfigSlot, EguiLayer, ProfileManagerAction, SceneSkinDefs,
+    SelectCourseBuilderAction, SelectCourseBuilderData, SkinCandidate, SkinCandidateOrigin,
+    SkinCatalog, SkinConfigMeta, SkinLoadErrorMeta, SkinReloadRequest, SoftKeyboardPanel,
+    SongScanRequest, UpdateDialog, UpdateDialogAction,
 };
 use runtime::AudioDevicePickerState;
 pub use runtime::MenuEscape;

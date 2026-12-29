@@ -7,30 +7,28 @@ pub(in crate::lua) fn infer_gauge_type_imageset_ref(
     function: &Function,
     main_state_probe: &Arc<Mutex<MainStateProbe>>,
 ) -> Option<i32> {
-    // beatoraja gauge ids 0..=8.
-    for gauge_type in 0..=8 {
-        main_state_probe.lock().ok()?.begin_gauge_type_recording_with_value(gauge_type);
+    for id in 0..=8 {
+        main_state_probe.lock().ok()?.begin_gauge_type_call_recording(id);
         let result = function.call::<Value>(()).ok();
-        let reads_only_gauge_type = {
-            let mut probe = main_state_probe.lock().ok()?;
-            let only = probe.gauge_type_calls > 0
-                && probe.number_calls.is_empty()
-                && probe.option_calls.is_empty()
-                && probe.timer_calls.is_empty()
-                && probe.event_index_calls.is_empty();
-            probe.end_recording();
-            only
-        };
-        let returns_gauge_type = match result? {
-            Value::Integer(value) => value == i64::from(gauge_type),
-            Value::Number(value) => value == f64::from(gauge_type),
-            _ => false,
-        };
-        if !reads_only_gauge_type || !returns_gauge_type {
+        main_state_probe.lock().ok()?.finish_gauge_sample()?;
+        if !matches!(result, Some(Value::Integer(n)) if n == i64::from(id)) {
             return None;
         }
     }
     Some(SKIN_REF_PLAY_GAUGE_TYPE)
+}
+
+pub(in crate::lua) fn matches_text_sample(
+    function: &Function,
+    main_state_probe: &Arc<Mutex<MainStateProbe>>,
+    texts: BTreeMap<i32, String>,
+    expected: &str,
+) -> Option<()> {
+    main_state_probe.lock().ok()?.begin_text_recording_with_values(texts);
+    let result = function.call::<Value>(()).ok();
+    main_state_probe.lock().ok()?.finish_sample()?;
+    matches!(result, Some(Value::String(s)) if s.as_bytes().as_ref() == expected.as_bytes())
+        .then_some(())
 }
 
 pub(in crate::lua) fn infer_main_state_text_ref(
@@ -54,6 +52,14 @@ pub(in crate::lua) fn infer_main_state_text_ref(
     let Value::String(text) = result? else {
         return None;
     };
+    for sample in ["", "A longer title ★123"] {
+        matches_text_sample(
+            function,
+            main_state_probe,
+            BTreeMap::from([(id, sample.into())]),
+            sample,
+        )?;
+    }
     (!other_state && text.to_string_lossy() == format!("Text{id}")).then_some(id)
 }
 
@@ -75,6 +81,12 @@ pub(in crate::lua) fn infer_text_concat_expr(
     let Value::String(text) = result? else {
         return None;
     };
+    matches_text_sample(
+        function,
+        main_state_probe,
+        BTreeMap::from([(1001, "★ Satellite".into()), (1002, "sl123".into())]),
+        "★ Satellite sl123",
+    )?;
     (text.to_string_lossy() == "Text1001 Text1002").then(|| "bmz:text_concat:1001:1002".to_string())
 }
 
@@ -581,7 +593,12 @@ pub(in crate::lua) fn infer_result_score_draw(
         }
         id if luxe_flat_nearest_rank_destination(id).is_some() => {
             let (grade, sign) = luxe_flat_nearest_rank_destination(id)?;
-            Some(format!("nearest_rank({grade},{sign})"))
+            if verify_nearest_rank_draw(function, main_state_probe, Some(grade), sign) {
+                Some(format!("nearest_rank({grade},{sign})"))
+            } else {
+                verify_nearest_rank_draw(function, main_state_probe, None, sign)
+                    .then(|| format!("nearest_rank_sign({sign})"))
+            }
         }
         "diff_plus" => verify_nearest_rank_draw(function, main_state_probe, None, "plus")
             .then(|| "nearest_rank_sign(plus)".to_string()),

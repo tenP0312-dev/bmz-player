@@ -61,8 +61,15 @@ fn import(
         import_lr2_scores_with_device_type(source, kind, library, db, 1_700_000_100, device)
             .unwrap()
     } else {
-        import_beatoraja_scores_with_device_type(source, kind, library, db, 1_700_000_100, device)
-            .unwrap()
+        import_beatoraja_scores_with_device_type(
+            source,
+            kind,
+            library,
+            db,
+            1_700_000_100,
+            ImportDevice::Replace(device),
+        )
+        .unwrap()
     }
 }
 
@@ -217,7 +224,8 @@ fn reimport_repairs_v33_import_without_inventing_missing_bp_during_migration() {
     // Remove later columns and indices to construct the actual pre-v34 schema.
     db.conn_mut()
         .execute_batch(
-            "DROP TABLE imported_player_stats;
+            "DROP TRIGGER remove_import_contribution;
+             DROP TABLE imported_player_stats;
              DROP TABLE score_kaleid_plays;
              DROP INDEX idx_score_history_device_best;
         ALTER TABLE score_history DROP COLUMN normal_best_eligible;
@@ -226,7 +234,7 @@ fn reimport_repairs_v33_import_without_inventing_missing_bp_during_migration() {
         )
         .unwrap();
     let before = metadata(&db);
-    run_migrations(db.conn_mut(), SCORE_MIGRATIONS).unwrap();
+    replay_legacy_score_migrations(db.conn_mut()).unwrap();
     assert_eq!(
         db.conn()
             .query_row("SELECT normal_best_eligible FROM score_history", [], |r| r.get::<_, i64>(0))

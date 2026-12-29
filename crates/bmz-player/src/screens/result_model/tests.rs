@@ -19,7 +19,7 @@ fn result_summary_uses_play_and_storage_values() {
     let stored = stored_result();
     let chart = chart();
 
-    let summary = ResultSummary::from_play_result(&result, &stored, &chart);
+    let summary = ResultSummary::from_play_result(&result, &stored, &chart, 75);
 
     assert_eq!(summary.arrange, "NORMAL");
     assert_eq!(summary.arrange_2p, "NORMAL");
@@ -50,10 +50,46 @@ fn failed_result_summary_uses_record_bp_and_cb() {
     let stored = stored_result();
     let chart = chart();
 
-    let summary = ResultSummary::from_play_result(&result, &stored, &chart);
+    let summary = ResultSummary::from_play_result(&result, &stored, &chart, 75);
 
     assert_eq!(summary.bp, chart.total_notes);
     assert_eq!(summary.cb, chart.total_notes);
+}
+
+#[test]
+fn result_lane_scores_only_include_the_input_lanes() {
+    use bmz_core::key_mode::{KeyTransformation, PlayKeyModes, SourceKeyMode};
+    use bmz_core::lane::KeyMode;
+
+    for (source, change, expected) in [
+        (SourceKeyMode::K5, KeyTransformation::OpponentBattle, KeyMode::K5),
+        (SourceKeyMode::K7, KeyTransformation::OpponentBattle, KeyMode::K7),
+        (SourceKeyMode::K24, KeyTransformation::OpponentBattle, KeyMode::K24),
+        (SourceKeyMode::K7, KeyTransformation::DoubleBattle { auto_scratch: false }, KeyMode::K14),
+        (
+            SourceKeyMode::K7,
+            KeyTransformation::SevenToNine { keep_seven_key_rules: true },
+            KeyMode::K9,
+        ),
+        (SourceKeyMode::K14, KeyTransformation::Native, KeyMode::K14),
+    ] {
+        let mut chart = chart();
+        chart.metadata.key_modes = PlayKeyModes::try_new(source, change).unwrap();
+        let details = ResultLaneDetails::new(
+            &chart,
+            &play_result(),
+            &Default::default(),
+            &[false; bmz_core::lane::LANE_COUNT],
+        );
+        let scores = details.skin_scores();
+        for lane in Lane::ALL {
+            assert_eq!(
+                scores[lane.index()].is_some(),
+                expected.active_lanes().contains(&lane),
+                "{source:?} {change:?} {lane:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -113,7 +149,6 @@ fn lane_details_count_missed_cn_end_but_ignore_auto_scratch() {
         &chart,
         &result,
         &Default::default(),
-        KeyMode::K7,
         &Lane::ALL.map(|lane| lane == Lane::Scratch),
     );
     let key = details.lanes[Lane::Key2.index()].score;
@@ -150,7 +185,7 @@ fn result_summary_keeps_effective_long_note_state() {
         sound: None,
     });
 
-    let summary = ResultSummary::from_play_result(&result, &stored, &chart);
+    let summary = ResultSummary::from_play_result(&result, &stored, &chart, 75);
 
     assert!(summary.has_long_notes);
     assert_eq!(summary.long_note_mode, LongNoteMode::Hcn);
@@ -738,6 +773,31 @@ fn terminal_gauges_trim_audio_samples_past_the_scoring_cutoff() {
             assert_eq!(&points[4..], &[(1980, gauge.value), (2000, 0.0), (2500, 0.0)]);
         }
     }
+}
+
+#[test]
+fn oversized_charts_keep_timing_and_terminal_gauge_without_duration_sized_graphs() {
+    let mut chart = chart();
+    chart.end_time = TimeUs(bmz_render::chart_graph::MAX_GRAPH_DURATION_US);
+    assert_eq!(bmz_render::chart_graph::note_graph_seconds(&chart), 86_401);
+    chart.end_time = TimeUs(i64::MAX);
+    chart.lane_notes[Lane::Key1.index()] = vec![note(1, 0), note(2, i64::MAX)];
+    assert_eq!(bmz_render::chart_graph::note_graph_seconds(&chart), 0);
+    let judgements = HashMap::from([(NoteId(1), detail(Judge::Great, 5_000))]);
+    let mut graphs = PlayNoteGraphs::default();
+    let mut tracker = PlayJudgeGraphTracker::new(&chart, &judgements, &graphs);
+    tracker.publish(Duration::ZERO, &mut graphs);
+    let stopped = gauge_with(&[(GaugeType::Normal, 66.0)]);
+    let mut collector = ResultGraphCollector::for_runtime(&chart);
+    collector.record_terminal_gauges(&stopped, TimeUs(1_230_000));
+    let graph = collector.snapshot_for_result_parts(&chart, &judgements, Some(&stopped));
+    assert_eq!(points_of(&graph, GaugeType::Normal), vec![(1230, 66.0)]);
+    assert!(graph.note_graph_buckets.is_empty());
+    assert!(graph.judge_graph_density.is_empty());
+    assert!(graph.judge_graph_buckets.is_empty());
+    assert!(graph.early_late_graph_buckets.is_empty());
+    assert_eq!(graph.timing_points.len(), 1);
+    assert_eq!(graphs.timing_stats, graph.timing_metrics.stats);
 }
 
 #[test]

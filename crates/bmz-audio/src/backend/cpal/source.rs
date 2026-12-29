@@ -130,6 +130,21 @@ impl CpalSharedOutput {
         self.inner.source_reaper.wake();
     }
 
+    /// Coalesce UI edits independently of the bounded audio source queue.
+    pub fn set_mixer(&self, mut settings: bmz_core::audio_mixer::MixerSettings) {
+        settings.normalize();
+        // This Rc-owned handle is the only writer. Keep allocations and drops
+        // outside the lock that the callback tries at the start of each buffer.
+        let previous = match self.inner.output_commands.lock() {
+            Ok(commands) => commands.mixer.settings,
+            Err(_) => return,
+        };
+        let mut update = crate::effects::MixerUpdate::new(self.sample_rate(), previous, settings);
+        if let Ok(mut commands) = self.inner.output_commands.lock() {
+            commands.mixer.publish(&mut update);
+        }
+    }
+
     pub fn add_source(&self, engine: SharedAudioEngine) -> CpalOutputSource {
         self.add_source_with_kind(engine, CpalOutputSourceKind::Other)
     }
@@ -166,7 +181,11 @@ impl CpalSharedOutput {
         handle: AudioEngineHandle,
         kind: CpalOutputSourceKind,
     ) -> CpalCommandedOutputSource {
-        handle.set_output_sample_rate(self.inner.sample_rate);
+        if kind == CpalOutputSourceKind::System {
+            handle.set_system_output_sample_rate(self.inner.sample_rate);
+        } else {
+            handle.set_output_sample_rate(self.inner.sample_rate);
+        }
         let id = self.inner.next_source_id.fetch_add(1, Ordering::Relaxed);
         push_output_command(
             &self.inner.output_commands,

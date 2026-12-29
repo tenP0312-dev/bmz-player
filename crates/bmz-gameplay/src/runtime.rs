@@ -59,14 +59,14 @@ impl GameplayRuntime {
         if let Some(time) = crate::session::conditional::next_evaluation(session) {
             consider(time.0);
         }
-        for &lane in session.chart.metadata.key_mode.active_lanes() {
-            let state = &session.judge.lanes[lane.index()];
+        for &lane in session.chart.layout_key_mode().active_lanes() {
+            let state = &session.judge.core.lanes[lane.index()];
             if let Some(note) = session.chart.notes_for_lane(lane).get(state.next_note_index) {
                 consider(note.time.0.saturating_add(delay));
                 consider(
                     note.time
                         .0
-                        .saturating_add(session.judge.windows.bad_slow_us)
+                        .saturating_add(session.judge.core.windows.bad_slow_us)
                         .saturating_add(1)
                         .saturating_add(delay),
                 );
@@ -74,7 +74,7 @@ impl GameplayRuntime {
                     consider(miss.0.saturating_add(delay));
                 }
             }
-            if let Some(long) = state.active_long {
+            for long in session.judge.core.active_longs(lane) {
                 consider(
                     session.chart.long_notes[long.pair_index].end_time.0.saturating_add(delay),
                 );
@@ -105,7 +105,7 @@ impl GameplayRuntime {
         }
         if let Some(lanes) = crate::session::scheduled_keysound_lanes(session) {
             // Judgement can already be past a note whose auto keysound is still due.
-            for &lane in session.chart.metadata.key_mode.active_lanes() {
+            for &lane in session.chart.layout_key_mode().active_lanes() {
                 let next = session.auto_keysound_scheduler.next_note_index[lane.index()];
                 if lanes[lane.index()]
                     && let Some(note) = session.chart.notes_for_lane(lane).get(next)

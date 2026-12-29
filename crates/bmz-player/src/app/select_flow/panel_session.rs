@@ -30,6 +30,7 @@ const TAP_DURATION: Duration = Duration::from_millis(200);
 pub(super) struct OptionPanelSession {
     pub panel: u8,
     pinned: bool,
+    pub(super) opened_by_click: bool,
     e1: bool,
     e2: bool,
     opened_at: Option<DeviceTimestamp>,
@@ -42,9 +43,15 @@ struct PanelRelease {
 }
 
 impl OptionPanelSession {
+    pub(super) fn can_close_on_escape(&self) -> bool {
+        // A released E1 may still be waiting for its debounce deadline.
+        self.panel != 0 && (self.opened_by_click || self.pinned || self.pending_release.is_some())
+    }
+
     pub(super) fn toggle_lr2_panel(&mut self, panel: u8, current_panel: u8, e1: bool, e2: bool) {
         self.cancel(e1, e2);
         self.panel = if current_panel == panel { 0 } else { panel };
+        self.opened_by_click = self.panel != 0;
     }
 
     pub(super) fn lr2_panel_for_holds(&mut self, e1: bool, e2: bool) -> u8 {
@@ -156,6 +163,12 @@ impl OptionPanelSession {
         }
     }
 
+    fn close(&mut self, e1: bool, e2: bool) {
+        // Closing the panel ends the gesture, but a bouncing E1 contact must
+        // still count as part of the same press until its release settles.
+        *self = Self { e1, e2, pending_release: self.pending_release.take(), ..Default::default() };
+    }
+
     fn cancel(&mut self, e1: bool, e2: bool) {
         *self = Self { e1, e2, ..Default::default() };
     }
@@ -210,11 +223,16 @@ impl WinitApp {
         self.update_select_option_panel();
     }
 
+    pub(super) fn close_select_option_panel(&mut self) {
+        self.select.option_session.close(self.input.start_held, self.input.select_held);
+        self.update_select_option_panel();
+    }
+
     pub(super) fn cancel_select_option_session(&mut self) {
         self.select.option_session.cancel(self.input.start_held, self.input.select_held);
         self.save_detail_options_if_dirty();
         self.select.select_option_panel = 0;
-        self.select.option_panel_off_started_at = [None; 6];
+        self.select.option_panel_off_started_at = [None; 7];
         self.reset_detail_options_input();
     }
 
@@ -236,6 +254,36 @@ mod tests {
     }
 
     #[test]
+    fn clicked_seventh_panel_closes_reopens_and_yields_to_holds() {
+        let mut session = OptionPanelSession::default();
+        let now = Instant::now();
+        let mut panel = 0;
+        let mut on = now;
+        let mut off = [None; 7];
+        let mut exit_hold = Some(now);
+        for (step, expected) in [(0, 7), (1, 0), (2, 7)] {
+            session.toggle_lr2_panel(7, panel, false, false);
+            let next = session.lr2_panel_for_holds(false, false);
+            assert_eq!(next, expected);
+            assert_eq!(session.opened_by_click, expected == 7);
+            let at = now + Duration::from_millis(step);
+            assert!(transition_select_option_panel(
+                &mut panel,
+                &mut on,
+                &mut off,
+                &mut exit_hold,
+                next,
+                at,
+            ));
+            assert_eq!(off[6], (expected == 0).then_some(at));
+            assert!(exit_hold.is_none());
+        }
+        assert_eq!(session.lr2_panel_for_holds(true, false), 1);
+        assert!(!session.opened_by_click);
+        assert_eq!(session.lr2_panel_for_holds(false, false), 0);
+    }
+
+    #[test]
     fn lr2_mouse_panel_survives_keyboard_and_gamepad_option_edges_without_restarting_timer() {
         let keys =
             SceneInputResolver::from_profile(&crate::config::play_input::default_profile_input());
@@ -244,7 +292,7 @@ mod tests {
         let now = Instant::now();
         let mut panel = 0;
         let mut on = now;
-        let mut off = [None; 6];
+        let mut off = [None; 7];
         let mut exit_hold = Some(now);
         session.toggle_lr2_panel(1, panel, false, false);
         assert!(transition_select_option_panel(
@@ -285,7 +333,7 @@ mod tests {
                 ));
                 assert_eq!(panel, 1, "option input must still reach panel 1");
                 assert_eq!(on, now);
-                assert_eq!(off, [None; 6]);
+                assert_eq!(off, [None; 7]);
             }
         }
         session.toggle_lr2_panel(1, panel, false, false);
@@ -346,7 +394,7 @@ mod tests {
                 }
                 let mut panel = 0;
                 let mut on = base;
-                let mut off = [None; 6];
+                let mut off = [None; 7];
                 assert!(transition_select_option_panel(
                     &mut panel,
                     &mut on,

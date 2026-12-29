@@ -4,10 +4,9 @@ use bmz_audio::engine::AudioEngine;
 use bmz_audio::ffmpeg_loader::FfmpegSampleLoader;
 use bmz_audio::loader::{
     LoadedSampleReport, ParallelSampleDecode, SampleLoader, load_chart_samples,
-    load_chart_samples_parallel_with_progress,
 };
 use bmz_audio::loudness::{
-    LoudnessAnalysis, analyze_chart_loudness, play_normalization_gain_for_analysis_with_output_gain,
+    LoudnessAnalysis, analyze_chart_loudness, play_normalization_gain_for_analysis,
 };
 #[cfg(test)]
 use bmz_chart::import::import_bms_chart;
@@ -18,6 +17,8 @@ use bmz_chart::model::{
 use bmz_chart::start_margin::apply_start_note_margin;
 use bmz_core::clear::GaugeType;
 use bmz_core::ids::NoteId;
+use bmz_core::key_mode::{KeyTransformation, PlayKeyModes};
+use bmz_core::key_mode::{RuleKeyMode, SourceKeyMode};
 use bmz_core::lane::{KeyMode, LANE_COUNT, Lane};
 use bmz_core::time::TimeUs;
 use bmz_gameplay::autoplay::AutoplayController;
@@ -45,9 +46,9 @@ use bmz_gameplay::session::{
 use std::sync::Arc;
 
 use crate::config::play::{
-    audio_mix_from_profile, bottom_shiftable_gauge_from_config, chart_normalization_output_gain,
-    gauge_auto_shift_from_config, gauge_type_from_config, input_bounce_config_from_profile,
-    lane_binding_for_chart_with_slots, lane_unit_to_f32, play_offsets_from_profile_for_mode,
+    audio_mix_from_profile, bottom_shiftable_gauge_from_config, gauge_auto_shift_from_config,
+    gauge_type_from_config, input_bounce_config_from_profile, lane_binding_for_chart_with_slots,
+    lane_unit_to_f32, play_offsets_from_profile_for_mode,
 };
 #[cfg(test)]
 use crate::config::profile_config::LaneEffectConfig;
@@ -71,17 +72,43 @@ use crate::select_options::{
 use crate::skin_loader::play_skin_selection_for_session;
 use crate::storage::library_db::ChartNormalizationAnalysis;
 use crate::storage::library_db::LibraryDatabase;
+use crate::storage::replay::{BeatorajaReplayLayout, RecordedBmzModifiers};
 use crate::storage::score_db::ScoreKey;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SRandomScheme {
-    /// beatoraja `SRAN_THRESHOLD`: repeats of 40 ms or less are avoided.
+    /// BMZ's historical 40 ms correction, including its microsecond clock.
     Legacy40MsV1,
+    /// Imported per-note shuffles use Java's integer millisecond clock,
+    /// visible-note history and source/destination lane order.
+    BeatorajaV1,
     #[default]
     Lm120HzV1,
     /// LR2: no interval threshold; only simultaneous notes and held long notes
     /// keep a lane busy.
     NoThresholdV1,
+    /// OpenLR2's own placement (the S-RANDOM loop of `ParseBmsFile`), run by the chart loader
+    /// from the replay's LR2 seed. The side is not arranged by BMZ: this value only records
+    /// where its lanes came from, so a replay or a retry can ask for the same placement.
+    OpenLr2V1,
+}
+
+/// Whether a play takes OpenLR2's own S-RANDOM placement under the LR2 rule.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Lr2PlacementMode {
+    /// A fresh play: every S-RANDOM side that can be placed as OpenLR2 does is, whatever the
+    /// profile's S-RANDOM correction says. A side that cannot be keeps the correction's scheme.
+    Auto,
+    /// Only the sides whose recorded scheme is [`SRandomScheme::OpenLr2V1`] are placed;
+    /// the others keep the scheme they were recorded with. The default, so that nothing
+    /// that is not a fresh play changes.
+    #[default]
+    Recorded,
+    /// The arrangement was copied from another play (a battle target): a recorded
+    /// [`SRandomScheme::OpenLr2V1`] asks for the placement as in `Recorded`, but a play that
+    /// cannot take it (a mirrored copy, another rule, a chart OpenLR2 cannot place) falls back
+    /// to BMZ's own S-RANDOM with a warning instead of failing to start.
+    Copied,
 }
 
 #[derive(Debug)]
@@ -97,14 +124,18 @@ impl std::error::Error for UnsupportedSRandomScheme {}
 
 impl SRandomScheme {
     pub const LEGACY_40MS_V1: &'static str = "legacy_40ms_v1";
+    pub const BEATORAJA_V1: &'static str = "beatoraja_v1";
     pub const LM_120HZ_V1: &'static str = "lm_120hz_v1";
     pub const NO_THRESHOLD_V1: &'static str = "no_threshold_v1";
+    pub const OPENLR2_V1: &'static str = "openlr2_v1";
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Legacy40MsV1 => Self::LEGACY_40MS_V1,
+            Self::BeatorajaV1 => Self::BEATORAJA_V1,
             Self::Lm120HzV1 => Self::LM_120HZ_V1,
             Self::NoThresholdV1 => Self::NO_THRESHOLD_V1,
+            Self::OpenLr2V1 => Self::OPENLR2_V1,
         }
     }
 
@@ -120,8 +151,10 @@ impl SRandomScheme {
     pub fn from_persistent_str(value: &str) -> Result<Self> {
         match value {
             Self::LEGACY_40MS_V1 => Ok(Self::Legacy40MsV1),
+            Self::BEATORAJA_V1 => Ok(Self::BeatorajaV1),
             Self::LM_120HZ_V1 => Ok(Self::Lm120HzV1),
             Self::NO_THRESHOLD_V1 => Ok(Self::NoThresholdV1),
+            Self::OPENLR2_V1 => Ok(Self::OpenLr2V1),
             _ => bail!(UnsupportedSRandomScheme(value.to_owned())),
         }
     }
@@ -175,11 +208,6 @@ pub struct PlaySessionOptions {
     pub ready_first_notes: bool,
     /// Profile volumes and normalization switch when the load was requested. Only logged.
     pub load_audio_mix: Option<bmz_gameplay::session::PlayAudioMix>,
-    /// Profile slot for per-key presentation settings and bindings; `None` uses
-    /// the played chart mode. G-BATTLE passes the source 5K/7K mode while the
-    /// chart is expanded to 10K/14K. D-BATTLE ignores this override and always
-    /// uses the 10K/14K slot, because the player plays both sides.
-    pub play_config_key_mode: Option<KeyMode>,
     /// The authoritative launch mode. Practice-specific runtime state is
     /// derived from this value instead of being configured independently.
     pub session_mode: SessionMode,
@@ -190,6 +218,8 @@ pub struct PlaySessionOptions {
     pub seven_to_nine_pattern: SevenToNinePattern,
     pub seven_to_nine_type: SevenToNineType,
     pub seven_to_nine_rule_mode: SevenToNineRuleMode,
+    /// Imported placements differ from native BMZ scratch handling.
+    pub beatoraja_replay_layout: Option<BeatorajaReplayLayout>,
     /// Explicitly disables score/lamp/replay/IR persistence without presenting
     /// the session as practice or autoplay.
     pub score_save_disabled: bool,
@@ -203,6 +233,7 @@ pub struct PlaySessionOptions {
     pub freq_semitones: i8,
     pub freq_audio_mode: bmz_core::freq::FreqAudioMode,
     pub assist: AssistOptionConfig,
+    pub bmz_modifier_seed: Option<i64>,
     /// 譜面変換時に確定した実効 assist。preload 後に内部で設定する。
     pub assist_runtime: AssistRuntime,
     pub replay_player: Option<ReplayPlayer>,
@@ -212,6 +243,10 @@ pub struct PlaySessionOptions {
     /// opponent chart and gameplay advances this replay without taking over
     /// the primary input lanes.
     pub battle_opponent: Option<BattleOpponentOptions>,
+    /// A local MYBEST can retain both DP lane seeds but lack the original LR2 branch seed.
+    pub battle_uses_stored_flip_seeds: bool,
+    /// An IR opponent with no usable seed cannot fall back to autoplay.
+    pub require_battle_ghost: bool,
     /// Preload-only output consumed by `build_game_session*`.
     pub opponent_chart: Option<Arc<PlayableChart>>,
     pub sample_rate: u32,
@@ -249,13 +284,20 @@ pub struct PlaySessionOptions {
     pub lr2_seed: Option<u32>,
     /// Reflect the copied layout after resolving the LR2 branch and lane sequence.
     pub mirror_lr2_arrangement: bool,
+    /// Whether this play takes OpenLR2's S-RANDOM placement by itself (a fresh play) or only
+    /// where the recorded scheme asks for it.
+    pub lr2_placement: Lr2PlacementMode,
     /// Recorded `#RANDOM` decisions, in source order, for exact replay.
     pub bms_random_choices: Option<Vec<i32>>,
     /// Recorded `#SWITCH` decisions, in source order, for exact replay.
     pub bms_switch_choices: Option<Vec<u64>>,
     pub arrange_pattern: Option<Vec<u8>>,
+    /// Reject a missing replay layout instead of drawing a new seed after LR2 resolution.
+    pub require_recorded_arrangement: bool,
     /// Use the previously applied layout while still resolving the chart's branches.
     pub reuse_applied_arrangement: bool,
+    /// Reproduce the source reader used by the recording, including its clock and layout.
+    pub lr2_read_version: bmz_chart::import::Lr2ReadVersion,
     /// When set, overrides the gauge's starting value.  Used to carry the
     /// gauge between charts during a course.
     pub initial_gauge_value: Option<f32>,
@@ -269,6 +311,8 @@ pub struct PlaySessionOptions {
     /// `NoGood` zeroes the good window, `NoGreat` zeroes great and good
     /// windows; the next judge band kicks in immediately.
     pub judge_constraint: bmz_core::course::CourseJudgeConstraint,
+    /// Suppress the second setting only when it would change the shared PMS table.
+    pub course_blocks_pms_second: bool,
     /// Course speed constraint. `NoSpeed` overrides the session-only lane
     /// presentation while preserving the player's saved lane settings.
     pub speed_constraint: bmz_core::course::CourseSpeedConstraint,
@@ -289,6 +333,7 @@ pub struct PlaySessionOptions {
 
 #[derive(Debug, Clone)]
 pub struct BattleOpponentOptions {
+    pub bmz_chart_modifiers: Option<RecordedBmzModifiers>,
     pub ghost: Option<std::sync::Arc<[bmz_core::judge::Judge]>>,
     pub replay_player: Option<ReplayPlayer>,
     pub replay_judge_rate_percent: u16,
@@ -310,13 +355,26 @@ pub struct BattleOpponentOptions {
     pub s_random_scheme: SRandomScheme,
     pub s_random_scheme_2p: Option<SRandomScheme>,
     pub h_random_threshold_ms: Option<u32>,
+    /// The opponent's own clock for a dynamic `#CONDITIONAL` chart: see
+    /// `PlaySessionOptions::lr2_read_version`. From the opponent's replay.
+    pub lr2_read_version: bmz_chart::import::Lr2ReadVersion,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// The key options a play was prepared with, whether or not they apply to the keys of its chart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RequestedKeyOptions {
+    pub key_mode_conversion: KeyModeConversionConfig,
+    pub seven_to_nine_pattern: SevenToNinePattern,
+    pub seven_to_nine_type: SevenToNineType,
+    pub seven_to_nine_rule_mode: SevenToNineRuleMode,
+    pub double_option: DoubleOption,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AppliedArrange {
     /// Original file mode captured before any conversion or battle expansion.
     /// Runtime provenance only; this is not added to existing replay formats.
-    pub source_key_mode: Option<KeyMode>,
+    pub source_key_mode: Option<SourceKeyMode>,
     pub arrange: ArrangeOption,
     pub arrange_2p: ArrangeOption,
     pub double_option: DoubleOption,
@@ -340,23 +398,53 @@ pub struct AppliedArrange {
     pub pattern: Option<Vec<u8>>,
     /// The lane pattern omits a DP side that was arranged per note.
     pub(crate) pattern_is_partial: bool,
+    /// The second option of a single play affects the 1P lanes through RNG draws
+    /// or the shared PMS table. Keep it when saving a battle replay.
+    pub(crate) draws_for_2p: bool,
+    /// What the play asked for, where the fields below hold what was applied. The library can list
+    /// other keys than LR2 reads, and a start is prepared and keyed by the listed ones: a retry
+    /// asks for the same again. A replay's own start is in here, not the selection behind it.
+    pub(crate) requested_keys: Option<RequestedKeyOptions>,
     /// Key-mode conversion actually applied to the source chart.
     pub key_mode_conversion: KeyModeConversionConfig,
     pub seven_to_nine_pattern: SevenToNinePattern,
     pub seven_to_nine_type: SevenToNineType,
     pub seven_to_nine_rule_mode: SevenToNineRuleMode,
+    pub beatoraja_replay_layout: Option<BeatorajaReplayLayout>,
+    pub bmz_chart_modifiers: Option<RecordedBmzModifiers>,
     /// LR2 FREQ the session actually played at. Recorded into replays.
     pub freq_semitones: i8,
     pub freq_audio_mode: bmz_core::freq::FreqAudioMode,
 }
 
 impl AppliedArrange {
+    pub(crate) fn skin_keys(&self, modes: PlayKeyModes) -> bmz_render::snapshot::SkinKeyState {
+        bmz_render::snapshot::SkinKeyState::Resolved(bmz_render::snapshot::SkinPlayKeys {
+            modes,
+            flip: self.double_option == DoubleOption::Flip,
+            seven_to_nine_pattern: self.seven_to_nine_pattern.value(),
+            seven_to_nine_type: self.seven_to_nine_type.value(),
+        })
+    }
+
+    /// Whether notes on 2P were arranged by `arrange_2p`. In a single play (a G-BATTLE too) the
+    /// value is not the 2P option the play was started with: that one is not applied to notes,
+    /// but still decides how 1P is placed (OpenLR2's draws, or none with a 2P RANDOM-EX).
+    pub(crate) fn arranges_second_side(&self) -> bool {
+        self.source_key_mode.is_none_or(SourceKeyMode::is_double)
+            || self.double_option.is_battle()
+            || self.key_mode_conversion == KeyModeConversionConfig::SpToDp
+    }
+
     pub const fn key_mode_converted(&self) -> bool {
         !matches!(self.key_mode_conversion, KeyModeConversionConfig::Off)
     }
 
     pub const fn score_persistence_disabled(&self) -> bool {
-        self.key_mode_conversion.score_persistence_disabled(self.seven_to_nine_rule_mode)
+        // Imported chart changes and pre-RANDOM scratch removal cannot
+        // be published as native arrangements on retry.
+        BeatorajaReplayLayout::disables_saving(self.beatoraja_replay_layout, self.double_option)
+            || self.key_mode_conversion.score_persistence_disabled(self.seven_to_nine_rule_mode)
     }
 
     pub const fn seven_to_six(&self) -> bool {
@@ -374,7 +462,7 @@ impl AppliedArrange {
         // Never turn an incomplete DP seed into an SP seed in course history or IR.
         if self.legacy_seed
             || (self.seed_2p.is_none()
-                && (self.source_key_mode.is_some_and(KeyMode::is_double)
+                && (self.source_key_mode.is_some_and(SourceKeyMode::is_double)
                     || self.double_option.is_battle()))
         {
             return None;
@@ -389,7 +477,7 @@ impl AppliedArrange {
         i64::try_from(seeds.pack()).ok()
     }
 
-    pub fn packed_beatoraja_seed(&self, key_mode: KeyMode) -> Option<i64> {
+    pub fn packed_beatoraja_seed(&self, key_mode: RuleKeyMode) -> Option<i64> {
         if self.legacy_seed {
             return None;
         }
@@ -506,6 +594,32 @@ impl PreloadedPlaySession {
     }
 }
 
+/// Only an imported layout may be converted. Preserve counts for direct chart
+/// conversions too, even when there was no preload to capture them before assists.
+fn prepare_key_transformation(
+    chart: &mut PlayableChart,
+    transformation: KeyTransformation,
+) -> Option<PlayKeyModes> {
+    if chart.metadata.key_modes.transformation() != KeyTransformation::Native {
+        return None;
+    }
+    let modes = PlayKeyModes::try_new(chart.source_key_mode(), transformation)?;
+    if chart.metadata.source_note_counts.is_none() {
+        chart.metadata.source_note_counts = Some(bmz_gameplay::score::chart_note_counts(chart));
+    }
+    Some(modes)
+}
+
+impl PlaySessionOptions {
+    fn playback_rule(&self, selected: RuleMode) -> RuleMode {
+        self.replay_player.as_ref().and_then(|p| p.recorded_rule_mode).unwrap_or(selected)
+    }
+
+    fn chart_rule(&self) -> RuleMode {
+        self.playback_rule(self.rule_mode)
+    }
+}
+
 impl Default for PlaySessionOptions {
     fn default() -> Self {
         Self {
@@ -516,13 +630,14 @@ impl Default for PlaySessionOptions {
             read_archive_assets: false,
             ready_first_notes: false,
             load_audio_mix: None,
-            play_config_key_mode: None,
             session_mode: SessionMode::Normal,
             autoplay: false,
             key_mode_conversion: KeyModeConversionConfig::Off,
             seven_to_nine_pattern: SevenToNinePattern::default(),
             seven_to_nine_type: SevenToNineType::default(),
             seven_to_nine_rule_mode: SevenToNineRuleMode::default(),
+            beatoraja_replay_layout: None,
+            bmz_modifier_seed: None,
             score_save_disabled: false,
             playback_rate_percent: 100,
             freq_semitones: 0,
@@ -532,6 +647,8 @@ impl Default for PlaySessionOptions {
             replay_player: None,
             viewer_replay_seek: false,
             battle_opponent: None,
+            battle_uses_stored_flip_seeds: false,
+            require_battle_ghost: false,
             opponent_chart: None,
             sample_rate: 48_000,
             gauge_override: None,
@@ -554,14 +671,18 @@ impl Default for PlaySessionOptions {
             bms_random_seed: None,
             lr2_seed: None,
             mirror_lr2_arrangement: false,
+            lr2_placement: Lr2PlacementMode::Recorded,
             bms_random_choices: None,
             bms_switch_choices: None,
             arrange_pattern: None,
+            require_recorded_arrangement: false,
             reuse_applied_arrangement: false,
+            lr2_read_version: Default::default(),
             initial_gauge_value: None,
             initial_gauge_values: None,
             initial_course_combo: None,
             judge_constraint: bmz_core::course::CourseJudgeConstraint::Normal,
+            course_blocks_pms_second: false,
             speed_constraint: bmz_core::course::CourseSpeedConstraint::Free,
             ln_mode_override: None,
             ln_policy_setting: LnPolicySetting::AutoLn,
@@ -621,22 +742,31 @@ pub(crate) use arrange_one_bass::{
     OneBassBase, OneBassSide, one_bass_seed, pressed_target, seed_permutation, supports_key_mode,
 };
 pub(crate) use arrange_pipeline::apply_battle_double_option;
+#[cfg(test)]
+pub(crate) use arrange_pipeline::apply_double_option;
 pub(crate) use arrange_pipeline::preview_arrange_pattern;
 pub(crate) use arrange_pipeline::second_player_lane_mask;
+#[cfg(test)]
+pub(crate) fn expand_opponent_for_test(chart: &mut PlayableChart) {
+    arrange_pipeline::apply_battle_double_option(chart, KeyTransformation::OpponentBattle);
+    assert!(chart.metadata.key_modes.has_display_only_opponent());
+}
+
 pub use arrange_pipeline::{apply_arrange, apply_arrange_pair, generate_arrange_seed};
 pub use build::{
     InitialSessionHispeed, apply_placeholder_session_visuals, build_game_session,
     build_game_session_with_input_backend, initial_session_hispeed,
 };
 pub(crate) use build::{
-    beatoraja_chart_last_time, build_game_session_reusing_chart_index, effective_primary_key_mode,
-    judge_algorithm_from_config, main_bpm_for_chart,
+    beatoraja_chart_last_time, build_game_session_reusing_chart_index, judge_algorithm_from_config,
+    main_bpm_for_chart,
 };
 pub(crate) use nonstop::nonstop_play_for_chart;
 pub use nonstop::{
     LoadedNonstopMix, NonstopLoadError, NonstopPlay, build_nonstop_play_session, load_nonstop_mix,
     nonstop_option_problems, nonstop_record,
 };
+pub(crate) use preload::arena_options;
 pub use preload::{
     ScoredChartMetrics, build_audio_engine_for_chart, build_practice_prepared_from_preloaded,
     build_prepared_play_session_from_preloaded, load_game_session_for_chart,
@@ -660,6 +790,8 @@ pub use sp_to_dp::apply_sp_to_dp;
 
 use arrange_algorithm::*;
 use arrange_lr2::*;
+pub(crate) use arrange_lr2::{is_fixed_lr2_flip, is_lr2_s_random, supports_lr2_s_random};
+pub(crate) use arrange_permutation::checked_lane_pattern;
 use arrange_permutation::*;
 use arrange_pipeline::*;
 use arrange_rng::*;

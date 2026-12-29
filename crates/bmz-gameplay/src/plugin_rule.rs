@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex};
 use bmz_chart::model::JudgeRankSpec;
 use bmz_core::clear::{ClearType, GaugeType};
 use bmz_core::judge::Judge;
-use bmz_core::lane::{KeyMode, LANE_COUNT};
+use bmz_core::key_mode::RuleKeyMode;
+use bmz_core::lane::LANE_COUNT;
 use bmz_judge_plugin::{
     ComboOp, Event, EventKind, GaugeFail, GaugeKind, JudgePlugin, JudgeRuntime, MissTimeMode,
     PluginError, Response, Rounding, RuleProfile, TimeMode, Window,
@@ -313,6 +314,7 @@ impl PluginRule {
                 guts: &[],
                 fail_on_floor: Some(kind.fail != GaugeFail::Never),
                 display_step: percent(kind.display_step),
+                legacy: None,
             }
         } else {
             let (gauge_type, clear_type) = if p.gauge_death {
@@ -332,6 +334,7 @@ impl PluginRule {
                 guts: &[],
                 fail_on_floor: None,
                 display_step: 0.0,
+                legacy: None,
             }
         };
         let gauge_type = definition.gauge_type;
@@ -341,8 +344,11 @@ impl PluginRule {
             auto_shift: false,
             auto_shift_mode: GaugeAutoShiftMode::Off,
             bottom_shiftable_gauge: GaugeType::AssistEasy,
+            configured_assist_easy_equal_damage: false,
+            assist_easy_equal_damage: false,
             gauges: vec![SingleGaugeState {
                 value: definition.init,
+                legacy_hp: None,
                 definition,
                 death_point: None,
             }],
@@ -434,12 +440,12 @@ impl JudgeRule for PluginRule {
         JudgeId::Plugin { id: self.id.clone(), rule_revision: self.profile.rule_revision }
     }
 
-    fn base_windows(&self, _key_mode: KeyMode) -> JudgeWindows {
+    fn base_windows(&self, _key_mode: RuleKeyMode) -> JudgeWindows {
         self.windows()
     }
 
     /// プラグインの窓は `#RANK` で変わらない。
-    fn rank_percent(&self, _spec: Option<JudgeRankSpec>, _key_mode: KeyMode) -> i32 {
+    fn rank_percent(&self, _spec: Option<JudgeRankSpec>, _key_mode: RuleKeyMode) -> i32 {
         100
     }
 
@@ -447,16 +453,16 @@ impl JudgeRule for PluginRule {
         &self,
         base: JudgeWindows,
         _percent: i32,
-        _key_mode: KeyMode,
+        _key_mode: RuleKeyMode,
     ) -> JudgeWindows {
         base
     }
 
-    fn empty_poor_breaks_combo(&self, _key_mode: KeyMode) -> bool {
+    fn empty_poor_breaks_combo(&self, _key_mode: RuleKeyMode) -> bool {
         self.profile.combo_break_mask & (1 << Judge::EmptyPoor as u32 as usize) != 0
     }
 
-    fn bad_consumes_note(&self, _key_mode: KeyMode) -> bool {
+    fn bad_consumes_note(&self, _key_mode: RuleKeyMode) -> bool {
         self.profile.early_bad_consumes
     }
 
@@ -465,7 +471,11 @@ impl JudgeRule for PluginRule {
         0.0
     }
 
-    fn gauge_property(&self, key_mode: KeyMode, explicit: Option<GaugeProperty>) -> GaugeProperty {
+    fn gauge_property(
+        &self,
+        key_mode: RuleKeyMode,
+        explicit: Option<GaugeProperty>,
+    ) -> GaugeProperty {
         explicit.unwrap_or_else(|| GaugeProperty::from_keymode(key_mode))
     }
 }

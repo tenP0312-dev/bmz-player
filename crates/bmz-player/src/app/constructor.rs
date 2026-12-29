@@ -83,14 +83,6 @@ impl WinitApp {
         let phase =
             StartupPhase::begin(startup_started_at, "startup_play_options_and_input_bindings");
         boot.profile_config.select.mode_filter = select_mode_filter.as_str().to_string();
-        if !viewer_mode
-            && let Some(key_mode) = crate::app::select_flow_mode_config::select_item_play_mode(
-                select_items.first(),
-                select_mode_filter,
-            )
-        {
-            boot.profile_config.activate_play_mode(key_mode);
-        }
         let boot_chart_id = resolve_boot_chart_id(&boot.library_db, &options);
         log_startup_options(&options);
 
@@ -110,6 +102,30 @@ impl WinitApp {
         } else {
             boot.profile_config.play.gauge
         };
+        let arrange_option = arrange_option_from_profile(boot.profile_config.play.random);
+        let arrange_option_2p = arrange_option_from_profile(boot.profile_config.play.random2);
+        let double_option = double_option_from_profile(boot.profile_config.play.double_option);
+        if !viewer_mode {
+            let options = crate::play_key_modes::PlayKeyOptions::for_profile(
+                session_mode,
+                false,
+                double_option,
+                boot.profile_config.play.key_mode_conversion,
+            );
+            if let Some(mode) = crate::app::select_flow_mode_config::select_item_play_mode(
+                select_items.first(),
+                select_mode_filter,
+                options,
+                boot.profile_config.score_modes(),
+            ) {
+                let source = crate::app::select_flow_mode_config::select_item_source_mode(
+                    select_items.first(),
+                    select_mode_filter,
+                )
+                .unwrap_or(bmz_core::key_mode::SourceKeyMode::K7);
+                boot.profile_config.activate_chart_modes(source, mode);
+            }
+        }
         let gauge_auto_shift_option =
             if boot.profile_config.play.gauge == GaugeTypeConfig::AutoShift {
                 GaugeAutoShiftConfig::BestClear
@@ -117,9 +133,6 @@ impl WinitApp {
                 boot.profile_config.play.gauge_auto_shift
             };
         let bottom_shiftable_gauge_option = boot.profile_config.play.bottom_shiftable_gauge;
-        let arrange_option = arrange_option_from_profile(boot.profile_config.play.random);
-        let arrange_option_2p = arrange_option_from_profile(boot.profile_config.play.random2);
-        let double_option = double_option_from_profile(boot.profile_config.play.double_option);
         let hs_fix_option = hs_fix_option_from_profile(boot.profile_config.play.hs_fix);
         let target_option = target_option_from_profile(boot.profile_config.play.target);
         let select_keys = SceneInputResolver::from_profile(&boot.profile_config.input);
@@ -177,7 +190,7 @@ impl WinitApp {
             &player_stats,
             !viewer_mode,
             options.lua_skin_runtime_mode,
-            boot.app_config.select.experimental_detail_options,
+            &boot.app_config,
             startup_started_at,
         );
         skin_pipeline.set_pending(SkinKind::Select, pending_select_skin);
@@ -191,6 +204,7 @@ impl WinitApp {
                 &mut skin_pipeline,
                 &boot.profile_config,
                 &player_stats,
+                &boot.app_config,
                 options.lua_skin_runtime_mode,
             );
         }
@@ -259,7 +273,7 @@ impl WinitApp {
                         None,
                         false,
                         false,
-                        KeyMode::default(),
+                        bmz_render::snapshot::SkinKeyState::Unknown,
                         BTreeMap::new(),
                         [None; bmz_core::lane::LANE_COUNT],
                         &boot.profile_config.display_name,
@@ -276,13 +290,13 @@ impl WinitApp {
         .into_iter()
         .map(|f| f.id)
         .collect::<Vec<_>>();
-        let select_folder_summary_ln_policy = boot.profile_config.play.ln_mode_policy;
-        let select_folder_summary_rule_mode = crate::judge_plugins::select_score_source(
+        let select_score_source = crate::judge_plugins::select_score_source(
             &boot.app_paths,
             &boot.profile_paths,
-            &boot.profile_config.play,
-        )
-        .rule_mode;
+            &boot.profile_config,
+        );
+        let (select_folder_summary_ln_policy, select_folder_summary_rule_mode) =
+            (select_score_source.ln, select_score_source.modes);
         let select_folder_summaries = if viewer_mode {
             let summaries = SelectFolderSummaryRuntime::disabled(
                 &folder_stack,
@@ -294,12 +308,7 @@ impl WinitApp {
         } else {
             phase.result(SelectFolderSummaryRuntime::new(
                 boot.app_paths.library_db.clone(),
-                crate::judge_plugins::select_score_source(
-                    &boot.app_paths,
-                    &boot.profile_paths,
-                    &boot.profile_config.play,
-                )
-                .score_db,
+                select_score_source.score_db,
                 boot.profile_paths.root_dir.clone(),
                 &folder_stack,
                 select_folder_summary_ln_policy,
@@ -362,6 +371,7 @@ impl WinitApp {
                 None
             },
             event_proxy,
+            chart_queries: Default::default(),
             frame: FrameRuntime::new(now),
             deferred_boot: deferred_boot_action(boot_chart_id, &options),
             viewer_mode: options.viewer_play,
@@ -390,6 +400,7 @@ impl WinitApp {
                 plugin_gauge_cache: RefCell::new(None),
                 replay_slot_cache: RefCell::new(None),
                 select_distribution_cache: RefCell::new(HashMap::new()),
+                details: Box::default(),
                 lr2_select_cache: Box::default(),
                 lr2_skin_settings: Box::default(),
                 virtual_folders,
@@ -433,7 +444,7 @@ impl WinitApp {
                 left_first_select: false,
                 select_bar_started_at: now,
                 option_panel_started_at: now,
-                option_panel_off_started_at: [None; 6],
+                option_panel_off_started_at: [None; 7],
                 select_option_panel: 0,
                 button_gestures: Default::default(),
                 option_session: Default::default(),
@@ -453,6 +464,7 @@ impl WinitApp {
             },
             play: Box::new(PlayRuntimeState {
                 active_play: None,
+                key_press_profile: None,
                 active_course: None,
                 nonstop_set: None,
                 nonstop_autoplay: false,
@@ -474,6 +486,7 @@ impl WinitApp {
                 play_media_cache: None,
                 play_ending: None,
                 last_started_chart_id: None,
+                replay_retry: None,
                 last_battle_target: None,
                 play_table_text_primary: String::new(),
                 play_table_text_secondary: String::new(),
@@ -514,6 +527,7 @@ impl WinitApp {
             result: Box::new(ResultRuntimeState {
                 prepared_course_finish: None,
                 finished_course: None,
+                course_replay_retry: None,
                 finished_course_skin_summary: None,
                 finished_course_hash: None,
                 finished_course_rian_hash_v1: None,
@@ -527,6 +541,7 @@ impl WinitApp {
                 last_play_session_mode: SessionMode::Normal,
                 last_play_freq_semitones: 0,
                 result_scene_started_at: now,
+                auto_exit_pause: Default::default(),
                 result_rule_switched_at: None,
                 lr2_result_progress: Default::default(),
                 lr2_result_epoch: None,
@@ -554,6 +569,7 @@ impl WinitApp {
                 provisional_refresh: super::provisional_refresh::ProvisionalRefreshRuntime::new(),
                 pending_replay_import: None,
                 pending_song_import: None,
+                import_deletion: None,
                 dropped_replay: None,
                 chart_downloads: Default::default(),
                 bulk_download: Default::default(),
@@ -587,6 +603,7 @@ impl WinitApp {
                 discord_presence: None,
                 discord_presence_config: None,
                 last_obs_event_key: None,
+                last_obs_viewer_play: None,
             },
             screenshots: Default::default(),
             mouse_scratch: Default::default(),
@@ -632,6 +649,7 @@ impl WinitApp {
                 audio_open_error: None,
                 system_audio,
                 system_sound_catalog,
+                system_sound_selection: None,
                 system_sound: None,
                 select_enter_pending: false,
                 select_bgm_pending: false,
@@ -653,12 +671,13 @@ impl WinitApp {
                 idle_inhibitor: None,
                 log_buffer,
                 applied_window_mode: initial_window_mode,
+                skin_display_toggles: Default::default(),
                 applied_monitor_name: initial_monitor_name,
                 exclusive_fullscreen_fallback_active: false,
                 focused: true,
                 last_cursor_action_at: now,
                 last_cursor_position: None,
-                cursor_visible: true,
+                cursor_visible: None,
                 quick_menu: Default::default(),
                 text_input: Default::default(),
             },
@@ -680,6 +699,9 @@ impl WinitApp {
                     })
             },
             course_editor_cache: course_editor::CourseEditorDataCache::default(),
+            arena: arena_flow::state::ArenaState::new(arena_flow::state::ArenaRelay::from_env(
+                std::env::var_os(arena_flow::state::RELAY_URL_ENV),
+            )),
             meta_animations: Default::default(),
         });
         phase.complete();
@@ -716,6 +738,18 @@ impl WinitApp {
             "startup constructor timings"
         );
         constructor_phase.complete();
+        if let Some(report) = &mut app.boot.startup_scan
+            && !report.removals.is_empty()
+        {
+            app.jobs.song_scan.review = Some(QueuedSongScan {
+                roots: Vec::new(),
+                force: false,
+                label: "startup cleanup review".into(),
+                scope: SongScanScope::Library,
+                start_failures: 0,
+                approved: Some(Arc::new(std::mem::take(&mut report.removals))),
+            });
+        }
         Ok(app)
     }
 }

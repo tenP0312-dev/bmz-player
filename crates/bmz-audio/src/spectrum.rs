@@ -68,6 +68,14 @@ impl AudioSpectrum {
 
     /// Single writer: called with exclusive access to the owning AudioEngine.
     pub(crate) fn record(&self, stereo: &[f32], rate: u32) {
+        self.record_routed(stereo, rate, None);
+    }
+    pub(crate) fn record_routed(
+        &self,
+        stereo: &[f32],
+        rate: u32,
+        buses: Option<&crate::buses::Buses>,
+    ) {
         if !self.enabled.load(Ordering::Acquire) {
             return;
         }
@@ -77,10 +85,11 @@ impl AudioSpectrum {
         let start = if reset { 0 } else { self.frames.load(Ordering::Relaxed) };
         let count = stereo.len() / 2;
         for i in count.saturating_sub(SIZE)..count {
-            for channel in 0..2 {
-                let value = stereo[2 * i + channel];
-                self.pcm[(start as usize + i) % SIZE][channel]
-                    .store(if value.is_finite() { value.to_bits() } else { 0 }, Ordering::Relaxed);
+            for (channel, sample) in self.pcm[(start as usize + i) % SIZE].iter().enumerate() {
+                let j = 2 * i + channel;
+                let value = stereo[j] + buses.map_or(0., |b| b.key[j] + b.bgm[j]);
+                let bits = if value.is_finite() { value.to_bits() } else { 0 };
+                sample.store(bits, Ordering::Relaxed);
             }
         }
         self.frames.store(start.saturating_add(count as u64), Ordering::Relaxed);

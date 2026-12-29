@@ -412,10 +412,15 @@ fn peaceful_play_integral_property_ops_are_selectable_when_available() {
         .filter(|graph| graph.id.starts_with("keylogger-graph-"))
         .collect::<Vec<_>>();
     assert!(!keylogger_graphs.is_empty());
+    // The 0.9.0 release hands key_log_rate and slot timers to the engine
+    // directly. Older versions use the inferred tracker expressions.
+    let native = std::fs::read_to_string(skin_path.with_file_name("play9main.lua"))
+        .is_ok_and(|source| source.contains("main_state.key_log_rate"));
+    let graph_prefix = if native { "bmz:lua_value_callback:" } else { "bmz:keylogger_graph:" };
     assert!(
-        keylogger_graphs
-            .iter()
-            .all(|graph| { graph.value_expr.starts_with("bmz:keylogger_graph:") })
+        keylogger_graphs.iter().all(|graph| graph.value_expr.starts_with(graph_prefix)),
+        "expected {graph_prefix}, got {:?}",
+        keylogger_graphs.iter().take(3).map(|g| &g.value_expr).collect::<Vec<_>>()
     );
     let judge_color = load_lua_skin(
         &skin_path,
@@ -438,10 +443,16 @@ fn peaceful_play_integral_property_ops_are_selectable_when_available() {
         })
         .collect::<Vec<_>>();
     assert!(!keylogger_notes.is_empty());
-    assert!(keylogger_notes.iter().all(|destination| {
-        destination.timer_expr.starts_with("bmz:keylogger_event:")
-            && destination.draw.starts_with("keylogger_judge(")
-    }));
+    let timer_prefix = if native { "bmz:lua_timer_callback:" } else { "bmz:keylogger_event:" };
+    assert!(
+        keylogger_notes.iter().all(|destination| {
+            destination.timer_expr.starts_with(timer_prefix)
+                && destination.draw.starts_with("keylogger_judge(")
+        }),
+        "native={native}, timer={}, draw={}",
+        keylogger_notes[0].timer_expr,
+        keylogger_notes[0].draw
+    );
     let chattering = load_lua_skin(
         &skin_path,
         SkinKind::Play,
@@ -464,7 +475,11 @@ fn peaceful_play_integral_property_ops_are_selectable_when_available() {
         .collect::<Vec<_>>();
     assert_eq!(chattering_destinations.len(), 9);
     for (lane, destination) in chattering_destinations.iter().enumerate() {
-        assert_eq!(destination.timer_expr, format!("bmz:keylogger_chattering:{}", lane + 1));
+        if native {
+            assert!(destination.timer_expr.starts_with("bmz:lua_timer_callback:"));
+        } else {
+            assert_eq!(destination.timer_expr, format!("bmz:keylogger_chattering:{}", lane + 1));
+        }
         assert!(destination.timer.is_none());
     }
     assert!(
@@ -497,7 +512,8 @@ fn peaceful_play_integral_property_ops_are_selectable_when_available() {
     }
     assert!(loaded.warnings.is_empty(), "warnings: {:?}", loaded.warnings);
     assert!(loaded.lua_runtime.is_some());
-    // DST_NOTE2 は各レーンの下端 (判定ライン) にあり、見逃しノーツは落下を始めた時点で消える。
+    // 旧版は判定ラインで消す。0.9.0 同梱版の標準レイアウトでは、下部パネル上端
+    // (120) からノーツ半分 (22) だけ上まで落とす。押下タイマーとの混同を防ぐ。
     let note = loaded.document.note.as_ref().expect("PeacefulPlay should define notes");
     let lane_bottoms = note
         .dst
@@ -508,11 +524,16 @@ fn peaceful_play_integral_property_ops_are_selectable_when_available() {
         })
         .collect::<Vec<_>>();
     assert_eq!(lane_bottoms.len(), 9);
-    assert!(
-        lane_bottoms.iter().all(|y| *y == note.dst2),
-        "dst2 {} lane bottoms {lane_bottoms:?}",
-        note.dst2
-    );
+    if native {
+        assert_eq!(lane_bottoms, [198; 9]);
+        assert_eq!(note.dst2, 142);
+    } else {
+        assert!(
+            lane_bottoms.iter().all(|y| *y == note.dst2),
+            "dst2 {} lane bottoms {lane_bottoms:?}",
+            note.dst2
+        );
+    }
     assert_eq!(
         loaded.document.fixed_delay_timers,
         vec![bmz_skin_document::SkinFixedDelayTimerDef {
@@ -638,6 +659,80 @@ fn lua_inferable_draw_keeps_compiled_path() {
     assert!(loaded.lua_runtime.is_none());
 }
 
+fn load_result_draw_fixture(draw_source: &str) -> LoadedSkinDocument {
+    let root = unique_test_dir("bmz-skin-arrange-draw");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("result.luaskin");
+    fs::write(
+        &path,
+        format!(
+            r#"
+            local main_state = require("main_state")
+            {draw_source}
+            return {{ type = 7, destination = {{{{ id = "option", draw = draw }}}} }}
+            "#
+        ),
+    )
+    .unwrap();
+    load_lua_skin(&path, SkinKind::Result, &BTreeMap::new(), &BTreeMap::new()).unwrap()
+}
+
+#[test]
+fn lua_result_draw_preserves_nonzero_comparisons() {
+    fn check(id: i32, predicate: &str, expected: fn(i64) -> bool) {
+        let mut loaded = load_result_draw_fixture(&format!(
+            "local function draw()
+                 local n = main_state.number({id})
+                 return {predicate}
+             end"
+        ));
+        assert_eq!(only_destination_draw(&loaded), "bmz:lua_draw_callback:0", "{id}: {predicate}");
+        let runtime = loaded.lua_runtime.as_mut().unwrap();
+        for n in -2..=11 {
+            let state =
+                TestLuaMainState { numbers: BTreeMap::from([(id, n)]), ..Default::default() };
+            runtime.begin_frame();
+            assert_eq!(runtime.evaluate_draw(0, &state), expected(n), "{id}: {predicate} at {n}");
+        }
+        assert_eq!(runtime.failure_log_count(), 0);
+    }
+
+    for id in [344, 345, 42, 43] {
+        check(id, "n == 5", |n| n == 5);
+        check(id, "n ~= 5", |n| n != 5);
+    }
+    check(344, "n == 1", |n| n == 1);
+    check(344, "n ~= 1", |n| n != 1);
+    check(344, "n == -1", |n| n == -1);
+    check(344, "n ~= -1", |n| n != -1);
+    check(344, "n == 9", |n| n == 9);
+    check(344, "n ~= 9", |n| n != 9);
+    check(344, "n >= 2", |n| n >= 2);
+    check(344, "n < 5", |n| n < 5);
+    check(344, "n > 0 and n < 7", |n| (1..7).contains(&n));
+}
+
+#[test]
+fn lua_draw_keeps_zero_comparisons_compiled() {
+    for (lua_op, compiled_op) in
+        [("==", "=="), ("~=", "!="), ("<", "<"), (">", ">"), ("<=", "<="), (">=", ">=")]
+    {
+        for tail in ["", " and flag"] {
+            let source = format!(
+                "local flag = true
+                 local draw = function() return main_state.number(344) {lua_op} 0{tail} end"
+            );
+            for loaded in [
+                load_runtime_draw_fixture("bmz-skin-zero-draw", &source),
+                load_result_draw_fixture(&source),
+            ] {
+                assert_eq!(only_destination_draw(&loaded), format!("number(344) {compiled_op} 0"));
+                assert!(loaded.lua_runtime.is_none());
+            }
+        }
+    }
+}
+
 #[test]
 fn lua_compat_mode_keeps_inferable_draw_in_runtime_vm() {
     let root = unique_test_dir("bmz-skin-compat-draw");
@@ -672,6 +767,105 @@ fn lua_compat_mode_keeps_inferable_draw_in_runtime_vm() {
 }
 
 #[test]
+fn practice_is_visible_when_the_entry_builds_destinations() {
+    let root = TestDir::created("bmz-skin-practice-construction");
+    fs::write(root.join("settings.lua"), "return { isPractice = false }").unwrap();
+    fs::write(
+        root.join("layout.lua"),
+        r#"
+            local settings = require("settings")
+            settings.isPractice = false
+            local state = require("main_state")
+            return { main = function()
+                local practice = settings.isPractice
+                return { type = 0, destination = {{
+                    id = practice and "practice" or "normal",
+                    draw = function() return practice == state.option(1080) end,
+                    dst = {{x=0, y=0, w=1, h=1}}
+                }} }
+            end }
+        "#,
+    )
+    .unwrap();
+    let path = root.join("skin.luaskin");
+    fs::write(
+        &path,
+        r#"local layout = require("layout")
+        if skin_config then return layout.main() end
+        return {type=0}"#,
+    )
+    .unwrap();
+    for mode in [LuaSkinRuntimeMode::Auto, LuaSkinRuntimeMode::Compat] {
+        for (practice, id) in [(false, "normal"), (true, "practice")] {
+            let options = BTreeMap::from([(1080, practice)]);
+            let mut loaded = load_lua_skin_with_runtime_state(
+                &path,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &LuaLoadRuntimeState {
+                    runtime_mode: mode,
+                    option_values: options.clone(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(loaded.dependencies.option_values.get(&1080), Some(&practice));
+            assert_eq!(loaded.document.all_destinations(&[])[0].id, id, "{mode:?}");
+            if mode == LuaSkinRuntimeMode::Compat {
+                let live = TestLuaMainState { options, ..Default::default() };
+                assert!(loaded.lua_runtime.as_mut().unwrap().evaluate_draw(0, &live));
+            }
+        }
+    }
+}
+
+#[test]
+fn practice_sync_only_touches_existing_booleans_during_load() {
+    let root = TestDir::created("bmz-skin-practice-scope");
+    let path = root.join("skin.luaskin");
+    fs::write(
+        &path,
+        r#"
+            package.preload.missing = function() return {} end
+            package.preload.other = function() return {isPractice = "custom"} end
+            package.preload.settings = function() return {isPractice = false} end
+            package.preload.late = function() return {main = function() end} end
+            local missing, other = require("missing"), require("other")
+            local settings = require("settings")
+            local initial = settings.isPractice
+            return { type = 0, name = tostring(initial), destination = {{
+                id = "test", dst = {{x=0, y=0, w=1, h=1}},
+                draw = function()
+                    settings.isPractice = false
+                    require("late")
+                    return missing.isPractice == nil and other.isPractice == "custom"
+                        and not settings.isPractice
+                end
+            }} }
+        "#,
+    )
+    .unwrap();
+    for practice in [None, Some(true)] {
+        let mut loaded = load_lua_skin_with_runtime_state(
+            &path,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &LuaLoadRuntimeState {
+                runtime_mode: LuaSkinRuntimeMode::Compat,
+                option_values: practice.map(|value| (1080, value)).into_iter().collect(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(loaded.document.name, practice.unwrap_or(false).to_string());
+        assert_eq!(loaded.dependencies.option_values.get(&1080).copied(), practice);
+        assert!(
+            loaded.lua_runtime.as_mut().unwrap().evaluate_draw(0, &TestLuaMainState::default())
+        );
+    }
+}
+
+#[test]
 fn lua_scene_state_syncs_existing_module_practice_boolean() {
     let root = unique_test_dir("bmz-skin-scene-practice-state");
     fs::create_dir_all(&root).unwrap();
@@ -682,6 +876,8 @@ fn lua_scene_state_syncs_existing_module_practice_boolean() {
         r#"
             local main_state = require("main_state")
             local scene_state = require("scene_state")
+            -- A skin can reset the field while constructing its callbacks.
+            scene_state.isPractice = false
             local is_auto = main_state.option(33)
             local function is_course()
                 return main_state.option(290)
@@ -1091,8 +1287,9 @@ fn lua_option_branched_number_stays_runtime_instead_of_off_path_expr() {
 
 #[test]
 fn wmii_beatoraja_branch_next_rank_updates_when_available() {
-    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/skins");
-    if !library.join("WMII_FHD/play/play7ac.luaskin").is_file() {
+    let library = wmii_skin_library();
+    let play = library.join("WMII_FHD/play");
+    if !play.join("play7ac.luaskin").is_file() {
         return;
     }
     let root = unique_test_dir("bmz-skin-wmii-beatoraja-branch");
@@ -1112,7 +1309,11 @@ fn wmii_beatoraja_branch_next_rank_updates_when_available() {
             ),
         )
         .unwrap();
-        let context = SkinPathContext::new(&path, [root.to_path_buf(), library.clone()]).unwrap();
+        // The wrapper lives outside the skin. Resolve relative Judge assets
+        // from the same directory as the real entry, alongside skin/ aliases.
+        let context =
+            SkinPathContext::new(&path, [root.to_path_buf(), library.clone(), play.clone()])
+                .unwrap();
         for mode in [LuaSkinRuntimeMode::Auto, LuaSkinRuntimeMode::Compat] {
             for color in ["WHITE/RED", "WHITE ONLY"] {
                 let mut loaded = load_lua_skin_with_path_context(

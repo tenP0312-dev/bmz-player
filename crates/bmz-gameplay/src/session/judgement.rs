@@ -1,5 +1,47 @@
 use crate::gauge::GaugeDeathPoint;
 
+pub(super) enum Effect {
+    Judge(JudgementEvent),
+    Hold(crate::judge::model::HoldGaugeEvent),
+    Mine(crate::judge::model::MineHitEvent),
+    Potion(crate::judge::model::PotionHitEvent),
+}
+
+/// Keep sounds on the original outcome. At equal times, apply holds before
+/// other effects, then order by lane. Stable ties preserve judge/mine/potion order.
+pub(super) fn take_ordered_effects(
+    outcome: &mut JudgeOutcome,
+    has_hln: bool,
+) -> Option<Vec<(TimeUs, usize, Effect)>> {
+    if !has_hln && outcome.hold_ticks.is_empty() && outcome.potion_hits.is_empty() {
+        return None;
+    }
+    let mut effects = Vec::new();
+    effects.extend(
+        std::mem::take(&mut outcome.events)
+            .into_iter()
+            .map(|e| (e.time, e.lane.index(), Effect::Judge(e))),
+    );
+    effects.extend(
+        std::mem::take(&mut outcome.hold_ticks)
+            .into_iter()
+            .map(|e| (e.time, e.lane.index(), Effect::Hold(e))),
+    );
+    effects.extend(
+        std::mem::take(&mut outcome.mine_hits)
+            .into_iter()
+            .map(|e| (e.time, e.lane.index(), Effect::Mine(e))),
+    );
+    effects.extend(
+        std::mem::take(&mut outcome.potion_hits)
+            .into_iter()
+            .map(|e| (e.time, e.lane.index(), Effect::Potion(e))),
+    );
+    effects.sort_by_key(|(time, lane, effect)| (*time, !matches!(effect, Effect::Hold(_)), *lane));
+
+    Some(effects)
+}
+
 pub fn apply_judge_outcome(
     session: &mut GameSession,
     outcome: JudgeOutcome,
@@ -12,45 +54,14 @@ pub(super) fn apply_judge_outcome_with_display_time(
     mut outcome: JudgeOutcome,
     display_time: Option<TimeUs>,
 ) -> Vec<JudgementEvent> {
-    let has_hln = session.chart.long_notes.iter().any(|pair| {
-        pair.mode.unwrap_or(session.chart.metadata.long_note_mode) == LongNoteMode::Hln
-    });
+    let has_hln = session.judge.has_hln(&session.chart);
     if has_hln && session.state == PlayState::Failed {
         return Vec::new();
     }
     // HLN の BODY と通常判定は時刻順に適用する。上限クリップや HARD 落ちを
     // フレーム分割に依存させず、BODY 自体はスコア/コンボへ流さない。
     let mut timed_events = Vec::new();
-    if has_hln || !outcome.hold_ticks.is_empty() || !outcome.potion_hits.is_empty() {
-        enum Effect {
-            Judge(JudgementEvent),
-            Hold(crate::judge::model::HoldGaugeEvent),
-            Mine(crate::judge::model::MineHitEvent),
-            Potion(crate::judge::model::PotionHitEvent),
-        }
-        let mut effects = Vec::new();
-        effects.extend(
-            std::mem::take(&mut outcome.events)
-                .into_iter()
-                .map(|e| (e.time, e.lane.index(), Effect::Judge(e))),
-        );
-        effects.extend(
-            std::mem::take(&mut outcome.hold_ticks)
-                .into_iter()
-                .map(|e| (e.time, e.lane.index(), Effect::Hold(e))),
-        );
-        effects.extend(
-            std::mem::take(&mut outcome.mine_hits)
-                .into_iter()
-                .map(|e| (e.time, e.lane.index(), Effect::Mine(e))),
-        );
-        effects.extend(
-            std::mem::take(&mut outcome.potion_hits)
-                .into_iter()
-                .map(|e| (e.time, e.lane.index(), Effect::Potion(e))),
-        );
-        effects
-            .sort_by_key(|(time, lane, effect)| (*time, !matches!(effect, Effect::Hold(_)), *lane));
+    if let Some(effects) = take_ordered_effects(&mut outcome, has_hln) {
         let mut failed_at = None;
         for (time, _, effect) in effects {
             if session.state == PlayState::Failed {
@@ -70,10 +81,13 @@ pub(super) fn apply_judge_outcome_with_display_time(
                     );
                 }
                 Effect::Hold(event) => {
+                    #[cfg(test)]
+                    super::hcn::hold_log::push(super::hcn::hold_log::Owner::Primary, &event);
                     let display_only = session.display_only_lane_mask[event.lane.index()];
                     if display_only && session.opponent.independent.is_some() {
                         continue;
                     }
+                    let closed_before = session.gauge.current_closes_play_on_zero();
                     let gauge = if display_only {
                         session.opponent.gauge.as_mut()
                     } else {
@@ -114,6 +128,12 @@ pub(super) fn apply_judge_outcome_with_display_time(
                     update_failed_state_from_gauge(session);
                     if session.state == PlayState::Failed {
                         session.scoring_closed_at.get_or_insert(event.time);
+                    } else if session.conditional.legacy_polling
+                        && !closed_before
+                        && session.gauge.current_closes_play_on_zero()
+                    {
+                        // The poll goes on; its end closes play at this time.
+                        session.conditional.legacy_hold_closed_at.get_or_insert(event.time);
                     }
                 }
                 Effect::Potion(event) => {
@@ -178,11 +198,7 @@ fn apply_untimed_judge_outcome(
                         gate.time,
                     ),
                 );
-                (session.audio_mix.master_volume
-                    * session.audio_mix.effective_normalization_gain()
-                    * session.audio_mix.key_volume
-                    * chart_volume)
-                    .clamp(0.0, 1.0)
+                session.audio_mix.key_gain() * chart_volume
             } else {
                 0.0
             };
@@ -203,16 +219,9 @@ fn apply_untimed_judge_outcome(
         // and judgement presentation. The primary JudgeEngine still advances
         // the cloned presentation notes, but must not publish synthetic POORs
         // or duplicate replay judgements for those lanes.
-        let had_display_only_event =
-            outcome.events.iter().any(|event| session.display_only_lane_mask[event.lane.index()]);
         outcome.events.retain(|event| !session.display_only_lane_mask[event.lane.index()]);
         outcome.mine_hits.retain(|hit| !session.display_only_lane_mask[hit.lane.index()]);
-        if had_display_only_event {
-            outcome.keysound_volumes.clear();
-        }
     }
-    let has_display_only_event =
-        outcome.events.iter().any(|event| session.display_only_lane_mask[event.lane.index()]);
     let mut display_only_combos = Vec::with_capacity(outcome.events.len());
     for event in &mut outcome.events {
         if session.display_only_lane_mask[event.lane.index()] {
@@ -244,24 +253,29 @@ fn apply_untimed_judge_outcome(
     outcome.mine_hits.retain(|hit| {
         if session.display_only_lane_mask[hit.lane.index()] {
             if let Some(gauge) = &mut session.opponent.gauge {
-                gauge.apply_mine(hit.damage);
+                apply_mine_hit(
+                    gauge,
+                    session.opponent.score.as_mut(),
+                    session.rule_mode,
+                    hit.damage,
+                    None,
+                );
             }
             false
         } else {
             true
         }
     });
-    if has_display_only_event {
-        // HCN の早離しに伴う音量変更も共有 sound id へ作用するため、表示専用の
-        // opponent レーンから発生したものは primary の音声へ反映しない。
-        outcome.keysound_volumes.clear();
-    }
-    outcome.keysounds.retain(|keysound| {
+    // A poll can resolve both players' notes, and an early release mutes the
+    // long note's head even when the judgement belongs to its tail.
+    let primary_note = |id| {
         session
             .judge
-            .note_by_id(&session.chart, keysound.note_id)
+            .note_by_id(&session.chart, id)
             .is_none_or(|note| !session.display_only_lane_mask[note.lane.index()])
-    });
+    };
+    outcome.keysounds.retain(|sound| primary_note(sound.note_id));
+    outcome.keysound_volumes.retain(|&(id, _)| primary_note(id));
     let mut events = Vec::new();
     for (event, display_only_combo) in outcome.events.into_iter().zip(display_only_combos) {
         session.score.apply(&event);
@@ -311,10 +325,16 @@ fn apply_untimed_judge_outcome(
     for hit in outcome.mine_hits {
         // Mine はスコア/コンボに影響を与えず、ゲージのみ削る。譜面指定音は通常の
         // keysound scheduler へ渡し、未指定時の既定SE判定はフレーム終端へ運ぶ。
-        let death = Some(GaugeDeathPoint { time: hit.time, past_notes: session.score.past_notes });
+        let at = GaugeDeathPoint { time: hit.time, past_notes: session.score.past_notes };
         match hit.gauge_delta {
-            Some(delta) => session.gauge.apply_delta_basis_at(delta, hit.gauge_basis, death),
-            None => session.gauge.apply_mine_at(hit.damage, death),
+            Some(delta) => session.gauge.apply_delta_basis_at(delta, hit.gauge_basis, Some(at)),
+            None => apply_mine_hit(
+                &mut session.gauge,
+                Some(&mut session.score),
+                session.rule_mode,
+                hit.damage,
+                Some(at),
+            ),
         }
         if session.comparison_only {
             continue;
@@ -336,13 +356,31 @@ fn apply_untimed_judge_outcome(
     events
 }
 
+/// A hit mine: the gauge damage and, under LR2, the POOR / BP count. The
+/// primary session, a display-only 2P lane and the G-BATTLE opponent all
+/// reflect a mine through this one function.
+pub(super) fn apply_mine_hit(
+    gauge: &mut GaugeState,
+    score: Option<&mut ScoreState>,
+    rule_mode: RuleMode,
+    damage: f64,
+    at: Option<GaugeDeathPoint>,
+) {
+    gauge.apply_mine_at(damage, at);
+    if rule_mode == RuleMode::Lr2
+        && let Some(score) = score
+    {
+        score.record_legacy_mine_hit();
+    }
+}
+
 pub(super) fn push_skin_runtime_event(session: &mut GameSession, kind: SkinRuntimeEventKind) {
     let sequence = session.next_skin_event_sequence;
     session.next_skin_event_sequence = session
         .next_skin_event_sequence
         .checked_add(1)
         .expect("skin runtime event sequence exhausted");
-    session.pending_skin_events.push(SkinRuntimeEvent { sequence, kind });
+    session.pending_skin_events.push(SkinRuntimeEvent { sequence, kind, press_judgement: None });
 }
 
 impl GameSession {
@@ -375,6 +413,10 @@ fn update_course_combo_state(session: &mut GameSession, event: &JudgementEvent) 
 }
 
 pub(super) fn update_failed_state_from_gauge(session: &mut GameSession) {
+    // An LR2 poll checks the gauge once, after all lanes (`finish_legacy_poll`).
+    if session.conditional.legacy_polling {
+        return;
+    }
     if session.gauge_zero_at.is_none() && session.gauge.reached_zero {
         session.gauge_zero_at = Some(session.audio_clock.now());
     }

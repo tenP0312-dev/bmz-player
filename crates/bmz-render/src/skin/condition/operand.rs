@@ -66,13 +66,13 @@ pub(in crate::skin) fn eval_skin_draw_atom_operand(
     }
     if let Some(timer_id) = parse_skin_keybeam_operand(operand, "keybeam_hold") {
         return SkinKeyProperty::KeyOn
-            .lane(timer_id, state.key_mode)
+            .lane(timer_id, state.layout_key_mode())
             .map(Lane::index)
             .map(|lane| i32::from(state.keybeam_hold_active[lane]) as f32);
     }
     if let Some(timer_id) = parse_skin_keybeam_operand(operand, "keybeam_fade") {
         return SkinKeyProperty::KeyOff
-            .lane(timer_id, state.key_mode)
+            .lane(timer_id, state.layout_key_mode())
             .map(Lane::index)
             .map(|lane| i32::from(state.keybeam_fade_active[lane]) as f32);
     }
@@ -120,9 +120,11 @@ pub(in crate::skin) fn skin_state_event_index(event_id: i32, state: &SkinDrawSta
         return lr2_scene::button_index(event_id - LR2_BUTTON_BASE, state);
     }
     match event_id {
+        20..=29 if state.select_screen => mixer::button(&state.mixer, event_id).unwrap_or_default(),
         SKIN_REF_BMZ_BEST_SCORE_ARRANGE_1P..=SKIN_REF_BMZ_BEST_SCORE_DOUBLE_OPTION => {
             best_score_option_index(event_id, state) as i32
         }
+        1..=7 => i32::from(i32::from(state.select_option_panel) == event_id),
         12 if state.select_owned_keys => state.select_sort_index as i32,
         56 if state.select_owned_keys && state.select_session_mode_index == 3 => 1,
         56 if state.select_owned_keys => state.lr2_select_battle_index,
@@ -140,12 +142,17 @@ pub(in crate::skin) fn skin_state_event_index(event_id: i32, state: &SkinDrawSta
         41 => state.select_target_index as i32,
         42 => arrange_ref_index(state) as i32,
         43 => arrange_2p_ref_index(state) as i32,
-        54 => state.skin_attempt.double_option_index.unwrap_or(state.select_double_option_index)
-            as i32,
+        54 => state
+            .skin_attempt
+            .keys
+            .double_option_index()
+            .unwrap_or(state.select_double_option_index) as i32,
         55 => state.skin_attempt.hsfix_index.unwrap_or(state.select_hs_fix_index) as i32,
         72 => state.select_bga_index as i32,
         73 => state.select_assist_index as i32,
         75 => i32::from(state.judge_timing_auto_adjust),
+        80 => state.display.screen_mode_index(),
+        82 => state.display.vsync_index(),
         78 => {
             state.skin_attempt.gauge_auto_shift_index.unwrap_or(state.select_gauge_auto_shift_index)
                 as i32
@@ -161,8 +168,10 @@ pub(in crate::skin) fn skin_state_event_index(event_id: i32, state: &SkinDrawSta
         351 => state.assist_mine_mode as i32,
         352 => state.assist_scroll_mode as i32,
         353 => state.assist_long_note_mode as i32,
-        360 => i32::from(state.skin_attempt.seven_to_nine_pattern),
-        361 => i32::from(state.skin_attempt.seven_to_nine_type),
+        355 => i32::from(state.skin_attempt.keys.buttons().index),
+        356 => i32::from(state.skin_attempt.keys.buttons().auto_scratch),
+        360 => i32::from(state.skin_attempt.keys.buttons().pattern),
+        361 => i32::from(state.skin_attempt.keys.buttons().scratch_type),
         400 => i32::from(state.constant_enabled),
         340 => {
             state.skin_attempt.judge_algorithm_index.unwrap_or(state.select_judge_algorithm_index)
@@ -193,9 +202,11 @@ pub(in crate::skin) fn skin_state_event_index(event_id: i32, state: &SkinDrawSta
         SKIN_REF_BMZ_SELECT_SESSION_MODE => {
             state.skin_attempt.session_mode_index.unwrap_or(state.select_session_mode_index) as i32
         }
-        SKIN_REF_BMZ_SOURCE_KEY_MODE => {
-            state.skin_attempt.source_key_mode.map_or(0, skin_key_mode_number)
-        }
+        SKIN_REF_BMZ_SOURCE_KEY_MODE => state
+            .skin_attempt
+            .keys
+            .source_key_mode()
+            .map_or(0, |mode| skin_key_mode_number(mode.raw())),
         SKIN_REF_BMZ_SOURCE_LN_PROFILE => {
             i32::from(state.skin_attempt.source_ln_profile_bits.unwrap_or_default())
         }
@@ -222,7 +233,7 @@ pub(in crate::skin) fn skin_state_lane_judge_event_index(
     event_id: i32,
     state: &SkinDrawState,
 ) -> Option<i32> {
-    let lane = SkinKeyProperty::Judge.lane(event_id, state.key_mode)?;
+    let lane = SkinKeyProperty::Judge.lane(event_id, state.layout_key_mode())?;
     Some(match state.lane_judge[lane.index()] {
         None => 0,
         Some(0) => 1,
@@ -255,18 +266,31 @@ pub(in crate::skin) fn skin_state_float_number(ref_id: i32, state: &SkinDrawStat
         // Skin configuration scroll position is not exposed by BMZ yet.
         7 => Some(0.0),
         8 => Some(ir_ranking_scroll_progress(state)),
+        10..=16 | 20..=25 if state.select_screen => mixer::slider(&state.mixer, ref_id),
         17 => Some(state.select_master_volume.clamp(0.0, 1.0)),
         18 => Some(state.select_key_volume.clamp(0.0, 1.0)),
         19 => Some(state.select_bgm_volume.clamp(0.0, 1.0)),
         102 => Some(state.resource_load_progress.clamp(0.0, 1.0)),
         103 => Some(select_level_rate(state, None)),
         105..=109 => Some(select_level_rate(state, Some(ref_id - 104))),
-        110..=115 => Some(graph_value(ref_id, state)),
-        140..=145 | 147 => Some(if state.select_screen { graph_value(ref_id, state) } else { 0.0 }),
+        // RateType is shared by graphs, sliders and float_number. FloatType exposes
+        // the same ratios under separate names and numbers, not percentages.
+        110..=115 | 140..=145 | 147 => Some(graph_value(ref_id, state)),
+        85..=89 | 1102 | 1115 | 155
+            if state.total_notes == 0
+                || (state.select_screen && state.select_ex_score.is_none()) =>
+        {
+            None
+        }
+        85..=89 => Some(graph_value(ref_id + 55, state)),
+        1102 => Some(current_score_rate_value(state)),
+        1115 | 155 => Some(graph_value(110, state)),
+        183 => Some(graph_value(113, state)),
+        122 | 135 | 157 => Some(graph_value(115, state)),
         285..=289 => {
             let notes = state.select_total_notes.max(state.total_notes);
             let count = state.rival_judge_counts?[usize::try_from(ref_id - 285).ok()?];
-            (notes > 0).then_some(count as f32 / notes as f32)
+            (notes > 0).then(|| judge_rate(count, notes))
         }
         _ => None,
     }

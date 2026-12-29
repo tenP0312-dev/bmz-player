@@ -7,6 +7,99 @@ JSON / Lua / LR2 / Qwilight skinの対応範囲と残課題は[skin-compatibilit
 この文書ではIDや各機能の動作契約を管理します。
 KaleidBeat拡張のノーツの外観は[KaleidBeat拡張のノーツ](#kaleidbeat拡張のノーツ)を参照してください。
 
+## スキン設定の多言語表示名
+
+JSON / Luaスキンのヘッダに、BMZ独自拡張として設定項目の言語別表示名を指定できます。
+表示名を変更しても既存のプロファイル、`skin_config.option` / `get_path` / `offset`、
+既定値、描画のオプションIDやオフセットIDは変わりません。beatoraja用の通常のヘッダ定義はそのまま残します。
+
+| フィールド | 項目の表示名 | 選択肢の表示名 | 保存・参照に使う値 |
+| --- | --- | --- | --- |
+| `propertyLabels` | `[property.name].name` | `[property.name].items[item.name]` | 項目名・選択肢名 |
+| `filepathLabels` | `[filepath.name].name` | `[filepath.name].items[候補の保存値]` | 項目名・グロブ展開後の相対パス |
+| `offsetLabels` | `[offset.name]` | なし | オフセット名・ID・調整値 |
+
+各表示名はUI言語コードをキーにした文字列の表です（`ja`、`en`、`ko`、`zh-CN`、`zh-TW`、`zh-HK`）。
+未定義・空文字・空白のみの訳は[フォールバック](i18n.md#フォールバック)順で次の言語を探し、
+最後に内部名（ファイル候補はファイル名）を表示します。「ランダム」「未選択」は本体の翻訳を使います。
+
+- `filepathLabels.items`のキーは`/`区切りで、正規化済みの保存値と大文字・小文字まで一致させます。
+  `*`の部分には実ファイル名の表記を使い、それ以外はパターンの表記を使います。
+  例えば`indicator/*.png`に一致する`Blue.PNG`のキーは`indicator/Blue.png`です。表示名はファイルの解決に使いません。
+- `offsetLabels`にはプレイスキンの共通オフセット（`Notes offset`など）も指定できます。
+  名前で表示名を引くため、同名のオフセットはIDが異なっても同じ表示名になります。
+- 数値設定（`number`）の項目名は多言語表示の対象外です。
+
+BMZメニューのスキン設定では項目・選択肢・位置調整の表示名に反映し、内部名・保存値または表示名で検索できます。
+LR2選曲スキン内の設定欄は既存のオプションとファイル選択の行で同じ表示名を使用します（オフセット編集行は追加しません）。
+表示名が同じ選択肢も内部値で区別し、言語切り替えで選択や値を書き換えません。
+
+### Luaの例
+
+```lua
+header.property = {{name = "judge_indicator", def = "off", item = {
+    {name = "off", op = 984}, {name = "above", op = 991},
+}}}
+header.filepath = {{name = "indicator", path = "indicator/*.png", def = "standard"}}
+header.offset = {{name = "indicator_position", id = 101, x = true, y = true}}
+
+header.propertyLabels = {
+    judge_indicator = {
+        name = {ja = "判定インジケーター", en = "Judgment indicator"},
+        items = {off = {ja = "非表示", en = "Off"}, above = {ja = "判定文字の上", en = "Above judgment"}},
+    },
+}
+header.filepathLabels = {
+    indicator = {
+        name = {ja = "画像", en = "Image"},
+        items = {["indicator/standard.png"] = {ja = "標準", en = "Standard"}},
+    },
+}
+header.offsetLabels = {
+    indicator_position = {ja = "インジケーターの位置", en = "Indicator position"},
+}
+```
+
+### JSONの例
+
+通常の`property`、`filepath`、`offset`の各定義に、同じ内部名をキーにした次のフィールドを追加します。
+
+```json
+{
+  "propertyLabels": {
+    "judge_indicator": {
+      "name": {"ja": "判定インジケーター", "en": "Judgment indicator"},
+      "items": {"off": {"ja": "非表示", "en": "Off"}, "above": {"ja": "判定文字の上", "en": "Above judgment"}}
+    }
+  },
+  "filepathLabels": {
+    "indicator": {
+      "name": {"ja": "画像", "en": "Image"},
+      "items": {"indicator/standard.png": {"ja": "標準", "en": "Standard"}}
+    }
+  },
+  "offsetLabels": {
+    "indicator_position": {"ja": "インジケーターの位置", "en": "Indicator position"}
+  }
+}
+```
+
+### JSONの表示名を別ファイルに分ける
+
+`propertyLabels`、`filepathLabels`、`offsetLabels`のそれぞれに、辞書全体を読み込む`include`を指定できます。
+例えば、上の例の`propertyLabels`の中身だけを`labels/property.json`に保存し、ヘッダに次のように書きます。
+
+```json
+{
+  "propertyLabels": {"include": "labels/property.json"}
+}
+```
+
+各フィールドの直下に文字列の`include`だけがあるときに限り、宣言元のJSONからの相対パスで読み込みます。
+通常の[includeの上限](#jsonのinclude展開)も適用されます。
+辞書の中ではファイルの読み込みや条件分岐を行いません。`include`、`if`、`value`も内部名に使えます。
+例えば`"offsetLabels": {"include": {"ja": "表示位置"}}`は、名前が`include`のオフセットの表示名を指定します。
+
 ## Qwilightのプレイスキン
 
 試験対応として、`.yaml` / `.yml`を入口に同じパッケージのLuaとZIPを読み込みます。
@@ -63,6 +156,8 @@ Select・Decide・Result・G-BATTLE専用表示には対応しません。スキ
   見逃し判定は含めず、0〜3の方向指定とLIFTに対応します。
   判定推移（`judgmentInputVisualizer`）はBMZのノーツ判定履歴を100列の積み上げ棒で描きます。
   未処理ノーツは表示せず、POOR/見逃しはBMZの履歴と同じ分類です。専用のグラフ画像は使いません。
+- 譜面上の終了時刻が24時間を超える場合、メモリ使用量を抑えるため、Play・Resultの秒単位のノーツ分布・判定・FAST/SLOWグラフと途中FAILED時のゲージ末尾のゼロ埋めを省略します。
+  実測したゲージ履歴と打鍵タイミングの統計は維持します。
 - スペクトラム（`audioVisualizer`）はプレイ音源の出力PCMを2048フレームの窓で解析し、
   40Hz〜20kHz（出力レートのNyquist周波数まで）を32帯域・−60〜0dBで描画します。
   左右チャンネルを別々に解析して合成するため、逆相でも相殺しません。
@@ -120,6 +215,8 @@ YAML / Luaは各2 MiB、ZIPは32,768 entry・各64 MiBまでです。
 1画像のRGBAは16 MiB、圧縮後の合計は512 MiB、同時にGPUへ置く画像は128 MiBまでです。
 描画するフレームを転送し、直近に使ったフレームは128 MiBまでGPUに残して、保持中・ループ中の再転送を省きます。
 演出の次の数フレームは別スレッドで先に展開します（待機中の展開済み画像は64 MiBまで）。演出が表示されなくなるとGPU画像を解放します。
+`deferredSources`の画像を不透明度1（255段階）以下で置くと、先読みの指定になります。別スレッドで展開し、描画1回につき1枚ずつGPUへ送り、
+終わるまで画面を待たせません（その間はその画像だけを描きません）。大きい絵は、見える少し前にこの形で置いておくと、出る瞬間に止まりません。
 展開・転送できないフレームや同時表示の上限を超えたフレームは、その画像だけを描かずに画面の他の部分は描画します。
 展開済みの全画像を一括でGPUへ載せません。
 `qwilightAnimation`・`qwilightFrameCells`は変換後の画像・数字に付く内部メタデータです。既存JSON / Lua / LR2の通常のアニメーションは変更しません。
@@ -151,8 +248,7 @@ AUTOPLAY、進行状況、レーン別FAST/SLOWを個別に切り替えます。
   `point`・`frame`・`alt-*`の値は隠れた項目を先頭の選択肢として計算します。
   式がLuaエラーになる場合は、保存値を戻せるよう項目を表示したままにします（Qwilightでは読み込み自体が失敗します）。
 
-`SkinDocument.propertyLabels`はこの表示名のためのBMZ拡張です。項目名をキーに、`name`と`items`へUI言語コード（`ja` / `ko` / `en`等）ごとの文字列を持ちます。
-設定画面は表示言語の[フォールバック](i18n.md#フォールバック)順に探し、なければ保存名を表示します。
+Qwilight変換では[スキン設定の多言語表示名](#スキン設定の多言語表示名)の`propertyLabels`を生成します。
 
 **位置・サイズの調整**
 
@@ -292,16 +388,34 @@ LR2の`SRC`はLR2の仕様どおり、はみ出した分を元画像の内側に
 
 ## 判定線とノーツの描画順
 
-JSON / Luaの判定線画像は、`destination`内で`notes`より前ならノーツの背後、後なら手前へ描きます。
+JSON / Lua の `destination.offsetcenter` は、offset の w/h を変えたときに固定する点です。
+テンキーと同じ順序で 1 は左下、5 は中央、9 は右上です。回転中心の `center` とは個別に指定できます。
+省略・範囲外の場合、通常オブジェクトは中央、相対配置の子とノーツは左下を基準にします。
+相対配置の子は平行移動を親から継承します。ノーツの destination に基準点を指定すると不可視ノーツにも同じ調整がかかります。
+
+[ノーツの拡縮基準](settings.md#スキン)（Notes Offset Center）は、プレイスキンのノーツだけに適用するユーザー設定です。
+`skin.numeric.play7.notes_offset_center` など、画面・鍵数ごとに保存します。
+既定の0では、表示条件に合うノーツの `destination.offsetcenter` を使います。
+2（下中央）・5（中央）・8（上中央）を選ぶと、その位置を優先します。未設定やそれ以外の値は0と同じです。
+ノーツの `offset` / `offsets` に指定した調整量を合計した後で、基準点に合わせて位置を補正します。
+新しい offset ID は追加しません。例えば `offset: 30` を使う場合は「Notes offset」の高さ調整に反映されます。
+通常ノーツ・地雷・LNの両端と胴体・リプレイ入力枠で同じ基準を使います。判定線や回転中心には影響しません。
+
+JSON / Luaの判定線画像は、`destination`内でノーツのID（通常は`notes`）より前ならノーツの背後、後なら手前へ描きます。
 LIFT（offset 3）は位置の調整であり、描画順を変更しません。
 ECFNの`id=15`も定義どおりノーツの背後に置き、`src=0`の明示的な切り出し画像を保持します。
 旧実装の、ノーツ直前の細長い画像を手前へ移す補正は廃止しました。
 検証範囲は[作業記録](../notes/2026/2026-11-13-play-judge-line-order.md)を参照してください。
 
 「不可視ノーツ表示」がONのとき、同じレーン・同じ時刻の地雷には不可視ノーツのオレンジ枠を重ねます。
-JSON / Luaの枠はレーン本来の位置・幅とノーツの基準高を使い、LIFTとスキン全体の移動・拡縮（All offset）に追従します。
-`notes` destination の位置・サイズ調整は通常ノーツなどの画像に適用し、枠はレーンに合わせます。
+JSON / Lua のオレンジ枠は通常はレーン本来の位置・幅とノーツの基準高を使います。
+ノーツの destination に `offsetcenter`（1〜9）があるとき、または拡縮基準を上書きしたときは、枠にも同じ位置・サイズ調整を適用します。
+どちらも LIFT とスキン全体の移動・拡縮（All offset）に追従します。
 処理済みノーツの代替表示に使うシアン枠は、通常ノーツと同じ位置・サイズ調整を受けた後、All offset に追従します。
+
+[リプレイの入力表示](settings.md#プレイ)の枠は押下時刻の位置に重ねます。
+通常ノーツと同じ幅・高さ、ノーツの destination の調整、LIFT と All offset を適用します。
+同じレーン上のノーツや地雷と重なっても絵柄が見えるように、枠の内側は塗りません。
 
 ## Destinationのクリッピング
 
@@ -508,7 +622,9 @@ option `94_000+ID`、否定は符号を維持）です。意味が一致する�
 | number | 70 / 73 | Select / Decide | 選択中の曲の自己ベストのLR2式スコア / レート（%） |
 | number | 210..219 | Select / Decide | IRのFAILED / EASY / CLEAR / HARD / FULLCOMBOの人数と率です。ASSIST系はEASY、EX-HARDはHARD、PERFECT / MAXはFULLCOMBOへ畳む |
 | number | 212 / 214 / 216 | Result / Course Result | 拡張LR2のFAST / SLOW / コンボブレイク数（Playの210 / 212 / 214と同じ扱い） |
-| number | 50..56 / 60..65 | 全画面 | EQ / FXです。BMZに設定が無いため非表示（beatorajaの54 / 55はDPオプション / HS-FIX） |
+| number | 50..56 / 60..65 | Select | LR2のEQゲイン（−12〜+12 dB）とFXパラメーター（0〜100）。beatorajaの54 / 55は従来どおりDPオプション / HS-FIX |
+| button | 20..22 / 23..25 / 26..28 / 29 | Select | FXの種類 / 有効化 / 適用先 / EQの有効化。種類の順はNONE、REVERB、DELAY、LOWPASS、HIGHPASS、FLANGER、CHORUS、DISTORTION。適用先はMASTER、KEY、BGMの順 |
+| slider | 10..16 / 20..25 | Select | EQの低域から高域（中央が0 dB）、FX 1〜3の各パラメーター2個。音声タブと設定を共有し、ドラッグの終了時、0.5秒の停止後、Selectを離れたときのいずれか早い時点で保存 |
 | number | 66 | 全画面 | LR2のピッチ量です。FREQ（半音、-12..+12、0はOFF）を表示します。Selectはプロフィールの値、Decide・Play・Resultはそのプレイで実際に使う値（段位コースの0、リプレイの記録値）です。LR2のPITCH OFF/ON・PITCH TYPEはBMZに無く、値0がOFFに当たります |
 | slider | 26 | 全画面（変更はSelect） | LR2のピッチ量です。移動範囲の始点が-12、終点が+12で、つまみの位置を最も近い半音へ丸めてFREQへ書き込みます。範囲外へは動きません。書き込みはSelectの詳細設定のFREQ行と同じ処理（プレイ準備の破棄等）を通ります。プロフィールへの保存はドラッグの終了時、つまみを止めて0.5秒後、Selectを離れたときのいずれか早い時点で行い、ドラッグ中の毎フレームには保存しません |
 | number | 290 / 291 | 全画面 | 最高 / 最低BPM（90 / 91と同じ） |
@@ -532,14 +648,14 @@ option `94_000+ID`、否定は符号を維持）です。意味が一致する�
 | option | 352..354 | Play | 2P（シングルプレイではターゲットのゴーストの現在進捗）との勝ち / 負け / 引き分け |
 
 Select / Decideの`#IF`に書かれたoption 50 / 51（IRオフライン / オンライン）は、読み込み時に固定せず描画時に評価します。
-bargraph 140..145（判定率）はSelectでは選択中のスコアを譜面のノーツ数で割ります。
+bargraph 140..145（各判定と最大コンボの割合）と147（EXスコア率）は[総ノーツ基準](#score-rate-refs)です。
 
 同じフォルダ内の各難易度は、選択中の譜面の`folder_path`が同じ譜面をライブラリから読み、
 難易度名（数字またはBEGINNER..INSANE / LEGGENDARIA）で振り分けます。難易度名が無い譜面は数えません。
 結果は選曲一覧の再読み込み（プレイ後のスコア更新を含む）まで保持します。
 
 ライバルのIR順位（number 292 / 293）等は、
-必要な値の供給が無いため未対応です。EQ / FX、PITCH OFF/ON・PITCH TYPE、パネル2..7、スキン設定・コース作成・ヘルプの埋め込み、
+必要な値の供給が無いため未対応です。PITCH OFF/ON・PITCH TYPE、コース作成・ヘルプの埋め込み、
 `README` / `MOUSECURSOR`、IRランキング一覧の`BAR_RANK`はBMZに同じ機能が無いため対応しません。
 
 ## LR2のSelect / Result
@@ -633,7 +749,7 @@ JSON / Luaスキンのsonglistは目印を持たず、従来どおり1か所で�
 スライダーも表示開始時刻・ループ・移動位置を評価した後、共通の画像描画へ渡します。
 クリアランプは表示だけLR2の同系列へまとめ、保存されたクリア種別は維持します。
 `ONMOUSE`の局所範囲と、`SRC_ONMOUSE` / buttonのパネル制限も評価します。
-`SRC_ONMOUSE`のpanel=0は全パネル共通、1..9は指定パネルでだけ描画します。
+`SRC_ONMOUSE`の描画と`SRC_BUTTON`のクリックは、panelが負なら常時、0なら全パネルが閉じているとき、1〜7なら指定したパネルが開いているときに有効です。
 この条件はDSTの表示条件と併せて評価し、別パネル用の発光が重ならないようにします。
 
 共通設定は意味で対応付けます。LR2のbuttonはBMZ設定画面を開かず、profileの値をLR2の順に直接切り替えます。
@@ -655,7 +771,9 @@ JSON / Luaスキンのsonglistは目印を持たず、従来どおり1か所で�
 | 72 | BGA | OFF / ON / AUTOPLAY |
 | 74 / 75 | 判定タイミング / 自動調整 | ±1ms / OFF・ON |
 | 77 | TARGET | NO TARGET / AAA / AA / A / IR TOP / IR NEXT |
-| 1..6 | パネル | 対応するパネルを開きます。開いているパネルの同じbuttonで閉じる |
+| 1..7 | パネル | 対応するパネルを開く。同じボタンで閉じる |
+| 80 / 82 | 表示モード / 垂直同期 | 排他フルスクリーンとウィンドウ、垂直同期のオンとオフを切り替える |
+| 355 / 356 | KEY MODE CONVERT / DOUBLE MIRROR SCRATCH | 変換方式と両側のスクラッチ設定を変更する |
 | 170..185 | スキン設定の対象 | 7 / 5 / 14 / 10 / 9KEYS、SELECT、DECIDE、RESULT、BATTLE7 / 5、COURSERESULTを選ぶ（KEYCONFIG / SKINSELECT / SOUNDSET / THEME / BATTLE9は対象外） |
 | 190 | スキン変更 | 対象のスキンをBMZの既定と導入済みスキンの順で切り替える（端で折り返す） |
 | 220..229 | カスタマイズ | 表示中の行の値を切り替えます。選択肢は端で折り返し、ファイル選択はRANDOMと候補ファイルを順に選ぶ |
@@ -684,20 +802,24 @@ option 54..57（1P / 2PのAUTO SCRATCH OFF / ON）は、プレイ画面ではAUT
 option 62..66（このまま取れる最高ランプ）は、AUTO SCRATCHをD-BATTLE以外でEASY止まり、SP-TO-DPを保存なし（0）として扱います。
 
 マウスはLR2と同じく左クリックだけを受け付け、増減はbuttonの指定（plus only / minus only / 左右半分）で決めます。
+`plusOnly`が0のときは左半分で前、右半分で次へ進みます。2または負数は前、その他の正数は次へ進みます。
 10..12はLR2と同じくクリック位置に関係なく次へ進めます。
 現在値がLR2の候補にないBMZ独自値（EX-HARD、R-RANDOM、START BPM等）の場合、
 次へは候補の先頭、前へは末尾へ移ります。BMZ独自値はbuttonから選ばず、BMZ設定画面で変更します。
-7..8のパネル、FX/EQ、PITCH OFF/ON・PITCH TYPE（ピッチ量はslider 26で変更します）、2P側のゲージ・HS、
+8のパネル、PITCH OFF/ON・PITCH TYPE（ピッチ量はslider 26で変更します）、2P側のゲージ・HS、
 SCOREGRAPH・GHOST(70/71)、BGA SIZE(73)、既定ターゲット率(76)、
-システム設定(80..83)、favorite tag(90)等、BMZに同じ意味の設定が無いbuttonは何もしません。
+システム設定(81、83)、favorite tag(90)等、BMZに同じ意味の設定が無いbuttonは何もしません。
 LR2スキンのoption panelを使うときは、BMZ独自の画面下部オプション表示を重ねません。
 E1 / E2 / E1+E2はスキンのパネル1 / 2 / 3を開きます。パネル2以降はマウスで操作し、
 BMZのASSIST / DETAILパネルはLR2スキンでは表示しません（BMZ メニューで変更します）。詳細は[操作](controls.md#lr2選曲スキン)を参照してください。
-button 1..6のクリック開閉は通常の鍵盤・ゲームパッド入力をまたいで維持します。
+button 1..7で開いたパネルは通常の鍵盤・ゲームパッド入力をまたいで維持します。
+イベントの番号は開閉したいパネルと同じです。開いているパネルに対応するoption 21〜27と
+`event_index(1..7)`が有効になり、開いた時刻はtimer 21〜27、閉じた時刻はtimer 31〜37で取得できます。
 
 スキン設定は「BMZ メニュー → スキン」と同じプロファイルのスキン設定を変更し、変更したスキンをその場で再読み込みします。
-カスタマイズの行は選択肢（`#CUSTOMOPTION`等）、ファイル選択（`#CUSTOMFILE`等）の順に並び、
-保存値が無い項目はスキンの既定値を表示します。位置調整（offset）は一覧に出しません。
+カスタマイズの行は選択肢（`#CUSTOMOPTION`等）、ファイル選択（`#CUSTOMFILE`等）、数値設定、ノーツの拡縮基準の順に並びます。
+保存値がない項目はスキンの既定値を表示します。数値設定は1ずつ変わり、上限の次は下限、下限の前は上限です。
+ノーツの拡縮基準は「Notes offset」があるプレイスキンだけに出します。各offsetの調整量は一覧に出しません。
 text 50 / 51は対象スキンの名前・作者、100..109 / 110..119は表示中の行の項目名・値、
 slider 7は一覧のスクロール位置です。BMZ メニューでの変更も一覧へ反映します。
 表示行数はスキンが定義する行（button 220..229・text 100..119の最後の行）から決めます（ECBEは7行、上限10行）。
@@ -777,7 +899,7 @@ Play以外のLR2スキンにもスキンオプション`BGA Size`（Normal / Ext
 3R等はこれをResultのレイアウト選択に使います。Playスキン個別の設定とは連動しません。
 `#CUSTOMOPTION_ADDITION_SETTING`で非表示にしたResultでは、Normal（30=true / 31=false）として渡します。
 
-現時点ではLR2専用のFX/EQ/音声設定パネル、組合せキーフィルター、ディレクトリソート、
+現時点では組合せキーフィルター、ディレクトリソート、
 特殊S-RANDOMの挙動、BAR_RANK装飾は未対応です。
 `README`の埋込描画と独自`MOUSECURSOR`も未対応です。文書表示はBMZの既存機能、カーソルはOSの表示を使います。
 リザルトの対戦相手の確定値・履歴、過去ベストやライバルのSCORECHART index 1/2は未対応です。
@@ -823,6 +945,9 @@ JSON/Luaの通常数値では、beatorajaと同様に `digit = 0` の部品は�
 
 `SRC_BUTTON`は`image.lr2Button`で区別し、状態番号を分割画像の先頭から数えたセルへ
 直接対応させます。横並び・縦並び・複数行を同じ規則で評価し、SRCのcycleで別セルへ進めません。
+全画面で`click=1`のボタンは左クリックだけを受け付けます。`panel`が負なら常時、0ならパネルが
+閉じている間、1〜7なら指定パネルを開いている間だけ操作できます。PlayとDecideの表示モード（80）と
+垂直同期（82）にも同じ条件を適用します。
 JSON/Luaの通常buttonは従来の行選択を維持します。
 
 `#HORIZONTAL`は`note.lr2Horizontal`へ変換し、右から左へスクロールします。
@@ -852,6 +977,16 @@ LR2 Playのnumber ref=120..136は2Pの実プレイ状態へ接続します（127
 LR2の`SRC_AUTO_*`は[`note.auto`](#自動演奏レーンのノーツbmz拡張)へ分離し、部分AUTO入力の対象レーンだけに使います。
 LR2と同じく、全体AUTOPLAY中もAUTO SCRATCHのレーンにはAUTO画像を使います。G-BATTLEの表示専用側は通常画像を使います。AUTO画像がない箇所は通常画像へ戻ります。
 `DST_NOTE`は`note.lr2Dst`に全行を保持し、時計・条件・座標・大きさを毎フレーム評価します。
+最初の有効な `DST_NOTE` の offset 欄以降にある ID と共通の「Notes offset」（30）を全レーンのノーツに適用します。
+同じ ID は一度だけ加算し、[ノーツの拡縮基準](#判定線とノーツの描画順)に従って通常ノーツと LN を配置します。
+LR2 の旧設定で「Notes offset」という名前の ID 31 は、プロフィールの読み込み時とスキン履歴の復元時に ID 30 に移します。
+設定済みの ID 30 は独自の名前でも優先し、名前のない ID 31 や別名の ID 31 はそのまま残します。
+独自の ID 30 がある場合はその項目でノーツの位置・サイズも調整できます。
+標準の「Notes offset」（30）も別に宣言または保存していた場合は、両方の設定を引き続き表示します。
+スキンが同名の ID 31 を `#CUSTOMOFFSET` で宣言していれば、その画像用の設定も残します。
+同名の設定は他のオフセットと同様に編集時に値を共有し、ID 30 の値が優先されます。
+スキンが見つからない場合は、ヘッダーを確認できるまで ID 31 の移行を保留します。
+独自名の ID 30 と「Notes offset」（31）を宣言したスキンで 31 だけを調整しても、標準の 30 は追加しません。
 LR2の5KEYS / 10KEYSのノーツ画像とレーン座標は片側8枠の配置を使います。
 10KEYSとBATTLEでは、スクラッチ位置のスキンオプションを変更しても両側のレーンを保持します。
 縦スクロールでは、ノーツと小節線に共通の移動量を使います。
@@ -1173,10 +1308,13 @@ LIFTで判定ラインを上げると落下速度も短くなったレーン奥�
 横スクロール（`#HORIZONTAL`）では`dst2`を落下先Xとし、1小節で判定位置から右端までの長さぶん左へ進めます。
 この横方向の規則はBMZの補完動作です。
 
-judgeの`index`は判定領域です。beatorajaの`JudgeManager`と同じく、キーモード内のレーン番号を
-「レーン数 / 領域数」で割って領域を選びます。
+judgeの`index`は判定領域です。スキン設定の条件を展開した`destination`が参照する
+judgeの最大`index`に1を足した値を領域数とします（最低1）。
+未使用の定義は数えません。実行中の`op`や`draw`で一時的に隠れても領域数は変わりません。
+beatorajaの`AbstractJudgeManager`と同じく、0始まりのレーン番号に領域数を掛けてから
+レーン数で割り、小数部分を切り捨てて領域を選びます。
 9KEYSで3領域のスキンでは、KEY1-3・KEY4-6・KEY7-9がそれぞれ領域0〜2（timer 46 / 47 / 247）になります。
-割り切れない場合の余りのレーンは、最後の領域に含めます。
+9KEYSで2領域ならKEY1-5・KEY6-9に分かれます。
 
 ## Playの判定タイミング表示
 
@@ -1521,7 +1659,7 @@ end
 - 曲を決めると、IRのランキングを**全件**取りに行きます（読み込みだけ。IRへは何も送りません）。
   BMS-IRが[一括取得](ir.md#bms-irのランキング一括取得)に対応していれば、1回で全員分を受け取り、行数の上限はありません。
   それ以外のBMS-IRとBMZ IRは1回200件ずつ、IRが返すページの大きさに合わせて続きを取ります。
-  rianIRは1回の応答に全行があり、Bokutachiは自身の上限（100件）までの1回です。
+  rianIRは1回の応答に全行があります。
 - ページ取得の行数の上限は5000件（25ページ分）です。それより多い曲では上位5000件までで、
   参加人数（number 20701）はIRが返した総人数を使うので、行数より大きいことがあります。
 - 曲を決めて読み込む（Decide / preload）たびに、同じ曲でも1回だけ取り直します。記録を更新・送信した
@@ -1806,6 +1944,7 @@ Luaのruntime callbackでは`main_state.number("bmz_lane_notes_key1")`または`
 各範囲の先頭から `key15` 〜 `key48`、`wheelup`、`wheeldown`、`wheelup2`、`wheeldown2` の順に対応します。
 たとえば `bmz_lane_rank_key25` は48Kの2P最初の鍵盤、`bmz_lane_bp_wheeldown2` は2Pホイール下のBPです。
 
+- 成績はプレイヤーの入力レーンに対応します。7K→9Kでは7K判定でも9鍵目まで対象になり、G-BATTLEの相手用レーンには成績を設定しません。
 - プレイ時にAuto Scratchが適用されたレーンのランクは`AUTO`です。EX RATEとBPは空欄になります。
 - Luaスキンのロード時にも同じランク・EX RATE・BPを取得できます。成績に応じて表示列や画像を選べます。
 - Auto Scratchが適用されていない使用レーンでは、ノーツ数が0でもBPを返します。ランクとEX RATEは空欄です。
@@ -1870,16 +2009,129 @@ Playの`judgegraph`は、beatorajaの`SkinNoteDistributionGraph`と同じく1秒
 - `delay`の既定値はbeatorajaと同じ500 msで、この時間をかけて左から表示します。
   bucketがない文書は従来どおり密度の単色グラフで描きます。
 
+## Luaの打鍵履歴
+
+Playで `require("main_state")` の `key_log_*` を使うと、入力ごとの判定や押した時刻を取得できます。
+`key_log_slots` は定数の16です。下表の関数は引数なしで呼べる関数を返すので、ロード時に作り、
+描画時に値を読めます。リトライや巻き戻しで前のプレイの履歴は消えますが、`key_log_total` の集計は残ります。
+
+```lua
+local s = require("main_state")
+local start = s.key_log_timer(0, 1, 1)
+local grade = s.key_log_judge(0, 1, 1)
+local accurate = s.key_log_rate { offset = 1, kinds = {"pg", "gr"} }
+local today = s.key_log_total(0, 1, "today")
+-- destination の timer に start、draw に次の関数を指定する
+local function is_perfect() return grade() == 1 end
+```
+
+`side` は1Pが0、2Pが1です。`offset` は各側の皿が0、鍵盤が1から始まるKEYONの番号です。
+9KEYSでは1〜9、24KEYSと48KEYSでは各側の鍵盤が1〜24、ホイールが25と26です。
+スキン側で列を並べ替えても番号は変わりません。オートプレイ中は押下を記録し、
+ビーム表示用の自動解放では解放タイマーを発火させません。`slot` はレーンごとに1〜16の順で書き込み、
+17回目は1を上書きします。
+
+| 呼び出し | 返された関数から取得できる値 |
+|---|---|
+| `key_log_timer(side, offset, slot)` / `key_log_release_timer(side, offset, slot)` | 押下／解放時刻。スキンのシーン開始からのµsで、一度記録した時刻は変わりません。未発火時は `timer_off_value` です。 |
+| `key_log_judge(side, offset, slot)` | 判定なしは0、PGREATは1。GREAT、GOOD、BAD、POOR、空POORは順にFASTが2、4、6、8、10、SLOWが3、5、7、9、11です。 |
+| `key_log_count(side, offset, kinds)` | そのプレイの指定した種類の合計。16枠より前の打鍵も数えます。 |
+| `key_log_total(side, offset, scope)` | プロファイルの打鍵数。`scope` を省略するか `nil` または `"total"` を指定すると通算、`"today"` で端末の当日分を返します。ほかの値では関数の作成時にエラーになります。 |
+| `key_log_rate{side=0, offset=1, kinds="pg", of="press", scale="lane"}` | `kinds` を `of` で割った0〜1の比率。`scale="max_lane"` は同じ側で最も多いレーンの `of` を分母にします。分母が0なら0です。`offset` と `kinds` は必須です。 |
+| `key_log_hits(window_ms, update_ms)` | 全レーンの直近4,096打鍵のうち、指定した時間幅の始点より後の件数。`update_ms` 省略時は毎回数えます。 |
+| `key_log_interval(side, offset)` | 直近2回の押下間隔をmsで返します。2回未満では `-2147483648` です。 |
+| `key_log_chatter_timer(side, offset, threshold_ms)` | 直近16枠から、直前の押下との間隔がしきい値未満の最後の押下時刻を返します。該当なしは `timer_off_value` です。 |
+
+`kinds` と `of` には `press`（全押下）、`empty`（判定なし）、`pg`、`gr`、`gd`、`bd`、`pr`、
+`ms`（空POOR）、`fast`、`slow` の単一名か1〜64要素の配列を指定します。PGREATはFAST/SLOWに含めません。
+押下で採点しない通常LNの始点は `empty` です。見逃しや離したときの判定は押下に加算しません。
+プレイごとの履歴は、開始前やレーン範囲外では各タイマーと間隔に未発火時の値、件数・比率・判定に0を返します。
+描画が長く止まったときは[描画用履歴の上限](gameplay-runtime.md)が適用されます。
+
+`key_log_total` はREADYから、現在の譜面で使っていないレーンも含めて保存分を返します。
+手動のPlayとPracticeでは描画用履歴の上限にかかわらず、プレイ中の未保存分も加算します。
+Autoplayとリプレイ再生では加算しません。上限は `2147483647`、範囲外の側・番号や値を取得できない場面では0です。
+保存の条件は[日別・通算打鍵数](score-persistence.md#日別通算打鍵数)を参照してください。
+
 ## PeacefulPlay互換のキーロガー
 
-PeacefulPlayのKEY LOGGERは、Luaの関数timerとtrackerで押下を表示列ごとに記録します。
-BMZはこの関数を毎フレーム呼ばず、`keylogger-*`のIDから同じ表示をBMZの入力履歴で描きます。
-押下からの経過時間は、判定と同じ譜面の時刻で数えます。
+PeacefulPlayのKEY LOGGERは、表示列ごとに打鍵を表示します。beatoraja 0.9.0同梱版では、
+押下とチャタリングのtimer、判定の比率などを[Luaの打鍵履歴](#luaの打鍵履歴)から読みます。
+従来版のLua trackerには、`keylogger-*`のIDから同じ表示を描く互換処理を使います。
+どちらも入力イベントの連番を使い、同じ入力の重複集計を防ぎます。
 
 表示列と入力レーンの対応は、ロード時に`keylogger-button-on-<列>`のdraw callbackが読む
 key-on timer（`100`〜`117`）から求め、`keyloggerLane`（列と`keyonTimer`の組）として保持します。
 7 to 9版では、レーン割り当ての設定に応じて皿と鍵盤の列が変わります。
 対応が無いスキンでは、キーモードのレーン順（7KEYSは皿が先頭）で列を数えます。
+
+## 打鍵密度と連打分布
+
+beatoraja 0.9.0のスキンでは、[打鍵履歴](#luaの打鍵履歴)から密度や連打の分布を取得できます。
+密度・グラフ・分布はスキン読込時に作成し、表示に使う関数を保持します。
+同じ指定の集計は同じLua VM内で共有します。リトライやシークで履歴が変わると集計も初期化します。
+
+```lua
+local s = require("main_state")
+local density = s.key_log_density{side=0, kind="instant", tau_ms=1000}
+local trend = s.key_log_trend{density=density, samples=120, interval_ms=16.666}
+local current = s.key_log_float(density)
+local latest = s.key_log_float(s.key_log_trend_sample(trend, 120))
+local record = s.key_log_trend_max_updated(trend)
+local renda = s.key_log_renda{side=0, offset=1, min=1, max=10, fineness=5}
+local fastest = s.key_log_float(s.key_log_renda_rate(renda, s.key_log_renda_size(renda)))
+```
+
+### 密度と時系列
+
+`key_log_density{...}` の対象は既定で1P（`side=0`）の全レーン（`offset=-1`）です。
+特定のレーンに限定するときはKEYONと同じ番号を指定します。減衰の時定数 `tau_ms` は既定で1,000msです。
+
+| `kind` | 計算方法 |
+|---|---|
+| `instant`（既定） | 押下ごとに1を加え、時刻の経過に応じて指数関数的に減衰させます。 |
+| `smooth` | レーン単位で2段階に平滑化します。押下時は第2段の値を第1段以上に引き上げ、全対象レーンを合算します。 |
+| `corrected` | 同じレーンの連続する2打の間に1打分を均等に割り当て、遅らせて反映します。`delay_ms`（既定2,000ms）を超える間隔はこの長さに収めます。 |
+
+`key_log_density_peak(d)` は密度の最大値を表します。`key_log_density_after_press(d, back, fallback)` は
+`back=0` で直近の押下直後、それ以外では1つ前の押下直後の値を表します。履歴が足りない場合は
+`fallback`（既定0）を使います。
+
+`key_log_trend{density=d, samples=580, interval_ms=16.666}` は指定間隔で密度を記録します。
+押下と記録が同じ時刻なら押下前の値を記録します。描画が止まった区間も押下時刻順に処理します。
+
+| 関数 | 内容 |
+|---|---|
+| `key_log_trend_size(t)` | グラフの点数を整数で返します。 |
+| `key_log_trend_sample(t, i)` | 最古の点が1、最新の点が点数と同じ番号です。範囲外や未記録の点は0です。 |
+| `key_log_trend_avg(t)` | 未記録の0を含むグラフ全体の平均値です。 |
+| `key_log_trend_max(t)` | プレイ中にグラフへ記録した最大値です。古い点が消えても保持します。 |
+| `key_log_trend_max_updated(t)` | 直近の記録で最大値を更新したかを返す関数です。 |
+
+### 連打の分布と表示
+
+`key_log_renda{side=0, offset=-1, min=1, max=10, fineness=5}` は同じレーンの連続する押下の
+間隔を毎秒の打鍵数に換算し、速さ別に回数を集計します。異なるレーンの押下間隔は含めません。
+`min` には0以上の整数を指定します。負の値を指定するとエラーになります。
+1打/秒の幅を `fineness` 個に分割し、範囲外の速さは両端にまとめます。
+
+- `key_log_renda_size(r)` は区分の数を整数で返します。既定は46です。
+- `key_log_renda_bin(r, i)` は区分ごとの回数、`key_log_renda_peak(r)` は最多の区分の回数（最小1）です。
+- `key_log_renda_rate(r, i)` は最多の区分に対する比率です。区分番号は1から始まります。
+
+密度や各集計値を次の関数に渡すと、描画時に値を読む関数が返ります。
+
+| 関数 | 表示する値 |
+|---|---|
+| `key_log_float(value, scale, bias, floor)` | `(値 + bias) × scale` で変換し、下限を `floor` にします。既定は等倍、加算なしです。 |
+| `key_log_int(value, part, digits)` | `part="int"`（既定）で切り下げた整数、`"frac"` で小数部を指定桁数（既定2）までの整数にします。 |
+| `key_log_value_timer(value, ms, bias)` | 経過時間が `(値 + bias) × ms` になるように、開始時刻をマイクロ秒で返します。既定の `bias` は0です。 |
+
+BMZではLua VMごとに密度・グラフ・分布を合計256個、グラフの点と分布の区分を
+1つにつき8,192個、合計65,536個まで登録できます。超えた場合は関数作成時にエラーになります。
+遅延補正は1系列につき未処理の時刻を8,192個まで保持し、上限に達すると新しい区間の追加を見送ります。
+1回の更新で極端に多くの記録が必要なときは、各グラフで `max(256, 点数 + 1)` 回を超えた後に
+最新のグラフに残らない途中の記録を省きます。その区間に限り、最大値を取りこぼすことがあります。
 
 ## LR2のDXAアセット
 
@@ -2118,7 +2370,7 @@ Playスキンのdecodeは譜面ワーカーの結果を待ち、変換後の譜�
 |---|---|
 | text | 10〜16（曲名・ジャンル・アーティスト）、1001〜1003（難易度表） |
 | option | 150〜155（難易度）、172 / 173（LN）、176 / 177（BPM変化）、180〜184（判定ランク） |
-| number | 90〜92（最大・最小・主BPM）、96（play level）、160（開始時のBPM）、1163 / 1164（譜面長） |
+| number | 90〜92（最大・最小・主BPM）、96（play level）、160（開始時のBPM）、400（判定倍率）、1163 / 1164（譜面長） |
 
 Play・ResultのLuaロード時も、描画時と同じく `main_state.text(12)` はタイトルとサブタイトルを半角スペースで結びます。
 片方だけならその文字列を返します。たとえばサブタイトルだけが `Sub` の譜面では `Sub` を返します。
@@ -2129,6 +2381,31 @@ Play の BPM GUIDE と BPM 変化予告の BPM 値も、描画時点の譜面時
 
 難易度の変換はDecide、曲名と判定ランクはResultと同じ処理です。難易度表のtextは空でも値を渡すため、
 `main_state.text(1003) == ""`で判定できます。これらの値はdecode cacheの依存関係に含めます。
+
+## 判定ランクの表示
+
+Select・Decide・Play・Resultの number 400（`judgerank`）は、[ルール別の判定倍率](rule.md#判定幅)を整数で返します。
+Decide・Play・ResultではLuaのロード時にも同じ値とoptionを渡します。CONSTANTのoption 400、event 400とは別です。
+たとえばbeatorajaの7KEYでは `#RANK 2` は75、`#DEFEXRANK 110` は82になり、どちらもNORMALです。
+判定幅のアシストや再生速度を適用する前の値です。DXの判定窓は譜面の倍率によらず固定です。
+
+| option | 表示 | number 400 |
+|---|---|---|
+| 180 | VERY HARD | 0 または 10～34 |
+| 181 | HARD | 1 または 35～59 |
+| 182 | NORMAL | 2 または 60～84 |
+| 183 | EASY | 3 または 85～109 |
+| 184 | VERY EASY | 4 または 110以上 |
+
+5～9では上記のoptionはすべてfalseです。選曲フォルダでは数値は非表示、Luaでは `-2147483648`、各optionはfalseです。
+所持曲の選曲中はスキャン時の倍率を返し、選曲から350msを過ぎるとbeatoraja・LR2orajaでは0以下の倍率を100に補正します。
+難易度表の未所持の曲はbeatorajaの初期値0を返します。
+Decideでは、分岐やリプレイ、キーモード変換で倍率が変わる場合に、Play用の先行読み込みで確定した倍率をLuaの読み込みにも使います。
+Rmz-skinのFAST/SLOW閾値は表示するスキンのキーモードに従います。7KEYから9KEYへの変換では、7KEY判定を使う場合も9KEYの20msです。
+
+既存ライブラリは更新後の最初の曲スキャンで、書庫内を含めて譜面を再解析します。
+選曲時に指定種別を区別するため、`library.db` に `judge_rank_kind` とLR2用の `lr2_rank` を追加します。
+スキャン前の登録情報では `#DEFEXRANK` と直接指定の百分率を区別できません。スコアDBの再作成は不要です。
 
 ## Select / Decideのロード時のプレイヤー統計
 
@@ -2168,6 +2445,28 @@ runtime callbackで評価します。「numberの定数倍」への置き換え�
 元の戻り値と一致する場合だけ行います。特定の桁の取り出し、上限・下限、定数の加算を含む`value`は
 runtime callbackで評価します。`draw`を`number`だけの条件へ置き換えるのは、timer・option・text等を
 一緒に読んでいない場合だけです。スキン開発・beatoraja比較では
+対応済みfieldだけ永続Lua VMのruntime callbackへ残します。試行時に候補の式が扱わない
+参照やタイマーを読んだ場合や、Resultの一部のパネルで条件を判別できなかった場合は、
+その分岐を省かずにLuaで評価します。`skin_config.option`だけを参照する条件には、
+スキン読み込み時の選択値を使います。
+
+数値やグラフでは、ゼロ以外の切片や上限、分子と分母の比率、複数のoptionを同時に
+有効にした場合などを確認します。スライダーもグラフと同じ小数式を使い、表示範囲を
+0〜1に収めます。`imageset[].value`はゲージ種別を直接返す場合にref 44を使い、
+それ以外の関数を整数プロパティとして実行時に評価します。
+
+代入のある関数や、入力で切り替わるフラグを参照する関数は、状態の変化を保てる
+専用処理がある場合を除き、実行時に評価します。判別には同梱Lua 5.4の命令も参照します。
+`rawset`、`setmetatable`、`table.insert`、`table.remove`、`table.sort`、`table.move`で
+テーブルを書き換える場合も、変更する関数と同じテーブルを参照する関数を実行時に評価します。
+別名やヘルパーを使う場合は、読み込み時に特定できる関数とテーブルを追跡します。
+推論は有限の入力で行うため、任意のLuaプログラムとの等価性を保証するものではありません。
+
+単一の `main_state.number(id)` を使う `draw` のゼロ判定は、ゼロに加えて正数と負数を
+それぞれ複数試してから式に変換します。例えば `main_state.number(344) == 5` は
+runtime callbackで評価し、1Pの配置がSPIRALのときだけ表示します。
+
+スキン開発・beatoraja比較では
 `--lua-skin-runtime compat`を指定すると、次のfunction fieldを推論せず実行時に評価します。
 
 - destination `draw`
@@ -2262,8 +2561,10 @@ value / drawは`auto`でもLua実行を維持し、
 custom timerは描画前に宣言順で1フレーム1回更新します。`auto`では固定遅延・別名の
 推論を維持し、推論できないtimerを永続VMへ残します。VMを使うスキンでは推論済みの
 custom timerも同じVMで更新し、先行するtimerの変更を同じフレームで参照できます。
-`main_state.set_timer(id, start_us)`は受動custom timerをON/OFFにします。組み込みtimerの
-書き換えは拒否し、functionを持つ能動timerへの書き込みは無視します。
+`main_state.set_timer(id, start_us)`は受動custom timerをON/OFFにします。
+`start_us`に`nil`を渡すと開始時刻0でONになります。小数は0方向に切り捨てます。
+OFFにするには`main_state.timer_off_value`を渡します。組み込みtimerの書き換えは拒否し、
+functionを持つ能動timerへの書き込みは無視します。
 Luaの`main_state.timer(id)`はシーン基準の開始時刻（マイクロ秒）、`main_state.time()`は
 現在時刻（マイクロ秒）を返します。描画側では経過ミリ秒へ変換します。OFF判定には
 `main_state.timer_off_value`を使います。timer callbackのnilはbeatorajaと同じく開始時刻0、
@@ -2336,6 +2637,18 @@ module stateを保持します。callbackからは現在フレームの`main_sta
 draw=false、数値/文字列は未取得として扱います。runtime callbackを含むdocumentはVMをclone
 できないためdocument cacheとLua-to-JSON変換の対象外になります。
 
+#### Practiceの表示と共有モジュール
+
+Playの読み込み時にoption `1080` が渡された場合、Luaモジュールが公開する既存の真偽値
+`isPractice` にその値を反映します。`require` でモジュールを初期化した後、
+`main` を公開するモジュールが共有設定を初期化し直した場合も、呼び出し元が
+`main()` で表示先を組み立てる前に同期します。描画時に値を読むスキン向けに、
+スキン本体の実行後にも同期します。
+
+この処理は推論用VMと実行用VMの読み込み中に共通で、同期した場合はoption `1080` を
+読み込みの依存関係に記録します。未定義のフィールドや真偽値以外の値は変更しません。
+描画中の `require` では、スキン自身が更新した状態を保持します。
+
 #### Resultのパネル切り替え（BMZ拡張）
 
 通常・コースResult（type 7 / 15）で `resultPanel` を宣言すると、BMZが入力と表示状態を管理します。
@@ -2394,8 +2707,10 @@ table.insert(skin.destination, {
 
 `resultPanel` 未指定時のパネル切替は、推論済みの`result_panel(...)`とLua runtime callbackで同じ
 現在状態を参照します。既存のパネル互換処理が認識するグローバル`Expand_op`
-（0=非表示、1=IR、2=GRAPH）と、callbackが直接保持するローカル`result_mode`
+（0=非表示、1=IR、2=GRAPH）と、callbackが保持するローカル`result_mode`
 （0=GRAPH、1=IR）を評価中に同期します。GRAPH/IRを表示しない状態では後者に2を渡します。
+リザルトのタイマー監視関数やカスタムイベント、読み込み時に呼び出し先を特定できる
+補助関数だけが`result_mode`を参照する場合も、同じパネル状態を使います。
 `auto` / `compat`の両方で、配置設定や別のローカル変数を含む複合条件を維持します。
 Lua評価が入れ子になった場合や例外時には元のパネル値を復元し、他のclosure stateは
 リセットしません。E2によるパネル切替はBMZのリザルト入力が行い、入力待機中は切り替えません。
@@ -2445,8 +2760,8 @@ skin catalogのJSON候補はinclude・条件・数値正規化後に数値の`ty
 beatorajaの`SkinLuaAccessor.loadEvent`・`CustomEvent`・`MainState.executeEvent`と同じく、
 functionの`act`と`customEvents`を永続VMで実行します。`auto` / `compat`で共通です。
 
-- 定数の`act`と、既存の推論で組み込みイベントへ置き換えられる`act`（固定IDを返すfunction、
-  Resultパネル切替等）は組み込みイベントのままです。それ以外のfunctionはクリック時に
+- 定数の`act`、引数と外部変数を持たず固定IDを返す関数、Resultパネル番号を直接代入する
+  関数等は組み込みイベントのままです。それ以外のfunctionはクリック時に
   `act(arg1, arg2)`として呼びます。`arg1`は`click`に従う方向で組み込みイベントと同じ値、
   `arg2`は0です。closureとmodule stateは描画callbackと共有します。
 - クリックはそのsceneの次フレームで、custom timer・`customEvents`の更新と描画より先に
@@ -2470,7 +2785,8 @@ functionの`act`と`customEvents`を永続VMで実行します。`auto` / `compa
   他のIDは無視します。入れ子は16段までです（beatorajaは上限が無くstack overflowになります）。
 - Result / Course Resultのtimer 2（fadeout）条件で、ロード時に`audioActions`へ変換できた定義は、
   従来の宣言的な経路で再生し、毎フレームは評価しません。`event_exec`からは実行します。
-  他のscene・timerの音声イベントは永続VMで評価します。
+  optionなどの追加条件や、他の表示に使う変数への代入を検出した場合は、条件と処理を
+  一緒に永続VMで実行します。他のscene・timerの音声イベントも永続VMで評価します。
 - `act` / `action` / `condition`の例外は定義ごとに1回だけログに出して無視します
   （beatorajaの`loadEvent`と同じ）。命令数・メモリの上限は描画callbackと同じです。
 - function の`act`や毎フレーム評価する`customEvents`を持つskinは永続VMを使うため、
@@ -2513,12 +2829,56 @@ resourceとdataのrootが異なる場合はそれぞれ独立して走査しま�
 システム音の許可rootには設定されたBGM / SE / fallbackのディレクトリを使います。
 スキン用rootは流用せず、探索後の音源参照にもサウンドセット側の許可範囲を引き継ぎます。
 
+### スキンの数値設定（CustomNumber）
+
+beatoraja 0.9.0 の JSON / Lua ヘッダーの `number` 配列で整数の設定項目を宣言できます。
+各項目は名前 `name`、任意の分類 `category`、下限 `min`、上限 `max`、初期値 `def` を持ちます。
+上下限は両端を含み、逆順なら入れ替えます。各数値の省略時は0です。
+初期値と保存値は範囲内に収めます。Luaの数値に小数部があれば0方向に切り捨てます。
+
+```lua
+local header = {
+    type = 0,
+    number = {{name = "Line height", category = "Lane", min = 1, max = 24, def = 12}}
+}
+if not skin_config then return header end
+local height = skin_config.number["Line height"]
+-- 判定ラインの描画先の h に height を使います。
+```
+
+ヘッダー取得時は `skin_config` がありません。本体の読み込み時と実行時のLuaコールバックでは
+`skin_config.number` に宣言した名前と整数が入ります。未宣言の名前を読むと `nil` です。
+同名の宣言は最後の定義を使います。`property` や `filepath` に同名の項目があっても設定は独立しています。
+JSONスキンでは項目の表示・編集・保存に対応します。数値表示用の `value.ref` と `main_state.number(id)` のIDは増えません。
+
+例えば7鍵プレイの値はプロフィールの `[skin.numeric.play7.number]` に項目名をキーとして保存します。
+スキンを切り替えると他のオプションと一緒に履歴へ移ります。初期化すると、次の読み込みから再びスキンの初期値を使います。
+
 ### スキンのファイル参照と外部スキンの許可
 
 `bmz-skin-assets`の`SkinPathPolicy` / `SkinPathContext`を、Lua / JSON / LR2 CSVで共有します。
 本体・ヘッダ・JSON/LR2 include・Lua module・画像/アニメーション/動画・音声・フォントとページ画像・
 PMchara・DXA実体・wildcard・保存されたファイル選択・runtimeでの追加参照が対象です。
 許可root内の共有資源、`skin/`エイリアス、大小文字互換、Unicodeパスは利用できます。
+各候補は完全一致を優先し、見つからない階層ではASCIIの大文字・小文字を区別せず、
+一致する実名の昇順で選びます。日本語などの非ASCII文字、識別子、設定名、タグは変換しません。
+Luaの`require`、`dofile`、`loadfile`とディスク読み込み、JSON / LR2のinclude、
+設定画面の候補と保存済みの選択にも適用します。`parts/*/sub/page.png`のような指定では、
+ワイルドカードの前後にあるフォルダ名も対象です。
+大小文字だけが異なるファイル選択の定義では、指定の綴りと一致する定義を優先します。LR2 のタグは大小文字を区別します。
+Lua の `skin_config.get_path` で選択先の子ファイルが見つからない場合、同じ接頭辞を持つほかの設定も順に試します。
+`skin_config.file_path` は設定名から選択ファイル名を引く通常のLuaテーブルです。
+`rawget` や列挙による参照も反映するため、ヘッダーで宣言したファイル選択が変わると、
+その選択を使っていなかった場合も文書を再評価します。空の選択には既定値を使います。
+同じパターンを複数の名前で宣言した場合、`file_path` では名前ごとに選択を参照でき、
+`get_path` ではそのパターンに対して最後に決まった選択を使います。
+`skin/` は従来の別名として扱い、`Skin/` など別の綴りでは実際の相対パスの完全一致を優先します。
+Lua の `io` では `Skin/` など別の綴りの実フォルダを大小文字補正も含めて先に調べ、見つからなければ別名を試します。
+複数の探索先で完全一致する場合、スキン内の DXA にある素材を共有フォルダの同名ファイルより先に選びます。
+同じ探索先で DXA の中と通常フォルダの両方にある素材では、許可範囲内の通常ファイルが優先です。
+DXA 内の実名で開き直した場合も、同じ許可範囲の確認を行います。
+許可rootとその明示的な別名を起点に、実体が許可範囲にあることを各階層で確認してから
+次の階層を検索します。壊れたリンクや範囲外へ出るリンクは、任意素材の欠損として扱いません。
 OSフォントfallbackや譜面側のBGA/音声はアプリが別途管理し、スキンが任意のパスを指定して
 その権限を得ることはできません。
 
@@ -2633,7 +2993,16 @@ beatoraja（`.local/beatoraja`の最新版）とLR2oraja Endless Dream（beatora
 | `event_exec(id, arg1, arg2)` | custom event `1000..1999`を実行してtrueを返します。ロード時は実行しません。[Lua actとcustomEventsの実行](#lua-actとcustomeventsの実行)を参照します |
 | `audio_preload` / `audio_dispose` | trueを返します。音声は宣言から読み込むため処理はありません |
 | `numbers` / `timer_is_on` / `timer_is_off` / `timer_elapsed*` / `screen_width` / `screen_height` | beatoraja最新版のAPIです |
-| `key_pressed(key)` | キーボードのキーを押しているかです。`key`はlibGDXのキーコード（数値・数値の文字列）か`Input.Keys`の名前（`"A"`、`"Space"`、`"L-Shift"`、`"Escape"`等。大文字小文字を区別）です。未知の名前・負の値はfalseです。ロード時はfalseで、推論せずruntime callbackで評価します |
+| `key_pressed(key)` / `key_just_pressed(key)` | キーボードの押下中 / 押したフレームを返します。libGDX キーコード（0〜255）、数値文字列、表示名・定数名（`"Left"`、`"DPAD_LEFT"`、`"SHIFT_LEFT"` 等）を使えます。名前は大文字小文字を区別しません。キーリピートは押したフレームに数えません |
+| `input_pressed(index)` | 割り当て済みレーン入力の押下状態です。0 始まりで、7K は鍵盤が 0〜6、皿上・下が 7・8、14K の 2P は 9〜17 です。5K は鍵盤 0〜4、皿 5・6、10K の 2P は 7〜13 です。方向指定も推定もできない皿は最初の皿番号で読めます。9K は 0〜8、BMZ の 4K / 8K は鍵盤順、6K は 7K の中央を空けて 0〜2・4〜6 です。24K は鍵盤 0〜23、ホイールの上・下が 24・25、48K の 2P は鍵盤 26〜49、ホイールの上・下が 50・51 です |
+| `start_pressed()` / `select_pressed()` | 割り当て済み START（E1）/ SELECT（E2）を押している間は true です |
+| `e1_pressed()`〜`e4_pressed()` | BMZ 拡張です。E1 と E2 はそれぞれ `start_pressed` と `select_pressed` の別名です。E3 と E4 は各割り当てを独立に読みます。Play で E4 が E1 と同じ操作になる場面でも、E4 だけを押せば E4 だけが true です |
+| `mouse_pressed(button)` / `mouse_just_pressed(button)` | マウスボタンの押下中 / 押したフレームを返します。0=左、1=右、2=中央、3=戻る、4=進むです |
+| `mouse_x()` / `mouse_y()` | 最後に受け取ったポインター位置を、左下原点のスキン定義座標で返します。レターボックスでは範囲外の値を返します。スキン定義がない場合はウィンドウの物理ピクセル、位置が未取得の場合は両方 0 です |
+
+ロード時や入力のないオフライン描画では押下は false、座標は 0 です。
+`just_pressed` は同じ描画フレームで何度読んでも同じで、描画前に押して離してもそのフレームだけ true です。
+キーコード、レーン番号、ボタン番号には整数か整数を表す数値文字列を指定します。範囲外・小数・無効な番号は false です。
 | `play_key_fast` / `play_key_slow` / `play_scratch_fast` / `play_scratch_slow` | Arena oraja互換の、側ごとの最後の判定がFAST / SLOWかです。[鍵盤・皿ごとのFAST / SLOW](#鍵盤皿ごとのfast--slow)を参照します |
 
 整数のプロパティ（`number`、`judge`、`exscore*`）はinteger、小数のプロパティ
@@ -2641,6 +3010,15 @@ beatoraja（`.local/beatoraja`の最新版）とLR2oraja Endless Dream（beatora
 `float_number`の引数に小数を渡すと0方向へ切り捨てます。nilやbooleanはLuaエラーです
 （beatoraja最新版は0 / false / 空文字、EDはID 0として扱います）。未知のIDや名前は
 0 / false / 空文字 / 0.0です。
+
+BMZはスキン設定の選択肢を項目名で保存します。数字だけの項目名も名前として優先し、
+名前が一致しないときだけ旧形式の数値opとして探します。たとえば「2」のopが932なら、
+保存値「2」は別の項目にop 2があっても「2」を選びます。どちらにも一致しない場合は
+スキンの既定値を使います。
+
+`bmz.option` と `bmz.get_option` は保存された文字列を返します。たとえば「2」と「932」が
+同じopを選んでも、この2つのAPIからは区別できます。ヘッダや読込先のモジュールを含めて
+これらのAPIを参照する可能性がある場合は、保存された選択肢の文字列も文書キャッシュの照合に使います。
 
 `skin_config.enabled_options`はヘッダの`property`順に選択中のopを並べた1始まりの
 配列です。`#`、添字、`ipairs`、`pairs`、`table.concat`、`table.unpack`で読めます。
@@ -2727,7 +3105,7 @@ LWJGL版と同じく`Plus` / `-` / `*` / `/` / `.` / `Enter`の番号になり�
 - 経過時間はスキンの描画と同じプレイの時計（譜面時刻）です。ロード時はfalseで、推論せず
   runtime callbackで毎フレーム評価します。
 
-BMZ独自のAPIは`bmz.option` / `bmz.get_option`、`main_state.difficulty_tables()`、runtime VMだけの`main_state.float`
+BMZ独自のAPIは`bmz.option` / `bmz.get_option`、`main_state.difficulty_tables()`、`main_state.e1_pressed()`〜`e4_pressed()`、runtime VMだけの`main_state.float`
 （`float_number`の別名）、`total_play_counts_in_session` / `total_play_notes_in_session` /
 `score_date_sec_time`、名前付きプロパティです。
 
@@ -2744,6 +3122,34 @@ Javaのオブジェクトを作りません。例外は`java.io.File`で、メ�
 パスは親子を結合したUTF-8表現で4 KiBまでです。`listFiles`の子を含む`File`がRust側に保持する
 パスと管理領域には、Lua VMごとに合計32 MiBの予算があります。上限を超える生成はLuaエラーを返し、
 テーブルとそのメソッドが回収されると予算が戻ります。
+
+#### Lua のキーボード入力
+
+`key_pressed` と `key_just_pressed` は beatoraja 0.9.0 と同じ
+[libGDX 1.14.2 の Input.Keys](https://github.com/libgdx/libgdx/blob/1.14.2/gdx/src/com/badlogic/gdx/Input.java) と
+[LWJGL3 のキー割り当て](https://github.com/libgdx/libgdx/blob/1.14.2/backends/gdx-backend-lwjgl3/src/com/badlogic/gdx/backends/lwjgl3/DefaultLwjgl3Input.java) を使います。
+キー番号の代わりに `"Escape"` や `"F1"` などのキー名も指定できます。大文字と小文字は区別しません。
+
+| 物理キー | キー番号 |
+| --- | --- |
+| Escape | 111 |
+| End / Insert | 123 / 124 |
+| F1〜F12 | 131〜142 |
+| F13〜F24 | 183〜194 |
+| Caps Lock / Scroll Lock / Print Screen / Pause / Num Lock | 115 / 116 / 120 / 121 / 143 |
+| テンキーの ÷ / × / − / ＋ / 小数点 | 154〜158 |
+| テンキーの Enter / ＝ | 160 / 161 |
+| 左右の Super | 63 |
+| ISO 配列の追加キー（`IntlBackslash`） | 240 / 241 |
+
+通常の Enter は `"Enter"`（66）、テンキーの Enter は `"NUMPAD_ENTER"` または `"Num Enter"`（160）で参照します。
+キーボード入力はウィンドウにフォーカスがある間に限ります。
+選曲のフォルダー移動や F1 によるメニュー操作は物理キーの押下を解除しません。設定画面で消費した押下は除きます。
+ISO 配列の追加キーは GLFW と同じく [Windows](https://github.com/glfw/glfw/blob/3.4/src/win32_init.c#L233) と
+[Wayland](https://github.com/glfw/glfw/blob/3.4/src/wl_init.c#L369) では `WORLD_2`（241）、
+[macOS](https://github.com/glfw/glfw/blob/3.4/src/cocoa_init.m) と
+[X11](https://github.com/glfw/glfw/blob/3.4/src/x11_init.c#L273) では `WORLD_1`（240）です。
+コントローラー等の割り当ては `input_pressed` を使います。
 
 ### メモリ上のスキンファイル
 
@@ -3353,13 +3759,42 @@ Lua skinの`text`で`value = function() return main_state.number(id) end`のよ�
 `judgeTimingRegion`は同じ判定領域のFAST / SLOWだけを文字列化し、`judgeTimingColor`で
 FASTを青、SLOWを赤に切り替えます。
 
+### Score Rate Refs
+
+選曲では選択中の曲またはコースの自己ベスト、プレイ中は現在の成績、リザルトでは表示中の成績を使います。
+コース総合では全ステージの合計を使います。BMZの満点は総ノーツ数の2倍です。
+
+| 内容 | 数値の整数部 / 小数部 | グラフ・スライダー | Luaの `float_number` |
+| --- | --- | --- | --- |
+| EXスコア ÷ 通過済みノーツの満点。プレイの最初のノーツまでは1 | 102 / 103 | 111 | 111、1102 |
+| EXスコア ÷ 満点 | 115 / 116、155 / 156 | 110、147 | 110、147、155、1115 |
+| MYBESTの最終EXスコア ÷ 満点 | 183 / 184 | 113 | 113、183 |
+| ターゲットの最終EXスコア ÷ 満点 | 122 / 123、135 / 136、157 / 158 | 115 | 115、122、135、157 |
+| PGREATからPOORまでの各判定数 ÷ 総ノーツ数 | 85..89（整数部のみ） | 140..144 | 85..89、140..144 |
+| 最大コンボ ÷ 総ノーツ数 | — | 145 | 145 |
+| ライバルの各判定数 ÷ 総ノーツ数 | 285..289（整数部のみ） | — | 285..289 |
+
+数値は百分率です。選曲でスコアが未記録の曲・コースは自分の判定割合とEXスコア率の数値を表示しません。0点の記録は表示します。
+実行時の `main_state.number()` と数値式では、未記録の85〜89、102 / 103、115 / 116、155 / 156は
+`-2147483648`（`Integer.MIN_VALUE`）、183 / 184は0です。
+ターゲットが未設定の場合やリザルトで副ルールの成績を表示している間は、
+122 / 123、135 / 136、157 / 158も `Integer.MIN_VALUE` を返します。ターゲットが0点なら0です。
+JSON / LuaのEXスコア率はbeatorajaの `ScoreDataProperty` と同じく、単精度の率に100と10,000をそれぞれ掛けて小数点以下を切り捨てます。
+小数部は後者の下2桁なので、計算誤差により手計算と異なることがあります。
+LR2の数値は1Pと2Pの両方で、EXスコアを10,000倍して満点で整数除算した値を整数部と小数部に分けます。
+リザルトの左右を反転しても計算方法は変わりません。
+グラフとスライダー、実行時の `main_state.float_number()` は割合を返します。読み込み時の `float_number()` は0です。
+グラフ112と114は、現在位置までのMYBESTとターゲットのEXスコアを整数で求めてから曲全体の満点で割ります。
+判定内訳がないライバルや総ノーツ数が0の場合、数値285..289を表示せず、実行時のLuaでは
+`number()` が `Integer.MIN_VALUE`、`float_number()` が0になります。
+
 ### Play Target Score Refs
 
 beatoraja互換のターゲット数値とグラフは、最終値と進行値を区別します。
 
 | 種類 | ID | 値 |
 | --- | --- | --- |
-| 数値 | `121` / `151` | 曲全体の最終ターゲットEX SCORE |
+| 数値 | `121` / `151` / `271` | 曲全体の最終ターゲットEX SCORE。271は選曲でライバルのスコア、対戦のプレイ中は相手の現在のスコアを優先します |
 | 数値 | `108` / `128` / `153` | 現在EX SCORE − 現在のノート位置に対応するターゲット |
 | グラフ | `114` | 現在のノート位置に対応するターゲット / 曲全体の最大EX SCORE |
 | グラフ | `115` | 最終ターゲット / 曲全体の最大EX SCORE |
@@ -3494,6 +3929,13 @@ gauge typeで、`0=ASSIST EASY`, `1=EASY`, `2=NORMAL`, `3=HARD`, `4=EX HARD`,
 `5=HAZARD`, `6=CLASS`, `7=EX CLASS`, `8=EX HARD CLASS`です。JSON `gauge.type`の
 ゲージアニメーション種別とも別の値です。
 
+### Playのゲージクリア条件
+
+beatoraja互換の`OPTION_1P_BORDER_OR_MORE`（`1240`、名前は`border_or_more_1p`）は、
+Play画面で現在適用中の1Pゲージが0より大きく、そのゲージのクリアボーダー以上のときに成立します。
+Luaの`main_state.option(1240)`とdestinationの`op`で同じ条件を使います。
+ボーダーが0のゲージも、残量が0なら条件は成立しません。
+
 ### beatoraja 採点ルールの文字列
 
 beatoraja 開発版の次の text ref は、ID と名前の両方で参照できます。[upstream の StringPropertyFactory](https://github.com/exch-bms2/beatoraja/blob/cdd5ffaaef52ca228b01f1b7af2adbf7c4a4a66a/src/bms/player/beatoraja/skin/property/StringPropertyFactory.java)
@@ -3507,12 +3949,27 @@ beatoraja 開発版の次の text ref は、ID と名前の両方で参照でき
 | 1015 | `primary_scoring_details` | 単曲リザルトの設定ルールと適用ルール。例 `beatoraja → beatoraja` |
 
 1011〜1013 は選曲・プレイ・リザルトで有効です。1014・1015 はコース総合など単曲リザルト以外では空文字列です。
-BMZ のルール名は `beatoraja`、`LR2oraja`、`DX` です。コースではコース開始時の主ルール名を使います。
+BMZ のルール名は `beatoraja`、`LR2oraja`、`DX`、`LR2` です。コースではコース開始時の主ルール名を使います。
 BMZ では設定したルールをそのまま適用し、1014 にルール固有の別スコアは追記しません。
+
+### Result の採点ルール切替
+
+複数ルールで採点した単曲リザルトでは、JSON / Lua の `image`、`imageset`、`destination` に
+`act=345` または `act="scoring_rule"` を指定すると F7 / KEY4 と同じ表示を切り替えられます。
+beatoraja 0.9.0 の [scoring_rule](https://github.com/exch-bms2/beatoraja/blob/16d41cb6dd9df1c7d09f38d1858b17184e5115d2/src/bms/player/beatoraja/skin/property/EventFactory.java#L1048) に対応します。
+
+- `click=0` は左で次、右で前です。`click=1` は逆方向、`2` は左右、`3` は上下で方向を選びます。
+- Lua の `customEvents` では `action=345` または `action="scoring_rule"` を使います。第1引数が負なら前、0以上なら次です。`main_state.event_exec` にはカスタムイベントの ID を渡します。
+- 入力受付前、退出中、コース総合、比較対象がない場合は切り替わりません。切替後は表示中の判定、ゲージとルール名を更新し、保存と IR 送信は主ルールを使います。
+- 同じ番号の数値 ref 345 は 2P の配置を示します。文字列 `scoring_rule` は text 1014 です。
 
 ### BMZ Rule Mode / LN Policy Refs
 
-単曲リザルトの ref 1987 と option 1988〜1990 は、判定内訳やグラフと同じく表示中の採点ルールに従います。比較表示中に主ルール名を表示するには text 1011 を使います。
+単曲リザルトの ref 1987 と option 1988〜1991 は、判定内訳やグラフと同じく表示中の採点ルールに従います。通常SCORE（数値 ref 100）の計算式も表示中のルールに合わせて切り替えます。比較表示中に主ルール名を表示するには text 1011 を使います。
+
+BMZの[比較成績](score-persistence.md)は主ルールとターゲットを共有します。互換スキンでは、比較ルールの表示中は主ルールのターゲットを比較に使いません。
+数値のターゲット・率・差分は非表示、text 1 / 3は空文字、グラフ114 / 115は0、比較条件336 / 1336 / 352..354はオフです。
+MYBESTは表示中のルールで保存した成績を参照します。主ルールに戻すとターゲットの表示も戻ります。
 
 スコア互換ルール、選曲設定のLN方針、ScoreKeyへ正規化されたLN方針を別の状態として公開します。
 JSON skinではnumber/value・imagesetの`ref`、textの`ref`、destinationの`op`から参照できます。
@@ -3525,6 +3982,7 @@ Rule Modeは次のindexとlabelを使います。ルール名を文字列で比�
 | 0 | `beatoraja` | 1988 |
 | 1 | `LR2oraja` | 1989 |
 | 2 | `DX` | 1990 |
+| 3 | `LR2` | 1991 |
 
 `ref=1987`はnumber / event index / imageset refでは上表のindex、textではlabelを返します。
 判定プラグインを選んでいるときも、ref 1987とoption 1988〜1990は下地の内蔵ルール
@@ -3895,6 +4353,14 @@ Play開始時に現在のScoreKey（SHA256、LN方針、DP区分、rule mode）�
 存在しなければtrueになります。Resultでも保存前の状態を維持します。JSON skinは`op: [1986]`、
 Lua skinは`main_state.option(1986)`で参照でき、`op: [-1986]`は既プレイ時に有効になります。
 
+### Resultの判定数とコンボ切断数
+
+単曲・コースのResultでは、Luaの読み込み時と描画時に同じ判定数を使います。
+数値ID `76` / `177` は記録用BP、`425` / `427` は記録用CB、`426` はPOORと空POORの合計です。
+beatorajaの `427` はBAD・POOR・空POORの合計です。BMZのResultでは途中終了時の未処理ノーツを
+反映するため、従来の描画と同じく `427` も記録用CBを返します。空POORはCBに含めません。
+AUTO PLAY中はPGREATのFAST / SLOW（`410` / `411`）を0とします。
+
 ### Result Autoplay Options
 
 beatorajaの`OPTION_AUTOPLAYOFF` (`32`) / `OPTION_AUTOPLAYON` (`33`)はプレイ画面でのみ
@@ -3908,6 +4374,7 @@ beatoraja互換の選曲イベントを次のように扱います。
 
 | event id | action |
 | ---: | --- |
+| 1〜7 | パネルを開閉。BMZの詳細オプションを使うスキンでは専用操作を優先 |
 | 10 | 難易度フィルターを巡回（309と同じ） |
 | 14 | F1メニュー（BMZ メニュー）のスキンページを開く |
 | 17 | 選択譜面フォルダの`.txt`を開く |
@@ -3915,6 +4382,7 @@ beatoraja互換の選曲イベントを次のように扱います。
 | 59 | ノーツ表示時間を1msずつ増減（`1..=10000`） |
 | 74 | キーモード別の表示タイミングを1msずつ増減（`-500..=500`） |
 | 79 | ローカルプロファイルとprimary IR（BMZ IR・rianIR・BMS-IR）のライバルを`NONE → 登録順`で切替 |
+| 80 / 82 | 表示モード / 垂直同期を切り替える。Decide・Play・Resultでも利用可能 |
 | 210 | 選択譜面 / コースのprimary IRページを開く |
 | 211 | 現在フォルダをF5相当で更新 |
 | 212 | 選択譜面または通常曲フォルダをファイルブラウザで開く |
@@ -3925,12 +4393,26 @@ beatoraja互換の選曲イベントを次のように扱います。
 | 351 | MINEモディファイアを5状態で巡回 |
 | 352 | SCROLLモディファイアを3状態で巡回 |
 | 353 | LONGNOTEモディファイアを6状態で巡回 |
+| 355 | OFF（0）、7K→9K（1）、DOUBLE MIRROR（2）の順に切替。LOCAL BATTLEは対象外 |
+| 356 | DOUBLE MIRRORの皿を手動（0）とAUTO（1）で切替 |
+| 360 / 361 | 7K→9Kの配置（0で解除、1〜6で有効）とスクラッチの扱いを切替 |
 | 400 | CONSTANTを切替 |
 
 イベント引数が正なら増加 / 次、負なら減少 / 前として扱います。`event_index(10)`、
 `event_index(343)`、`event_index(350..353)`、`event_index(400)`と同じ番号の
 image / imageset refから現在値を取得でき、option 400はCONSTANT有効時にtrueとなります。
-イベント360/361（7→9KEY変換）は未対応です。
+
+`main_state.event_index` と画像の `ref` で現在の状態を取得できます。
+80（`screen_mode`）は排他フルスクリーンが0、その他は1です。82（`vsync`）はオフが0、同期中は1です。
+画面と同期の設定は[映像設定](settings.md)に保存します。PlayとDecideでは最後に描画したフレームのクリック領域を使います。
+`destination.clickable` がある場合は `image` / `imageset` の指定より優先します。画像の `clickable` が
+`false` でも、`true` を指定した配置では画像の `act` が有効です。
+355（`keymode_convert`）と356（`double_mirror_scratch`）は選曲中に設定値、Decide入場時のLua読込からプレイとリザルトまで実際の配置を返します。
+DOUBLE MIRRORはBMZのDP OPTIONのBATTLE / BATTLE ASに対応します。
+変換を無効にしていても356で次回の皿の扱いを設定できます。通常のAUTO SCRATCHは変更しません。
+通常のAUTO SCRATCHが有効なときは、356が手動でもDOUBLE MIRRORをBATTLE ASでプレイします。
+このときDecideスキンの読込時から356は1です。リプレイでは記録された配置を使います。
+`number(80)`、`number(82)` など、番号が同じ数値プロパティの意味は維持します。
 
 イベント79で選んだライバルに選択譜面の
 スコアがあれば、プレイ開始時のターゲットへ自動設定します。未プレイ譜面では通常の
@@ -4201,6 +4683,8 @@ textは空文字、正のoptionはfalseです。数値が0の設定と未取得�
 | 19303 / 19304 / 19305 | 値型bool / enum / number |
 
 editableは変更可能、effectiveは現在のモード・方式で利用する設定かを表します。
+LR2だけを選んだとき、703（JUDGE ALGORITHM）はeditable=false / effective=falseで、値は保存値のままです。
+LR2とほかのルールを選ぶと、どちらが主ルールでも編集でき、説明欄にLR2には設定が反映されないことを示します。
 OFF値、非適用、編集不可は独立します。effectiveは譜面に変換対象ノーツがあることや
 最終Assist判定、スコア送信資格を保証しません。負のoptionは通常の否定規則に従います。
 
@@ -4311,6 +4795,12 @@ beatoraja互換の選曲イベント`13` (`KEY CONFIG`)は、現在の選曲フ�
 (`ref=13`)に渡し、サブアーティスト (`ref=15`)は空にします。カテゴリ、`戻る`、`閉じる`
 には設定値や説明文を付加しません。
 
+現在の設定では使われない行（LR2だけを選んだときの`JUDGE ALGO`）は、JSON/Luaでは未所持譜面と同じ
+image index 4 / text index 8、LR2スキンでは`SRC_BAR_BODY` 5を使います。サブタイトル (`ref=11`)に
+理由文、ジャンル (`ref=13`)に表示言語の「非適用」ラベル（ja: `[非適用]`、en: `[INACTIVE]`）を渡します。バーテキストとアーティスト (`ref=14`)は保存値のままです。
+この行は決定しても編集を始めません。
+LR2とほかのルールを組み合わせた場合は通常の編集できる行を使い、サブタイトルにLR2には設定が反映されないことを示します。
+
 BMZ対応select skinは`songlist`の配列末尾へ次の専用slotを追加できます。
 indexは0始まりです。`image`はsonglist用imagesetの`images`、
 `text`は`songlist.text`のdestination indexを表します。
@@ -4392,7 +4882,9 @@ beatoraja result skin互換の`450..469`は、BMZではplay/select skinにも拡
 
 `467` / `468`はbeatorajaに対応する定義がないため未使用です。resultでは
 RANDOM / R-RANDOM / RANDOM-EX（ScratchはRANDOM-EXのみ）の固定配置を返します。
-playでは現在プレイ中の同じ固定配置を返します。selectでは「このまま開始した場合に
+playでは現在プレイ中の同じ固定配置を返します。7K→9Kでは判定ルールにかかわらず、
+変換前に決定した7Kの固定配置を返します。G-BATTLEの表示用レーンは配置に含めません。
+selectでは「このまま開始した場合に
 適用する予定の配置」を返し、通常の未抽選RANDOMや予定配置がない場合は全て`0`です。
 リプレイや将来のライバル配置コピーなど、選曲中に配置が確定している機能が
 select snapshotへ予定配置を設定します。
@@ -4428,7 +4920,7 @@ select snapshotへ予定配置を設定します。
 | ref / option | kind | meaning |
 | ---: | --- | --- |
 | 1903 | number / event_index | key mode (`4`, `5`, `6`, `7`, `8`, `9`, `10`, `14`, `24`, `48`) |
-| 1904 | number | Scratchを含む実レーン数 |
+| 1904 | number | `1903`のモードに対応するScratchを含むレーン数 |
 | 1905..1912 | option | 順に4K / 5K / 6K / 7K / 8K / 9K / 10K / 14K完全一致 |
 | 1913 | option | Scratchなし (4K / 6K / 8K / 9K) |
 | 1914 | option | single play (5K / 7K / 24K) |
@@ -4437,9 +4929,28 @@ select snapshotへ予定配置を設定します。
 | 20500 / 20501 | option | BMZ拡張の24K / 48Kの実効モード |
 | 20502 / 20503 | option | BMZ拡張の24K / 48Kの元譜面モード |
 
-`1903..1915`は、Selectでは現在の設定を適用した場合、Decide / Play / Resultでは実際に
-開始した試行の**実効key mode**を返します。SelectのSessionMode `AUTO BATTLE` / `G-BATTLE`
-は5K/7K/24Kのまま維持し、7K→6K変換と通常のDP OPTION `BATTLE`だけを反映します。
+選曲中の曲行では、`1903..1915`は現在の設定で使う操作モードを表します。
+Decide・Play・Resultでは試行の判定モードを表します。譜面の読み込みまでは予定値を使い、
+読み込み後に元譜面、実効モード、変換ボタンをまとめて確定します。
+スキンの選択には操作モードを使い、ノーツは相手側も含む配置で描きます。
+PlayとResultのSCORE（`100`）は判定モードの計算式を使います。
+例えば7K→9Kで7K判定を選ぶと、9Kスキン上でも7Kの得点を表示します。
+LR2の選曲画面の自己ベスト（`70`）には保存済みの判定数と元譜面のキー数を使います。
+7K→9Kの9K判定など、スコアを保存しない設定を選んでも自己ベストの表示は変わりません。
+
+| 元譜面と設定 | `19180` | Selectの`1903` | Decide以降の`1903` / `1904` | 描画する配置 |
+| --- | ---: | ---: | ---: | ---: |
+| 7K 通常 | 7 | 7 | 7 / 8 | 7K |
+| 7K G-BATTLE・AUTO BATTLE | 7 | 7 | 7 / 8 | 14K |
+| 7K D-BATTLE・BATTLE AS・SP TO DP | 7 | 14 | 14 / 16 | 14K |
+| 元から14K（相手ありを含む） | 14 | 14 | 14 / 16 | 14K |
+| 7K→9K、7K判定 | 7 | 9 | 7 / 8 | 9K |
+| 7K→9K、9K判定 | 7 | 9 | 9 / 9 | 9K |
+
+5Kと24Kでも、対戦相手の表示専用レーンを追加するときは自分のキー数を維持します。
+相手の判定やノーツを右側に表示するのは、表示専用レーンを追加したときだけです。
+元からDPの譜面では、自分の右側のレーンと判定表示を維持します。
+選曲時のボタン`355`と`356`は設定値を示すため、選択行で適用できない場合も操作できます。
 
 ### BMZ Select Key Filter Index
 
@@ -4527,7 +5038,7 @@ destinationの条件式では`draw: "number(19250)==10"`のように参照でき
 
 | ref / option | kind | meaning |
 | ---: | --- | --- |
-| 19180 | number / event_index / imageset ref | 変換前key mode (`4`, `5`, `6`, `7`, `8`, `9`, `10`, `14`) |
+| 19180 | number / event_index / imageset ref | 変換前key mode (`4`, `5`, `6`, `7`, `8`, `9`, `10`, `14`, `24`, `48`) |
 | 19181..19188 | option | 変換前key modeです。順に4K / 5K / 6K / 7K / 8K / 9K / 10K / 14K |
 | 19189 | option | 7K→6K変換をこの試行へ適用した |
 | 19190 | number / event_index / imageset ref | 変換前LN profile bitmask (`0..15`) |
@@ -4558,7 +5069,7 @@ NumberProperty側の意味を優先します（例: Selectの`number(78)`はclea
 | 55 | HSFIX (`0=OFF`, `1=START`, `2=MAX`, `3=MAIN`, `4=MIN`) |
 | 78 | gauge auto shift (`0=OFF`, `1=CONTINUE`, `2=HARD TO GROOVE`, `3=BEST CLEAR`, `4=SELECT TO UNDER`) |
 | 308 | 実効LN種別 (`0=LN`, `1=CN`, `2=HCN`) |
-| 340 | judge algorithm (`0=COMBO`, `1=DURATION`, `2=LOWEST`) |
+| 340 | judge algorithm (`0=COMBO`, `1=DURATION`, `2=LOWEST`)。LR2だけを選んだときはイベント340を無視し、refは保存値を返す。ほかのルールと併用するときは変更できる |
 | 341 | bottom shiftable gauge (`0=OFF`, `1=EASY`, `2=NORMAL`) |
 
 譜面プロパティoptionもSelect / Decide / Play / Resultで同じ実効譜面を参照します。
@@ -4573,6 +5084,9 @@ NumberProperty側の意味を優先します（例: Selectの`number(78)`はclea
 Selectで譜面行が選ばれていない場合は、これらの正負optionをどちらもfalseにします。
 
 ### BMZ Logical Input Refs
+
+Lua では `main_state.e1_pressed()`〜`e4_pressed()` で割り当て済みの各ボタンを直接読めます。
+Play の E4 を E1 扱いにする操作の表示には、従来どおり option 1920 を使用できます。
 
 | option | timer | logical input |
 | ---: | ---: | --- |
@@ -4645,6 +5159,28 @@ false-to-true edgeで0msから始まり、どちらかを押している間だ�
   }]
 }
 ```
+
+### beatoraja の鍵盤・スクラッチ別判定
+
+Play で同じ判定領域の鍵盤とスクラッチを独立に表示できます。次の timer は各チャンネルの最新判定で開始します。
+タイミング差は整数 ms で FAST が正、SLOW が負です。未判定の数値は描画されず、Lua では `-2147483648` を返します。
+
+| 判定領域 | 種別 | timer | タイミング差 ref | EARLY / LATE option |
+| --- | --- | ---: | ---: | --- |
+| 1P | 鍵盤 | 240 | 528 | 1244 / 1245 |
+| 2P | 鍵盤 | 241 | 529 | 1264 / 1265 |
+| 3P | 鍵盤 | 242 | 530 | 1364 / 1365 |
+| 1P | スクラッチ | 243 | 531 | 1246 / 1247 |
+| 2P | スクラッチ | 244 | 532 | 1266 / 1267 |
+| 3P | スクラッチ | 245 | 533 | 1366 / 1367 |
+
+数値名は `judge_duration_k1`〜`k3`、`judge_duration_s1`〜`s3`、
+条件名は `judge_k1_early`、`judge_s2_late` 等です。
+上流と同じく PGREAT または整数 ms が 0 のときは両条件が false になります。
+PGREAT の数値も取得できます。BMZ の表示閾値に連動させる場合は次節の ref を使います。
+[G-BATTLE のゴースト](controls.md#g-battle) は打鍵時刻を記録していません。
+判定タイマーは開始しますが、鍵盤・スクラッチともに時差の数値は未判定と同じになり、EARLY / LATE はどちらも false です。
+実際の打鍵で時差が 0 ms の場合は数値 0 を返します。
 
 ### BMZ Scratch / Keys Judge Refs
 
@@ -5166,9 +5702,10 @@ m-selectのID特例は、今日の成果を`constantText`で埋め込む旧版�
 
 ### コースの各曲リザルトとステージ表示
 
-段位認定などの各曲リザルト（type 7）では、Luaの読み込み時と描画時の両方で
-`main_state.option(290)` がtrueになり、直前にプレイした曲のステージを取得できます。
-描画先の `op` でも同じ条件を使えます。
+段位認定などの各曲リザルト（type 7）とコース総合リザルト（type 15）では、
+Luaの読み込み時と描画時の両方で `main_state.option(290)` がtrueになります。
+描画先の `op` でも同じ条件を使えます。通常の単曲リザルトではfalseです。
+各曲リザルトでは、直前にプレイした曲のステージも取得できます。
 
 - 1〜4曲目は順に `280`〜`283` です。5曲目以降の途中の曲はPlayと同じく `283` を使います。
 - 最終曲は曲順にかかわらず `289` のみが有効です。1曲だけのコースも同じです。
@@ -5176,6 +5713,9 @@ m-selectのID特例は、今日の成果を`constantText`で埋め込む旧版�
 - 通常の単曲リザルトとコース総合リザルト（type 15）では、ステージ別の `280`〜`283` と `289` は無効です。
 
 ### BMZ Course Result Refs
+
+コース総合リザルトでは、最後にプレイした曲で実際に適用した1P・2Pの配置を
+`42/43` と拡張ref `344/345` に渡します。途中で失敗したときも、その曲の配置を使います。
 
 | ref | meaning |
 | ---: | --- |
@@ -5255,6 +5795,7 @@ IRは取得済みのランキング / ライバルスコアのメタデータを
 情報欠損をNORMALや新しい乱数seedで補完しません。固定配置のある
 NORMAL / MIRROR / RANDOM / R-RANDOM / RANDOM-EX / F-RANDOM / MF-RANDOMは
 実際の配置処理と同じ乱数規則を使い、S-RANDOM等のノートごとの変換は固定配置を出しません。
+DPで片側だけがノートごとの変換でも、両側を表す固定配置は出しません。各側の配置オプションは表示できます。
 
 mz-selectは左下の独立パネルで配置オプション、鍵盤順、既存の
 CHART REPLICATION設定（text 86）の値を表示します。

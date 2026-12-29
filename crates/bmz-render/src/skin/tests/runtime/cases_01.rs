@@ -3,6 +3,7 @@ use super::*;
 fn keylogger_input(sequence: u64, lane: Lane, kind: InputKind, time_us: i64) -> SkinRuntimeEvent {
     SkinRuntimeEvent {
         sequence,
+        press_judgement: None,
         kind: SkinRuntimeEventKind::Input(InputEvent {
             lane,
             kind,
@@ -11,6 +12,19 @@ fn keylogger_input(sequence: u64, lane: Lane, kind: InputKind, time_us: i64) -> 
             device_kind: InputDeviceKind::Keyboard,
             scratch_direction: None,
         }),
+    }
+}
+
+fn scored_press(
+    sequence: u64,
+    lane: Lane,
+    time_us: i64,
+    judge: Judge,
+    side: TimingSide,
+) -> SkinRuntimeEvent {
+    SkinRuntimeEvent {
+        press_judgement: Some((judge, side)),
+        ..keylogger_input(sequence, lane, InputKind::Press, time_us)
     }
 }
 
@@ -24,29 +38,64 @@ fn keylogger_judgement(
 ) -> SkinRuntimeEvent {
     SkinRuntimeEvent {
         sequence,
-        kind: SkinRuntimeEventKind::Judgement(
-            bmz_gameplay::judge::model::JudgementEvent::new(
-                Some(NoteId(sequence as u32)),
-                lane,
-                judge,
-                side,
-                TimeUs(0),
-                TimeUs(time_us),
-            )
-            .scored(affects_score)
-            .advancing(affects_score),
-        ),
+        press_judgement: None,
+        kind: SkinRuntimeEventKind::Judgement(bmz_gameplay::judge::model::JudgementEvent {
+            note_id: Some(NoteId(sequence as u32)),
+            lane,
+            judge,
+            side,
+            delta: TimeUs(0),
+            time: TimeUs(time_us),
+            affects_score,
+            advances_score: affects_score,
+            overrides: Default::default(),
+            pending_long_start: false,
+        }),
     }
 }
 
 #[test]
+fn key_log_forward_seek_restarts_sequences_but_keeps_scene_timers() {
+    let mut runtime = DynamicTimerRuntime::default();
+    assert_eq!(runtime.start_input_elapsed_ms(1000, 100), Some(0));
+    let document: SkinDocument = serde_json::from_str("{}").unwrap();
+    let ingest = |runtime: &mut DynamicTimerRuntime, sequence, lane, now| {
+        let mut state =
+            SkinDrawState { play_timer_ms: Some((now / 1000) as i32), ..Default::default() };
+        runtime.enable_lua_key_log(LayoutKeyMode::K7, now + 1_000_000);
+        runtime.ingest_skin_events(
+            None,
+            &[scored_press(sequence, lane, now, Judge::Great, TimingSide::Fast)],
+            LayoutKeyMode::K7,
+            now,
+        );
+        runtime.advance(&document, &mut state, 1000 + (now / 1000) as i32);
+        state
+    };
+    let before = ingest(&mut runtime, 150, Lane::Key1, 500_000);
+    runtime.reset_key_log();
+    let after = ingest(&mut runtime, 0, Lane::Key2, 3_000_000);
+    assert_eq!(runtime.start_input_elapsed_ms(1050, 100), Some(50));
+    let old = before.key_log.unwrap().log;
+    let new = after.key_log.unwrap().log;
+    assert!(!Arc::ptr_eq(old.session(), new.session()));
+    assert_eq!(old.lane(0, 1).unwrap().counts[0], 1);
+    assert_eq!(new.lane(0, 1).unwrap().counts[0], 0);
+    assert_eq!(new.lane(0, 2).unwrap().counts[0], 1);
+    let column = |lane| KeyMode::K7.active_lanes().iter().position(|&l| l == lane).unwrap();
+    assert_eq!(before.keylogger.event_ms(column(Lane::Key1), 0), Some(0));
+    assert_eq!(after.keylogger.event_ms(column(Lane::Key1), 0), None);
+    assert_eq!(after.keylogger.event_ms(column(Lane::Key2), 0), Some(0));
+}
+
+#[test]
 fn keylogger_runtime_consumes_sequences_and_builds_nps_and_lane_counts() {
-    let input = keylogger_input(10, Lane::Key1, InputKind::Press, 500_000);
+    let input = scored_press(10, Lane::Key1, 500_000, Judge::Great, TimingSide::Fast);
     let judgement =
         keylogger_judgement(11, Lane::Key1, Judge::Great, TimingSide::Fast, 500_000, true);
     let mut runtime = KeyLoggerRuntime::default();
-    runtime.ingest(&[input.clone(), judgement.clone()], KeyMode::K9, &[], 500_000, 50_000);
-    runtime.ingest(&[input, judgement], KeyMode::K9, &[], 500_000, 50_000);
+    runtime.ingest(&[input.clone(), judgement.clone()], LayoutKeyMode::K9, &[], 500_000, 50_000);
+    runtime.ingest(&[input, judgement], LayoutKeyMode::K9, &[], 500_000, 50_000);
     let mut state = SkinDrawState::default();
     runtime.write_state(&mut state);
 
@@ -68,24 +117,24 @@ fn keylogger_runtime_consumes_sequences_and_builds_nps_and_lane_counts() {
             < f32::EPSILON
     );
 
-    runtime.ingest(&[], KeyMode::K9, &[], 1_499_999, 50_000);
+    runtime.ingest(&[], LayoutKeyMode::K9, &[], 1_499_999, 50_000);
     runtime.write_state(&mut state);
     assert_eq!(state.keylogger_nps, 0);
 
-    runtime.ingest(&[], KeyMode::K9, &[], 1_500_000, 50_000);
+    runtime.ingest(&[], LayoutKeyMode::K9, &[], 1_500_000, 50_000);
     runtime.write_state(&mut state);
     assert_eq!(state.keylogger_nps, 1);
 
     // 1秒窓の内容は毎フレーム変わっても、表示は次の1秒更新まで保持する。
-    runtime.ingest(&[], KeyMode::K9, &[], 2_000_001, 50_000);
+    runtime.ingest(&[], LayoutKeyMode::K9, &[], 2_000_001, 50_000);
     runtime.write_state(&mut state);
     assert_eq!(state.keylogger_nps, 1);
-    runtime.ingest(&[], KeyMode::K9, &[], 2_500_000, 50_000);
+    runtime.ingest(&[], LayoutKeyMode::K9, &[], 2_500_000, 50_000);
     runtime.write_state(&mut state);
     assert_eq!(state.keylogger_nps, 0);
 
     let next_session_input = keylogger_input(0, Lane::Key2, InputKind::Press, 0);
-    runtime.ingest(&[next_session_input], KeyMode::K9, &[], 0, 50_000);
+    runtime.ingest(&[next_session_input], LayoutKeyMode::K9, &[], 0, 50_000);
     runtime.write_state(&mut state);
 
     assert_eq!(state.keylogger_nps, 0);
@@ -112,6 +161,7 @@ fn timing_judgement(
             TimeUs(delta_us),
             TimeUs(time_us),
         )),
+        press_judgement: None,
     }
 }
 
@@ -122,7 +172,7 @@ fn play_key_timing_keeps_sides_and_scratches_apart_until_a_new_attempt() {
     let mut state = SkinDrawState::default();
     let mut advance = |runtime: &mut DynamicTimerRuntime,
                        events: &[SkinRuntimeEvent],
-                       key_mode: KeyMode,
+                       key_mode: LayoutKeyMode,
                        now_us: i64| {
         runtime.ingest_skin_events(Some(&document), events, key_mode, now_us);
         runtime.advance(&document, &mut state, 0);
@@ -137,14 +187,14 @@ fn play_key_timing_keeps_sides_and_scratches_apart_until_a_new_attempt() {
     ];
     let expected =
         [[Some((true, 100)), Some((false, 100))], [Some((false, 100)), Some((true, 100))]];
-    assert_eq!(advance(&mut runtime, &events, KeyMode::K14, 1_100_000), expected);
+    assert_eq!(advance(&mut runtime, &events, LayoutKeyMode::K14, 1_100_000), expected);
 
     // POOR and empty POOR keep the previous direction.
     let poor = [
         timing_judgement(5, Lane::Key1, Judge::Poor, 300_000, 1_200_000),
         timing_judgement(6, Lane::Scratch, Judge::EmptyPoor, -300_000, 1_200_000),
     ];
-    let timing = advance(&mut runtime, &poor, KeyMode::K14, 1_200_000);
+    let timing = advance(&mut runtime, &poor, LayoutKeyMode::K14, 1_200_000);
     assert_eq!(timing[0], [Some((true, 200)), Some((false, 200))]);
 
     // A zero error has no direction and clears the previous one. Republished
@@ -154,17 +204,17 @@ fn play_key_timing_keeps_sides_and_scratches_apart_until_a_new_attempt() {
         timing_judgement(7, Lane::Key1, Judge::PGreat, 0, 1_300_000),
         timing_judgement(8, Lane::Key8, Judge::Great, -5_000, 1_300_000),
     ];
-    let timing = advance(&mut runtime, &exact, KeyMode::K14, 1_300_000);
+    let timing = advance(&mut runtime, &exact, LayoutKeyMode::K14, 1_300_000);
     assert_eq!(timing[0], [None, Some((false, 300))]);
     assert_eq!(timing[1], [Some((true, 0)), Some((true, 300))]);
 
     // A retry rewinds the play clock and restarts the sequence.
-    assert_eq!(advance(&mut runtime, &[], KeyMode::K14, -1_000_000), [[None; 2]; 2]);
+    assert_eq!(advance(&mut runtime, &[], LayoutKeyMode::K14, -1_000_000), [[None; 2]; 2]);
     let retried = [timing_judgement(1, Lane::Key1, Judge::Great, 10_000, 100_000)];
-    let timing = advance(&mut runtime, &retried, KeyMode::K14, 100_000);
+    let timing = advance(&mut runtime, &retried, LayoutKeyMode::K14, 100_000);
     assert_eq!(timing, [[Some((false, 0)), None], [None, None]]);
     runtime.reset();
-    assert_eq!(advance(&mut runtime, &[], KeyMode::K14, 200_000), [[None; 2]; 2]);
+    assert_eq!(advance(&mut runtime, &[], LayoutKeyMode::K14, 200_000), [[None; 2]; 2]);
 }
 
 #[test]
@@ -173,7 +223,7 @@ fn ln_press_judge_reports_only_unscored_long_heads_per_side() {
     let mut runtime = DynamicTimerRuntime::default();
     let mut state = SkinDrawState { play_screen: true, ..Default::default() };
     let mut read = |events: &[SkinRuntimeEvent], now_us: i64| {
-        runtime.ingest_skin_events(Some(&document), events, KeyMode::K14, now_us);
+        runtime.ingest_skin_events(Some(&document), events, LayoutKeyMode::K14, now_us);
         runtime.advance(&document, &mut state, 0);
         let number = [SKIN_REF_BMZ_LN_PRESS_JUDGE, SKIN_REF_BMZ_LN_PRESS_JUDGE_2P]
             .map(|id| skin_state_number(id, &state));
@@ -213,13 +263,13 @@ fn ln_press_judge_reports_only_unscored_long_heads_per_side() {
 fn play_key_timing_assigns_lanes_to_the_side_of_the_key_mode() {
     let document: SkinDocument = serde_json::from_str("{}").unwrap();
     for (key_mode, lane, side, scratch) in [
-        (KeyMode::K9, Lane::Key9, 0, 0),
-        (KeyMode::K8, Lane::Key8, 0, 0),
-        (KeyMode::K10, Lane::Key8, 1, 0),
-        (KeyMode::K24, Lane::Key24, 0, 0),
-        (KeyMode::K24, Lane::WheelUp, 0, 1),
-        (KeyMode::K48, Lane::Key25, 1, 0),
-        (KeyMode::K48, Lane::WheelDown2, 1, 1),
+        (LayoutKeyMode::K9, Lane::Key9, 0, 0),
+        (LayoutKeyMode::K8, Lane::Key8, 0, 0),
+        (LayoutKeyMode::K10, Lane::Key8, 1, 0),
+        (LayoutKeyMode::K24, Lane::Key24, 0, 0),
+        (LayoutKeyMode::K24, Lane::WheelUp, 0, 1),
+        (LayoutKeyMode::K48, Lane::Key25, 1, 0),
+        (LayoutKeyMode::K48, Lane::WheelDown2, 1, 1),
     ] {
         let mut runtime = DynamicTimerRuntime::default();
         let mut state = SkinDrawState::default();
@@ -242,13 +292,13 @@ fn keylogger_event_timer_uses_chart_time_not_play_scene_elapsed_time() {
     runtime.ingest_skin_events(
         Some(&document),
         &[keylogger_input(1, Lane::Key1, InputKind::Press, 500_000)],
-        KeyMode::K9,
+        LayoutKeyMode::K9,
         500_000,
     );
     runtime.advance(&document, &mut state, 3_500);
     assert_eq!(state.keylogger.event_ms(0, 0), Some(0));
 
-    runtime.ingest_skin_events(Some(&document), &[], KeyMode::K9, 800_000);
+    runtime.ingest_skin_events(Some(&document), &[], LayoutKeyMode::K9, 800_000);
     runtime.advance(&document, &mut state, 3_800);
     assert_eq!(state.keylogger.event_ms(0, 0), Some(300));
 }
@@ -260,20 +310,20 @@ fn keylogger_snapshots_preserve_the_last_wheel_and_previous_frame() {
     let lane = Lane::WheelDown2;
     runtime.ingest(
         &[keylogger_input(1, lane, InputKind::Press, 1_000)],
-        KeyMode::K48,
+        LayoutKeyMode::K48,
         &[],
         4_000,
         50_000,
     );
     runtime.write_state(&mut state);
     let first = state.keylogger.clone();
-    runtime.ingest(&[], KeyMode::K48, &[], 7_000, 50_000);
+    runtime.ingest(&[], LayoutKeyMode::K48, &[], 7_000, 50_000);
     runtime.write_state(&mut state);
     assert!(std::sync::Arc::ptr_eq(&state.keylogger.events, &first.events));
     assert_eq!(state.keylogger.event_ms(51, 0), Some(6));
     runtime.ingest(
         &[keylogger_input(2, lane, InputKind::Press, 12_000)],
-        KeyMode::K48,
+        LayoutKeyMode::K48,
         &[],
         14_000,
         50_000,
@@ -297,12 +347,12 @@ fn keylogger_uses_skin_columns_for_7_to_9_lane_assignment() {
     let mut runtime = KeyLoggerRuntime::default();
     runtime.ingest(
         &[
-            keylogger_input(1, Lane::Key1, InputKind::Press, 1_000),
+            scored_press(1, Lane::Key1, 1_000, Judge::Great, TimingSide::Fast),
             keylogger_judgement(2, Lane::Key1, Judge::Great, TimingSide::Fast, 1_000, true),
             keylogger_input(3, Lane::Scratch, InputKind::Press, 2_000),
             keylogger_input(4, Lane::Key7, InputKind::Press, 3_000),
         ],
-        KeyMode::K7,
+        LayoutKeyMode::K7,
         &skin_lanes,
         3_000,
         50_000,
@@ -321,7 +371,7 @@ fn keylogger_uses_skin_columns_for_7_to_9_lane_assignment() {
     let mut fallback = KeyLoggerRuntime::default();
     fallback.ingest(
         &[keylogger_input(1, Lane::Key1, InputKind::Press, 1_000)],
-        KeyMode::K7,
+        LayoutKeyMode::K7,
         &[],
         1_000,
         50_000,
@@ -333,7 +383,7 @@ fn keylogger_uses_skin_columns_for_7_to_9_lane_assignment() {
 #[test]
 fn keylogger_count_graph_counts_once_per_press_and_ignores_non_press_judgements() {
     let events = vec![
-        keylogger_input(1, Lane::Key1, InputKind::Press, 1_000),
+        scored_press(1, Lane::Key1, 1_000, Judge::Great, TimingSide::Fast),
         keylogger_judgement(2, Lane::Key1, Judge::Bad, TimingSide::Fast, 1_000, true),
         keylogger_judgement(3, Lane::Key1, Judge::Bad, TimingSide::Slow, 1_000, true),
         keylogger_judgement(4, Lane::Key1, Judge::Great, TimingSide::Fast, 1_000, true),
@@ -346,11 +396,11 @@ fn keylogger_count_graph_counts_once_per_press_and_ignores_non_press_judgements(
         keylogger_judgement(9, Lane::Key1, Judge::Bad, TimingSide::Fast, 4_000, true),
         // Traditional LN 開始判定は event_index=8 相当で、直前の候補も無効化する。
         keylogger_judgement(10, Lane::Key1, Judge::Great, TimingSide::Fast, 4_000, false),
-        keylogger_input(11, Lane::Key2, InputKind::Press, 5_000),
+        scored_press(11, Lane::Key2, 5_000, Judge::EmptyPoor, TimingSide::Slow),
         keylogger_judgement(12, Lane::Key2, Judge::EmptyPoor, TimingSide::Slow, 5_000, true),
     ];
     let mut runtime = KeyLoggerRuntime::default();
-    runtime.ingest(&events, KeyMode::K9, &[], 5_000, 50_000);
+    runtime.ingest(&events, LayoutKeyMode::K9, &[], 5_000, 50_000);
     let mut state = SkinDrawState::default();
     runtime.write_state(&mut state);
 
@@ -390,7 +440,7 @@ fn keylogger_chattering_uses_selected_threshold_and_two_second_timer() {
             keylogger_input(1, Lane::Key1, InputKind::Press, 100_000),
             keylogger_input(2, Lane::Key1, InputKind::Press, 109_999),
         ],
-        KeyMode::K9,
+        LayoutKeyMode::K9,
         &[],
         109_999,
         10_000,
@@ -403,7 +453,7 @@ fn keylogger_chattering_uses_selected_threshold_and_two_second_timer() {
     // 通常間隔の次押下では、発火中の警告を途中解除しない。
     runtime.ingest(
         &[keylogger_input(3, Lane::Key1, InputKind::Press, 200_000)],
-        KeyMode::K9,
+        LayoutKeyMode::K9,
         &[],
         200_000,
         10_000,
@@ -414,7 +464,7 @@ fn keylogger_chattering_uses_selected_threshold_and_two_second_timer() {
     // 再び短時間で押すと2秒タイマーを再始動する。
     runtime.ingest(
         &[keylogger_input(4, Lane::Key1, InputKind::Press, 205_000)],
-        KeyMode::K9,
+        LayoutKeyMode::K9,
         &[],
         205_000,
         10_000,
@@ -426,10 +476,10 @@ fn keylogger_chattering_uses_selected_threshold_and_two_second_timer() {
     .unwrap();
     assert_eq!(destination_timer_elapsed_ms(&destination, &state), Some(0));
 
-    runtime.ingest(&[], KeyMode::K9, &[], 2_205_000, 10_000);
+    runtime.ingest(&[], LayoutKeyMode::K9, &[], 2_205_000, 10_000);
     runtime.write_state(&mut state);
     assert_eq!(destination_timer_elapsed_ms(&destination, &state), Some(2_000));
-    runtime.ingest(&[], KeyMode::K9, &[], 2_205_001, 10_000);
+    runtime.ingest(&[], LayoutKeyMode::K9, &[], 2_205_001, 10_000);
     runtime.write_state(&mut state);
     assert_eq!(destination_timer_elapsed_ms(&destination, &state), None);
 
@@ -439,7 +489,7 @@ fn keylogger_chattering_uses_selected_threshold_and_two_second_timer() {
             keylogger_input(1, Lane::Key1, InputKind::Press, 100_000),
             keylogger_input(2, Lane::Key1, InputKind::Press, 110_000),
         ],
-        KeyMode::K9,
+        LayoutKeyMode::K9,
         &[],
         110_000,
         10_000,
@@ -589,7 +639,13 @@ fn skin_document_applies_declared_14k_turntable_offsets_with_beatoraja_rotation(
     let mut skin_offsets = SkinOffsetValues::default();
     skin_offsets.set(1, crate::skin_offset::SkinOffsetValue { r: 30, ..Default::default() });
     skin_offsets.set(2, crate::skin_offset::SkinOffsetValue { r: 70, ..Default::default() });
-    let state = SkinDrawState { key_mode: KeyMode::K14, skin_offsets, ..SkinDrawState::default() };
+    let state = SkinDrawState {
+        skin_attempt: crate::snapshot::SkinAttemptState::resolved(
+            bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K14),
+        ),
+        skin_offsets,
+        ..SkinDrawState::default()
+    };
 
     let angles = document
         .static_image_render_items(&mock_source("src", 10.0, 10.0), &state)

@@ -1,9 +1,12 @@
-use super::*;
-use crate::config::app_config::ScreenshotFormat;
-use crate::paths::sanitize_filename_component as sanitize_component;
+use std::collections::BTreeMap;
 
-// Stay below common 255-byte filename limits, including the extension and suffix.
-const MAX_FILENAME_BYTES: usize = 240;
+use bmz_render::scene::SelectRowKind;
+
+use super::*;
+use crate::config::app_config::{ScreenshotFormat, ScreenshotScene};
+use crate::screenshot_filename::{
+    CaptureTime, ScreenshotFields, ScreenshotResult, ScreenshotStem, filename_stem,
+};
 
 #[derive(Default)]
 pub(super) struct ScreenshotRuntime {
@@ -14,29 +17,24 @@ pub(super) struct ScreenshotRuntime {
 
 pub(super) struct ManualScreenshotRequest {
     dir: PathBuf,
-    stamp: String,
+    time: CaptureTime,
+    templates: BTreeMap<ScreenshotScene, String>,
     copy_to_clipboard: bool,
     format: ScreenshotFormat,
-}
-
-struct ScreenshotName {
-    body: String,
-    clear_type: Option<ClearType>,
 }
 
 impl ScreenshotRuntime {
     fn next_path(
         &mut self,
         dir: &Path,
-        stamp: &str,
-        name: &ScreenshotName,
+        stem: &ScreenshotStem,
         format: ScreenshotFormat,
     ) -> PathBuf {
         // Completed files are covered by the existence check below. Keep names
         // reserved while GPU readback / encoding has not created them yet.
         self.reserved_paths.retain(|path| !path.exists());
         for index in 0_u64.. {
-            let path = dir.join(screenshot_filename(stamp, name, index, format));
+            let path = dir.join(stem.with_suffix(index, format.extension()));
             if !path.exists() && self.reserved_paths.insert(path.clone()) {
                 return path;
             }
@@ -47,15 +45,14 @@ impl ScreenshotRuntime {
 
 impl WinitApp {
     pub(super) fn request_manual_screenshot(&mut self) {
-        let copy_to_clipboard = self.boot.app_config.screenshot.copy_to_clipboard;
+        let config = &self.boot.app_config.screenshot;
+        let copy_to_clipboard = config.copy_to_clipboard;
         self.screenshots.pending = Some(ManualScreenshotRequest {
-            dir: screenshot_dir(
-                &self.boot.app_config.screenshot.dir,
-                &self.boot.app_paths.data_dir,
-            ),
-            stamp: screenshot_timestamp(now_unix_millis()),
+            dir: screenshot_dir(&config.dir, &self.boot.app_paths.data_dir),
+            time: CaptureTime::from_millis(now_unix_millis()),
+            templates: config.filename_templates.clone(),
             copy_to_clipboard,
-            format: self.boot.app_config.screenshot.format,
+            format: config.format,
         });
         let text = Localizer::new(self.boot.profile_config.ui.locale());
         let message = text.text(if copy_to_clipboard {
@@ -80,13 +77,9 @@ impl WinitApp {
         let config = &self.boot.app_config.screenshot;
         let dir = screenshot_dir(&config.dir, &self.boot.app_paths.data_dir);
         let (copy, format) = (config.copy_to_clipboard, config.format);
-        let name = ScreenshotName { body: "Daily_Result".to_string(), clear_type: None };
-        let path = self.screenshots.next_path(
-            &dir,
-            &screenshot_timestamp(now_unix_millis()),
-            &name,
-            format,
-        );
+        let time = CaptureTime::from_millis(now_unix_millis());
+        let stem = fixed_stem("Daily_Result", &time);
+        let path = self.screenshots.next_path(&dir, &stem, format);
         tracing::info!(path = %path.display(), "daily result screenshot requested");
         self.submit_screenshot_request(path, copy);
         self.renderer.report_pending_screenshot()
@@ -111,8 +104,19 @@ impl WinitApp {
         // Course Decide replaces the displayed title with the course name;
         // filenames still identify the actual stage's chart.
         let decide_chart = self.play.pending_decide.as_ref().map(|decide| &decide.snapshot);
-        let name = screenshot_name(scene, decide_chart);
-        let path = self.screenshots.next_path(&request.dir, &request.stamp, &name, request.format);
+        let stem = if let Some((scene, fields)) = screenshot_fields(scene, decide_chart) {
+            let template = request.templates.get(&scene).map_or("", String::as_str);
+            filename_stem(template, scene, &request.time, &fields).unwrap_or_else(|error| {
+            tracing::warn!(?scene, %error, "invalid screenshot filename template; using default");
+            filename_stem("", scene, &request.time, &fields)
+                .expect("valid default screenshot template")
+        })
+        } else {
+            let AppSceneSnapshot::Front(front) = scene else { return };
+            let name = if front.screen.mode_select { "Mode_Select" } else { "Title" };
+            fixed_stem(name, &request.time)
+        };
+        let path = self.screenshots.next_path(&request.dir, &stem, request.format);
         self.submit_screenshot_request(path.clone(), request.copy_to_clipboard);
         tracing::info!(
             path = %path.display(),
@@ -122,123 +126,95 @@ impl WinitApp {
     }
 }
 
-fn screenshot_name(
-    scene: &AppSceneSnapshot,
-    decide_chart: Option<&RenderSnapshot>,
-) -> ScreenshotName {
-    let (body, clear_type) = match scene {
-        AppSceneSnapshot::Front(snapshot) => {
-            (if snapshot.screen.mode_select { "Mode_Select" } else { "Title" }.to_string(), None)
-        }
-        AppSceneSnapshot::Select(snapshot) => {
-            let folder = sanitize_component(&snapshot.current_folder);
-            let body = if folder.is_empty() {
-                "Music_Select".to_string()
-            } else {
-                format!("Music_Select_{folder}")
-            };
-            (body, None)
-        }
-        AppSceneSnapshot::Decide(snapshot) => {
-            let chart = decide_chart.unwrap_or(snapshot);
-            (
-                format!(
-                    "Decide_{}",
-                    screenshot_chart_title(
-                        &chart.title,
-                        &chart.subtitle,
-                        &chart.table_text_secondary,
-                        &chart.play_level,
-                    )
-                ),
-                None,
-            )
-        }
-        AppSceneSnapshot::Play(snapshot) => (
-            format!(
-                "Play_{}",
-                screenshot_chart_title(
-                    &snapshot.title,
-                    &snapshot.subtitle,
-                    &snapshot.table_text_secondary,
-                    &snapshot.play_level,
-                )
-            ),
-            None,
-        ),
-        AppSceneSnapshot::Result(snapshot) => {
-            let title = if snapshot.course_result.stage_count > 0 {
-                screenshot_title(&snapshot.title, &snapshot.subtitle)
-            } else {
-                screenshot_chart_title(
-                    &snapshot.title,
-                    &snapshot.subtitle,
-                    &snapshot.table_text_secondary,
-                    &snapshot.play_level,
-                )
-            };
-            (title, Some(snapshot.clear_type))
-        }
-    };
-    ScreenshotName { body, clear_type }
-}
-
-fn screenshot_chart_title(title: &str, subtitle: &str, table: &str, play_level: &str) -> String {
-    let title = screenshot_title(title, subtitle);
-    let table = sanitize_component(table);
-    if !table.is_empty() {
-        return format!("{table}_{title}");
-    }
-    let level = sanitize_component(play_level);
-    if level.is_empty() { title } else { format!("LEVEL{level}_{title}") }
-}
-
-fn screenshot_title(title: &str, subtitle: &str) -> String {
-    let parts = [sanitize_component(title), sanitize_component(subtitle)];
-    let title = parts
-        .iter()
-        .filter(|part| !part.is_empty())
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join("_");
-    if title.is_empty() { "Untitled".to_string() } else { title }
-}
-
-fn screenshot_filename(
-    stamp: &str,
-    name: &ScreenshotName,
-    index: u64,
-    format: ScreenshotFormat,
-) -> String {
-    let mut suffix =
-        name.clear_type.map(|clear| format!("_{}", clear.as_str())).unwrap_or_default();
-    if index > 0 {
-        suffix.push_str(&format!("_{index}"));
-    }
-    suffix.push('.');
-    suffix.push_str(format.extension());
-    let max_body_len = MAX_FILENAME_BYTES.saturating_sub(stamp.len() + 1 + suffix.len());
-    let mut end = name.body.len().min(max_body_len);
-    while !name.body.is_char_boundary(end) {
-        end -= 1;
-    }
-    let body = name.body[..end].trim_end_matches([' ', '.']);
-    format!("{stamp}_{body}{suffix}")
-}
-
-fn screenshot_timestamp(millis: u128) -> String {
-    let seconds = i64::try_from(millis / 1000).unwrap_or(0);
-    let date = crate::datetime::local_datetime(seconds);
-    format!(
-        "{:04}{:02}{:02}_{:02}{:02}{:02}_{:03}",
-        date.year,
-        date.month,
-        date.day,
-        date.hour,
-        date.minute,
-        date.second,
-        millis % 1000,
+/// 曲の情報を持たない画面のファイル名。名前の書式の設定は使わない。
+fn fixed_stem(name: &str, time: &CaptureTime) -> ScreenshotStem {
+    filename_stem(
+        &format!("{{timestamp}}_{name}"),
+        ScreenshotScene::Select,
+        time,
+        &ScreenshotFields::default(),
     )
+    .expect("valid fixed screenshot template")
+}
+
+/// 名前の書式の設定がある画面だけ、その画面と埋める値を返す。
+fn screenshot_fields<'a>(
+    scene: &'a AppSceneSnapshot,
+    decide_chart: Option<&'a RenderSnapshot>,
+) -> Option<(ScreenshotScene, ScreenshotFields<'a>)> {
+    Some(match scene {
+        AppSceneSnapshot::Front(_) => return None,
+        AppSceneSnapshot::Select(snapshot) => {
+            let mut fields =
+                ScreenshotFields { folder: &snapshot.current_folder, ..Default::default() };
+            if let Some(row) = snapshot
+                .rows
+                .iter()
+                .find(|row| row.index == snapshot.selected_index && row.kind == SelectRowKind::Song)
+            {
+                fields = ScreenshotFields {
+                    title: &row.title,
+                    subtitle: &row.subtitle,
+                    artist: &row.artist,
+                    subartist: &row.subartist,
+                    genre: &row.genre,
+                    table: &row.table_text_secondary,
+                    play_level: &row.play_level,
+                    freq_semitones: snapshot.skin_input.freq_semitones,
+                    ..fields
+                };
+            }
+            (ScreenshotScene::Select, fields)
+        }
+        AppSceneSnapshot::Decide(snapshot) => (
+            ScreenshotScene::Decide,
+            chart_fields(decide_chart.unwrap_or(snapshot), snapshot.skin_input.freq_semitones),
+        ),
+        AppSceneSnapshot::Play(snapshot) => {
+            (ScreenshotScene::Play, chart_fields(snapshot, snapshot.skin_input.freq_semitones))
+        }
+        AppSceneSnapshot::Result(snapshot) => {
+            let mut fields = ScreenshotFields {
+                title: &snapshot.title,
+                freq_semitones: snapshot.skin_input.freq_semitones,
+                result: Some(ScreenshotResult {
+                    clear: snapshot.clear_type,
+                    ex_score: snapshot.ex_score,
+                    notes: snapshot.total_notes,
+                    rate: snapshot.ex_score_rate,
+                }),
+                ..Default::default()
+            };
+            if snapshot.course_result.stage_count > 0 {
+                (ScreenshotScene::CourseResult, fields)
+            } else {
+                fields = ScreenshotFields {
+                    subtitle: &snapshot.subtitle,
+                    artist: &snapshot.artist,
+                    subartist: &snapshot.subartist,
+                    genre: &snapshot.genre,
+                    table: &snapshot.table_text_secondary,
+                    play_level: &snapshot.play_level,
+                    ..fields
+                };
+                (ScreenshotScene::Result, fields)
+            }
+        }
+    })
+}
+
+fn chart_fields(snapshot: &RenderSnapshot, freq_semitones: i8) -> ScreenshotFields<'_> {
+    ScreenshotFields {
+        title: &snapshot.title,
+        subtitle: &snapshot.subtitle,
+        artist: &snapshot.artist,
+        subartist: &snapshot.subartist,
+        genre: &snapshot.genre,
+        table: &snapshot.table_text_secondary,
+        play_level: &snapshot.play_level,
+        freq_semitones,
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]

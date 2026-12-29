@@ -351,17 +351,21 @@ pub(super) fn select_chart_main_bpm(state: &SkinDrawState) -> Option<f64> {
 }
 
 pub(super) fn current_bp(state: &SkinDrawState) -> u32 {
-    if state.result_failed.is_some() {
-        return state.result_bp.unwrap_or(state.judge_counts.bad + state.judge_counts.poor);
+    if state.result_failed.is_some()
+        && let Some(bp) = state.result_bp
+    {
+        return bp;
     }
-    state.judge_counts.bad + state.judge_counts.poor
+    state.judge_counts.bad.saturating_add(state.judge_counts.poor)
 }
 
 pub(super) fn current_cb(state: &SkinDrawState) -> u32 {
-    if state.result_failed.is_some() {
-        return state.result_cb.unwrap_or(state.judge_counts.bad + state.judge_counts.poor);
+    if state.result_failed.is_some()
+        && let Some(cb) = state.result_cb
+    {
+        return cb;
     }
-    state.judge_counts.bad + state.judge_counts.poor
+    state.judge_counts.bad.saturating_add(state.judge_counts.poor)
 }
 
 pub(super) fn result_mybest_bp(state: &SkinDrawState) -> Option<u32> {
@@ -402,30 +406,55 @@ pub(super) fn result_mybest_clear_index_display(state: &SkinDrawState) -> Option
     result_mybest_clear_index(state).or_else(|| state.result_failed.is_some().then_some(0))
 }
 
+/// The normal SCORE under the LR2 rule: OpenLR2's one formula for every key mode, shown as the LR2
+/// skin shows it (`keymode == 7 || keymode == 14` as it is), halved in 10-point steps on every
+/// other key mode (5, 10, 9 keys, ...).
+pub(super) fn lr2_rule_point_score(
+    state: &SkinDrawState,
+    pgreat: u32,
+    great: u32,
+    good: u32,
+    total_notes: u32,
+) -> u32 {
+    let raw = bmz_gameplay::score::lr2_point_score(pgreat, great, good, total_notes);
+    if matches!(state.rule_key_mode(), RuleKeyMode::K7 | RuleKeyMode::K14) {
+        raw
+    } else {
+        raw / 20 * 10
+    }
+}
+
 pub(super) fn skin_point_score(state: &SkinDrawState) -> u32 {
     let total_notes = state.total_notes;
     if total_notes == 0 {
         return 0;
     }
     let counts = state.judge_counts;
-    let numerator = match state.key_mode {
-        KeyMode::K5 | KeyMode::K10 => {
+    if state.displayed_rule_mode_index() == crate::snapshot::LR2_RULE_MODE_INDEX {
+        return lr2_rule_point_score(state, counts.pgreat, counts.great, counts.good, total_notes);
+    }
+    let numerator = match state.rule_key_mode() {
+        RuleKeyMode::K5 | RuleKeyMode::K10 => {
             100_000_u64 * u64::from(counts.pgreat)
                 + 100_000_u64 * u64::from(counts.great)
                 + 50_000_u64 * u64::from(counts.good)
         }
-        KeyMode::K7 | KeyMode::K14 | KeyMode::K4 | KeyMode::K6 | KeyMode::K8 => {
+        RuleKeyMode::K7
+        | RuleKeyMode::K14
+        | RuleKeyMode::K4
+        | RuleKeyMode::K6
+        | RuleKeyMode::K8 => {
             150_000_u64 * u64::from(counts.pgreat)
                 + 100_000_u64 * u64::from(counts.great)
                 + 20_000_u64 * u64::from(counts.good)
                 + 50_000_u64 * u64::from(state.max_combo)
         }
-        KeyMode::K24 | KeyMode::K48 => {
+        RuleKeyMode::K24 | RuleKeyMode::K48 => {
             1_000_000_u64 * u64::from(counts.pgreat)
                 + 700_000_u64 * u64::from(counts.great)
                 + 400_000_u64 * u64::from(counts.good)
         }
-        KeyMode::K9 => {
+        RuleKeyMode::K9 => {
             100_000_u64 * u64::from(counts.pgreat)
                 + 70_000_u64 * u64::from(counts.great)
                 + 40_000_u64 * u64::from(counts.good)

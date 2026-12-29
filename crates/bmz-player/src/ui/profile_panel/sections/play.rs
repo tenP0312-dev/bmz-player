@@ -2,8 +2,8 @@ use super::*;
 use crate::config::play::{FREQ_SEMITONES_MAX, FREQ_SEMITONES_MIN, format_freq};
 use crate::config::profile_config::{
     AdditionalRule, EXTRA_NOTE_MAX_DEPTH, KeyModeConversionConfig, MAX_ADDITIONAL_PLUGIN_RULES,
-    PLAY_EXIT_HOLD_MAX_MS, PLAY_EXIT_HOLD_MIN_MS, SRandomCorrectionConfig, SevenToNinePattern,
-    SevenToNineRuleMode, SevenToNineType,
+    PLAY_EXIT_HOLD_MAX_MS, PLAY_EXIT_HOLD_MIN_MS, PlayDefaultsConfig, SRandomCorrectionConfig,
+    SevenToNinePattern, SevenToNineRuleMode, SevenToNineType,
 };
 /// 判定の見出しの先頭に出す、主ルールと採点ルール。
 pub(in crate::ui::profile_panel) fn build_play_rule_rows(
@@ -12,41 +12,36 @@ pub(in crate::ui::profile_panel) fn build_play_rule_rows(
     profile: &mut ProfileConfig,
     text: Localizer,
 ) {
-    let mut selected = profile.play.rule_mode;
     egui::ComboBox::new("profile_rule", tr!(text, "profile-play-rule"))
         .selected_text(profile.play.rule_mode.display_name())
         .show_ui(ui, |ui| {
             for rule in RuleMode::ALL {
-                ui.selectable_value(&mut selected, rule, rule.display_name());
+                ui.selectable_value(&mut profile.play.rule_mode, rule, rule.display_name());
             }
         })
         .response
         .info_entry(tr!(text, "profile-play-rule"), SettingsEntryId::RuleMode);
-    profile.play.set_primary_rule(selected);
-    let primary = profile.play.rule_mode;
-    let rules = &mut profile.play.additional_rules;
-    ui.horizontal_wrapped(|ui| {
-        ui.label(tr!(text, "profile-play-score-rules"))
-            .info(tr!(text, "profile-play-score-rules"), "settings-info-score-rules");
-        for rule in RuleMode::ALL {
-            let item = AdditionalRule::Builtin(rule);
-            let mut checked = primary == rule || rules.contains(&item);
-            if ui
-                .add_enabled(
-                    primary != rule,
-                    egui::Checkbox::new(&mut checked, rule.display_name()),
-                )
-                .changed()
-            {
-                rules.retain(|r| *r != item);
-                if checked {
-                    rules.push(item);
-                }
-            }
-        }
-    });
+    ui.horizontal_wrapped(|ui| scoring_rules(ui, &mut profile.play, text));
     build_main_plugin_rows(ui, app_paths, profile, text);
     build_additional_plugin_rows(ui, app_paths, profile, text);
+}
+
+/// 採点する内蔵ルール。主ルールは印を付けて固定し、手で選んだ分は変えない。
+fn scoring_rules(ui: &mut egui::Ui, play: &mut PlayDefaultsConfig, text: Localizer) {
+    ui.label(tr!(text, "profile-play-score-rules"))
+        .info(tr!(text, "profile-play-score-rules"), "settings-info-score-rules");
+    for rule in RuleMode::ALL {
+        let item = AdditionalRule::Builtin(rule);
+        let primary = play.rule_mode == rule;
+        let mut checked = primary || play.additional_rules.contains(&item);
+        let checkbox = egui::Checkbox::new(&mut checked, rule.display_name());
+        if ui.add_enabled(!primary, checkbox).changed() {
+            play.additional_rules.retain(|r| *r != item);
+            if checked {
+                play.additional_rules.push(item);
+            }
+        }
+    }
 }
 
 /// 通常モードの主判定にする判定プラグインと、そのとき IR に送る裏の判定（Issue #205）。
@@ -223,6 +218,12 @@ pub(in crate::ui::profile_panel) fn build_profile_play_options_section(
             })
             .response
             .info_entry(tr!(text, "profile-play-gas-floor"), SettingsEntryId::BottomShiftableGauge);
+        ui.horizontal_wrapped(|ui| {
+            let label = tr!(text, "profile-play-assist-easy-equal-damage");
+            ui.checkbox(&mut profile.play.assist_easy_equal_damage, &label)
+                .info_entry(&label, SettingsEntryId::AssistEasyEqualDamage);
+            setting_help(ui, text, &label, "settings-entry-description-assist-easy-equal-damage");
+        });
         ui.separator();
         egui::ComboBox::new("profile_random", tr!(text, "profile-play-random"))
             .selected_text(random_label(profile.play.random))
@@ -757,6 +758,12 @@ pub(in crate::ui::profile_panel) fn build_profile_in_play_section(
                 .info_entry(&label, SettingsEntryId::ShowHiddenNotes);
             setting_help(ui, text, &label, "settings-entry-description-show-hidden-notes");
         });
+        ui.horizontal_wrapped(|ui| {
+            let label = tr!(text, "profile-display-show-replay-inputs");
+            ui.checkbox(&mut profile.play.show_replay_inputs, &label)
+                .info_entry(&label, SettingsEntryId::ShowReplayInputs);
+            setting_help(ui, text, &label, "settings-entry-description-show-replay-inputs");
+        });
     });
 }
 
@@ -821,4 +828,76 @@ pub(in crate::ui::profile_panel) fn build_profile_bga_body(
             SettingsEntryId::HideMisslayerOnGood,
         );
     });
+}
+
+#[test]
+fn primary_checkbox_masks_but_never_changes_the_manual_choice() {
+    let ctx = egui::Context::default();
+    let mut play = ProfileConfig::new_default("test", "Test", 1).play;
+    let click_dx = |play: &mut PlayDefaultsConfig| {
+        let mut frame = |events| {
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                scoring_rules(ui, play, Localizer::new(AppLocale::En));
+            })
+        };
+        frame(vec![]);
+        // The active primary is checked and disabled.
+        let pos = frame(vec![])
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(label) if label.galley.job.text == "DX" => {
+                    Some(label.galley.rect.translate(label.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .expect("DX checkbox");
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+    };
+    play.rule_mode = RuleMode::Dx;
+    click_dx(&mut play);
+    assert!(play.additional_rules.is_empty());
+    play.rule_mode = RuleMode::Beatoraja;
+    click_dx(&mut play);
+    assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::Dx)]);
+    play.rule_mode = RuleMode::Dx;
+    click_dx(&mut play);
+    assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::Dx)]);
+    play.rule_mode = RuleMode::Beatoraja;
+    click_dx(&mut play);
+    assert!(play.additional_rules.is_empty());
+}
+
+#[test]
+fn scoring_rules_offer_all_four_rules_for_every_primary() {
+    let ctx = egui::Context::default();
+    let text = Localizer::new(AppLocale::En);
+    let mut play = ProfileConfig::new_default("test", "Test", 1).play;
+    play.additional_rules.push(RuleMode::Dx.into());
+    for primary in RuleMode::ALL {
+        play.rule_mode = primary;
+        let output = ctx.run_ui(Default::default(), |ui| scoring_rules(ui, &mut play, text));
+        let visible = |label: &str| {
+            output.shapes.iter().any(
+                |shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.job.text == label),
+            )
+        };
+        // This group contains only comparisons, the primary selector is above it.
+        assert!(visible(&text.text("profile-play-score-rules")));
+        for rule in RuleMode::ALL {
+            assert!(visible(rule.display_name()));
+        }
+        assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::Dx)]);
+    }
 }

@@ -7,7 +7,7 @@ pub(super) fn chart_items_with_enrichment(
     score_db: &ScoreDatabase,
     all_charts: Vec<ChartListItem>,
     ln_policy_setting: LnPolicySetting,
-    rule_mode: RuleMode,
+    rule_mode: impl Into<ScoreModes> + Copy,
     table_source_order: &[String],
     active_table_sources: Option<&[String]>,
 ) -> Result<Vec<SelectItem>> {
@@ -27,7 +27,7 @@ pub(super) fn chart_items_without_table_enrichment(
     score_db: &ScoreDatabase,
     all_charts: Vec<ChartListItem>,
     ln_policy_setting: LnPolicySetting,
-    rule_mode: RuleMode,
+    rule_mode: impl Into<ScoreModes> + Copy,
 ) -> Result<Vec<SelectItem>> {
     chart_items_with_optional_table_enrichment(
         library_db,
@@ -44,7 +44,7 @@ fn chart_items_with_optional_table_enrichment(
     score_db: &ScoreDatabase,
     all_charts: Vec<ChartListItem>,
     ln_policy_setting: LnPolicySetting,
-    rule_mode: RuleMode,
+    rule_mode: impl Into<ScoreModes> + Copy,
     table_enrichment: Option<(&[String], Option<&[String]>)>,
 ) -> Result<Vec<SelectItem>> {
     let keys: Vec<ScoreKey> =
@@ -165,7 +165,7 @@ pub fn select_folder_summary_for_rule_mode(
     path: &str,
     kind: SelectRowKind,
     ln_policy_setting: LnPolicySetting,
-    rule_mode: RuleMode,
+    rule_mode: impl Into<ScoreModes> + Copy,
 ) -> Result<Option<SelectFolderSummary>> {
     match kind {
         SelectRowKind::Folder => {
@@ -228,7 +228,7 @@ pub(super) fn folder_summary_for_song_folder(
     score_db: &ScoreDatabase,
     folder_path: &str,
     ln_policy_setting: LnPolicySetting,
-    rule_mode: RuleMode,
+    rule_mode: impl Into<ScoreModes> + Copy,
 ) -> Result<SelectFolderSummary> {
     let paths = reachable_chart_folders(library_db, folder_path)?;
     let path_refs: Vec<&str> = paths.iter().map(String::as_str).collect();
@@ -244,27 +244,32 @@ pub(super) fn folder_summary_for_table(
     source_url: &str,
     level_filter: Option<&str>,
     ln_policy_setting: LnPolicySetting,
-    rule_mode: RuleMode,
+    rule_mode: impl Into<ScoreModes> + Copy,
 ) -> Result<SelectFolderSummary> {
-    let mut entries =
-        library_db.list_table_entries_with_chart_at_level(source_url, level_filter)?;
-    entries = dedupe_table_entries(entries);
-    let charts = entries.into_iter().filter_map(|entry| entry.chart).collect();
-    folder_summary_for_charts(score_db, charts, ln_policy_setting, rule_mode)
+    // folder_summary_for_scores already deduplicates score keys across levels.
+    folder_summary_for_scores(
+        score_db,
+        library_db.table_score_inputs(source_url, level_filter, ln_policy_setting, rule_mode)?,
+    )
 }
 
 pub(super) fn folder_summary_for_charts(
     score_db: &ScoreDatabase,
     charts: Vec<ChartListItem>,
     ln_policy_setting: LnPolicySetting,
-    rule_mode: RuleMode,
+    rule_mode: impl Into<ScoreModes> + Copy,
 ) -> Result<SelectFolderSummary> {
     folder_summary_for_scores(
         score_db,
         charts.into_iter().map(|chart| {
             (
                 score_key_for_chart(&chart, ln_policy_setting, rule_mode),
-                chart.scored_total_notes_for_setting(ln_policy_setting),
+                chart.scored_total_notes_for_setting(
+                    rule_mode
+                        .into()
+                        .resolve(chart.source_key_mode().map(|m| m.raw()), ln_policy_setting)
+                        .0,
+                ),
             )
         }),
     )
@@ -317,7 +322,7 @@ pub fn same_folder_difficulties(
     score_db: &ScoreDatabase,
     folder_path: &str,
     ln_policy_setting: LnPolicySetting,
-    rule_mode: RuleMode,
+    rule_mode: impl Into<ScoreModes> + Copy,
 ) -> Result<[SelectSameFolderDifficulty; 5]> {
     let charts = library_db.list_charts_in_folder(folder_path)?;
     let keys: Vec<ScoreKey> =
@@ -359,7 +364,7 @@ pub fn lr2_clear_option_history(
     score_db: &ScoreDatabase,
     chart: &ChartListItem,
     ln_policy_setting: LnPolicySetting,
-    rule_mode: RuleMode,
+    rule_mode: impl Into<ScoreModes> + Copy,
 ) -> Result<u32> {
     let key = score_key_for_chart(chart, ln_policy_setting, rule_mode);
     Ok(lr2_clear_option_bits(&score_db.clear_option_history(key)?))
@@ -420,12 +425,18 @@ fn clear_type_index(clear_type: &str) -> i64 {
 pub(super) fn score_key_for_chart(
     chart: &ChartListItem,
     ln_policy_setting: LnPolicySetting,
-    rule_mode: RuleMode,
+    rule_mode: impl Into<ScoreModes> + Copy,
 ) -> ScoreKey {
+    let (ln_policy_setting, rule_mode) =
+        rule_mode.into().resolve(chart.source_key_mode().map(|m| m.raw()), ln_policy_setting);
     ScoreKey::new(chart.sha256, score_ln_policy(ln_policy_setting, chart.ln_profile))
         .with_rule_mode(rule_mode)
 }
 
-pub(super) fn score_key_for_missing_chart(sha256: [u8; 32], rule_mode: RuleMode) -> ScoreKey {
+pub(super) fn score_key_for_missing_chart(
+    sha256: [u8; 32],
+    rule_mode: impl Into<ScoreModes> + Copy,
+) -> ScoreKey {
+    let (_, rule_mode) = rule_mode.into().resolve(None, LnPolicySetting::AutoLn);
     ScoreKey::new(sha256, LnScorePolicy::ForceLn).with_rule_mode(rule_mode)
 }

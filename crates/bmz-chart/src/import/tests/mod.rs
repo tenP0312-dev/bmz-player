@@ -74,4 +74,5 @@ mod cases_01;
 mod cases_02;
 mod chart_text;
 mod keyboard;
+mod lr2_conditional;
 mod scan_import;

@@ -35,12 +35,29 @@ pub fn resolve_property_name(family: PropertyFamily, name: &str) -> Option<i32> 
 fn resolve_beatoraja_property_name(family: PropertyFamily, name: &str) -> Option<i32> {
     use generated::*;
     match family {
-        PropertyFamily::Integer => {
-            lookup(INTEGER_PATTERN_NAMES, name).or_else(|| lookup(INTEGER_NAMES, name))
-        }
-        PropertyFamily::Index => {
-            lookup(INDEX_PATTERN_NAMES, name).or_else(|| lookup(INDEX_NAMES, name))
-        }
+        PropertyFamily::Integer => match name {
+            "judge_duration_k1" => Some(528),
+            "judge_duration_k2" => Some(529),
+            "judge_duration_k3" => Some(530),
+            "judge_duration_s1" => Some(531),
+            "judge_duration_s2" => Some(532),
+            "judge_duration_s3" => Some(533),
+            _ => lookup(INTEGER_PATTERN_NAMES, name).or_else(|| lookup(INTEGER_NAMES, name)),
+        },
+        PropertyFamily::Index => match name {
+            "panel1" => Some(1),
+            "panel2" => Some(2),
+            "panel3" => Some(3),
+            "panel4" => Some(4),
+            "panel5" => Some(5),
+            "panel6" => Some(6),
+            "panel7" => Some(7),
+            "screen_mode" => Some(80),
+            "vsync" => Some(82),
+            "keymode_convert" => Some(355),
+            "double_mirror_scratch" => Some(356),
+            _ => lookup(INDEX_PATTERN_NAMES, name).or_else(|| lookup(INDEX_NAMES, name)),
+        },
         PropertyFamily::Rate => lookup(RATE_NAMES, name),
         PropertyFamily::Float => lookup(FLOAT_PATTERN_NAMES, name)
             .or_else(|| lookup(FLOAT_NAMES, name))
@@ -58,9 +75,25 @@ fn resolve_beatoraja_property_name(family: PropertyFamily, name: &str) -> Option
                 _ => lookup_numbered(STRING_PATTERNS, name).or_else(|| lookup(STRING_NAMES, name)),
             }
         }
-        PropertyFamily::Boolean => {
-            lookup_numbered(BOOLEAN_PATTERNS, name).or_else(|| lookup(BOOLEAN_NAMES, name))
-        }
+        PropertyFamily::Boolean => match name {
+            "select_panel4" => Some(24),
+            "select_panel5" => Some(25),
+            "select_panel6" => Some(26),
+            "select_panel7" => Some(27),
+            "judge_k1_early" => Some(1244),
+            "judge_k1_late" => Some(1245),
+            "judge_s1_early" => Some(1246),
+            "judge_s1_late" => Some(1247),
+            "judge_k2_early" => Some(1264),
+            "judge_k2_late" => Some(1265),
+            "judge_s2_early" => Some(1266),
+            "judge_s2_late" => Some(1267),
+            "judge_k3_early" => Some(1364),
+            "judge_k3_late" => Some(1365),
+            "judge_s3_early" => Some(1366),
+            "judge_s3_late" => Some(1367),
+            _ => lookup_numbered(BOOLEAN_PATTERNS, name).or_else(|| lookup(BOOLEAN_NAMES, name)),
+        },
     }
 }
 
@@ -183,6 +216,13 @@ mod tests {
             (Float, "score_rate", Some(1102)),
             (Rate, "score_rate", None),
             (Index, "score_rate", None),
+            (Index, "screen_mode", Some(80)),
+            (Index, "vsync", Some(82)),
+            (Index, "keymode_convert", Some(355)),
+            (Index, "double_mirror_scratch", Some(356)),
+            (Index, "panel7", Some(7)),
+            (Boolean, "select_panel7", Some(27)),
+            (Integer, "keymode_convert", None),
             (Rate, "music_progress", Some(6)),
             (Float, "music_progress", Some(6)),
             (Float, "ir_player_perfect_rate", Some(223)),

@@ -120,6 +120,8 @@ mod result;
 mod runtime;
 #[path = "tests/scene.rs"]
 mod scene;
+#[path = "tests/score_rates.rs"]
+mod score_rates;
 #[path = "tests/select.rs"]
 mod select;
 #[path = "tests/timing_visualizer.rs"]

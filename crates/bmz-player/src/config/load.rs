@@ -77,6 +77,7 @@ pub(crate) fn load_profile_config_with_skin_paths(
 
 fn parse_profile_config(text: &str) -> Result<ProfileConfig> {
     let mut config: ProfileConfig = toml::from_str(text)?;
+    config.audio_mix.mixer.normalize();
     config.migrate_legacy_key_mode_conversion();
     config.normalize_play_mode_configs();
     config.migrate_enabled_zero_lift();
@@ -95,6 +96,7 @@ mod tests {
     use crate::config::app_config::{
         DifficultyTableSource, GamepadBackendKind, InputBackendKind, PathEntry,
     };
+    use bmz_core::key_mode::InputKeyMode;
 
     #[test]
     fn invalid_preferred_roots_do_not_prevent_loading_the_config() {
@@ -353,6 +355,82 @@ mod tests {
     }
 
     #[test]
+    fn lr2_notes_offset_migrates_only_the_legacy_named_play_setting() {
+        use crate::config::profile_config::SkinOffsetConfig;
+
+        let legacy = SkinOffsetConfig {
+            id: 31,
+            name: Some("Notes offset".into()),
+            h: 8,
+            ..Default::default()
+        };
+        let current = SkinOffsetConfig { id: 30, h: 4, ..legacy.clone() };
+        let custom = SkinOffsetConfig { name: Some("Plate".into()), ..legacy.clone() };
+        let unnamed = SkinOffsetConfig { name: None, ..legacy.clone() };
+        let mut profile = ProfileConfig::new_default("default", "Default", 1);
+        profile.skin.play7 = "data:skins/play.lr2skin".into();
+        profile.skin.play7_offsets = vec![legacy.clone(), custom.clone(), unnamed.clone()];
+        profile.skin.battle7 = "data:skins/battle.lr2skin".into();
+        profile.skin.battle7_offsets = vec![legacy.clone(), current.clone()];
+        profile.skin.play9 = "data:skins/play.json".into();
+        profile.skin.play9_offsets = vec![legacy.clone()];
+        profile.skin.play5 = "data:skins/custom.lr2skin".into();
+        profile.skin.play5_offsets = vec![legacy.clone()];
+        profile.skin.play14 = profile.skin.play5.clone();
+        profile.skin.play14_offsets = vec![legacy.clone(), current.clone()];
+        profile.skin.play10 = "data:skins/unavailable.lr2skin".into();
+        profile.skin.play10_offsets = vec![legacy.clone()];
+        profile.skin.play6 = "data:skins/unavailable-custom.lr2skin".into();
+        profile.skin.play6_offsets = vec![legacy.clone()];
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let paths = crate::paths::AppPaths::from_dirs(
+            root.join("resource"),
+            root.join("data"),
+            root.join("cache"),
+            root.join("logs"),
+        );
+        let skins = paths.data_dir.join("skins");
+        std::fs::create_dir_all(&skins).unwrap();
+        std::fs::write(skins.join("play.lr2skin"), "#INFORMATION,0,Plain,Test,\n").unwrap();
+        std::fs::write(skins.join("battle.lr2skin"), "#INFORMATION,12,Battle,Test,\n").unwrap();
+        std::fs::write(
+            skins.join("custom.lr2skin"),
+            "#INFORMATION,1,Custom,Test,\n#CUSTOMOFFSET,Notes offset,31,0,0,0,1,0,0\n",
+        )
+        .unwrap();
+        let path = root.join("profile.toml");
+        std::fs::write(&path, toml::to_string(&profile).unwrap()).unwrap();
+        let loaded = load_profile_config_with_skin_paths(&path, &paths).unwrap();
+        assert_eq!(
+            loaded.skin.play7_offsets,
+            vec![SkinOffsetConfig { id: 30, ..legacy.clone() }, custom, unnamed]
+        );
+        assert_eq!(loaded.skin.battle7_offsets, vec![current.clone()]);
+        assert_eq!(
+            loaded.skin.play5_offsets,
+            vec![SkinOffsetConfig { id: 30, ..legacy.clone() }, legacy.clone()]
+        );
+        assert_eq!(loaded.skin.play14_offsets, vec![current, legacy.clone()]);
+        assert_eq!(loaded.skin.play10_offsets.as_slice(), std::slice::from_ref(&legacy));
+        assert_eq!(loaded.skin.play6_offsets.as_slice(), std::slice::from_ref(&legacy));
+        assert_eq!(loaded.skin.play9_offsets, vec![legacy]);
+
+        // Once the header is available we can discard only the obsolete binding.
+        std::fs::write(&path, toml::to_string(&loaded).unwrap()).unwrap();
+        std::fs::write(skins.join("unavailable.lr2skin"), "#INFORMATION,3,Plain,Test,\n").unwrap();
+        std::fs::write(
+            skins.join("unavailable-custom.lr2skin"),
+            "#INFORMATION,0,Custom,Test,\n#CUSTOMOFFSET,Plate,30,1,0,0,0,0,0\n#CUSTOMOFFSET,Notes offset,31,0,0,0,1,0,0\n",
+        )
+        .unwrap();
+        let restored = load_profile_config_with_skin_paths(&path, &paths).unwrap();
+        assert_eq!(restored.skin.play10_offsets, &loaded.skin.play5_offsets[..1]);
+        assert_eq!(restored.skin.play6_offsets, loaded.skin.play6_offsets);
+        assert_eq!(restored.skin.play5_offsets, loaded.skin.play5_offsets);
+    }
+
+    #[test]
     fn load_profile_migrates_unnamed_lr2_offset_only_when_the_header_confirms_it() {
         use crate::config::profile_config::SkinOffsetConfig;
 
@@ -563,9 +641,31 @@ mod tests {
     }
 
     #[test]
-    fn parse_profile_config_migrates_legacy_lane_values_to_all_key_modes() {
-        use bmz_core::lane::KeyMode;
+    fn loading_a_profile_keeps_only_bms_ir_and_clears_a_retired_primary() {
+        use crate::config::profile_config::IrProviderConfig;
 
+        let mut profile = ProfileConfig::new_default("default", "Default", 1);
+        let mut custom = IrProviderConfig::custom();
+        custom.provider_key = "custom".into();
+        custom.base_url = "https://custom.example/".into();
+        custom.enabled = true;
+        profile.ir.providers.extend([
+            IrProviderConfig { provider: "bokutachi".into(), ..IrProviderConfig::custom() },
+            IrProviderConfig { provider_key: "Bokutachi".into(), ..custom.clone() },
+            custom.clone(),
+        ]);
+        profile.ir.primary_provider = "bokutachi".into();
+
+        let mut loaded = parse_profile_config(&toml::to_string(&profile).unwrap()).unwrap();
+        assert!(loaded.ir.primary_provider.is_empty());
+        // このフォークが使う IR は BMS-IR だけなので、ほかのサーバーの設定は残さない。
+        assert_eq!(loaded.ir.providers, [IrProviderConfig::bms_ir()]);
+        assert!(!loaded.ir.normalize_builtin_providers());
+        assert!(!toml::to_string(&loaded).unwrap().to_ascii_lowercase().contains("bokutachi"));
+    }
+
+    #[test]
+    fn parse_profile_config_migrates_legacy_lane_values_to_all_key_modes() {
         let mut profile = ProfileConfig::new_default("default", "Default", 1);
         profile.play_mode.clear();
         profile.lane.target_green_number = 267;
@@ -574,36 +674,34 @@ mod tests {
         let loaded = parse_profile_config(&toml::to_string(&profile).unwrap()).unwrap();
 
         for key_mode in crate::config::profile_config::PLAY_MODE_CONFIG_MODES {
-            let config = loaded.play_mode_config(key_mode);
+            let config = loaded
+                .play_mode_config(bmz_core::key_mode::PlayKeyModes::from_import(key_mode).input());
             assert_eq!(config.target_green_number, 267, "{}", key_mode.as_str());
             assert_eq!(config.visual_offset_us, -9_000, "{}", key_mode.as_str());
         }
-        assert_eq!(loaded.active_play_mode, KeyMode::K7);
+        assert_eq!(loaded.active_play_mode, InputKeyMode::K7);
     }
 
     #[test]
     fn parse_profile_config_preserves_distinct_key_mode_values() {
-        use bmz_core::lane::KeyMode;
-
         let mut profile = ProfileConfig::new_default("default", "Default", 1);
         profile.normalize_play_mode_configs();
-        profile.activate_play_mode(KeyMode::K14);
+        profile.activate_play_mode(InputKeyMode::K14);
         profile.lane.target_green_number = 225;
         profile.judge.visual_offset_us = 13_000;
         profile.sync_active_play_mode();
 
         let loaded = parse_profile_config(&toml::to_string(&profile).unwrap()).unwrap();
 
-        assert_eq!(loaded.play_mode_config(KeyMode::K7).target_green_number, 300);
-        assert_eq!(loaded.play_mode_config(KeyMode::K7).visual_offset_us, 0);
-        assert_eq!(loaded.play_mode_config(KeyMode::K14).target_green_number, 225);
-        assert_eq!(loaded.play_mode_config(KeyMode::K14).visual_offset_us, 13_000);
+        assert_eq!(loaded.play_mode_config(InputKeyMode::K7).target_green_number, 300);
+        assert_eq!(loaded.play_mode_config(InputKeyMode::K7).visual_offset_us, 0);
+        assert_eq!(loaded.play_mode_config(InputKeyMode::K14).target_green_number, 225);
+        assert_eq!(loaded.play_mode_config(InputKeyMode::K14).visual_offset_us, 13_000);
     }
 
     #[test]
     fn parse_profile_config_disables_legacy_enabled_zero_lift() {
         use crate::config::profile_config::DEFAULT_LANE_COVER_AMOUNT;
-        use bmz_core::lane::KeyMode;
 
         let mut profile = ProfileConfig::new_default("default", "Default", 1);
         // 移行前のprofileは version 1。
@@ -613,19 +711,19 @@ mod tests {
         profile.lane.lift_enabled = true;
         profile.lane.lift = 0;
         profile.sync_active_play_mode();
-        profile.activate_play_mode(KeyMode::K14);
+        profile.activate_play_mode(InputKeyMode::K14);
         profile.lane.lift_enabled = true;
         profile.lane.lift = 200;
         profile.sync_active_play_mode();
 
         let loaded = parse_profile_config(&toml::to_string(&profile).unwrap()).unwrap();
 
-        let k7 = loaded.play_mode_config(KeyMode::K7);
+        let k7 = loaded.play_mode_config(InputKeyMode::K7);
         assert!(!k7.lift_enabled);
         assert_eq!(k7.lift, DEFAULT_LANE_COVER_AMOUNT);
         assert!(!loaded.lane.lift_enabled);
         // 量を設定済みのLIFTは変更しない。
-        let k14 = loaded.play_mode_config(KeyMode::K14);
+        let k14 = loaded.play_mode_config(InputKeyMode::K14);
         assert!(k14.lift_enabled);
         assert_eq!(k14.lift, 200);
 
@@ -634,15 +732,13 @@ mod tests {
         enabled.lane.lift_enabled = true;
         enabled.sync_active_play_mode();
         let reloaded = parse_profile_config(&toml::to_string(&enabled).unwrap()).unwrap();
-        assert!(reloaded.play_mode_config(KeyMode::K7).lift_enabled);
-        assert_eq!(reloaded.play_mode_config(KeyMode::K7).lift, DEFAULT_LANE_COVER_AMOUNT);
+        assert!(reloaded.play_mode_config(InputKeyMode::K7).lift_enabled);
+        assert_eq!(reloaded.play_mode_config(InputKeyMode::K7).lift, DEFAULT_LANE_COVER_AMOUNT);
         assert_eq!(loaded.version, crate::config::profile_config::PROFILE_CONFIG_VERSION);
     }
 
     #[test]
     fn parse_profile_config_keeps_enabled_lift_lowered_to_zero_after_migration() {
-        use bmz_core::lane::KeyMode;
-
         // 移行済みのprofileで、プレイ中の調整によりLIFTを0まで下げて保存した状態。
         let mut profile = ProfileConfig::new_default("default", "Default", 1);
         profile.normalize_play_mode_configs();
@@ -652,7 +748,7 @@ mod tests {
 
         let loaded = parse_profile_config(&toml::to_string(&profile).unwrap()).unwrap();
 
-        let k7 = loaded.play_mode_config(KeyMode::K7);
+        let k7 = loaded.play_mode_config(InputKeyMode::K7);
         assert!(k7.lift_enabled);
         assert_eq!(k7.lift, 0);
     }

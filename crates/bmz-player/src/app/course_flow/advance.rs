@@ -34,28 +34,7 @@ impl WinitApp {
             preload_error: None,
         });
 
-        let play_skin_key_mode = self.play_skin_key_mode_for_chart(chart_id, &options);
-        let skin_attempt = self.skin_attempt_for_chart(chart_id, &options);
-        let mut play_skin_runtime_state = lua_runtime_state_for_play(
-            &options,
-            self.boot.profile_config.play.auto_play,
-            play_skin_key_mode,
-            self.play_skin_previous_best_ex_score(chart_id, &options),
-            &self.boot.profile_config.display_name,
-            skin_attempt,
-        );
-        self.apply_lr2_play_best_clear_load_state(
-            chart_id,
-            &options,
-            play_skin_key_mode,
-            &mut play_skin_runtime_state,
-        );
-        self.apply_play_chart_lua_load_state(chart_id, &mut play_skin_runtime_state);
-        self.spawn_play_skin_decode_for(
-            play_skin_key_mode,
-            options.session_mode,
-            play_skin_runtime_state,
-        );
+        self.queue_play_skin_for_chart(chart_id, &options, None, None);
         tracing::info!(
             course_id,
             entry_index,
@@ -130,6 +109,9 @@ impl WinitApp {
     /// コースの (current_index が指す) 次の曲を開始する。ゲージ持ち越しや
     /// replay / 同配置 arrange の適用は元の advance_course_after_finish と同じ。
     pub(super) fn start_next_course_chart(&mut self) {
+        if self.arena_refuses_ordinary_play() {
+            return;
+        }
         let Some((course_id, entry_index, chart_id, _)) = self.next_course_stage_start() else {
             return;
         };
@@ -176,7 +158,7 @@ impl WinitApp {
     }
 
     /// コース中間リザルトのコントロール処理。Key6 はゲージグラフ切替のみ許可し、
-    /// それ以外の終了レーン (Key1-4/Key5/Key7) は retry せず次の曲へ進む。
+    /// 終了レーン (Key1/3/5/7) は retry せず次の曲へ進む。
     pub(super) fn handle_course_intermediate_control(&mut self, input: &ResolvedInput) -> bool {
         let pressed = input.pressed();
         let repeat = input.repeat();

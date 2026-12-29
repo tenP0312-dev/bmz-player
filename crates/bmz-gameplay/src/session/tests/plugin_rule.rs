@@ -18,7 +18,7 @@ fn installing_a_plugin_replaces_windows_gauge_and_score() {
     session.install_plugin_rule(rule.clone());
 
     assert_eq!(session.base_judge_windows.note.pgreat_us, 20_000);
-    assert_eq!(session.judge.window_set.note.bad_slow_us, 150_000);
+    assert_eq!(session.judge.core.window_set.note.bad_slow_us, 150_000);
     assert_eq!(session.gauge.gauges.len(), 1);
     assert!((session.gauge.current().value - 20.0).abs() < 1e-4);
     assert!(session.score.point_table.is_some());
@@ -112,6 +112,7 @@ fn plugin_tick_gauge_delta_is_applied_instead_of_the_hcn_table() {
     session.install_plugin_rule(failing_plugin());
     let before = session.gauge.current().value;
     let tick = |gauge_delta| crate::judge::model::HoldGaugeEvent {
+        start_note_id: NoteId(1),
         lane: Lane::Key1,
         time: TimeUs(100_000),
         increase: true,
@@ -127,6 +128,7 @@ fn plugin_tick_gauge_delta_is_applied_instead_of_the_hcn_table() {
 fn plugin_gauge_change_can_be_a_ratio_of_the_current_or_remaining_gauge() {
     use bmz_judge_plugin::{GaugeBasis, GaugeBelow, GaugeScale};
     let tick = |gauge_delta, gauge_basis| crate::judge::model::HoldGaugeEvent {
+        start_note_id: NoteId(1),
         lane: Lane::Key1,
         time: TimeUs(100_000),
         increase: true,

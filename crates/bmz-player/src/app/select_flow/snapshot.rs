@@ -1,6 +1,7 @@
 use super::*;
 use crate::screens::select_model::{VirtualFolderCatalog, search_folder_name};
 use crate::screens::settings_model::{CONFIG_ROOT_PATH, settings_folder_name_for_locale};
+use bmz_core::key_mode::SourceKeyMode;
 
 /// The select list shown while browsing an IR ranking for G-BATTLE.
 const IR_BATTLE_FOLDER: &str = "IR RANKING / G-BATTLE";
@@ -10,6 +11,7 @@ impl WinitApp {
         let locale = self.boot.profile_config.ui.locale();
         let text = Localizer::new(locale);
         let selected = self.select.select_items.get(self.select.selected_index);
+        let details = self.select_chart_details();
         let session_mode = if self.select.ir_battle.active {
             SessionMode::GBattle
         } else {
@@ -31,8 +33,10 @@ impl WinitApp {
                     let key_mode = row
                         .chart
                         .as_ref()
-                        .and_then(|chart| KeyMode::from_str_opt(&chart.mode))
-                        .unwrap_or_default();
+                        .and_then(|chart| {
+                            chart.mode_for_rule(self.boot.profile_config.play.rule_mode)
+                        })
+                        .unwrap_or(SourceKeyMode::K7);
                     self.select.select_ir.rival_snapshot_for(
                         ScoreKey::with_options(
                             sha256,
@@ -128,15 +132,20 @@ impl WinitApp {
         let (search_word, search_word_alpha, search_caret_byte_index) = self.display_search_word();
         self.ensure_visible_select_chart_distributions(SELECT_VISIBLE_ROWS);
         let chart_distributions = self.select.select_distribution_cache.borrow();
-        let source_key_mode = self.selected_source_key_mode();
+        // The editing slot can fall back to a filter, but a folder or an unresolved
+        // row has no chart identity to expose through ref 19180.
+        let planned = match selected {
+            Some(SelectItem::Chart(row)) if !in_settings_stack(&self.select.folder_stack) => row
+                .chart
+                .as_ref()
+                .and_then(|chart| chart.mode_for_rule(self.boot.profile_config.play.rule_mode))
+                .map(|mode| self.selected_key_options().resolve(mode)),
+            _ => None,
+        };
         let selected_chart_id = match selected {
             Some(SelectItem::Chart(row)) => row.chart.as_ref().map(|chart| chart.chart_id),
             _ => None,
         };
-        let conversion = source_key_mode
-            .filter(|mode| self.selected_key_mode_conversion().applies_to(*mode))
-            .map(|_| self.selected_key_mode_conversion())
-            .unwrap_or(KeyModeConversionConfig::Off);
         let mode_config = self
             .selected_play_config_key_mode()
             .map(|mode| self.boot.profile_config.play_mode_config(mode));
@@ -144,8 +153,8 @@ impl WinitApp {
             profile: &self.boot.profile_config,
             selected,
             ir_battle_active: self.select.ir_battle.active,
-            source_key_mode,
-            conversion,
+            planned,
+            conversion_buttons: self.select_conversion_buttons(),
             mode_config: mode_config.as_ref(),
             arrange: self.select.arrange_option,
             arrange_2p: self.select.arrange_option_2p,
@@ -162,7 +171,8 @@ impl WinitApp {
             difficulty_filter: self.select.select_difficulty_filter,
             sort: self.select.select_sort,
         });
-        let battle_choices = self.select_battle_choices();
+        let battle_choices =
+            if self.select.ir_battle.active { self.select_battle_choices() } else { Vec::new() };
         let displayed_index = if self.select.ir_battle.active {
             self.select.ir_battle.cursor
         } else {
@@ -214,14 +224,21 @@ impl WinitApp {
         if !self.select.ir_battle.active {
             self.apply_select_task_progress(&mut rows);
         }
+        let selection_time = self.select_bar_time();
         if matches!(selected, Some(SelectItem::Chart(_)))
             && !self.select.ir_battle.active
             && let Some(selected_row) =
                 rows.iter_mut().find(|row| row.index as usize == self.select.selected_index)
         {
-            selected_row.replay_slots = self.selected_chart_replay_slots();
-            selected_row.same_folder_difficulties = self.selected_same_folder_difficulties();
-            selected_row.lr2_option_history = self.selected_lr2_option_history();
+            selected_row.judge_rank = selected_judge_rank(
+                selected_row.judge_rank,
+                selected_row.in_library,
+                selection_time,
+                self.boot.profile_config.play.rule_mode,
+            );
+            selected_row.replay_slots = self.display_replay_slots();
+            selected_row.same_folder_difficulties = details.difficulties;
+            selected_row.lr2_option_history = details.history;
         }
         let scroll_remaining = self.select_bar_scroll_remaining();
         let scroll_center = select_scroll_center_index(
@@ -277,14 +294,17 @@ impl WinitApp {
             .filter(|_| !self.select.ir_battle.active)
             .and_then(|path| self.select.select_folder_summaries.current_folder_summary(path));
         SelectSnapshot {
-            difficulty_tables: self.selected_difficulty_table_memberships(selected),
+            difficulty_tables: details.memberships,
             screen_size: [0, 0],
             time: self.select_time(),
             player_name: String::new(),
             current_fps: 0,
             operating_time_ms: 0,
-            skin_input: Default::default(),
-            selection_time: self.select_bar_time(),
+            skin_input: bmz_render::snapshot::SkinLogicalInputSnapshot {
+                display: skin_display_events::skin_display_options(&self.boot.app_config.video),
+                ..Default::default()
+            },
+            selection_time,
             option_panel_time: self.option_panel_time(),
             option_panel_off_times: self
                 .select
@@ -321,7 +341,10 @@ impl WinitApp {
             selected_replay_slot: if self.select.ir_battle.active {
                 None
             } else {
-                self.selected_replay_slot_for_selected()
+                super::play_flow_replay::normalize_replay_slot(
+                    self.display_replay_slots(),
+                    self.select.selected_replay_slot,
+                )
             },
             battle: self.select_battle_preview(&battle_choices),
             skin_profiles: self.select_skin_profiles_snapshot(),
@@ -378,7 +401,7 @@ impl WinitApp {
                 || {
                     self.select.select_ir.snapshot_for_binding(
                         &self.boot.profile_config.ir,
-                        self.selected_chart_ir_sha256(),
+                        self.selected_ranking_sha256(),
                         select_ir_scope_binding,
                     )
                 },
@@ -399,27 +422,11 @@ impl WinitApp {
         }
     }
 
-    /// 選曲カーソルが曲行のときの chart SHA256。フォルダ / コース行は None。
-    pub(super) fn selected_chart_sha256(&self) -> Option<[u8; 32]> {
-        match self.select.select_items.get(self.select.selected_index)? {
-            SelectItem::Chart(row) => row.score_sha256(),
-            _ => None,
-        }
-    }
-
     pub(super) fn selected_chart_ir_sha256(&self) -> Option<[u8; 32]> {
-        let SelectItem::Chart(row) = self.select.select_items.get(self.select.selected_index)?
-        else {
-            return None;
-        };
+        let row = self.selected_chart_row()?;
         if let Some(provider) =
             crate::ir::provider_key::primary_provider_config(&self.boot.profile_config.ir)
         {
-            if crate::ir::bokutachi::is_config(provider) {
-                let mode = KeyMode::from_str_opt(&row.chart.as_ref()?.mode)?;
-                self.bokutachi_select_ranking_game(mode)?;
-                return row.score_sha256();
-            }
             let provenance =
                 row.chart.as_ref().map(|chart| chart.kaleid.clone()).unwrap_or_default();
             if crate::ir::kaleid::select_ranking_block_reason(provider, &provenance).is_some() {
@@ -460,6 +467,10 @@ impl WinitApp {
             course_hash: row.course_hash.clone()?,
             rian_course_hash_v1: row.rian_course_hash_v1.clone()?,
             bms_ir_course_key: row.bms_ir_course_key.clone(),
+            double_option: row.ir_double_option(
+                self.select.double_option,
+                self.boot.profile_config.play.assist.auto_scratch,
+            ),
             gauge: crate::screens::play_start::course_gauge_for(self.select.gauge_option)
                 .as_str()
                 .to_string(),
@@ -515,8 +526,9 @@ pub(in crate::app) struct SelectOptionInputs<'a> {
     pub(in crate::app) profile: &'a ProfileConfig,
     pub(in crate::app) selected: Option<&'a SelectItem>,
     pub(in crate::app) ir_battle_active: bool,
-    pub(in crate::app) source_key_mode: Option<KeyMode>,
-    pub(in crate::app) conversion: KeyModeConversionConfig,
+    /// 選んでいる譜面へ、キー数の変換などを当てはめた結果。
+    pub(in crate::app) planned: Option<crate::play_key_modes::ResolvedKeyOptions>,
+    pub(in crate::app) conversion_buttons: bmz_render::snapshot::SkinConversionButtons,
     /// 選んでいる譜面のプレイ設定の枠。
     pub(in crate::app) mode_config: Option<&'a PlayModeConfig>,
     pub(in crate::app) arrange: ArrangeOption,
@@ -544,8 +556,8 @@ pub(in crate::app) fn select_option_snapshot(inputs: SelectOptionInputs<'_>) -> 
         profile,
         selected,
         ir_battle_active,
-        source_key_mode,
-        conversion,
+        planned,
+        conversion_buttons,
         mode_config,
         arrange,
         arrange_2p,
@@ -582,8 +594,6 @@ pub(in crate::app) fn select_option_snapshot(inputs: SelectOptionInputs<'_>) -> 
         Some(SelectItem::Chart(row)) => row.chart.as_ref().map(|chart| chart.ln_profile),
         _ => None,
     };
-    let applied_double_option =
-        if conversion == KeyModeConversionConfig::Off { double_option } else { DoubleOption::Off };
     let skin_attempt = bmz_render::snapshot::SkinAttemptState {
         ghost_display: profile.play.ghost_display.min(3),
         display_rule_index: None,
@@ -593,31 +603,12 @@ pub(in crate::app) fn select_option_snapshot(inputs: SelectOptionInputs<'_>) -> 
             }
             _ => None,
         },
-        source_key_mode,
-        effective_key_mode: source_key_mode.map(|mode| {
-            crate::skin_extension::select_effective_key_mode(
-                mode,
-                applied_double_option,
-                effective_session_mode,
-                conversion,
-            )
-        }),
-        seven_to_six: conversion == KeyModeConversionConfig::SevenToSix,
-        seven_to_eight: conversion == KeyModeConversionConfig::SevenToEight,
-        seven_to_nine_pattern: if conversion == KeyModeConversionConfig::SevenToNine {
-            profile.play.seven_to_nine_pattern.value()
-        } else {
-            0
-        },
-        seven_to_nine_type: profile.play.seven_to_nine_type.value(),
+        keys: crate::skin_extension::select_keys(planned, double_option, conversion_buttons),
         source_ln_profile_bits: source_ln_profile
             .map(crate::skin_extension::source_ln_profile_bits),
         // 1970 reports the selected setting. Keep the effective GBattle mode
         // above for key mode, assist and legacy LR2 compatibility.
         session_mode_index: Some(crate::skin_extension::session_mode_index(selected_session_mode)),
-        double_option_index: Some(crate::skin_extension::double_option_index(
-            applied_double_option,
-        )),
         hsfix_index: mode_config.map(|config| {
             crate::skin_extension::hsfix_index(hs_fix_option_from_profile(config.hs_fix))
         }),
@@ -716,7 +707,8 @@ pub(in crate::app) fn select_option_snapshot(inputs: SelectOptionInputs<'_>) -> 
                 (config.visual_offset_us / 1_000).clamp(i32::MIN as i64, i32::MAX as i64) as i32
             })
             .unwrap_or(i32::MIN),
-        judge_timing_auto_adjust: profile.judge.visual_offset_auto_adjust,
+        judge_timing_auto_adjust: mode_config
+            .is_some_and(|mode| mode.judge_settings(&profile.judge).visual_offset_auto_adjust),
         lanecover_enabled: mode_config.is_some_and(|config| {
             matches!(config.lane_effect, LaneEffectConfig::Sudden | LaneEffectConfig::HiddenSudden)
         }),
@@ -725,6 +717,7 @@ pub(in crate::app) fn select_option_snapshot(inputs: SelectOptionInputs<'_>) -> 
             matches!(config.lane_effect, LaneEffectConfig::Hidden | LaneEffectConfig::HiddenSudden)
         }),
         hispeed_auto_adjust: mode_config.is_some_and(|config| config.hispeed_auto_adjust),
+        mixer: profile.audio_mix.mixer,
         master_volume: crate::config::play::volume_unit_to_f32(profile.audio_mix.master_volume),
         key_volume: crate::config::play::volume_unit_to_f32(profile.audio_mix.key_volume),
         bgm_volume: crate::config::play::volume_unit_to_f32(profile.audio_mix.bgm_volume),

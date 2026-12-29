@@ -40,7 +40,7 @@ fn chart(path: &Path, title: &str) {
 }
 
 #[test]
-fn rescans_reuse_second_precision_and_development_fingerprints() {
+fn rescans_reuse_second_precision_and_refresh_old_development_metadata() {
     use std::time::{Duration, UNIX_EPOCH};
     let root = temp();
     let path = root.path().join("chart.bms");
@@ -57,7 +57,10 @@ fn rescans_reuse_second_precision_and_development_fingerprints() {
     write("Alpha", 1_700_000_000, 100_000_000);
     assert_eq!(scan(&mut library).imported, 1);
     let fingerprint = library.chart_file_fingerprint(&path).unwrap().unwrap();
-    assert_eq!((fingerprint.import_version, fingerprint.modified_at), (13, 1_700_000_000));
+    assert_eq!(
+        (fingerprint.import_version, fingerprint.modified_at),
+        (CHART_IMPORT_VERSION, 1_700_000_000)
+    );
 
     write("Bravo", 1_700_000_000, 900_000_000);
     assert_eq!(scan(&mut library).skipped, 1);
@@ -68,6 +71,8 @@ fn rescans_reuse_second_precision_and_development_fingerprints() {
              UPDATE chart_files SET modified_at = 1700000000100000000;",
         )
         .unwrap();
+    // Development timestamps still represent v13 metadata, including stale previews.
+    assert_eq!(scan(&mut library).imported, 1);
     assert_eq!(scan(&mut library).skipped, 1);
     write("Bravo", 1_700_000_001, 0);
     assert_eq!(scan(&mut library).imported, 1);
@@ -205,9 +210,9 @@ fn indexed_prune_checks_the_filesystem_before_removing_charts_below_a_song_folde
         protected_roots: &[],
     };
     let mut index = db.chart_paths_not_discovered(&HashSet::new(), Some(root)).unwrap();
-    assert_eq!(db.prune_missing_chart_files(&mut index, &request).unwrap(), 0);
+    assert_eq!(db.prune_missing_chart_files(&mut index, &request, &HashSet::new()).unwrap(), 0);
     chart(&root.join("song/main.bms"), "Main");
-    assert_eq!(db.prune_missing_chart_files(&mut index, &request).unwrap(), 2);
+    assert_eq!(db.prune_missing_chart_files(&mut index, &request, &HashSet::new()).unwrap(), 2);
     assert_eq!(registered(&db, root), ["sibling/a.bms"]);
     assert_consistent(&db);
 }
@@ -217,6 +222,113 @@ fn db() -> LibraryDatabase {
     configure_connection(&conn).unwrap();
     run_migrations(&mut conn, LIBRARY_MIGRATIONS).unwrap();
     LibraryDatabase::from_connection(conn)
+}
+
+fn seed_missing_files(db: &LibraryDatabase, id: i64, dir: &Path, n: usize) {
+    db.conn().execute(
+        "WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<?3)
+         INSERT INTO chart_files(root_id,path,file_size,modified_at,md5,sha256,scanned_at,parse_status)
+         SELECT ?1,?2||'/'||i||'.bms',1,1,'','',1,'Failed' FROM numbers",
+        rusqlite::params![id, library_path_key(dir), n]).unwrap();
+}
+
+#[test]
+fn cleanup_api_reports_holds_and_only_allows_verified_merge_paths() {
+    let dir = temp();
+    let root = entry(dir.path(), true);
+    let mut db = db();
+    let id = db.upsert_root(dir.path(), true, true).unwrap();
+    seed_missing_files(&db, id, dir.path(), REMOVAL_CONFIRMATION_LIMIT);
+    let report = scan_song_roots(&mut db, &[root], &config(), 1, false).unwrap();
+    assert_eq!(report.pending_removal_count(), REMOVAL_CONFIRMATION_LIMIT);
+    assert_eq!(report.summary.removed_files, 0);
+    let error = db.reconcile_configured_song_roots(&[]).unwrap_err();
+    assert!(error.to_string().contains("retained pending confirmation"));
+    let prune = |db: &mut LibraryDatabase, moved: &HashSet<String>| {
+        let mut index = db.chart_paths_not_discovered(&HashSet::new(), Some(dir.path())).unwrap();
+        db.prune_missing_chart_files(
+            &mut index,
+            &PruneRequest {
+                root: dir.path(),
+                recursive: true,
+                omission_proves_absence: false,
+                protected_roots: &[],
+            },
+            moved,
+        )
+    };
+    let mut moved: HashSet<_> = report.removals.into_values().collect();
+    let one = library_path_key(&dir.path().join("1.bms"));
+    assert!(moved.remove(&one));
+    assert!(
+        prune(&mut db, &moved).unwrap_err().to_string().contains("retained pending confirmation")
+    );
+    assert_eq!(count(&db, "SELECT count(*) FROM chart_files"), REMOVAL_CONFIRMATION_LIMIT as i64);
+    moved.insert(one);
+    assert_eq!(prune(&mut db, &moved).unwrap(), REMOVAL_CONFIRMATION_LIMIT);
+    assert_eq!(count(&db, "SELECT count(*) FROM chart_files"), 0);
+}
+
+#[test]
+fn stale_cleanup_reports_the_same_error_for_missing_and_changed_registrations() {
+    let mut db = db();
+    let dir = temp();
+    chart(&dir.path().join("one.bms"), "One");
+    configure_and_scan(&mut db, &[entry(dir.path(), true)]);
+    let id: i64 = db.conn().query_row("SELECT id FROM chart_files", [], |row| row.get(0)).unwrap();
+    for candidate in [id, id + 1] {
+        let mut report = ScanReport::default();
+        report.removals.insert(candidate, "other.bms".into());
+        let error = db.finish_song_scan(&mut report, None, None).unwrap_err();
+        assert!(error.to_string().contains("registration changed during scan"));
+    }
+    assert_eq!(count(&db, "SELECT count(*) FROM chart_files"), 1);
+}
+
+#[test]
+fn mass_removal_combines_missing_and_out_of_scope_and_requires_exact_rescan() {
+    let dir = temp();
+    let root = entry(dir.path(), true);
+    let mut db = db();
+    db.set_configured_song_roots(std::slice::from_ref(&root)).unwrap();
+    let id = db.upsert_root(dir.path(), true, true).unwrap();
+    seed_missing_files(&db, id, dir.path(), REMOVAL_CONFIRMATION_LIMIT / 2);
+    seed_missing_files(&db, id, &dir.path().with_extension("old"), REMOVAL_CONFIRMATION_LIMIT / 2);
+    let scan = |db: &mut LibraryDatabase, approved| {
+        let roots = std::slice::from_ref(&root);
+        let mut report =
+            scan_before_cleanup(db, roots, &config(), 2, false, &Default::default(), |_| {})
+                .unwrap();
+        assert_eq!(report.removals.len(), REMOVAL_CONFIRMATION_LIMIT / 2);
+        db.finish_song_scan(&mut report, Some(roots), approved).unwrap();
+        report
+    };
+    let held = scan(&mut db, None);
+    assert_eq!(held.summary.removed_files, 0);
+    assert_eq!(held.removals.len(), REMOVAL_CONFIRMATION_LIMIT);
+    assert_eq!(count(&db, "SELECT count(*) FROM chart_files"), REMOVAL_CONFIRMATION_LIMIT as i64);
+    db.conn().execute("UPDATE chart_files SET path=path||'.bms' WHERE id=1", []).unwrap();
+    let changed = scan(&mut db, Some(&held.removals));
+    assert_eq!(changed.summary.removed_files, 0);
+    assert_ne!(changed.removals, held.removals);
+    let mut smaller = ScanReport { removals: changed.removals.clone(), ..Default::default() };
+    smaller.removals.pop_last();
+    db.finish_song_scan(&mut smaller, None, Some(&Default::default())).unwrap();
+    assert_eq!(smaller.summary.removed_files, 0);
+    assert_eq!(smaller.removals.len(), REMOVAL_CONFIRMATION_LIMIT - 1);
+    db.set_configured_song_roots(&[]).unwrap();
+    let mut stale = changed.clone();
+    assert!(
+        db.finish_song_scan(&mut stale, Some(std::slice::from_ref(&root)), Some(&changed.removals))
+            .is_err()
+    );
+    assert_eq!(count(&db, "SELECT count(*) FROM chart_files"), REMOVAL_CONFIRMATION_LIMIT as i64);
+    assert_eq!(db.configured_song_roots().unwrap(), Some(vec![]));
+    db.set_configured_song_roots(std::slice::from_ref(&root)).unwrap();
+    let accepted = scan(&mut db, Some(&changed.removals));
+    assert_eq!(accepted.summary.removed_files, REMOVAL_CONFIRMATION_LIMIT);
+    assert!(accepted.removals.is_empty());
+    assert_eq!(count(&db, "SELECT count(*) FROM chart_files"), 0);
 }
 
 fn entry(path: &Path, recursive: bool) -> PathEntry {
@@ -296,6 +408,41 @@ fn last_scan_at(db: &LibraryDatabase, root: &Path) -> Option<i64> {
 }
 
 #[test]
+fn qwilight_migration_refreshes_unchanged_loose_and_archived_charts_once() {
+    let root = temp();
+    let loose = root.path().join("loose");
+    std::fs::create_dir(&loose).unwrap();
+    for (mode, hold, adjacent) in [("4K", 14, 15), ("6K", 15, 18), ("8K", 11, 16)] {
+        let text = format!(
+            "#TITLE {mode}\n#{mode}\n#BPM 120\n#LNMODE 1\n#LNOBJ ZZ\n\
+             #WAV01 key.wav\n#000{hold}:01ZZ\n#000{adjacent}:0101\n"
+        );
+        if mode == "8K" {
+            write_zip(&root.path().join("pack.zip"), &[("8K.bms", &text)]);
+        } else {
+            std::fs::write(loose.join(format!("{mode}.bms")), text).unwrap();
+        }
+    }
+    std::fs::write(loose.join("7K.bms"), "#TITLE 7K\n#BPM 120\n#00019:01\n").unwrap();
+    let roots = [entry(root.path(), true)];
+    let mut db = db();
+    configure_and_scan(&mut db, &roots);
+    let rescan = |db: &mut LibraryDatabase| {
+        scan_song_roots(db, &roots, &config(), 2, false).unwrap().summary
+    };
+    // Simulate the stale totals from the previous importer, without touching the files.
+    db.conn().execute("UPDATE charts SET total_notes = 2 WHERE mode <> '7K'", []).unwrap();
+    db.conn().pragma_update(None, "user_version", 51).unwrap();
+    assert_eq!(rescan(&mut db).skipped, 4);
+    db.conn().execute("ALTER TABLE charts DROP COLUMN lr2_dsc", []).unwrap();
+    run_migrations(db.conn_mut(), LIBRARY_MIGRATIONS).unwrap();
+    let report = rescan(&mut db);
+    assert_eq!((report.imported, report.skipped), (3, 1));
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM charts WHERE total_notes = 3"), 3);
+    assert_eq!(rescan(&mut db).skipped, 4);
+}
+
+#[test]
 fn keyboard_files_and_unchanged_archives_reimport_only_after_failure_invalidation() {
     use crate::screens::play_session::load_source_chart_for_chart;
     use bmz_core::lane::KeyMode;
@@ -358,7 +505,7 @@ fn keyboard_files_and_unchanged_archives_reimport_only_after_failure_invalidatio
                 imported.identity.file_sha256,
                 bmz_chart::hash::compute_chart_identity(data.as_bytes()).file_sha256
             );
-            assert_eq!(imported.metadata.key_mode, mode);
+            assert_eq!(imported.source_key_mode().raw(), mode);
             assert_eq!(imported.notes_for_lane(*mode.active_lanes().last().unwrap()).len(), 1);
             assert_consistent(&db);
         }
@@ -374,8 +521,10 @@ fn partial_and_full_scans_reuse_unchanged_loose_and_archived_files() {
     let mut db = db();
     let roots = [entry(base.path(), true)];
     configure_and_scan(&mut db, &roots);
-    // An unchanged archive scanned by the development importer has the same metadata.
+    // Refresh old archive previews once, then resume skipping unchanged charts.
     db.conn().execute("UPDATE song_archive_scans SET import_version = 14", []).unwrap();
+    let report = partial_scan(&mut db, entry(&child, true), 2);
+    assert_eq!((report.summary.imported, report.summary.skipped), (1, 1));
     let report = partial_scan(&mut db, entry(&child, true), 2);
     assert_eq!((report.summary.imported, report.summary.skipped), (0, 2));
 
@@ -554,7 +703,7 @@ fn partial_scan_prunes_charts_replaced_by_encrypted_documents_only_after_scan() 
         protected_roots: &[],
     };
     let mut index = db.chart_paths_not_discovered(&HashSet::new(), Some(root)).unwrap();
-    assert_eq!(db.prune_missing_chart_files(&mut index, &request).unwrap(), 0);
+    assert_eq!(db.prune_missing_chart_files(&mut index, &request, &HashSet::new()).unwrap(), 0);
 
     let report = partial_scan(&mut db, entry(&folder, true), 2);
     assert!(report.failures.is_empty());
@@ -907,6 +1056,7 @@ fn enclosing_root_spellings_do_not_block_pruning() {
                 omission_proves_absence: true,
                 protected_roots: &protected_roots,
             },
+            &HashSet::new(),
         )
         .unwrap();
 
@@ -964,6 +1114,7 @@ fn enclosing_unc_root_does_not_block_pruning() {
                 omission_proves_absence: true,
                 protected_roots: &protected_roots,
             },
+            &HashSet::new(),
         )
         .unwrap();
 

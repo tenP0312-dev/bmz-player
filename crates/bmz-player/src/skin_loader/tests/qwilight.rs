@@ -628,7 +628,9 @@ fn prepare_installed_qwilight(
         play_elapsed_time: now,
         ready_elapsed_time: Some(now),
         resources_loaded: true,
-        key_mode: mode,
+        skin_attempt: bmz_render::snapshot::SkinAttemptState::resolved(
+            bmz_core::key_mode::PlayKeyModes::from_import(mode),
+        ),
         now_bpm: 150.0,
         hispeed: 2.3,
         ex_score: 1234,
@@ -657,6 +659,7 @@ fn prepare_installed_qwilight(
             mode: bmz_chart::model::LongNoteMode::Ln,
             head_y: 0.2,
             tail_y: 0.75,
+            tail_clipped: false,
             alpha: 1.0,
             body_state: LongBodyState::Inactive,
         }],

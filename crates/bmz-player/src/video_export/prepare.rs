@@ -2,8 +2,7 @@ use super::*;
 use crate::{
     config::{
         load::{load_app_config, load_profile_config},
-        play::chart_normalization_output_gain,
-        profile_config::ProfileConfig,
+        profile_config::{ModeJudgeConfig, ProfileConfig},
     },
     paths::ProfilePaths,
     screens::play_session::{
@@ -28,6 +27,7 @@ pub struct Prepared {
     /// リザルトに出す難易度表の表記（primary / secondary / fallback）。
     pub table_texts: (String, String, String),
     pub profile: ProfileConfig,
+    pub(super) input_judge: ModeJudgeConfig,
     pub best: Option<u32>,
     pub ghost: Option<Vec<u8>>,
     pub replay: Option<ReplayFile>,
@@ -80,12 +80,11 @@ impl ExportInputs {
         }
         self.play_options.load_audio_mix =
             Some(crate::config::play::audio_mix_from_profile(&self.profile));
-        let preloaded = preload_prepared_play_chart(
+        let mut preloaded = preload_prepared_play_chart(
             &self.library,
             self.chart_id,
             self.prepared_chart,
             &self.play_options,
-            chart_normalization_output_gain(&self.profile),
             started_at,
             |_, _| {},
         )?;
@@ -93,6 +92,7 @@ impl ExportInputs {
         if preloaded.archive_resources.is_none() {
             validate_sound_files(&preloaded.chart, &self.sound_files)?;
         }
+        crate::app::apply_preloaded_hs_fix(&self.profile, &mut preloaded, &mut self.play_options);
         let mode = self.play_options.session_mode;
         let mut play = build_prepared_play_session_from_preloaded(
             preloaded,
@@ -103,7 +103,14 @@ impl ExportInputs {
         play.session.offsets.input_offset_us = 0;
         play.session.input_offset_auto_adjust_enabled = false;
         play.session.input_offset_auto_adjust = None;
+        // Resolve FAST/SLOW once for the final layout. Keep the native profile
+        // intact for replay options and both export backends.
+        let input_judge = self
+            .profile
+            .play_mode_config(play.session.key_modes().input())
+            .judge_settings(&self.profile.judge);
         Ok(Prepared {
+            input_judge,
             play,
             difficulty_tables: self.difficulty_tables,
             table_texts: self.table_texts,
@@ -136,6 +143,16 @@ pub(super) fn load_inputs_with_profile(
         Some(seed) => seed,
         None => super::random_id()?.as_u128() as u64,
     };
+    load_inputs_with_seed(options, paths, profile_id, profile, seed)
+}
+
+pub(super) fn load_inputs_with_seed(
+    options: &VideoExportOptions,
+    paths: &AppPaths,
+    profile_id: Option<&str>,
+    profile: Option<queued::QueuedExportProfile>,
+    seed: u64,
+) -> Result<ExportInputs> {
     let app = if paths.config_toml.exists() {
         load_app_config(&paths.config_toml)?
     } else {
@@ -143,6 +160,9 @@ pub(super) fn load_inputs_with_profile(
     };
     let profile_id = profile_id.unwrap_or(&app.active_profile);
     let profile_paths: ProfilePaths = crate::paths::resolve_profile_paths(paths, profile_id)?;
+    let mut profile = profile;
+    let result_modes = profile.as_ref().and_then(queued::QueuedExportProfile::result_modes);
+    let result_replay = profile.as_mut().and_then(|snapshot| snapshot.result_replay.take());
     let (mut profile, ir_table_source_prefix) = match profile {
         Some(profile) => (toml::from_str(&profile.profile_toml)?, profile.ir_table_source_prefix),
         None => {
@@ -190,7 +210,9 @@ pub(super) fn load_inputs_with_profile(
                     .file_name()
                     .is_some_and(|name| name.to_string_lossy().contains("{table}"));
                 if !sources.is_empty()
-                    && (table_in_name || super::result::duration_us(options).is_some())
+                    && (table_in_name
+                        || !options.skip_decide
+                        || super::result::duration_us(options).is_some())
                     && let Some(chart) = library.list_charts_by_ids(&[imported.chart_id])?.pop()
                 {
                     match crate::screens::select_model::difficulty_table_text_for_chart_with_active_sources(
@@ -207,7 +229,8 @@ pub(super) fn load_inputs_with_profile(
             Err(error) => tracing::warn!(%error, "could not read export chart difficulty tables"),
         }
     }
-    profile.activate_play_mode(imported.chart.metadata.key_mode);
+    let modes = result_modes.unwrap_or(imported.chart.metadata.key_modes);
+    profile.activate_chart_modes(modes.source(), modes.input());
     profile.set_cli_play(options.play_overrides.clone());
     // 判定プラグインのスロットは、プラグインの記録先（`judges/<id>/`）のスロットと、そのリプレイ。
     // 記録先の DB の区分は、内蔵ルールの設定によらず Beatoraja で一定。
@@ -228,7 +251,20 @@ pub(super) fn load_inputs_with_profile(
     let scores =
         scores_path.exists().then(|| ScoreDatabase::open_read_only(&scores_path)).transpose()?;
     let mut judge_plugin = None;
-    let replay = if let Some(slot) = options.replay_slot {
+    let replay = if let Some(file) = result_replay {
+        ensure!(
+            options.replay_slot.is_none() && options.seed.is_none() && !options.battle,
+            "conflicting playback options for result replay"
+        );
+        ensure!(
+            file.chart_sha256_bytes()? == imported.chart.identity.file_sha256,
+            "result replay chart changed"
+        );
+        Some(*file)
+    } else if let Some(slot) = options.replay_slot {
+        // Export options retain the 1-based CLI / chart tools selection,
+        // including when serialized for the video worker. DB rows start at 0.
+        ensure!((1..=4).contains(&slot), "replay slot must be 1..4");
         let key = crate::storage::score_db::ScoreKey::with_options(
             imported.chart.identity.file_sha256,
             crate::ln_policy::score_ln_policy_for_chart(
@@ -237,7 +273,11 @@ pub(super) fn load_inputs_with_profile(
             ),
             crate::app::offline_play_options(&profile)
                 .double_option
-                .normalize_for_key_mode(imported.chart.metadata.key_mode)
+                .normalize_for_key_mode(crate::play_key_modes::playback_source_mode(
+                    &imported.chart,
+                    profile.play.rule_mode,
+                    Default::default(),
+                ))
                 .score_bucket(),
             if plugin_root.is_some() {
                 bmz_gameplay::rule::RuleMode::Beatoraja
@@ -248,8 +288,7 @@ pub(super) fn load_inputs_with_profile(
         let record = scores
             .as_ref()
             .context("profile has no score database")?
-            // `--replay-slot` is 1..4, the database counts from 0.
-            .replay_slot(key, slot.checked_sub(1).context("replay slot must be 1..4")?)?
+            .replay_slot(key, slot - 1)?
             .context("replay slot is empty")?;
         let replay_path = record_root.join(&record.replay_path);
         if plugin_root.is_some() {
@@ -267,16 +306,31 @@ pub(super) fn load_inputs_with_profile(
             );
             Some(replay)
         } else {
-            Some(crate::storage::replay::load_replay_for_chart_policy_and_double_option(
-                &replay_path,
-                imported.chart.identity.file_sha256,
-                record.ln_policy,
-                record.double_option,
-            )?)
+            Some(crate::storage::replay::load_replay_slot(&replay_path, &record)?)
         }
     } else {
         None
     };
+    // Result exports have already frozen the source slot and copied the played HS-FIX.
+    // A new import can select another branch and must not overwrite that slot.
+    if result_modes.is_none() && imported.chart.metadata.lr2_dsc {
+        let rule =
+            replay.as_ref().and_then(ReplayFile::playback_rule).unwrap_or(profile.play.rule_mode);
+        let version = replay.as_ref().map(ReplayFile::lr2_read_version).unwrap_or_default();
+        let actual = crate::play_key_modes::playback_source_mode(&imported.chart, rule, version);
+        profile.activate_input_mode(bmz_core::key_mode::PlayKeyModes::native(actual).input());
+    }
+    // The export profile is a private copy. Keep chart loading, judgement
+    // and skin queries on the same rule even for an externally opened replay.
+    // 判定プラグインのリプレイは、区分のルールが一定で、判定はプラグインが行う。
+    if let Some(file) = replay.as_ref().filter(|_| judge_plugin.is_none()) {
+        if let Some(rule) = file.playback_rule() {
+            profile.play.rule_mode = rule;
+        }
+        if let Some(setting) = file.recorded_ln_setting()? {
+            profile.play.ln_mode_policy = setting;
+        }
+    }
     let mut play_options = play_options(options, &profile, &imported.chart, replay.as_ref(), seed)?;
     play_options.judge_plugin = judge_plugin;
     let prepared_chart = prepare_play_chart(&library, imported.chart_id, &play_options, false)?;
@@ -293,10 +347,22 @@ pub(super) fn load_inputs_with_profile(
     let ghost = scores
         .as_ref()
         .map(|db| {
-            db.best_ghost(
-                prepared_chart.score_key,
-                bmz_gameplay::score::scored_note_count(&prepared_chart.chart),
-            )
+            let chart = &prepared_chart.chart;
+            // A later branch can have more notes than DEFAULT. The snapshot
+            // reads only the prefix corresponding to the player's progress.
+            if chart.metadata.conditional.is_some() {
+                return db.best_ghost_events(prepared_chart.score_key);
+            }
+            let display_only = chart.metadata.key_modes.has_display_only_opponent();
+            let mask = bmz_core::lane::Lane::ALL
+                .map(|lane| display_only && chart.layout_key_mode().is_second_player(lane));
+            let notes = bmz_gameplay::score::scored_note_count_for_play(
+                chart,
+                play_options.rule_mode,
+                &mask,
+                prepared_chart.opponent_chart.is_some(),
+            );
+            db.best_ghost(prepared_chart.score_key, notes)
         })
         .transpose()?
         .flatten();
@@ -336,12 +402,16 @@ fn play_options(
 ) -> Result<PlaySessionOptions> {
     let mut play_options = crate::app::offline_play_options(profile);
     if options.battle {
+        let source = crate::play_key_modes::playback_source_mode(
+            chart,
+            profile.play.rule_mode,
+            Default::default(),
+        );
         ensure!(
-            chart.metadata.key_mode.battle_mode().is_some(),
+            source.supports_battle(),
             "--battle for video export requires a 5K, 7K or 24K chart"
         );
         play_options.session_mode = crate::select_options::SessionMode::AutoplayBattle;
-        play_options.play_config_key_mode = Some(chart.metadata.key_mode);
     }
     play_options.read_archive_assets = true;
     play_options.bms_random_seed = Some(seed);
@@ -350,13 +420,19 @@ fn play_options(
     if let Some(file) = replay {
         play_options.session_mode = crate::select_options::SessionMode::Normal;
         play_options.autoplay = false;
-        play_options.assist = profile.play.assist.replay_display_options();
+        (play_options.assist, play_options.bmz_modifier_seed) =
+            file.playback_assists(profile.play.assist);
         play_options.freq_semitones = file.recorded_freq_semitones();
         play_options.freq_audio_mode = file.freq_audio_mode;
         play_options.playback_rate_percent =
             crate::config::play::freq_playback_rate_percent(play_options.freq_semitones);
         play_options.replay_player = Some(file.player());
         play_options.gauge_override = file.recorded_gauge_type().or(play_options.gauge_override);
+        // Replay v8 and earlier keep the profile's auto-shift settings.
+        if let Some(recorded) = file.recorded_gauge_auto_shift() {
+            play_options.gauge_auto_shift = recorded.mode;
+            play_options.bottom_shiftable_gauge = recorded.bottom_shiftable_gauge;
+        }
         play_options.arrange = file.arrange_option();
         play_options.arrange_2p = file.arrange_2p_option();
         play_options.double_option = file.double_option();
@@ -369,18 +445,46 @@ fn play_options(
         play_options.s_random_scheme = file.effective_s_random_scheme()?;
         play_options.s_random_scheme_2p = Some(file.effective_s_random_scheme_2p()?);
         play_options.h_random_threshold_ms = file.h_random_threshold_ms;
+        play_options.beatoraja_replay_layout = file.beatoraja_replay_layout();
+        if play_options.beatoraja_replay_layout.is_some() {
+            play_options.key_mode_conversion =
+                crate::config::profile_config::KeyModeConversionConfig::Off;
+        }
+        if let Some(recorded) = file.seven_to_nine {
+            use crate::config::profile_config::{KeyModeConversionConfig, SevenToNineRuleMode};
+            play_options.key_mode_conversion = KeyModeConversionConfig::SevenToNine;
+            play_options.seven_to_nine_pattern = recorded.pattern;
+            play_options.seven_to_nine_type = recorded.scratch;
+            play_options.seven_to_nine_rule_mode = SevenToNineRuleMode::Keys9;
+        } else if play_options
+            .key_mode_conversion
+            .score_persistence_disabled(play_options.seven_to_nine_rule_mode)
+        {
+            // As in live playback, the profile may only project the recorded input lanes
+            // through a conversion that supports saving replays.
+            play_options.key_mode_conversion =
+                crate::config::profile_config::KeyModeConversionConfig::Off;
+        }
         play_options.bms_random_seed = None;
         play_options.bms_random_choices = file.bms_random_choices.clone();
         play_options.lr2_seed = file.lr2_seed;
+        play_options.lr2_placement = crate::screens::play_session::Lr2PlacementMode::Recorded;
         play_options.bms_switch_choices = file.bms_switch_choices.clone();
         play_options.arrange_pattern = file.lane_shuffle_pattern.clone();
+        play_options.lr2_read_version = file.lr2_read_version();
         if chart.metadata.has_bms_random
             && file.bms_random_choices.is_none()
             && !file.uses_legacy_seed_scheme()
         {
-            anyhow::bail!(
+            ensure!(
+                file.lr2_seed.is_some(),
                 "replay lacks the BMS random branch choices required for reproducible export"
             );
+            // LR2 can supply both the branch and the lane layout. Do not let the
+            // export worker's seed fill gaps in a separate BMZ shuffle.
+            play_options.arrange_seed = file.arrange_seed;
+            play_options.arrange_seed_2p = file.arrange_seed_2p;
+            play_options.require_recorded_arrangement = true;
         }
     }
     let cli_auto_scratch = profile.cli_auto_scratch();
@@ -411,8 +515,11 @@ fn sound_files(chart: &PlayableChart) -> Result<Vec<(PathBuf, SoundFileStamp)>> 
     use std::os::windows::fs::MetadataExt;
 
     let requested: BTreeSet<_> = chart.sounds.iter().map(|sound| sound.path.as_path()).collect();
-    let paths: BTreeSet<_> =
-        requested.into_iter().flat_map(bmz_chart::sound_asset::sound_asset_candidates).collect();
+    let resolver = bmz_song_resource::FileResolver::default();
+    let paths: BTreeSet<_> = requested
+        .into_iter()
+        .flat_map(|path| bmz_chart::sound_asset::sound_candidates_with(&resolver, path))
+        .collect();
     let mut files = Vec::new();
     for path in paths {
         let metadata = std::fs::metadata(&path)?;
@@ -483,6 +590,7 @@ fn validate_sound_files(
 #[cfg(windows)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct DirectInputs {
+    table_level: String,
     chart_path: PathBuf,
     chart_sha256: [u8; 32],
     difficulty_tables: Vec<bmz_render::snapshot::DifficultyTableMembership>,
@@ -491,6 +599,7 @@ pub(super) struct DirectInputs {
     encoding: Option<String>,
     sound_files: Vec<(PathBuf, SoundFileStamp)>,
     profile_toml: String,
+    source_mode: bmz_core::lane::KeyMode,
     best: Option<u32>,
     ghost: Option<Vec<u8>>,
     replay: Option<ReplayFile>,
@@ -504,6 +613,7 @@ impl ExportInputs {
         profile.clear_cli_play();
         profile.ir = Default::default();
         Ok(DirectInputs {
+            table_level: self.table_level.clone(),
             chart_path: self.chart_path.clone(),
             chart_sha256: self.prepared_chart.chart.identity.file_sha256,
             difficulty_tables: self.difficulty_tables.entries().to_vec(),
@@ -517,6 +627,7 @@ impl ExportInputs {
             sound_files: self.sound_files.clone(),
             // Use the profile's native format to preserve NaN and infinity.
             profile_toml: toml::to_string(&profile)?,
+            source_mode: profile.active_source_mode.raw(),
             best: self.best,
             ghost: self.ghost.clone(),
             replay: self.replay.clone(),
@@ -529,6 +640,7 @@ impl ExportInputs {
 impl DirectInputs {
     pub fn prepare(self, options: &VideoExportOptions) -> Result<ExportInputs> {
         let Self {
+            table_level,
             chart_path,
             chart_sha256,
             difficulty_tables,
@@ -537,6 +649,7 @@ impl DirectInputs {
             encoding,
             sound_files,
             profile_toml,
+            source_mode,
             best,
             ghost,
             replay,
@@ -561,7 +674,10 @@ impl DirectInputs {
                 encoder::DirectFailure("chart changed before starting DX12 export".into()).into()
             );
         }
-        profile.active_play_mode = imported.chart.metadata.key_mode;
+        // This mirror was serialized with the chosen native slot already active.
+        let modes = bmz_core::key_mode::PlayKeyModes::from_import(source_mode);
+        profile.active_source_mode = modes.source();
+        profile.active_play_mode = modes.input();
         profile.set_cli_play(options.play_overrides.clone());
         let play_options = play_options(options, &profile, &imported.chart, replay.as_ref(), seed)?;
         let prepared_chart = prepare_play_chart(&library, imported.chart_id, &play_options, false)?;
@@ -572,7 +688,7 @@ impl DirectInputs {
         );
         Ok(ExportInputs {
             chart_path,
-            table_level: String::new(),
+            table_level,
             difficulty_tables: DifficultyTableMemberships::new(difficulty_tables),
             table_texts,
             prepared_chart,
@@ -587,5 +703,354 @@ impl DirectInputs {
             replay,
             seed,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::select_options::ArrangeOption;
+
+    fn options() -> VideoExportOptions {
+        VideoExportOptions {
+            play_overrides: Default::default(),
+            print_effective_options: false,
+            chart: PathBuf::from("chart.bms"),
+            output: PathBuf::from("out.mp4"),
+            width: 320,
+            height: 180,
+            fps: crate::cli::FrameRate::parse("60").unwrap(),
+            replay_slot: None,
+            overwrite: false,
+            metadata: false,
+            battle: false,
+            skip_decide: false,
+            result: None,
+            result_seconds: 5,
+            max_size_mb: None,
+            hand_camera: None,
+            ir_ranking: Default::default(),
+            judge_plugin: None,
+            result_values: None,
+            codec: crate::cli::VideoCodec::default(),
+            encoder: crate::cli::VideoEncoder::default(),
+            bitrate_kbps: None,
+            ffmpeg: PathBuf::from("ffmpeg"),
+            ffmpeg_video_args: Vec::new(),
+            ffmpeg_audio_args: Vec::new(),
+            ffmpeg_mux_args: Vec::new(),
+            seed: Some(1),
+        }
+    }
+
+    /// Export without a replay is a new AUTO play: the same OpenLR2 S-RANDOM lanes as AUTO play
+    /// with the same seed. Export of a replay keeps the recorded placement.
+    #[test]
+    fn export_places_s_random_as_auto_play_does_and_keeps_a_replays_scheme() {
+        use crate::screens::play_session::{Lr2PlacementMode, SRandomScheme};
+        use crate::screens::play_start::{PlayStartOptions, play_session_options_from_start};
+
+        let text = "#BPM 120\n#WAV01 a.wav\n#00111:01\n#00212:01\n#00313:01\n#00414:01\n\
+            #00515:01\n#00618:01\n#00719:01\n#00811:0101\n#00912:0101\n#01013:01010101\n\
+            #01116:01010101\n#01215:0101\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export.bms");
+        std::fs::write(&path, text).unwrap();
+        let mut library = export_library().unwrap();
+        let imported =
+            crate::storage::import::import_chart_file(&mut library, &path, None, Some(1), 0)
+                .unwrap();
+        let mut profile = ProfileConfig::new_default("test", "Test", 1);
+        profile.play.rule_mode = bmz_gameplay::rule::RuleMode::Lr2;
+        profile.play.random = crate::config::profile_config::RandomOptionConfig::SRandom;
+        let chart_id = imported.chart_id;
+        let lanes = |options: &PlaySessionOptions| {
+            let prepared = prepare_play_chart(&library, chart_id, options, false).unwrap();
+            let lanes: Vec<Vec<_>> = prepared
+                .chart
+                .lane_notes
+                .iter()
+                .map(|notes| notes.iter().map(|note| note.time).collect())
+                .collect();
+            (lanes, prepared.applied_arrange)
+        };
+        let seed = 1234;
+        let export = play_options(&options(), &profile, &imported.chart, None, seed).unwrap();
+        assert_eq!(export.arrange, ArrangeOption::SRandom);
+        let mut auto = play_session_options_from_start(
+            &crate::config::app_config::AppConfig::default(),
+            PlayStartOptions {
+                session_mode: crate::select_options::SessionMode::Autoplay,
+                autoplay: true,
+                arrange: ArrangeOption::SRandom,
+                arrange_seed: Some(seed as i64),
+                arrange_seed_2p: Some(0),
+                bms_random_seed: Some(seed),
+                lr2_placement: Lr2PlacementMode::Auto,
+                ..Default::default()
+            },
+        );
+        auto.rule_mode = bmz_gameplay::rule::RuleMode::Lr2;
+        let (export_lanes, export_applied) = lanes(&export);
+        let (auto_lanes, auto_applied) = lanes(&auto);
+        assert_eq!(auto_applied.s_random_scheme, SRandomScheme::OpenLr2V1);
+        assert_eq!(export_applied.s_random_scheme, SRandomScheme::OpenLr2V1);
+        assert_eq!(export_lanes, auto_lanes);
+
+        // A replay recorded with BMZ's S-RANDOM without a threshold keeps it.
+        let replay =
+            ReplayFile::new([1; 32], 1, None, ArrangeOption::SRandom, Some(7), None, vec![])
+                .with_seed_scheme(crate::storage::replay::SEED_SCHEME_BEATORAJA_24BIT_V1)
+                .with_s_random_scheme(SRandomScheme::NoThresholdV1);
+        let play =
+            play_options(&options(), &profile, &imported.chart, Some(&replay), seed).unwrap();
+        assert_eq!(play.lr2_placement, Lr2PlacementMode::Recorded);
+        assert_eq!(lanes(&play).1.s_random_scheme, SRandomScheme::NoThresholdV1);
+    }
+
+    #[test]
+    fn replay_export_can_reproduce_branches_and_lanes_from_the_lr2_seed_alone() {
+        use crate::screens::play_start::{
+            PlayStartOptions, apply_replay, play_session_options_from_start,
+        };
+        use crate::storage::replay::SEED_SCHEME_BEATORAJA_24BIT_V1;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("branches.bms");
+        std::fs::write(
+            &path,
+            "#BPM 120\n#WAV01 a.wav\n#RANDOM 3\n#IF 1\n#00111:01\n#ENDIF\n\
+             #IF 2\n#00112:01\n#ENDIF\n#IF 3\n#00113:01\n#ENDIF\n#ENDRANDOM\n#00219:01\n",
+        )
+        .unwrap();
+        let mut library = export_library().unwrap();
+        let imported =
+            crate::storage::import::import_chart_file(&mut library, &path, None, Some(1), 0)
+                .unwrap();
+        let profile = ProfileConfig::new_default("test", "Test", 1);
+        let mut replay = ReplayFile::new(
+            imported.chart.identity.file_sha256,
+            0,
+            None,
+            ArrangeOption::Random,
+            None,
+            None,
+            vec![],
+        )
+        .with_seed_scheme(SEED_SCHEME_BEATORAJA_24BIT_V1);
+        replay.bms_random_choices = None;
+        replay.bms_switch_choices = None;
+        let export =
+            |file: &ReplayFile| play_options(&options(), &profile, &imported.chart, Some(file), 42);
+        // The export worker's own seed must not replace a missing replay decision.
+        assert!(export(&replay).is_err());
+
+        let prepare = |options: &PlaySessionOptions| {
+            let prepared = prepare_play_chart(&library, imported.chart_id, options, false).unwrap();
+            let notes: Vec<_> = prepared
+                .chart
+                .lane_notes
+                .iter()
+                .flatten()
+                .map(|n| (n.lane, n.time, n.kind, n.sound))
+                .collect();
+            (prepared.applied_arrange, notes)
+        };
+        for seed in [2179, 0] {
+            replay.lr2_seed = Some(seed);
+            let mut start = PlayStartOptions::default();
+            apply_replay(&mut start, &replay).unwrap();
+            let (live, notes) =
+                prepare(&play_session_options_from_start(&Default::default(), start));
+            assert_eq!(live.lr2_seed, Some(seed));
+            assert_eq!(live.bms_random_choices.len(), 1);
+            assert!(live.pattern.is_some());
+            assert_eq!(notes.len(), 2);
+
+            let (video, video_notes) = prepare(&export(&replay).unwrap());
+            assert_eq!(video.lr2_seed, live.lr2_seed);
+            assert_eq!(video.bms_random_choices, live.bms_random_choices);
+            assert_eq!(video.pattern, live.pattern);
+            assert_eq!(video_notes, notes);
+        }
+
+        // BMZ's per-note shuffle needs its own seed, even with a fixed lane pattern.
+        replay.arrange = ArrangeOption::SRandom.to_persistent_str().into();
+        replay.arrange_2p = replay.arrange.clone();
+        replay =
+            replay.with_s_random_scheme(crate::screens::play_session::SRandomScheme::NoThresholdV1);
+        replay.lane_shuffle_pattern = Some((0..16).collect());
+        let playback = |file: &ReplayFile| {
+            prepare_play_chart(&library, imported.chart_id, &export(file)?, false)
+        };
+        assert!(playback(&replay).is_err());
+        replay.lane_shuffle_pattern = None;
+        replay.arrange_seed = Some(0);
+        // An SP replay does not use the second side's shuffle.
+        assert_eq!(playback(&replay).unwrap().applied_arrange.seed, Some(0));
+    }
+
+    #[test]
+    fn lr2_branch_export_requires_a_second_shuffle_seed_only_for_bmz_placement() {
+        use crate::screens::play_session::SRandomScheme;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dp.bms");
+        std::fs::write(
+            &path,
+            "#PLAYER 3\n#BPM 120\n#WAV01 a.wav\n#00119:01\n#00129:01\n\
+             #RANDOM 3\n#IF 1\n#00221:01\n#ENDIF\n#ENDRANDOM\n",
+        )
+        .unwrap();
+        let mut library = export_library().unwrap();
+        let imported =
+            crate::storage::import::import_chart_file(&mut library, &path, None, Some(1), 0)
+                .unwrap();
+        let mut profile = ProfileConfig::new_default("test", "Test", 1);
+        profile.play.rule_mode = bmz_gameplay::rule::RuleMode::Lr2;
+        let mut replay = ReplayFile::new(
+            imported.chart.identity.file_sha256,
+            0,
+            None,
+            ArrangeOption::Normal,
+            None,
+            None,
+            vec![],
+        )
+        .with_seed_scheme(crate::storage::replay::SEED_SCHEME_BEATORAJA_24BIT_V1)
+        .with_s_random_scheme(SRandomScheme::NoThresholdV1);
+        replay.arrange_2p = ArrangeOption::SRandom.to_persistent_str().into();
+        replay.lr2_seed = Some(2179);
+        replay.bms_random_choices = None;
+        replay.bms_switch_choices = None;
+        let export = |replay: &ReplayFile| {
+            let play = play_options(&options(), &profile, &imported.chart, Some(replay), 42)?;
+            prepare_play_chart(&library, imported.chart_id, &play, false)
+        };
+        assert!(export(&replay).is_err());
+        replay.arrange_seed_2p = Some(8);
+        assert_eq!(export(&replay).unwrap().applied_arrange.seed_2p, Some(8));
+        replay.arrange_seed_2p = None;
+        replay = replay.with_s_random_scheme(SRandomScheme::OpenLr2V1);
+        assert_eq!(
+            export(&replay).unwrap().applied_arrange.s_random_scheme_2p,
+            Some(SRandomScheme::OpenLr2V1)
+        );
+    }
+
+    /// As in live playback: the recorded inputs are 7-key ones, which only 7 to 9 keys under the
+    /// 7-key rule can show on other lanes.
+    #[test]
+    fn an_openlr2_replay_is_exported_without_the_conversions_playback_turns_off() {
+        use crate::config::profile_config::{KeyModeConversionConfig, SevenToNineRuleMode};
+        let chart = bmz_chart::import::import_chart_bytes_with_assets(
+            std::path::Path::new("chart.bms"),
+            b"#BPM 120\n#WAV01 a.wav\n#00119:01\n",
+            bmz_chart::import::BmsRandomSource::Lr2Seed(1),
+            bmz_chart::import::AssetLookup::Declared,
+        )
+        .unwrap()
+        .chart;
+        let mut replay =
+            ReplayFile::new([1; 32], 1, None, ArrangeOption::SRandom, Some(7), None, vec![])
+                .with_seed_scheme(crate::storage::replay::SEED_SCHEME_BEATORAJA_24BIT_V1)
+                .with_s_random_scheme(crate::screens::play_session::SRandomScheme::OpenLr2V1);
+        replay.lr2_seed = Some(7);
+        let mut profile = ProfileConfig::new_default("test", "Test", 1);
+        for (conversion, rule, expected) in [
+            (
+                KeyModeConversionConfig::SevenToNine,
+                SevenToNineRuleMode::Keys7,
+                KeyModeConversionConfig::SevenToNine,
+            ),
+            (
+                KeyModeConversionConfig::SevenToNine,
+                SevenToNineRuleMode::Keys9,
+                KeyModeConversionConfig::Off,
+            ),
+            (
+                KeyModeConversionConfig::SevenToSix,
+                SevenToNineRuleMode::Keys7,
+                KeyModeConversionConfig::Off,
+            ),
+            (
+                KeyModeConversionConfig::SevenToEight,
+                SevenToNineRuleMode::Keys7,
+                KeyModeConversionConfig::Off,
+            ),
+            (
+                KeyModeConversionConfig::SpToDp,
+                SevenToNineRuleMode::Keys7,
+                KeyModeConversionConfig::Off,
+            ),
+        ] {
+            profile.play.key_mode_conversion = conversion;
+            profile.play.seven_to_nine_rule_mode = rule;
+            let play = play_options(&options(), &profile, &chart, Some(&replay), 1).unwrap();
+            assert_eq!(play.key_mode_conversion, expected, "{conversion:?} {rule:?}");
+            let auto = play_options(&options(), &profile, &chart, None, 1).unwrap();
+            assert_eq!(auto.key_mode_conversion, conversion);
+        }
+    }
+
+    #[test]
+    fn battle_eligibility_follows_the_source_even_when_both_layouts_are_dp() {
+        let profile = ProfileConfig::new_default("test", "Test", 1);
+        let options = VideoExportOptions { battle: true, ..options() };
+        let load = |data: &[u8]| {
+            bmz_chart::import::import_chart_bytes_with_assets(
+                std::path::Path::new("chart.bms"),
+                data,
+                bmz_chart::import::BmsRandomSource::Lr2Seed(1),
+                bmz_chart::import::AssetLookup::Declared,
+            )
+            .unwrap()
+            .chart
+        };
+        let mut expanded = load(b"#BPM 120\n#WAV01 a.wav\n#00119:01\n");
+        let dp = load(b"#PLAYER 3\n#BPM 120\n#WAV01 a.wav\n#00119:01\n#00129:01\n");
+        assert!(crate::screens::play_session::apply_sp_to_dp(&mut expanded));
+        assert_eq!(expanded.layout_key_mode(), dp.layout_key_mode());
+        let play = play_options(&options, &profile, &expanded, None, 1).unwrap();
+        assert_eq!(play.session_mode, crate::select_options::SessionMode::AutoplayBattle);
+        assert_eq!(
+            play.key_options().resolve(expanded.source_key_mode()).modes().input().raw(),
+            expanded.source_key_mode().raw()
+        );
+        assert!(play_options(&options, &profile, &dp, None, 1).is_err());
+    }
+
+    #[test]
+    fn play_options_take_the_conditional_clock_of_the_replay() {
+        let profile = ProfileConfig::new_default("test", "Test", 1);
+        let chart = bmz_chart::import::import_chart_bytes_with_assets(
+            std::path::Path::new("chart.bms"),
+            b"#BPM 120\n#WAV01 a.wav\n#00111:01\n",
+            bmz_chart::import::BmsRandomSource::Lr2Seed(1),
+            bmz_chart::import::AssetLookup::Declared,
+        )
+        .unwrap()
+        .chart;
+        let replay = |revision| {
+            let mut replay =
+                ReplayFile::new([1; 32], 1, None, ArrangeOption::Normal, None, None, Vec::new());
+            replay.judge_revision = revision;
+            replay
+        };
+        use bmz_chart::import::Lr2ReadVersion::{BeforeConditionalClock, BeforeNineKeys, Current};
+        for (revision, expected) in [
+            (0, BeforeConditionalClock),
+            (6, BeforeConditionalClock),
+            (7, BeforeConditionalClock),
+            (8, BeforeNineKeys),
+            (9, BeforeNineKeys),
+            (10, Current),
+        ] {
+            let file = replay(revision);
+            let play = play_options(&options(), &profile, &chart, Some(&file), 1).unwrap();
+            assert_eq!(play.lr2_read_version, expected, "revision {revision}");
+        }
+        let play = play_options(&options(), &profile, &chart, None, 1).unwrap();
+        assert_eq!(play.lr2_read_version, Current);
     }
 }

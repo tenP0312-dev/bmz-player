@@ -21,6 +21,7 @@ fn live_settings(skin: &mut SkinConfig, slot: SkinSlot) -> SkinHistoryEntryConfi
         options: skin_slot_options_mut(skin, slot).clone(),
         files: skin_slot_files_mut(skin, slot).clone(),
         offsets: skin_slot_offsets_mut(skin, slot).clone(),
+        numeric: skin.numeric(slot).clone(),
     }
 }
 
@@ -67,6 +68,7 @@ fn select_profile(
     *skin_slot_options_mut(skin, slot) = settings.options;
     *skin_slot_files_mut(skin, slot) = settings.files;
     *skin_slot_offsets_mut(skin, slot) = settings.offsets;
+    skin.set_numeric(slot, settings.numeric);
     true
 }
 
@@ -298,7 +300,12 @@ mod tests {
         };
         for mode in [KeyMode::K5, KeyMode::K7, KeyMode::K14, KeyMode::K24] {
             for session in [SessionMode::Normal, SessionMode::GBattle] {
-                let expected = play_skin_selection_for_session(&skin, mode, session).path;
+                let expected = play_skin_selection_for_session(
+                    &skin,
+                    bmz_core::key_mode::PlayKeyModes::from_import(mode).input(),
+                    session,
+                )
+                .path;
                 let target = Lr2SkinTarget::for_play(&skin, mode, session.uses_battle_skin());
                 assert_eq!(target.skin_path(&skin), expected);
             }

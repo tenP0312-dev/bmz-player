@@ -5,14 +5,14 @@ pub(super) fn install_sandbox(
     path_context: &SkinPathContext,
     options: &BTreeMap<String, String>,
     skin_config_options: Option<&BTreeMap<String, i64>>,
-    skin_files: &BTreeMap<String, String>,
-    skin_file_dependency_names: &BTreeMap<String, String>,
+    skin_files: &SkinFileSelections,
     skin_offsets: &BTreeMap<String, LuaSkinOffsetValue>,
     runtime_state: &LuaLoadRuntimeState,
     virtual_io_files: &BTreeMap<String, String>,
     load_dependencies: Option<Arc<Mutex<SkinLoadDependencies>>>,
 ) -> Result<Arc<Mutex<MainStateProbe>>> {
     lua.set_memory_limit(LUA_MEMORY_LIMIT_BYTES).context("failed to set Lua skin memory limit")?;
+    remember_table_writers(lua)?;
     let main_state_probe = Arc::new(Mutex::new(MainStateProbe::default()));
     let file_overlay = Arc::new(Mutex::new(LuaFileOverlay::new(runtime_state.file_store.clone())));
     {
@@ -76,15 +76,12 @@ pub(super) fn install_sandbox(
         }
         skin_config.set("offset", offset)?;
         let file_path = lua.create_table()?;
-        for (pattern, name) in skin_file_dependency_names {
-            if let Some(selected) = skin_files.get(pattern) {
-                file_path.set(name.as_str(), selected.as_str())?;
-            }
+        for (name, selected) in &skin_files.by_name {
+            file_path.set(name.as_str(), selected.as_str())?;
         }
         skin_config.set("file_path", file_path)?;
         let context_for_get_path = path_context.clone();
-        let skin_files_for_get_path = skin_files.clone();
-        let skin_file_dependency_names_for_get_path = skin_file_dependency_names.clone();
+        let skin_files_for_get_path = skin_files.by_pattern.clone();
         let dependencies_for_get_path = load_dependencies.clone();
         let mut pinned_random_paths = runtime_state
             .pinned_random_file_paths
@@ -94,11 +91,6 @@ pub(super) fn install_sandbox(
             })
             .collect::<BTreeMap<_, _>>();
         let get_path = lua.create_function_mut(move |_, requested: String| {
-            record_skin_config_file_dependency(
-                &requested,
-                &skin_file_dependency_names_for_get_path,
-                dependencies_for_get_path.as_ref(),
-            );
             let random =
                 skin_config_path_uses_random_selection(&requested, &skin_files_for_get_path);
             if random {
@@ -250,6 +242,10 @@ pub(super) fn install_sandbox(
     let probe_for_require = main_state_probe.clone();
     let dependencies_for_require = load_dependencies.clone();
     let require = lua.create_function(move |lua, module: String| {
+        // The module name can be computed without appearing in the source.
+        if matches!(module.as_str(), "bmz" | "_G" | "package") {
+            lua.set_app_data(source::RawOptionAccess);
+        }
         let globals = lua.globals();
         let package: Table = globals.get("package")?;
         let loaded: Table = package.get("loaded")?;
@@ -278,7 +274,7 @@ pub(super) fn install_sandbox(
             && let Value::Function(loader) = preload.get::<Value>(module.as_str())?
         {
             let value = loader.call::<Value>((module.clone(), ":preload:"))?;
-            return finish_require(&loaded, &module, value);
+            return finish_require(lua, &loaded, &module, value);
         }
 
         let package_path = package.get::<String>("path")?;
@@ -304,7 +300,7 @@ pub(super) fn install_sandbox(
         let source = fs::read_to_string(&path).map_err(mlua::Error::external)?;
         let loader = compile_skin_source(lua, &source, &path.to_string_lossy())?;
         let value = loader.call::<Value>((module.clone(), path.to_string_lossy().to_string()))?;
-        finish_require(&loaded, &module, value)
+        finish_require(lua, &loaded, &module, value)
     })?;
     globals.set("require", require)?;
 
@@ -320,11 +316,14 @@ pub(super) fn install_sandbox(
 /// Lua 5.4 `require` bookkeeping after a loader ran: a non-nil result is
 /// cached, a loader may set `package.loaded[name]` itself, and otherwise the
 /// module is recorded as `true`.
-fn finish_require(loaded: &Table, module: &str, value: Value) -> mlua::Result<Value> {
+fn finish_require(lua: &Lua, loaded: &Table, module: &str, value: Value) -> mlua::Result<Value> {
     if !matches!(value, Value::Nil) {
         loaded.set(module, value)?;
     }
     let cached = loaded.get::<Value>(module)?;
+    if let Value::Table(table) = &cached {
+        sync_required_practice(lua, loaded, table)?;
+    }
     if !matches!(cached, Value::Nil) {
         return Ok(cached);
     }
@@ -360,6 +359,8 @@ fn harden_standard_library(lua: &Lua, package: &Table, os: Value, io: Value) -> 
     let original_load: Function = lua.globals().get("load")?;
     let original_load = lua.create_registry_value(original_load)?;
     let text_load = lua.create_function(move |lua, mut args: Variadic<Value>| {
+        // Lua's own compiler accepts a reader as well as dynamically built text.
+        lua.set_app_data(source::RawOptionAccess);
         // Only the mode slot is overwritten. A 4th argument is forwarded only
         // when the skin passed one, because an explicit nil `env` differs from
         // an omitted one.

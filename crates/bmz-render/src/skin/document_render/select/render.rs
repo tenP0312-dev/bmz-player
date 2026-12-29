@@ -502,9 +502,13 @@ macro_rules! skin_document_render_select_render_methods {
             });
             let mut skin_attempt = snapshot.skin_attempt;
             if let Some(row) = selected_chart {
-                skin_attempt.source_key_mode = skin_attempt.source_key_mode.or(row.chart_key_mode);
-                skin_attempt.effective_key_mode =
-                    skin_attempt.effective_key_mode.or(row.chart_key_mode);
+                if skin_attempt.keys == crate::snapshot::SkinKeyState::Unknown {
+                    skin_attempt.keys = crate::snapshot::SkinKeyState::Select {
+                        planned: row.chart_key_mode.map(bmz_core::key_mode::PlayKeyModes::native),
+                        buttons: Default::default(),
+                        double_option_index: select_double_option_index(&snapshot.double_option),
+                    };
+                }
                 skin_attempt.source_ln_profile_bits =
                     skin_attempt.source_ln_profile_bits.or(row.source_ln_profile_bits);
                 skin_attempt.has_bga = skin_attempt.has_bga.or(Some(row.has_bga));
@@ -534,6 +538,7 @@ macro_rules! skin_document_render_select_render_methods {
                 operating_time_ms: snapshot.operating_time_ms,
                 logical_input_held: snapshot.skin_input.held,
                 keyboard_held: snapshot.skin_input.keyboard,
+                lua_input: snapshot.skin_input.lua_input,
                 skin_offsets: snapshot.skin_offsets,
                 exit_hold: snapshot.exit_hold,
                 system_message_visible: !snapshot.overlay.system_message.is_empty(),
@@ -647,9 +652,11 @@ macro_rules! skin_document_render_select_render_methods {
                 total_duration_ms: duration_ms.unwrap_or(0),
                 duration_green_ms,
                 select_scroll_progress: select_scroll_progress(snapshot),
+                mixer: snapshot.mixer,
                 select_master_volume: snapshot.master_volume,
                 select_key_volume: snapshot.key_volume,
                 select_bgm_volume: snapshot.bgm_volume,
+                display: snapshot.skin_input.display,
                 freq_semitones: snapshot.skin_input.freq_semitones,
                 select_has_banner: snapshot.banner_image,
                 select_has_document: selected_row.is_some_and(|row| row.has_document),
@@ -743,6 +750,7 @@ macro_rules! skin_document_render_select_render_methods {
                 gauge: selected_row.and_then(|row| row.gauge_value).unwrap_or(0.0),
                 gauge_auto_shift: snapshot.gauge_auto_shift != "OFF",
                 ex_score: selected_row.and_then(|row| row.ex_score).unwrap_or(0),
+                best_ex_score: selected_row.and_then(|row| row.ex_score),
                 target_ex_score: numeric_rival.map(|rival| rival.ex_score),
                 target_clear_index: snapshot.rival.as_ref().map(|rival| rival.clear_index),
                 in_settings: snapshot.in_settings,
@@ -759,7 +767,7 @@ macro_rules! skin_document_render_select_render_methods {
                 random_lane_refs: selected_row
                     .and_then(|row| row.chart_key_mode)
                     .map_or([0; SKIN_RANDOM_LANE_REF_COUNT], |key_mode| {
-                        random_lane_refs(&snapshot.lane_shuffle_pattern, key_mode)
+                        random_lane_refs(&snapshot.lane_shuffle_pattern, key_mode.raw())
                     }),
                 mouse_x: mouse_position.map(|position| position.0),
                 skin_cursor_hidden: snapshot.skin_cursor_hidden,

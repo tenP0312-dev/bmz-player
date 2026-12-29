@@ -73,7 +73,10 @@ pub struct SceneSkinDefs {
     /// Localized display text keyed by property name. Saved values keep the names.
     pub property_labels: HashMap<String, SkinPropertyLabels>,
     pub filepath: Vec<SkinFilepathDef>,
+    pub filepath_labels: HashMap<String, SkinPropertyLabels>,
+    pub number: Vec<SkinNumberDef>,
     pub offset: Vec<SkinOffsetDef>,
+    pub offset_labels: HashMap<String, HashMap<String, String>>,
     /// Skin header name / author (LR2 text 50 / 51 in the embedded skin settings).
     pub name: String,
     pub author: String,
@@ -89,7 +92,22 @@ impl SceneSkinDefs {
                 property: doc.property.clone(),
                 property_labels: doc.property_labels.clone(),
                 filepath: doc.filepath.clone(),
+                filepath_labels: doc.filepath_labels.clone(),
+                number: {
+                    // skin_config.number is keyed by name. The last declaration wins.
+                    let mut seen = std::collections::HashSet::new();
+                    let mut numbers: Vec<_> = doc
+                        .number
+                        .iter()
+                        .rev()
+                        .filter(|def| seen.insert(&def.name))
+                        .cloned()
+                        .collect();
+                    numbers.reverse();
+                    numbers
+                },
                 offset: doc.offset.clone(),
+                offset_labels: doc.offset_labels.clone(),
                 name: doc.name.clone(),
                 author: doc.author.clone(),
                 qwilight: false,
@@ -136,8 +154,39 @@ impl SceneSkinDefs {
             .unwrap_or(item)
     }
 
+    pub fn filepath_label<'a>(&'a self, filepath: &'a str, locale: AppLocale) -> &'a str {
+        self.filepath_labels
+            .get(filepath)
+            .and_then(|labels| localized_label(&labels.name, locale))
+            .unwrap_or(filepath)
+    }
+
+    /// `value` is the normalized stored candidate, not just its basename.
+    pub fn filepath_item_label<'a>(
+        &'a self,
+        filepath: &str,
+        value: &'a str,
+        locale: AppLocale,
+    ) -> &'a str {
+        self.filepath_labels
+            .get(filepath)
+            .and_then(|labels| labels.items.get(value))
+            .and_then(|labels| localized_label(labels, locale))
+            .unwrap_or_else(|| skin_panel::filepath_selection_label(value))
+    }
+
+    pub fn offset_label<'a>(&'a self, offset: &'a str, locale: AppLocale) -> &'a str {
+        self.offset_labels
+            .get(offset)
+            .and_then(|labels| localized_label(labels, locale))
+            .unwrap_or(offset)
+    }
+
     pub(super) fn is_empty(&self) -> bool {
-        self.property.is_empty() && self.filepath.is_empty() && self.offset.is_empty()
+        self.property.is_empty()
+            && self.filepath.is_empty()
+            && self.number.is_empty()
+            && self.offset.is_empty()
     }
 
     pub(super) fn append_play_common_offsets(&mut self, lr2: bool) {
@@ -145,7 +194,21 @@ impl SceneSkinDefs {
         // 末尾へ追加する。runtime の ID map では後勝ちになる一方、設定値は名前で
         // 独立して保持される。
         for mut offset in beatoraja_play_common_offsets() {
-            if lr2 && offset.id == 10 {
+            // Match the LR2 loader: a skin can already own ID 30. Expose
+            // resizing on that row without copying a named 31 onto it.
+            if lr2
+                && offset.id == 30
+                && !self.offset.iter().any(|def| def.id == 30 && def.name == offset.name)
+                && let Some(declared) = self.offset.iter_mut().find(|def| def.id == 30)
+            {
+                declared.x = true;
+                declared.y = true;
+                declared.w = true;
+                declared.h = true;
+                declared.a = true;
+                continue;
+            }
+            if lr2 && matches!(offset.id, 10 | 30) {
                 // The LR2 header can also expose rotation and alpha on this row.
                 self.offset.retain(|declared| {
                     if declared.id != offset.id || declared.name != offset.name {
@@ -174,18 +237,47 @@ impl SceneSkinDefs {
             self.offset.push(bar_line);
         }
     }
+
+    /// Older editors could save both a custom LR2 offset and the common
+    /// Notes offset at 30. Keep both editable without changing the cached header.
+    pub(super) fn for_saved_offsets(
+        &self,
+        slot: SkinSlot,
+        offsets: &[SkinOffsetConfig],
+    ) -> std::borrow::Cow<'_, Self> {
+        let mut defs = std::borrow::Cow::Borrowed(self);
+        if slot.is_play()
+            && offsets.iter().any(|o| o.id == 30 && o.name.as_deref() == Some("Notes offset"))
+            && !self.offset.iter().any(|d| d.id == 30 && d.name == "Notes offset")
+            && self.offset.iter().any(|d| d.id == 30 && d.category == "LR2")
+        {
+            defs.to_mut().offset.push(play_notes_offset());
+        }
+        defs
+    }
 }
 
 /// All offset(%) は描画全体へ、Notes / Judge offset は変換時に付けた offset ID で効く。
 const QWILIGHT_PLAY_COMMON_OFFSETS: [i32; 3] = [10, 30, 32];
 
 fn localized_label(labels: &HashMap<String, String>, locale: AppLocale) -> Option<&str> {
-    locale
-        .fallback_chain()
-        .iter()
-        .find_map(|locale| labels.get(locale.code()))
-        .map(String::as_str)
-        .filter(|label| !label.trim().is_empty())
+    locale.fallback_chain().iter().find_map(|locale| {
+        labels.get(locale.code()).map(String::as_str).filter(|label| !label.trim().is_empty())
+    })
+}
+
+fn play_notes_offset() -> SkinOffsetDef {
+    SkinOffsetDef {
+        category: "beatoraja".to_string(),
+        name: "Notes offset".to_string(),
+        id: 30,
+        x: true,
+        y: true,
+        w: true,
+        h: true,
+        r: false,
+        a: true,
+    }
 }
 
 pub(super) fn beatoraja_play_common_offsets() -> [SkinOffsetDef; 4] {
@@ -201,17 +293,7 @@ pub(super) fn beatoraja_play_common_offsets() -> [SkinOffsetDef; 4] {
             r: false,
             a: false,
         },
-        SkinOffsetDef {
-            category: "beatoraja".to_string(),
-            name: "Notes offset".to_string(),
-            id: 30,
-            x: true,
-            y: true,
-            w: true,
-            h: true,
-            r: false,
-            a: true,
-        },
+        play_notes_offset(),
         SkinOffsetDef {
             category: "beatoraja".to_string(),
             name: "Judge offset".to_string(),
@@ -339,117 +421,6 @@ pub struct DebugInfo {
     pub maximum_frame_latency: Option<u32>,
 }
 
-/// `EguiLayer::run` の 1 フレーム入力。
-pub struct EguiRunContext<'a, 'practice> {
-    pub downloads: &'a crate::song_download::ChartDownloadManager,
-    pub download_preview: &'a crate::song_download::BulkDownloadPreview,
-    pub download_scope: Option<crate::song_download::BulkDownloadScope>,
-    pub info: &'a DebugInfo,
-    pub log_buffer: &'a LogBuffer,
-    pub app_config: &'a mut AppConfig,
-    pub profile_config: &'a mut ProfileConfig,
-    pub random_trainer: &'a mut RandomTrainerState,
-    pub skin_meta: &'a SkinConfigMeta,
-    pub skin_catalog: &'a SkinCatalog,
-    pub course_result: Option<&'a CourseResultSummary>,
-    pub play_result: Option<&'a FinishedPlaySession>,
-    pub result_started_at: std::time::Instant,
-    pub course_stage_result: bool,
-    pub course_preview: Option<&'a SelectCourseRow>,
-    pub(crate) chart_tool_target: Option<&'a crate::screens::select_model::SelectChartRow>,
-    pub(crate) chart_tool_profile: &'a dyn Fn(&ProfileConfig) -> ProfileConfig,
-    pub(crate) video_export: &'a mut super::chart_tools::VideoExportPanel,
-    pub course_editor: &'a CourseEditorData,
-    /// ノンストップミックスの編集画面の状態。要求の実行はアプリ側（`NonstopEditorHost::pump`）。
-    pub nonstop_editor: &'a mut crate::nonstop_editor::NonstopEditorSession,
-    pub select_course_builder: Option<SelectCourseBuilderData<'a>>,
-    pub practice: Option<&'a mut PracticePanelContext<'practice>>,
-    /// E4 短押しで開くクイックメニュー。操作はアプリ側が行い、ここでは表示だけ。
-    pub quick_menu: Option<&'a crate::quick_menu_ui::QuickMenuPanel>,
-    /// タイトル・モード選択。操作はアプリ側がキー・パッドで行い、マウスの結果だけ返す。
-    pub front_menu: Option<&'a crate::front_menu_ui::FrontMenuPanel>,
-    /// モード選択で偶数鍵を長押ししている間の進み具合（スキン表示でも出す）。
-    pub front_exit_hold: Option<&'a crate::front_menu_ui::FrontExitHoldPanel>,
-    /// 今の画面の状態で、IR 未接続の案内を出してよいか。
-    pub ir_hint_allowed: bool,
-    /// 文字入力の依頼で開く画面キーボード。操作はアプリ側がパッド入力で行う。
-    pub soft_keyboard: Option<&'a SoftKeyboardPanel>,
-    pub result_ir: Option<&'a mut crate::screens::result_ir::ResultIrState>,
-    pub profile_root: &'a Path,
-    pub app_paths: &'a AppPaths,
-    /// 取得済み難易度表のメタデータ。設定済み URL の表示名解決に使う。
-    pub difficulty_tables: &'a [DifficultyTableRecord],
-    pub song_scan_status: Option<&'a str>,
-    /// Non-recursive song folders that the last scan found empty above unexplored subfolders.
-    pub non_recursive_empty_roots: &'a std::collections::HashSet<PathBuf>,
-    pub table_fetch_status: Option<&'a str>,
-    pub update_dialog: Option<UpdateDialog<'a>>,
-    pub delete_score_dialog: Option<&'a mut DeleteScoreDialogState>,
-    pub obs_connection_status: &'a crate::obs::ObsConnectionStatus,
-    /// BMS-IR Arena の箱。IR 設定の「Arena を開く／閉じる」だけが使う。
-    pub arena: &'a mut crate::arena::ArenaSlot,
-    /// 現在の backend が認識しているゲームパッド一覧。未初期化時は空。
-    pub connected_gamepads: &'a [crate::input::gamepad::ConnectedGamepad],
-    pub active_keyboard_backend: &'static str,
-    pub active_gamepad_backend: Option<&'static str>,
-    pub audio_stream_info: Option<&'a bmz_audio::backend::cpal::CpalStreamInfo>,
-    pub audio_open_error: Option<&'a str>,
-}
-
-/// `EguiLayer::run` の 1 フレーム出力。
-pub struct EguiOutput {
-    pub download_commands: Vec<DownloadUiCommand>,
-    pub profile_action: Option<ProfileManagerAction>,
-    /// renderer へ渡す描画データ。
-    pub frame: EguiFrame,
-    /// OBS WebSocket の有効/無効変更を実行中のコントローラへ即時反映する要求。
-    pub obs_enabled_changed: bool,
-    /// 本体設定 (`AppConfig`) の保存が要求されたか。
-    pub save_app_config: bool,
-    /// プロファイル設定 (`ProfileConfig`) の保存が要求されたか。
-    pub save_profile_config: bool,
-    /// eguiキー設定から要求された割り当て変更。
-    pub key_config_action: Option<EguiKeyConfigAction>,
-    /// profile.toml からスキン設定を再読込して未保存変更を戻す要求。
-    pub reset_skin_config: bool,
-    /// スキン設定値のうち、再読込や即時反映が必要な対象。
-    pub skin_reload_request: SkinReloadRequest,
-    /// 有効な曲ルートをライブラリ DB へ再スキャンする要求。変更のない譜面は解析しない。
-    pub trigger_song_rescan: bool,
-    /// 変更のない譜面も含めて、有効な曲ルートの全譜面を解析し直す要求。
-    pub trigger_full_song_rescan: bool,
-    /// 曲フォルダのスキャン要求。
-    pub song_scan_requests: Vec<SongScanRequest>,
-    pub merged_songs_changed: bool,
-    pub table_sources_changed: bool,
-    /// 難易度表の取得要求。空なら取得しない。
-    pub table_fetch_urls: Vec<String>,
-    /// サイトの設定の保存に成功した。値は IR がフォルダを作り直しているか。
-    pub ir_site_settings_saved: Option<bool>,
-    pub score_import_request: Option<ScoreImportRequest>,
-    pub replay_import_request: Option<ImportBeatorajaReplaysRequest>,
-    pub cancel_replay_import: bool,
-    /// beatoraja の曲 DB の確認（dry-run）・取り込みの要求。
-    pub song_import_request: Option<SongImportRequest>,
-    pub cancel_song_import: bool,
-    /// 実行中の曲スキャンの中止要求。
-    pub cancel_song_scan: bool,
-    /// 現在の設定で音声出力(cpal ストリーム)を開き直す要求。
-    pub apply_audio_output: bool,
-    pub check_for_update: bool,
-    pub update_dialog_action: Option<UpdateDialogAction>,
-    pub request_open_delete_score_dialog: bool,
-    pub delete_score_dialog_action: Option<DeleteScoreDialogAction>,
-    pub practice_start: bool,
-    pub practice_leave: bool,
-    pub course_editor_action: Option<CourseEditorAction>,
-    pub select_course_builder_action: Option<SelectCourseBuilderAction>,
-    /// 画面キーボードの文字盤へ、マウスで入れた操作。
-    pub soft_keyboard_actions: Vec<super::soft_keyboard::SoftKeyboardAction>,
-    /// タイトル・モード選択へのマウス操作。
-    pub front_menu: crate::front_menu_ui::FrontMenuUiOutput,
-}
-
 /// 1フレーム分の画面キーボードの表示内容。
 #[derive(Debug, Clone)]
 pub struct SoftKeyboardPanel {
@@ -472,6 +443,16 @@ pub enum ProfileManagerAction {
     Switch(String),
     Create { id: String, display_name: Option<String>, activate: bool },
     Copy { source_id: String, id: String, display_name: Option<String>, activate: bool },
+}
+
+impl ProfileManagerAction {
+    /// Whether the action makes another profile the active one.
+    pub fn activates(&self) -> bool {
+        match self {
+            Self::Switch(_) => true,
+            Self::Create { activate, .. } | Self::Copy { activate, .. } => *activate,
+        }
+    }
 }
 
 pub struct SelectCourseBuilderData<'a> {
@@ -619,6 +600,8 @@ pub struct EguiLayer {
     pub(super) raw_keys: std::collections::HashSet<egui::Key>,
     pub(super) ctx: egui::Context,
     pub(super) state: egui_winit::State,
+    pub(super) last_cursor_icon: Option<egui::CursorIcon>,
+    pub(super) cursor_icon_changed: bool,
     /// egui の未指定テキストで最優先する地域別 CJK coverage。
     pub(super) font_coverage: bmz_render::FontCoverage,
     /// OS フォントに依存しない CJK fallback の検索先。
@@ -650,26 +633,11 @@ pub struct EguiLayer {
     /// ライセンス表示パネルに出す結合済み notice text。
     pub(super) license_notice_text: Option<String>,
     pub(super) update_dialog_active: bool,
-    pub(super) delete_score_dialog_active: bool,
+    pub(super) select_modal_dialog_active: bool,
     /// IR 未接続の案内。閉じる・開くを押したら、この起動中は出さない。
     pub(super) ir_hint: IrConnectHint,
-    /// 本体設定パネル: 曲フォルダ追加用の入力欄。
-    pub(super) settings_new_root_path: String,
-    /// 本体設定パネル: 曲フォルダ追加の直近エラー。
-    pub(super) settings_add_root_error: String,
-    pub(super) settings_new_table_url: String,
-    pub(super) settings_add_table_error: String,
-    pub(super) score_import_path: String,
-    pub(super) score_import_kind: ScoreImportKind,
-    pub(super) score_import_device_type: InputDeviceKind,
-    pub(super) score_import_status: String,
-    pub(super) score_import_error: String,
-    pub(super) replay_import_path: String,
-    pub(super) replay_import_device_type: InputDeviceKind,
-    pub(super) replay_import_overwrite: bool,
-    pub(super) replay_import_status: String,
-    pub(super) replay_import_error: String,
-    pub(super) replay_import_progress: Option<ReplayImportProgress>,
+    pub(super) arena_panel: super::ArenaPanelState,
+    pub(super) library_settings: LibrarySettingsState,
     /// beatoraja の曲 DB の取り込みの画面の状態。
     pub(super) song_import: SongImportUi,
     /// 本体設定パネル: 出力デバイス選択用の列挙キャッシュ。
@@ -680,7 +648,6 @@ pub struct EguiLayer {
     pub(super) hand_camera_picker: HandCameraPickerState,
     /// プロファイル設定パネル: IR ログインフォームの状態。
     pub(super) ir_login: IrLoginUiState,
-    /// プロファイル設定パネル: IR device key 操作用の状態。
     /// プロファイル設定パネル: IR一括操作と送信キュー画面の状態。
     pub(super) ir_manual: IrManualUi,
     /// プロファイル設定パネル: profile 作成 / 複製フォームの状態。

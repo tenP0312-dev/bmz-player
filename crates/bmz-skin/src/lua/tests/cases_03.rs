@@ -49,6 +49,78 @@ fn get_path_accepts_beatoraja_filename_selection() {
 }
 
 #[test]
+fn resource_case_get_path_and_dependency_use_the_same_exact_prefix() {
+    let root = unique_skin_test_dir("case-child");
+    for color in ["Blue", "Red"] {
+        let dir = root.join("parts").join(color);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ICON.PNG"), color).unwrap();
+    }
+    let files = BTreeMap::from([
+        ("Parts/*".to_string(), "parts/Red".to_string()),
+        ("parts/*".to_string(), r"parts\Blue".to_string()),
+        ("parts/*|A|".to_string(), "parts/Red".to_string()),
+    ]);
+    let context = test_skin_path_context(&root);
+    let chosen = skin_config_get_path(&context, r"parts\*\icon.png", &files).unwrap();
+    assert_eq!(fs::read_to_string(chosen).unwrap(), "Blue");
+    assert_eq!(wildcard_definitions(&files, "parts/*/icon.png").next().unwrap().1, r"parts\Blue");
+    assert_eq!(wildcard_definitions(&files, "parts/*|a|").next(), None);
+}
+
+#[test]
+fn resource_case_get_path_tracks_unselected_exact_and_selected_folded_definitions() {
+    let root = unique_skin_test_dir("case-file");
+    fs::write(root.join("choice.png"), "chosen").unwrap();
+    let context = test_skin_path_context(&root);
+    let files = BTreeMap::from([("Parts/Icon.png".into(), "choice.png".into())]);
+    let header = serde_json::json!({"filepath": [
+        {"path":"parts/icon.png", "name":"Exact"},
+        {"path":"Parts/Icon.png", "name":"Selected"},
+        {"path":"Parts/Icon.png|1P|", "name":"Tagged"}
+    ]});
+    let choices = skin_files_from_header(
+        &context,
+        &header,
+        &BTreeMap::from([("Selected".into(), "choice.png".into())]),
+    );
+    assert_eq!(choices.by_pattern, files);
+    assert_eq!(choices.declared, ["Exact".into(), "Selected".into(), "Tagged".into()].into());
+    assert_eq!(file_for_pattern(&choices.by_pattern, "Parts/Icon.png|1P|"), None);
+    let requested = r"parts\icon.png";
+    let chosen = skin_config_get_path(&context, requested, &files).unwrap();
+    assert_eq!(fs::read_to_string(chosen).unwrap(), "chosen");
+}
+
+#[test]
+fn resource_case_get_path_retries_missing_children_and_tracks_their_settings() {
+    let root = unique_skin_test_dir("retry-child");
+    fs::create_dir_all(root.join("parts")).unwrap();
+    for name in ["bg.jpg", "note.png", "a_mask.png", "note_mask.png"] {
+        fs::write(root.join("parts").join(name), name).unwrap();
+    }
+    let files = BTreeMap::from([
+        ("parts/*.jpg".into(), "parts/bg.jpg".into()),
+        ("parts/*.png".into(), "parts/note.png".into()),
+    ]);
+    let header = serde_json::json!({"filepath": [
+        {"path":"parts/*.jpg", "name":"Background"},
+        {"path":"parts/*.png", "name":"Note"},
+        {"path":"parts/*|A|", "name":"Tagged"}
+    ]});
+    let requested = r"parts\*_mask.png";
+    let context = test_skin_path_context(&root);
+    let chosen = skin_config_get_path(&context, requested, &files).unwrap();
+    assert_eq!(fs::read_to_string(chosen).unwrap(), "note_mask.png");
+    let choices = skin_files_from_header(&context, &header, &BTreeMap::new());
+    assert_eq!(choices.declared, ["Background".into(), "Note".into(), "Tagged".into()].into());
+    let matching = wildcard_definitions(&choices.by_pattern, "parts/*_mask.png")
+        .map(|(path, _)| path.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(matching, ["parts/*.jpg", "parts/*.png"]);
+}
+
+#[test]
 fn get_path_randomizes_when_selection_is_random_sentinel() {
     let root = unique_skin_test_dir("random-getpath");
     fs::create_dir_all(root.join("bg")).unwrap();

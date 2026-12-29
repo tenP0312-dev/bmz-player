@@ -95,8 +95,17 @@ ASIOを省く場合は、SDKの準備を省略してCargoに`--no-default-featur
 
 `bmz-player`はGitのHEADとコードのdirty状態をビルド時に記録します。
 通常checkoutとlinked worktreeのGit管理ファイルは`git rev-parse --git-path`で解決し、
-HEAD・参照先・既存のpacked-refsを監視します。packed branchにloose refがない場合は
-既存の親ディレクトリを監視し、次のcommitでのref作成も検知します。
+HEAD・参照先branchのref・既存のpacked-refs・参照先branchのreflogを監視します。
+packed branchにloose refがない場合も、次のcommitや別worktreeでのref更新で変化する
+参照先branchのreflogを使って新しいcommitを検知します。そのため、既存のpacked-refsを
+変更しない他のloose branchの作成や削除では再ビルドしません。branchのreflogが無い環境では
+既存の親ディレクトリを監視し、次のcommitで作られるloose refを検知します。
+indexだけが変わる操作（変更のstageやunstage）ではcommitもdirty状態も変わらないため
+再ビルドしません。
+ビルド識別情報が監視しdirty判定に含めるのは、`bmz-player`の`Cargo.toml`からpath依存を
+辿ったworkspace crateとルートの`Cargo.toml`・`Cargo.lock`です。対象はビルド時に
+マニフェストから求めるため、依存を追加・削除しても`build.rs`の一覧を更新する必要はありません。
+`bmz-skin-convert`や対戦crateなど依存していないcrateの変更では再ビルドしません。
 
 Gitを含まないソースアーカイブでは、最初のビルド前にrootへ`BUILD-COMMIT`を用意します。
 `BMZ_BUILD_COMMIT_OVERRIDE`が指定されていればそれを優先します。
@@ -449,6 +458,10 @@ CIジョブ、IDEとターミナルなど、別のテストプロセスが同時
   （`[profile.dev.package."*"]`）。画像・フォントのdecode、Lua、SQLiteを使う実スキン・DBのテストが速くなります。
   debug buildのアプリでも依存crateは最適化されます。workspaceのcrateは最適化せず、デバッグと差分ビルドの速さを保ちます。
   `cargo build`と`cargo test`は同じ成果物を共有します。
+- ルートの`Cargo.toml`は、dev profileのworkspace crateを`debug = "line-tables-only"`で、
+  workspace外の依存crateを`debug = false`でビルドします。panicとbacktraceに必要な行情報は残しつつ、
+  変数・型のdebuginfoと依存crateのPDBを省いて、ビルド・リンク・テストバイナリの生成を速くします。
+  workspace crateの完全なdebuginfoが必要なときは`CARGO_PROFILE_DEV_DEBUG=2`を指定します。
 - テストごとの所要時間は、`--no-run`で作ったテストバイナリを直接実行し、
   `-Z unstable-options --report-time`（JSONなら`--format json`も）を渡すと確認できます。
   stableのlibtestでは、実行時に環境変数`RUSTC_BOOTSTRAP=1`が必要です。作業ディレクトリは

@@ -1,534 +1,341 @@
-//! BMS-IR Arena: starting the match's own song (stage B2-2).
+//! The arena in the application: entering and leaving a room, what is done with the events of
+//! the network task every frame, and keeping ordinary play from starting while in a room.
 //!
-//! Everything here runs only while Arena is open. With Arena closed (or built
-//! without the `arena` feature) every method is a cheap no-op and the play flow
-//! is exactly the ordinary one.
-//!
-//! The Arena session (`bmz-arena`) only follows the server. This file is the one
-//! place where its decisions reach the play flow:
-//!
-//! * the select-screen options are handed to Arena as a `play_option`;
-//! * a `prepare` starts the chart through `start_chart_with_options` (the same
-//!   entry as retry and direct boot, so the READY presentation, preload and
-//!   audio start are unchanged) with the Arena overrides in its
-//!   `PlayStartOptions` and the Arena rule in `arena_play`;
-//! * the finished load is reported (`play_ready`) and READY is held until the
-//!   server clock reaches `start_at`.
-//!
-//! Nothing here touches the profile, so ending or cancelling the match needs
-//! no restore step: `arena_play` is dropped and the next play is the player's own.
+//! This version does not start a battle: a request of the room to do so is refused.
+
+use bmz_arena_client::{ArenaHandle, RoomTarget};
+use bmz_arena_proto::{PickMode, PlayExtras, RoomSettings, SeatLink};
+use bmz_core::freq::clamp_freq_semitones;
 
 use super::*;
+use crate::screens::play_session::arena_options::{configured_extras, key_conversion};
+use crate::ui::{ArenaJoinedView, ArenaRoomView, ArenaSeatView, ArenaUiAction, ArenaUiView};
 
-/// What `maybe_start_ready_phase` does at the end of READY.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum ArenaStartGate {
-    /// Not an Arena song, or `start_at` has come.
-    Go,
-    /// Stay in READY.
-    Hold,
-}
+mod health;
+pub(super) mod lines;
+pub(super) mod session;
+pub(super) mod state;
+#[cfg(test)]
+pub(in crate::app) mod tests;
 
-#[cfg(feature = "arena")]
-mod real {
-    use super::*;
-    /// The Arena song being started or played.
-    #[derive(Debug, Clone)]
-    pub(in crate::app) struct ArenaPlayLaunch {
-        pub(in crate::app) match_id: String,
-        pub(in crate::app) md5: String,
-        pub(in crate::app) rules: crate::arena::options::ArenaRules,
-        /// The room's `ln_mode`, which decides how `totalnotes` counts long notes.
-        pub(in crate::app) ln_mode: String,
-        /// `play_ready` has been reported for this launch.
-        pub(in crate::app) loaded_reported: bool,
-        /// The audio clock started (the song is playing).
-        pub(in crate::app) started: bool,
-        /// `final` was produced (or the play could not report it).
-        pub(in crate::app) final_reported: bool,
-    }
+use lines::{ArenaLineInput, arena_lines};
+use session::{ArenaEffect, ExitPress, PollInput};
+use state::{
+    ArenaPhase, ArenaRuntime, arena_freq_after, arena_options, leave_block, player_status,
+    room_id_from_input,
+};
 
-    impl WinitApp {
-        /// The long-note policy and rule that decide this play's score identity:
-        /// the course's, else the Arena match's, else the profile's.
-        pub(in crate::app) fn effective_ln_policy_and_rule(
-            &self,
-        ) -> (crate::ln_policy::LnPolicySetting, bmz_gameplay::rule::RuleMode) {
-            if let Some(course) = &self.play.active_course {
-                return (course.ln_policy_setting, course.rule_mode);
-            }
-            if let Some(arena) = &self.play.arena_play {
-                return (arena.rules.ln_policy, arena.rules.rule_mode);
-            }
-            (self.boot.profile_config.play.ln_mode_policy, self.boot.profile_config.play.rule_mode)
-        }
-
-        /// Per-frame Arena work for the play flow. Reads the Arena panel state and
-        /// acts on it; the connection thread never calls into the app.
-        pub(in crate::app) fn sync_arena_play(&mut self, scene_kind: AppSceneKind) {
-            let Some(handle) = self.integrations.arena.handle() else {
-                // Arena was closed: whatever match was running is gone.
-                self.play.arena_play = None;
-                self.integrations.arena_option_choice = None;
-                return;
-            };
-            let panel = handle.panel();
-            // `ready` on the result screen waits for the normal IR submission.
-            let settled = (scene_kind == AppSceneKind::Result).then(|| self.result_ir_settled());
-            if self.integrations.arena_result_settled != settled {
-                self.integrations.arena_result_settled = settled;
-                handle.set_result_settled(settled.unwrap_or(false));
-            }
-            // The Arena song was played: the next play is the player's own again.
-            if self.play.arena_play.as_ref().is_some_and(|play| play.started)
-                && scene_kind != AppSceneKind::Play
-            {
-                if self.play.arena_play.as_ref().is_some_and(|play| !play.final_reported) {
-                    tracing::warn!("arena: the play left the Play scene without `final`");
-                }
-                self.play.arena_play = None;
-            }
-            let Some(current) = panel.current_match.as_ref() else {
-                // The match is over (cancelled, released, disconnected).
-                self.play.arena_play = None;
-                self.integrations.arena_option_choice = None;
-                return;
-            };
-            if self.play.arena_play.as_ref().is_some_and(|play| play.match_id != current.match_id) {
-                self.play.arena_play = None;
-            }
-            if let Some(option) = &current.option
-                && current.stage == bmz_arena::session::MatchStage::Options
-            {
-                let play_mode = option.play_mode.unwrap_or(7);
-                let choice = crate::arena::options::encode_play_option(
-                    self.select.arrange_option,
-                    self.select.arrange_option_2p,
-                    self.select.double_option,
-                    play_mode,
-                );
-                if self.integrations.arena_option_choice != Some(choice) {
-                    self.integrations.arena_option_choice = Some(choice);
-                    handle.set_option_choice(choice);
-                }
-            }
-            if scene_kind == AppSceneKind::Play {
-                self.report_arena_progress(&handle);
-            }
-            if let Some(prepare) = panel.pending_prepare.clone() {
-                // A repeated `prepare` (after a reconnect) for the song already being
-                // loaded or played is not started again.
-                if self
-                    .play
-                    .arena_play
-                    .as_ref()
-                    .is_some_and(|play| play.match_id == prepare.match_id)
-                {
-                    handle.prepare_taken(prepare.match_id);
-                } else if self.arena_can_launch(scene_kind) {
-                    self.launch_arena_play(&handle, prepare);
-                }
-            }
-        }
-
-        /// `live` while the match song plays and `final` once it has ended.
-        fn report_arena_progress(&mut self, handle: &bmz_arena::ArenaHandle) {
-            let Some(arena_play) = self.play.arena_play.as_ref() else {
-                return;
-            };
-            if !arena_play.started || arena_play.final_reported {
-                return;
-            }
-            let match_id = arena_play.match_id.clone();
-            let Some(ending) = &self.play.play_ending else {
-                // Playing: the latest values of the play, from the render snapshot.
-                if let Some(snapshot) = &self.play.last_play_snapshot {
-                    handle.live_sample(match_id, snapshot_play_values(snapshot));
-                }
-                return;
-            };
-            if let Some(finished) = &ending.finished {
-                let score = &finished.result.score;
-                let values = bmz_arena::session::PlayValues {
-                    exscore: score.ex_score(),
-                    processed_notes: score.past_notes,
-                    minbp: score.bp(),
-                    combo_break: score.cb(),
-                    max_combo: score.max_combo,
-                };
-                handle.play_finished(
-                    match_id,
-                    values,
-                    ending.failed,
-                    finished.result.clear_type as u8,
-                );
-            } else if self
-                .play
-                .active_play
-                .as_ref()
-                .is_some_and(|play| play.running.finish_error.is_some())
-            {
-                // The result could not be built, so nothing true can be said: give up the match.
-                tracing::error!("arena: the play result failed; forfeiting the match");
-                handle.withdraw();
-            } else {
-                // The result is still being saved; `final` follows as soon as it is built.
-                return;
-            }
-            if let Some(arena_play) = self.play.arena_play.as_mut() {
-                arena_play.final_reported = true;
-            }
-        }
-
-        /// Ending a match song early is not possible (spec 2, "ESC と START+SELECT
-        /// でプレイを抜けられません"). READY is still free to leave: that forfeits.
-        pub(in crate::app) fn arena_locks_play_exit(&mut self) -> bool {
-            if !self.play.arena_play.as_ref().is_some_and(|play| play.started) {
-                return false;
-            }
-            let text = Localizer::new(self.boot.profile_config.ui.locale());
-            self.show_left_overlay_toast(
-                text.format("toast-arena-play-locked", &FluentArgs::new()),
-            );
-            true
-        }
-
-        /// Whether the normal IR submission of the result screen has finished
-        /// (spec 3.3: `ready` on `result`).
-        fn result_ir_settled(&self) -> bool {
-            self.result.result_ir.as_ref().is_none_or(|state| {
-                matches!(state.submit, crate::screens::result_ir::IrSubmitState::Done { .. })
-            })
-        }
-
-        /// While an Arena match is reserved, ordinary songs cannot be started
-        /// (`block_next_selection`, spec 3.4 step 2). The match's own song is
-        /// started by [`Self::launch_arena_play`], which does not pass through here.
-        pub(in crate::app) fn arena_blocks_normal_start(&mut self) -> bool {
-            let Some(handle) = self.integrations.arena.handle() else {
-                return false;
-            };
-            let panel = handle.panel();
-            if panel.current_match.is_none() || self.play.arena_play.is_some() {
-                return false;
-            }
-            let text = Localizer::new(self.boot.profile_config.ui.locale());
-            self.show_left_overlay_toast(
-                text.format("toast-arena-match-blocks-play", &FluentArgs::new()),
-            );
-            true
-        }
-
-        /// A song cannot be started from a play, the decide screen or an unfinished start.
-        fn arena_can_launch(&self, scene_kind: AppSceneKind) -> bool {
-            matches!(scene_kind, AppSceneKind::Select | AppSceneKind::Result)
-                && self.play.active_play.is_none()
-                && self.play.pending_play_start.is_none()
-                && self.play.pending_decide.is_none()
-        }
-
-        fn launch_arena_play(
-            &mut self,
-            handle: &bmz_arena::ArenaHandle,
-            prepare: bmz_arena::protocol::Prepare,
-        ) {
-            let match_id = prepare.match_id.clone();
-            handle.prepare_taken(match_id.clone());
-            let refuse = |app: &mut Self, reason: &str| {
-                tracing::warn!(reason, "arena: cannot start the match chart");
-                handle.load_failed(match_id.clone());
-                app.play.arena_play = None;
-            };
-            let rules = match crate::arena::launch::rules_for_prepare(&prepare) {
-                Ok(rules) => rules,
-                Err(refusal) => return refuse(self, &format!("{refusal:?}")),
-            };
-            let Some(chart_id) = self.arena_chart_id(&prepare.md5) else {
-                return refuse(self, "chart not in the library");
-            };
-            self.play.arena_play = Some(ArenaPlayLaunch {
-                match_id,
-                md5: prepare.md5.clone(),
-                rules,
-                ln_mode: prepare.ln_mode.clone(),
-                loaded_reported: false,
-                final_reported: false,
-                started: false,
-            });
-            let mut options = self.play_start_options();
-            crate::arena::options::apply_arena_overrides(
-                &mut options,
-                prepare.play_option,
-                prepare.random_seed.unwrap_or(0),
-            );
-            tracing::info!(
-                chart_id,
-                play_option = prepare.play_option,
-                "arena: starting the match chart"
-            );
-            self.start_chart_with_options(chart_id, options);
-        }
-
-        /// The library row of a 7KEY chart with this MD5.
-        fn arena_chart_id(&self, md5_hex: &str) -> Option<i64> {
-            let md5 = crate::storage::common::hex_to_hash::<16>(md5_hex).ok()?;
-            let sha256 = self.boot.library_db.chart_sha256_by_md5(md5).ok().flatten()?;
-            self.boot
-                .library_db
-                .list_charts_by_sha256(sha256)
-                .ok()?
-                .into_iter()
-                .find(|chart| {
-                    crate::arena::chart_lookup::play_mode_for_key_mode(&chart.mode) == Some(7)
-                })
-                .map(|chart| chart.chart_id)
-        }
-
-        /// Reports the finished load (`play_ready`) once. `totalnotes` is what the
-        /// loaded session scores.
-        pub(in crate::app) fn arena_report_loaded(&mut self) {
-            let Some(arena_play) = self.play.arena_play.as_mut() else {
-                return;
-            };
-            let totalnotes = self
-                .play
-                .active_play
-                .as_ref()
-                .and_then(|play| play.running.gameplay.prepared_session())
-                // LN counts once, CN / HCN twice (operator decision 2), from the loaded chart.
-                .and_then(|session| {
-                    crate::arena::options::arena_total_notes(&session.chart, &arena_play.ln_mode)
-                });
-            if !arena_play.loaded_reported
-                && let Some(totalnotes) = totalnotes
-            {
-                arena_play.loaded_reported = true;
-                if let Some(handle) = self.integrations.arena.handle() {
-                    handle.play_loaded(
-                        arena_play.match_id.clone(),
-                        arena_play.md5.clone(),
-                        totalnotes,
-                    );
-                }
-            }
-        }
-
-        /// Whether READY may end: always for a normal play, and for an Arena song
-        /// only once `play_ready` was sent and the chart's 0 (`start_at`) is
-        /// `playstart_lead_us` away, the skin's pre-roll after the clock starts.
-        pub(in crate::app) fn arena_start_gate(
-            &mut self,
-            playstart_lead_us: i64,
-        ) -> ArenaStartGate {
-            let Some(arena_play) = self.play.arena_play.as_mut() else {
-                return ArenaStartGate::Go;
-            };
-            let Some(handle) = self.integrations.arena.handle() else {
-                self.play.arena_play = None;
-                return ArenaStartGate::Go;
-            };
-            let panel = handle.panel();
-            let gate = panel.start_gate.filter(|gate| gate.match_id == arena_play.match_id);
-            let local_unix = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0.0, |elapsed| elapsed.as_secs_f64());
-            match gate {
-                Some(gate)
-                    if crate::arena::launch::may_leave_ready(
-                        gate.start_at,
-                        playstart_lead_us,
-                        panel.clock_offset_secs,
-                        local_unix,
-                        arena_play.loaded_reported,
-                    ) =>
-                {
-                    if !arena_play.started {
-                        arena_play.started = true;
-                        handle.play_started(arena_play.match_id.clone());
-                    }
-                    ArenaStartGate::Go
-                }
-                _ => ArenaStartGate::Hold,
-            }
-        }
-
-        /// The unstarted Arena chart was abandoned (load error, back key during READY).
-        pub(in crate::app) fn arena_play_abandoned(&mut self) {
-            if let Some(arena_play) = self.play.arena_play.take()
-                && !arena_play.started
-                && let Some(handle) = self.integrations.arena.handle()
-            {
-                handle.load_failed(arena_play.match_id);
-            }
-        }
-    }
-}
-#[cfg(feature = "arena")]
-pub(in crate::app) use real::*;
-
-#[cfg(feature = "arena")]
-/// What kind of play the app is in, for the Arena `state`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(in crate::app) struct ArenaPlayKind {
-    pub(in crate::app) course: bool,
-    pub(in crate::app) practice: bool,
-    pub(in crate::app) autoplay: bool,
-    pub(in crate::app) replay: bool,
-}
-
-#[cfg(feature = "arena")]
-/// Arena `state` for a scene (spec 3.3). `play` is the ordinary manual play
-/// (including G-BATTLE); the others are told apart so the server never counts
-/// them as the match song. A course also owns its result screens.
-pub(in crate::app) fn arena_screen_for(
-    scene_kind: AppSceneKind,
-    kind: ArenaPlayKind,
-) -> crate::arena::ArenaScreen {
-    use crate::arena::ArenaScreen;
-    match scene_kind {
-        // タイトル・モード選択ではアリーナを動かさない（Select 相当の待機）。
-        AppSceneKind::Title | AppSceneKind::ModeSelect | AppSceneKind::Select => {
-            ArenaScreen::Select
-        }
-        AppSceneKind::Decide => ArenaScreen::Decide,
-        AppSceneKind::Play if kind.course => ArenaScreen::Course,
-        AppSceneKind::Play if kind.practice => ArenaScreen::Practice,
-        AppSceneKind::Play if kind.autoplay => ArenaScreen::Autoplay,
-        AppSceneKind::Play if kind.replay => ArenaScreen::Replay,
-        AppSceneKind::Play => ArenaScreen::Play,
-        AppSceneKind::Result if kind.course => ArenaScreen::Course,
-        AppSceneKind::Result => ArenaScreen::Result,
-    }
-}
-
-#[cfg(feature = "arena")]
 impl WinitApp {
-    /// The Arena `state` for the current scene.
-    pub(in crate::app) fn arena_screen(
-        &self,
-        scene_kind: AppSceneKind,
-    ) -> crate::arena::ArenaScreen {
-        let running = self.play.active_play.as_ref().map(|play| &play.running);
-        arena_screen_for(
-            scene_kind,
-            ArenaPlayKind {
-                course: self.play.active_course.is_some(),
-                practice: self.play.practice_session.is_some()
-                    || running.is_some_and(|running| running.practice_mode),
-                autoplay: running.is_some_and(|running| running.session.autoplay.is_some()),
-                replay: running.is_some_and(|running| running.session.replay_player.is_some()),
+    /// Whether no play may start other than by the start procedure of the room: while entering,
+    /// in the room, and until it is left.
+    pub(super) fn arena_blocks_ordinary_play(&self) -> bool {
+        self.arena.session.is_some()
+    }
+
+    /// The gate of the entries to a play: says why it does not start.
+    pub(super) fn arena_refuses_ordinary_play(&mut self) -> bool {
+        let blocked = self.arena_blocks_ordinary_play();
+        if blocked {
+            self.show_arena_toast("toast-arena-play-blocked");
+        }
+        blocked
+    }
+
+    pub(super) fn show_arena_battle_unavailable(&mut self) {
+        self.show_arena_toast("toast-arena-battle-unavailable");
+    }
+
+    fn show_arena_toast(&mut self, key: &str) {
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        self.show_left_overlay_toast(text.text(key));
+    }
+
+    /// In a room FREQ cannot be moved below 0. Called after a UI wrote it, with the value
+    /// before. Returns whether the value was held back.
+    pub(super) fn arena_limit_freq(&mut self, before: i8) -> bool {
+        let requested = self.boot.profile_config.play.freq_semitones;
+        let limited = arena_freq_after(before, requested);
+        if self.arena.session.is_none() || limited == requested {
+            return false;
+        }
+        self.boot.profile_config.play.freq_semitones = limited;
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        let message = if limited == 0 {
+            text.text("arena-error-freq-below-zero")
+        } else {
+            let mut args = crate::i18n::FluentArgs::new();
+            args.set("freq", clamp_freq_semitones(limited).to_string());
+            text.format("arena-error-freq-negative", &args)
+        };
+        self.show_left_overlay_toast(message);
+        true
+    }
+
+    /// The settings the room is told, as `play_start_options` and the start would apply them
+    /// before a chart is known.
+    fn arena_status_extras(&self) -> PlayExtras {
+        let play = &self.boot.profile_config.play;
+        let mut assist = play.assist;
+        assist.auto_scratch |= self.boot.profile_config.cli_auto_scratch();
+        configured_extras(
+            assist,
+            clamp_freq_semitones(play.freq_semitones),
+            // Off with BATTLE and against an opponent.
+            key_conversion(
+                self.selected_key_options().available_conversion(),
+                play.seven_to_nine_rule_mode,
+            ),
+        )
+    }
+
+    /// The last check, where a play is loaded or installed: an entry that has no gate of its own
+    /// ends up here. The next `poll_arena` returns to the song select.
+    pub(super) fn arena_refuses_at_lowest_level(&mut self, chart_id: i64) -> bool {
+        if !self.arena_blocks_ordinary_play() {
+            return false;
+        }
+        tracing::error!(chart_id, "a play was about to start in an arena room; refusing it");
+        self.arena.refused_start = true;
+        true
+    }
+
+    /// The arena is for the normal application on its song select, with nothing being started.
+    fn arena_can_enter(&self) -> bool {
+        self.arena_page_available()
+            && self.view_state() == AppViewState::Select
+            && self.current_scene_kind() == AppSceneKind::Select
+            && self.deferred_boot.is_none()
+            && !self.jobs.profile_change.as_ref().is_some_and(|change| change.switches_profile())
+            && self.play.pending_play_preload.is_none()
+            && self.play.practice_session.is_none()
+            && self.play.active_course.is_none()
+            && self.select.autoplay_folder.is_none()
+            && !self.select.select_exit_requested
+    }
+
+    fn arena_page_available(&self) -> bool {
+        self.arena.relay.is_some() && !self.viewer_mode && !self.viewer_waiting
+    }
+
+    fn arena_enter(&mut self, room: RoomTarget, settings: RoomSettings) {
+        if self.arena.session.is_some() {
+            return;
+        }
+        let Some(Ok(relay)) = self.arena.relay.as_ref().map(|relay| relay.url.clone()) else {
+            return;
+        };
+        if !self.arena_can_enter() {
+            self.arena.notice = Some("arena-end-not-in-select");
+            return;
+        }
+        if tokio::runtime::Handle::try_current().is_err() {
+            tracing::error!("no async runtime for the arena task");
+            self.arena.notice = Some("arena-end-stopped");
+            return;
+        }
+        self.arena_drop_pending_starts();
+        self.arena.notice = None;
+        self.arena.last_link_generation += 1;
+        let generation = self.arena.last_link_generation;
+        let options = arena_options(relay, room, &self.boot.profile_config.display_name, settings);
+        let handle = ArenaHandle::spawn(generation, options);
+        self.arena.session = Some(ArenaRuntime::new(Box::new(handle), generation));
+    }
+
+    /// What could still start a play later without any input.
+    pub(super) fn arena_drop_pending_starts(&mut self) {
+        self.close_select_ir_battle();
+        self.cancel_select_ir_battle_hold();
+        if let Some(job) = &mut self.jobs.dropped_replay {
+            job.cancelled = true;
+        }
+    }
+
+    /// Run every frame. Nothing here waits for the network.
+    pub(super) fn poll_arena(&mut self) {
+        if std::mem::take(&mut self.arena.refused_start) {
+            self.arena_return_to_select();
+        }
+        let busy = self.play.pending_play_preload.is_some()
+            || self.play.pending_decide.is_some()
+            || self.play.pending_play_start.is_some()
+            || self.play.active_play.is_some();
+        let input = PollInput {
+            now: Instant::now(),
+            can_enter: self.arena_can_enter(),
+            status: player_status(self.current_scene_kind(), busy, self.arena_status_extras()),
+        };
+        let exit = ExitPress {
+            escape_held: self.input.keyboard_key_held("Escape"),
+            requested: &mut self.select.select_exit_requested,
+            started_at: &mut self.select.select_exit_hold_started_at,
+        };
+        let effects = self.arena.poll(input, exit);
+        self.apply_arena_effects(effects);
+    }
+
+    fn apply_arena_effects(&mut self, effects: Vec<ArenaEffect>) {
+        for effect in effects {
+            match effect {
+                ArenaEffect::Toast(key) => self.show_arena_toast(key),
+                ArenaEffect::Joined => {
+                    self.arena_drop_pending_starts();
+                    if let Some(egui) = self.ui.egui.as_mut() {
+                        egui.close_menu();
+                    }
+                    self.show_arena_toast("toast-arena-joined");
+                }
+            }
+        }
+    }
+
+    /// Leaves the room, or gives up entering it.
+    pub(super) fn arena_request_leave(&mut self) {
+        let exit = ExitPress {
+            escape_held: self.input.keyboard_key_held("Escape"),
+            requested: &mut self.select.select_exit_requested,
+            started_at: &mut self.select.select_exit_hold_started_at,
+        };
+        let effects = self.arena.request_leave(exit);
+        self.apply_arena_effects(effects);
+    }
+
+    /// Whether the long press at the root of the song select closes the application now. In a
+    /// room the same press leaves the room instead.
+    /// Returns whether the exit request was used to leave the room.
+    pub(super) fn arena_takes_exit_request(&mut self) -> bool {
+        if !self.arena_blocks_ordinary_play() {
+            return false;
+        }
+        self.arena.escape_guard = true;
+        self.select.select_exit_hold_started_at = None;
+        self.arena_request_leave();
+        true
+    }
+
+    /// Back to the song select when a play was refused at the lowest level.
+    fn arena_return_to_select(&mut self) {
+        self.play.pending_decide = None;
+        self.play.practice_session = None;
+        self.play.practice_chart_zero_time = None;
+        self.play.play_ending = None;
+        self.play.active_play = None;
+        self.abort_pending_play_start();
+        self.show_arena_toast("toast-arena-play-blocked");
+    }
+
+    /// The lines of the room at the top left.
+    pub(super) fn arena_overlay_lines(&self) -> Vec<String> {
+        let Some(session) = &self.arena.session else { return Vec::new() };
+        let text = Localizer::new(self.boot.profile_config.ui.locale());
+        let joined = session.phase == ArenaPhase::Joined;
+        let leave_progress = (self.view_state() == AppViewState::Select)
+            .then_some(self.select.select_exit_hold_started_at)
+            .flatten()
+            .map(|started| {
+                let hold = self.boot.profile_config.select.exit_hold_ms.max(1);
+                started.elapsed().as_secs_f32() * 1_000.0 / hold as f32
+            });
+        arena_lines(
+            text,
+            &ArenaLineInput {
+                snapshot: session.snapshot.as_deref().filter(|_| joined),
+                own_freq: clamp_freq_semitones(self.boot.profile_config.play.freq_semitones),
+                reconnecting: session.is_reconnecting(),
+                leaving: session.leaving.is_some(),
+                leave_progress,
             },
         )
     }
-}
 
-/// The values of a running play, from its render snapshot.
-#[cfg(feature = "arena")]
-fn snapshot_play_values(
-    snapshot: &bmz_render::snapshot::RenderSnapshot,
-) -> bmz_arena::session::PlayValues {
-    let counts = &snapshot.judge_counts;
-    bmz_arena::session::PlayValues {
-        exscore: snapshot.ex_score,
-        processed_notes: snapshot.past_notes,
-        minbp: counts.bad + counts.poor + counts.empty_poor,
-        combo_break: counts.bad + counts.poor,
-        max_combo: snapshot.max_combo,
-    }
-}
-
-/// Arena なしのビルド: 通常のプレイの流れそのまま（何もしない）。
-#[cfg(not(feature = "arena"))]
-impl WinitApp {
-    pub(in crate::app) fn effective_ln_policy_and_rule(
-        &self,
-    ) -> (crate::ln_policy::LnPolicySetting, bmz_gameplay::rule::RuleMode) {
-        if let Some(course) = &self.play.active_course {
-            return (course.ln_policy_setting, course.rule_mode);
+    /// The page of the BMZ menu; `None` keeps the menu as it is without the arena.
+    pub(super) fn arena_ui_view(&mut self) -> Option<ArenaUiView> {
+        if !self.arena_page_available() {
+            return None;
         }
-        (self.boot.profile_config.play.ln_mode_policy, self.boot.profile_config.play.rule_mode)
-    }
-
-    pub(in crate::app) fn arena_blocks_normal_start(&mut self) -> bool {
-        false
-    }
-
-    pub(in crate::app) fn arena_play_abandoned(&mut self) {}
-
-    pub(in crate::app) fn arena_locks_play_exit(&mut self) -> bool {
-        false
-    }
-
-    pub(in crate::app) fn arena_report_loaded(&mut self) {}
-
-    pub(in crate::app) fn arena_start_gate(&mut self, _playstart_lead_us: i64) -> ArenaStartGate {
-        ArenaStartGate::Go
-    }
-}
-
-#[cfg(all(test, feature = "arena"))]
-mod tests {
-    use super::*;
-    use crate::arena::ArenaScreen;
-
-    fn kind(course: bool, practice: bool, autoplay: bool, replay: bool) -> ArenaPlayKind {
-        ArenaPlayKind { course, practice, autoplay, replay }
-    }
-
-    #[test]
-    fn plays_are_told_apart_for_the_server() {
-        let none = ArenaPlayKind::default();
-        assert_eq!(arena_screen_for(AppSceneKind::Select, none), ArenaScreen::Select);
-        assert_eq!(arena_screen_for(AppSceneKind::Decide, none), ArenaScreen::Decide);
-        assert_eq!(arena_screen_for(AppSceneKind::Play, none), ArenaScreen::Play);
-        assert_eq!(arena_screen_for(AppSceneKind::Result, none), ArenaScreen::Result);
-        assert_eq!(
-            arena_screen_for(AppSceneKind::Play, kind(false, true, false, false)),
-            ArenaScreen::Practice
-        );
-        assert_eq!(
-            arena_screen_for(AppSceneKind::Play, kind(false, false, true, false)),
-            ArenaScreen::Autoplay
-        );
-        assert_eq!(
-            arena_screen_for(AppSceneKind::Play, kind(false, false, false, true)),
-            ArenaScreen::Replay
-        );
-        // A course owns its play and its result screens.
-        assert_eq!(
-            arena_screen_for(AppSceneKind::Play, kind(true, false, false, false)),
-            ArenaScreen::Course
-        );
-        assert_eq!(
-            arena_screen_for(AppSceneKind::Result, kind(true, false, false, false)),
-            ArenaScreen::Course
-        );
-        // The course wins over an autoplayed or replayed stage.
-        assert_eq!(
-            arena_screen_for(AppSceneKind::Play, kind(true, false, true, false)),
-            ArenaScreen::Course
-        );
-    }
-
-    #[test]
-    fn snapshot_values_split_bp_and_combo_break() {
-        let snapshot = bmz_render::snapshot::RenderSnapshot {
-            ex_score: 12,
-            past_notes: 9,
-            max_combo: 7,
-            judge_counts: bmz_render::snapshot::DisplayJudgeCounts {
-                bad: 1,
-                poor: 2,
-                empty_poor: 4,
-                ..Default::default()
+        let health = self.arena.health.state();
+        let can_enter = self.arena_can_enter();
+        let relay = self.arena.relay.as_ref()?;
+        let room = match &self.arena.session {
+            None => ArenaRoomView::Idle,
+            Some(session) => match (session.phase, session.snapshot.as_deref()) {
+                (ArenaPhase::Joined, Some(snapshot)) => {
+                    let room = &snapshot.room;
+                    let leave = leave_block(Some(snapshot), session.leaving.is_some());
+                    ArenaRoomView::Joined(Box::new(ArenaJoinedView {
+                        room_id: snapshot.room_id.0.clone(),
+                        is_host: snapshot.is_host,
+                        reconnect_seconds_left: session.reconnect_seconds_left(Instant::now()),
+                        seats: room
+                            .seats
+                            .iter()
+                            .map(|seat| ArenaSeatView {
+                                name: seat.name.clone(),
+                                is_you: seat.seat == snapshot.my_seat,
+                                is_host: seat.seat == room.host,
+                                is_picker: seat.seat == room.picker,
+                                connected: seat.link == SeatLink::Connected,
+                                scene: seat.scene,
+                                options: lines::seat_options(seat.extras, usize::MAX),
+                            })
+                            .collect(),
+                        round: room.round,
+                        rounds: room.settings.rounds,
+                        pick: room.settings.pick,
+                        leave_blocked: leave,
+                    }))
+                }
+                _ => ArenaRoomView::Connecting,
             },
-            ..Default::default()
         };
-        let values = snapshot_play_values(&snapshot);
-        assert_eq!(values.exscore, 12);
-        assert_eq!(values.processed_notes, 9);
-        assert_eq!(values.minbp, 7);
-        assert_eq!(values.combo_break, 3);
-        assert_eq!(values.max_combo, 7);
+        Some(ArenaUiView {
+            relay: relay.url.as_ref().map(|_| relay.text.clone()).map_err(|error| *error),
+            health,
+            can_enter,
+            notice: self.arena.notice,
+            room,
+        })
+    }
+
+    pub(super) fn apply_arena_ui_action(&mut self, action: ArenaUiAction) {
+        match action {
+            ArenaUiAction::Create { host_picks, rounds } => {
+                let pick = if host_picks { PickMode::Host } else { PickMode::Alternate };
+                self.arena_enter(
+                    RoomTarget::Create { capacity: lines::ROOM_CAPACITY },
+                    RoomSettings { pick, rounds },
+                );
+            }
+            ArenaUiAction::Join { room } => {
+                if let Some(room) = room_id_from_input(&room) {
+                    self.arena_enter(RoomTarget::Join { room }, RoomSettings::default());
+                }
+            }
+            ArenaUiAction::CancelEntry => {
+                if self
+                    .arena
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.phase == ArenaPhase::Entering)
+                {
+                    self.arena_request_leave();
+                }
+            }
+            ArenaUiAction::Leave => self.arena_request_leave(),
+            ArenaUiAction::DismissNotice => self.arena.notice = None,
+            ArenaUiAction::CheckHealth => {
+                if let Some(relay) = &self.arena.relay
+                    && relay.url.is_ok()
+                {
+                    let address = relay.text.clone();
+                    self.arena.health.check(&address);
+                }
+            }
+        }
+    }
+
+    /// For the end of the application: waits up to a second for the seat to be given back.
+    pub(super) async fn arena_shutdown(&mut self) {
+        self.arena.shutdown(Duration::from_secs(1)).await;
     }
 }

@@ -11,6 +11,17 @@ fn process(commands: &[&str]) -> CsvBuilder<'static> {
 }
 
 #[test]
+fn lr2_play_notes_share_the_first_valid_destination_offsets() {
+    let builder = process(&[
+        "#DST_NOTE,99,0,20,300,20,10,0,255,255,255,255,1,0,0,0,0,0,0,0,0,43",
+        "#DST_NOTE,1,0,20,300,20,10,0,255,255,255,255,1,0,0,0,0,0,0,0,0,41,42",
+        "#DST_NOTE,2,0,40,300,20,10,0,255,255,255,255,1,0,0,0,0,0,0,0,0,44",
+    ]);
+    let (value, _) = builder.finish();
+    assert_eq!(value["destination"], json!([{"id": "notes", "offsets": [30, 41, 42]}]));
+}
+
+#[test]
 fn lr2_play_all_offset_uses_a_separate_id_from_turntable_rotation() {
     let fixture = unique_test_dir("bmz-lr2-turntable-offset");
     let path = fixture.join("play.lr2skin");
@@ -454,4 +465,31 @@ fn pm_chara_image_uses_the_following_image_destination() {
     assert_eq!(builder.pm_charas[0]["type"], 2);
     assert_eq!(builder.pm_charas[0]["color"], 2);
     assert_eq!(builder.destinations[0]["id"], builder.pm_charas[0]["id"]);
+}
+
+#[test]
+fn resource_case_lr2_recognizes_theme_above_a_custom_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["Theme/Play", "Theme/Font", "Theme/Other"] {
+        fs::create_dir_all(dir.path().join(name)).unwrap();
+    }
+    let context = crate::SkinPathContext::for_directory(dir.path()).unwrap();
+    let theme = context.entry_dir().join("Theme");
+    assert_eq!(infer_skin_root(&theme.join("Other/play.lr2skin"), &context), theme);
+}
+
+#[test]
+fn resource_case_lr2_includes_and_saved_customfile() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("Parts/Set")).unwrap();
+    fs::write(root.join("Parts/Set/A.CSV"), "#IMAGE,wrong.png\n").unwrap();
+    fs::write(root.join("Parts/Set/B.CsV"), "#IMAGE,Choice.png\n").unwrap();
+    fs::write(root.join("Parts/Header.CSV"), "#IMAGE,Header.png\n").unwrap();
+    let path = root.join("main.LR2Skin");
+    fs::write(&path, "#INFORMATION,0,test,test\n#CUSTOMFILE,Style,parts/set/*.csv,A\n#INCLUDE,parts/header.csv\n#INCLUDE,PARTS/Set/*.CSV\n").unwrap();
+    let files = BTreeMap::from([("Style".into(), "Parts/SET/b.csv".into())]);
+    let loaded = load_lr2_csv_skin_value(&path, &BTreeMap::new(), &files).unwrap();
+    assert_eq!(loaded.value["source"][0]["path"], "Header.png");
+    assert_eq!(loaded.value["source"][1]["path"], "Choice.png");
 }

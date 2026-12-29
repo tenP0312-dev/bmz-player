@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use bmz_gameplay::rule::RuleMode;
 
-use crate::config::profile_config::{JudgeSelection, PlayDefaultsConfig};
+use crate::config::profile_config::{JudgeSelection, PlayDefaultsConfig, ProfileConfig};
 use crate::paths::AppPaths;
 
 /// データフォルダの下の、プラグインを置くフォルダ名。
@@ -98,15 +98,19 @@ pub fn resolve_judge_choice(play: &PlayDefaultsConfig, dir: &Path) -> JudgeChoic
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectScoreSource {
     pub score_db: PathBuf,
-    pub rule_mode: RuleMode,
+    /// LN の設定がモードごとに違わないときに使う値。
+    pub ln: crate::ln_policy::LnPolicySetting,
+    pub modes: crate::config::profile_config::ScoreModes,
     pub plugin: Option<String>,
 }
 
 pub fn select_score_source(
     app_paths: &AppPaths,
     profile_paths: &crate::paths::ProfilePaths,
-    play: &PlayDefaultsConfig,
+    profile: &ProfileConfig,
 ) -> SelectScoreSource {
+    let play = &profile.play;
+    let (ln, modes) = profile.score_modes_with_fallback();
     if let Some(id) = &play.active_judge_plugin {
         let kind = effective_gauge_kind(app_paths, id, play);
         match crate::storage::judge_plugin_records::plugin_score_db_for_view(
@@ -117,7 +121,8 @@ pub fn select_score_source(
             Ok(score_db) => {
                 return SelectScoreSource {
                     score_db,
-                    rule_mode: RuleMode::Beatoraja,
+                    ln,
+                    modes: modes.with_rule(RuleMode::Beatoraja),
                     plugin: Some(id.clone()),
                 };
             }
@@ -126,11 +131,7 @@ pub fn select_score_source(
             }
         }
     }
-    SelectScoreSource {
-        score_db: profile_paths.score_db.clone(),
-        rule_mode: play.rule_mode,
-        plugin: None,
-    }
+    SelectScoreSource { score_db: profile_paths.score_db.clone(), ln, modes, plugin: None }
 }
 
 /// プレイ中・プレイ開始前の自己ベストやターゲットを読む先。内蔵ルールのプレイなら `None`
@@ -209,19 +210,22 @@ pub fn effective_gauge_kind(
 }
 
 /// CLI の `--judge` の値を解釈する。
-/// `beatoraja` / `lr2oraja` / `dx`（大小文字を区別しない）か `plugin:<id>`。
+/// `beatoraja` / `lr2oraja` / `dx` / `lr2`（大小文字を区別しない）か `plugin:<id>`。
 pub fn parse_judge_selection(value: &str) -> Result<JudgeSelection> {
     let lower = value.to_ascii_lowercase();
     match lower.as_str() {
         "beatoraja" => Ok(JudgeSelection::Builtin(RuleMode::Beatoraja)),
         "lr2oraja" => Ok(JudgeSelection::Builtin(RuleMode::Lr2Oraja)),
         "dx" => Ok(JudgeSelection::Builtin(RuleMode::Dx)),
+        "lr2" => Ok(JudgeSelection::Builtin(RuleMode::Lr2)),
         _ => match lower.strip_prefix("plugin:") {
             Some(id) => {
                 validate_plugin_id(id)?;
                 Ok(JudgeSelection::Plugin(id.to_string()))
             }
-            None => bail!("invalid --judge: {value}; expected beatoraja, lr2oraja, dx, plugin:ID"),
+            None => {
+                bail!("invalid --judge: {value}; expected beatoraja, lr2oraja, dx, lr2, plugin:ID")
+            }
         },
     }
 }
@@ -539,18 +543,23 @@ mod tests {
             dir.join("data/cache"),
             dir.join("data/logs"),
         );
-        let builtin = select_score_source(&app, &paths, &profile.play);
+        let builtin = select_score_source(&app, &paths, &profile);
         assert_eq!(builtin.score_db, dir.join("score.db"));
-        assert_eq!((builtin.rule_mode, &builtin.plugin), (RuleMode::Lr2Oraja, &None));
+        assert_eq!(builtin.modes, profile.score_modes());
+        assert_eq!(builtin.plugin, None);
         assert!(!dir.join("judges").exists(), "a built-in rule creates nothing");
 
         // 最後に選んだだけでは、成績の読み先は変わらない。
         profile.play.judge_plugin = Some("osu".into());
-        assert_eq!(select_score_source(&app, &paths, &profile.play), builtin);
+        assert_eq!(select_score_source(&app, &paths, &profile), builtin);
         profile.play.enter_plugin_mode("osu".into());
-        let plugin = select_score_source(&app, &paths, &profile.play);
+        let plugin = select_score_source(&app, &paths, &profile);
         assert_eq!(plugin.score_db, dir.join("judges/osu/score.db"));
-        assert_eq!(plugin.rule_mode, RuleMode::Beatoraja, "same bucket as the saved records");
+        assert_eq!(
+            plugin.modes,
+            profile.score_modes().with_rule(RuleMode::Beatoraja),
+            "same bucket as the saved records"
+        );
         assert_eq!(plugin.plugin.as_deref(), Some("osu"));
         // まだ記録が無くても、空の DB を読める。
         let db = crate::storage::score_db::ScoreDatabase::open_read_only(&plugin.score_db).unwrap();
@@ -676,13 +685,18 @@ mod tests {
 
         play.plugin_gauge_kinds.insert("osu".into(), 12);
         play.enter_plugin_mode("osu".into());
-        let strict = select_score_source(&app, &paths, &play);
+        let with_play = |play: &PlayDefaultsConfig| {
+            let mut profile = ProfileConfig::new_default("p", "P", 0);
+            profile.play = play.clone();
+            profile
+        };
+        let strict = select_score_source(&app, &paths, &with_play(&play));
         assert_eq!(strict.score_db, profile_root.join("judges/osu/score.kind-12.db"));
         play.plugin_gauge_kinds.insert("osu".into(), 11);
-        let soft = select_score_source(&app, &paths, &play);
+        let soft = select_score_source(&app, &paths, &with_play(&play));
         assert_eq!(soft.score_db, profile_root.join("judges/osu/score.kind-11.db"));
         play.enter_plugin_mode("plain".into());
-        let plain = select_score_source(&app, &paths, &play);
+        let plain = select_score_source(&app, &paths, &with_play(&play));
         assert_eq!(plain.score_db, profile_root.join("judges/plain/score.db"));
     }
 

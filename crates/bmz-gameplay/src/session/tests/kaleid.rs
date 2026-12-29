@@ -19,6 +19,29 @@ fn free_zone_replaces_inner_judgements_with_one_score_and_display_event() {
 }
 
 #[test]
+fn free_zone_press_and_settlement_do_not_feed_timing_auto_adjust() {
+    let chart = imported("#001SF:01\n#00116:01000000");
+    let zone = &chart.metadata.free_zones[0];
+    let inner = chart.note_by_id(zone.inner_notes[0]).unwrap();
+    let inner_id = inner.id;
+    let zone_id = zone.note_id;
+    let press = InputEvent { lane: inner.lane, ..human_press(TimeUs(inner.time.0 + 2_000)) };
+    let end_press = InputEvent { lane: zone.lane, ..human_press(zone.end_time) };
+    let mut session = session_with_autoplay(chart);
+    session.autoplay = None;
+    let empty = Some(InputOffsetAutoAdjustState::default());
+    session.input_offset_auto_adjust = empty;
+
+    process_session_input(&mut session, press);
+    assert_eq!(session.judge.core.judged_notes.get(&inner_id), Some(&Judge::PGreat));
+    assert_eq!(session.input_offset_auto_adjust, empty);
+
+    let events = process_session_input(&mut session, end_press);
+    assert!(events.iter().any(|event| event.note_id == Some(zone_id) && event.affects_score));
+    assert_eq!(session.input_offset_auto_adjust, empty);
+}
+
+#[test]
 fn free_zone_waits_for_normal_ln_moved_to_another_lane() {
     let mut chart = imported("#LNMODE 1\n#LNOBJ ZZ\n#001SF:01\n#00116:0100ZZ00");
     let zone = &chart.metadata.free_zones[0];
@@ -45,14 +68,14 @@ fn free_zone_waits_for_normal_ln_moved_to_another_lane() {
     session.conditional.pending_inputs.push(human_press(start));
     let mut audio = ScheduledSoundQueue::new();
     advance(&mut session, zone_end.0, &mut audio);
-    assert_eq!(session.judge.judged_notes.get(&start_id), Some(&Judge::PGreat));
+    assert_eq!(session.judge.core.judged_notes.get(&start_id), Some(&Judge::PGreat));
     assert!(!session.result_judgements.contains_key(&zone_id));
     assert_eq!(session.score.past_notes, 0);
 
     let release = TimeUs(2_550_000);
     session.conditional.pending_inputs.push(human_release(release));
     advance(&mut session, release.0, &mut audio);
-    assert_eq!(session.judge.judged_notes.get(&start_id), Some(&Judge::Bad));
+    assert_eq!(session.judge.core.judged_notes.get(&start_id), Some(&Judge::Bad));
     assert_eq!(session.result_judgements[&zone_id].judge, Judge::Good);
     assert_eq!(session.score.past_notes, 1);
     assert_eq!(session.score.ex_score(), 0);

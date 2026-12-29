@@ -52,7 +52,7 @@ pub(in crate::app) fn select_option_panel_sound_for_scene_transition(
 pub(in crate::app) fn transition_select_option_panel(
     current_panel: &mut u8,
     on_started_at: &mut Instant,
-    off_started_at: &mut [Option<Instant>; 6],
+    off_started_at: &mut [Option<Instant>; 7],
     exit_hold_started_at: &mut Option<Instant>,
     next_panel: u8,
     now: Instant,
@@ -61,11 +61,15 @@ pub(in crate::app) fn transition_select_option_panel(
         return false;
     }
     *exit_hold_started_at = None;
-    if let Some(index) = current_panel.checked_sub(1).filter(|index| *index < 6) {
-        off_started_at[index as usize] = Some(now);
+    if let Some(off) =
+        current_panel.checked_sub(1).and_then(|i| off_started_at.get_mut(usize::from(i)))
+    {
+        *off = Some(now);
     }
-    if let Some(index) = next_panel.checked_sub(1).filter(|index| *index < 6) {
-        off_started_at[index as usize] = None;
+    if let Some(off) =
+        next_panel.checked_sub(1).and_then(|i| off_started_at.get_mut(usize::from(i)))
+    {
+        *off = None;
     }
     *current_panel = next_panel;
     *on_started_at = now;
@@ -285,19 +289,17 @@ pub(in crate::app) fn select_hold_control_released(
 }
 
 pub(in crate::app) fn skin_logical_input_snapshot_from_resolved(
-    pressed: impl IntoIterator<Item = ResolvedControl>,
-    keyboard_keys: impl IntoIterator<Item = impl AsRef<str>>,
+    pressed: impl IntoIterator<Item = (ResolvedControl, ResolvedControl)>,
+    keyboard: bmz_skin::LuaKeyboardState,
 ) -> SkinLogicalInputSnapshot {
     let mut held = [false; bmz_render::skin::SKIN_BMZ_INPUT_COUNT];
-    for control in pressed {
-        match control.e_action() {
-            Some(InputActionConfig::E1) => held[0] = true,
-            Some(InputActionConfig::E2) => held[1] = true,
-            Some(InputActionConfig::E3) => held[2] = true,
-            Some(InputActionConfig::E4) => held[3] = true,
-            _ => {}
+    let mut lua_input = bmz_skin::SkinLuaInput::default();
+    for (scene, assigned) in pressed {
+        assigned.add_held_lua_input(&mut lua_input);
+        if let Some(index) = scene.e_action().and_then(crate::app::input_resolve::e_action_index) {
+            held[index] = true;
         }
-        match control.standard() {
+        match scene.standard() {
             Some(StandardKey::ArrowLeft) => held[4] = true,
             Some(StandardKey::ArrowRight) => held[5] = true,
             Some(StandardKey::ArrowUp) => held[6] = true,
@@ -305,10 +307,7 @@ pub(in crate::app) fn skin_logical_input_snapshot_from_resolved(
             _ => {}
         }
     }
-    // スキンの libGDX キー状態はキーボードだけを対象にする。
-    let keys: Vec<String> = keyboard_keys.into_iter().map(|key| key.as_ref().to_string()).collect();
-    let keyboard = bmz_skin::lua_keyboard_state(keys.iter().map(String::as_str));
-    SkinLogicalInputSnapshot { held, keyboard, ..Default::default() }
+    SkinLogicalInputSnapshot { held, keyboard, lua_input, ..Default::default() }
 }
 
 pub(in crate::app) fn apply_skin_logical_input_to_scene(
@@ -367,6 +366,12 @@ pub(in crate::app) fn play_e1_held_after_input(
                     && is_e1(*held_device, held_control)
             }),
     )
+}
+
+pub(in crate::app) fn session_uses_playback_rate_keys(
+    session: &crate::gameplay_runtime::PlaySessionObservation,
+) -> bool {
+    session.autoplay.as_ref().is_some_and(|auto| auto.is_full()) || session.replay_player.is_some()
 }
 
 #[cfg(test)]
@@ -577,7 +582,7 @@ pub(in crate::app) struct QuickRetryEndingFacts {
     pub(in crate::app) autoplay: bool,
     pub(in crate::app) viewer: bool,
     pub(in crate::app) autoplay_folder: bool,
-    /// The aborted attempt was a replay playback (only meaningful with `pre_start_abort`).
+    /// The failed or aborted attempt was a replay playback.
     pub(in crate::app) replay: bool,
 }
 
@@ -596,13 +601,13 @@ pub(in crate::app) enum QuickRetryEnding {
 pub(in crate::app) const fn quick_retry_ending(
     facts: QuickRetryEndingFacts,
 ) -> Option<QuickRetryEnding> {
-    if facts.course || facts.practice || facts.autoplay {
+    if facts.course || facts.practice || facts.autoplay || facts.replay {
         return None;
     }
     if facts.failed {
         return Some(QuickRetryEnding::Failed);
     }
-    if facts.pre_start_abort && !facts.viewer && !facts.autoplay_folder && !facts.replay {
+    if facts.pre_start_abort && !facts.viewer && !facts.autoplay_folder {
         return Some(QuickRetryEnding::PreStartAbort);
     }
     None
@@ -657,17 +662,87 @@ pub(in crate::app) fn apply_retry_arrange(
     mode: ResultRetryMode,
 ) {
     if mode == ResultRetryMode::SameArrange {
-        apply_arrange_override(options, applied);
+        apply_same_arrange_retry(options, applied);
         return;
     }
-    options.key_mode_conversion = applied.key_mode_conversion;
-    options.seven_to_nine_pattern = applied.seven_to_nine_pattern;
-    options.seven_to_nine_type = applied.seven_to_nine_type;
-    options.seven_to_nine_rule_mode = applied.seven_to_nine_rule_mode;
+    copy_requested_conversion(options, applied);
+    options.beatoraja_replay_layout = applied.beatoraja_replay_layout;
     options.score_save_disabled |= applied.score_persistence_disabled();
     options.arrange = applied.arrange;
-    options.arrange_2p = applied.arrange_2p;
-    options.double_option = applied.double_option;
+    if applied.arranges_second_side() {
+        options.arrange_2p = applied.arrange_2p;
+    }
+    copy_requested_double_option(options, applied);
+    options.arrange_pattern = None;
+}
+
+/// SameArrange: the arrangement of the play, prepared with the key options it asked for.
+pub(in crate::app) fn apply_same_arrange_retry(
+    options: &mut PlayStartOptions,
+    applied: &AppliedArrange,
+) {
+    apply_arrange_override(options, applied);
+    copy_requested_conversion(options, applied);
+    copy_requested_double_option(options, applied);
+}
+
+/// Keep the original session if switching to practice or battle would make the
+/// recorded OpenLR2 placement impossible to reproduce on a manual retry.
+pub(in crate::app) fn keep_session_of_openlr2_placement(
+    options: &mut PlayStartOptions,
+    applied: &AppliedArrange,
+    played: SessionMode,
+) {
+    use crate::screens::play_session::SRandomScheme::OpenLr2V1;
+    let placed =
+        applied.s_random_scheme == OpenLr2V1 || applied.s_random_scheme_2p == Some(OpenLr2V1);
+    let blocked = options.session_mode.is_practice()
+        || (options.session_mode.is_battle() && options.battle_target.is_none());
+    if placed && blocked {
+        options.session_mode = played;
+        options.autoplay = played.primary_autoplay();
+    }
+}
+
+/// The key options the play asked for. An imported beatoraja layout is played as it was applied.
+fn requested_keys(
+    applied: &AppliedArrange,
+) -> Option<crate::screens::play_session::RequestedKeyOptions> {
+    applied.requested_keys.filter(|_| applied.beatoraja_replay_layout.is_none())
+}
+
+fn copy_requested_conversion(options: &mut PlayStartOptions, applied: &AppliedArrange) {
+    if let Some(requested) = requested_keys(applied) {
+        options.key_mode_conversion = requested.key_mode_conversion;
+        options.seven_to_nine_pattern = requested.seven_to_nine_pattern;
+        options.seven_to_nine_type = requested.seven_to_nine_type;
+        options.seven_to_nine_rule_mode = requested.seven_to_nine_rule_mode;
+    } else {
+        options.key_mode_conversion = applied.key_mode_conversion;
+        options.seven_to_nine_pattern = applied.seven_to_nine_pattern;
+        options.seven_to_nine_type = applied.seven_to_nine_type;
+        options.seven_to_nine_rule_mode = applied.seven_to_nine_rule_mode;
+    }
+}
+
+fn copy_requested_double_option(options: &mut PlayStartOptions, applied: &AppliedArrange) {
+    options.double_option =
+        requested_keys(applied).map_or(applied.double_option, |requested| requested.double_option);
+}
+
+/// DifferentArrange from the result screen: the options of the selection, with the 1P option and
+/// the conversion of the finished play.
+pub(in crate::app) fn apply_result_retry_different_arrange(
+    options: &mut PlayStartOptions,
+    applied: &AppliedArrange,
+) {
+    if applied.beatoraja_replay_layout.is_some() {
+        apply_retry_arrange(options, applied, ResultRetryMode::DifferentArrange);
+        return;
+    }
+    copy_requested_conversion(options, applied);
+    options.score_save_disabled |= applied.score_persistence_disabled();
+    options.arrange = applied.arrange;
     options.arrange_pattern = None;
 }
 

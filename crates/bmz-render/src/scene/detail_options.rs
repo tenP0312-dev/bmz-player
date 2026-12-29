@@ -147,12 +147,14 @@ pub fn menu_predicate(
 
 fn slot(id: i32) -> Option<(usize, i32)> {
     use bmz_skin_document::*;
-    (SKIN_DETAIL_OPTIONS_ROW_BASE..=SKIN_DETAIL_OPTIONS_ROW_LAST).contains(&id).then(|| {
-        (
-            ((id - SKIN_DETAIL_OPTIONS_ROW_BASE) / SKIN_DETAIL_OPTIONS_ROW_STRIDE) as usize,
-            (id - SKIN_DETAIL_OPTIONS_ROW_BASE) % SKIN_DETAIL_OPTIONS_ROW_STRIDE,
-        )
-    })
+    if !(SKIN_DETAIL_OPTIONS_ROW_BASE..=SKIN_DETAIL_OPTIONS_ROW_LAST).contains(&id) {
+        return None;
+    }
+    let offset = id - SKIN_DETAIL_OPTIONS_ROW_BASE;
+    Some((
+        (offset / SKIN_DETAIL_OPTIONS_ROW_STRIDE) as usize,
+        offset % SKIN_DETAIL_OPTIONS_ROW_STRIDE,
+    ))
 }
 
 pub fn number(id: i32, panel: Option<&DetailOptionsSnapshot>) -> Option<i64> {
@@ -249,6 +251,7 @@ pub fn detail_options_category_caption(category_id: i64) -> &'static str {
         5 => "ASSIST / MODIFIER",
         6 => "BGA",
         7 => "JUDGE",
+        8 => "SCORE / IR",
         _ => "",
     }
 }

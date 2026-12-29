@@ -1,146 +1,380 @@
-//! IR 設定の「BMS-IR Arena」パネル。
-//!
-//! 「Arena を開く」を押したときだけ Arena が動き出し、「閉じる」で止まります。
-//! feature `arena` が OFF のビルドでは、何も描かない。
+//! The arena page of the BMZ menu. It only shows what the app gives it and reports what was
+//! asked for.
 
-use super::*;
+use bmz_arena_client::RelayUrlError;
+use bmz_arena_proto::{PickMode, Scene};
 
-#[cfg(feature = "arena")]
-pub(super) fn build_arena_section(
+use super::widgets;
+use crate::i18n::{FluentArgs, Localizer};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ArenaHealth {
+    #[default]
+    Unknown,
+    Checking,
+    Ok,
+    Failed,
+}
+
+#[derive(Debug, Clone)]
+pub struct ArenaUiView {
+    /// The address of the development relay, or why it is not used.
+    pub relay: Result<String, RelayUrlError>,
+    pub health: ArenaHealth,
+    /// A room can be made or joined: the app is on the song select.
+    pub can_enter: bool,
+    /// The i18n key of why the last entry or room ended.
+    pub notice: Option<&'static str>,
+    pub room: ArenaRoomView,
+}
+
+#[derive(Debug, Clone)]
+pub enum ArenaRoomView {
+    Idle,
+    Connecting,
+    Joined(Box<ArenaJoinedView>),
+}
+
+#[derive(Debug, Clone)]
+pub struct ArenaJoinedView {
+    pub room_id: String,
+    pub is_host: bool,
+    /// `Some` while the connection is lost.
+    pub reconnect_seconds_left: Option<u64>,
+    pub seats: Vec<ArenaSeatView>,
+    pub round: u32,
+    pub rounds: u32,
+    pub pick: PickMode,
+    /// The i18n key of why the room cannot be left now.
+    pub leave_blocked: Option<&'static str>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ArenaSeatView {
+    pub name: String,
+    pub is_you: bool,
+    pub is_host: bool,
+    pub is_picker: bool,
+    pub connected: bool,
+    pub scene: Scene,
+    /// FREQ, key mode conversion and assists in full; empty without any.
+    pub options: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArenaUiAction {
+    Create { host_picks: bool, rounds: u32 },
+    Join { room: String },
+    CancelEntry,
+    Leave,
+    DismissNotice,
+    CheckHealth,
+}
+
+/// What the page keeps between frames.
+pub struct ArenaPanelState {
+    pub(super) room_input: String,
+    pub(super) host_picks: bool,
+    pub(super) rounds: u32,
+    pub(super) confirm_leave: bool,
+}
+
+impl Default for ArenaPanelState {
+    fn default() -> Self {
+        Self { room_input: String::new(), host_picks: false, rounds: 3, confirm_leave: false }
+    }
+}
+
+pub(super) fn build_arena_page(
     ui: &mut egui::Ui,
-    arena: &mut crate::arena::ArenaSlot,
-    profile: &ProfileConfig,
-    profile_root: &std::path::Path,
+    state: &mut ArenaPanelState,
+    view: &ArenaUiView,
     text: Localizer,
+    actions: &mut Vec<ArenaUiAction>,
 ) {
-    use crate::arena::OpenError;
-    use bmz_arena::{ConnectionStatus, DisconnectReason, RefusalKind};
-
-    SettingsSection::new(SettingsPage::Ir, tr!(text, "arena-title"))
-        .info(tr!(text, "arena-title"), "arena-help")
-        .scope(tr!(text, "settings-scope-profile"))
-        .id_salt("profile_arena")
-        .show(
-        ui,
-        |ui| {
-            ui.label(tr!(text, "arena-help"));
-            let Some(panel) = arena.panel() else {
-                // 閉じている。ログインの読み込みも接続も、ボタンを押すまで起こらない。
-                if ui.button(tr!(text, "arena-open")).clicked() {
-                    let _ = arena.open(profile_root, &profile.id, profile.play.rule_mode);
-                }
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(tr!(text, "arena-status"));
-                    match arena.last_error() {
-                        None => {
-                            ui.label(tr!(text, "arena-status-closed"));
-                        }
-                        Some(error) => {
-                            let message = match error {
-                                OpenError::NoCredentials => tr!(text, "arena-status-no-credentials"),
-                                OpenError::UnsupportedRule => {
-                                    tr!(text, "arena-status-unsupported-rule")
-                                }
-                                OpenError::EndpointRefused => {
-                                    tr!(text, "arena-open-endpoint-refused")
-                                }
-                                OpenError::StartFailed => tr!(text, "arena-open-start-failed"),
-                            };
-                            ui.colored_label(egui::Color32::from_rgb(0xe0, 0x8a, 0x2e), message);
-                        }
-                    }
-                });
-                return;
-            };
-
-            if ui.button(tr!(text, "arena-close")).clicked() {
-                arena.close();
-                return;
+    if !matches!(view.room, ArenaRoomView::Joined(_)) {
+        state.confirm_leave = false;
+    }
+    if let Some(notice) = view.notice {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(egui::Color32::YELLOW, text.text(notice));
+            if ui.button(text.text("arena-close")).clicked() {
+                actions.push(ArenaUiAction::DismissNotice);
             }
-            let (status_text, is_problem) = match panel.status {
-                ConnectionStatus::Connecting => (tr!(text, "arena-status-connecting"), false),
-                ConnectionStatus::Connected => (tr!(text, "arena-status-connected"), false),
-                ConnectionStatus::Reconnecting => {
-                    let seconds = panel
-                        .retry_at_unix
-                        .map(|at| (at - unix_now()).max(0.0).ceil() as u64)
-                        .unwrap_or(0);
-                    let reason = match panel.last_disconnect {
-                        Some(DisconnectReason::IdleTimeout) => tr!(text, "arena-reason-idle"),
-                        _ => tr!(text, "arena-reason-lost"),
-                    };
-                    (
-                        tr!(text, "arena-status-reconnecting", "seconds" => seconds, "reason" => reason),
-                        true,
-                    )
-                }
-                ConnectionStatus::Refused(RefusalKind::UpdateRequired) => {
-                    (tr!(text, "arena-status-refused-update"), true)
-                }
-                ConnectionStatus::Refused(RefusalKind::AuthenticationFailed) => {
-                    (tr!(text, "arena-status-refused-auth"), true)
-                }
-                ConnectionStatus::Refused(RefusalKind::FlavorConflict) => {
-                    (tr!(text, "arena-status-refused-conflict"), true)
-                }
-                ConnectionStatus::Replaced => (tr!(text, "arena-status-replaced"), true),
-            };
-            ui.horizontal_wrapped(|ui| {
-                ui.label(tr!(text, "arena-status"));
-                if is_problem {
-                    ui.colored_label(egui::Color32::from_rgb(0xe0, 0x8a, 0x2e), status_text);
-                } else {
-                    ui.label(status_text);
+        });
+        ui.separator();
+    }
+    let address = match &view.relay {
+        Ok(address) => address,
+        Err(RelayUrlError::NotLoopback) => {
+            ui.label(text.text("arena-relay-not-local"));
+            return;
+        }
+        Err(RelayUrlError::Invalid) => {
+            ui.label(text.text("arena-relay-invalid"));
+            return;
+        }
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(text.text("arena-relay-label"));
+        ui.monospace(address);
+    });
+    match &view.room {
+        ArenaRoomView::Idle => build_entry(ui, state, view, text, actions),
+        ArenaRoomView::Connecting => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(text.text("arena-connecting"));
+                if ui.button(text.text("arena-cancel-entry")).clicked() {
+                    actions.push(ArenaUiAction::CancelEntry);
                 }
             });
-            if matches!(panel.status, ConnectionStatus::Refused(_) | ConnectionStatus::Replaced)
-                && ui.button(tr!(text, "arena-reconnect")).clicked()
-            {
-                arena.reconnect();
-            }
-            if let Some(notice) = &panel.notice {
-                ui.label(tr!(text, "arena-notice", "code" => notice.code.as_str()));
-            }
-            if panel.status == ConnectionStatus::Connected {
-                if let (Some(offset), Some(round_trip)) =
-                    (panel.clock_offset_secs, panel.round_trip_secs)
-                {
-                    ui.label(tr!(
-                        text,
-                        "arena-clock",
-                        "offset" => format!("{:+.0}", offset * 1000.0),
-                        "rtt" => format!("{:.0}", round_trip * 1000.0)
-                    ));
-                }
-                if let Some(player) = panel.player {
-                    if let Some(rating) = player.rating {
-                        ui.label(tr!(text, "arena-rating", "rating" => rating));
-                    }
-                    if let Some(matches) = player.matches_played {
-                        ui.label(tr!(text, "arena-matches-played", "count" => matches));
-                    }
-                }
-                if panel.active_match_id.is_some() {
-                    ui.label(tr!(text, "arena-active-match"));
-                }
-            }
-        },
-    );
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        ArenaRoomView::Joined(room) => build_room(ui, state, room, text, actions),
+    }
 }
 
-#[cfg(feature = "arena")]
-fn unix_now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
-}
-
-#[cfg(not(feature = "arena"))]
-pub(super) fn build_arena_section(
-    _ui: &mut egui::Ui,
-    _arena: &mut crate::arena::ArenaSlot,
-    _profile: &ProfileConfig,
-    _profile_root: &std::path::Path,
-    _text: Localizer,
+fn build_entry(
+    ui: &mut egui::Ui,
+    state: &mut ArenaPanelState,
+    view: &ArenaUiView,
+    text: Localizer,
+    actions: &mut Vec<ArenaUiAction>,
 ) {
+    if view.health == ArenaHealth::Unknown {
+        actions.push(ArenaUiAction::CheckHealth);
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(text.text(match view.health {
+            ArenaHealth::Unknown | ArenaHealth::Checking => "arena-health-checking",
+            ArenaHealth::Ok => "arena-health-ok",
+            ArenaHealth::Failed => "arena-health-failed",
+        }));
+        if view.health != ArenaHealth::Checking
+            && ui.button(text.text("arena-health-recheck")).clicked()
+        {
+            actions.push(ArenaUiAction::CheckHealth);
+        }
+    });
+    if !view.can_enter {
+        ui.label(text.text("arena-select-only"));
+    }
+    ui.add_enabled_ui(view.can_enter, |ui| {
+        ui.separator();
+        ui.strong(text.text("arena-create-heading"));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(text.text("arena-pick-label"));
+            ui.selectable_value(&mut state.host_picks, false, text.text("arena-pick-alternate"));
+            ui.selectable_value(&mut state.host_picks, true, text.text("arena-pick-host"));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(text.text("arena-rounds-label"));
+            ui.add(egui::DragValue::new(&mut state.rounds).range(0..=99));
+            ui.weak(text.text("arena-rounds-help"));
+        });
+        if ui.button(text.text("arena-create-button")).clicked() {
+            actions
+                .push(ArenaUiAction::Create { host_picks: state.host_picks, rounds: state.rounds });
+        }
+        ui.separator();
+        ui.strong(text.text("arena-join-heading"));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(text.text("arena-room-id"));
+            let input = ui.add(
+                egui::TextEdit::singleline(&mut state.room_input)
+                    .char_limit(64)
+                    .desired_width(240.0),
+            );
+            let entered =
+                input.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            let filled = !state.room_input.trim().is_empty();
+            let clicked =
+                ui.add_enabled(filled, egui::Button::new(text.text("arena-join-button"))).clicked();
+            if filled && (entered || clicked) {
+                actions.push(ArenaUiAction::Join { room: state.room_input.trim().to_string() });
+            }
+        });
+    });
+}
+
+fn build_room(
+    ui: &mut egui::Ui,
+    state: &mut ArenaPanelState,
+    room: &ArenaJoinedView,
+    text: Localizer,
+    actions: &mut Vec<ArenaUiAction>,
+) {
+    if let Some(seconds) = room.reconnect_seconds_left {
+        let mut args = FluentArgs::new();
+        args.set("seconds", seconds as i64);
+        ui.colored_label(egui::Color32::YELLOW, text.format("arena-reconnecting", &args));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(text.text("arena-room-id"));
+        ui.monospace(&room.room_id);
+        if ui.button(text.text("arena-copy")).clicked() {
+            ui.ctx().copy_text(room.room_id.clone());
+        }
+    });
+    let mut args = FluentArgs::new();
+    args.set("round", i64::from(room.round));
+    args.set("total", i64::from(room.rounds));
+    ui.label(
+        text.format(if room.rounds == 0 { "arena-round-unlimited" } else { "arena-round" }, &args),
+    );
+    ui.label(text.text(if room.pick == PickMode::Host {
+        "arena-pick-host"
+    } else {
+        "arena-pick-alternate"
+    }));
+    ui.separator();
+    ui.strong(text.text("arena-seats-heading"));
+    if room.seats.is_empty() {
+        ui.label(text.text("arena-line-waiting-state"));
+    }
+    for seat in &room.seats {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(&seat.name);
+            if seat.is_you {
+                ui.weak(text.text("arena-seat-you"));
+            }
+            if seat.is_host {
+                ui.weak(text.text("arena-seat-host"));
+            }
+            if seat.is_picker {
+                ui.weak(text.text("arena-seat-picker"));
+            }
+            ui.weak(text.text(if seat.connected {
+                "arena-seat-connected"
+            } else {
+                "arena-seat-disconnected"
+            }));
+            ui.weak(text.text(match seat.scene {
+                Scene::Select => "arena-scene-select",
+                Scene::Decide => "arena-scene-decide",
+                Scene::Play => "arena-scene-play",
+                Scene::Result => "arena-scene-result",
+                Scene::Other => "arena-scene-other",
+            }));
+            if !seat.options.is_empty() {
+                ui.weak(&seat.options);
+            }
+        });
+    }
+    ui.separator();
+    ui.label(text.text("arena-not-yet"));
+    if let Some(reason) = room.leave_blocked {
+        state.confirm_leave = false;
+        ui.add_enabled(false, egui::Button::new(text.text("arena-leave")));
+        ui.weak(text.text(reason));
+    } else if state.confirm_leave {
+        ui.label(text.text(if room.is_host {
+            "arena-leave-confirm-host"
+        } else {
+            "arena-leave-confirm-guest"
+        }));
+        ui.horizontal(|ui| {
+            let label = text.text("arena-leave-confirm-yes");
+            if ui.add(widgets::danger_button(ui, &label)).clicked() {
+                state.confirm_leave = false;
+                actions.push(ArenaUiAction::Leave);
+            }
+            if ui.button(text.text("arena-leave-confirm-no")).clicked() {
+                state.confirm_leave = false;
+            }
+        });
+    } else if ui.button(text.text("arena-leave")).clicked() {
+        state.confirm_leave = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::AppLocale;
+
+    fn joined(leave_blocked: Option<&'static str>) -> ArenaUiView {
+        ArenaUiView {
+            relay: Ok("http://127.0.0.1:8787".into()),
+            health: ArenaHealth::Ok,
+            can_enter: false,
+            notice: None,
+            room: ArenaRoomView::Joined(Box::new(ArenaJoinedView {
+                room_id: "ABCD2345".into(),
+                is_host: true,
+                reconnect_seconds_left: None,
+                seats: vec![],
+                round: 1,
+                rounds: 3,
+                pick: PickMode::Alternate,
+                leave_blocked,
+            })),
+        }
+    }
+
+    fn render(view: &ArenaUiView, state: &mut ArenaPanelState) -> (String, Vec<ArenaUiAction>) {
+        let ctx = egui::Context::default();
+        let mut actions = Vec::new();
+        let output = ctx.run_ui(Default::default(), |ui| {
+            build_arena_page(ui, state, view, Localizer::new(AppLocale::En), &mut actions);
+        });
+        let shown = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        (shown, actions)
+    }
+
+    #[test]
+    fn leaving_is_asked_again_and_says_that_the_room_of_a_host_closes() {
+        let text = Localizer::new(AppLocale::En);
+        let mut state = ArenaPanelState { confirm_leave: true, ..Default::default() };
+        let (shown, actions) = render(&joined(None), &mut state);
+        assert!(shown.contains(&text.text("arena-leave-confirm-host")), "{shown}");
+        assert!(actions.is_empty(), "nothing is left without the second click");
+        // A reason not to leave takes the confirmation away.
+        let (shown, _) = render(&joined(Some("arena-leave-refused")), &mut state);
+        assert!(shown.contains(&text.text("arena-leave-refused")), "{shown}");
+        assert!(!state.confirm_leave);
+    }
+
+    #[test]
+    fn the_row_of_a_seat_shows_its_settings_in_full() {
+        let mut view = joined(None);
+        let ArenaRoomView::Joined(room) = &mut view.room else { unreachable!() };
+        room.seats.push(ArenaSeatView {
+            name: "friend".into(),
+            is_you: false,
+            is_host: false,
+            is_picker: false,
+            connected: true,
+            scene: Scene::Select,
+            options: "FREQ +3, EXPAND JUDGE".into(),
+        });
+        let (shown, _) = render(&view, &mut Default::default());
+        assert!(shown.contains("FREQ +3, EXPAND JUDGE"), "{shown}");
+    }
+
+    #[test]
+    fn a_relay_that_is_not_on_this_computer_offers_no_room() {
+        let view = ArenaUiView {
+            relay: Err(RelayUrlError::NotLoopback),
+            health: ArenaHealth::Unknown,
+            can_enter: true,
+            notice: None,
+            room: ArenaRoomView::Idle,
+        };
+        let text = Localizer::new(AppLocale::En);
+        let (shown, actions) = render(&view, &mut Default::default());
+        assert!(shown.contains(&text.text("arena-relay-not-local")), "{shown}");
+        assert!(!shown.contains(&text.text("arena-create-button")));
+        assert!(actions.is_empty(), "the relay is not asked for its health either");
+    }
 }

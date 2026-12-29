@@ -48,6 +48,10 @@ pub(in crate::ui::profile_panel) fn build_profile_ui_section(
         {
             profile.ui.show_fps = *show_fps;
         }
+        if crate::ui::widgets::mouse_cursor_mode_editor(ui, &mut profile.ui.mouse_cursor_mode, text)
+        {
+            section.save_clicked = true;
+        }
     });
     section.text = text;
 }

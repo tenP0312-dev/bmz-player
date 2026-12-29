@@ -15,9 +15,9 @@ license.workspace = true
 # `--no-default-features --features pulseaudio` を使う。音声AutoはPulseAudio→ALSAを維持する。
 [features]
 default = ["arena", "asio", "pulseaudio", "pipewire", "experimental-coreaudio-ioproc"]
-# BMS-IR Arena（別 crate bmz-arena）。切ると Arena の依存・コード・UI をビルドから外す。
+# BMS-IR Arena（別 crate bmz-bmsir-arena）。切ると Arena の依存・コード・UI をビルドから外す。
 # 切ったビルドでは、Arena 用のスレッド・接続・メモリは一切できない。
-arena = ["dep:bmz-arena"]
+arena = ["dep:bmz-bmsir-arena"]
 asio = ["bmz-audio/asio"]
 pulseaudio = ["bmz-audio/pulseaudio"]
 pipewire = ["bmz-audio/pipewire"]
@@ -34,6 +34,9 @@ experimental-gameinput = []
 
 [dependencies]
 anyhow.workspace = true
+bmz-arena = { path = "../bmz-arena" }
+bmz-arena-client = { path = "../bmz-arena-client" }
+bmz-arena-proto = { path = "../bmz-arena-proto" }
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
@@ -66,7 +69,6 @@ rfd.workspace = true
 image.workspace = true
 arboard.workspace = true
 libc.workspace = true
-rpassword = "7.4"
 httpdate = "1"
 
 rayon.workspace = true
@@ -80,13 +82,14 @@ keyring.workspace = true
 getrandom.workspace = true
 uuid.workspace = true
 tempfile = "3"
+rpassword = "7.4"
 
 bmz-core = { path = "../bmz-core" }
 bmz-chart = { path = "../bmz-chart" }
 bmz-nonstop = { path = "../bmz-nonstop" }
 bmz-audio = { path = "../bmz-audio" }
 bmz-camera = { path = "../bmz-camera" }
-bmz-arena = { path = "../bmz-arena", optional = true }
+bmz-bmsir-arena = { path = "../bmz-bmsir-arena", optional = true }
 bmz-gameplay = { path = "../bmz-gameplay" }
 bmz-judge-plugin = { path = "../bmz-judge-plugin" }
 bmz-render = { path = "../bmz-render" }
@@ -99,11 +102,13 @@ semver = "1"
 
 [build-dependencies]
 cc = "1"
+toml = "0.8"
 winres = "0.1.12"
 
 [dev-dependencies]
 wat = "1"
 fluent-syntax.workspace = true
+log = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay-client-toolkit = { version = "0.20", default-features = false, features = ["calloop"] }

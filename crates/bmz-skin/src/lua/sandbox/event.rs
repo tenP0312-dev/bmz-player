@@ -152,10 +152,11 @@ pub(super) fn create_luajava_stub(lua: &Lua) -> mlua::Result<Value> {
     Ok(Value::Table(table))
 }
 
-pub(super) const RESULT_SELECT_ARROWS: u8 = 36;
-pub(super) const RESULT_PANEL: u8 = 37;
-pub(super) const RESULT_AVAILABLE: u8 = 38;
-pub(super) const RESULT_SCOPE: u8 = 39;
+// main_state uses operations 1..=45 in the shared runtime dispatcher.
+pub(super) const RESULT_SELECT_ARROWS: u8 = 46;
+pub(super) const RESULT_PANEL: u8 = 47;
+pub(super) const RESULT_AVAILABLE: u8 = 48;
+pub(super) const RESULT_SCOPE: u8 = 49;
 
 pub(super) fn install_result_api(lua: &Lua, bmz: &Table) -> mlua::Result<()> {
     let result = lua.create_table()?;
@@ -317,6 +318,14 @@ pub(super) fn create_timer_util_module(
                 .map_err(|_| mlua::Error::runtime("main_state probe lock poisoned"))?
                 .clean_runtime
             {
+                // The C timer wrapper hides the Lua predicate's upvalues.
+                // Keep the predicates only while building local panel bindings.
+                if let Some(mut observers) = lua.app_data_mut::<PanelObservers>() {
+                    if observers.0.len() >= LUA_MAX_TABLE_ENTRIES {
+                        return Err(mlua::Error::runtime("Lua observer limit"));
+                    }
+                    observers.0.push(observed.clone());
+                }
                 return create_observed_timer(lua, observed);
             }
             let values = probe_for_observe
@@ -327,7 +336,13 @@ pub(super) fn create_timer_util_module(
             let observe = specialized
                 .clone()
                 .or_else(|| infer_runtime_boolean_field_observe(lua, &observed, &probe_for_observe))
-                .or_else(|| infer_boolean_predicate(lua, &observed, &probe_for_observe, None));
+                .or_else(|| {
+                    let shape = CallbackShape::inspect(lua, &observed)?;
+                    if shape.needs_runtime() {
+                        return None;
+                    }
+                    infer_boolean_predicate(lua, &observed, &probe_for_observe, None)
+                });
             probe_for_observe
                 .lock()
                 .map_err(|_| mlua::Error::runtime("main_state probe lock poisoned"))?
@@ -336,6 +351,7 @@ pub(super) fn create_timer_util_module(
             let load_time_constant = specialized.is_none()
                 && observe.as_deref().is_some_and(is_constant_boolean_condition);
             let observe = observe.unwrap_or_else(|| "number(0) < 0".to_string());
+            let provisional = specialized.is_none() && !observe.contains("runtime_flag(");
             let timer_id = {
                 let mut probe = probe_for_observe
                     .lock()
@@ -361,6 +377,11 @@ pub(super) fn create_timer_util_module(
                     timer_id
                 }
             };
+            // The root and its sibling callbacks are available only after main().
+            // Recheck dependencies before allowing this provisional timer to be used.
+            if provisional {
+                remember_observer(lua, timer_id, &observed)?;
+            }
             let inner = create_observed_timer(lua, observed)?;
             let map: Table = lua.globals().get("bmz_timer_fn_map")?;
             map.set(inner.clone(), timer_id)?;

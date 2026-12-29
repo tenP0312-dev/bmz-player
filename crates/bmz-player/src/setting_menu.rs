@@ -1,6 +1,6 @@
 //! Items a select skin lists with `bmzSettingMenu`: options of the play skin and play
 //! settings. The skin decides the order and draws the names; this reads and changes values.
-use bmz_core::lane::KeyMode;
+use bmz_core::key_mode::InputKeyMode;
 use bmz_render::scene::SettingMenuRow;
 use bmz_render::scene::detail_options::DetailValueKind;
 
@@ -110,10 +110,7 @@ impl SettingMenuItem {
                 number_row(format_settings_value(p, item.setting), item.value(p))
             }
             Self::Detail(item) => {
-                let choices = (0..item.choices as usize)
-                    .map(|index| item.choice_label(index, text))
-                    .collect();
-                choice_row(choices, usize::try_from(item.value(p)).ok())
+                choice_row(item.choice_labels(p, text), usize::try_from(item.value(p)).ok())
             }
             Self::Setting(item) => {
                 let value = format_settings_value(p, item.entry);
@@ -154,7 +151,7 @@ pub fn choice_row(choices: Vec<String>, index: Option<usize>) -> SettingMenuRow 
 
 impl PlainSetting {
     /// Steps the value; numbers stop at their ends and choices wrap around.
-    pub fn adjust(self, p: &mut ProfileConfig, mode: KeyMode, direction: i32) -> bool {
+    pub fn adjust(self, p: &mut ProfileConfig, mode: InputKeyMode, direction: i32) -> bool {
         if self.mode_scoped {
             p.activate_play_mode(mode);
         }
@@ -183,10 +180,17 @@ mod tests {
             let item = SettingMenuItem::parse(&format!("play:{key}"));
             let mut p = ProfileConfig::new_default("test", "Test", 0);
             let first = item.setting_row(&p, &text);
+            // 使える IR が無い既定のプロファイルでは「未設定」だけで、変えられない。
+            if key == "primary-ir" {
+                assert_eq!(first.choices.len(), 1);
+                continue;
+            }
             assert!(first.editable && !first.label.is_empty(), "{key}: {first:?}");
             let mut step = |direction| match &item {
-                SettingMenuItem::Detail(item) => item.adjust(&mut p, Some(KeyMode::K7), direction),
-                SettingMenuItem::Setting(item) => item.adjust(&mut p, KeyMode::K7, direction),
+                SettingMenuItem::Detail(item) => {
+                    item.adjust(&mut p, Some(InputKeyMode::K7), direction)
+                }
+                SettingMenuItem::Setting(item) => item.adjust(&mut p, InputKeyMode::K7, direction),
                 _ => panic!("{key} is not known"),
             };
             if item.is_number() {
@@ -196,8 +200,8 @@ mod tests {
             let count = first.choices.len() as i64;
             for turn in 1..=count {
                 let changed = match &item {
-                    SettingMenuItem::Detail(item) => item.adjust(&mut p, Some(KeyMode::K7), 1),
-                    SettingMenuItem::Setting(item) => item.adjust(&mut p, KeyMode::K7, 1),
+                    SettingMenuItem::Detail(item) => item.adjust(&mut p, Some(InputKeyMode::K7), 1),
+                    SettingMenuItem::Setting(item) => item.adjust(&mut p, InputKeyMode::K7, 1),
                     _ => false,
                 };
                 let row = item.setting_row(&p, &text);

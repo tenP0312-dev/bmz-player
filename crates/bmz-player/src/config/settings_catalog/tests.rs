@@ -26,6 +26,11 @@ fn every_registry_entry_belongs_to_exactly_one_catalog_entry() {
             assert!(!seen.contains(&CatalogId::Profile(*id)), "legacy Assist must stay out");
             continue;
         }
+        // IR は BMS-IR だけなので、使う IR を選ぶ項目は設定画面に出さない（スキンの詳細設定にだけある）。
+        if *id == SettingsEntryId::PrimaryIr {
+            assert!(!seen.contains(&CatalogId::Profile(*id)));
+            continue;
+        }
         assert!(seen.contains(&CatalogId::Profile(*id)), "{id:?} is missing from the catalog");
     }
     for id in AppSettingsEntryId::ALL {
@@ -33,7 +38,7 @@ fn every_registry_entry_belongs_to_exactly_one_catalog_entry() {
     }
     assert_eq!(
         CATALOG.len(),
-        SettingsEntryId::ALL.len() - 1 + AppSettingsEntryId::ALL.len(),
+        SettingsEntryId::ALL.len() - 2 + AppSettingsEntryId::ALL.len(),
         "the catalog has an entry that is not in a registry"
     );
 }

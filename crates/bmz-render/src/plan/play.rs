@@ -1,5 +1,6 @@
 use super::*;
 use crate::snapshot::{VisibleMine, VisibleNote};
+use bmz_core::judge::{Judge, TimingSide};
 
 mod default;
 mod document;
@@ -31,10 +32,12 @@ fn lane_objects(snapshot: &RenderSnapshot, lane: Lane) -> impl Iterator<Item = L
     let mut potions = snapshot.visible_potions[index].iter().peekable();
     std::iter::from_fn(move || {
         let through = match notes.peek() {
-            Some(note) if note.kind != NoteVisualKind::Invisible => {
-                return notes.next().map(LaneObject::Note);
-            }
-            Some(hidden) => hidden.time,
+            Some(note) => match note.kind {
+                NoteVisualKind::Invisible => note.time,
+                // Press markers come after all chart objects, including coincident mines.
+                NoteVisualKind::ReplayInput(_) => TimeUs(i64::MAX),
+                _ => return notes.next().map(LaneObject::Note),
+            },
             None => TimeUs(i64::MAX),
         };
         if let Some(note) = mines.next_if(|mine| mine.time <= through) {
@@ -47,21 +50,23 @@ fn lane_objects(snapshot: &RenderSnapshot, lane: Lane) -> impl Iterator<Item = L
     })
 }
 
+fn replay_input_outline(judgement: Option<(Judge, TimingSide)>) -> Color {
+    match judgement {
+        Some((Judge::PGreat, _)) => Color::rgb(0.0, 1.0, 0.0),
+        Some((_, TimingSide::Fast)) => Color::rgb(0.0, 0.35, 1.0),
+        Some((_, TimingSide::Slow)) => Color::rgb(1.0, 0.0, 0.0),
+        None => Color::rgb(1.0, 1.0, 1.0),
+    }
+}
+
 fn play_judge_region_count(snapshot: &RenderSnapshot, skin: &SkinContext) -> usize {
     // Battle presentation keeps both players even when a normal SP skin is used.
     // Reserve the opponent's region independently of the skin's visible judges.
     // Ordinary DP may intentionally share one region and keeps the skin's layout.
-    if snapshot.opponent.is_some()
-        && matches!(
-            (snapshot.skin_attempt.source_key_mode, snapshot.key_mode),
-            (None | Some(KeyMode::K5), KeyMode::K10)
-                | (None | Some(KeyMode::K7), KeyMode::K14)
-                | (None | Some(KeyMode::K24), KeyMode::K48)
-        )
-    {
+    if snapshot.skin_attempt.keys.modes().is_some_and(|modes| modes.has_display_only_opponent()) {
         2
     } else {
-        skin.document().map(|document| document.judge_region_count()).unwrap_or(1)
+        skin.judge_region_count
     }
 }
 
@@ -77,7 +82,7 @@ pub(super) fn plan_play(
     if !has_document {
         push_fallback_bga_background(&mut commands, snapshot);
     }
-    let key_mode = snapshot.key_mode;
+    let key_mode = snapshot.layout_key_mode();
     let active_lanes = key_mode.active_lanes();
     let active_lane_count = active_lanes.len();
     let board = Rect { x: 0.18, y: 0.05, width: 0.64, height: 0.9 };
@@ -92,6 +97,9 @@ pub(super) fn plan_play(
     } else {
         dynamic_timers.start_input_elapsed_ms(play_elapsed_ms, skin_input_ms)
     };
+    if skin.has_lua_draw_runtime() {
+        dynamic_timers.enable_lua_key_log(key_mode, snapshot.play_elapsed_time.0);
+    }
     dynamic_timers.ingest_skin_events(
         skin.document(),
         &snapshot.skin_events,
@@ -101,6 +109,7 @@ pub(super) fn plan_play(
     let judge_region_count = play_judge_region_count(snapshot, skin);
     dynamic_timers.ingest_judge_lane_state(
         &snapshot.recent_judgements,
+        &snapshot.battle_ghost_lanes,
         key_mode,
         judge_region_count,
         snapshot.time.0,

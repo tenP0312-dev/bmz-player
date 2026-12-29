@@ -2,7 +2,9 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use bmz_chart::model::LongNoteMode;
-use bmz_core::lane::{KeyMode, LANE_COUNT, Lane};
+#[cfg(test)]
+use bmz_core::lane::KeyMode;
+use bmz_core::lane::{LANE_COUNT, Lane};
 use bmz_core::time::TimeUs;
 
 use crate::scene::{AppSceneSnapshot, SelectRowKind, SelectRowSnapshot, SelectSnapshot};
@@ -426,6 +428,17 @@ impl DrawPlan {
             }
             _ => Cow::Borrowed(""),
         };
+        // The room lines are drawn whatever the skin does with the system message, and the
+        // messages move below them.
+        for line in &overlay.arena_lines {
+            push_output_text(
+                &mut plan.commands,
+                line.as_str(),
+                Point { x: 0.015, y: message_top },
+                ARENA_LINE_TEXT,
+            );
+            message_top += ARENA_LINE_HEIGHT;
+        }
         push_scene_overlays(&mut plan.commands, overlay, message_top, message);
         plan
     }
@@ -459,6 +472,12 @@ const SYSTEM_MESSAGE_TEXT: TextStyle = TextStyle {
     shadow: None,
     gradient: None,
 };
+
+const ARENA_LINE_HEIGHT: f32 = 30.0 / 1080.0;
+
+/// One line each: a wrapped one would run into the next.
+const ARENA_LINE_TEXT: TextStyle =
+    TextStyle { max_width: 1.0, wrapping: false, ..SYSTEM_MESSAGE_TEXT };
 
 fn push_scene_overlays(
     commands: &mut Vec<DrawCommand>,

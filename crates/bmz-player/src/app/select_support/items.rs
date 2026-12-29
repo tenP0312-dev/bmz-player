@@ -155,8 +155,9 @@ fn load_items_for_stack_with_startup(
             }
             return Ok((items, mode_filter));
         }
-        let resolved = resolve_non_empty_mode_filter(&items, mode_filter);
-        apply_select_mode_filter(&mut items, resolved);
+        let rules = boot.profile_config.score_modes();
+        let resolved = resolve_non_empty_mode_filter(&items, mode_filter, rules);
+        apply_select_mode_filter(&mut items, resolved, rules);
         apply_select_difficulty_filter(&mut items, difficulty_filter);
         // Favorite chart and song detail loaders already attach flags for their public callers.
         let flags_loaded = stack.last().is_some_and(|p| {
@@ -247,7 +248,7 @@ fn build_select_items_for_stack_with_startup(
             boot.score_db,
             path,
             boot.profile_config.play.ln_mode_policy,
-            boot.profile_config.play.rule_mode,
+            boot.profile_config.score_modes(),
             Some(&active_song_roots),
         );
     }
@@ -276,7 +277,7 @@ fn build_select_items_for_stack_with_startup(
                 boot.library_db,
                 boot.score_db,
                 boot.profile_config.play.ln_mode_policy,
-                boot.profile_config.play.rule_mode,
+                boot.profile_config.score_modes(),
             )?;
             items.push(new_course_item_for_locale(boot.profile_config.ui.locale()));
             items.push(random_mix_item());
@@ -289,7 +290,7 @@ fn build_select_items_for_stack_with_startup(
                 boot.score_db,
                 course_id,
                 boot.profile_config.play.ln_mode_policy,
-                boot.profile_config.play.rule_mode,
+                boot.profile_config.score_modes(),
             )?
         }
         Some(path) if path == FAVORITE_ROOT_PATH => favorite_root_items(boot.collection_db)?,
@@ -298,7 +299,7 @@ fn build_select_items_for_stack_with_startup(
             boot.score_db,
             boot.collection_db,
             boot.profile_config.play.ln_mode_policy,
-            boot.profile_config.play.rule_mode,
+            boot.profile_config.score_modes(),
             &active_table_sources,
             Some(&active_song_roots),
             Some(&active_table_sources),
@@ -314,7 +315,7 @@ fn build_select_items_for_stack_with_startup(
                 boot.collection_db,
                 representative_sha256,
                 boot.profile_config.play.ln_mode_policy,
-                boot.profile_config.play.rule_mode,
+                boot.profile_config.score_modes(),
                 &active_table_sources,
                 Some(&active_song_roots),
                 Some(&active_table_sources),
@@ -327,7 +328,7 @@ fn build_select_items_for_stack_with_startup(
                     boot.score_db,
                     query,
                     boot.profile_config.play.ln_mode_policy,
-                    boot.profile_config.play.rule_mode,
+                    boot.profile_config.score_modes(),
                     &active_table_sources,
                     Some(&active_song_roots),
                     Some(&active_table_sources),
@@ -348,7 +349,7 @@ fn build_select_items_for_stack_with_startup(
                 boot.score_db,
                 folder,
                 boot.profile_config.play.ln_mode_policy,
-                boot.profile_config.play.rule_mode,
+                boot.profile_config.score_modes(),
                 &active_table_sources,
                 Some(&active_song_roots),
                 Some(&active_table_sources),
@@ -369,7 +370,7 @@ fn build_select_items_for_stack_with_startup(
                     boot.score_db,
                     source_url,
                     boot.profile_config.play.ln_mode_policy,
-                    boot.profile_config.play.rule_mode,
+                    boot.profile_config.score_modes(),
                 )?;
                 if boot.app_config.tables.hide_missing_charts {
                     retain_owned_table_items(&mut items);
@@ -386,7 +387,7 @@ fn build_select_items_for_stack_with_startup(
                     source_url,
                     level,
                     boot.profile_config.play.ln_mode_policy,
-                    boot.profile_config.play.rule_mode,
+                    boot.profile_config.score_modes(),
                 )?;
                 if boot.app_config.tables.hide_missing_charts {
                     retain_owned_table_items(&mut items);
@@ -400,7 +401,7 @@ fn build_select_items_for_stack_with_startup(
             boot.score_db,
             folder,
             boot.profile_config.play.ln_mode_policy,
-            boot.profile_config.play.rule_mode,
+            boot.profile_config.score_modes(),
             &active_table_sources,
             Some(&active_song_roots),
             Some(&active_table_sources),

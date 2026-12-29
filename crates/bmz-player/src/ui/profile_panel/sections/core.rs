@@ -4,6 +4,7 @@ use crate::config::profile_config::{
     MOUSE_SCRATCH_DISTANCE_MAX, MOUSE_SCRATCH_DISTANCE_MIN, MOUSE_SCRATCH_STOP_MS_MAX,
     MOUSE_SCRATCH_STOP_MS_MIN, MouseScratchMode, SelectInputModeConfig,
 };
+use crate::config::settings_registry::SettingsEntryId;
 
 pub(in crate::ui::profile_panel) fn build_profile_basic_section(
     ui: &mut egui::Ui,
@@ -148,27 +149,7 @@ pub(in crate::ui::profile_panel) fn build_profile_judge_section(
             tr!(text, "profile-judge-auto-adjust-restore"),
             SettingsEntryId::VisualOffsetAutoAdjustRestore,
         );
-        egui::ComboBox::new("profile_judge_algorithm", tr!(text, "profile-judge-algorithm"))
-            .selected_text(judge_algorithm_label(profile.judge.judge_algorithm))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut profile.judge.judge_algorithm,
-                    JudgeAlgorithmConfig::Combo,
-                    judge_algorithm_label(JudgeAlgorithmConfig::Combo),
-                );
-                ui.selectable_value(
-                    &mut profile.judge.judge_algorithm,
-                    JudgeAlgorithmConfig::Duration,
-                    judge_algorithm_label(JudgeAlgorithmConfig::Duration),
-                );
-                ui.selectable_value(
-                    &mut profile.judge.judge_algorithm,
-                    JudgeAlgorithmConfig::Lowest,
-                    judge_algorithm_label(JudgeAlgorithmConfig::Lowest),
-                );
-            })
-            .response
-            .info_entry(tr!(text, "profile-judge-algorithm"), SettingsEntryId::JudgeAlgorithm);
+        judge_algorithm_row(ui, profile, text);
         ui.horizontal_wrapped(|ui| {
             let label = tr!(text, "profile-fast-slow-mode");
             egui::ComboBox::new("profile_fast_slow_scope", &label)
@@ -490,4 +471,31 @@ pub(in crate::ui::profile_panel) fn build_profile_system_sound_section(
             }
             ui.label(tr!(text, "profile-system-sound-rescan-help"));
         });
+}
+
+/// 主ルールと比較ルールのどちらにLR2が含まれても、設定の直後に適用範囲を示す。
+fn judge_algorithm_row(ui: &mut egui::Ui, profile: &mut ProfileConfig, text: Localizer) {
+    let availability = SettingsEntryId::JudgeAlgorithm.availability(profile);
+    ui.add_enabled_ui(availability.is_available(), |ui| {
+        egui::ComboBox::new("profile_judge_algorithm", tr!(text, "profile-judge-algorithm"))
+            .selected_text(judge_algorithm_label(profile.judge.judge_algorithm))
+            .show_ui(ui, |ui| {
+                for value in [
+                    JudgeAlgorithmConfig::Combo,
+                    JudgeAlgorithmConfig::Duration,
+                    JudgeAlgorithmConfig::Lowest,
+                ] {
+                    ui.selectable_value(
+                        &mut profile.judge.judge_algorithm,
+                        value,
+                        judge_algorithm_label(value),
+                    );
+                }
+            })
+            .response
+            .info_entry(tr!(text, "profile-judge-algorithm"), SettingsEntryId::JudgeAlgorithm);
+    });
+    if let Some(key) = availability.message_key() {
+        ui.label(egui::RichText::new(text.text(key)).weak());
+    }
 }

@@ -13,6 +13,7 @@ use bmz_gameplay::input::{backend::*, binding::*, translator::*};
 use std::sync::atomic::AtomicI64;
 
 mod failure_audio;
+mod key_presses;
 mod result_settlement;
 mod rule_comparisons;
 
@@ -37,7 +38,7 @@ impl RuntimeProbe {
                 crate::screens::play_finish::play_result_from_session(session),
                 &session.replay_recorder.events,
                 &session.gauge,
-                &session.judge.lanes,
+                &session.judge.core.lanes,
                 details,
                 session.offsets,
                 &session.hit_error_ring,
@@ -77,7 +78,7 @@ fn chart() -> Arc<PlayableChart> {
         identity: bmz_chart::hash::compute_chart_identity(b"runtime-stall-seed-12345"),
         metadata: ChartMetadata {
             initial_bpm: 120.0,
-            key_mode: KeyMode::K7,
+            key_modes: bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K7),
             total: Some(160.0),
             ..Default::default()
         },
@@ -306,6 +307,111 @@ fn run_with_render_stall(stall_ms: u64) -> (String, u64) {
     run_mode_with_render_stall(stall_ms, 0)
 }
 
+fn client_with_pending_presses(count: usize) -> GameplayClient {
+    let mut session = prepared(SharedInputBackend::default());
+    session.pending_skin_events = (0..count as u64)
+        .map(|sequence| SkinRuntimeEvent {
+            sequence,
+            kind: bmz_gameplay::session::SkinRuntimeEventKind::Input(InputEvent {
+                lane: Lane::Key1,
+                kind: InputKind::Press,
+                time: TimeUs(0),
+                source: bmz_core::input::InputSource::Replay,
+                device_kind: Default::default(),
+                scratch_direction: None,
+            }),
+            press_judgement: None,
+        })
+        .collect();
+    session.next_skin_event_sequence = count as u64;
+    let render_config = config(&session, Arc::new(RuntimeProbe::default()));
+    let mut client = GameplayClient::new(session);
+    client.start(AudioEngineHandle::new(AudioEngine::new(1_000_000)), render_config).unwrap();
+    client
+}
+
+#[test]
+fn projected_skin_events_survive_a_second_poll_before_drawing() {
+    // The first poll can be a Viewer seek refresh. The ending may also poll
+    // again after the worker publishes a terminal frame, before any draw.
+    for count in [PRESENTATION_HISTORY_CAPACITY + 1, 1] {
+        let mut client = client_with_pending_presses(count);
+        wait_until(|| {
+            let frame = client.poll_with_play_elapsed(TimeUs(1000)).unwrap();
+            !frame.render_snapshot.skin_events.is_empty()
+        });
+        let first = client.latest_frame.clone().unwrap();
+        let pending = &first.render_snapshot.skin_events;
+        assert_eq!(pending.len(), count.min(PRESENTATION_HISTORY_CAPACITY));
+        assert_eq!(pending[0].sequence as usize, count - pending.len());
+        assert!(client.request_play_end(PlayEndRequest::ManualStop));
+        wait_until(|| {
+            client.poll_with_play_elapsed(TimeUs(2000)).unwrap().state == PlayState::Failed
+        });
+        let ending = &client.latest_frame.as_ref().unwrap().render_snapshot.skin_events;
+        assert_eq!(ending.len(), pending.len());
+        assert_eq!(ending, pending);
+        client.acknowledge_skin_events();
+        wait_until(|| {
+            let frame = client.poll_with_play_elapsed(TimeUs(3000)).unwrap();
+            frame.render_snapshot.skin_events.is_empty()
+        });
+    }
+}
+
+#[test]
+fn direct_skin_event_poll_consumes_without_a_render_loop() {
+    let mut client = client_with_pending_presses(1);
+    wait_until(|| !client.poll().unwrap().render_snapshot.skin_events.is_empty());
+    wait_until(|| client.poll().unwrap().render_snapshot.skin_events.is_empty());
+}
+
+#[test]
+fn replay_input_visibility_changes_on_the_running_worker_without_restarting_playback() {
+    use bmz_core::replay::ReplayEvent;
+    use bmz_gameplay::replay::ReplayPlayer;
+    use bmz_render::snapshot::NoteVisualKind;
+
+    let profile = crate::config::profile_config::ProfileConfig::new_default("test", "Test", 1);
+    let hit = ReplayEvent {
+        lane: Lane::Key1,
+        time: TimeUs(100_000),
+        kind: InputKind::Press,
+        applied_after: None,
+        device_kind: Default::default(),
+        scratch_direction: None,
+    };
+    let mut session = build_game_session_with_input_backend(
+        chart(),
+        &profile,
+        PlaySessionOptions {
+            replay_player: Some(ReplayPlayer::new(vec![hit])),
+            ..Default::default()
+        },
+        Box::new(SharedInputBackend::default()),
+    );
+    session.audio_clock =
+        AudioClock::with_position(1_000_000, 0, 0, Arc::new(AtomicU64::new(0)), true);
+    session.hispeed = 1.0;
+    let audio = AudioEngineHandle::new(AudioEngine::new(1_000_000));
+    let render_config = config(&session, Arc::new(RuntimeProbe::default()));
+    let mut client = GameplayClient::new(session);
+    client.start(audio, render_config).unwrap();
+    let generation = client.generation;
+    for visible in [false, true, false, true] {
+        assert!(client.edit(move |session| session.show_replay_inputs = visible));
+        wait_until(|| {
+            let Some(frame) = client.poll() else { return false };
+            let notes = &frame.render_snapshot.visible_notes[Lane::Key1.index()];
+            notes.iter().any(|n| n.kind == NoteVisualKind::Tap)
+                && notes.iter().any(|n| matches!(n.kind, NoteVisualKind::ReplayInput(Some(_))))
+                    == visible
+        });
+        assert_eq!(client.generation, generation);
+    }
+    client.shutdown();
+}
+
 #[test]
 fn hispeed_animation_duration_changes_reach_the_running_worker_without_restart() {
     let mut session = prepared(SharedInputBackend::default());
@@ -476,7 +582,10 @@ fn runtime_publishes_play_options_and_mode_from_the_first_frame() {
     use bmz_gameplay::rule::RuleMode;
     use bmz_render::snapshot::{SkinAttemptState, SkinBestScoreOptions};
 
-    let session = prepared(SharedInputBackend::default());
+    let mut native_dp = chart();
+    Arc::make_mut(&mut native_dp).metadata.key_modes =
+        bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K14);
+    let session = prepared_with_chart(SharedInputBackend::default(), native_dp);
     let audio = AudioEngineHandle::new(AudioEngine::new(1_000_000));
     let mut render_config = config(&session, Arc::new(RuntimeProbe::default()));
     let pattern = vec![0, 3, 1, 4, 2, 7, 5, 6];
@@ -488,15 +597,14 @@ fn runtime_publishes_play_options_and_mode_from_the_first_frame() {
             arrange_2p: 1,
             double_option: 1,
         }),
-        source_key_mode: Some(KeyMode::K14),
-        effective_key_mode: Some(KeyMode::K14),
-        seven_to_six: false,
-        seven_to_eight: false,
-        seven_to_nine_pattern: 2,
-        seven_to_nine_type: 1,
+        keys: bmz_render::snapshot::SkinKeyState::Resolved(bmz_render::snapshot::SkinPlayKeys {
+            modes: session.key_modes(),
+            flip: true,
+            seven_to_nine_pattern: 2,
+            seven_to_nine_type: 1,
+        }),
         source_ln_profile_bits: Some(0b11),
         session_mode_index: Some(1),
-        double_option_index: Some(1),
         hsfix_index: Some(3),
         gauge_auto_shift_index: Some(1),
         bottom_shiftable_gauge_index: Some(2),
@@ -860,7 +968,8 @@ fn renderer_turntables_follow_scene_time_through_ready_and_chart_start() {
     for key_mode in [KeyMode::K7, KeyMode::K14] {
         for rate in [50, 100, 200] {
             let mut session = prepared(SharedInputBackend::default());
-            Arc::make_mut(&mut session.chart).metadata.key_mode = key_mode;
+            Arc::make_mut(&mut session.chart).metadata.key_modes =
+                bmz_core::key_mode::PlayKeyModes::from_import(key_mode);
             session.audio_clock.chart_zero_time_us = -1_000_000;
             session.audio_clock.set_playback_rate_percent(rate);
             session.lane_scratch_angle_delta_ms[Lane::Scratch.index()] = 120;

@@ -10,40 +10,81 @@ pub(super) struct ExecutedLuaSkin {
 const LUA_PRACTICE_OPTION_ID: i32 = 1080;
 const LUA_PRACTICE_STATE_FIELD: &str = "isPractice";
 
-/// Synchronizes scene-stable beatoraja state with boolean fields exported by
-/// loaded Lua modules before their callbacks are compiled or registered.
-///
-/// Some skins keep Practice state in a shared module table instead of reading
-/// `main_state.option(1080)` in every draw callback.  BMZ exposes its own Lua
-/// API during load, so compatibility branches may intentionally leave that
-/// module field untouched.  Updating an existing boolean field keeps the
-/// convention usable without depending on a skin name, object ID, or inferred
-/// predicate shape.  Missing/non-boolean fields are never created or replaced.
-fn apply_lua_scene_boolean_state(
-    lua: &Lua,
-    runtime_state: &LuaLoadRuntimeState,
-    dependencies: Option<&Arc<Mutex<SkinLoadDependencies>>>,
-) -> Result<()> {
-    let Some(practice) = runtime_state.option_values.get(&LUA_PRACTICE_OPTION_ID).copied() else {
-        return Ok(());
-    };
-    let package: Table = lua.globals().get("package")?;
-    let loaded: Table = package.get("loaded")?;
-    let mut applied = false;
-    for entry in loaded.pairs::<Value, Value>() {
-        let (_, value) = entry?;
-        let Value::Table(module) = value else {
-            continue;
-        };
+/// Only present while the document or runtime VM constructs the skin. A
+/// require issued later by a callback must not reset the skin's own state.
+struct LoadingPractice {
+    enabled: bool,
+    dependencies: Option<Arc<Mutex<SkinLoadDependencies>>>,
+    scan_budget: TableBudget,
+}
+
+impl LoadingPractice {
+    fn sync_module(&self, module: &Table) -> mlua::Result<()> {
         if matches!(module.raw_get::<Value>(LUA_PRACTICE_STATE_FIELD)?, Value::Boolean(_)) {
-            module.raw_set(LUA_PRACTICE_STATE_FIELD, practice)?;
-            applied = true;
+            module.raw_set(LUA_PRACTICE_STATE_FIELD, self.enabled)?;
+            record_load_dependency_option(
+                self.dependencies.as_ref(),
+                LUA_PRACTICE_OPTION_ID,
+                self.enabled,
+            );
+        }
+        Ok(())
+    }
+
+    fn sync_loaded(&mut self, loaded: &Table) -> mlua::Result<()> {
+        // package.loaded and the number of layout factories are both
+        // controlled by the skin. Bound the total work across all scans.
+        for entry in loaded.pairs::<Value, Value>() {
+            self.scan_budget.consume(1, "package.loaded").map_err(mlua::Error::external)?;
+            if let (_, Value::Table(module)) = entry? {
+                self.sync_module(&module)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn sync_required_practice(
+    lua: &Lua,
+    loaded: &Table,
+    module: &Table,
+) -> mlua::Result<()> {
+    if let Some(mut practice) = lua.app_data_mut::<LoadingPractice>() {
+        // A layout can reset a shared module's default after requiring it.
+        // Restore the scene value before the caller invokes layout.main().
+        if matches!(module.raw_get::<Value>("main")?, Value::Function(_)) {
+            practice.sync_loaded(loaded)?;
+        } else {
+            practice.sync_module(module)?;
         }
     }
-    if applied {
-        record_load_dependency_option(dependencies, LUA_PRACTICE_OPTION_ID, practice);
-    }
     Ok(())
+}
+
+fn eval_skin_document(
+    lua: &Lua,
+    source: &str,
+    name: &str,
+    runtime_state: &LuaLoadRuntimeState,
+    dependencies: Option<&Arc<Mutex<SkinLoadDependencies>>>,
+) -> mlua::Result<Value> {
+    let Some(&enabled) = runtime_state.option_values.get(&LUA_PRACTICE_OPTION_ID) else {
+        return eval_skin_source(lua, source, name);
+    };
+    lua.set_app_data(LoadingPractice {
+        enabled,
+        dependencies: dependencies.cloned(),
+        scan_budget: TableBudget::default(),
+    });
+    let result = eval_skin_source(lua, source, name);
+    let mut practice = lua.remove_app_data::<LoadingPractice>().expect("installed for skin load");
+    let value = result?;
+    // Also cover modules initialized by main itself before inferring or
+    // registering draw callbacks that read the shared field at runtime.
+    let package: Table = lua.globals().get("package")?;
+    let loaded: Table = package.get("loaded")?;
+    practice.sync_loaded(&loaded)?;
+    Ok(value)
 }
 
 pub(super) fn execute_lua_skin(
@@ -72,8 +113,7 @@ pub(super) fn execute_lua_skin(
         path_context,
         options,
         None,
-        &BTreeMap::new(),
-        &BTreeMap::new(),
+        &SkinFileSelections::default(),
         &BTreeMap::new(),
         &LuaLoadRuntimeState { screen_size: runtime_state.screen_size, ..Default::default() },
         virtual_io_files,
@@ -88,7 +128,7 @@ pub(super) fn execute_lua_skin(
         .map_err(|_| anyhow!("lua header dependency tracker lock poisoned"))?
         .screen_size;
     header_instruction_budget.begin_inference();
-    let header_json = lua_value_to_json(
+    let mut header_json = lua_value_to_json(
         &header_lua,
         header,
         "$",
@@ -98,9 +138,10 @@ pub(super) fn execute_lua_skin(
         &header_instruction_budget,
         &mut table_budget,
     )?;
+    crate::normalize_lua_skin_numbers(&mut header_json);
+    let skin_numbers = skin_config_numbers_from_header(&header_json, runtime_state)?;
     let skin_options = skin_config_options_from_header(&header_json, options, &mut warnings);
     let skin_files = skin_files_from_header(path_context, &header_json, files);
-    let skin_named_files = skin_named_files_from_header(path_context, &header_json, files);
     let skin_offsets = skin_config_offsets_from_header(&header_json, runtime_state);
     let mut resolved_runtime_state = runtime_state.clone();
     // Build the same complete destination list in both VMs. Runtime callbacks
@@ -138,7 +179,6 @@ pub(super) fn execute_lua_skin(
         options,
         Some(&skin_options),
         &skin_files,
-        &skin_file_dependency_names_from_header(&header_json),
         &skin_offsets,
         &resolved_runtime_state,
         virtual_io_files,
@@ -146,8 +186,15 @@ pub(super) fn execute_lua_skin(
     )?;
     let skin_enabled_options = skin_config_enabled_options_from_header(&header_json, &skin_options);
     install_skin_config_enabled_options(&lua, &skin_enabled_options, Some(dependencies.clone()))?;
-    let value = eval_skin_source(&lua, &source, &input.to_string_lossy())
-        .with_context(|| format!("failed to execute lua skin: {}", input.display()))?;
+    install_skin_config_numbers(&lua, &skin_numbers)?;
+    let value = eval_skin_document(
+        &lua,
+        &source,
+        &input.to_string_lossy(),
+        &resolved_runtime_state,
+        Some(&dependencies),
+    )
+    .with_context(|| format!("failed to execute lua skin: {}", input.display()))?;
     let native_panel = value
         .as_table()
         .is_some_and(|t| t.raw_get::<Option<Table>>("resultPanel").ok().flatten().is_some());
@@ -158,7 +205,6 @@ pub(super) fn execute_lua_skin(
     // change it while simulating a different runtime state.
     let initial_result_panel =
         lua.globals().raw_get::<Value>("Expand_op").ok().and_then(lua_result_panel_value);
-    apply_lua_scene_boolean_state(&lua, &resolved_runtime_state, Some(&dependencies))?;
     let scene_audio_actions = {
         let mut probe =
             main_state_probe.lock().map_err(|_| anyhow!("main_state probe lock poisoned"))?;
@@ -173,6 +219,7 @@ pub(super) fn execute_lua_skin(
         actions
     };
     instruction_budget.begin_inference();
+    record_input_callbacks(&lua, &value, &main_state_probe)?;
     let root_value = value.clone();
     let mut json = lua_value_to_json(
         &lua,
@@ -184,11 +231,21 @@ pub(super) fn execute_lua_skin(
         &instruction_budget,
         &mut table_budget,
     )?;
-    let result_panel_default = initial_result_panel
-        .or_else(|| main_state_probe.lock().ok().and_then(|probe| probe.result_panel_default));
+    let local_panel_default = main_state_probe
+        .lock()
+        .map_err(|_| anyhow!("main_state probe lock poisoned"))?
+        .result_panel_default;
+    let result_panel_default = initial_result_panel.or(local_panel_default);
     record_static_skin_config_option_dependencies(&source, &skin_options, &dependencies);
 
     if let JsonValue::Object(ref mut root) = json {
+        // A skin may return only the generated objects on its second pass.
+        // Keep the same declarations for the settings UI as for the two VMs.
+        for field in std::iter::once("number").chain(bmz_skin_document::SKIN_LABEL_FIELDS) {
+            if let Some(value) = header_json.get_mut(field) {
+                root.insert(field.to_string(), value.take());
+            }
+        }
         postprocess_lua_skin_json(root, &mut warnings);
 
         if !native_panel && let Some(panel) = result_panel_default {
@@ -344,8 +401,8 @@ pub(super) fn execute_lua_skin(
             options,
             skin_config_options: &skin_options,
             skin_config_enabled_options: &skin_enabled_options,
+            skin_numbers: &skin_numbers,
             skin_files: &skin_files,
-            skin_file_dependency_names: &skin_file_dependency_names_from_header(&header_json),
             skin_offsets: &skin_offsets,
             runtime_state: if dead_point.is_some() {
                 &resolved_runtime_state
@@ -353,6 +410,7 @@ pub(super) fn execute_lua_skin(
                 runtime_state
             },
             virtual_io_files,
+            local_panel: !native_panel && local_panel_default.is_some(),
             runtime_callbacks: &runtime_callbacks,
             declarative_custom_event_ids: &declarative_custom_event_ids,
         }) {
@@ -368,6 +426,11 @@ pub(super) fn execute_lua_skin(
     };
     let mut dependencies =
         dependencies.lock().map_err(|_| anyhow!("lua dependency tracker lock poisoned"))?.clone();
+    // file_path is a regular Lua table, including pairs, next and rawget.
+    // Any declared key can affect the document, even a key currently missing.
+    dependencies.files = skin_files.declared;
+    dependencies.uses_raw_options = header_lua.app_data_ref::<source::RawOptionAccess>().is_some()
+        || lua.app_data_ref::<source::RawOptionAccess>().is_some();
     // A cached document cannot safely clone its sidecar VM. Keeping runtime
     // callback documents out of the document cache preserves registry/VM IDs.
     dependencies.opaque |= needs_runtime;
@@ -392,7 +455,7 @@ pub(super) fn execute_lua_skin(
     Ok(ExecutedLuaSkin {
         value: json,
         warnings,
-        files: skin_named_files,
+        files: skin_files.by_name,
         dependencies,
         lua_runtime,
         runtime_callbacks,
@@ -406,11 +469,12 @@ pub(super) struct LuaSkinRuntimeRequest<'a> {
     pub(super) options: &'a BTreeMap<String, String>,
     pub(super) skin_config_options: &'a BTreeMap<String, i64>,
     pub(super) skin_config_enabled_options: &'a [i64],
-    pub(super) skin_files: &'a BTreeMap<String, String>,
-    pub(super) skin_file_dependency_names: &'a BTreeMap<String, String>,
+    pub(super) skin_numbers: &'a BTreeMap<String, i32>,
+    pub(super) skin_files: &'a SkinFileSelections,
     pub(super) skin_offsets: &'a BTreeMap<String, LuaSkinOffsetValue>,
     pub(super) runtime_state: &'a LuaLoadRuntimeState,
     pub(super) virtual_io_files: &'a BTreeMap<String, String>,
+    pub(super) local_panel: bool,
     pub(super) runtime_callbacks: &'a [LuaRuntimeCallbackSpec],
     pub(super) declarative_custom_event_ids: &'a BTreeSet<i32>,
 }
@@ -423,12 +487,13 @@ pub(super) fn build_lua_skin_runtime(request: LuaSkinRuntimeRequest<'_>) -> Resu
         options,
         skin_config_options,
         skin_config_enabled_options,
+        skin_numbers,
         skin_files,
-        skin_file_dependency_names,
         skin_offsets,
         runtime_state,
         virtual_io_files,
         runtime_callbacks,
+        local_panel,
         declarative_custom_event_ids,
     } = request;
     let lua = Lua::new();
@@ -441,7 +506,6 @@ pub(super) fn build_lua_skin_runtime(request: LuaSkinRuntimeRequest<'_>) -> Resu
         options,
         Some(skin_config_options),
         skin_files,
-        skin_file_dependency_names,
         skin_offsets,
         runtime_state,
         virtual_io_files,
@@ -450,10 +514,13 @@ pub(super) fn build_lua_skin_runtime(request: LuaSkinRuntimeRequest<'_>) -> Resu
     runtime_probe.lock().map_err(|_| anyhow!("main_state probe lock poisoned"))?.clean_runtime =
         true;
     install_skin_config_enabled_options(&lua, skin_config_enabled_options, None)?;
+    install_skin_config_numbers(&lua, skin_numbers)?;
     let main_state_dispatch = install_runtime_main_state_dispatch(&lua)?;
-    let value = eval_skin_source(&lua, source, &input.to_string_lossy())
+    if local_panel {
+        lua.set_app_data(PanelObservers::default());
+    }
+    let value = eval_skin_document(&lua, source, &input.to_string_lossy(), runtime_state, None)
         .with_context(|| format!("failed to execute runtime Lua skin: {}", input.display()))?;
-    apply_lua_scene_boolean_state(&lua, runtime_state, None)?;
     // This `main` repeated the document load's writes; callbacks write for real.
     runtime_probe
         .lock()
@@ -533,6 +600,8 @@ pub(super) fn build_lua_skin_runtime(request: LuaSkinRuntimeRequest<'_>) -> Resu
             }
         }
     }
+    let custom_events = lua_custom_events_from_root(&value, declarative_custom_event_ids)
+        .with_context(|| format!("failed to read Lua customEvents: {}", input.display()))?;
     let result_panel_bindings = Arc::new(
         if value
             .as_table()
@@ -540,11 +609,9 @@ pub(super) fn build_lua_skin_runtime(request: LuaSkinRuntimeRequest<'_>) -> Resu
         {
             LuaResultPanelBindings::default()
         } else {
-            LuaResultPanelBindings::new(&lua, &callbacks)
+            LuaResultPanelBindings::new(&lua, &callbacks, &custom_events)?
         },
     );
-    let custom_events = lua_custom_events_from_root(&value, declarative_custom_event_ids)
-        .with_context(|| format!("failed to read Lua customEvents: {}", input.display()))?;
     let events = Arc::new(LuaRuntimeEvents::new(input, Some(path_context.clone()), custom_events));
     Ok(LuaSkinRuntime {
         lua,

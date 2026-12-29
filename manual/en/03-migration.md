@@ -50,11 +50,13 @@ Open Settings → **Songs & Tables** → **Import Scores**.
    | beatoraja | `player/<player name>/score.db` |
    | LR2oraja | `score.db` in the same place as beatoraja |
 
-2. In the list next to it, choose which software the file came from.
-3. In **Input device**, choose whether those scores were played on a keyboard or a controller.
+2. In the list next to it, choose which software the file came from. For LR2 files, choose LR2 or LR2oraja (the default) under **Destination rule**.
+3. In **Input device**, choose the device you used. For beatoraja and its variants, this choice applies to new records with no known device. Check the box below only if you also want to replace previously recorded devices.
 4. Press **Import**.
 
 The number of imported scores and the number that could not be imported are shown.
+If BMZ reports outdated chart data, rescan your library in **Settings → Library** and wait for the scan to finish before importing again.
+Key presses from beatoraja 0.9.0 are added to your BMZ totals. Importing the same data again does not count them twice.
 
 BMZ Player adds the play and clear counts for each chart and course in your LR2 or beatoraja score database to your BMZ plays. Import the same database again to refresh those counts without counting them twice.
 
@@ -72,17 +74,28 @@ Imported scores are saved under the rule that matches the original software:
 | Software | Saved under |
 | --- | --- |
 | beatoraja | beatoraja |
-| LR2, LR2oraja | LR2oraja |
+| LR2 | LR2 or LR2oraja |
+| LR2oraja | LR2oraja |
 | LR2oraja (DX Mode) | DX |
 
 If the scores do not appear on the song select screen, check that **Rule** in Settings → **Gameplay** matches the rule you imported into.
 See [Play options](05-play-options.md) for details about rules.
 
+### Delete imported scores
+
+Choose **All** or the rule you saved the scores under. Select **Delete imported scores…** and check the number of chart scores, course scores and best updates before confirming.
+
+**All** also removes imported totals, daily statistics and key counts. Your BMZ Player plays, replays, favorites and original files are kept. Deletion cannot be undone.
+
 ## 3. Import replays (beatoraja)
 
 You can also import beatoraja replays.
 In Settings → **Songs & Tables** → **Replay import**,
-select beatoraja's `player/<player name>` folder, its `replay` folder, or a single `.brd` file.
+select beatoraja's `player/<player name>` folder to import saved slots and the replay history from version 0.9.0.
+Select `replay` for slots only or `replaylog` for history only. You can also select a single `.brd` file.
+
+History is stored separately from slots. Click **Open replay history folder**, then open the month and day folders.
+Close settings and drop the `.bmzreplay` file you want to play on the song selection screen.
 
 ## 4. Move your skins
 
@@ -103,5 +116,5 @@ Set them up using "Set up keys and controllers" in [Setup](02-setup.md) and [Tim
 ### Main differences from LR2 and beatoraja
 
 - All settings are in the settings window opened with **F1**. There is no separate launcher.
-- There are five hi-speed modes. See [Play options](05-play-options.md) for which to choose if you want LR2 or beatoraja behavior.
+- There are six hi-speed modes. See [Play options](05-play-options.md) for which to choose if you want LR2 or beatoraja behavior.
 - You can choose whether to play long notes as LN, CN, or HCN. Scores are saved separately for each LN type.

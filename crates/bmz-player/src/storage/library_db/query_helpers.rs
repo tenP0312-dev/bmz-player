@@ -1,14 +1,25 @@
 use super::*;
+use bmz_chart::model::JudgeRankKind;
+
+fn rank_kind_name(kind: JudgeRankKind) -> &'static str {
+    match kind {
+        JudgeRankKind::BmsRank => "BmsRank",
+        JudgeRankKind::DefExRank => "DefExRank",
+        JudgeRankKind::BmsonJudgeRank => "BmsonJudgeRank",
+    }
+}
 
 /// Keep batched hash lookups below SQLite's historical 999-variable default.
 pub(super) const CHART_HASH_LOOKUP_BATCH_SIZE: usize = 500;
 pub(super) const CHART_ANALYSIS_LOOKUP_BATCH_SIZE: usize = 500;
 
-pub(super) fn charts_by_hash_column(
+pub(super) fn charts_by_hash_column<T>(
     conn: &Connection,
     column: &'static str,
     hashes: &[&str],
-) -> Result<HashMap<String, ChartListItem>> {
+    columns: &str,
+    map_row: impl Fn(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Result<HashMap<String, T>> {
     debug_assert!(matches!(column, "md5" | "sha256"));
     let mut map = HashMap::new();
     if hashes.is_empty() {
@@ -22,7 +33,7 @@ pub(super) fn charts_by_hash_column(
     for chunk in unique_hashes.chunks(CHART_HASH_LOOKUP_BATCH_SIZE) {
         let placeholders = std::iter::repeat_n("?", chunk.len()).collect::<Vec<_>>().join(", ");
         let sql = format!(
-            "SELECT {CHART_LIST_ITEM_COLUMNS_C}, latest.lookup_hash
+            "SELECT {columns}, latest.lookup_hash
              FROM charts c
              JOIN (
                  SELECT {column} AS lookup_hash, MAX(id) AS chart_id
@@ -33,7 +44,7 @@ pub(super) fn charts_by_hash_column(
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter().copied()), |row| {
-            Ok((row.get::<_, String>("lookup_hash")?, chart_list_item_from_row(row)?))
+            Ok((row.get::<_, String>("lookup_hash")?, map_row(row)?))
         })?;
         for row in rows {
             let (hash, chart) = row?;
@@ -82,7 +93,7 @@ pub(super) const CHART_LIST_ITEM_COLUMNS: &str = "
     has_bms_random,
     has_defined_hln,
     defined_hln_pairs,
-    kaleid_json";
+    kaleid_json, judge_rank_kind, lr2_rank, lr2_dsc";
 
 pub(super) const CHART_LIST_ITEM_COLUMNS_C: &str = "
     c.id,
@@ -123,7 +134,7 @@ pub(super) const CHART_LIST_ITEM_COLUMNS_C: &str = "
     c.has_bms_random,
     c.has_defined_hln,
     c.defined_hln_pairs,
-    c.kaleid_json";
+    c.kaleid_json, c.judge_rank_kind, c.lr2_rank, c.lr2_dsc";
 
 pub(super) fn chart_list_item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChartListItem> {
     let md5_hex: String = row.get(1)?;
@@ -155,6 +166,16 @@ pub(super) fn chart_list_item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Res
         has_long_notes: row.get(20)?,
         has_mines: row.get(21)?,
         judge_rank: row.get(22)?,
+        judge_rank_kind: match row.get_ref(39)? {
+            rusqlite::types::ValueRef::Text(b"BmsRank") => Some(JudgeRankKind::BmsRank),
+            rusqlite::types::ValueRef::Text(b"DefExRank") => Some(JudgeRankKind::DefExRank),
+            rusqlite::types::ValueRef::Text(b"BmsonJudgeRank") => {
+                Some(JudgeRankKind::BmsonJudgeRank)
+            }
+            _ => None,
+        },
+        lr2_rank: row.get(40)?,
+        lr2_dsc: row.get(41)?,
         ln_profile: ChartLnProfile {
             has_undefined_ln: row.get(23)?,
             has_defined_ln: row.get(24)?,
@@ -224,79 +245,88 @@ pub(super) fn upsert_chart_file(
     .map_err(Into::into)
 }
 
-pub(super) fn insert_chart(
+pub(super) fn write_chart(
     conn: &Connection,
+    chart_id: Option<i64>,
     source: &ChartImportSource<'_>,
     chart: &PreparedChartImport,
 ) -> Result<i64> {
+    // Generate both cached statements and their positional bindings from the
+    // same fields at compile time. Only UPDATE needs the trailing chart ID.
+    macro_rules! write_fields {
+        (@placeholder $column:ident) => { ", ?" };
+        ($first:ident => $head:expr, $($column:ident => $value:expr),+ $(,)?) => {{
+            if let Some(id) = chart_id {
+                const UPDATE: &str = concat!(
+                    "UPDATE charts SET ", stringify!($first), " = ?",
+                    $(", ", stringify!($column), " = ?",)+ " WHERE id = ?",
+                );
+                conn.prepare_cached(UPDATE)?.execute(params![$head, $($value,)+ id])?;
+                Ok(id)
+            } else {
+                const INSERT: &str = concat!(
+                    "INSERT INTO charts (", stringify!($first, $($column),+), ") VALUES (?",
+                    $(write_fields!(@placeholder $column),)+ ")",
+                );
+                conn.prepare_cached(INSERT)?.execute(params![$head, $($value),+])?;
+                Ok(conn.last_insert_rowid())
+            }
+        }};
+    }
+
     let stats = &chart.stats;
-    conn.prepare_cached(
-        "INSERT INTO charts (
-            sha256, md5, title, subtitle, artist, subartist, genre,
-            difficulty_name, play_level, mode, total_notes, initial_bpm,
-            min_bpm, max_bpm, length_ms, ln_type, has_bga, has_long_notes,
-            has_mines, folder_path, stage_file, preview_file,
-            banner_file, backbmp_file, judge_rank, gauge_total, bms_total,
-            has_undefined_ln, has_defined_ln, has_defined_cn, has_defined_hcn,
-            undefined_ln_pairs, defined_ln_pairs, defined_cn_pairs, defined_hcn_pairs,
-            has_bms_random, source_url, append_url, headers_json, import_version,
-            has_defined_hln, defined_hln_pairs, kaleid_json
-        ) VALUES (
-            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-            ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27,
-            ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43
-        )",
-    )?
-    .execute(params![
-        chart.sha256.as_str(),
-        chart.md5.as_str(),
-        chart.metadata.title.as_str(),
-        chart.metadata.subtitle.as_str(),
-        chart.metadata.artist.as_str(),
-        chart.metadata.subartist.as_str(),
-        chart.metadata.genre.as_str(),
-        chart.metadata.difficulty_name.as_str(),
-        chart.metadata.play_level.as_str(),
-        chart.metadata.key_mode.as_str(),
-        chart.total_notes,
-        chart.metadata.initial_bpm,
-        stats.min_bpm,
-        stats.max_bpm,
-        chart.length_ms,
-        stats.ln_type,
-        chart.metadata.has_bga,
-        stats.has_long_notes,
-        stats.has_mines,
-        folder_path(source.file_path),
-        chart.metadata.stage_file.as_str(),
-        source.preview_file,
-        chart.metadata.banner_file.as_str(),
-        chart.metadata.backbmp_file.as_str(),
-        chart.metadata.judge_rank,
-        gauge_total_for_key_mode(
-            chart.metadata.key_mode,
+    write_fields! {
+        sha256 => chart.sha256.as_str(),
+        md5 => chart.md5.as_str(),
+        title => chart.metadata.title.as_str(),
+        subtitle => chart.metadata.subtitle.as_str(),
+        artist => chart.metadata.artist.as_str(),
+        subartist => chart.metadata.subartist.as_str(),
+        genre => chart.metadata.genre.as_str(),
+        difficulty_name => chart.metadata.difficulty_name.as_str(),
+        play_level => chart.metadata.play_level.as_str(),
+        mode => chart.metadata.source_key_mode.as_str(),
+        total_notes => chart.total_notes,
+        initial_bpm => chart.metadata.initial_bpm,
+        min_bpm => stats.min_bpm,
+        max_bpm => stats.max_bpm,
+        length_ms => chart.length_ms,
+        ln_type => stats.ln_type,
+        has_bga => chart.metadata.has_bga,
+        has_long_notes => stats.has_long_notes,
+        has_mines => stats.has_mines,
+        folder_path => folder_path(source.file_path),
+        stage_file => chart.metadata.stage_file.as_str(),
+        preview_file => source.preview_file,
+        banner_file => chart.metadata.banner_file.as_str(),
+        backbmp_file => chart.metadata.backbmp_file.as_str(),
+        judge_rank => chart.metadata.judge_rank,
+        gauge_total => gauge_total_for_source(
+            chart.metadata.source_key_mode,
             chart.metadata.total,
             stats.ln_counts.canonical_total_notes(chart.total_notes),
         ),
-        chart_bms_total(chart.metadata.total),
-        stats.ln_profile.has_undefined_ln,
-        stats.ln_profile.has_defined_ln,
-        stats.ln_profile.has_defined_cn,
-        stats.ln_profile.has_defined_hcn,
-        stats.ln_counts.undefined_ln_pairs,
-        stats.ln_counts.defined_ln_pairs,
-        stats.ln_counts.defined_cn_pairs,
-        stats.ln_counts.defined_hcn_pairs,
-        chart.metadata.has_bms_random,
-        chart.metadata.source_url.as_str(),
-        chart.metadata.append_url.as_str(),
-        chart_headers_json(),
-        CHART_IMPORT_VERSION,
-        stats.ln_profile.has_defined_hln,
-        stats.ln_counts.defined_hln_pairs,
-        chart.kaleid_json.as_str(),
-    ])?;
-    Ok(conn.last_insert_rowid())
+        bms_total => chart_bms_total(chart.metadata.total),
+        has_undefined_ln => stats.ln_profile.has_undefined_ln,
+        has_defined_ln => stats.ln_profile.has_defined_ln,
+        has_defined_cn => stats.ln_profile.has_defined_cn,
+        has_defined_hcn => stats.ln_profile.has_defined_hcn,
+        undefined_ln_pairs => stats.ln_counts.undefined_ln_pairs,
+        defined_ln_pairs => stats.ln_counts.defined_ln_pairs,
+        defined_cn_pairs => stats.ln_counts.defined_cn_pairs,
+        defined_hcn_pairs => stats.ln_counts.defined_hcn_pairs,
+        has_bms_random => chart.metadata.has_bms_random,
+        source_url => chart.metadata.source_url.as_str(),
+        append_url => chart.metadata.append_url.as_str(),
+        headers_json => chart_headers_json(),
+        import_version => CHART_IMPORT_VERSION,
+        has_defined_hln => stats.ln_profile.has_defined_hln,
+        defined_hln_pairs => stats.ln_counts.defined_hln_pairs,
+        kaleid_json => chart.kaleid_json.as_str(),
+        judge_rank_kind => chart.metadata.judge_rank_kind.map(rank_kind_name),
+        lr2_rank => chart.metadata.lr2_rank,
+        lr2_dsc => chart.metadata.lr2_dsc,
+    }
 }
 
 pub(super) fn chart_headers_json() -> &'static str {
@@ -304,83 +334,6 @@ pub(super) fn chart_headers_json() -> &'static str {
     // persist the raw header map: some BMS channel identifiers use Base62 and
     // were historically mistaken for headers, retaining complete note lines.
     "{}"
-}
-
-pub(super) fn update_chart(
-    conn: &Connection,
-    chart_id: i64,
-    source: &ChartImportSource<'_>,
-    chart: &PreparedChartImport,
-) -> Result<()> {
-    let stats = &chart.stats;
-    conn.prepare_cached(
-        "UPDATE charts SET
-            sha256 = ?1, md5 = ?2, title = ?3, subtitle = ?4, artist = ?5,
-            subartist = ?6, genre = ?7, difficulty_name = ?8, play_level = ?9,
-            mode = ?10, total_notes = ?11, initial_bpm = ?12, min_bpm = ?13, max_bpm = ?14,
-            length_ms = ?15, ln_type = ?16, has_bga = ?17, has_long_notes = ?18,
-            has_mines = ?19, folder_path = ?20, stage_file = ?21, preview_file = ?22,
-            banner_file = ?23, backbmp_file = ?24, judge_rank = ?25, gauge_total = ?26,
-            bms_total = ?27, has_undefined_ln = ?28, has_defined_ln = ?29,
-            has_defined_cn = ?30, has_defined_hcn = ?31,
-            undefined_ln_pairs = ?32, defined_ln_pairs = ?33,
-            defined_cn_pairs = ?34, defined_hcn_pairs = ?35, has_bms_random = ?36,
-            source_url = ?37, append_url = ?38, headers_json = ?39,
-            import_version = ?40, has_defined_hln = ?41, defined_hln_pairs = ?42,
-            kaleid_json = ?43
-         WHERE id = ?44",
-    )?
-    .execute(params![
-        chart.sha256.as_str(),
-        chart.md5.as_str(),
-        chart.metadata.title.as_str(),
-        chart.metadata.subtitle.as_str(),
-        chart.metadata.artist.as_str(),
-        chart.metadata.subartist.as_str(),
-        chart.metadata.genre.as_str(),
-        chart.metadata.difficulty_name.as_str(),
-        chart.metadata.play_level.as_str(),
-        chart.metadata.key_mode.as_str(),
-        chart.total_notes,
-        chart.metadata.initial_bpm,
-        stats.min_bpm,
-        stats.max_bpm,
-        chart.length_ms,
-        stats.ln_type,
-        chart.metadata.has_bga,
-        stats.has_long_notes,
-        stats.has_mines,
-        folder_path(source.file_path),
-        chart.metadata.stage_file.as_str(),
-        source.preview_file,
-        chart.metadata.banner_file.as_str(),
-        chart.metadata.backbmp_file.as_str(),
-        chart.metadata.judge_rank,
-        gauge_total_for_key_mode(
-            chart.metadata.key_mode,
-            chart.metadata.total,
-            stats.ln_counts.canonical_total_notes(chart.total_notes),
-        ),
-        chart_bms_total(chart.metadata.total),
-        stats.ln_profile.has_undefined_ln,
-        stats.ln_profile.has_defined_ln,
-        stats.ln_profile.has_defined_cn,
-        stats.ln_profile.has_defined_hcn,
-        stats.ln_counts.undefined_ln_pairs,
-        stats.ln_counts.defined_ln_pairs,
-        stats.ln_counts.defined_cn_pairs,
-        stats.ln_counts.defined_hcn_pairs,
-        chart.metadata.has_bms_random,
-        chart.metadata.source_url.as_str(),
-        chart.metadata.append_url.as_str(),
-        chart_headers_json(),
-        CHART_IMPORT_VERSION,
-        stats.ln_profile.has_defined_hln,
-        stats.ln_counts.defined_hln_pairs,
-        chart.kaleid_json.as_str(),
-        chart_id,
-    ])?;
-    Ok(())
 }
 
 pub(in crate::storage) struct ChartImportAnalysis {
@@ -416,7 +369,7 @@ impl ChartImportAnalysis {
                 genre: source.genre.clone(),
                 difficulty_name: source.difficulty_name.clone(),
                 play_level: source.play_level.clone(),
-                key_mode: source.key_mode,
+                source_key_mode: chart.source_key_mode(),
                 initial_bpm: source.initial_bpm,
                 total: source.total,
                 stage_file: source.stage_file.clone(),
@@ -424,6 +377,14 @@ impl ChartImportAnalysis {
                 backbmp_file: source.backbmp_file.clone(),
                 preview_file: source.preview_file.clone(),
                 judge_rank: source.judge_rank,
+                judge_rank_kind: source.judge_rank_spec.map(|spec| spec.kind),
+                // LR2 re-reads both BMS and PMS. A missing
+                // #RANK there defaults to NORMAL even when DEFEXRANK is set. A dynamic
+                // #CONDITIONAL BMS uses the #RANK of its common part as play does after the
+                // re-read; one whose text OpenLR2 cannot read keeps BMZ's headers (NULL).
+                lr2_rank: bmz_chart::import::openlr2::reads_lr2_headers_in_play(chart)
+                    .then_some(source.lr2_rank.unwrap_or(2)),
+                lr2_dsc: source.lr2_dsc,
                 has_bga: source.has_bga,
                 has_bms_random: source.has_bms_random,
                 source_url: source.source_url.clone(),
@@ -515,7 +476,7 @@ struct StoredChartMetadata {
     genre: String,
     difficulty_name: String,
     play_level: String,
-    key_mode: bmz_core::lane::KeyMode,
+    source_key_mode: bmz_core::key_mode::SourceKeyMode,
     initial_bpm: f64,
     total: Option<f64>,
     stage_file: String,
@@ -523,6 +484,9 @@ struct StoredChartMetadata {
     backbmp_file: String,
     preview_file: String,
     judge_rank: Option<i32>,
+    judge_rank_kind: Option<JudgeRankKind>,
+    lr2_rank: Option<i32>,
+    lr2_dsc: bool,
     has_bga: bool,
     has_bms_random: bool,
     source_url: String,

@@ -4,14 +4,21 @@ use bmz_chart::model::{
     LongNoteMode, LongNotePair, NoteEvent, NoteKind, PlayableChart, TimingEventKind,
 };
 use bmz_core::ids::NoteId;
+use bmz_core::key_mode::InputKeyMode;
 use bmz_core::lane::KeyMode;
 use bmz_core::time::TimeUs;
 use bmz_skin_document::ResultNoteGraphBucket;
 
 pub use bmz_skin_document::BpmGraphSegment;
 
-/// Buckets of `SkinNoteDistributionGraph`, one per second of the chart.
+/// Keep one-second graphs bounded even when LR2 timing saturates at i64::MAX.
+pub const MAX_GRAPH_DURATION_US: i64 = 24 * 60 * 60 * 1_000_000;
+
+/// One bucket per second, or zero to omit the entire time series.
 pub fn note_graph_seconds(chart: &PlayableChart) -> usize {
+    if chart.end_time.0 > MAX_GRAPH_DURATION_US {
+        return 0;
+    }
     (chart.end_time.0 / 1_000_000).max(0) as usize + 1
 }
 
@@ -60,6 +67,9 @@ pub fn build_note_graph_buckets(
     chart: &PlayableChart,
     seconds: usize,
 ) -> Vec<ResultNoteGraphBucket> {
+    if seconds == 0 {
+        return Vec::new();
+    }
     let pairs = long_note_pairs(chart);
     let mut buckets = vec![ResultNoteGraphBucket::default(); seconds];
     for note in sorted_graph_notes(chart) {
@@ -131,8 +141,11 @@ pub fn judge_graph_notes(chart: &PlayableChart, seconds: usize) -> Vec<(&NoteEve
 }
 
 pub fn build_judge_graph_density(chart: &PlayableChart) -> Vec<u8> {
-    let seconds = (chart.end_time.0 / 1_000_000).max(0) as usize + 1;
-    let mut density = vec![0u8; seconds.max(1)];
+    let seconds = note_graph_seconds(chart);
+    if seconds == 0 {
+        return Vec::new();
+    }
+    let mut density = vec![0u8; seconds];
     for lane in &chart.lane_notes {
         for note in lane {
             if note.kind.is_dummy()
@@ -174,7 +187,7 @@ pub fn build_bpm_graph_segments(chart: &PlayableChart) -> Vec<BpmGraphSegment> {
                 is_stop: false,
             });
             // STOP 区間 [event_us, event_us + stop_dur] を追加。
-            let stop_end_us = event_us + stop_dur;
+            let stop_end_us = event_us.saturating_add(stop_dur);
             segments.push(BpmGraphSegment {
                 start_ratio: event_us as f32 / duration_us,
                 end_ratio: (stop_end_us as f32 / duration_us).min(1.0),
@@ -247,10 +260,23 @@ pub fn compute_adjusted_rate(
     }
 }
 
-pub fn rm_skin_fs_threshold_ms(judge_rank: Option<i32>, key_mode: KeyMode) -> i32 {
-    let is_5_or_7 = matches!(key_mode, KeyMode::K5 | KeyMode::K7);
+/// beatoraja SongData option IDs. Values 5..9 have no matching option.
+pub fn judge_rank_option_id(judge_rank: Option<i32>) -> Option<i32> {
+    match judge_rank? {
+        0 | 10..=34 => Some(180),
+        1 | 35..=59 => Some(181),
+        2 | 60..=84 => Some(182),
+        3 | 85..=109 => Some(183),
+        4 | 110.. => Some(184),
+        _ => None,
+    }
+}
+
+/// The threshold follows the selected play skin (9K even with 7K rules).
+pub fn rm_skin_fs_threshold_ms(judge_rank: Option<i32>, input: InputKeyMode) -> i32 {
+    let is_5_or_7 = matches!(input.raw(), KeyMode::K5 | KeyMode::K7);
     if is_5_or_7 {
-        match judge_rank {
+        match judge_rank_option_id(judge_rank) {
             Some(183) => 20,
             Some(182) => 15,
             Some(181) => 10,
@@ -276,7 +302,7 @@ mod tests {
             identity: ChartIdentity { file_md5: [0; 16], file_sha256: [0; 32] },
             metadata: ChartMetadata {
                 initial_bpm: 120.0,
-                key_mode: KeyMode::K7,
+                key_modes: bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K7),
                 ..ChartMetadata::default()
             },
             lane_notes: std::array::from_fn(|_| Vec::new()),
@@ -392,8 +418,11 @@ mod tests {
 
     #[test]
     fn rm_skin_fs_threshold_ms_maps_judge_rank_options() {
-        assert_eq!(rm_skin_fs_threshold_ms(Some(180), KeyMode::K7), 5);
-        assert_eq!(rm_skin_fs_threshold_ms(None, KeyMode::K10), 20);
+        let input = |mode| bmz_core::key_mode::PlayKeyModes::from_import(mode).input();
+        for (percent, ms) in [(25, 5), (50, 10), (82, 15), (100, 20), (125, 25), (180, 25)] {
+            assert_eq!(rm_skin_fs_threshold_ms(Some(percent), input(KeyMode::K7)), ms);
+        }
+        assert_eq!(rm_skin_fs_threshold_ms(None, input(KeyMode::K10)), 20);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use bmz_core::key_mode::SourceKeyMode;
 
 pub(super) fn choose_random_chart_id(chart_ids: &[i64]) -> Option<i64> {
     crate::random_index::random_index(chart_ids.len())
@@ -443,6 +444,10 @@ impl WinitApp {
                     canonical_hash: row.course_hash.clone(),
                     rian_hash_v1: row.rian_course_hash_v1.clone(),
                     bms_ir_course_key: row.bms_ir_course_key.clone(),
+                    double_option: row.ir_double_option(
+                        self.select.double_option,
+                        self.boot.profile_config.play.assist.auto_scratch,
+                    ),
                 }
             }
             _ => return,
@@ -527,6 +532,9 @@ impl WinitApp {
     }
 
     pub(super) fn start_autoplay_folder_selected(&mut self) {
+        if self.arena_refuses_ordinary_play() {
+            return;
+        }
         if self.select.course_builder.is_some() {
             self.show_select_course_builder_chart_required();
             return;
@@ -578,6 +586,10 @@ impl WinitApp {
     }
 
     pub(super) fn advance_autoplay_folder(&mut self) {
+        if self.arena_refuses_ordinary_play() {
+            self.abort_pending_play_start();
+            return;
+        }
         let Some(chart_id) = self.next_autoplay_folder_chart() else {
             self.abort_pending_play_start();
             return;
@@ -668,6 +680,9 @@ impl WinitApp {
     }
 
     pub(super) fn start_random_select(&mut self, chart_ids: &[i64]) {
+        if self.arena_refuses_ordinary_play() {
+            return;
+        }
         if let Some(chart_id) = choose_random_chart_id(chart_ids) {
             let policy = self.chart_play_source_policy_for_select(None);
             self.start_chart_with_policy(chart_id, policy);
@@ -682,6 +697,8 @@ impl WinitApp {
             Some(SelectItem::Chart(row)) => {
                 if self.select.course_builder.is_some() {
                     self.add_chart_to_select_course(&row);
+                } else if row.in_library() && self.arena_blocks_ordinary_play() {
+                    self.show_arena_battle_unavailable();
                 } else if row.in_library() {
                     let policy = self.chart_play_source_policy_for_select(Some(&row));
                     self.start_chart_with_policy(
@@ -814,7 +831,7 @@ impl WinitApp {
             &self.boot.score_db,
             row.course_id,
             self.boot.profile_config.play.ln_mode_policy,
-            self.boot.profile_config.play.rule_mode,
+            self.boot.profile_config.score_modes(),
         ) {
             Ok(items) => items,
             Err(error) => {
@@ -1207,15 +1224,17 @@ impl WinitApp {
         let key_mode = row
             .chart
             .as_ref()
-            .and_then(|chart| KeyMode::from_str_opt(&chart.mode))
-            .unwrap_or_default();
+            .and_then(|chart| chart.source_key_mode())
+            .unwrap_or(SourceKeyMode::K7);
         let ln_policy = crate::ln_policy::score_ln_policy(
-            self.boot.profile_config.play.ln_mode_policy,
+            self.boot.profile_config.source_options_for(key_mode).ln_mode_policy,
             ln_profile,
         );
+        let rule_mode = self.boot.profile_config.source_options_for(key_mode).rule_mode;
+        let key_mode =
+            row.chart.as_ref().and_then(|chart| chart.mode_for_rule(rule_mode)).unwrap_or(key_mode);
         let double_option =
             self.select.double_option.normalize_for_key_mode(key_mode).score_bucket();
-        let rule_mode = self.boot.profile_config.play.rule_mode;
         let current_bucket_key =
             ScoreKey::with_options(chart_sha256, ln_policy, double_option, rule_mode);
         let current_bucket_label =
@@ -1293,6 +1312,7 @@ impl WinitApp {
                         self.remove_unreferenced_replay_files(&result.unreferenced_replay_paths);
                         self.select.delete_score_dialog = None;
                         self.invalidate_select_folder_summaries();
+                        self.select.details.get_mut().invalidate();
                         self.select.replay_slot_cache.replace(None);
                         *self.select.lr2_select_cache.get_mut() = Default::default();
                         self.reload_select_items();

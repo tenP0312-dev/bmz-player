@@ -17,16 +17,18 @@ use super::import_counts::{
 };
 use super::library_db::{CHART_IMPORT_VERSION, ChartListItem, ChartSource, LibraryDatabase};
 use super::score_db::{
-    CourseScoreInsert, ImportedScoreReconciliation, PlayerStats, ScoreDatabase, ScoreRecord,
-    ScoreSourceKind, decode_beatoraja_ghost, player_stats_from_row,
+    CourseScoreInsert, DeviceCorrection, ImportedScoreReconciliation, PlayerStats, ScoreDatabase,
+    ScoreRecord, ScoreSourceKind, decode_beatoraja_ghost, player_stats_from_row,
 };
 use crate::ln_policy::{LnPolicySetting, LnScorePolicy, score_ln_policy};
 use crate::select_options::{ArrangeOption, DoubleOption};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScoreImportKind {
+    /// Legacy default for an LR2 file, stored under LR2oraja.
     #[default]
     Lr2,
+    Lr2Native,
     Beatoraja,
     Lr2Oraja,
     Lr2OrajaDx,
@@ -35,15 +37,16 @@ pub enum ScoreImportKind {
 impl ScoreImportKind {
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Lr2 => "LR2",
+            Self::Lr2 | Self::Lr2Native => "LR2",
             Self::Beatoraja => "beatoraja",
             Self::Lr2Oraja => "LR2oraja",
             Self::Lr2OrajaDx => "LR2oraja (DX Mode)",
         }
     }
 
-    const fn rule_mode_enum(self) -> RuleMode {
+    pub(crate) const fn rule_mode_enum(self) -> RuleMode {
         match self {
+            Self::Lr2Native => RuleMode::Lr2,
             Self::Beatoraja => RuleMode::Beatoraja,
             Self::Lr2 | Self::Lr2Oraja => RuleMode::Lr2Oraja,
             Self::Lr2OrajaDx => RuleMode::Dx,
@@ -51,20 +54,16 @@ impl ScoreImportKind {
     }
 
     const fn rule_mode(self) -> &'static str {
-        match self {
-            Self::Beatoraja => "Beatoraja",
-            Self::Lr2 | Self::Lr2Oraja => "Lr2Oraja",
-            Self::Lr2OrajaDx => "Dx",
-        }
+        self.rule_mode_enum().as_str()
     }
 
-    const fn uses_lr2_schema(self) -> bool {
-        matches!(self, Self::Lr2)
+    pub(crate) const fn uses_lr2_schema(self) -> bool {
+        matches!(self, Self::Lr2 | Self::Lr2Native)
     }
 
     const fn source_kind(self) -> ScoreSourceKind {
         match self {
-            Self::Lr2 => ScoreSourceKind::Lr2,
+            Self::Lr2 | Self::Lr2Native => ScoreSourceKind::Lr2,
             Self::Beatoraja => ScoreSourceKind::Beatoraja,
             Self::Lr2Oraja => ScoreSourceKind::Lr2Oraja,
             Self::Lr2OrajaDx => ScoreSourceKind::Lr2OrajaDx,
@@ -76,8 +75,38 @@ impl ScoreImportKind {
 pub struct ScoreImportRequest {
     pub path: PathBuf,
     pub kind: ScoreImportKind,
-    /// 外部score DBには入力デバイスの記録がないため、ユーザーが指定する。
+    /// 履歴に入力機器が記録されていない場合の初期値。
     pub device_type: InputDeviceKind,
+    /// 記録済みの機器も含めて指定機器に変更する。
+    pub replace_device_kind: bool,
+}
+
+#[derive(Clone, Copy)]
+enum ImportDevice {
+    Fallback(InputDeviceKind),
+    Companion { fallback: InputDeviceKind, previous_id: i64 },
+    Replace(InputDeviceKind),
+}
+
+impl ImportDevice {
+    fn resolve(
+        self,
+        recorded: Option<InputDeviceKind>,
+        matched: &mut std::collections::HashSet<i64>,
+    ) -> (InputDeviceKind, DeviceCorrection<'_>) {
+        match (self, recorded) {
+            (Self::Replace(kind), _) => (kind, DeviceCorrection::Replace),
+            (Self::Companion { previous_id, .. }, Some(kind)) => {
+                (kind, DeviceCorrection::RecordedPlay { previous_id, matched })
+            }
+            (Self::Fallback(_), Some(kind)) => {
+                (kind, DeviceCorrection::RecordedPlay { previous_id: i64::MAX, matched })
+            }
+            (Self::Fallback(kind) | Self::Companion { fallback: kind, .. }, None) => {
+                (kind, DeviceCorrection::Preserve)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -248,11 +277,59 @@ pub fn import_profile_data(
 }
 
 fn open_source(path: &Path) -> Result<Connection> {
-    Connection::open_with_flags(
+    let source = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .with_context(|| format!("failed to open source database: {}", path.display()))
+    .with_context(|| format!("failed to open source database: {}", path.display()))?;
+    // The preflight and the actual import must see the same read-only snapshot.
+    source.execute_batch("BEGIN")?;
+    Ok(source)
+}
+
+// RuleScoreStore uses the same table layouts in separate files. In
+// particular, scorelog has no per-row discriminator at all.
+fn is_alternate_rule_database(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let name = name.to_ascii_lowercase();
+    name == "score-lunaticrave2.db"
+        || matches!(
+            name.strip_suffix(".db").and_then(|stem| stem.split_once('_')),
+            Some((
+                "score" | "scoredatalog" | "scorelog",
+                "lr2" | "pulsus" | "raindrop" | "bemuse" | "angolmois"
+            ))
+        )
+}
+
+// ScoreDataLogDatabaseAccessor writes BMSPlayerRule.name(), not the
+// requested primary rule. Legacy rows have no scoring_rule.
+fn standard_rule(rule: Option<&str>) -> bool {
+    let Some(rule) = rule else { return true };
+    matches!(
+        rule,
+        "Beatoraja_5"
+            | "Beatoraja_7"
+            | "Beatoraja_9"
+            | "Beatoraja_24"
+            | "Beatoraja_Other"
+            | "Default"
+            | "beatoraja"
+    )
+}
+
+fn skip_alternate_rule(report: &mut ScoreImportReport, rule: Option<&str>) -> bool {
+    if standard_rule(rule) {
+        return false;
+    }
+    report.skipped += 1;
+    report.issue(
+        ScoreImportIssueKind::Unsupported,
+        format!("unsupported scoring_rule: {:?}", rule.unwrap_or_default()),
+    );
+    true
 }
 
 fn import_files(
@@ -265,10 +342,15 @@ fn import_files(
     if !request.path.is_file() {
         bail!("score database file does not exist: {}", request.path.display());
     }
+    if !request.kind.uses_lr2_schema() && is_alternate_rule_database(&request.path) {
+        bail!("unsupported beatoraja scoring rule database: {}", request.path.display());
+    }
 
     let source = open_source(&request.path)?;
+    let mut check = preflight::Check::default();
 
     if request.kind.uses_lr2_schema() {
+        check.lr2(&source, library_db)?;
         import_lr2_scores_with_device_type(
             &source,
             request.kind,
@@ -278,7 +360,19 @@ fn import_files(
             request.device_type,
         )
     } else if table_exists(&source, "scorelog")? {
-        updates::import(&source, request.kind, library_db, score_db)
+        check.inspect(&source, "scorelog", library_db, false)?;
+        if request.path.file_name().is_some_and(|s| s.eq_ignore_ascii_case("scorelog.db")) {
+            for table in ["score", "scoredatalog"] {
+                let sibling = request.path.with_file_name(format!("{table}.db"));
+                if sibling.is_file() {
+                    check.sibling(&sibling, table, library_db, true)?;
+                }
+            }
+        }
+        let mut report =
+            updates::import(&source, request.kind, library_db, score_db, &check.rejected)?;
+        report.merge(check.warnings);
+        Ok(report)
     } else if table_exists(&source, "review")? || table_exists(&source, "song")? {
         let table = if table_exists(&source, "review")? { "review" } else { "song" };
         favorites::import(
@@ -290,25 +384,44 @@ fn import_files(
             &Default::default(),
         )
     } else {
+        let table = if table_exists(&source, "score")? { "score" } else { "scoredatalog" };
+        check.inspect(&source, table, library_db, false)?;
+        let bundled = request.path.file_name().is_some_and(|s| s.eq_ignore_ascii_case("score.db"));
+        let mut files = Vec::new();
+        if bundled {
+            for name in ["scoredatalog", "scorelog"] {
+                let path = request.path.with_file_name(format!("{name}.db"));
+                if path.is_file()
+                    && let Some(log) = check.sibling(&path, name, library_db, false)?
+                {
+                    files.push((path, name, Some(log)));
+                }
+            }
+        }
+        let preflight::Check { rejected, warnings, .. } = check;
+        let device = if request.replace_device_kind {
+            ImportDevice::Replace(request.device_type)
+        } else if bundled {
+            let previous_id = score_db.conn().query_row(
+                "SELECT COALESCE(MAX(id),0) FROM score_history",
+                [],
+                |row| row.get(0),
+            )?;
+            ImportDevice::Companion { fallback: request.device_type, previous_id }
+        } else {
+            ImportDevice::Fallback(request.device_type)
+        };
         let mut report = import_beatoraja_scores_with_device_type(
             &source,
             request.kind,
             library_db,
             score_db,
             imported_at,
-            request.device_type,
+            device,
         )?;
-        if request
-            .path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case("score.db"))
-        {
+        report.merge(warnings);
+        if bundled {
             let parent = request.path.parent().context("score.db parent")?;
-            let mut files = vec![
-                (parent.join("scoredatalog.db"), "scoredatalog"),
-                (parent.join("scorelog.db"), "scorelog"),
-            ];
             let mut reviewed = std::collections::HashSet::new();
             if collection.is_some() {
                 let review = parent.join("songreview.db");
@@ -317,17 +430,22 @@ fn import_files(
                     .filter(|p| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case("player")))
                     .and_then(Path::parent);
                 if review.is_file() {
-                    files.push((review, "review"));
+                    files.push((review, "review", None));
                 } else if let Some(root) = root {
-                    files.push((root.join("songreview.db"), "review"));
+                    files.push((root.join("songreview.db"), "review", None));
                 }
                 if let Some(root) = root {
-                    files.push((root.join("songdata.db"), "song"));
+                    files.push((root.join("songdata.db"), "song", None));
                 }
             }
-            for (path, table) in files.into_iter().filter(|(p, _)| p.is_file()) {
+            for (path, table, log) in
+                files.into_iter().filter(|(p, _, log)| log.is_some() || p.is_file())
+            {
                 let result = (|| {
-                    let source = open_source(&path)?;
+                    let source = match log {
+                        Some(log) => log,
+                        None => open_source(&path)?,
+                    };
                     match table {
                         "scoredatalog" => import_beatoraja_scores_with_device_type(
                             &source,
@@ -335,9 +453,11 @@ fn import_files(
                             library_db,
                             score_db,
                             imported_at,
-                            request.device_type,
+                            device,
                         ),
-                        "scorelog" => updates::import(&source, request.kind, library_db, score_db),
+                        "scorelog" => {
+                            updates::import(&source, request.kind, library_db, score_db, &rejected)
+                        }
                         _ => {
                             let report = favorites::import(
                                 &source,
@@ -564,7 +684,7 @@ fn import_lr2_scores_with_device_type(
             details: row.details(),
             log_date: None,
         };
-        match score_db.import_chart_score(&record, false, counts)? {
+        match score_db.import_chart_score(&record, false, counts, DeviceCorrection::Replace)? {
             ImportedScoreReconciliation::Missing => {}
             ImportedScoreReconciliation::Unchanged => {
                 report.skipped += 1;
@@ -606,7 +726,7 @@ fn import_beatoraja_scores(
         library_db,
         score_db,
         imported_at,
-        InputDeviceKind::Keyboard,
+        ImportDevice::Fallback(InputDeviceKind::Keyboard),
     )
 }
 
@@ -616,33 +736,44 @@ fn import_beatoraja_scores_with_device_type(
     library_db: &LibraryDatabase,
     score_db: &mut ScoreDatabase,
     imported_at: i64,
-    device_type: InputDeviceKind,
+    device: ImportDevice,
 ) -> Result<ScoreImportReport> {
     // Use the same source snapshot for the per-chart scores and the cumulative
     // totals, even if the original client is still writing to the database.
-    let source = source.unchecked_transaction()?;
-    let table = if table_exists(&source, "score")? {
+    let _snapshot = source.is_autocommit().then(|| source.unchecked_transaction()).transpose()?;
+    let table = if table_exists(source, "score")? {
         "score"
-    } else if table_exists(&source, "scoredatalog")? {
+    } else if table_exists(source, "scoredatalog")? {
         "scoredatalog"
     } else {
         bail!("beatoraja score database must contain score or scoredatalog table");
     };
 
+    // These markers are specific to RuleScoreStore and its attempt log,
+    // even when the source was renamed or found next to score.db.
+    if table_exists(source, "native_score")?
+        || (table == "scoredatalog" && source.column_exists(None, table, "native_score")?)
+    {
+        bail!("unsupported beatoraja scoring rule database (native_score)");
+    }
     let player_stats =
-        if table == "score" { read_beatoraja_player_stats(&source) } else { Ok(None) };
+        if table == "score" { read_beatoraja_player_stats(source) } else { Ok(None) };
     let mut report = ScoreImportReport::default();
     let mut chart_cache: HashMap<[u8; 32], ChartSource> = HashMap::new();
     let mut course_index = None;
-    let count_columns =
-        optional_columns(&source, table, &["playcount", "clearcount", "avgjudge", "trophy"])?;
+    let optional = optional_columns(
+        source,
+        table,
+        &["playcount", "clearcount", "avgjudge", "trophy", "scoring_rule", "device_type"],
+    )?;
     let sql = format!(
         "SELECT sha256, mode, clear, epg, lpg, egr, lgr, egd, lgd, ebd, lbd,
-                epr, lpr, ems, lms, notes, combo, minbp, ghost, seed, date, option, {count_columns}
+                epr, lpr, ems, lms, notes, combo, minbp, ghost, seed, date, option, {optional}
          FROM {table}"
     );
     let mut stmt = source.prepare(&sql)?;
     let rows = stmt.query_map([], beatoraja_row)?;
+    let mut matched_aggregates = std::collections::HashSet::new();
     for row in rows {
         report.scanned += 1;
         let row = match row {
@@ -654,6 +785,9 @@ fn import_beatoraja_scores_with_device_type(
                 continue;
             }
         };
+        if skip_alternate_rule(&mut report, row.scoring_rule.as_deref()) {
+            continue;
+        }
         if is_course_hash(&row.sha256, 64) || (row.sha256.len() == 64 && row.mode >= 10) {
             if table == "score" {
                 let index = match &course_index {
@@ -774,6 +908,10 @@ fn import_beatoraja_scores_with_device_type(
         if record.source_kind == ScoreSourceKind::Beatoraja {
             record.seed_scheme = crate::storage::replay::SEED_SCHEME_BEATORAJA_24BIT_V1.to_string();
         }
+        // score.db combines best values from potentially different plays.
+        // Only a per-play log can identify the actual input device.
+        let recorded = if table == "scoredatalog" { row.device_type } else { None };
+        let (device_type, correction) = device.resolve(recorded, &mut matched_aggregates);
         record.device_type = device_type;
         record.source_min_bp = imported_source_min_bp(row.min_bp, kind);
         let counts = ChartImportCounts {
@@ -783,7 +921,8 @@ fn import_beatoraja_scores_with_device_type(
             log_date: (table == "scoredatalog")
                 .then(|| normalize_imported_played_at(row.date).unwrap_or(0)),
         };
-        let reconciliation = score_db.import_chart_score(&record, table == "score", counts)?;
+        let reconciliation =
+            score_db.import_chart_score(&record, table == "score", counts, correction)?;
         match reconciliation {
             ImportedScoreReconciliation::Missing => {}
             ImportedScoreReconciliation::Unchanged => {
@@ -810,10 +949,13 @@ fn import_beatoraja_scores_with_device_type(
         report.imported += 1;
     }
     let stats_result = player_stats.and_then(|stats| {
-        if let Some(stats) = stats {
+        if table == "score" && (stats.is_some() || table_exists(source, "keypress")?) {
             let tx = score_db.conn_mut().transaction()?;
-            profiles::daily_snapshots(&source, &tx)?;
-            ScoreDatabase::store_imported_player_stats(&tx, &stats)?;
+            if let Some(stats) = stats {
+                profiles::daily_snapshots(source, &tx)?;
+                ScoreDatabase::store_imported_player_stats(&tx, &stats)?;
+            }
+            keypress::replace(source, &tx)?;
             tx.commit()?;
             report.player_stats_imported = true;
         }
@@ -855,7 +997,10 @@ mod beatoraja_course;
 mod course;
 mod favorites;
 mod ghost;
+mod keypress;
 mod options;
+mod preflight;
+pub(crate) use preflight::RescanRequired;
 mod profiles;
 mod rows;
 mod updates;

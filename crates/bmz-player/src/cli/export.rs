@@ -4,6 +4,8 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+use crate::filename_template::{self, Part};
+
 pub const DEFAULT_VIDEO_OUTPUT: &str = "{table} {title} {subtitle}.mp4";
 /// Discord's upload limits in MB, offered as `--max-size` presets. Discord changes them.
 pub(crate) const DISCORD_FREE_MAX_SIZE_MB: &str = "20";
@@ -14,6 +16,16 @@ pub(crate) fn resolve_video_output(
     table: &str,
     title: &str,
     subtitle: &str,
+) -> Result<PathBuf> {
+    resolve_video_output_with_stamp(path, table, title, subtitle, None)
+}
+
+pub(crate) fn resolve_video_output_with_stamp(
+    path: &Path,
+    table: &str,
+    title: &str,
+    subtitle: &str,
+    stamp: Option<&str>,
 ) -> Result<PathBuf> {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return Ok(path.to_path_buf());
@@ -26,42 +38,45 @@ pub(crate) fn resolve_video_output(
         "output must have .mp4 extension"
     );
     let stem = name.get(..name.len().saturating_sub(4)).context("invalid output name")?;
-    let mut rest = stem;
     let mut expanded = String::new();
-    while let Some((literal, token)) = rest.split_once('{') {
-        ensure!(!literal.contains('}'), "unexpected closing brace in output template");
-        expanded.push_str(literal);
-        let (token, next) = token.split_once('}').context("unclosed output placeholder")?;
+    filename_template::visit(stem, |part| {
+        let token = match part {
+            Part::Literal(literal) => {
+                expanded.push_str(literal);
+                return Ok(());
+            }
+            Part::Placeholder(token) => token,
+        };
         let value = match token {
             "table" => table,
             "title" => title,
             "subtitle" => subtitle,
+            "played_at" => stamp.context("unknown output placeholder: {played_at}")?,
             _ => bail!("unknown output placeholder: {{{token}}}"),
         };
         expanded.push_str(
             &crate::paths::sanitize_filename_component(value).replace('{', "｛").replace('}', "｝"),
         );
-        rest = next;
-    }
-    ensure!(!rest.contains('}'), "unexpected closing brace in output template");
-    expanded.push_str(rest);
-    let expanded = crate::paths::sanitize_filename_component(
+        Ok(())
+    })?;
+    let mut expanded = crate::paths::sanitize_filename_component(
         &expanded.split_whitespace().collect::<Vec<_>>().join(" "),
     );
-    let end = expanded.floor_char_boundary(180);
+    // Keep the play timestamp distinct even when a long title fills the filename budget.
+    const MAX_STEM: usize = 180;
+    if expanded.len() > MAX_STEM
+        && stem.ends_with("{played_at}")
+        && let Some(stamp) = stamp.filter(|s| !s.is_empty() && s.len() < MAX_STEM)
+    {
+        let end = expanded.floor_char_boundary(MAX_STEM - stamp.len() - 1);
+        expanded.truncate(expanded[..end].trim_end_matches([' ', '.']).len());
+        expanded.push(' ');
+        expanded.push_str(stamp);
+    }
+    let end = expanded.floor_char_boundary(MAX_STEM);
     let stem = expanded[..end].trim_end_matches([' ', '.']);
     let stem = if stem.is_empty() { "Untitled" } else { stem };
-    let device = stem.split('.').next().unwrap_or(stem).to_ascii_uppercase();
-    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ["COM", "LPT"].iter().any(|prefix| {
-            device.strip_prefix(prefix).is_some_and(|number| {
-                matches!(
-                    number,
-                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                )
-            })
-        });
-    let prefix = if reserved { "_" } else { "" };
+    let prefix = if crate::paths::is_reserved_windows_filename(stem) { "_" } else { "" };
     Ok(path.with_file_name(format!("{prefix}{stem}.mp4")))
 }
 
@@ -114,6 +129,7 @@ pub struct VideoExportOptions {
     pub replay_slot: Option<u8>,
     pub overwrite: bool,
     pub metadata: bool,
+    pub skip_decide: bool,
     pub battle: bool,
     /// プレイスキンへ渡すIRの順位一覧を、出力の前に取得する（読み取りだけ）。
     pub ir_ranking: bool,
@@ -321,6 +337,7 @@ pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
         replay_slot: None,
         overwrite: false,
         metadata: false,
+        skip_decide: false,
         battle: false,
         ir_ranking: false,
         codec: VideoCodec::default(),
@@ -340,6 +357,14 @@ pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
     };
     let mut args = args[1..].iter();
     while let Some(arg) = args.next() {
+        if arg == super::SKIP_DECIDE_ARG {
+            options.skip_decide = true;
+            continue;
+        }
+        if arg == super::SKIP_RESULT_ARG {
+            options.result = Some(false);
+            continue;
+        }
         if arg == "--overwrite" {
             options.overwrite = true;
             continue;
@@ -477,6 +502,19 @@ mod tests {
         );
         assert!(resolve_video_output(Path::new("{unknown}.mp4"), "", "", "").is_err());
     }
+
+    #[test]
+    fn played_at_only_templates_still_validate_and_normalize_the_filename() {
+        let resolve = |name: &str, stamp: &str| {
+            resolve_video_output_with_stamp(Path::new(name), "", "", "", Some(stamp))
+        };
+        let name = "{played_at}.mp4";
+        assert_eq!(resolve(name, "").unwrap(), Path::new("Untitled.mp4"));
+        assert_eq!(resolve("CON{played_at}.mp4", "").unwrap(), Path::new("_CON.mp4"));
+        assert!(resolve("{played_at}.mkv", "20261218_120000").is_err());
+        assert!(resolve_video_output(Path::new(name), "", "", "").is_err());
+    }
+
     #[test]
     fn rational_clock_has_no_accumulated_drift() {
         let fps = FrameRate::parse("60000/1001").unwrap();

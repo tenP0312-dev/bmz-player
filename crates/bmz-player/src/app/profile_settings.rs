@@ -1,11 +1,13 @@
 use super::*;
-use crate::config::profile_config::SongPreviewMode;
+use crate::config::profile_config::{AdditionalRules, PLAY_MODE_CONFIG_MODES, SongPreviewMode};
 
 /// Captured before editing or restoring a profile, independently of the UI.
 pub(super) struct ProfileSettingsSnapshot {
     locale: crate::i18n::AppLocale,
     random_select: [bool; 8],
     play: PlayDefaultsConfig,
+    scoring: SelectScoreContext,
+    additional_rules: [AdditionalRules; PLAY_MODE_CONFIG_MODES.len()],
     lane: LaneViewConfig,
     input: ProfileInputConfig,
     ir_primary: Option<(String, String, String)>,
@@ -20,6 +22,8 @@ impl ProfileSettingsSnapshot {
             locale: profile.ui.locale(),
             random_select: profile.select.random_select_flags(),
             play: profile.play.clone(),
+            scoring: SelectScoreContext::from_profile(profile),
+            additional_rules: profile.additional_rules_by_mode(),
             lane: profile.lane.clone(),
             input: profile.input.clone(),
             ir_primary: ir_primary_identity(profile),
@@ -27,6 +31,10 @@ impl ProfileSettingsSnapshot {
             song_preview_mode: profile.audio_mix.song_preview_mode,
             rival: profile.rival.clone(),
         }
+    }
+
+    pub(super) fn freq_semitones(&self) -> i8 {
+        self.play.freq_semitones
     }
 
     fn select_play_options(
@@ -44,17 +52,21 @@ impl ProfileSettingsSnapshot {
 }
 
 impl WinitApp {
+    pub(super) fn sync_primary_ir_change(&mut self, before: Option<(String, String, String)>) {
+        if before != ir_primary_identity(&self.boot.profile_config) {
+            self.select.select_ir.clear();
+            self.jobs.startup_rival_sync =
+                RianRivalSyncRequest::from_profile(&self.boot.profile_config);
+        }
+    }
+
     pub(super) fn apply_profile_settings_changes(
         &mut self,
         before: &ProfileSettingsSnapshot,
         select_entry: Option<SettingsEntryId>,
     ) {
         let locale = self.boot.profile_config.ui.locale();
-        if before.ir_primary != ir_primary_identity(&self.boot.profile_config) {
-            self.select.select_ir.clear();
-            self.jobs.startup_rival_sync =
-                RianRivalSyncRequest::from_profile(&self.boot.profile_config);
-        }
+        self.sync_primary_ir_change(before.ir_primary.clone());
         if before.rival != self.boot.profile_config.rival {
             let target = crate::screens::select_ir::SelectRivalFetchTarget::from_profile(
                 &self.boot.profile_config,
@@ -84,13 +96,14 @@ impl WinitApp {
             select_entry,
         );
         self.set_select_play_options(next);
-        if select_entry
-            .is_some_and(|entry| entry.is_play_setting() && entry != SettingsEntryId::RuleMode)
-        {
+        if select_entry.is_some_and(|entry| {
+            entry.is_play_setting()
+                && !matches!(entry, SettingsEntryId::RuleMode | SettingsEntryId::LnModePolicy)
+        }) {
             self.invalidate_play_preload();
             self.play.play_media_cache = None;
         }
-        self.sync_changed_select_score_context(SelectScoreContext::from_play(&before.play));
+        self.sync_changed_select_score_context(before.scoring.clone());
         if select_entry.is_none()
             && (before.play.key_mode_conversion
                 != self.boot.profile_config.play.key_mode_conversion
@@ -103,13 +116,15 @@ impl WinitApp {
                 || before.play.s_random_correction
                     != self.boot.profile_config.play.s_random_correction
                 || before.play.freq_semitones != self.boot.profile_config.play.freq_semitones
-                || before.play.freq_audio_mode != self.boot.profile_config.play.freq_audio_mode)
+                || before.play.freq_audio_mode != self.boot.profile_config.play.freq_audio_mode
+                || before.play.assist_easy_equal_damage
+                    != self.boot.profile_config.play.assist_easy_equal_damage)
         {
             self.invalidate_play_preload();
             self.play.play_media_cache = None;
         } else if select_entry.is_none()
             && before.play.rule_mode == self.boot.profile_config.play.rule_mode
-            && before.play.additional_rules != self.boot.profile_config.play.additional_rules
+            && before.additional_rules != self.boot.profile_config.additional_rules_by_mode()
         {
             self.invalidate_play_preload();
         }
@@ -145,7 +160,7 @@ impl WinitApp {
     }
 }
 
-fn ir_primary_identity(profile: &ProfileConfig) -> Option<(String, String, String)> {
+pub(super) fn ir_primary_identity(profile: &ProfileConfig) -> Option<(String, String, String)> {
     let primary = crate::ir::provider_key::primary_provider_config(&profile.ir)?;
     Some((primary.provider_key.clone(), primary.base_url.clone(), primary.account_id.clone()))
 }

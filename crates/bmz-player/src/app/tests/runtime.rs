@@ -26,6 +26,7 @@ fn download_scan_coalescing_tracks_running_and_queued_directories() {
         label: "other scan".into(),
         scope: SongScanScope::Paths,
         start_failures: 0,
+        approved: None,
     });
     assert!(scans.has_download_scan_for(Path::new("other")));
     scans.queued.push_back(QueuedSongScan {
@@ -39,6 +40,7 @@ fn download_scan_coalescing_tracks_running_and_queued_directories() {
         label: "disabled scan".into(),
         scope: SongScanScope::Paths,
         start_failures: 0,
+        approved: None,
     });
     scans.queued.push_back(QueuedSongScan {
         roots: vec![PathEntry {
@@ -51,6 +53,7 @@ fn download_scan_coalescing_tracks_running_and_queued_directories() {
         label: "shallow scan".into(),
         scope: SongScanScope::Paths,
         start_failures: 0,
+        approved: None,
     });
     assert!(!scans.has_download_scan_for(Path::new("disabled")));
     assert!(!scans.has_download_scan_for(Path::new("shallow")));
@@ -744,7 +747,12 @@ fn song_scan_progress_tracks_worker_until_completion_is_applied_in_select() {
     assert_eq!(scan.active_progress(), Some(finishing));
 
     drop(progress);
-    tx.send(Ok(SongScanResult { report: Default::default(), downloaded: Vec::new() })).unwrap();
+    tx.send(Ok(SongScanResult {
+        cleanup_error: None,
+        report: Default::default(),
+        downloaded: Vec::new(),
+    }))
+    .unwrap();
     assert!(scan.active_progress().is_none());
     scan.queued.push_back(QueuedSongScan {
         roots: Vec::new(),
@@ -752,6 +760,7 @@ fn song_scan_progress_tracks_worker_until_completion_is_applied_in_select() {
         label: "next scan".into(),
         scope: SongScanScope::Library,
         start_failures: 0,
+        approved: None,
     });
     assert!(scan.take_ready(Instant::now()).is_none());
     assert!(scan.pending.take().unwrap().finished.try_recv().unwrap().is_ok());

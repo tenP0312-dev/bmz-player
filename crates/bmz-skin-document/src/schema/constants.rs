@@ -185,12 +185,12 @@ pub const SKIN_OPTION_BMZ_SCORE_GRADE_AVAILABLE: i32 = 1985;
 /// BMZ extension: no persisted best existed for the current score key when
 /// the play attempt started. Result keeps the value captured by that attempt.
 pub const SKIN_OPTION_BMZ_FIRST_PLAY: i32 = 1986;
-/// BMZ extension: scoring rule mode (`0=beatoraja`, `1=LR2oraja`, `2=DX`).
+/// BMZ extension: scoring rule mode (`0=beatoraja`, `1=LR2oraja`, `2=DX`, `3=LR2`).
 pub const SKIN_REF_BMZ_RULE_MODE: i32 = 1987;
-/// BMZ extension: exact scoring rule mode options in beatoraja/LR2oraja/DX order.
+/// BMZ extension: exact scoring rule mode options in beatoraja/LR2oraja/DX/LR2 order.
 pub const SKIN_OPTION_BMZ_RULE_MODE_BASE: i32 = 1988;
-pub const SKIN_OPTION_BMZ_RULE_MODE_COUNT: usize = 3;
-pub const SKIN_OPTION_BMZ_RULE_MODE_LAST: i32 = 1990;
+pub const SKIN_OPTION_BMZ_RULE_MODE_COUNT: usize = 4;
+pub const SKIN_OPTION_BMZ_RULE_MODE_LAST: i32 = 1991;
 /// BMZ extension: judge plugin name (text; empty for the built-in rules).
 pub const SKIN_TEXT_BMZ_JUDGE_PLUGIN_NAME: i32 = 1991;
 /// BMZ extension: ON only while a judge plugin is selected / was used.
@@ -450,6 +450,8 @@ pub fn is_detail_options_event(id: i32) -> bool {
         || detail_options_choice_slot(id)
             .is_some_and(|(_, choice, field)| choice < SKIN_DETAIL_OPTIONS_CHOICES && field == 0)
 }
+/// beatoraja EventFactory.scoring_rule. The numeric property 345 is a separate namespace.
+pub const SKIN_EVENT_SCORING_RULE: i32 = 345;
 /// Lua result skin の定数 `Expand_op` 代入を宣言的クリックイベントへ変換する ID。
 /// beatoraja の正数イベント ID と衝突しない BMZ 内部予約値を使う。
 pub const SKIN_EVENT_RESULT_PANEL_IR: i32 = -10_001;

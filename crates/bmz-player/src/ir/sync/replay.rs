@@ -4,16 +4,13 @@ pub(super) fn replay_paths_for_jobs(
     score_db_path: &Path,
     jobs: &[IrScoreJobRecord],
 ) -> Result<HashMap<i64, Option<String>>> {
-    let needs_replay = |job: &&IrScoreJobRecord| {
-        job.kind == IrJobKind::Replay && !crate::ir::bokutachi::is_provider(&job.provider)
-    };
-    if !jobs.iter().any(|job| needs_replay(&job)) {
+    if !jobs.iter().any(|job| job.kind == IrJobKind::Replay) {
         return Ok(HashMap::new());
     }
     let score_db = ScoreDatabase::open(score_db_path)?;
     Ok(jobs
         .iter()
-        .filter(needs_replay)
+        .filter(|job| job.kind == IrJobKind::Replay)
         .map(|job| {
             let replay_path = match score_db.replay_path_for_history(job.local_score_id) {
                 Ok(path) => path,
@@ -98,7 +95,6 @@ pub(super) fn replay_job_for_score(
     if job.kind != IrJobKind::Score
         || crate::ir::rian_ir::is_rian_ir_provider(&job.provider)
         || crate::ir::bms_ir::is_bms_ir_provider(&job.provider)
-        || crate::ir::bokutachi::is_provider(&job.provider)
     {
         return Ok(None);
     }
@@ -139,11 +135,11 @@ pub(super) async fn submit_replay_job(
 ) -> Result<Option<crate::storage::network_db::ClaimedJobDeleteState>> {
     use crate::storage::network_db::ClaimedJobDeleteState;
 
-    if crate::ir::bokutachi::is_config(provider) {
-        return Err(crate::ir::bokutachi::unsupported());
-    }
     if crate::ir::bms_ir::is_bms_ir_config(provider) {
         bail!("BMS-IR replay upload is not supported");
+    }
+    if crate::ir::rian_ir::is_rian_ir_config(provider) {
+        bail!("rianIR replay upload is not supported");
     }
     let payload: IrReplayJobPayload =
         serde_json::from_str(payload_json).context("failed to parse stored IR replay payload")?;
@@ -192,9 +188,16 @@ pub(super) fn provider_config<'a>(
 }
 
 pub(super) fn score_submission_includes_ranking(ir_config: &IrConfig, provider_key: &str) -> bool {
-    crate::ir::provider_key::primary_provider_config(ir_config)
-        .and_then(crate::ir::provider_key::configured_provider_key)
-        .is_some_and(|primary_key| primary_key == provider_key)
+    let Some(primary) = crate::ir::provider_key::primary_provider_config(ir_config) else {
+        return false;
+    };
+    // BMS-IR /score cannot opt into all_rules. Do not delay a submission
+    // for capability discovery or request a ranking Result cannot reuse.
+    crate::ir::provider_key::configured_provider_key(primary) == Some(provider_key)
+        && (!crate::ir::bms_ir::is_bms_ir_config(primary)
+            || crate::ir::bms_ir::RankingSession::for_provider(primary)
+                .and_then(|session| session.all_rules())
+                == Some(false))
 }
 
 pub(super) async fn submit_job_payload(
@@ -207,9 +210,6 @@ pub(super) async fn submit_job_payload(
 ) -> Result<std::result::Result<(String, String), PreSendSkip>> {
     use crate::storage::network_db::ClaimedJobDeleteState;
 
-    if crate::ir::bokutachi::is_config(provider) {
-        anyhow::bail!("Bokutachi jobs require the durable import worker");
-    }
     let mut payload: IrScoreSubmission =
         serde_json::from_str(payload_json).context("failed to parse stored IR payload")?;
     normalize_legacy_score_seed_options(&mut payload);
@@ -276,9 +276,6 @@ pub(super) fn ensure_score_payload_allowed(
     // 最後の門：IR に送れない判定（プラグイン・DX MODE・未知のルール）は、どの IR でも拒否する。
     if bmz_gameplay::judge_id::IrRuleMode::from_wire_name(&payload.rule.rule_mode).is_none() {
         bail!("score rule mode '{}' cannot be sent to IR", payload.rule.rule_mode);
-    }
-    if crate::ir::bokutachi::is_config(provider) {
-        return crate::ir::bokutachi::context(payload).map(|_| ());
     }
     if crate::ir::bms_ir::is_bms_ir_config(provider) {
         return crate::ir::bms_ir::ensure_score_payload_supported(payload);

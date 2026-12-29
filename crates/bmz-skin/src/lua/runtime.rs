@@ -111,24 +111,56 @@ pub(super) struct LuaResultPanelBindings {
     e2_panel: std::sync::atomic::AtomicI32,
 }
 
+#[derive(Default)]
+pub(super) struct PanelObservers(pub(super) Vec<Function>);
+
 impl LuaResultPanelBindings {
-    pub(super) fn new(lua: &Lua, callbacks: &[LuaRuntimeCallback]) -> Self {
+    pub(super) fn new(
+        lua: &Lua,
+        callbacks: &[LuaRuntimeCallback],
+        custom_events: &BTreeMap<i32, LuaCustomEvent>,
+    ) -> Result<Self> {
         let global = lua
             .globals()
             .raw_get::<Value>("Expand_op")
             .ok()
             .and_then(lua_result_panel_value)
             .is_some();
+        let observers = lua.remove_app_data::<PanelObservers>();
+        let follow_helpers = observers.is_some();
+        let mut pending = observers.unwrap_or_default().0;
+        pending.extend(callbacks.iter().filter_map(|callback| callback.function.clone()));
+        for event in custom_events.values() {
+            if let Some(LuaCustomEventAction::Function(action)) = &event.action {
+                pending.push(action.function.clone());
+            }
+            if let Some(LuaCustomEventCondition::Function(condition)) = &event.condition {
+                pending.push(condition.function.clone());
+            }
+        }
+        let mut visited = BTreeSet::new();
         let mut seen = BTreeSet::new();
-        let locals = callbacks
-            .iter()
-            .filter_map(|callback| {
-                let function = callback.function.as_ref()?;
-                let (index, _, identity) = lua_result_mode_binding(lua, function)?;
-                seen.insert(identity).then(|| (function.clone(), index))
-            })
-            .collect();
-        Self { global, locals, ..Default::default() }
+        let mut locals = Vec::new();
+        while let Some(f) = pending.pop() {
+            if !visited.insert(f.to_pointer() as usize) || f.info().what != "Lua" {
+                continue;
+            }
+            if visited.len() > LUA_MAX_TABLE_ENTRIES {
+                bail!("Lua panel callback limit");
+            }
+            if let Some((index, _, identity)) = lua_result_mode_binding(lua, &f)
+                && seen.insert(identity)
+            {
+                locals.push((f.clone(), index));
+            }
+            if follow_helpers
+                && let Some(shape) = CallbackShape::inspect(lua, &f)
+                && shape.calls_function()
+            {
+                pending.extend(shape.helpers());
+            }
+        }
+        Ok(Self { global, locals, ..Default::default() })
     }
 
     /// Records the app's panel when a callback reads E2 as held while the
@@ -224,13 +256,13 @@ const LUA_APP_TIMER_START_JITTER_US: i64 = 2_000;
 
 /// Dispatch operation of `main_state.ir_ranking()` (35 is `difficulty_tables`, 36..39 the
 /// Result API).
-const IR_RANKING_OPERATION: u8 = 40;
+const IR_RANKING_OPERATION: u8 = 50;
 /// `main_state.ir_ranking_count()` and `main_state.ir_ranking_entry(i)`.
-const IR_RANKING_COUNT_OPERATION: u8 = 41;
-const IR_RANKING_ENTRY_OPERATION: u8 = 42;
+const IR_RANKING_COUNT_OPERATION: u8 = 51;
+const IR_RANKING_ENTRY_OPERATION: u8 = 52;
 /// `main_state.play_key_fast` / `play_key_slow` / `play_scratch_fast` /
-/// `play_scratch_slow` are 43..=46, in this order.
-const PLAY_KEY_TIMING_OPERATION: u8 = 43;
+/// `play_scratch_slow` are 53..=56, in this order.
+const PLAY_KEY_TIMING_OPERATION: u8 = 53;
 
 /// How far an elapsed time may step back within one activation.
 const LUA_APP_TIMER_ELAPSED_JITTER_MS: i32 = 2;
@@ -329,10 +361,21 @@ impl LuaSkinRuntime {
                 let panel =
                     || globals.raw_get::<Value>("Expand_op").ok().and_then(lua_result_panel_value);
                 let previous_panel = self.result_panel_bindings.global.then(panel).flatten();
+                let local_modes = || {
+                    self.result_panel_bindings
+                        .locals
+                        .iter()
+                        .map(|(f, _)| lua_result_mode_upvalue(&self.lua, f).map(|(_, mode)| mode))
+                };
+                let previous_modes = local_modes().collect::<Vec<_>>();
                 if events.call(&callback, arg1, arg2)
-                    && let Some(previous_panel) = previous_panel
-                    && let Some(id) = panel()
-                        .filter(|&panel| panel != previous_panel)
+                    && let Some(id) = previous_panel
+                        .and_then(|previous| panel().filter(|&p| p != previous))
+                        .or_else(|| {
+                            local_modes().zip(previous_modes).find_map(|(now, before)| {
+                                now.filter(|_| now != before).and_then(result_panel_from_local_mode)
+                            })
+                        })
                         .and_then(result_panel_event)
                 {
                     // The runtime scope restores its injected panel. Send the
@@ -542,6 +585,8 @@ impl LuaSkinRuntime {
         state: &dyn LuaMainState,
         inputs: &[LuaRuntimeInput],
     ) -> BTreeMap<i32, Option<i64>> {
+        // Sampling continues when no custom event or graph is visible.
+        key_density::update(&self.lua, state);
         let update_timers =
             self.pending_timer_frame_start && !self.custom_timer_callbacks.is_empty();
         let update_events = self.pending_event_frame_start && self.has_custom_events();
@@ -856,6 +901,11 @@ impl LuaRuntimeStateScope {
         // Covers both individual callbacks and the renderer's shared scope.
         // Restore on nesting/unwind without resetting any other closure state.
         let _panel = self.result_panel_bindings.bind(&self.lua, state.result_panel());
+        let _density = key_density::bind(&self.lua, state);
+        let _key_log = key_log::bind(&self.lua, state.key_log());
+        let _key_press_totals = key_log::bind(&self.lua, state.key_press_totals());
+        let neutral_input = Default::default();
+        let input = state.skin_input().unwrap_or(&neutral_input);
         self.lua.scope(|scope| {
             let dispatch = scope.create_function(
                 |lua, (operation, argument, second, third): (u8, Value, Value, Value)| {
@@ -920,7 +970,9 @@ impl LuaRuntimeStateScope {
                         21 => Value::Integer(state.number(150)),
                         22 => Value::Integer(state.number(121)),
                         23 => Value::Number(state.gauge()),
-                        24 => Value::Boolean(state.key_pressed(lua_key_code(&argument))),
+                        24 => Value::Boolean(lua_key_pressed(&argument, |code| {
+                            state.key_pressed(code)
+                        })),
                         25 => {
                             // beatoraja runs custom events only; others are a no-op.
                             self.events.execute(
@@ -996,11 +1048,9 @@ impl LuaRuntimeStateScope {
                                     "only custom timers are writable",
                                 ));
                             }
-                            let timer_value =
-                                <Option<i64> as mlua::FromLua>::from_lua(second, lua)?;
-                            let value = timer_value.filter(|value| {
-                                *value != i64::from(TIMER_OFF_VALUE) && *value != i64::MIN
-                            });
+                            let start = <i64 as mlua::FromLua>::from_lua(second, lua)?;
+                            let value = (start != i64::from(TIMER_OFF_VALUE) && start != i64::MIN)
+                                .then_some(start);
                             let mut timers = self
                                 .custom_timers
                                 .lock()
@@ -1052,6 +1102,26 @@ impl LuaRuntimeStateScope {
                                 Value::Nil
                             }
                         }
+                        36 => Value::Boolean(lua_key_pressed(&argument, |code| {
+                            crate::lua_keyboard_pressed(&input.keyboard_presses, code)
+                        })),
+                        37 => Value::Boolean(
+                            lua_input_index(&argument, 63)
+                                .is_some_and(|index| input.assigned_inputs & (1 << index) != 0),
+                        ),
+                        38..=41 => Value::Boolean(input.e_buttons[usize::from(operation - 38)]),
+                        42 | 43 => {
+                            let buttons = if operation == 42 {
+                                input.mouse_buttons
+                            } else {
+                                input.mouse_presses
+                            };
+                            Value::Boolean(
+                                lua_input_index(&argument, 4)
+                                    .is_some_and(|button| buttons & (1 << button) != 0),
+                            )
+                        }
+                        44 | 45 => Value::Number(input.mouse_position[usize::from(operation - 44)]),
                         RESULT_PANEL => {
                             Value::String(lua.create_string(match state.result_panel() {
                                 Some(1) => "ranking",
@@ -1075,7 +1145,7 @@ impl LuaRuntimeStateScope {
                             state.result_panel().is_some()
                                 && (state.key_pressed(21) || state.key_pressed(22)),
                         ),
-                        PLAY_KEY_TIMING_OPERATION..=46 => Value::Boolean(lua_play_key_timing(
+                        PLAY_KEY_TIMING_OPERATION..=56 => Value::Boolean(lua_play_key_timing(
                             state,
                             operation - PLAY_KEY_TIMING_OPERATION,
                             &argument,
@@ -1205,6 +1275,16 @@ pub(super) fn install_runtime_main_state_dispatch(lua: &Lua) -> mlua::Result<Tab
         (usize::from(IR_RANKING_OPERATION), "ir_ranking"),
         (usize::from(IR_RANKING_COUNT_OPERATION), "ir_ranking_count"),
         (usize::from(IR_RANKING_ENTRY_OPERATION), "ir_ranking_entry"),
+        (36, "key_just_pressed"),
+        (37, "input_pressed"),
+        (38, "start_pressed"),
+        (39, "select_pressed"),
+        (40, "e3_pressed"),
+        (41, "e4_pressed"),
+        (42, "mouse_pressed"),
+        (43, "mouse_just_pressed"),
+        (44, "mouse_x"),
+        (45, "mouse_y"),
     ]) {
         let original: Function =
             main_state.get(if field == "float" { "float_number" } else { field })?;
@@ -1215,12 +1295,17 @@ pub(super) fn install_runtime_main_state_dispatch(lua: &Lua) -> mlua::Result<Tab
         ))?;
         main_state.set(field, accessor)?;
     }
+    main_state.set("e1_pressed", main_state.get::<Function>("start_pressed")?)?;
+    main_state.set("e2_pressed", main_state.get::<Function>("select_pressed")?)?;
     let timer_dispatch = dispatch_slot.clone();
     main_state.set(
         "set_timer",
-        lua.create_function(move |_, (id, value): (i32, i64)| {
+        lua.create_function(move |_, (id, value): (i32, Option<i64>)| {
             match timer_dispatch.raw_get::<Value>(1)? {
-                Value::Function(dispatch) => dispatch.call::<Value>((15_u8, id, value)),
+                // LuaJ's LuaValue.tolong() maps nil to a start at zero, not OFF.
+                Value::Function(dispatch) => {
+                    dispatch.call::<Value>((15_u8, id, value.unwrap_or(0)))
+                }
                 _ => Ok(Value::Boolean(true)),
             }
         })?,

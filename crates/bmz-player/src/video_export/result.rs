@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     app::{self, ResultSceneState},
     cli::{ExportResultValues, VideoExportOptions},
-    screens::{play_finish::unsaved_result, result_model::ResultSummary},
+    screens::{play_finish::FinishSessionSnapshot, result_model::ResultSummary},
     select_options::{ResolvedTarget, TargetOption},
     skin_audio::SkinAudioRuntime,
     system_sound::SoundSetCatalog,
@@ -16,7 +16,7 @@ use bmz_audio::{command::AudioEngineHandle, engine::AudioEngine};
 use bmz_render::{
     renderer::SkinRuntimeScene,
     scene::{ResultLaneScore, ResultPlayIr, ResultSnapshot},
-    skin::{SkinLuaEffect, SkinTextureId},
+    skin::SkinLuaEffect,
 };
 
 /// 終わりの暗転と音のフェードの最短時間。
@@ -146,6 +146,7 @@ pub(super) struct ResultStage {
     system_sounds: SystemSoundManager,
     skin_audio: SkinAudioRuntime,
     videos: media::SkinVideos,
+    pub(super) skin_path: PathBuf,
     fade_start_us: i64,
     fade_us: i64,
     result_panel: i32,
@@ -171,8 +172,13 @@ impl ResultStage {
         let prepared = &simulation.prepared;
         let play = &prepared.play;
         let session = &play.session;
-        let (mut summary, lanes) =
-            unsaved_result(session, play.source_ln_profile, &play.applied_arrange);
+        let finished = FinishSessionSnapshot::from_session(
+            session,
+            play.source_ln_profile,
+            &play.applied_arrange,
+        );
+        let mut summary = finished.summary(&Default::default(), &play.applied_arrange);
+        let lanes = finished.lane_details(&play.applied_arrange);
         if let Some(graph) = &simulation.result_graph {
             summary.graph = Arc::new(graph.snapshot_for_session(session));
         }
@@ -261,6 +267,7 @@ impl ResultStage {
             system_sounds,
             skin_audio,
             videos,
+            skin_path,
             fade_start_us,
             fade_us,
             result_panel,
@@ -342,7 +349,8 @@ impl ResultStage {
         snapshot
     }
 
-    /// `first_frame` から指定の長さだけリザルトを描く。戻り値は動画全体のフレーム数。
+    /// `first_frame` から指定の長さだけリザルトを描く。フレームは、決定画面を除いて
+    /// プレイの先頭から数える。戻り値も同じ数え方のフレーム数。
     pub(super) fn render(
         mut self,
         simulation: &mut simulation::Simulation,
@@ -406,17 +414,12 @@ impl ResultStage {
                 fps.time_us(frame),
                 fps.numerator / fps.denominator,
             );
-            renderer.prepare_scene(AppSceneSnapshot::Result(snapshot));
-            let visible: Vec<bool> = self
-                .videos
-                .textures()
-                .map(|texture| {
-                    renderer.last_plan().is_some_and(|plan| {
-                        app::skin_video_texture_visible_in_plan(plan, SkinTextureId(texture.0))
-                    })
+            self.videos.update(renderer, time_us, |renderer| {
+                renderer.result_skin_document().map(|document| {
+                    bmz_render::plan::result_skin_draw_state_for_document(&snapshot, document)
                 })
-                .collect();
-            self.videos.update(time_us, renderer, |index, _| visible[index])?;
+            })?;
+            renderer.prepare_scene(AppSceneSnapshot::Result(snapshot));
             renderer.fade_last_plan(fade_alpha(
                 time_us,
                 picture_fade_start_us,
@@ -473,8 +476,9 @@ mod tests {
             4,
             bmz_gameplay::session::PlayState::Finished,
             false,
+            bmz_gameplay::rule::RuleMode::Beatoraja,
         );
-        ResultSummary::from_play_result(&play, &Default::default(), &chart)
+        ResultSummary::from_play_result(&play, &Default::default(), &chart, 100)
     }
 
     #[test]

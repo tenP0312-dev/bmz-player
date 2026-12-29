@@ -1,8 +1,8 @@
 //! 3ルール（Beatoraja / Lr2Oraja / Dx）の「同じ入力 → 同じ判定・ゲージ・スコア」金のテスト。
 //!
 //! 判定プラグインの下ごしらえ（Issue #67 の P0）で、`RuleMode` の分岐を
-//! `RuleProfile` へ集めるときに挙動が変わっていないことを確かめるためのもの。
-//! 期待値は整理の**前**のコードで作り、`testdata/rule_golden/` に置いてある。
+//! 整理したときに挙動が変わっていないことを確かめるために作った。
+//! 期待値は `testdata/rule_golden/` に置き、仕様を変えたときだけ作り直す。
 //!
 //! - `matrix.txt`：判定窓・判定ランク・ゲージ定義・TOTAL・コンボ切れの表（純関数）。
 //! - `session_<rule>.txt`：決めた入力列を `GameSession` に流した結果（判定・ゲージ・スコア）。
@@ -16,6 +16,7 @@ use std::sync::Mutex;
 
 use bmz_chart::model::{JudgeRankKind, JudgeRankSpec, LongNoteMode, LongNotePair, LongNoteStyle};
 use bmz_core::clear::GaugeType;
+use bmz_core::key_mode::PlayKeyModes;
 use bmz_core::lane::KeyMode;
 
 use super::*;
@@ -34,6 +35,9 @@ use crate::judge::window::{
     replay_judge_windows_for_keymode_and_rule_mode, scale_judge_windows_for_playback_rate,
 };
 use crate::score::empty_poor_breaks_combo_for_rule_mode;
+
+/// 期待値を作ったときの 3 ルール。後から入った LR2 は `lr2_*` のテストで見る。
+const RULES: [RuleMode; 3] = [RuleMode::Beatoraja, RuleMode::Lr2Oraja, RuleMode::Dx];
 
 const KEY_MODES: [KeyMode; 8] = [
     KeyMode::K4,
@@ -91,7 +95,7 @@ fn matrix_dump() -> String {
         ("defex0", Some(JudgeRankSpec { value: 0, kind: JudgeRankKind::DefExRank })),
         ("bmson0", Some(JudgeRankSpec { value: 0, kind: JudgeRankKind::BmsonJudgeRank })),
     ];
-    for rule in RuleMode::ALL {
+    for rule in RULES {
         let _ = writeln!(out, "## rule {rule:?}");
         for rank in -1..=5 {
             let _ = writeln!(
@@ -107,28 +111,30 @@ fn matrix_dump() -> String {
             judge_rank_to_percent_optional_for_rule_mode(None, rule)
         );
         for key_mode in KEY_MODES {
+            let rule_keys = PlayKeyModes::from_import(key_mode).rule();
             for (name, spec) in &specs {
                 let _ = writeln!(
                     out,
                     "spec {key_mode:?} {name}: {}",
                     judge_rank_spec_to_percent_optional_for_keymode_and_rule_mode(
-                        *spec, key_mode, rule
+                        *spec, rule_keys, rule
                     )
                 );
             }
         }
         for key_mode in KEY_MODES {
+            let rule_keys = PlayKeyModes::from_import(key_mode).rule();
             let _ = writeln!(
                 out,
                 "empty_poor_breaks_combo {key_mode:?}: {}",
-                empty_poor_breaks_combo_for_rule_mode(key_mode, rule)
+                empty_poor_breaks_combo_for_rule_mode(rule_keys, rule)
             );
             let _ = writeln!(
                 out,
                 "note_window {key_mode:?}: {:?}",
-                note_judge_window_for_rule_mode(key_mode, rule)
+                note_judge_window_for_rule_mode(rule_keys, rule)
             );
-            let base = judge_windows_for_keymode_and_rule_mode(key_mode, rule);
+            let base = judge_windows_for_keymode_and_rule_mode(rule_keys, rule);
             let _ = writeln!(out, "windows {key_mode:?}: {base:?}");
             for legacy in [false, true] {
                 let revision =
@@ -136,11 +142,11 @@ fn matrix_dump() -> String {
                 let _ = writeln!(
                     out,
                     "replay_windows {key_mode:?} legacy={legacy}: {:?}",
-                    replay_judge_windows_for_keymode_and_rule_mode(key_mode, rule, revision)
+                    replay_judge_windows_for_keymode_and_rule_mode(rule_keys, rule, revision)
                 );
             }
             for percent in [25, 33, 50, 70, 75, 100, 125] {
-                let ranked = JudgeWindowRates::default().for_rank(base, percent, rule, key_mode);
+                let ranked = JudgeWindowRates::default().for_rank(base, percent, rule, rule_keys);
                 let _ = writeln!(out, "ranked {key_mode:?} {percent}%: {ranked:?}");
             }
             let _ = writeln!(
@@ -168,7 +174,7 @@ fn matrix_dump() -> String {
                         Some(JudgeRankSpec { value: 3, kind: JudgeRankKind::BmsRank }),
                         &events,
                         TimeUs(now),
-                        key_mode,
+                        rule_keys,
                         rule,
                     )
                 );
@@ -195,6 +201,7 @@ fn matrix_dump() -> String {
             );
         }
         for key_mode in [KeyMode::K5, KeyMode::K7, KeyMode::K9] {
+            let rule_keys = PlayKeyModes::from_import(key_mode).rule();
             for property in [
                 GaugeProperty::FiveKeys,
                 GaugeProperty::SevenKeys,
@@ -209,24 +216,29 @@ fn matrix_dump() -> String {
                         total_notes,
                         property,
                         rule,
-                        key_mode,
+                        rule_keys,
                     );
                     for single in &gauge.gauges {
+                        // `legacy` は LR2 だけの欄。3 ルールでは空のままであることを確かめる。
+                        assert!(single.definition.legacy.is_none());
+                        let definition = format!("{:?}", single.definition);
                         let _ = writeln!(
                             out,
-                            "gauge {key_mode:?} {property:?} n={total_notes} {:?}: {:?}",
-                            single.definition.gauge_type, single.definition
+                            "gauge {key_mode:?} {property:?} n={total_notes} {:?}: {}",
+                            single.definition.gauge_type,
+                            definition.replace(", legacy: None", "")
                         );
                     }
                 }
             }
         }
         for key_mode in KEY_MODES {
+            let rule_keys = PlayKeyModes::from_import(key_mode).rule();
             let _ = writeln!(
                 out,
                 "property_default {key_mode:?}: {:?} explicit_pms={:?}",
-                GaugeProperty::for_rule_mode(key_mode, rule, None),
-                GaugeProperty::for_rule_mode(key_mode, rule, Some(GaugeProperty::Pms)),
+                GaugeProperty::for_rule_mode(rule_keys, rule, None),
+                GaugeProperty::for_rule_mode(rule_keys, rule, Some(GaugeProperty::Pms)),
             );
         }
     }
@@ -319,7 +331,7 @@ fn advance_at(session: &mut GameSession, audio: &mut TestAudio, now: i64) -> Ses
 fn scenario_chart(key_mode: KeyMode, rank: Option<JudgeRankSpec>) -> PlayableChart {
     let mut chart = chart_with_keysound();
     chart.lane_notes = std::array::from_fn(|_| Vec::new());
-    chart.metadata.key_mode = key_mode;
+    chart.metadata.key_modes = PlayKeyModes::from_import(key_mode);
     chart.metadata.judge_rank_spec = rank;
     let has_scratch = !matches!(key_mode, KeyMode::K9);
     let mut push = |note: NoteEvent| chart.lane_notes[note.lane.index()].push(note);
@@ -407,12 +419,11 @@ fn scenario_session(
 ) -> (GameSession, KeysBackend) {
     let chart = Arc::new(scenario_chart(key_mode, rank));
     let mut session = session_with_autoplay_chart(Arc::clone(&chart));
+    let key_mode = PlayKeyModes::from_import(key_mode).rule();
     let scored = scored_note_count(&chart);
     let base = judge_windows_for_keymode_and_rule_mode(key_mode, rule);
     let rates = JudgeWindowRates::default();
     session.rule_mode = rule;
-    session.primary_key_mode = key_mode;
-    session.play_config_key_mode = key_mode;
     session.scored_total_notes = scored;
     session.base_judge_windows = base;
     session.base_judge_window = base.note;
@@ -480,7 +491,7 @@ fn session_dump(
     let _ = writeln!(
         out,
         "windows: {:?}\ntotal_notes={} scored={}",
-        session.judge.window_set, session.chart.total_notes, session.scored_total_notes
+        session.judge.core.window_set, session.chart.total_notes, session.scored_total_notes
     );
     let mut audio = TestAudio::default();
     let mut steps: Vec<(i64, Option<(&str, bool)>)> = INPUTS
@@ -550,7 +561,7 @@ fn session_dump(
     }
     let _ = writeln!(out, "judged={}", {
         let mut judged: Vec<_> =
-            session.judge.judged_notes.iter().map(|(id, judge)| (id.0, *judge)).collect();
+            session.judge.core.judged_notes.iter().map(|(id, judge)| (id.0, *judge)).collect();
         judged.sort_by_key(|(id, _)| *id);
         format!("{judged:?}")
     });

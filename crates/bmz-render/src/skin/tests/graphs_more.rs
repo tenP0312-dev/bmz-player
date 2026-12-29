@@ -561,9 +561,7 @@ fn graph_music_progress_uses_play_progress() {
 }
 
 #[test]
-fn graph_rate_pgreat_uses_judge_count_over_past_notes() {
-    // BARGRAPH_RATE_PGREAT (140): pgreat / past_notes
-    // pgreat=60, past_notes=100 → 0.6
+fn graph_rate_pgreat_uses_judge_count_over_total_notes() {
     let document: SkinDocument = serde_json::from_str(
             r#"
             {
@@ -589,8 +587,8 @@ fn graph_rate_pgreat_uses_judge_count_over_past_notes() {
 
     assert_eq!(items.len(), 1);
     let SkinRenderItem::Image { rect, .. } = &items[0] else { panic!() };
-    // value=0.6, dst_width = 1000/1280
-    assert!(approx_eq(rect.width, 1000.0 / 1280.0 * 0.6), "pg bar width: got {}", rect.width);
+    // 60 PGREAT so far out of 200 notes, even halfway through the chart.
+    assert!(approx_eq(rect.width, 1000.0 / 1280.0 * 0.3), "pg bar width: got {}", rect.width);
 }
 
 #[test]
@@ -605,10 +603,64 @@ fn skin_value_number_evaluates_peaceful_play_gauge_values() {
 }
 
 #[test]
+fn play_gauge_border_option_requires_a_positive_gauge_at_or_above_the_border() {
+    for (gauge, gauge_border, play_screen, expected) in [
+        (84.99, 85.0, true, false),
+        (85.0, 85.0, true, true),
+        (85.01, 85.0, true, true),
+        (85.0, 90.0, true, false),
+        (0.0, 0.0, true, false),
+        (0.01, 0.0, true, true),
+        (120.0, 85.0, false, false),
+    ] {
+        let state = SkinDrawState { play_screen, gauge, gauge_border, ..Default::default() };
+        assert_eq!(
+            lua_main_state_option(1240, &[], &state),
+            expected,
+            "gauge={gauge}, border={gauge_border}, Play={play_screen}",
+        );
+        assert_eq!(lua_main_state_option(1240, &[1240], &state), expected);
+    }
+}
+
+#[test]
+fn peaceful_play_gauge_panel_and_pomyu_motions_follow_the_gauge_border() {
+    let motions: [(&str, &[i32]); 5] = [
+        ("1P FEVER WIN", &[240]),
+        ("1P WIN", &[1240, -240]),
+        ("1P LOSE", &[-1240]),
+        ("2P WIN", &[-1240]),
+        ("2P LOSE", &[1240]),
+    ];
+    for (gauge, clear, expected_motions) in [
+        (84.0, false, ["1P LOSE", "2P WIN"]),
+        (85.0, true, ["1P WIN", "2P LOSE"]),
+        (120.0, true, ["1P FEVER WIN", "2P LOSE"]),
+    ] {
+        let state = SkinDrawState {
+            play_screen: true,
+            gauge,
+            gauge_border: 85.0,
+            gauge_max: 120.0,
+            ..Default::default()
+        };
+        assert_eq!(eval_skin_draw_condition("option(1240)", &state), clear);
+        assert_eq!(eval_skin_draw_condition("!option(1240)", &state), !clear);
+        let active: Vec<_> = motions
+            .iter()
+            .filter_map(|&(name, ops)| test_skin_ops(ops, &[], &state).then_some(name))
+            .collect();
+        assert_eq!(active, expected_motions, "gauge={gauge}");
+    }
+}
+
+#[test]
 fn score_rate_parts_matches_beatoraja_score_data_property() {
     let (integer, afterdot) = score_rate_parts(3948, 2006);
     assert_eq!(integer, 98);
     assert_eq!(afterdot, 40);
+    assert_eq!(score_rate_parts(53, 50), (52, 99));
+    assert_eq!(score_rate_parts(1_500_000, 1_000_000), (75, 0));
 }
 
 #[test]
@@ -623,7 +675,8 @@ fn current_score_rate_refs_use_past_notes() {
     assert_eq!(skin_state_number(102, &state), Some(100));
     assert_eq!(skin_state_number(103, &state), Some(0));
     assert_eq!(skin_state_number(115, &state), Some(0));
-    assert_eq!(skin_state_number(116, &state), Some(90));
+    // ScoreDataProperty: (18f / 2000) * 10000 is 89.99999f before truncation.
+    assert_eq!(skin_state_number(116, &state), Some(89));
 }
 
 #[test]

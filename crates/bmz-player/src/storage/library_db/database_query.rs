@@ -1,6 +1,40 @@
 use super::*;
+use crate::config::profile_config::ScoreModes;
 use crate::storage::score_db::ScoreKey;
-use bmz_gameplay::rule::RuleMode;
+
+const SCORE_COLUMNS: &str = "sha256, total_notes, has_undefined_ln, has_defined_ln, has_defined_cn,
+                       has_defined_hcn, has_defined_hln, undefined_ln_pairs, defined_ln_pairs,
+                       defined_cn_pairs, defined_hcn_pairs, defined_hln_pairs, mode";
+
+fn score_input(
+    row: &rusqlite::Row<'_>,
+    setting: LnPolicySetting,
+    rule_mode: impl Into<ScoreModes> + Copy,
+) -> rusqlite::Result<(ScoreKey, u32)> {
+    let (setting, rule_mode) = rule_mode
+        .into()
+        .resolve(bmz_core::lane::KeyMode::from_str_opt(row.get_ref(12)?.as_str()?), setting);
+    let profile = ChartLnProfile {
+        has_undefined_ln: row.get(2)?,
+        has_defined_ln: row.get(3)?,
+        has_defined_cn: row.get(4)?,
+        has_defined_hcn: row.get(5)?,
+        has_defined_hln: row.get(6)?,
+    };
+    let counts = ChartLnCounts {
+        undefined_ln_pairs: row.get(7)?,
+        defined_ln_pairs: row.get(8)?,
+        defined_cn_pairs: row.get(9)?,
+        defined_hcn_pairs: row.get(10)?,
+        defined_hln_pairs: row.get(11)?,
+    };
+    let sha256 = hex_to_hash(row.get_ref(0)?.as_str()?)?;
+    let policy = crate::ln_policy::score_ln_policy(setting, profile);
+    Ok((
+        ScoreKey::new(sha256, policy).with_rule_mode(rule_mode),
+        counts.scored_total_notes_for_setting(row.get(1)?, setting),
+    ))
+}
 
 const FOLDER_IN_SONG_ROOT: &str = "rtrim(replace(folder_path, char(92), '/'), '/') = roots.path
     OR instr(replace(folder_path, char(92), '/'), roots.path || '/') = 1";
@@ -375,21 +409,33 @@ impl LibraryDatabase {
 
     /// Key filter candidates for a skin that requests installed modes only.
     /// Called on the Select list worker, never in the draw loop.
-    pub(crate) fn chart_modes_in_song_roots(&self, roots: &[String]) -> Result<Vec<String>> {
+    pub(crate) fn chart_modes_in_song_roots(
+        &self,
+        roots: &[String],
+        rules: ScoreModes,
+    ) -> Result<Vec<String>> {
         if roots.is_empty() {
             return Ok(Vec::new());
         }
         let mut stmt = self.conn.prepare(&format!(
             "WITH roots(path) AS MATERIALIZED (SELECT value FROM json_each(?1)),
                   folders AS (SELECT DISTINCT folder_path FROM charts)
-             SELECT DISTINCT mode FROM charts WHERE folder_path IN (
+             SELECT DISTINCT mode, lr2_dsc FROM charts WHERE folder_path IN (
                  SELECT folder_path FROM folders WHERE EXISTS (
                      SELECT 1 FROM roots WHERE {FOLDER_IN_SONG_ROOT}
                  )
              )"
         ))?;
-        let rows = stmt.query_map([song_roots_json(roots)?], |row| row.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows = stmt.query_map([song_roots_json(roots)?], |row| {
+            let mode: String = row.get(0)?;
+            Ok(rules
+                .select_mode(bmz_core::lane::KeyMode::from_str_opt(&mode), row.get(1)?)
+                .map_or(mode, |m| m.as_str().to_owned()))
+        })?;
+        let mut modes = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        modes.sort_unstable();
+        modes.dedup();
+        Ok(modes)
     }
 
     /// Apply the Select root filter once per distinct folder, before decoding and
@@ -606,33 +652,45 @@ impl LibraryDatabase {
         &self,
         folder_paths: &[&str],
         setting: LnPolicySetting,
-        rule_mode: RuleMode,
+        rule_mode: impl Into<ScoreModes> + Copy,
     ) -> Result<Vec<(ScoreKey, u32)>> {
-        let columns = "sha256, total_notes, has_undefined_ln, has_defined_ln, has_defined_cn,
-                       has_defined_hcn, has_defined_hln, undefined_ln_pairs, defined_ln_pairs,
-                       defined_cn_pairs, defined_hcn_pairs, defined_hln_pairs";
-        self.map_charts_in_folders(folder_paths, columns, |row| {
-            let profile = ChartLnProfile {
-                has_undefined_ln: row.get(2)?,
-                has_defined_ln: row.get(3)?,
-                has_defined_cn: row.get(4)?,
-                has_defined_hcn: row.get(5)?,
-                has_defined_hln: row.get(6)?,
-            };
-            let counts = ChartLnCounts {
-                undefined_ln_pairs: row.get(7)?,
-                defined_ln_pairs: row.get(8)?,
-                defined_cn_pairs: row.get(9)?,
-                defined_hcn_pairs: row.get(10)?,
-                defined_hln_pairs: row.get(11)?,
-            };
-            let sha256 = hex_to_hash(row.get_ref(0)?.as_str()?)?;
-            let policy = crate::ln_policy::score_ln_policy(setting, profile);
-            Ok((
-                ScoreKey::new(sha256, policy).with_rule_mode(rule_mode),
-                counts.scored_total_notes_for_setting(row.get(1)?, setting),
-            ))
+        self.map_charts_in_folders(folder_paths, SCORE_COLUMNS, |row| {
+            score_input(row, setting, rule_mode)
         })
+    }
+
+    pub(crate) fn table_score_inputs(
+        &self,
+        source: &str,
+        level: Option<&str>,
+        setting: LnPolicySetting,
+        rule_mode: impl Into<ScoreModes> + Copy,
+    ) -> Result<Vec<(ScoreKey, u32)>> {
+        let mut sql = String::from(
+            "SELECT e.md5,e.sha256 FROM difficulty_table_entries e
+            JOIN difficulty_tables t ON t.id=e.table_id WHERE t.source_url=?1",
+        );
+        if level.is_some() {
+            sql.push_str(" AND e.level=?2");
+        }
+        let mut stmt = self.conn.prepare(&sql)?;
+        let hashes = stmt
+            .query_map(rusqlite::params_from_iter(std::iter::once(source).chain(level)), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let matches = self.match_table_charts(
+            hashes.iter().map(|(md5, sha)| (md5.as_str(), sha.as_str())),
+            &format!("{SCORE_COLUMNS}, c.md5"),
+            |row| {
+                Ok((
+                    score_input(row, setting, rule_mode)?,
+                    hex_to_hash(row.get_ref("md5")?.as_str()?)?,
+                ))
+            },
+            |(_, md5)| *md5,
+        )?;
+        Ok(matches.into_iter().flatten().map(|(input, _)| input).collect())
     }
 
     fn map_charts_in_folders<T>(
@@ -709,16 +767,25 @@ impl LibraryDatabase {
         &self,
         chart_id: i64,
     ) -> Result<Option<ChartNormalizationAnalysis>> {
+        self.chart_normalization_analysis_with_legacy(chart_id, false)
+    }
+
+    pub(crate) fn chart_normalization_analysis_with_legacy(
+        &self,
+        chart_id: i64,
+        allow_preconverted_analysis: bool,
+    ) -> Result<Option<ChartNormalizationAnalysis>> {
         self.conn
             .query_row(
                 "SELECT loudness_lufs, short_term_lufs, sample_peak
                  FROM chart_analysis
                  WHERE chart_id = ?1
-                    AND loudness_analysis_version = ?2
+                    AND (loudness_analysis_version = ?2
+                        OR (?3 AND loudness_analysis_version = 7))
                     AND loudness_lufs IS NOT NULL
                     AND short_term_lufs IS NOT NULL
                     AND sample_peak IS NOT NULL",
-                params![chart_id, CHART_LOUDNESS_ANALYSIS_VERSION],
+                params![chart_id, CHART_LOUDNESS_ANALYSIS_VERSION, allow_preconverted_analysis],
                 |row| {
                     let loudness_lufs: f32 = row.get(0)?;
                     let short_term_lufs: f32 = row.get(1)?;

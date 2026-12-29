@@ -140,6 +140,63 @@ fn upsert_ir_score_success_ledger(
     Ok(())
 }
 
+// ?1 is the current time, ?2 the shared lease duration. A manual single-job
+// resend has different eligibility rules, including rejected charts.
+fn claimable_ir_job_status_sql(retry: IrJobRetryFilter) -> String {
+    let retry_filter = retry.sql_condition();
+    let exclude_unknown =
+        exclude_rian_unknown_outcome_sql(retry == IrJobRetryFilter::ExplicitResend);
+    format!(
+        "(({retry_filter}) OR (status = 'sending' AND updated_at <= ?1 - ?2)) {exclude_unknown}"
+    )
+}
+
+const AVAILABLE_IR_JOBS: &str = "NOT (
+    kind IN ('score', 'replay', 'attestation')
+    AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
+) AND id NOT IN (SELECT job_id FROM ir_folder_held_jobs)";
+
+const IR_JOB_SELECT: &str = "SELECT id, provider, account_id, local_score_id, chart_sha256,
+    ln_policy, payload_json, status, attempt_count, next_attempt_at, last_error,
+    created_at, updated_at, kind FROM ir_score_jobs";
+
+fn select_pending_ir_jobs(
+    conn: &Connection,
+    now: i64,
+    limit: u32,
+    retry: IrJobRetryFilter,
+    scope: Option<(&str, &str, IrJobKind)>,
+) -> Result<Vec<IrScoreJobRecord>> {
+    // Keep direct equality predicates for the provider/account index.
+    let filter =
+        if scope.is_some() { "AND provider = ?4 AND account_id = ?5 AND kind = ?6" } else { "" };
+    let claimable = claimable_ir_job_status_sql(retry);
+    let mut stmt = conn.prepare(&format!(
+        "{IR_JOB_SELECT}
+         WHERE {AVAILABLE_IR_JOBS} {filter} AND {claimable}
+         ORDER BY next_attempt_at ASC, id ASC
+         LIMIT ?3"
+    ))?;
+    let rows = match scope {
+        Some((provider, account_id, kind)) => stmt.query_map(
+            params![
+                now,
+                IR_JOB_SENDING_STALE_AFTER_SECONDS,
+                limit,
+                provider,
+                account_id,
+                kind.as_str()
+            ],
+            ir_score_job_from_row,
+        )?,
+        None => stmt.query_map(
+            params![now, IR_JOB_SENDING_STALE_AFTER_SECONDS, limit],
+            ir_score_job_from_row,
+        )?,
+    };
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 impl NetworkDatabase {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
@@ -543,7 +600,7 @@ impl NetworkDatabase {
     }
 
     pub fn pending_ir_score_jobs(&self, now: i64, limit: u32) -> Result<Vec<IrScoreJobRecord>> {
-        self.pending_ir_score_jobs_with_backoff_policy(now, limit, false)
+        select_pending_ir_jobs(&self.conn, now, limit, IrJobRetryFilter::RespectBackoff, None)
     }
 
     pub fn pending_ir_score_jobs_ignoring_backoff(
@@ -551,7 +608,7 @@ impl NetworkDatabase {
         now: i64,
         limit: u32,
     ) -> Result<Vec<IrScoreJobRecord>> {
-        self.pending_ir_score_jobs_with_backoff_policy(now, limit, true)
+        select_pending_ir_jobs(&self.conn, now, limit, IrJobRetryFilter::IgnoreBackoff, None)
     }
 
     /// 指定した今回のプレイに紐付く IR ジョブを返す。
@@ -588,36 +645,7 @@ impl NetworkDatabase {
         limit: u32,
         retry: IrJobRetryFilter,
     ) -> Result<Vec<IrScoreJobRecord>> {
-        const SENDING_STALE_AFTER_SECONDS: i64 = 300;
-        let retry_filter = retry.sql_condition();
-        let exclude_unknown =
-            exclude_rian_unknown_outcome_sql(retry == IrJobRetryFilter::ExplicitResend);
-        let sql = format!(
-            "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
-                payload_json, status, attempt_count, next_attempt_at, last_error,
-                created_at, updated_at, kind
-             FROM ir_score_jobs
-             WHERE provider = ?4
-               AND account_id = ?5
-               AND kind = ?6
-               AND NOT (
-                   kind IN ('score', 'replay', 'attestation')
-                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
-               )
-               AND id NOT IN (SELECT job_id FROM ir_folder_held_jobs)
-               {exclude_unknown}
-               AND (({retry_filter})
-                    OR (status = 'sending' AND updated_at <= ?1 - ?3))
-             ORDER BY next_attempt_at ASC, id ASC
-             LIMIT ?2"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        stmt.query_map(
-            params![now, limit, SENDING_STALE_AFTER_SECONDS, provider, account_id, kind.as_str()],
-            ir_score_job_from_row,
-        )?
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(Into::into)
+        select_pending_ir_jobs(&self.conn, now, limit, retry, Some((provider, account_id, kind)))
     }
 
     pub fn claim_pending_ir_score_jobs(
@@ -626,47 +654,8 @@ impl NetworkDatabase {
         limit: u32,
         ignore_retry_backoff: bool,
     ) -> Result<Vec<IrScoreJobRecord>> {
-        const SENDING_STALE_AFTER_SECONDS: i64 = 300;
-        let retry_filter = if ignore_retry_backoff {
-            "status IN ('pending', 'failed')"
-        } else {
-            "status IN ('pending', 'failed') AND next_attempt_at <= ?1"
-        };
-        let exclude_unknown = exclude_rian_unknown_outcome_sql(false);
-        let sql = format!(
-            "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
-                payload_json, status, attempt_count, next_attempt_at, last_error,
-                created_at, updated_at, kind
-             FROM ir_score_jobs
-             WHERE NOT (
-                   kind IN ('score', 'replay', 'attestation')
-                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
-               )
-               AND id NOT IN (SELECT job_id FROM ir_folder_held_jobs)
-               {exclude_unknown}
-               AND (({retry_filter})
-                    OR (status = 'sending' AND updated_at <= ?1 - ?3))
-             ORDER BY next_attempt_at ASC, id ASC
-             LIMIT ?2"
-        );
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        purge_deleted_local_score_jobs_tx(&tx)?;
-        settle_stale_rian_unknown_sending_jobs_tx(&tx, now)?;
-        let jobs = {
-            let mut stmt = tx.prepare(&sql)?;
-            stmt.query_map(params![now, limit, SENDING_STALE_AFTER_SECONDS], ir_score_job_from_row)?
-                .collect::<std::result::Result<Vec<_>, _>>()?
-        };
-        for job in &jobs {
-            tx.execute(
-                "UPDATE ir_score_jobs
-                 SET status = 'sending', updated_at = ?2
-                 WHERE id = ?1",
-                params![job.id, now],
-            )?;
-        }
-        tx.commit()?;
-        Ok(jobs)
+        let retry = IrJobRetryFilter::from_ignore_backoff(ignore_retry_backoff);
+        self.claim_ir_jobs(now, |conn| select_pending_ir_jobs(conn, now, limit, retry, None))
     }
 
     pub fn claim_pending_ir_score_jobs_for_kind(
@@ -678,47 +667,22 @@ impl NetworkDatabase {
         limit: u32,
         retry: IrJobRetryFilter,
     ) -> Result<Vec<IrScoreJobRecord>> {
-        const SENDING_STALE_AFTER_SECONDS: i64 = 300;
-        let retry_filter = retry.sql_condition();
-        let exclude_unknown =
-            exclude_rian_unknown_outcome_sql(retry == IrJobRetryFilter::ExplicitResend);
-        let sql = format!(
-            "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
-                payload_json, status, attempt_count, next_attempt_at, last_error,
-                created_at, updated_at, kind
-             FROM ir_score_jobs
-             WHERE provider = ?4
-               AND account_id = ?5
-               AND kind = ?6
-               AND NOT (
-                   kind IN ('score', 'replay', 'attestation')
-                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
-               )
-               AND id NOT IN (SELECT job_id FROM ir_folder_held_jobs)
-               {exclude_unknown}
-               AND (({retry_filter})
-                    OR (status = 'sending' AND updated_at <= ?1 - ?3))
-             ORDER BY next_attempt_at ASC, id ASC
-             LIMIT ?2"
-        );
+        self.claim_ir_jobs(now, |conn| {
+            select_pending_ir_jobs(conn, now, limit, retry, Some((provider, account_id, kind)))
+        })
+    }
+
+    // Select and claim in one write transaction. Keep the pre-claim rows
+    // so release_claimed_ir_score_jobs can restore their original state.
+    fn claim_ir_jobs(
+        &mut self,
+        now: i64,
+        select: impl FnOnce(&Connection) -> Result<Vec<IrScoreJobRecord>>,
+    ) -> Result<Vec<IrScoreJobRecord>> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         purge_deleted_local_score_jobs_tx(&tx)?;
         settle_stale_rian_unknown_sending_jobs_tx(&tx, now)?;
-        let jobs = {
-            let mut stmt = tx.prepare(&sql)?;
-            stmt.query_map(
-                params![
-                    now,
-                    limit,
-                    SENDING_STALE_AFTER_SECONDS,
-                    provider,
-                    account_id,
-                    kind.as_str()
-                ],
-                ir_score_job_from_row,
-            )?
-            .collect::<std::result::Result<Vec<_>, _>>()?
-        };
+        let jobs = select(&tx)?;
         for job in &jobs {
             tx.execute(
                 "UPDATE ir_score_jobs
@@ -744,9 +708,7 @@ impl NetworkDatabase {
         if claim.providers.is_empty() || claim.limit == 0 {
             return Ok(Vec::new());
         }
-        let retry_filter = claim.retry.sql_condition();
-        let exclude_unknown =
-            exclude_rian_unknown_outcome_sql(claim.retry == IrJobRetryFilter::ExplicitResend);
+        let claimable = claimable_ir_job_status_sql(claim.retry);
         let providers = serde_json::to_string(claim.providers)?;
         let job_ids = claim.job_ids.map(serde_json::to_string).transpose()?;
         let (account_provider, account_id) = claim.account.unzip();
@@ -758,15 +720,10 @@ impl NetworkDatabase {
                AND (?7 IS NULL OR id IN (SELECT value FROM json_each(?7)))
                AND NOT (local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores))
                AND id NOT IN (SELECT job_id FROM ir_folder_held_jobs)
-               {exclude_unknown}
-               AND (({retry_filter})
-                    OR (status = 'sending' AND updated_at <= ?1 - ?2))"
+               AND {claimable}"
         );
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        purge_deleted_local_score_jobs_tx(&tx)?;
-        settle_stale_rian_unknown_sending_jobs_tx(&tx, now)?;
-        let jobs = {
-            let first: Option<(String, String)> = tx
+        self.claim_ir_jobs(now, |conn| {
+            let first: Option<(String, String)> = conn
                 .query_row(
                     &format!(
                         "SELECT provider, account_id FROM ir_score_jobs
@@ -786,14 +743,11 @@ impl NetworkDatabase {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            match first {
+            Ok(match first {
                 None => Vec::new(),
                 Some((provider, account)) => {
-                    let mut stmt = tx.prepare(&format!(
-                        "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
-                            payload_json, status, attempt_count, next_attempt_at, last_error,
-                            created_at, updated_at, kind
-                         FROM ir_score_jobs
+                    let mut stmt = conn.prepare(&format!(
+                        "{IR_JOB_SELECT}
                          WHERE {conditions}
                          ORDER BY next_attempt_at ASC, id ASC
                          LIMIT ?8"
@@ -813,18 +767,8 @@ impl NetworkDatabase {
                     )?
                     .collect::<std::result::Result<Vec<_>, _>>()?
                 }
-            }
-        };
-        for job in &jobs {
-            tx.execute(
-                "UPDATE ir_score_jobs
-                 SET status = 'sending', updated_at = ?2
-                 WHERE id = ?1",
-                params![job.id, now],
-            )?;
-        }
-        tx.commit()?;
-        Ok(jobs)
+            })
+        })
     }
 
     /// 送らずに終えた claim を、claim 前の status / updated_at に戻す。
@@ -841,6 +785,7 @@ impl NetworkDatabase {
                 "UPDATE ir_score_jobs
                  SET status = ?2, updated_at = ?3
                  WHERE id = ?1 AND status = 'sending' AND updated_at = ?4
+                   AND attempt_count = ?5
                    AND NOT (
                        kind IN ('score', 'replay', 'attestation')
                        AND local_score_id IN (
@@ -848,7 +793,7 @@ impl NetworkDatabase {
                            WHERE state = 'confirmed'
                        )
                    )",
-                params![job.id, job.status, job.updated_at, claimed_at],
+                params![job.id, job.status, job.updated_at, claimed_at, job.attempt_count],
             )?;
         }
         tx.commit()?;
@@ -900,10 +845,7 @@ impl NetworkDatabase {
             "AND id NOT IN (SELECT job_id FROM ir_folder_held_jobs)"
         };
         let sql = format!(
-            "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
-                payload_json, status, attempt_count, next_attempt_at, last_error,
-                created_at, updated_at, kind
-             FROM ir_score_jobs
+            "{IR_JOB_SELECT}
              WHERE provider = ?3
                AND account_id = ?4
                AND kind = ?5
@@ -921,34 +863,22 @@ impl NetworkDatabase {
                     OR (status = 'sending' AND updated_at <= ?1 - ?2))
              LIMIT 1"
         );
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        purge_deleted_local_score_jobs_tx(&tx)?;
-        settle_stale_rian_unknown_sending_jobs_tx(&tx, now)?;
-        let jobs = {
-            let mut stmt = tx.prepare(&sql)?;
-            stmt.query_map(
-                params![
-                    now,
-                    IR_JOB_SENDING_STALE_AFTER_SECONDS,
-                    provider,
-                    account_id,
-                    kind.as_str(),
-                    local_score_id,
-                ],
-                ir_score_job_from_row,
-            )?
-            .collect::<std::result::Result<Vec<_>, _>>()?
-        };
-        for job in &jobs {
-            tx.execute(
-                "UPDATE ir_score_jobs
-                 SET status = 'sending', updated_at = ?2
-                 WHERE id = ?1",
-                params![job.id, now],
-            )?;
-        }
-        tx.commit()?;
-        Ok(jobs)
+        self.claim_ir_jobs(now, |conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            Ok(stmt
+                .query_map(
+                    params![
+                        now,
+                        IR_JOB_SENDING_STALE_AFTER_SECONDS,
+                        provider,
+                        account_id,
+                        kind.as_str(),
+                        local_score_id,
+                    ],
+                    ir_score_job_from_row,
+                )?
+                .collect::<rusqlite::Result<_>>()?)
+        })
     }
 
     pub fn has_ir_score_job(
@@ -988,7 +918,7 @@ impl NetworkDatabase {
                AND account_id = ?2
                AND kind = ?3
                AND id NOT IN (SELECT job_id FROM ir_folder_held_jobs)
-               AND status NOT IN ('succeeded', 'no_change', 'not_cleared', 'ineligible')",
+               AND status IN ('pending', 'sending', 'failed')",
             params![provider, account_id, kind.as_str()],
             |row| row.get(0),
         )?;
@@ -1009,7 +939,7 @@ impl NetworkDatabase {
                 created_at, updated_at, kind
              FROM ir_score_jobs
              WHERE provider = ?1 AND account_id = ?2 AND kind = ?3
-               AND status NOT IN ('succeeded', 'no_change', 'not_cleared', 'ineligible')",
+               AND status IN ('pending', 'sending', 'failed')",
         )?;
         let jobs =
             stmt.query_map(params![provider, account_id, kind.as_str()], ir_score_job_from_row)?;
@@ -1031,15 +961,10 @@ impl NetworkDatabase {
         now: i64,
         retry: IrJobRetryFilter,
     ) -> Result<IrScoreJobBacklog> {
-        let retry_filter = retry.sql_condition();
-        let exclude_unknown =
-            exclude_rian_unknown_outcome_sql(retry == IrJobRetryFilter::ExplicitResend);
+        let claimable = claimable_ir_job_status_sql(retry);
         let sql = format!(
             "SELECT
-                COALESCE(SUM(CASE WHEN (({retry_filter})
-                                    OR (status = 'sending' AND updated_at <= ?1 - ?2))
-                                    {exclude_unknown}
-                             THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN {claimable} THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN status = 'sending' AND updated_at > ?1 - ?2
                              THEN 1 ELSE 0 END), 0),
                 COUNT(*)
@@ -1047,12 +972,8 @@ impl NetworkDatabase {
              WHERE provider = ?3
                AND account_id = ?4
                AND kind = ?5
-               AND NOT (
-                   kind IN ('score', 'replay', 'attestation')
-                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
-               )
-               AND id NOT IN (SELECT job_id FROM ir_folder_held_jobs)
-               AND status NOT IN ('succeeded', 'no_change', 'not_cleared', 'ineligible')"
+               AND {AVAILABLE_IR_JOBS}
+               AND status IN ('pending', 'sending', 'failed')"
         );
         let (claimable, leased, total): (i64, i64, i64) = self.conn.query_row(
             &sql,
@@ -1176,9 +1097,6 @@ impl NetworkDatabase {
         now: i64,
         allowed: impl Fn(i64) -> Result<bool>,
     ) -> Result<u32> {
-        if crate::ir::bokutachi::is_provider(provider) {
-            return Err(crate::ir::bokutachi::unsupported());
-        }
         let submitted = {
             let mut statement = self.conn.prepare(
                 "SELECT DISTINCT local_score_id, remote_score_id
@@ -1236,41 +1154,6 @@ impl NetworkDatabase {
             enqueued += 1;
         }
         Ok(enqueued)
-    }
-
-    fn pending_ir_score_jobs_with_backoff_policy(
-        &self,
-        now: i64,
-        limit: u32,
-        ignore_retry_backoff: bool,
-    ) -> Result<Vec<IrScoreJobRecord>> {
-        const SENDING_STALE_AFTER_SECONDS: i64 = 300;
-        let retry_filter = if ignore_retry_backoff {
-            "status IN ('pending', 'failed')"
-        } else {
-            "status IN ('pending', 'failed') AND next_attempt_at <= ?1"
-        };
-        let exclude_unknown = exclude_rian_unknown_outcome_sql(false);
-        let sql = format!(
-            "SELECT id, provider, account_id, local_score_id, chart_sha256, ln_policy,
-                payload_json, status, attempt_count, next_attempt_at, last_error,
-                created_at, updated_at, kind
-             FROM ir_score_jobs
-             WHERE NOT (
-                   kind IN ('score', 'replay', 'attestation')
-                   AND local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores)
-               )
-               AND id NOT IN (SELECT job_id FROM ir_folder_held_jobs)
-               {exclude_unknown}
-               AND (({retry_filter})
-                    OR (status = 'sending' AND updated_at <= ?1 - ?3))
-             ORDER BY next_attempt_at ASC, id ASC
-             LIMIT ?2"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        stmt.query_map(params![now, limit, SENDING_STALE_AFTER_SECONDS], ir_score_job_from_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(Into::into)
     }
 
     pub fn mark_ir_score_job_status(
@@ -1727,9 +1610,20 @@ impl NetworkDatabase {
         account_id: &str,
         remote_score_id: &str,
     ) -> Result<Option<i64>> {
+        Ok(self
+            .submission_for_remote_score(provider, account_id, remote_score_id)?
+            .map(|(id, _)| id))
+    }
+
+    pub(crate) fn submission_for_remote_score(
+        &self,
+        provider: &str,
+        account_id: &str,
+        remote_score_id: &str,
+    ) -> Result<Option<(i64, String)>> {
         self.conn
             .query_row(
-                "SELECT local_score_id
+                "SELECT local_score_id,submission_key
                  FROM ir_score_success_ledger
                  WHERE provider = ?1
                    AND account_id = ?2
@@ -1738,7 +1632,7 @@ impl NetworkDatabase {
                  ORDER BY submitted_at DESC
                  LIMIT 1",
                 params![provider, account_id, remote_score_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(Into::into)
@@ -1889,7 +1783,7 @@ impl NetworkDatabase {
     /// 指定した local score id に紐付く、全 provider の受理済み単曲 score を返す。
     ///
     /// cleanup 実行前に、選択した provider 以外へ送信済みの履歴を見落とさないために
-    /// provider / account を絞らない。
+    /// provider / account を絞らず、リモート ID が記録されていない成功も含める。
     pub fn successful_ir_score_submissions_for_local_scores(
         &self,
         local_score_ids: &[i64],
@@ -1902,7 +1796,6 @@ impl NetworkDatabase {
                 "SELECT DISTINCT provider, account_id, local_score_id, remote_score_id
                  FROM ir_score_success_ledger
                  WHERE kind = 'score'
-                   AND remote_score_id != ''
                    AND local_score_id IN ({placeholders})
                  ORDER BY provider, account_id, local_score_id, remote_score_id"
             );
@@ -1942,31 +1835,27 @@ impl NetworkDatabase {
                     .chain(std::iter::once(&account_id as &dyn rusqlite::ToSql))
                     .chain(ids.iter().map(|id| id as &dyn rusqlite::ToSql))
             };
-            let submissions_sql = format!(
-                "DELETE FROM ir_score_submissions
-                 WHERE provider = ?1
-                   AND account_id = ?2
-                   AND local_score_id IN ({placeholders})"
+            // course_scores と score_history は別採番。同じ ID のコース送信は保持する。
+            let filter = format!(
+                "provider = ?1 AND account_id = ?2
+                 AND kind IN ('score', 'replay', 'attestation')
+                 AND local_score_id IN ({placeholders})"
             );
-            report.removed_submissions = report.removed_submissions.saturating_add(
-                tx.execute(&submissions_sql, params_from_iter(parameters()))? as u32,
-            );
-            let ledger_sql = format!(
-                "DELETE FROM ir_score_success_ledger
-                 WHERE provider = ?1
-                   AND account_id = ?2
-                   AND local_score_id IN ({placeholders})"
-            );
-            tx.execute(&ledger_sql, params_from_iter(parameters()))?;
-            let jobs_sql = format!(
-                "DELETE FROM ir_score_jobs
-                 WHERE provider = ?1
-                   AND account_id = ?2
-                   AND local_score_id IN ({placeholders})"
-            );
-            report.removed_jobs = report
-                .removed_jobs
-                .saturating_add(tx.execute(&jobs_sql, params_from_iter(parameters()))? as u32);
+            let removed_submissions = tx.execute(
+                &format!("DELETE FROM ir_score_submissions WHERE {filter}"),
+                params_from_iter(parameters()),
+            )?;
+            report.removed_submissions =
+                report.removed_submissions.saturating_add(removed_submissions as u32);
+            tx.execute(
+                &format!("DELETE FROM ir_score_success_ledger WHERE {filter}"),
+                params_from_iter(parameters()),
+            )?;
+            let removed_jobs = tx.execute(
+                &format!("DELETE FROM ir_score_jobs WHERE {filter}"),
+                params_from_iter(parameters()),
+            )?;
+            report.removed_jobs = report.removed_jobs.saturating_add(removed_jobs as u32);
         }
         tx.commit()?;
         Ok(report)
@@ -2140,7 +2029,12 @@ impl NetworkDatabase {
     /// Release a claimed (`sending`) job back to `pending`/`failed` when local score deletion is
     /// paused in Phase 1 (`state = 'pending'`), preserving `attempt_count`, `next_attempt_at`,
     /// `last_error`, and `payload_json`.
-    pub fn release_paused_sending_ir_score_job(&mut self, job_id: i64, now: i64) -> Result<bool> {
+    pub(crate) fn release_paused_sending_ir_score_job(
+        &mut self,
+        job_id: i64,
+        lease: IrSendingLease,
+        now: i64,
+    ) -> Result<bool> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let updated = tx.execute(
             "UPDATE ir_score_jobs
@@ -2148,13 +2042,15 @@ impl NetworkDatabase {
                  updated_at = ?2
              WHERE id = ?1
                AND status = 'sending'
+               AND updated_at = ?3
+               AND attempt_count = ?4
                AND kind IN ('score', 'replay', 'attestation')
                AND NOT EXISTS (
                    SELECT 1 FROM ir_deleted_local_scores d
                    WHERE d.local_score_id = ir_score_jobs.local_score_id
                      AND d.state = 'confirmed'
                )",
-            params![job_id, now],
+            params![job_id, now, lease.updated_at, lease.attempt_count],
         )?;
         tx.commit()?;
         Ok(updated > 0)
@@ -2194,7 +2090,7 @@ fn ir_score_job_filter_sql(
         values.extend(filter.kinds.iter().map(|kind| Value::Text(kind.as_str().to_string())));
     }
     if filter.statuses.is_empty() {
-        clauses.push("status NOT IN ('succeeded', 'no_change', 'not_cleared')".to_string());
+        clauses.push("status IN ('pending', 'sending', 'failed', 'ineligible')".to_string());
     } else {
         clauses.push(format!("status IN ({})", sql_placeholders(filter.statuses.len())));
         values

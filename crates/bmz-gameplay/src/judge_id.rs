@@ -1,18 +1,20 @@
 //! 判定の識別子と、判定の窓口（`JudgeRule`）。
 //!
-//! 内蔵 3 ルール（`RuleMode`）と、将来の判定プラグインを同じ形で扱うための土台。
+//! 内蔵ルール（`RuleMode`）と、将来の判定プラグインを同じ形で扱うための土台。
 //! プラグインはまだゲームにつながない（Issue #67 の P3 で行う）。
 
 use bmz_chart::model::JudgeRankSpec;
-use bmz_core::lane::KeyMode;
+use bmz_core::key_mode::RuleKeyMode;
 
 use crate::gauge::{GaugeProperty, gauge_total_for_chart_and_rule_mode};
+use crate::judge::engine::bad_consumes_note_for_rule_mode;
 use crate::judge::model::JudgeWindows;
 use crate::judge::window::{
     JudgeWindowRates, judge_rank_spec_to_percent_optional_for_keymode_and_rule_mode,
     judge_windows_for_keymode_and_rule_mode,
 };
 use crate::rule::RuleMode;
+use crate::score::empty_poor_breaks_combo_for_rule_mode;
 
 /// どの判定ルールで遊んだか。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -24,9 +26,9 @@ pub enum JudgeId {
 }
 
 impl JudgeId {
-    /// IR に送ってよい判定か。BMZ に元からある oraja 判定と LR2 判定だけ true。
+    /// IR に送ってよい判定か。BMZ に元からある beatoraja 判定と LR2oraja 判定だけ true。
     ///
-    /// プラグインの判定と DX MODE は false。IR へ送る経路は、すべてこの値で止める。
+    /// プラグインの判定・DX MODE・LR2 は false。IR へ送る経路は、すべてこの値で止める。
     pub fn ir_eligible(&self) -> bool {
         self.ir_rule_mode().is_some()
     }
@@ -36,6 +38,7 @@ impl JudgeId {
         match self {
             Self::Builtin(RuleMode::Beatoraja | RuleMode::Lr2Oraja) => None,
             Self::Builtin(RuleMode::Dx) => Some("DX MODE judge scores are not sent to IR"),
+            Self::Builtin(RuleMode::Lr2) => Some("LR2 judge scores are not sent to IR"),
             Self::Plugin { .. } => Some("Judge plugin scores are not sent to IR"),
         }
     }
@@ -45,7 +48,7 @@ impl JudgeId {
         match self {
             Self::Builtin(RuleMode::Beatoraja) => Some(IrRuleMode(RuleMode::Beatoraja)),
             Self::Builtin(RuleMode::Lr2Oraja) => Some(IrRuleMode(RuleMode::Lr2Oraja)),
-            Self::Builtin(RuleMode::Dx) | Self::Plugin { .. } => None,
+            Self::Builtin(RuleMode::Dx | RuleMode::Lr2) | Self::Plugin { .. } => None,
         }
     }
 
@@ -72,7 +75,7 @@ pub struct IrRuleMode(RuleMode);
 
 impl IrRuleMode {
     /// 保存済みの送信内容にある `rule_mode` の文字列から作る。
-    /// DX MODE・プラグイン・未知の文字列は `None`。
+    /// DX MODE・LR2・プラグイン・未知の文字列は `None`。
     pub fn from_wire_name(name: &str) -> Option<Self> {
         RuleMode::from_str_opt(name).and_then(|mode| JudgeId::Builtin(mode).ir_rule_mode())
     }
@@ -86,25 +89,34 @@ impl IrRuleMode {
     }
 }
 
-/// 判定ルールの窓口。内蔵 3 ルールはすべてこれを実装する（`BuiltinJudgeRule`）。
+/// 判定ルールの窓口。内蔵ルールはすべてこれを実装する（`BuiltinJudgeRule`）。
 ///
 /// 値は「同じ入力なら同じ答え」を守ること（時計・乱数・I/O を使わない）。
 pub trait JudgeRule {
     fn judge_id(&self) -> JudgeId;
     /// 基準の判定窓（key mode 別）。
-    fn base_windows(&self, key_mode: KeyMode) -> JudgeWindows;
+    fn base_windows(&self, key_mode: RuleKeyMode) -> JudgeWindows;
     /// 譜面ヘッダの `#RANK` から決まる判定窓の倍率（%）。
-    fn rank_percent(&self, spec: Option<JudgeRankSpec>, key_mode: KeyMode) -> i32;
+    fn rank_percent(&self, spec: Option<JudgeRankSpec>, key_mode: RuleKeyMode) -> i32;
     /// 倍率を適用した判定窓。
-    fn ranked_windows(&self, base: JudgeWindows, percent: i32, key_mode: KeyMode) -> JudgeWindows;
+    fn ranked_windows(
+        &self,
+        base: JudgeWindows,
+        percent: i32,
+        key_mode: RuleKeyMode,
+    ) -> JudgeWindows;
     /// 空 POOR がコンボを切るか。
-    fn empty_poor_breaks_combo(&self, key_mode: KeyMode) -> bool;
+    fn empty_poor_breaks_combo(&self, key_mode: RuleKeyMode) -> bool;
     /// BAD でノーツを消費するか。
-    fn bad_consumes_note(&self, key_mode: KeyMode) -> bool;
+    fn bad_consumes_note(&self, key_mode: RuleKeyMode) -> bool;
     /// `#TOTAL` 未指定のときの既定 TOTAL。
     fn default_gauge_total(&self, total_notes: u32) -> f64;
     /// 明示指定がないときのゲージプロパティ。
-    fn gauge_property(&self, key_mode: KeyMode, explicit: Option<GaugeProperty>) -> GaugeProperty;
+    fn gauge_property(
+        &self,
+        key_mode: RuleKeyMode,
+        explicit: Option<GaugeProperty>,
+    ) -> GaugeProperty;
 }
 
 /// 内蔵ルールの `JudgeRule`。判定の中身は今までの関数をそのまま呼ぶ。
@@ -122,31 +134,40 @@ impl JudgeRule for BuiltinJudgeRule {
         JudgeId::Builtin(self.0)
     }
 
-    fn base_windows(&self, key_mode: KeyMode) -> JudgeWindows {
+    fn base_windows(&self, key_mode: RuleKeyMode) -> JudgeWindows {
         judge_windows_for_keymode_and_rule_mode(key_mode, self.0)
     }
 
-    fn rank_percent(&self, spec: Option<JudgeRankSpec>, key_mode: KeyMode) -> i32 {
+    fn rank_percent(&self, spec: Option<JudgeRankSpec>, key_mode: RuleKeyMode) -> i32 {
         judge_rank_spec_to_percent_optional_for_keymode_and_rule_mode(spec, key_mode, self.0)
     }
 
-    fn ranked_windows(&self, base: JudgeWindows, percent: i32, key_mode: KeyMode) -> JudgeWindows {
+    fn ranked_windows(
+        &self,
+        base: JudgeWindows,
+        percent: i32,
+        key_mode: RuleKeyMode,
+    ) -> JudgeWindows {
         JudgeWindowRates::default().for_rank(base, percent, self.0, key_mode)
     }
 
-    fn empty_poor_breaks_combo(&self, key_mode: KeyMode) -> bool {
-        self.0.profile().empty_poor_breaks_combo(key_mode)
+    fn empty_poor_breaks_combo(&self, key_mode: RuleKeyMode) -> bool {
+        empty_poor_breaks_combo_for_rule_mode(key_mode, self.0)
     }
 
-    fn bad_consumes_note(&self, key_mode: KeyMode) -> bool {
-        self.0.profile().bad_consumes_note(key_mode)
+    fn bad_consumes_note(&self, key_mode: RuleKeyMode) -> bool {
+        bad_consumes_note_for_rule_mode(key_mode, self.0)
     }
 
     fn default_gauge_total(&self, total_notes: u32) -> f64 {
         gauge_total_for_chart_and_rule_mode(None, total_notes, self.0)
     }
 
-    fn gauge_property(&self, key_mode: KeyMode, explicit: Option<GaugeProperty>) -> GaugeProperty {
+    fn gauge_property(
+        &self,
+        key_mode: RuleKeyMode,
+        explicit: Option<GaugeProperty>,
+    ) -> GaugeProperty {
         GaugeProperty::for_rule_mode(key_mode, self.0, explicit)
     }
 }
@@ -157,15 +178,15 @@ mod tests {
 
     use super::*;
 
-    const KEY_MODES: [KeyMode; 8] = [
-        KeyMode::K4,
-        KeyMode::K5,
-        KeyMode::K6,
-        KeyMode::K7,
-        KeyMode::K8,
-        KeyMode::K9,
-        KeyMode::K10,
-        KeyMode::K14,
+    const KEY_MODES: [RuleKeyMode; 8] = [
+        RuleKeyMode::K4,
+        RuleKeyMode::K5,
+        RuleKeyMode::K6,
+        RuleKeyMode::K7,
+        RuleKeyMode::K8,
+        RuleKeyMode::K9,
+        RuleKeyMode::K10,
+        RuleKeyMode::K14,
     ];
 
     #[test]
@@ -173,6 +194,7 @@ mod tests {
         assert!(JudgeId::Builtin(RuleMode::Beatoraja).ir_eligible());
         assert!(JudgeId::Builtin(RuleMode::Lr2Oraja).ir_eligible());
         assert!(!JudgeId::Builtin(RuleMode::Dx).ir_eligible());
+        assert!(!JudgeId::Builtin(RuleMode::Lr2).ir_eligible());
         let plugin = JudgeId::Plugin { id: "osu".to_string(), rule_revision: 1 };
         assert!(!plugin.ir_eligible());
         assert_eq!(plugin.ir_rule_mode(), None);

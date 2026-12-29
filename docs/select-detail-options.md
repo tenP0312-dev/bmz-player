@@ -8,7 +8,7 @@
 起動・通常再読込・プロファイル切替（新規作成・コピーの有効化を含む）は、
 同じ本体予約option生成を通してこのフラグを渡します。スキン独自設定には保存しません。
 表示順はユーザーの指定により、大分類のJUDGE、LANE / HI-SPEED、GAUGE、LONG NOTE、BGA、
-ASSIST / MODIFIERの順とします。使用頻度の実測に基づくものではありません。
+ASSIST / MODIFIER、SCORE / IRの順とします。初期位置はJUDGE AUTO ADJUSTです。
 
 ON時はE2 hold・E1+E2 holdによるパネル割当を使わず、
 E1で開閉、表示中のE2押下で通常 / 詳細を切り替えます。旧詳細の6設定は新カタログに含みます。
@@ -33,26 +33,36 @@ E1 hold=通常、E2 hold=Assist、E1+E2 hold=旧詳細で、短押し固定表�
 
 |順|安定ID / 内部キー|分類|registry|値|スコープ|
 |---|---|---|---|---|---|
-|1|701 / judge-auto|JUDGE|VisualOffsetAutoAdjust|OFF / ON|profile共通|
+|1|701 / judge-auto|JUDGE|VisualOffsetAutoAdjust|OFF / ON|キーモード|
 |2|702 / visual-offset|JUDGE|VisualOffsetMs|-500..500 ms、刻み1|キーモード|
-|3|703 / judge-algorithm|JUDGE|JudgeAlgorithm|COMBO / DURATION / LOWEST|profile共通|
+|3|703 / judge-algorithm|JUDGE|JudgeAlgorithm|COMBO / DURATION / LOWEST|元譜面のキー数|
 |4|104 / lane-cover|LANE / HI-SPEED|SuddenEnabled / HiddenEnabled / LiftEnabled|OFF / SUDDEN+ / HIDDEN+ / SUD+ & HID+ / LIFT / LIFT & SUD+ / LIFT & HID+ / ALL|キーモード|
 |5|301 / hs-auto|LANE / HI-SPEED|HispeedAutoAdjust|OFF / ON|キーモード|
 |6|302 / hs-config|LANE / HI-SPEED|HispeedMode|NORMAL / CLASSIC / FLOATING / NORMAL+FLOATING / CLASSIC+FLOATING / LR2|キーモード|
 |7|303 / constant|LANE / HI-SPEED|Constant|OFF / ON|キーモード|
 |8|304 / green-number|LANE / HI-SPEED|TargetGreenNumber|1..6000、刻み1|キーモード|
-|9|201 / gas-bottom|GAUGE|BottomShiftableGauge|ASSIST EASY / EASY / NORMAL|profile共通|
-|10|202 / gas-mode|GAUGE|GaugeAutoShift|OFF / CONTINUE / HARD TO GROOVE / BEST CLEAR / SELECT TO UNDER|profile共通|
-|11|401 / ln-mode|LONG NOTE|LnModePolicy|AUTO(LN) / FORCE(LN/CN/HCN)|profile共通|
+|9|201 / gas-bottom|GAUGE|BottomShiftableGauge|ASSIST EASY / EASY / NORMAL|元譜面のキー数|
+|10|202 / gas-mode|GAUGE|GaugeAutoShift|OFF / CONTINUE / HARD TO GROOVE / BEST CLEAR / SELECT TO UNDER|元譜面のキー数|
+|11|401 / ln-mode|LONG NOTE|LnModePolicy|AUTO(LN) / FORCE(LN/CN/HCN)|元譜面のキー数|
 |12|601 / bga|BGA|BgaMode|ON / AUTO / OFF|profile共通|
-|13|501 / scroll-modifier|ASSIST / MODIFIER|AssistScrollMode|OFF / REMOVE|profile共通|
-|14|502 / ln-modifier|ASSIST / MODIFIER|AssistLongNoteMode|OFF / REMOVE|profile共通|
-|15|503 / mine-modifier|ASSIST / MODIFIER|AssistMineMode|OFF / REMOVE|profile共通|
-|16|504 / expand-judge|ASSIST / MODIFIER|AssistExpandJudge|OFF / ON|profile共通|
-|17|505 / judge-area|ASSIST / MODIFIER|AssistJudgeArea|OFF / ON|profile共通|
-|18|506 / mark-note|ASSIST / MODIFIER|AssistMarkNote|OFF / ON|profile共通|
-|19|507 / bpm-guide|ASSIST / MODIFIER|AssistBpmGuide|OFF / ON|profile共通|
-|20|508 / freq|ASSIST / MODIFIER|Freq|-12..+12半音、刻み1（`+3 (119%)`のように再生速度を併記）|profile共通|
+|13|509 / auto-scratch|ASSIST / MODIFIER|AssistAutoScratch|OFF / ON|profile共通|
+|14|510 / hide-auto-scratch-notes|ASSIST / MODIFIER|HideAutoScratchNotes|OFF / ON|profile共通|
+|15|501 / scroll-modifier|ASSIST / MODIFIER|AssistScrollMode|OFF / REMOVE|profile共通|
+|16|502 / ln-modifier|ASSIST / MODIFIER|AssistLongNoteMode|OFF / REMOVE|profile共通|
+|17|503 / mine-modifier|ASSIST / MODIFIER|AssistMineMode|OFF / REMOVE|profile共通|
+|18|504 / expand-judge|ASSIST / MODIFIER|AssistExpandJudge|OFF / ON|profile共通|
+|19|505 / judge-area|ASSIST / MODIFIER|AssistJudgeArea|OFF / ON|profile共通|
+|20|506 / mark-note|ASSIST / MODIFIER|AssistMarkNote|OFF / ON|profile共通|
+|21|511 / show-hidden-notes|ASSIST / MODIFIER|ShowHiddenNotes|OFF / ON|profile共通|
+|22|512 / show-replay-inputs|ASSIST / MODIFIER|ShowReplayInputs|OFF / ON|profile共通|
+|23|507 / bpm-guide|ASSIST / MODIFIER|AssistBpmGuide|OFF / ON|profile共通|
+|24|508 / freq|ASSIST / MODIFIER|Freq|-12..+12半音、刻み1（`+3 (119%)`のように再生速度を併記）|profile共通|
+|25|801 / primary-rule|SCORE / IR|RuleMode|beatoraja / LR2oraja / DX / LR2|元譜面のキー数|
+|26|802 / primary-ir|SCORE / IR|PrimaryIr|未設定 / 設定済みのIR|profile共通|
+
+PRIMARY RULEは7K→9K変換時なら7K、キー数混在コースなら7Kを編集します。比較用に選んだルールは保持します。
+PRIMARY IRの候補はBMZメニューのIR設定と共通です。未設定なら先頭の利用可能なIRを使います。
+各IRの有効・無効や送信条件は変更しません。接続先を削除した場合など、候補にない保存値も変更操作までは保持します。
 
 LANEとHI-SPEEDは1つの大分類にまとめ、CATEGORY_IDは1を使います。旧HI-SPEEDの3は欠番です。
 安定IDと保存先は変更していません。
@@ -66,6 +76,7 @@ LANEとHI-SPEEDは1つの大分類にまとめ、CATEGORY_IDは1を使います�
 |LONG NOTE|4|橙|橙|橙|
 |BGA|6|赤|赤|赤|
 |ASSIST / MODIFIER|5|ピンク|ピンク|紫|
+|SCORE / IR|8|緑|緑|緑|
 
 ADD系は今回は新E2の選択候補に含めません。`assist.rs`ではSCROLL ADD / MINE ADDは
 変換する一方、REMOVEと同じ実効Assist分類にはならず、LN ADDも追加結果に依存します。
@@ -98,6 +109,9 @@ GAS下限はOFFでも編集できます。runtimeの`BestClear` / `SelectToUnder
 非適用と表示します。Practiceでは開始前のGAS方式を基準に表示します。後続のPractice設定で
 ゲージを変更する場合（旧AutoShiftからのBEST CLEAR移行を含む）は、そのruntime設定が優先します。
 HS AUTO ADJUSTと緑数字はFLOATING対応HS CONFIGで有効です。非適用でも次回用に編集・保持できます。CONSTANTはPracticeでは非適用です。
+
+JUDGE ALGORITHM（703）は、LR2だけで採点するときは編集不可・非適用で、保存値を表示します。
+LR2とほかのルールを一緒に選ぶと、どちらが主ルールでも編集できます。説明欄にはLR2にこの設定が反映されないことを表示します。
 その他のeffectiveはプロファイル側の設定を利用する条件を表し、譜面上の対象ノーツの存在や
 変換結果による最終Assist判定を推測しません。boolがOFFでもeditable/effectiveは独立します。
 CONSTANTは表示時間による制御で、SCROLL REMOVEとは別です。
@@ -107,7 +121,7 @@ LN MODEはLN解釈、LN MODIFIERは譜面改変で、混同しません。
 
 ONかつ対応スキンでは、閉じた状態のE1押下で通常パネルを即時表示します。
 200ms未満で離すと固定表示し、200ms以上保持して離すと閉じます。
-固定中は次のE1押下で即座に閉じ、その解放で開き直しません。次回は通常パネルから開きます。
+固定表示中の通常 / 詳細パネルはE1またはEscで閉じます。キーを離しても開き直さず、Escによるフォルダ移動や終了操作も起こりません。次回は通常パネルから開きます。
 開いている間のE2押下エッジで通常 / 詳細を切り替え、E2解放では閉じません。
 閉じているときのE2だけの押下は無操作です。開く前から保持したE2も切替を起こしません。
 同一イベントでE1/E2が新規押下になった場合は開く→切替の順に処理します。
@@ -130,7 +144,9 @@ E1は共通の単発操作用フィルターで抑制されたイベントも含
 同じ入力で項目移動を重複実行しません。奇偶はプレイヤーサイド内で数えます。
 コントローラーは通常選曲と同じ14K割当を優先し、未解決なら独立した7K割当を参照します。
 両方ともデバイスを含むresolverを使い、9K選曲入力では9K割当だけを使います。
-9K選曲入力では奇偶を使わず、KEY3 / KEY7で前 / 次項目、KEY4 / KEY6で値の− / ＋とし、ほかの鍵は割り当てません。
+PageUp / PageDownで前 / 次のセクションの先頭に移ります。スキンの表示順で同じ分類が連続する範囲を1セクションとし、両端で循環します。
+9K選曲入力ではKEY1 / KEY9でもセクションを移動できます。セクション移動は1押下につき1回です。
+7K / 14Kの鍵盤にはセクション移動を割り当てません。9KではKEY3 / KEY7で前 / 次項目、KEY4 / KEY6で値の− / ＋とし、KEY2 / KEY5 / KEY8は使いません。
 割り当てのない鍵もUI入力より優先し、同じキーの矢印操作は実行しません。独立UI入力とマウスでも移動できます。
 操作ガイドも9K選曲入力では専用の文言へ切り替えます。
 
@@ -164,18 +180,20 @@ mz-selectでは記号を使わず、表示窓中央の列枠も列本体と共�
 
 registryの変更関数を共用し、実際に変化した場合のみdirty・プリロード無効化を行います。
 モード別設定を有効化・同期し、GAS下限等は選曲の一時値とprofileを同時更新します。
-LN MODEは既存score context同期で一覧・replay・集計・ランキングと再利用cacheを更新します。
+LN MODEとPRIMARY RULEは既存score context同期で一覧・replay・集計・ランキングと再利用cacheを更新します。
+PRIMARY IRの実効接続先が変わると選曲のIR表示をクリアし、ライバル同期先を更新します。プレイのプリロードは維持します。
 HS計算は既存profile/session経路を利用し、パネル専用計算式を追加しません。
 保存は既存profile保存機構へ統合し、移動や描画で書き込みません。
 詳細から通常へ切り替えるかパネルを閉じると、dirtyの場合だけ既存保存の共通本体`save_play_options_for_mode`で保存し、次曲開始・終了時の
-既存保存にも含めます。GAS方式・E1配置等の一時値を巻き戻さないよう、変更したGAS方式・下限だけ
+既存保存にも含めます。AUTO SCRATCHの切り替えでは、選曲中のBATTLE / BATTLE ASも連動します。
+E1配置等の一時値を巻き戻さないよう、変更した設定に関係する値だけ
 選曲側へ同期します。registryのモード設定同期と、既存のプレイ開始時HS計算を利用します。
 E2中の毎フレームのモード同期と閉鎖時の保存には同じ編集先を使います。
 閉鎖時は7K fallbackを含む編集先を明示的に渡し、その後通常選曲の対象へ戻します。
 これにより未解決時の7K設定とHS-FIXを別モードへ誤転記しません。保存失敗時はdirtyを残します。
 Assist変更では変換済み再利用cacheも無効化し、旧固定Assistイベントも同じ扱いとします。
 LN MODEの既存event 308とGAS下限event 341は新E2と同じ変更経路を通します。
-音声再初期化・曲scanは行いません。LNのscore context変更に必要な一覧再読込は行います。
+音声再初期化・曲scanは行いません。LNや主ルールの変更に必要な一覧再読込は行います。
 
 `select_detail_options.rs`のカタログは安定ID、分類、registry key、型、候補数、
 スコープ、副作用分類を持ち、値表示・適用条件を同じadapterで解決します。
@@ -220,7 +238,7 @@ MARK NOTE、BPM GUIDE、NO MINEを切り替えます。旧名CONSTANTは表示�
 描画は同じ読み取り専用snapshotを使います。従来の v1 参照は7可視行と選択項目の情報を公開します。
 デフォルト選曲スキンでは、この7スロットを横並びの列として描画します。
 各列の下にその項目の全選択肢を縦並びで表示し、編集中の列は「▼」、設定中の値は「●」で
-区別します。20項目のうち選択項目と前後3項目が横へスクロールします。最初の4項目の順序は維持します。
+区別します。26項目のうち選択項目と前後3項目が横へスクロールします。最初の4項目の順序は維持します。
 列見出しのクリックで項目選択、選択肢のクリックで直接設定します。現在と同じ値はno-opとし、
 異なる値へ直接変更しても共通の設定変更処理と副作用は1回だけ通します。
 destination拡張`bmzDetailScroll: [dx,dy]`で同じ補間を適用し、クリック判定も移動後の位置を使います。
@@ -231,10 +249,12 @@ slot 7は選択項目の4つ前、slot 8は4つ後で、静止時にはマスク
 候補外の既存ADD値は選択肢へ追加せず、現在値を列内に補足します。
 選択肢ラベルはregistryのformatter / i18nから本体が供給します。スキン内にenum表は置きません。
 追加APIは19500..20075の選択肢セル（8枠/項目、現在の最大はLANE COVERの8個）です。
+PRIMARY IRは未設定を含めて9候補以上になると、選択中の値に合わせて8枠の表示範囲を動かします。
+valueとchoiceValueは全候補の通し番号、valueIndexは表示中の枠内の位置、choiceCountは表示件数です。
 補助列追加時に19470..19489、19948..20075、event 19317/19318を現行定数・resolver・
 LR2変換・beatoraja SkinPropertyと照合しました。同じ名前空間に既存定義はなく、
 custom timer上限19999や負のruntime event -20000帯とも意味を共有しません。
-新しいカタログ項目もこの枠を共用します。9個以上の候補を持つ項目を追加する場合は
+新しいカタログ項目もこの枠を共用します。9個以上の候補を同時表示する場合は
 セル容量と描画レイアウトの拡張が必要です。既存19300/19400帯を使う縦リストの対応スキンも維持します。
 実際のデフォルトは`data/skins/default/select.json`（1280×720）で、解像度別の別ファイルはありません。
 `_select_detail_{text,imageset,panel,destination}.json`をincludeし、全画面比率へ既存のcanvas
@@ -250,7 +270,8 @@ custom timer上限19999や負のruntime event -20000帯とも意味を共有し�
 本体のカタログ・snapshot・イベント・翻訳を共用します。
 宣言した7枠と補助2枠に、`detail-options.png` のカードの塗り・縁、246×50のボタンと発光カーソルを配置します。
 元のAssistパネル画像から、文字を避けた同じ切り出しと伸張を画像に定着させています。
-選択肢は左下のバージョン・IR表示と同じ`m_select_system` bitmap fontを使用します。
+SCORE / IRの選択肢には「未設定」や独自IRの名前を表示できるよう、既存のmgenplusを使います。
+その他の選択肢は左下のバージョン・IR表示と同じ`m_select_system` bitmap fontを使用します。
 元のfontにないLN MODEの括弧2文字だけは既存`m_select_profile_24`のglyphを補う
 `choices.fnt`を用意し、英数字・記号のglyphと画像ページは元のfontと同一にします。
 項目名・日本語の説明等は既存同梱mgenplusを使用します。
@@ -294,7 +315,7 @@ E2再オープン、フォーカス喪失、別モーダル・画面への遷移
 ### Luxez-Flat
 
 `select_skinparts/default_detailoptions/parts.lua`を`default_optionpanel`の後、シャッターの前に追加します。
-項目・入力・保存は本体の既存20項目と変更経路を共用し、Luaは`bmzDetailMenu`で描画レイヤーと操作を宣言します。
+項目・入力・保存は本体の26項目と変更経路を共用し、Luaは`bmzDetailMenu`で描画レイヤーと操作を宣言します。
 本体が宣言を展開します。表示順、7K fallback、GASの適用条件も共通です。
 
 7可視列＋補助2列を横に並べ、選択項目を中央へ循環・補間します。1920×1080のcanvas内に
@@ -334,7 +355,7 @@ E2再オープン、フォーカス喪失、別モーダル・画面への遷移
 構築中は配列をコピーして元データを変更せず、途中の失敗で旧Assistだけが消える状態を防ぎます。
 旧timer 22のdestinationとtimer 21の暗幕（`-110`）だけに`bmzLegacyAssist`を付け、
 本体が展開に成功した場合に除きます。基本表示拡張適用後の通常パネルと旧サブオプションの定義、
-固定event、ランク表示のruntime callbackは保持します。入力・保存・適用条件は共通20項目の本体処理を使います。
+固定event、ランク表示のruntime callbackは保持します。入力・保存・適用条件は共通26項目の本体処理を使います。
 先に独立ロードする`bmz_select_extensions.lua`は通常パネルの12種類の配置、動的キーモード名、
 FORCEバッジを提供し、experimental OFFでも有効です。一方の部品が欠落・失敗しても他方の拡張は維持します。
 
@@ -384,10 +405,10 @@ snapshot/resolver、viewport、対応宣言・旧skinフォールバックをデ
 ## 動作確認手順
 
 1. 初期設定OFFでdefault、mz-select、Luxez-Flatを切り替え、3パネル方式のE1/E2/両holdと旧Assistクリックを確認します。
-2. 「BMZ メニュー → 選曲 → 実験的な詳細オプション」をONにします。再読込後、E1短押し（200ms未満）で通常が固定表示され、次のE1押下で閉じることを確認します。
+2. 「BMZ メニュー → 選曲 → 実験的な詳細オプション」をONにします。再読込後、E1短押し（200ms未満）で通常が固定表示され、通常 / 詳細の両方でE1またはEscで閉じることを確認します。
 3. E1を200ms以上保持して離すと閉じること、固定中 / 保持中どちらでもE2を押すたびに通常↔詳細が切り替わり、E2解放では変わらないことを確認します。
 4. E2だけでは開かないこと、E2を保持してからE1を押しても通常から開くこと、同時押し・解放順・OSリピート・フォーカス喪失で暴発しないことを確認します。
-5. デジタルスクラッチ・左右・9KのKEY3 / KEY7を押し続け、項目が循環し、解放・パネル切替で止まることを確認します。選択式を奇数 / 下と偶数 / 上で変更し、SP/DPの奇偶、9KのKEY4 / KEY6（値）、アナログスクラッチ、マウスも確認します。
+5. デジタルスクラッチ・左右・9KのKEY3 / KEY7を押し続け、項目が循環し、解放・パネル切替で止まることを確認します。選択式を奇数 / 下と偶数 / 上で変更し、SP/DPの奇偶、9KのKEY4 / KEY6（値）、アナログスクラッチ、マウスも確認します。 PageUp / PageDownと9KのKEY1 / KEY9で前後のセクション先頭に移動し、長押しで繰り返さないことを確認します。
 6. 緑数字と表示オフセットで奇数鍵 / 上が増加、偶数鍵 / 下が減少することを確認します。400ms後から60ms間隔でリピートし、端で停止し、項目を移動すると止まること、＋ / −ボタンと旧クリック領域がないことも確認します。判定表示オフセットにはFAST / SLOWに応じた調整方向を表示します。
 7. 保存量を持つSUDDEN/HIDDEN/LIFTを独立にOFF/ONにします。GAS OFF中に下限を編集し、同じパネルでGAS方式を変えます。BGA、判定自動調整、アルゴリズム、LN MODEも変更し、次のプレイ・再起動後に値が戻らないことを確認します。
 8. キーモード未解決行では7K、解決済み行では譜面変換後のモードを編集し、他モードが変わらないことを確認します。スキン表示・選曲スコア・リプレイ対象も確認します。

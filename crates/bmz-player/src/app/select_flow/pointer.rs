@@ -1,5 +1,20 @@
 use super::*;
 
+fn skin_click_event(hit: SkinClickHit, button: MouseButton, x: f32, y: f32) -> Option<(i32, i32)> {
+    let SkinClickTarget::Event { event_id, click } = hit.target else { return None };
+    if !select_skin_click_allowed(event_id, button) {
+        return None;
+    }
+    Some((event_id, select_click_event_arg(click, button, hit.rect, x, y)?))
+}
+
+fn display_button_id(event_id: i32) -> i32 {
+    event_id
+        .checked_sub(bmz_render::skin::LR2_BUTTON_BASE)
+        .filter(|id| matches!(id, 80 | 82))
+        .unwrap_or(event_id)
+}
+
 impl WinitApp {
     pub(super) fn route_mouse_wheel(&mut self, delta: MouseScrollDelta) {
         if self.select_navigation_pending()
@@ -71,7 +86,9 @@ impl WinitApp {
             self.scroll_lr2_skin_settings(if select_move == SelectMove::Previous { -1 } else { 1 });
             return;
         }
-        self.move_selection(select_move);
+        if !self.select.option_session.opened_by_click {
+            self.move_selection(select_move);
+        }
     }
 
     pub(super) fn route_mouse_input(&mut self, state: ElementState, button: MouseButton) {
@@ -130,17 +147,11 @@ impl WinitApp {
             self.select.slider_drag = SkinSliderDrag::Idle;
             return;
         }
-        if self.owned_key_filter_active()
-            && self.select.select_option_panel != 0
-            && button == MouseButton::Right
+        if button == MouseButton::Right
+            && (self.select.option_session.opened_by_click
+                || (self.owned_key_filter_active() && self.select.select_option_panel != 0))
         {
-            self.select.option_session.toggle_lr2_panel(
-                0,
-                self.select.select_option_panel,
-                self.input.start_held,
-                self.input.select_held,
-            );
-            self.update_select_option_panel();
+            self.close_select_option_panel();
             return;
         }
         if self.detail_options_active() {
@@ -155,9 +166,7 @@ impl WinitApp {
             }
             if let Some(panel) = snapshot.detail_options.as_ref()
                 && let Some(hit) = self.renderer.select_skin_click_hit(&snapshot, x, y)
-                && let SkinClickTarget::Event { event_id, click } = hit.target
-                && select_skin_click_allowed(event_id, button)
-                && let Some(arg) = select_click_event_arg(click, button, hit.rect, x, y)
+                && let Some((event_id, arg)) = skin_click_event(hit, button, x, y)
             {
                 // Resolve slot events against the exact window used for hit testing,
                 // even if the animation crosses a column boundary during this call.
@@ -171,7 +180,22 @@ impl WinitApp {
                 && matches!(
                     hit.target,
                     SkinClickTarget::Event {
-                        event_id: 40 | 42 | 43 | 54 | 55 | 57 | 59 | 77 | 79 | 308,
+                        event_id: 40
+                            | 42
+                            | 43
+                            | 54
+                            | 55
+                            | 57
+                            | 59
+                            | 77
+                            | 79
+                            | 80
+                            | 82
+                            | 308
+                            | 355
+                            | 356
+                            | 360
+                            | 361,
                         ..
                     }
                 )
@@ -181,6 +205,7 @@ impl WinitApp {
             return;
         }
         if button == MouseButton::Left
+            && !self.select.option_session.opened_by_click
             && !in_settings_stack(&self.select.folder_stack)
             && self.select_search_word_hit(x, y)
         {
@@ -230,12 +255,16 @@ impl WinitApp {
             }
             return;
         }
-        if button == MouseButton::Left {
-            self.execute_result_skin_event(event_id);
+        if event_id == bmz_render::skin::SKIN_EVENT_SCORING_RULE {
+            if let Some(arg) = select_click_event_arg(click, button, hit.rect, x, y) {
+                self.execute_result_skin_event(event_id, arg);
+            }
+        } else if button == MouseButton::Left {
+            self.execute_result_skin_event(event_id, 0);
         }
     }
 
-    /// Play and Decide have no built-in click events; only Lua `act`s run.
+    /// Play / Decide use hit rectangles captured by the last rendered frame.
     fn handle_skin_lua_act_click(
         &mut self,
         scene: SkinRuntimeScene,
@@ -246,22 +275,25 @@ impl WinitApp {
         let Some(hit) = self.renderer.skin_lua_act_click_hit(scene, x, y) else {
             return;
         };
-        let SkinClickTarget::Event { event_id, click } = hit.target else {
-            return;
-        };
-        if let Some(arg) = select_click_event_arg(click, button, hit.rect, x, y) {
+        if let Some((event_id, arg)) = skin_click_event(hit, button, x, y)
+            && !self.try_skin_display_event(display_button_id(event_id))
+        {
             self.renderer.queue_skin_lua_act(scene, event_id, arg, 0);
         }
     }
 
     /// A Result skin event from a click or a Lua custom event action.
-    pub(super) fn execute_result_skin_event(&mut self, event_id: i32) {
+    pub(super) fn execute_result_skin_event(&mut self, event_id: i32, arg: i32) {
         if self.renderer.result_skin_document().is_some_and(|doc| doc.result_panel.is_some())
             && (!self.result_input_ready() || self.result.result_exit.is_some())
         {
             return;
         }
+        if self.try_skin_display_event(display_button_id(event_id)) {
+            return;
+        }
         match result_skin_click_action(event_id) {
+            Some(ResultSkinClickAction::ChangeScoringRule) => self.change_result_rule(arg),
             Some(ResultSkinClickAction::TogglePanel) => {
                 self.toggle_result_panel();
             }
@@ -323,8 +355,8 @@ impl WinitApp {
                 }
             }
             (AppViewState::Select, SkinSliderDrag::Select(target))
-                if !self.detail_options_active()
-                    && !(self.detail_options_enabled() && self.select.select_option_panel == 1) =>
+                if !(self.detail_options_active()
+                    || (self.detail_options_enabled() && self.select.select_option_panel == 1)) =>
             {
                 let snapshot = self.select_snapshot();
                 let hit = match target {
@@ -376,7 +408,9 @@ impl WinitApp {
             return;
         }
         match hit.slider_type {
-            1 => self.apply_select_scroll_slider(hit.value),
+            1 if !self.select.option_session.opened_by_click => {
+                self.apply_select_scroll_slider(hit.value)
+            }
             7 => self.set_lr2_skin_settings_scroll(hit.value),
             8 => {
                 let binding = self
@@ -384,7 +418,7 @@ impl WinitApp {
                     .select_skin_document()
                     .map(|document| document.select_ir_scope_binding)
                     .unwrap_or_default();
-                let selected_chart = self.selected_chart_sha256();
+                let selected_chart = self.selected_ranking_sha256();
                 let selected_course = self.selected_course_ir_target();
                 self.select.select_ir.set_skin_scroll_rate(
                     selected_chart,
@@ -392,6 +426,15 @@ impl WinitApp {
                     binding,
                     hit.value,
                 );
+            }
+            10..=16 | 20..=25 => {
+                if bmz_render::skin::mixer::drag(
+                    &mut self.boot.profile_config.audio_mix.mixer,
+                    hit.slider_type,
+                    hit.value,
+                ) {
+                    self.apply_skin_mixer_change();
+                }
             }
             17 => self.set_skin_volume(bmz_render::skin::SkinVolumeChannel::System, hit.value),
             18 => self.set_skin_volume(bmz_render::skin::SkinVolumeChannel::Key, hit.value),
@@ -428,8 +471,7 @@ impl WinitApp {
             if self.select.ir_battle.loading {
                 return;
             }
-            let len =
-                self.select.select_ir.battle_entries_for(self.select.ir_battle.source_sha256).len();
+            let len = self.select_battle_choices().len();
             let Some(next) = select_scroll_slider_index(value, len) else {
                 return;
             };
@@ -463,16 +505,14 @@ impl WinitApp {
     ) {
         match hit.target {
             SkinClickTarget::SelectRow { row_index } => {
-                self.handle_select_row_click(row_index, button);
-            }
-            SkinClickTarget::Event { event_id, click } => {
-                if !select_skin_click_allowed(event_id, button) {
-                    return;
+                if !self.select.option_session.opened_by_click {
+                    self.handle_select_row_click(row_index, button);
                 }
-                let Some(arg) = select_click_event_arg(click, button, hit.rect, x, y) else {
-                    return;
-                };
-                self.execute_select_skin_event(event_id, arg);
+            }
+            SkinClickTarget::Event { .. } => {
+                if let Some((event_id, arg)) = skin_click_event(hit, button, x, y) {
+                    self.execute_select_skin_event(event_id, arg);
+                }
             }
         }
     }
@@ -574,6 +614,62 @@ impl WinitApp {
     }
 }
 
+#[test]
+fn lr2_play_and_decide_display_buttons_require_the_current_panel_and_left_click() {
+    use bmz_render::skin::{
+        LR2_BUTTON_BASE, SkinContext, SkinDrawState, SkinTextState, default_skin_manifest,
+    };
+    use bmz_skin::SkinKind;
+
+    let root = crate::test_dir::TestDir::new("lr2-display-buttons");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("skin.lr2skin");
+    for (skin_type, kind) in [(0, SkinKind::Play), (6, SkinKind::Decide)] {
+        for id in [80, 82] {
+            assert_eq!(display_button_id(LR2_BUTTON_BASE + id), id);
+            for (enabled, required) in [(1, 1), (1, 0), (1, -1), (0, -1)] {
+                std::fs::write(
+                    &path,
+                    format!(
+                        "#INFORMATION,{skin_type},test,test\n#RESOLUTION,1280,720\n#IMAGE,a.png\n\
+                         #SRC_BUTTON,0,0,0,0,64,32,2,1,0,0,{id},{enabled},{required},1\n\
+                         #DST_BUTTON,0,0,0,0,1280,720,0,255,255,255,255,1,0,0,0,0,0\n"
+                    ),
+                )
+                .unwrap();
+                let doc = bmz_skin::load_lr2_csv_skin(
+                    &path,
+                    kind,
+                    &Default::default(),
+                    &Default::default(),
+                )
+                .unwrap()
+                .document;
+                let context =
+                    SkinContext::from_manifest_and_document(default_skin_manifest(), doc, []);
+                for panel in [0, 1, 2] {
+                    let state = SkinDrawState { select_option_panel: panel, ..Default::default() };
+                    context.static_document_items_split_for_state_and_text(
+                        &state,
+                        &SkinTextState::default(),
+                    );
+                    let hit = context.last_frame_lua_act_hit(0.5, 0.5);
+                    for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+                        let allowed = enabled == 1
+                            && button == MouseButton::Left
+                            && (required < 0 || required == i32::from(panel));
+                        assert_eq!(
+                            hit.and_then(|hit| skin_click_event(hit, button, 0.5, 0.5)),
+                            allowed.then_some((LR2_BUTTON_BASE + id, 1)),
+                            "{kind:?} {id} required={required} panel={panel} button={button:?}",
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
@@ -622,11 +718,13 @@ mod tests {
                 "type": 5, "w": 100, "h": 100,
                 "slider": [
                     {"id": "first", "angle": 2, "range": 40, "type": 17, "changeable": true},
-                    {"id": "second", "angle": 2, "range": 20, "type": 17, "changeable": true}
+                    {"id": "second", "angle": 2, "range": 20, "type": 17, "changeable": true},
+                    {"id": "eq", "angle": 2, "range": 40, "type": 10, "changeable": true}
                 ],
                 "destination": [
                     {"id": "first", "dst": [{"x": 10, "y": 70, "w": 10, "h": 10}]},
-                    {"id": "second", "dst": [{"x": 50, "y": 50, "w": 10, "h": 10}]}
+                    {"id": "second", "dst": [{"x": 50, "y": 50, "w": 10, "h": 10}]},
+                    {"id": "eq", "dst": [{"x": 70, "y": 70, "w": 10, "h": 10}]}
                 ]
             }))
             .unwrap(),
@@ -657,6 +755,22 @@ mod tests {
         app.route_mouse_input(ElementState::Released, MouseButton::Left);
         move_cursor(&mut app, 0.15, 0.60);
         assert_eq!(volume(&app), 25, "release ends the drag");
+
+        app.execute_select_skin_event(bmz_render::skin::LR2_BUTTON_BASE + 29, 1);
+        assert!(app.boot.profile_config.audio_mix.mixer.eq_enabled);
+        app.execute_select_skin_event(20, 1);
+        assert_eq!(
+            app.boot.profile_config.audio_mix.mixer.slots[0].effect,
+            bmz_core::audio_mixer::Effect::Reverb
+        );
+        move_cursor(&mut app, 0.75, 0.40);
+        app.route_mouse_input(ElementState::Pressed, MouseButton::Left);
+        move_cursor(&mut app, 0.75, 0.60);
+        assert_eq!(app.boot.profile_config.audio_mix.mixer.gains[0], 6);
+        assert_eq!(volume(&app), 25);
+        app.route_mouse_input(ElementState::Released, MouseButton::Left);
+        app.flush_select_slider_saves();
+        assert!(app.select.detail_options.mixer_changed_at.is_none());
     }
 
     #[test]

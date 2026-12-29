@@ -54,7 +54,6 @@ pub(super) struct IrRegisterState {
 
 #[derive(Default)]
 pub(super) struct IrLoginForm {
-    pub(super) api_key: String,
     pub(super) email: String,
     pub(super) password: String,
     credential_status: Option<IrCredentialStatus>,
@@ -119,6 +118,8 @@ pub(super) struct ProfileManagerUiState {
     pub(super) selected_id: String,
     pub(super) available: bool,
     pub(super) busy: bool,
+    /// In an arena room: no action that makes another profile active.
+    pub(super) switch_locked: bool,
     pub(super) create_id: String,
     pub(super) create_display_name: String,
     pub(super) create_activate: bool,
@@ -355,9 +356,7 @@ impl IrLoginUiState {
             entry.account_id = credentials.account_id.clone();
             entry.account_display_name = credentials.display_name.clone();
             entry.last_login_at = Some(now_unix_seconds());
-            if !crate::ir::bokutachi::is_config(entry)
-                && (next.ir.primary_provider.is_empty() || was_primary)
-            {
+            if next.ir.primary_provider.is_empty() || was_primary {
                 next.ir.primary_provider = credentials.provider.clone();
                 entry.role = IrProviderRoleConfig::Primary;
             }
@@ -464,8 +463,6 @@ impl IrLoginUiState {
         // BMS-IR のパスワードは、送り始めたら入力欄に残さない。
         let password =
             if bms_ir { std::mem::take(&mut form.password) } else { form.password.clone() };
-        let api_key = form.api_key.clone();
-        self.provider_forms[form_index].api_key.clear();
         let (sender, receiver) = std::sync::mpsc::channel();
         self.receiver = Some(receiver);
         self.busy = true;
@@ -475,11 +472,7 @@ impl IrLoginUiState {
         tokio::spawn(async move {
             let outcome = async {
                 let origin = credential_origin(&base_url)?;
-                let tokens = if crate::ir::bokutachi::is_provider(&provider) {
-                    crate::ir::bokutachi::BokutachiClient::new(&base_url)?
-                        .validate_key(&api_key)
-                        .await?
-                } else if let Some(client) = client {
+                let tokens = if let Some(client) = client {
                     client?.issue_token(&email, &password).await?
                 } else if crate::ir::rian_ir::is_rian_ir_provider(&provider) {
                     crate::ir::rian_ir::RianIrClient::new(&base_url)?

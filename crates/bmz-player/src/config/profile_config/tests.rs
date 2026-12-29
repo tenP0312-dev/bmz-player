@@ -1,18 +1,53 @@
 use super::*;
+use bmz_core::key_mode::InputKeyMode;
 
 #[test]
-fn additional_rules_default_off_and_follow_the_selected_primary() {
-    use bmz_gameplay::rule::RuleMode;
+fn mixer_settings_round_trip_without_temporary_bypass_and_old_profiles_stay_dry() {
+    use bmz_core::audio_mixer::{Bus, Effect, Slot};
+    let mut profile = ProfileConfig::new_default("default", "Player", 0);
+    let mut old = toml::Value::try_from(&profile).unwrap();
+    old["audio_mix"].as_table_mut().unwrap().remove("mixer");
+    let loaded: ProfileConfig = old.try_into().unwrap();
+    assert!(!loaded.audio_mix.mixer.active());
+    let m = &mut profile.audio_mix.mixer;
+    m.gains = [-12, -6, -3, 0, 3, 6, 12];
+    m.eq_enabled = true;
+    m.bypass = true;
+    m.slots[2] = Slot { effect: Effect::Reverb, target: Bus::Key, enabled: true, params: [0, 100] };
+    assert!(!profile.persisted_eq(&loaded));
+    let restored: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+    profile.audio_mix.mixer.bypass = false;
+    assert_eq!(profile.audio_mix, restored.audio_mix);
+    assert!(restored.audio_mix.mixer.active());
+}
+
+#[test]
+fn obsolete_lua_keycode_setting_is_ignored_and_dropped_on_save() {
+    let profile = ProfileConfig::new_default("default", "Player", 0);
+    for enabled in [false, true] {
+        let mut config = toml::Value::try_from(&profile).unwrap();
+        config["skin"]
+            .as_table_mut()
+            .unwrap()
+            .insert("legacy_lua_keycodes".into(), toml::Value::Boolean(enabled));
+        let restored: ProfileConfig = config.try_into().unwrap();
+        assert!(profile.persisted_eq(&restored));
+        assert!(!toml::to_string(&restored).unwrap().contains("legacy_lua_keycodes"));
+    }
+}
+
+#[test]
+fn explicit_scoring_choices_roundtrip_even_when_the_primary_is_checked() {
     let profile = ProfileConfig::new_default("default", "Player", 0);
     let legacy = toml::Value::try_from(&profile).unwrap();
     assert!(legacy["play"].get("additional_rules").is_none());
     let mut decoded: ProfileConfig = legacy.try_into().unwrap();
     assert!(decoded.play.additional_rules.is_empty());
     decoded.play.additional_rules = vec![RuleMode::Dx.into()];
-    decoded.play.set_primary_rule(RuleMode::Dx);
+    decoded.play.rule_mode = RuleMode::Dx;
     let restored: ProfileConfig = toml::from_str(&toml::to_string(&decoded).unwrap()).unwrap();
     assert_eq!(restored.play.rule_mode, RuleMode::Dx);
-    assert_eq!(restored.play.additional_rules, [AdditionalRule::Builtin(RuleMode::Beatoraja)]);
+    assert_eq!(restored.play.additional_rules, [AdditionalRule::Builtin(RuleMode::Dx)]);
 }
 
 #[test]
@@ -68,10 +103,27 @@ fn additional_plugin_rules_are_deduplicated_capped_and_survive_a_primary_change(
     // 同じ id は 1 つ、上限（2）を超えた分は使わない。
     assert_eq!(play.additional_plugin_rules(), [("a", None), ("b", None)]);
     assert_eq!(MAX_ADDITIONAL_PLUGIN_RULES, 2);
-    // 主ルールを追加ルールのものへ変えても、プラグインは残り、入れ替わった内蔵ルールが追加ルールへ回る。
-    play.set_primary_rule(RuleMode::Dx);
+    // 主ルールを追加ルールのものへ変えても、プラグインは残る。
+    play.rule_mode = RuleMode::Dx;
     assert_eq!(play.additional_plugin_rules(), [("a", None), ("b", None)]);
-    assert_eq!(play.additional_builtin_rules().collect::<Vec<_>>(), [RuleMode::Beatoraja]);
+}
+
+#[test]
+fn lr2_can_be_selected_alongside_other_rules_once_per_key_mode() {
+    use bmz_core::key_mode::SourceKeyMode;
+
+    let mut value =
+        toml::Value::try_from(ProfileConfig::new_default("default", "Player", 0)).unwrap();
+    value["play"].as_table_mut().unwrap().insert(
+        "additional_rules".into(),
+        toml::Value::try_from(vec![RuleMode::Lr2, RuleMode::Dx, RuleMode::Lr2]).unwrap(),
+    );
+    let mut decoded: ProfileConfig = value.try_into().unwrap();
+    decoded.normalize_play_mode_configs();
+    let saved: ProfileConfig = toml::from_str(&toml::to_string(&decoded).unwrap()).unwrap();
+    for mode in [SourceKeyMode::K7, SourceKeyMode::K9] {
+        assert!(saved.additional_rules_for(mode).iter().eq([RuleMode::Dx, RuleMode::Lr2]));
+    }
 }
 
 #[test]
@@ -121,6 +173,22 @@ fn system_sound_roots_default_when_keys_are_missing_and_keep_explicit_empty() {
 }
 
 #[test]
+fn show_replay_inputs_defaults_off_and_roundtrips() {
+    let mut profile = ProfileConfig::new_default("default", "Player", 0);
+    assert!(!profile.play.show_replay_inputs);
+    let mut legacy = toml::Value::try_from(&profile).unwrap();
+    legacy.get_mut("play").unwrap().as_table_mut().unwrap().remove("show_replay_inputs");
+    let decoded: ProfileConfig = legacy.try_into().unwrap();
+    assert!(!decoded.play.show_replay_inputs);
+
+    profile.play.show_replay_inputs = true;
+    assert!(!profile.persisted_eq(&decoded));
+    let decoded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+    assert!(decoded.play.show_replay_inputs);
+    assert!(!decoded.play.show_hidden_notes);
+}
+
+#[test]
 fn show_hidden_notes_defaults_off_and_roundtrips() {
     let mut profile = ProfileConfig::new_default("default", "Player", 0);
     assert!(!profile.play.show_hidden_notes);
@@ -147,7 +215,7 @@ fn hispeed_transition_defaults_for_old_profiles_and_preserves_zero() {
         let mut decoded: ProfileConfig =
             toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
         decoded.normalize_play_mode_configs();
-        decoded.activate_play_mode(KeyMode::K9);
+        decoded.activate_play_mode(bmz_core::key_mode::InputKeyMode::K9);
         assert_eq!(decoded.lane.hispeed_transition_ms, duration);
     }
     profile.lane.hispeed_transition_ms = u32::MAX;
@@ -273,6 +341,7 @@ fn play_defaults_uses_default_misslayer_duration_for_old_profiles() {
     assert!(!play.hide_misslayer_on_good);
     assert!(play.bga_crop_black_bars);
     assert!(!play.play_keysound_on_miss);
+    assert!(!play.assist_easy_equal_damage);
     assert_eq!(play.play_exit_hold_ms, 300);
     assert_eq!(play.bottom_shiftable_gauge, BottomShiftableGaugeConfig::AssistEasy);
     assert!(!play.note_retention);
@@ -328,6 +397,7 @@ fn optional_play_behaviors_are_independent_and_roundtrip() {
         SettingsEntryId::WaitAllNotesResult,
         SettingsEntryId::HideMisslayerOnGood,
         SettingsEntryId::PlayKeysoundOnMiss,
+        SettingsEntryId::AssistEasyEqualDamage,
     ] {
         let mut profile = defaults.clone();
         assert_eq!(format_settings_value(&profile, entry), "OFF");
@@ -335,6 +405,8 @@ fn optional_play_behaviors_are_independent_and_roundtrip() {
         let encoded = toml::to_string(&profile).unwrap();
         let decoded: ProfileConfig = toml::from_str(&encoded).unwrap();
         assert_eq!(format_settings_value(&decoded, entry), "ON");
+        assert!(profile.persisted_eq(&decoded));
+        assert!(!defaults.persisted_eq(&decoded));
         assert_eq!(
             decoded.play.wait_all_notes_result,
             entry == SettingsEntryId::WaitAllNotesResult
@@ -346,6 +418,10 @@ fn optional_play_behaviors_are_independent_and_roundtrip() {
         assert_eq!(
             decoded.play.play_keysound_on_miss,
             entry == SettingsEntryId::PlayKeysoundOnMiss
+        );
+        assert_eq!(
+            decoded.play.assist_easy_equal_damage,
+            entry == SettingsEntryId::AssistEasyEqualDamage
         );
     }
 }
@@ -760,6 +836,23 @@ fn ui_language_keeps_string_storage_with_canonical_locale_code() {
     assert_eq!(ui.language, "zh-HK");
     assert_eq!(ui.locale(), AppLocale::ZhHk);
     assert!(toml::to_string(&ui).unwrap().contains("language = \"zh-HK\""));
+}
+
+#[test]
+fn mouse_cursor_mode_defaults_and_roundtrips() {
+    let mut profile = ProfileConfig::new_default("default", "Default", 0);
+    assert_eq!(profile.ui.mouse_cursor_mode, MouseCursorMode::AutoHide);
+    let mut old = toml::Value::try_from(&profile).unwrap();
+    old["ui"].as_table_mut().unwrap().remove("mouse_cursor_mode");
+    let old: ProfileConfig = old.try_into().unwrap();
+    assert!(profile.persisted_eq(&old));
+    for mode in MouseCursorMode::ORDER {
+        profile.ui.mouse_cursor_mode = mode;
+        let decoded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
+        assert_eq!(decoded.ui.mouse_cursor_mode, mode);
+        assert!(profile.persisted_eq(&decoded));
+        assert_eq!(profile.persisted_eq(&old), mode == MouseCursorMode::AutoHide);
+    }
 }
 
 #[test]
@@ -1691,7 +1784,7 @@ fn new_profile_defaults_do_not_change_saved_values() {
     assert!(profile.play.one_bass_input);
     assert!(profile.ui.show_fps);
     assert!(profile.lane.hispeed_auto_adjust);
-    for mode in [KeyMode::K5, KeyMode::K7, KeyMode::K14] {
+    for mode in [InputKeyMode::K5, InputKeyMode::K7, InputKeyMode::K14] {
         assert!(profile.play_mode_config(mode).hispeed_auto_adjust, "{mode:?}");
     }
 

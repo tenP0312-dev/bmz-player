@@ -1,6 +1,61 @@
 use super::*;
 
 #[test]
+fn mixed_folder_uses_each_charts_rule_independent_of_selection() {
+    use bmz_core::key_mode::{InputKeyMode, PlayKeyModes};
+    let (mut library, mut scores) = open_in_memory_dbs();
+    let mut profile = crate::config::profile_config::ProfileConfig::new_default("test", "Test", 1);
+    profile.normalize_play_mode_configs();
+    profile.activate_play_mode(InputKeyMode::K9);
+    profile.play.rule_mode = RuleMode::Dx;
+    for (title, mode, rule) in [
+        ("Alpha", KeyMode::K7, RuleMode::Beatoraja),
+        ("Beta", KeyMode::K9, RuleMode::Dx),
+        ("Other", KeyMode::K9, RuleMode::Beatoraja),
+    ] {
+        let mut chart = chart(title);
+        chart.metadata.key_modes = PlayKeyModes::from_import(mode);
+        library
+            .upsert_chart_import(&record_for_chart(&format!("/songs/{title}.bms"), &chart))
+            .unwrap();
+        let mut score = score_for_chart(chart.identity.file_sha256);
+        score.rule_mode = rule.as_str().into();
+        scores.insert_score(&score).unwrap();
+    }
+    for active in [InputKeyMode::K9, InputKeyMode::K7] {
+        profile.activate_play_mode(active);
+        let rows = load_select_items_in_folder_for_rule_mode(
+            &library,
+            &scores,
+            "/songs",
+            profile.play.ln_mode_policy,
+            profile.score_modes(),
+        )
+        .unwrap();
+        let best = rows
+            .iter()
+            .filter_map(|item| match item {
+                SelectItem::Chart(row) if row.best_score.is_some() => Some(row.display_title()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(best, ["Alpha", "Beta"]);
+        let summary = select_folder_summary_for_rule_mode(
+            &library,
+            &scores,
+            "/songs",
+            SelectRowKind::Folder,
+            profile.play.ln_mode_policy,
+            profile.score_modes(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(summary.lamp_counts.iter().sum::<u32>(), 3);
+        assert_eq!(summary.lamp_counts[0], 1);
+    }
+}
+
+#[test]
 fn load_select_items_in_folder_attaches_best_scores_by_hash() {
     let (mut library_db, mut score_db) = open_in_memory_dbs();
     let alpha = chart("Alpha");
@@ -440,6 +495,77 @@ fn built_in_score_folders_exclude_no_play_scores() {
 
         assert_eq!(titles, ["Played"], "unexpected items in {path}");
     }
+}
+
+#[test]
+fn built_in_rank_f_includes_failed_zero_and_excludes_no_play_and_rank_e() {
+    let (mut library, mut scores) = open_in_memory_dbs();
+    let profile = tempfile::tempdir().unwrap();
+    for (title, result) in [
+        ("Failed zero", Some((ClearType::Failed, 0))),
+        ("Below boundary", Some((ClearType::Failed, 1110))),
+        ("Cleared below boundary", Some((ClearType::Normal, 1000))),
+        ("At boundary", Some((ClearType::Failed, 1111))),
+        ("Above boundary", Some((ClearType::Normal, 1112))),
+        ("No play zero", Some((ClearType::NoPlay, 0))),
+        ("No record", None),
+    ] {
+        let mut chart = chart(title);
+        // 1111 EX / 5000 max EX = exactly 22.22%.
+        chart.total_notes = 2500;
+        library
+            .upsert_chart_import(&record_for_chart(&format!("/songs/{title}.bms"), &chart))
+            .unwrap();
+        if let Some((clear, ex)) = result {
+            let mut record = score_for_chart(chart.identity.file_sha256);
+            record.clear_type = clear;
+            record.total_notes = chart.total_notes;
+            record.score = ScoreState::default();
+            record.score.judges.fast_great = ex;
+            scores.insert_score(&record).unwrap();
+        }
+    }
+    let load = |path: &str, roots: Option<&[String]>| {
+        load_select_items_in_virtual_folder(
+            &library,
+            &scores,
+            profile.path(),
+            path,
+            LnPolicySetting::AutoLn,
+            RuleMode::Beatoraja,
+            roots,
+        )
+        .unwrap()
+        .iter()
+        .map(|item| item.display_name().to_string())
+        .collect::<Vec<_>>()
+    };
+    let roots = ["/songs".to_owned()];
+    for scope in [None, Some(roots.as_slice())] {
+        assert_eq!(
+            load("bmz-filter:score-rank/f", scope),
+            ["Below boundary", "Cleared below boundary", "Failed zero"]
+        );
+        assert_eq!(load("bmz-filter:score-rank/e", scope), ["Above boundary", "At boundary"]);
+    }
+    assert_eq!(
+        load("bmz-filter:score-rank", None),
+        ["RANK AAA", "RANK AA", "RANK A", "RANK B", "RANK C", "RANK D", "RANK E", "RANK F"]
+    );
+    let summary = virtual_folder_summary(
+        &library,
+        &scores,
+        profile.path(),
+        "bmz-filter:score-rank/f",
+        LnPolicySetting::AutoLn,
+        RuleMode::Beatoraja,
+        &roots,
+    )
+    .unwrap();
+    assert_eq!(summary.lamp_counts[0], 0);
+    assert_eq!(summary.lamp_counts[1], 2);
+    assert_eq!(summary.lamp_counts[5], 1);
+    assert_eq!(summary.lamp_counts.iter().sum::<u32>(), 3);
 }
 
 #[test]

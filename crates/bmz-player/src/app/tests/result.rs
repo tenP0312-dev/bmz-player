@@ -4,6 +4,53 @@ use super::*;
 #[path = "result_held_retry.rs"]
 mod held_retry;
 
+#[test]
+fn result_video_export_does_not_switch_to_another_copy_of_the_chart() {
+    use crate::ui::chart_tools::{VideoExportPanel, VideoExportTarget};
+
+    let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+    let (boot, path, copy) = super::boot_chart::registered_charts(&data);
+    let db = &boot.library_db;
+    let id = db.chart_id_by_chart_file_path(&path).unwrap().unwrap();
+    let mut play = debug_boot_finished_play_session();
+    play.result.chart_sha256 = db.chart_sha256_by_chart_id(id).unwrap().unwrap();
+    play.stored.pending_replay = Some(Arc::new(crate::storage::replay::ReplayFile::new(
+        play.result.chart_sha256,
+        play.stored.played_at,
+        None,
+        play.arrange,
+        Some(7),
+        None,
+        vec![],
+    )));
+    std::fs::write(&path, "#TITLE Replaced\n#BPM 120\n#00012:01\n").unwrap();
+    assert_eq!(
+        db.verified_chart_source(id).unwrap().path.canonicalize().unwrap(),
+        copy.canonicalize().unwrap()
+    );
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut panel = VideoExportPanel::new(move || tx.send(()).unwrap());
+    let target =
+        VideoExportTarget::Result { play: &play, chart_id: Some(id), table: "", ready: true };
+    panel.start(target, &boot.app_paths, &boot.profile_config, false).unwrap();
+    rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let error = panel.poll(Localizer::new(crate::i18n::AppLocale::En)).unwrap();
+    assert!(error.contains("original location"), "{error}");
+}
+
+#[test]
+fn result_video_export_only_pauses_the_current_auto_exit_deadline() {
+    let mut pause = ResultAutoExitPause::default();
+    let start = Instant::now();
+    let at = |s| start + Duration::from_secs(s);
+    assert_eq!(pause.elapsed(start, at(3), true).as_secs(), 3);
+    assert_eq!(pause.elapsed(start, at(10), true).as_secs(), 3);
+    assert_eq!(pause.elapsed(start, at(12), false).as_secs(), 3);
+    assert_eq!(pause.elapsed(start, at(14), true).as_secs(), 5);
+    assert_eq!(pause.elapsed(at(15), at(16), false).as_secs(), 1);
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 #[ignore = "creates an isolated Winit event loop and hidden window; run alone"]
@@ -265,6 +312,7 @@ fn system_sound_normalization_poll_preserves_set_load_and_rejects_stale_results(
     let normalization_result = || {
         crate::system_sound_manager::SystemSoundManager::prepare_normalization_for_paths(
             &Default::default(),
+            48_000,
             None,
         )
     };
@@ -307,6 +355,7 @@ fn system_sound_normalization_poll_preserves_set_load_and_rejects_stale_results(
         course_id: 1,
         course_score_id: None,
         course_played_at: None,
+        ln_policy_setting: crate::ln_policy::LnPolicySetting::ForceLn,
         ln_policy: crate::ln_policy::LnScorePolicy::ForceLn,
         rule_mode: bmz_gameplay::rule::RuleMode::Beatoraja,
         title: "test".into(),
@@ -732,9 +781,34 @@ fn saved_result_updates_select_lamps_before_the_list_worker_finishes() {
         )
         .unwrap();
     app.refresh_visible_select_folder_summaries();
+    app.select.replay_slot_cache.replace(None);
+    *app.select.details.get_mut() = Default::default();
+    // Shadow only this connection's table to simulate a failed action read.
+    app.boot
+        .score_db
+        .conn()
+        .execute_batch("CREATE TEMP TABLE replay_slots (unavailable INTEGER)")
+        .unwrap();
+    assert_eq!(app.selected_chart_replay_slots(), [false; 4]);
+    assert!(app.select.replay_slot_cache.borrow().is_none());
+    app.boot.score_db.conn().execute_batch("DROP TABLE temp.replay_slots").unwrap();
+    let _ = app.select_battle_choices();
+    assert!(app.select.replay_slot_cache.borrow().is_none());
+    let _ = app.select_snapshot();
+    assert!(
+        app.select.replay_slot_cache.borrow().is_none(),
+        "the first snapshot must not read replay slots synchronously"
+    );
     // The list contains both copies, and the folder distribution counts their score key once.
     wait_for_lamps(&mut app, ClearType::NoPlay, 2);
-    let before = app.selected_same_folder_difficulties().unwrap();
+    let start = Instant::now();
+    let before = loop {
+        if let Some(value) = app.select_chart_details().difficulties {
+            break value;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(1));
+    };
     assert_eq!(before[2].clear_index, 0);
 
     let mut finished = debug_boot_finished_play_session();
@@ -793,7 +867,7 @@ fn saved_result_updates_select_lamps_before_the_list_worker_finishes() {
     assert_eq!(app.view_state(), AppViewState::Select);
     assert!(app.select.list_loader.loading());
     let first = app.select_snapshot();
-    let after = app.selected_same_folder_difficulties().unwrap();
+    let after = app.select_chart_details().difficulties.unwrap();
     assert_eq!(after[2].clear_index, ClearType::LightAssistEasy as i64);
     assert_eq!(after[2].charts, before[2].charts);
     assert_eq!(first.selected_index as usize, initial_index);
@@ -832,7 +906,7 @@ fn debug_boot_result_summary_has_stat_graph_data() {
     let summary = &finished.summary;
 
     assert_eq!(summary.title, "Debug Result Boot [ANOTHER]");
-    assert_eq!(summary.key_mode, KeyMode::K7);
+    assert_eq!(summary.skin_attempt.keys.rule_key_mode(), bmz_core::key_mode::RuleKeyMode::K7);
     assert!(summary.ex_score > 0);
     assert!(!summary.graph.gauge_points.is_empty());
     assert!(!summary.graph.judge_graph_buckets.is_empty());
@@ -849,7 +923,7 @@ fn result_lua_runtime_values_cover_load_time_result_decisions() {
     graph.timing_distribution.add(-13);
     graph.timing_distribution.add(-12);
 
-    let values = result_lua_runtime_number_values_for_summary(&summary);
+    let values = result_lua_runtime_number_values_for_summary(&summary, false);
 
     assert_eq!(values.get(&150), Some(&760));
     assert_eq!(values.get(&170), Some(&760));
@@ -871,9 +945,53 @@ fn result_lua_runtime_values_cover_load_time_result_decisions() {
     assert_eq!(values.get(&424), Some(&104));
 
     summary.target_ex_score = None;
-    let values = result_lua_runtime_number_values_for_summary(&summary);
+    let values = result_lua_runtime_number_values_for_summary(&summary, false);
     for ref_id in [108, 128, 153] {
         assert!(!values.contains_key(&ref_id), "ref={ref_id}");
+    }
+}
+
+#[test]
+fn result_lua_options_follow_the_rule_and_lane_scores_follow_the_input() {
+    use bmz_core::key_mode::{KeyTransformation, PlayKeyModes, SourceKeyMode};
+    use bmz_render::scene::ResultLaneScore;
+    use bmz_render::skin::SkinLaneValue;
+    use bmz_render::snapshot::SkinAttemptState;
+
+    for (change, option, last, unused) in [
+        (
+            KeyTransformation::SevenToNine { keep_seven_key_rules: true },
+            160,
+            Lane::Key9,
+            Lane::Scratch,
+        ),
+        (
+            KeyTransformation::SevenToNine { keep_seven_key_rules: false },
+            164,
+            Lane::Key9,
+            Lane::Scratch,
+        ),
+        (KeyTransformation::OpponentBattle, 160, Lane::Key7, Lane::Key8),
+    ] {
+        let modes = PlayKeyModes::try_new(SourceKeyMode::K7, change).unwrap();
+        let mut lanes = [None; bmz_core::lane::LANE_COUNT];
+        lanes[last.index()] =
+            Some(ResultLaneScore { notes: 1, ex_score: 2, bp: 0, auto_scratch: false });
+        let runtime = lua_runtime_state_for_result(
+            false,
+            None,
+            true,
+            false,
+            SkinAttemptState::resolved(modes).keys,
+            BTreeMap::new(),
+            lanes,
+            "Player",
+        );
+        assert!(runtime.option_values[&option]);
+        assert_eq!(runtime.number_values[&SkinLaneValue::Notes.id(last)], 1);
+        assert_eq!(runtime.text_values[&SkinLaneValue::Rank.id(last)], "AAA");
+        assert_eq!(runtime.number_values[&SkinLaneValue::Rank.id(unused)], i32::MIN);
+        assert!(!runtime.text_values.contains_key(&SkinLaneValue::Rank.id(unused)));
     }
 }
 
@@ -922,7 +1040,7 @@ fn result_lua_load_selects_lane_assets_from_the_finished_score() {
             None,
             true,
             false,
-            KeyMode::K7,
+            bmz_render::snapshot::SkinKeyState::Unknown,
             BTreeMap::new(),
             lanes,
             "Player",
@@ -935,6 +1053,75 @@ fn result_lua_load_selects_lane_assets_from_the_finished_score() {
         )
         .unwrap();
         assert_eq!(loaded.document.image.first().map(|image| image.id.as_str()), expected);
+    }
+}
+
+#[test]
+fn result_lua_uses_recorded_breaks_before_drawing_even_with_empty_poor() {
+    let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+    std::fs::create_dir_all(&data.paths.data_dir).unwrap();
+    let skin_path = data.paths.data_dir.join("result.LUASKIN");
+    std::fs::write(
+        &skin_path,
+        r#"
+        local state = require("main_state")
+        return {type = 7, value = {{id = "breaks", ref = 427, y = state.number(427)}}}
+        "#,
+    )
+    .unwrap();
+    let mut summary = debug_boot_result_summary();
+    summary.judge_counts.bad = 5;
+    summary.judge_counts.poor = 6;
+    summary.judge_counts.empty_poor = 7;
+    for (clear, cb) in [(ClearType::Normal, 11), (ClearType::Failed, 80)] {
+        summary.clear_type = clear;
+        summary.cb = cb;
+        summary.bp = cb + 7;
+        let values = result_lua_runtime_number_values_for_summary(&summary, false);
+        for (id, expected) in [
+            (76, summary.bp),
+            (177, summary.bp),
+            (83, 5),
+            (114, 6),
+            (420, 7),
+            (425, cb),
+            (426, 13),
+            (427, cb),
+        ] {
+            assert_eq!(values[&id], expected as i32, "ref={id}");
+        }
+        let runtime = bmz_skin::LuaLoadRuntimeState { number_values: values, ..Default::default() };
+        let decoded = crate::skin_loader::decode_beatoraja_skin_with_options_and_runtime_state(
+            &skin_path,
+            SkinKind::Result,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &runtime,
+        )
+        .unwrap();
+        assert_eq!(decoded.document.value[0].y, cb as i32);
+        let mut changed = runtime.number_values;
+        changed.insert(427, 0);
+        assert!(decoded.load_dependencies.numbers_changed(&changed));
+    }
+}
+
+#[test]
+fn result_judge_numbers_follow_autoplay_and_saturate_large_counts() {
+    let mut summary = debug_boot_result_summary();
+    summary.fast_slow_counts.fast_pgreat = 8;
+    summary.fast_slow_counts.slow_pgreat = 9;
+    let autoplay = result_lua_runtime_number_values_for_summary(&summary, true);
+    assert_eq!((autoplay[&410], autoplay[&411]), (0, 0));
+    summary.fast_slow_counts.fast_great = u32::MAX;
+    summary.fast_slow_counts.slow_good = u32::MAX;
+    summary.judge_counts.bad = u32::MAX;
+    summary.judge_counts.poor = u32::MAX;
+    summary.judge_counts.empty_poor = 1;
+    let values = result_lua_runtime_number_values_for_summary(&summary, false);
+    assert_eq!((values[&410], values[&411]), (8, 9));
+    for id in [113, 114, 423, 424, 426] {
+        assert_eq!(values[&id], i32::MAX, "ref={id}");
     }
 }
 
@@ -957,7 +1144,7 @@ fn result_lua_next_rank_matches_rendering_before_skin_load() {
     // Legacy Result skins use ref 154 == 0 to choose their MAX sheet at load time.
     for (score, expected) in [(2969, 135), (3104, 0), (2759, 1), (2760, 344)] {
         summary.ex_score = score;
-        let values = result_lua_runtime_number_values_for_summary(&summary);
+        let values = result_lua_runtime_number_values_for_summary(&summary, false);
         assert_eq!(values.get(&154), Some(&expected), "EX SCORE {score}");
         let state = bmz_render::skin::SkinDrawState {
             ex_score: score,
@@ -970,7 +1157,7 @@ fn result_lua_next_rank_matches_rendering_before_skin_load() {
             None,
             true,
             false,
-            summary.key_mode,
+            summary.skin_attempt.keys,
             values,
             [None; bmz_core::lane::LANE_COUNT],
             "test",
@@ -1001,7 +1188,7 @@ fn first_play_result_lua_values_match_beatoraja_missing_score_sentinels() {
     summary.previous_best_ex_score = None;
     summary.previous_best_bp = None;
 
-    let values = result_lua_runtime_number_values_for_summary(&summary);
+    let values = result_lua_runtime_number_values_for_summary(&summary, false);
     assert_eq!(values.get(&150), Some(&0));
     assert_eq!(values.get(&170), Some(&0));
     assert_eq!(values.get(&176), Some(&i32::MIN));
@@ -1143,7 +1330,7 @@ fn result_lr2_red_belt_selects_rank_assets_when_available() {
         None,
         true,
         false,
-        KeyMode::K7,
+        bmz_render::snapshot::SkinKeyState::Unknown,
         BTreeMap::new(),
         [None; bmz_core::lane::LANE_COUNT],
         "test",
@@ -1189,7 +1376,10 @@ fn result_load_state_selects_normal_lr2_bga_layout_includes() {
             None,
             true,
             false,
-            key_mode,
+            bmz_render::snapshot::SkinAttemptState::resolved(
+                bmz_core::key_mode::PlayKeyModes::from_import(key_mode),
+            )
+            .keys,
             BTreeMap::new(),
             [None; bmz_core::lane::LANE_COUNT],
             "test",
@@ -1197,7 +1387,9 @@ fn result_load_state_selects_normal_lr2_bga_layout_includes() {
         for finished in [false, true] {
             if finished {
                 let mut summary = debug_boot_result_summary();
-                summary.key_mode = key_mode;
+                summary.skin_attempt = bmz_render::snapshot::SkinAttemptState::resolved(
+                    bmz_core::key_mode::PlayKeyModes::from_import(key_mode),
+                );
                 apply_result_summary_lua_load_state(&mut runtime, &summary, "", "", "");
             }
             let loaded = bmz_skin::load_lr2_csv_skin_with_runtime_state(
@@ -1230,7 +1422,7 @@ fn result_lr2_3r_loads_with_app_state_when_available() {
         None,
         true,
         false,
-        KeyMode::K7,
+        bmz_render::snapshot::SkinKeyState::Unknown,
         BTreeMap::new(),
         [None; bmz_core::lane::LANE_COUNT],
         "test",
@@ -1268,7 +1460,7 @@ fn result_lua_runtime_state_exposes_scene_options() {
         Some("BMZ IR"),
         true,
         true,
-        KeyMode::K7,
+        bmz_render::snapshot::SkinKeyState::Unknown,
         BTreeMap::new(),
         [None; bmz_core::lane::LANE_COUNT],
         "Player",
@@ -1290,7 +1482,10 @@ fn result_lua_runtime_state_exposes_scene_options() {
         None,
         false,
         false,
-        KeyMode::K5,
+        bmz_render::snapshot::SkinAttemptState::resolved(
+            bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K5),
+        )
+        .keys,
         BTreeMap::new(),
         [None; bmz_core::lane::LANE_COUNT],
         "Player",
@@ -1349,11 +1544,19 @@ fn result_judge_rank_options_match_beatoraja_ranges() {
         (Some(109), Some(183)),
         (Some(4), Some(184)),
         (Some(110), Some(184)),
-        (None, Some(182)),
+        (None, None),
     ] {
-        assert_eq!(result_judge_rank_option_id(rank), expected, "rank {rank:?}");
+        let mut state = bmz_skin::LuaLoadRuntimeState::default();
+        apply_decide_chart_lua_load_state(
+            &mut state,
+            &RenderSnapshot { judge_rank: rank, ..Default::default() },
+        );
+        assert_eq!(state.number_values[&400], rank.unwrap_or(i32::MIN));
+        for op in 180..=184 {
+            assert_eq!(state.option_values[&op], Some(op) == expected, "rank {rank:?}");
+        }
     }
-    assert_eq!(result_judge_rank_option_id(Some(9)), None);
+    assert_eq!(bmz_render::chart_graph::judge_rank_option_id(Some(9)), None);
 }
 
 #[test]
@@ -1528,12 +1731,10 @@ fn lane_skips_result_exit_matches_1p_and_2p_requested_keys() {
 
 #[test]
 fn result_exit_lanes_match_requested_mapping() {
-    // BMZ では Key2 を「戻る」系に寄せるため、終了開始から外す。
-    for lane in [Lane::Key1, Lane::Key3, Lane::Key4, Lane::Key5, Lane::Key7] {
+    for lane in [Lane::Key1, Lane::Key3, Lane::Key5, Lane::Key7] {
         assert!(lane_starts_result_exit(lane), "{lane:?} should start result exit");
     }
-    // Key6 は CHANGE_GRAPH、scratch は無割り当て。
-    for lane in [Lane::Scratch, Lane::Key2, Lane::Key6] {
+    for lane in [Lane::Scratch, Lane::Key2, Lane::Key4, Lane::Key6] {
         assert!(!lane_starts_result_exit(lane), "{lane:?} should not start result exit");
     }
 }
@@ -1555,6 +1756,7 @@ fn result_gauge_graph_cycle_matches_beatoraja_order() {
 
 #[test]
 fn result_skin_event_90_toggles_favorite_without_invisible_state() {
+    assert_eq!(result_skin_click_action(345), Some(ResultSkinClickAction::ChangeScoringRule));
     assert_eq!(result_skin_click_action(89), Some(ResultSkinClickAction::ToggleFavoriteSong));
     assert_eq!(result_skin_click_action(90), Some(ResultSkinClickAction::ToggleFavoriteChart));
     assert_eq!(
@@ -1969,6 +2171,8 @@ fn queued_viewer_seek_survives_natural_end_but_yields_to_exit() {
             kind: BgaEventKind::Base,
         });
     });
+    // The seek source was captured before the test added the BGA event.
+    started.running.seek_chart = Arc::clone(&started.running.session.chart);
     started.running.render_snapshot_cache =
         crate::screens::play_snapshot::PlayRenderSnapshotCache::from_chart(
             &started.running.session.chart,
@@ -1994,11 +2198,15 @@ fn queued_viewer_seek_survives_natural_end_but_yields_to_exit() {
     let natural_end =
         || result_play_ending(Instant::now(), false, false, PlayEndingCompletion::ViewerWait);
 
+    app.integrations.applied_obs_config.rules = Some(vec![]);
+    app.notify_obs_scene(AppSceneKind::Play);
     assert!(app.route_viewer_mouse_wheel(wheel_back));
     assert_eq!(generation(&app), initial_generation);
     app.play.play_ending = Some(natural_end());
     app.advance_play_ending();
     assert!(!app.viewer_waiting);
+    assert_eq!(app.integrations.last_obs_event_key, None);
+    app.notify_obs_scene(AppSceneKind::Play);
     assert!(app.play.play_ending.is_none());
     let seek_generation = generation(&app);
     assert_ne!(seek_generation, initial_generation);
@@ -2020,6 +2228,7 @@ fn queued_viewer_seek_survives_natural_end_but_yields_to_exit() {
     assert!(app.route_viewer_mouse_wheel(wheel_back));
     assert!(app.apply_pending_viewer_seek(true));
     let seek_generation = generation(&app);
+    assert_eq!(app.integrations.last_obs_event_key, Some(crate::obs::ObsEventKey::Play));
     let seek_time = app.play.last_play_snapshot.as_ref().unwrap().time;
     assert!(app.play.last_play_snapshot.as_ref().unwrap().bga_base.is_none());
     let displayed = crate::screens::play_snapshot::display_bga_frame(late_bga, 32, 16);
@@ -2042,6 +2251,18 @@ fn queued_viewer_seek_survives_natural_end_but_yields_to_exit() {
     app.apply_pending_viewer_seek(true);
     assert_eq!(generation(&app), seek_generation);
     assert_eq!(app.play.play_ending.as_ref().unwrap().completion, PlayEndingCompletion::ViewerExit);
+
+    // An external stop interrupts the exit fade before its normal end notification.
+    crate::app::integrations::clear_obs_notice_log();
+    app.run_viewer_command(crate::viewer_ipc::ViewerCommand::Stop);
+    app.run_viewer_command(crate::viewer_ipc::ViewerCommand::Stop);
+    assert_eq!(crate::app::integrations::obs_notice_log(), ["play_ended"]);
+    assert!(app.viewer_waiting);
+    assert!(app.play.play_ending.is_none());
+    assert!(app.route_viewer_mouse_wheel(wheel_back));
+    assert!(app.apply_pending_viewer_seek(true));
+    assert!(!app.viewer_waiting);
+    assert_eq!(app.integrations.last_obs_event_key, None);
 }
 
 #[cfg(target_os = "windows")]
@@ -2377,8 +2598,10 @@ async fn late_ir_effective_target_reaches_play_and_result_after_score_settlement
         ..result_play_ending(Instant::now(), false, false, PlayEndingCompletion::Result)
     });
     let mut ranking = ResultIrRanking {
+        all_rules: None,
         scope: crate::ir::types::IrRankingScope::Global,
         entries: vec![ResultIrRankingEntry {
+            origin: None,
             rank: 1,
             player_name: String::new(),
             ex_score: 2,
@@ -2459,17 +2682,14 @@ async fn late_ir_effective_target_reaches_play_and_result_after_score_settlement
 }
 
 #[cfg(target_os = "windows")]
-#[test]
-#[ignore = "creates an isolated Winit event loop; run alone"]
-fn result_and_select_entries_reuse_skin_decodes_started_ahead() {
-    use winit::platform::windows::EventLoopBuilderExtWindows;
-    let event_loop =
-        EventLoop::<AppUserEvent>::with_user_event().with_any_thread(true).build().unwrap();
-    let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+fn isolated_result_app(
+    event_loop: &EventLoop<AppUserEvent>,
+    data: &crate::bootstrap::profile_tests::ProfileTestDir,
+) -> Box<WinitApp> {
     let mut boot = data.boot();
     boot.app_config.input.gamepad_enabled = false;
     let (maintenance_tx, _) = tokio::sync::watch::channel(false);
-    let mut app = WinitApp::new(
+    WinitApp::new(
         boot,
         AppOptions { viewer_play: true, ..Default::default() },
         Instant::now(),
@@ -2481,7 +2701,62 @@ fn result_and_select_entries_reuse_skin_decodes_started_ahead() {
         maintenance_tx,
         None,
     )
+    .unwrap()
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "creates an isolated Winit event loop; run alone"]
+fn result_refresh_queues_uppercase_lua_skin_when_recorded_cb_changes() {
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+    let event_loop =
+        EventLoop::<AppUserEvent>::with_user_event().with_any_thread(true).build().unwrap();
+    let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+    let mut app = isolated_result_app(&event_loop, &data);
+    app.skin.skin_pipeline.shutdown_workers();
+    *app.skin.skin_pipeline = SkinPipelineRuntime::new();
+    let root = data.paths.data_dir.join("skins");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("result.LUASKIN");
+    std::fs::write(&path, r#"return {type = 7, scene = require("main_state").number(427)}"#)
+        .unwrap();
+    app.boot.profile_config.skin.result = "data:skins/result.LUASKIN".into();
+    let finished = debug_boot_finished_play_session();
+    let cb = finished.displayed_summary().cb as i32;
+    app.result.finished_play = Some(finished);
+    let slot = ResultSkinSlot::Normal;
+    let mut previous = app.result_lua_runtime_state(slot, false, None);
+    previous.number_values.insert(427, cb - 1);
+    let decoded = crate::skin_loader::decode_beatoraja_skin_with_options_and_runtime_state(
+        &path,
+        SkinKind::Result,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &previous,
+    )
     .unwrap();
+    app.skin.skin_pipeline.install_result_load_dependencies(decoded.load_dependencies, false);
+    app.skin.last_result_skin_signature = Some(Box::new(result_skin_signature_for_config(
+        &app.boot.profile_config.skin,
+        slot,
+        previous,
+    )));
+    app.refresh_result_skin_load_numbers();
+    let request = app.skin.skin_pipeline.screen_request(SkinKind::Result).unwrap();
+    assert_eq!(request.runtime_state.number_values[&427], cb);
+    assert_eq!(app.skin.skin_pipeline.result_refresh_generation, Some(request.generation));
+    app.skin.skin_pipeline.shutdown_workers();
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "creates an isolated Winit event loop; run alone"]
+fn result_and_select_entries_reuse_skin_decodes_started_ahead() {
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+    let event_loop =
+        EventLoop::<AppUserEvent>::with_user_event().with_any_thread(true).build().unwrap();
+    let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+    let mut app = isolated_result_app(&event_loop, &data);
     app.viewer_mode = false;
     app.viewer_waiting = false;
     app.skin.default_skin_manifest = Some(bmz_render::skin::default_skin_manifest());
@@ -2599,6 +2874,20 @@ fn result_and_select_entries_reuse_skin_decodes_started_ahead() {
     app.prewarm_result_skin_for_finished_play(&finished);
     assert_eq!(app.skin.skin_pipeline.generation(SkinKind::Result), before);
     assert!(app.skin.result_skin_prewarm.is_none());
+}
+
+#[test]
+fn result_ir_omits_counts_for_conversions_that_can_drop_notes() {
+    use crate::config::profile_config::KeyModeConversionConfig;
+
+    let mut finished = debug_boot_finished_play_session();
+    finished.result.autoplay = true;
+    finished.result.total_notes = 12;
+    assert_eq!(finished.ranking_total_notes(), Some(12));
+    for conversion in [KeyModeConversionConfig::SevenToSix, KeyModeConversionConfig::SevenToEight] {
+        finished.applied_arrange.key_mode_conversion = conversion;
+        assert_eq!(finished.ranking_total_notes(), None);
+    }
 }
 
 #[test]

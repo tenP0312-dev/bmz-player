@@ -315,6 +315,9 @@ pub(super) fn create_skin_config_option_table(
         Ok((next, pairs_table, Value::Nil))
     })?;
     let metatable = lua.create_table()?;
+    // The option proxy has no raw entries. Keep its trusted getter for
+    // constant probes so only the selected options actually read are tracked.
+    lua.set_named_registry_value("bmz_config_option_index", &index)?;
     metatable.set("__index", index)?;
     metatable.set("__pairs", pairs)?;
     option.set_metatable(Some(metatable));
@@ -391,37 +394,6 @@ pub(super) fn record_load_dependency_option(
     {
         dependencies.option_values.insert(option_id, value);
     }
-}
-
-pub(super) fn record_skin_config_file_dependency(
-    requested: &str,
-    skin_file_dependency_names: &BTreeMap<String, String>,
-    dependencies: Option<&Arc<Mutex<SkinLoadDependencies>>>,
-) {
-    let requested = requested.replace('\\', "/");
-    let Some(name) = skin_config_file_dependency_name(&requested, skin_file_dependency_names)
-    else {
-        return;
-    };
-    if let Some(dependencies) = dependencies
-        && let Ok(mut dependencies) = dependencies.lock()
-    {
-        dependencies.files.insert(name);
-    }
-}
-
-pub(super) fn skin_config_file_dependency_name(
-    requested: &str,
-    skin_file_dependency_names: &BTreeMap<String, String>,
-) -> Option<String> {
-    if let Some(name) = skin_file_dependency_names.get(requested) {
-        return Some(name.clone());
-    }
-    let (requested_prefix, _) = requested.split_once('*')?;
-    skin_file_dependency_names.iter().find_map(|(configured, name)| {
-        let (configured_prefix, _) = configured.split_once('*')?;
-        (requested_prefix == configured_prefix).then(|| name.clone())
-    })
 }
 
 pub(super) fn record_lua_loaded_file_dependency(

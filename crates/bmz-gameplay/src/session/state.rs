@@ -1,3 +1,5 @@
+use bmz_audio::loudness::MAX_PLAY_GAIN;
+
 use super::*;
 
 /// Input phase for skins with independent idle and scratch speeds. Keep
@@ -15,7 +17,7 @@ pub struct ScratchMotion {
 impl ScratchMotion {
     pub fn advance(
         &mut self,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         elapsed_us: i64,
         keyon: &[Option<TimeUs>; LANE_COUNT],
         held: &[LaneKeyHold; LANE_COUNT],
@@ -33,7 +35,7 @@ impl ScratchMotion {
 
     pub(super) fn advance_with_legacy_ms(
         &mut self,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         elapsed_us: i64,
         legacy_ms: i64,
         keyon: &[Option<TimeUs>; LANE_COUNT],
@@ -104,8 +106,6 @@ pub struct PlayOffsets {
 
 pub const INPUT_OFFSET_AUTO_ADJUST_MIN_US: i64 = -500_000;
 pub const INPUT_OFFSET_AUTO_ADJUST_MAX_US: i64 = 500_000;
-pub(super) const INPUT_OFFSET_AUTO_ADJUST_STEP_US: i64 = 1_000;
-pub(super) const INPUT_OFFSET_AUTO_ADJUST_BATCH: u32 = 10;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InputOffsetAutoAdjustState {
@@ -116,7 +116,7 @@ pub struct InputOffsetAutoAdjustState {
 #[derive(Debug, Clone, Copy)]
 pub struct PlayAudioMix {
     pub master_volume: f32,
-    /// 譜面の loudness 解析から導出した正規化ゲイン。
+    /// 譜面の等倍ミックスから求めた固定ゲイン。マスター・キー音・BGMの設定には依存しない。
     ///
     /// 正規化のON/OFFでは上書きせず、`effective_normalization_gain`で適用値を決める。
     pub chart_normalization_gain: f32,
@@ -135,12 +135,31 @@ pub struct PlayAudioMix {
 }
 
 impl PlayAudioMix {
+    pub fn with_chart_normalization_gain(mut self, gain: f32) -> Self {
+        self.chart_normalization_gain = gain;
+        self
+    }
+
     pub fn effective_normalization_gain(self) -> f32 {
-        if self.normalize_chart_volume && self.chart_normalization_gain.is_finite() {
-            self.chart_normalization_gain.clamp(0.0, 1.0)
+        let gain = self.chart_normalization_gain;
+        if self.normalize_chart_volume && gain.is_finite() {
+            gain.clamp(0.0, MAX_PLAY_GAIN)
         } else {
             1.0
         }
+    }
+
+    pub(super) fn key_gain(self) -> f32 {
+        self.channel_gain(self.key_volume)
+    }
+
+    pub fn bgm_gain(self) -> f32 {
+        self.channel_gain(self.bgm_volume)
+    }
+
+    fn channel_gain(self, volume: f32) -> f32 {
+        (self.effective_normalization_gain() * volume * self.master_volume)
+            .clamp(0.0, MAX_PLAY_GAIN)
     }
 }
 
@@ -173,11 +192,14 @@ pub struct BgmScheduler {
 pub struct AutoKeysoundScheduler {
     pub next_note_index: [usize; LANE_COUNT],
     pub(super) skip: std::collections::HashSet<(NoteId, SoundId)>,
+    /// A seek's start: a note before it is never scheduled, wherever it is stored (a lane stored
+    /// out of time order can keep one behind the resume cursor).
+    not_before: Option<TimeUs>,
 }
 
 impl Default for AutoKeysoundScheduler {
     fn default() -> Self {
-        Self { next_note_index: [0; LANE_COUNT], skip: Default::default() }
+        Self { next_note_index: [0; LANE_COUNT], skip: Default::default(), not_before: None }
     }
 }
 
@@ -237,12 +259,6 @@ pub struct GameSession {
     /// Result can preserve the mode even when a battle target is attached.
     pub session_mode_index: u8,
     pub chart: Arc<PlayableChart>,
-    /// Source chart mode used to select per-key player presentation settings.
-    /// BATTLE can expand the rendered chart to K10/K14 while this remains K5/K7.
-    pub play_config_key_mode: KeyMode,
-    /// 判定窓・スコア・ゲージ規則に使う元譜面側のキーモード。
-    /// battle 表示では `chart.metadata.key_mode` が K10/K14 でも K5/K7 を保持する。
-    pub primary_key_mode: KeyMode,
     /// LN policy / course override 適用後の譜面で実際にスコア対象となるノート数。
     /// Tap と LongStart に加えて、CN / HCN の LongEnd を数える。
     pub scored_total_notes: u32,
@@ -388,6 +404,8 @@ pub struct GameSession {
     pub show_ln_tail_cap: bool,
     /// レーン上に不可視ノーツの位置を表示する。判定・音声処理は参照しない。
     pub show_hidden_notes: bool,
+    /// Visibility only. The replay keeps its precomputed presses across toggles and seeks.
+    pub show_replay_inputs: bool,
     /// Practice の区間切り出し前から不可視だったノーツ。`None` ならすべての不可視ノーツが表示対象。
     /// 描画キャッシュは譜面の差し替えで作り直すため、ここで保持する。
     pub practice_source_hidden_notes: Option<Arc<HashSet<NoteId>>>,
@@ -430,6 +448,9 @@ pub struct GameSession {
     pub last_hcn_gauge_at: Option<TimeUs>,
     /// ゲージが 0 になった最初の譜面時刻。プレイが続いても残り、一度だけ設定する。
     pub gauge_zero_at: Option<TimeUs>,
+    /// LR2: how far each lane was integrated when an edge of its own took it past the
+    /// poll's time. Lanes without one are integrated to `last_hcn_gauge_at`.
+    pub lane_hcn_gauge_at: [Option<TimeUs>; LANE_COUNT],
 }
 
 /// A silent judge of the same performed chart. Only the primary session owns
@@ -454,6 +475,10 @@ impl RuleComparison {
         session.comparison_only = true;
         session.state = PlayState::Playing;
         session.input_offset_auto_adjust = None;
+        session.judge.prepare_comparison_lanes(&mut session.chart);
+        // A batched replay can reach the first late input before this
+        // comparison has advanced on its own clock.
+        super::frame::sync_judge_windows(&mut session, TimeUs(0));
         let plugin_id = session.judge.plugin().map(|rule| rule.id().to_owned());
         Self {
             session,
@@ -498,11 +523,21 @@ pub(crate) fn measure_position_at_time(
 }
 
 impl GameSession {
-    /// Inclusive replay cutoff when the user ends play. Input compensation can
-    /// leave scoring behind the audio clock even at an explicit completion.
+    /// Read the resolved modes from the same chart the judge is advancing.
+    pub fn key_modes(&self) -> bmz_core::key_mode::PlayKeyModes {
+        self.chart.metadata.key_modes
+    }
+
+    /// Inclusive cutoff of the primary. A replay can discover a fatal miss
+    /// earlier than the live update that delivered it to the gauge.
     pub fn replay_stop_scored_through(&self) -> Option<TimeUs> {
-        (self.manually_stopped || self.finished_early)
-            .then(|| self.conditional.processed_time.unwrap_or(TimeUs(-1)))
+        if self.manually_stopped || self.finished_early {
+            Some(self.conditional.processed_time.unwrap_or(TimeUs(-1)))
+        } else if self.state == PlayState::Failed && !self.judge.is_legacy() {
+            self.gauge.current().death_point.map(|point| point.time)
+        } else {
+            None
+        }
     }
 
     /// ゲージが 0 になった最初の時点の、4/4 拍子 1 小節を 1 とした位置の整数部（0 始まり）。
@@ -609,7 +644,6 @@ impl GameSession {
 pub struct BattleOpponentSession {
     pub conditional: super::conditional::ConditionalRuntime,
     pub chart: Arc<PlayableChart>,
-    pub key_mode: KeyMode,
     pub scored_total_notes: u32,
     pub judge: JudgeEngine,
     pub base_judge_windows: JudgeWindows,
@@ -640,6 +674,9 @@ pub struct BattleOpponentSession {
     pub lane_key_hold: [LaneKeyHold; LANE_COUNT],
     pub lane_hcn_timer: [Option<HcnLaneTimer>; LANE_COUNT],
     pub last_hcn_gauge_at: Option<TimeUs>,
+    /// LR2: how far each lane was integrated when an edge of its own took it past the
+    /// poll's time. Lanes without one are integrated to `last_hcn_gauge_at`.
+    pub lane_hcn_gauge_at: [Option<TimeUs>; LANE_COUNT],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -685,6 +722,10 @@ pub struct SessionFrame {
 pub struct SkinRuntimeEvent {
     pub sequence: u64,
     pub kind: SkinRuntimeEventKind,
+    /// The result of this press, after applying the outcome. Simultaneous
+    /// inputs can all precede their judgement events in the presentation queue.
+    /// Releases, unscored presses (including LN heads) and non-input events have none.
+    pub press_judgement: Option<(Judge, TimingSide)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -766,7 +807,7 @@ impl BgmScheduler {
                 let mut sound = event.sound;
                 sound.start_time = clock.time_to_instant(start_time);
                 sound.start_frame = clock.start_output_frame;
-                sound.volume = (volume * sound.volume).clamp(0.0, 1.0);
+                sound.volume = (volume * sound.volume).clamp(0.0, MAX_PLAY_GAIN);
                 if let Some(offset) = seek_offset(sound, start_time.0.saturating_sub(event.time.0))
                 {
                     sound.sample_offset_frames = offset;
@@ -810,6 +851,7 @@ impl BgmScheduler {
             );
             audio.schedule(
                 ScheduledSound {
+                    bus: bmz_core::audio_mixer::Bus::Bgm,
                     immediate: !clock.schedule_ahead,
                     start_time: clock
                         .schedule_ahead
@@ -825,7 +867,7 @@ impl BgmScheduler {
                     source_slice: None,
                     note_id: None,
                     sound_id: event.sound,
-                    volume: (volume * chart_volume).clamp(0.0, 1.0),
+                    volume: (volume * chart_volume).clamp(0.0, MAX_PLAY_GAIN),
                     pan: 0.0,
                     loop_playback: false,
                     fade_in_frames: 0,
@@ -858,6 +900,7 @@ impl BgmSeekEvent {
         );
         let mut sound =
             ScheduledSound::one_shot(0, event.sound, volume, 0.0).with_chart_slice(chart);
+        sound.bus = bmz_core::audio_mixer::Bus::Bgm;
         sound.restart_policy = RestartPolicy::StopSameSound;
         Self { time: event.time, sound }
     }
@@ -922,12 +965,35 @@ impl GameSession {
 impl AutoKeysoundScheduler {
     /// Skip notes before the seek position while keeping notes exactly on the boundary.
     pub fn starting_at(chart: &PlayableChart, start_time: TimeUs) -> Self {
-        let mut scheduler = Self::default();
-        for &lane in chart.metadata.key_mode.active_lanes() {
+        let mut scheduler = Self { not_before: Some(start_time), ..Self::default() };
+        for &lane in chart.layout_key_mode().active_lanes() {
             scheduler.next_note_index[lane.index()] =
-                chart.notes_for_lane(lane).partition_point(|note| note.time < start_time);
+                chart.first_note_index_at_or_after(lane, start_time);
         }
         scheduler
+    }
+
+    /// A conditional branch replaced `old` with `new`. Each lane continues after the notes it has
+    /// already walked, found by ID, so a note stored behind the cursor with an earlier time is
+    /// still scheduled. The sounds of the walked notes that `new` keeps are not scheduled again,
+    /// and `not_before` is kept.
+    pub(super) fn rebind_chart(&mut self, old: &PlayableChart, new: &PlayableChart) {
+        for lane in Lane::ALL {
+            let index = lane.index();
+            let old_notes = old.notes_for_lane(lane);
+            let walked = &old_notes[..self.next_note_index[index].min(old_notes.len())];
+            let done: std::collections::HashSet<NoteId> = walked.iter().map(|n| n.id).collect();
+            let new_notes = new.notes_for_lane(lane);
+            let cursor = new_notes.iter().take_while(|n| done.contains(&n.id)).count();
+            let remaining: std::collections::HashSet<NoteId> =
+                new_notes[cursor..].iter().map(|n| n.id).collect();
+            for note in walked {
+                if remaining.contains(&note.id) {
+                    self.skip.extend(note.sounds().map(|sound| (note.id, sound)));
+                }
+            }
+            self.next_note_index[index] = cursor;
+        }
     }
 
     pub fn schedule_until(
@@ -940,7 +1006,7 @@ impl AutoKeysoundScheduler {
         audio: &mut dyn AudioScheduler,
         play_end: &PlayEndSignal,
     ) {
-        for &lane in chart.metadata.key_mode.active_lanes() {
+        for &lane in chart.layout_key_mode().active_lanes() {
             let lane_index = lane.index();
             if display_only_lane_mask[lane_index] {
                 continue;
@@ -961,6 +1027,9 @@ impl AutoKeysoundScheduler {
                 if !note.kind.is_scheduled_keysound() {
                     continue;
                 }
+                if self.not_before.is_some_and(|start| note.time < start) {
+                    continue;
+                }
 
                 let chart_volume = bmz_chart::volume::chart_channel_volume_factor(
                     bmz_chart::volume::chart_volume_at_time(&chart.key_volume_events, note.time),
@@ -971,6 +1040,7 @@ impl AutoKeysoundScheduler {
                     }
                     audio.schedule(
                         ScheduledSound {
+                            bus: bmz_core::audio_mixer::Bus::Key,
                             immediate: !clock.schedule_ahead,
                             start_time: clock
                                 .schedule_ahead
@@ -986,7 +1056,7 @@ impl AutoKeysoundScheduler {
                             source_slice: None,
                             note_id: Some(note.id),
                             sound_id,
-                            volume: (volume * chart_volume).clamp(0.0, 1.0),
+                            volume: (volume * chart_volume).clamp(0.0, MAX_PLAY_GAIN),
                             pan: 0.0,
                             loop_playback: false,
                             fade_in_frames: 0,

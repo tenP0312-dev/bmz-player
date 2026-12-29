@@ -14,7 +14,7 @@ pub(crate) fn scheduled_keysound_lanes(session: &GameSession) -> Option<[bool; L
     if autoplay_only && autoplay.is_none() {
         return None;
     }
-    Some(session.chart.metadata.key_mode.map_active_lanes(|i| {
+    Some(session.chart.layout_key_mode().map_active_lanes(|i| {
         !session.display_only_lane_mask[i]
             && (!autoplay_only || autoplay.is_some_and(|auto| auto.is_lane_enabled(Lane::ALL[i])))
     }))
@@ -58,11 +58,7 @@ pub fn schedule_keysounds(session: &mut GameSession, audio: &mut dyn AudioSchedu
         let chart_volume = bmz_chart::volume::chart_channel_volume_factor(
             bmz_chart::volume::chart_volume_at_time(&session.chart.key_volume_events, event.time),
         );
-        let volume = (session.audio_mix.master_volume
-            * session.audio_mix.effective_normalization_gain()
-            * session.audio_mix.key_volume
-            * chart_volume)
-            .clamp(0.0, 1.0);
+        let volume = session.audio_mix.key_gain() * chart_volume;
         // Judgement / press keysounds must start from the sample head. Using
         // catch_up:true seeks into the WAV when the command reaches the audio
         // callback a few ms late, which guts short kick/bass attacks and
@@ -71,6 +67,7 @@ pub fn schedule_keysounds(session: &mut GameSession, audio: &mut dyn AudioSchedu
         for sound_id in note.sounds() {
             audio.schedule(
                 ScheduledSound {
+                    bus: bmz_core::audio_mixer::Bus::Key,
                     note_id: (event.trigger != KeySoundTrigger::Fallback).then_some(note_id),
                     // Input offsets belong to scoring, not to output latency.
                     // Never wait for a frame derived from the old song/device anchor.
@@ -83,11 +80,4 @@ pub fn schedule_keysounds(session: &mut GameSession, audio: &mut dyn AudioSchedu
     }
 }
 
-fn plays_keysound(judge: Judge) -> bool {
-    matches!(judge, Judge::PGreat | Judge::Great | Judge::Good | Judge::Bad)
-}
-
-pub(super) fn counts_for_input_offset_auto_adjust(judge: Judge) -> bool {
-    plays_keysound(judge)
-}
 use super::*;

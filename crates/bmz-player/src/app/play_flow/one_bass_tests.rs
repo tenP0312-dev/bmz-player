@@ -31,7 +31,7 @@ fn input_for(key_mode: KeyMode) -> PlayOptionInput {
         profile.ui.bindings.push(entry);
     }
     PlayOptionInput::new(
-        key_mode,
+        PlayKeyModes::from_import(key_mode).input(),
         LaneBinding { entries },
         &profile,
         crate::input::gamepad::GamepadSlotMap::default(),
@@ -53,7 +53,7 @@ fn held(items: &[(DeviceId, PhysicalControl)]) -> HashSet<(DeviceId, PhysicalCon
 fn gate(key_mode: KeyMode) -> OneBassGate {
     OneBassGate {
         enabled: true,
-        key_mode,
+        key_mode: SourceKeyMode::new(key_mode),
         plain_launch: true,
         in_course: false,
         random_trainer: false,
@@ -84,7 +84,7 @@ fn plan(
     options: &mut PlayStartOptions,
     pressed: &[(DeviceId, PhysicalControl)],
 ) -> Vec<OneBassApplied> {
-    let input = input_for(gate.key_mode);
+    let input = input_for(gate.key_mode.raw());
     let calls = std::cell::Cell::new(0);
     plan_one_bass(gate, options, &held(pressed), &input, &mut counting_entropy(&calls))
 }

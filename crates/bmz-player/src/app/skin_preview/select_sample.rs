@@ -13,13 +13,14 @@ use bmz_gameplay::rule::RuleMode;
 use bmz_render::scene::{ChartRadar, SelectRowKind};
 use bmz_render::snapshot::{DisplayJudgeCounts, FastSlowJudgeCounts};
 
-use super::super::select_flow_mode_config::select_item_play_mode;
+use super::super::select_flow_mode_config::select_item_source_mode;
 use super::super::select_flow_snapshot::{
     FolderNameSources, SelectOptionInputs, folder_directory, select_option_snapshot,
 };
 use super::super::select_search::SelectSearchRuntime;
 use super::*;
 use crate::ln_policy::{ChartLnCounts, ChartLnProfile, score_ln_policy};
+use crate::play_key_modes::PlayKeyOptions;
 use crate::screens::select_model::{
     DifficultyTableText, SelectChartRow, SelectFolderSummary, same_folder_difficulty_slots,
 };
@@ -177,7 +178,7 @@ fn list_item(index: usize, chart: &PlayableChart) -> ChartListItem {
         genre: source.genre.clone(),
         difficulty_name: source.difficulty_name.clone(),
         play_level: source.play_level.clone(),
-        mode: source.key_mode.as_str().to_string(),
+        mode: source.key_modes.source().raw().as_str().to_string(),
         total_notes: chart.total_notes,
         initial_bpm: source.initial_bpm,
         min_bpm,
@@ -195,6 +196,9 @@ fn list_item(index: usize, chart: &PlayableChart) -> ChartListItem {
         has_mines: false,
         has_bms_random: false,
         judge_rank: source.judge_rank,
+        judge_rank_kind: source.judge_rank_spec.map(|spec| spec.kind),
+        lr2_rank: None,
+        lr2_dsc: false,
         bms_total: source.total.unwrap_or(0.0),
         ln_profile: ChartLnProfile::from_chart(chart),
         ln_counts: ChartLnCounts::from_chart(chart),
@@ -468,14 +472,22 @@ impl SelectSample {
             displayed
         });
 
-        let source_key_mode = select_item_play_mode(Some(selected), SelectModeFilter::All);
-        let mode_config = source_key_mode.map(|mode| profile.play_mode_config(mode));
+        let key_options = PlayKeyOptions::for_profile(
+            SessionMode::Normal,
+            false,
+            DoubleOption::Off,
+            Default::default(),
+        );
+        let planned = select_item_source_mode(Some(selected), SelectModeFilter::All)
+            .map(|source| key_options.resolve(source));
+        let mode_config =
+            planned.map(|keys| keys.modes().input()).map(|mode| profile.play_mode_config(mode));
         let options = select_option_snapshot(SelectOptionInputs {
             profile,
             selected: Some(selected),
             ir_battle_active: false,
-            source_key_mode,
-            conversion: KeyModeConversionConfig::Off,
+            planned,
+            conversion_buttons: conversion_buttons_for_profile(profile, DoubleOption::Off),
             mode_config: mode_config.as_ref(),
             arrange: ArrangeOption::Normal,
             arrange_2p: ArrangeOption::Normal,

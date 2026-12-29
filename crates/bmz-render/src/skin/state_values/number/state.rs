@@ -41,6 +41,12 @@ pub(in crate::skin) fn skin_number_with_window(
     state: &SkinDrawState,
     window: Option<i32>,
 ) -> Option<i64> {
+    if state.select_screen
+        && !matches!(ref_id,54|55) // Existing DP option and HS-FIX value refs.
+        && let Some(value) = mixer::number(&state.mixer, ref_id)
+    {
+        return Some(value);
+    }
     if let Some((value, lane)) = SkinLaneValue::decode(ref_id) {
         return match value {
             SkinLaneValue::Notes => state.lane_note_counts[lane]
@@ -53,7 +59,7 @@ pub(in crate::skin) fn skin_number_with_window(
             SkinLaneValue::ExRate => None,
         };
     }
-    if state.key_mode.is_keyboard() && SkinKeyProperty::Judge.contains(ref_id) {
+    if state.layout_key_mode().is_keyboard() && SkinKeyProperty::Judge.contains(ref_id) {
         return skin_state_lane_judge_event_index(ref_id, state).map(i64::from);
     }
     if let Some(value) =
@@ -148,10 +154,13 @@ pub(in crate::skin) fn skin_number_with_window(
         43 => Some(arrange_2p_ref_index(state) as i64),
         344 => Some(extended_arrange_ref_index(state) as i64),
         345 => Some(extended_arrange_2p_ref_index(state) as i64),
-        54 => {
-            Some(state.skin_attempt.double_option_index.unwrap_or(state.select_double_option_index)
-                as i64)
-        }
+        54 => Some(
+            state
+                .skin_attempt
+                .keys
+                .double_option_index()
+                .unwrap_or(state.select_double_option_index) as i64,
+        ),
         55 => Some(state.skin_attempt.hsfix_index.unwrap_or(state.select_hs_fix_index) as i64),
         11 if state.select_screen => Some(state.select_mode_index as i64),
         SKIN_REF_BMZ_SELECT_MODE_INDEX if state.select_screen => {
@@ -200,8 +209,8 @@ pub(in crate::skin) fn skin_number_with_window(
         354 if state.select_screen => Some(state.select_chart_mine_notes as i64),
         360 if state.select_screen => Some(state.select_chart_peak_density.floor() as i64),
         361 if state.select_screen => Some(decimal_afterdot(state.select_chart_peak_density)),
-        360 => Some(i64::from(state.skin_attempt.seven_to_nine_pattern)),
-        361 => Some(i64::from(state.skin_attempt.seven_to_nine_type)),
+        360 => Some(i64::from(state.skin_attempt.keys.buttons().pattern)),
+        361 => Some(i64::from(state.skin_attempt.keys.buttons().scratch_type)),
         362 if state.select_screen => Some(state.select_chart_end_density.floor() as i64),
         363 if state.select_screen => Some(decimal_afterdot(state.select_chart_end_density)),
         364 if state.select_screen => Some(state.select_chart_density.floor() as i64),
@@ -238,6 +247,12 @@ pub(in crate::skin) fn skin_number_with_window(
         82 | 112 => Some(state.judge_counts.good as i64),
         83 | 113 => Some(state.judge_counts.bad as i64),
         84 | 114 => Some(state.judge_counts.poor as i64),
+        // A selected chart with no saved score is distinct from a recorded zero.
+        85..=89 | 102 | 103 | 115 | 116 | 155 | 156
+            if state.select_screen && state.select_ex_score.is_none() =>
+        {
+            None
+        }
         85 => judge_rate_int(state.judge_counts.pgreat, state.total_notes),
         86 => judge_rate_int(state.judge_counts.great, state.total_notes),
         87 => judge_rate_int(state.judge_counts.good, state.total_notes),
@@ -347,7 +362,7 @@ pub(in crate::skin) fn skin_number_with_window(
             .select_battle
             .as_ref()
             .filter(|_| state.select_screen)
-            .map(|battle| i64::from(skin_key_mode_number(battle.key_mode))),
+            .map(|battle| i64::from(skin_key_mode_number(battle.key_mode.raw()))),
         SKIN_REF_BMZ_SELECT_BATTLE_LANE_BASE..=SKIN_REF_BMZ_SELECT_BATTLE_LANE_LAST => {
             Some(if state.select_screen && state.select_battle.is_some() {
                 i64::from(
@@ -441,9 +456,11 @@ pub(in crate::skin) fn skin_number_with_window(
         SKIN_REF_BMZ_ACTIVE_LANE_COUNT => {
             effective_skin_key_mode(state).map(|mode| mode.lane_count() as i64)
         }
-        SKIN_REF_BMZ_SOURCE_KEY_MODE => {
-            state.skin_attempt.source_key_mode.map(skin_key_mode_number_i64)
-        }
+        SKIN_REF_BMZ_SOURCE_KEY_MODE => state
+            .skin_attempt
+            .keys
+            .source_key_mode()
+            .map(|mode| skin_key_mode_number_i64(mode.raw())),
         SKIN_REF_BMZ_SOURCE_LN_PROFILE => state.skin_attempt.source_ln_profile_bits.map(i64::from),
         312 => {
             if state.select_screen && !duration_refs_available(state) {
@@ -511,9 +528,16 @@ pub(in crate::skin) fn skin_number_with_window(
         SKIN_REF_BMZ_EXIT_HOLD_PERCENT => Some((state.exit_hold.progress() * 100.0).floor() as i64),
         SKIN_REF_BMZ_EXIT_HOLD_REMAINING_MS => Some(i64::from(state.exit_hold.remaining_ms())),
         SKIN_REF_BMZ_EXIT_HOLD_DURATION_MS => Some(i64::from(state.exit_hold.duration_ms)),
-        SKIN_REF_BMZ_JUDGE_LANE_DURATION_BASE..=SKIN_REF_BMZ_JUDGE_LANE_DURATION_LAST => state
-            .judge_lane_timing_ms[(ref_id - SKIN_REF_BMZ_JUDGE_LANE_DURATION_BASE) as usize]
-            .map(|ms| -(ms as i64)),
+        528..=533 => {
+            let slot = BEATORAJA_SPLIT_JUDGE_SLOTS[(ref_id - 528) as usize];
+            state.judge_lane_timing_ms[slot].map(|ms| -i64::from(ms))
+        }
+        SKIN_REF_BMZ_JUDGE_LANE_DURATION_BASE..=SKIN_REF_BMZ_JUDGE_LANE_DURATION_LAST => {
+            let slot = (ref_id - SKIN_REF_BMZ_JUDGE_LANE_DURATION_BASE) as usize;
+            state.judge_lane_timing_ms[slot]
+                .filter(|_| !state.judge_lane_timing_ms_suppressed[slot])
+                .map(|ms| -i64::from(ms))
+        }
         // Auto hides PGREAT. Threshold mode uses the filtered, microsecond-accurate direction.
         SKIN_REF_BMZ_FAST_SLOW_1P => {
             if state.judge_index[0] == Some(0) && !state.fast_slow_threshold_enabled {
@@ -578,8 +602,8 @@ pub(in crate::skin) fn skin_number_with_window(
             let value = last_play_datetime_numbers(state.last_played_at)[(ref_id - 243) as usize];
             (value != i32::MIN).then_some(i64::from(value))
         }
-        // NUMBER_RIVAL_SCORE / MAXCOMBO / MISSCOUNT (IR ライバルベスト)。
-        271 => state.rival_ex_score,
+        // NUMBER_RIVAL_SCORE also exposes the active target in Play and Result.
+        271 => state.rival_ex_score.or_else(|| state.target_ex_score.map(i64::from)),
         275 => state.rival_max_combo,
         276 => state.rival_bp,
         280..=284 => {
@@ -598,7 +622,7 @@ pub(in crate::skin) fn skin_number_with_window(
         285..=289 => {
             let notes = state.select_total_notes.max(state.total_notes);
             let count = state.rival_judge_counts?[(ref_id - 285) as usize];
-            (notes > 0).then_some(i64::from(count) * 100 / i64::from(notes))
+            judge_rate_int(count, notes)
         }
         // NUMBER_HIGHSCORE / NUMBER_HIGHSCORE2。Playでは保存済み最終値、
         // Resultでは保存前ベストを返し、未プレイはいずれも0。

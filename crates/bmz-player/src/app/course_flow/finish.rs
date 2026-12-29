@@ -121,9 +121,10 @@ impl WinitApp {
         if !prepared_matches_active {
             self.await_course_metrics();
         }
-        let Some(course) = self.play.active_course.take() else {
+        let Some(mut course) = self.play.active_course.take() else {
             return;
         };
+        let replay_retry = super::course_flow_start::CourseReplayStart::take(&mut course);
         let prepared = match self.result.prepared_course_finish.take() {
             Some(mut prepared)
                 if prepared_course_finish_matches(
@@ -151,6 +152,7 @@ impl WinitApp {
             None => self.prepare_course_finish(course),
         };
         self.present_prepared_course_finish(prepared);
+        self.result.course_replay_retry = replay_retry;
     }
 
     fn prepare_course_finish(&mut self, course: ActiveCourseSession) -> PreparedCourseFinish {
@@ -221,7 +223,6 @@ impl WinitApp {
             .map(|entry| entry.finished.arrange.to_persistent_str().to_string())
             .unwrap_or_else(|| "Normal".to_string());
 
-        let bokutachi_dan = crate::ir::bokutachi::dan::capture(&course);
         let mut course_result = course.into_result();
         course_result.folder_ir_disabled = folder_ir_disabled;
         tracing::info!(
@@ -279,6 +280,7 @@ impl WinitApp {
                 let trophies_json =
                     serde_json::to_string(&achieved_trophies).unwrap_or_else(|_| "[]".to_string());
                 let insert = crate::storage::score_db::CourseScoreInsert {
+                    freq_semitones: course_result.freq_semitones(),
                     course_hash: identity.course_hash.clone(),
                     ln_policy: course_ln_policy,
                     rule_mode: course_rule_mode,
@@ -315,11 +317,9 @@ impl WinitApp {
                         if !any_assist && !folder_ir_disabled {
                             course_result.ir_ineligible =
                                 self.enqueue_ir_course_job(EnqueueIrCourseJobRequest {
-                                    bokutachi_dan: &bokutachi_dan,
                                     course_id,
                                     course_score_id,
                                     course_result: &course_result,
-                                    rule_mode: course_rule_mode,
                                     device_type: last_finished
                                         .as_ref()
                                         .map(|finished| finished.stored.device_type),

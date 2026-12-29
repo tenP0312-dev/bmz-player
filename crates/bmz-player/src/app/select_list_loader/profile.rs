@@ -14,7 +14,8 @@ fn profile_owned_key_modes() -> Result<()> {
     request.library_path = path.clone();
     request.app_config = config;
     let cache = OwnedKeyCache::default();
-    let mut expected = cache.modes(&path, roots.clone())?;
+    let rules = request.profile_config.score_modes();
+    let mut expected = cache.modes(&path, roots.clone(), rules)?;
     expected.sort();
     assert!(!expected.is_empty());
     let mut baseline = None;
@@ -24,9 +25,9 @@ fn profile_owned_key_modes() -> Result<()> {
         for _ in 0..7 {
             let start = Instant::now();
             let mut modes = if cached {
-                cache.modes(&path, roots.clone())?
+                cache.modes(&path, roots.clone(), rules)?
             } else {
-                LibraryDatabase::open_read_only(&path)?.chart_modes_in_song_roots(&roots)?
+                LibraryDatabase::open_read_only(&path)?.chart_modes_in_song_roots(&roots, rules)?
             };
             times.push(start.elapsed());
             modes.sort();
@@ -119,13 +120,14 @@ fn profile_virtual_folders() -> Result<()> {
         }
         let now = Instant::now();
         let summary = if path.starts_with("bmz-filter:") {
+            let (ln, modes) = request.profile_config.score_modes_with_fallback();
             Some(virtual_folder_summary(
                 &library,
                 &scores,
                 &request.profile_paths.root_dir,
                 &path,
-                request.profile_config.play.ln_mode_policy,
-                request.profile_config.play.rule_mode,
+                ln,
+                modes,
                 &roots,
             )?)
         } else {
@@ -156,8 +158,7 @@ fn profile_select_navigation() -> Result<()> {
     let roots = enabled_root_paths(&request.app_config);
     let library = LibraryDatabase::open_read_only(&request.library_path)?;
     let scores = ScoreDatabase::open_read_only(&profile.score_db)?;
-    let ln = request.profile_config.play.ln_mode_policy;
-    let rule = request.profile_config.play.rule_mode;
+    let (ln, rule) = request.profile_config.score_modes_with_fallback();
     let folder = folder.as_str();
     for (label, action, stack) in [
         ("enter", SelectListAction::Enter(folder.into()), vec![]),

@@ -2,7 +2,7 @@
 members = [
     "crates/bmz-core",
     "crates/bmz-judge-plugin",
-    "crates/bmz-arena",
+    "crates/bmz-bmsir-arena",
     "crates/bmz-chart",
     "crates/bmz-nonstop",
     "crates/bmz-audio",
@@ -12,6 +12,9 @@ members = [
     "crates/bmz-skin-document",
     "crates/bmz-skin-assets",
     "crates/bmz-song-resource",
+    "crates/bmz-arena-proto",
+    "crates/bmz-arena",
+    "crates/bmz-arena-client",
     "crates/bmz-player",
     "crates/bmz-skin-convert",
     "crates/bmz-video",
@@ -25,7 +28,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "0.5.5"
+version = "0.5.6"
 license = "GPL-3.0-only"
 authors = ["hyrorre"]
 
@@ -106,18 +109,17 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 gif = "0.14.2"
 everything-ipc = "0.1.4"
 
+# Workspace crates keep line tables so backtraces still name source lines.
+# Dependencies omit debug info to cut their compile, link and PDB time. Full
+# variable and type debug info for workspace crates can be enabled with
+# `CARGO_PROFILE_DEV_DEBUG=2` when needed.
+[profile.dev]
+debug = "line-tables-only"
+
 # Dependencies (image/font decoders, Lua, SQLite and others) dominate the time of
 # skin and database tests. Debug builds of the app use the same optimized
 # dependencies. Workspace crates stay unoptimized for debugging and fast
 # incremental builds. `cargo test` shares these artifacts.
-#
-# Debug info is kept small because it is most of `target/debug` (see
-# docs/development.md): workspace crates keep file names and line numbers for
-# backtraces, dependencies keep none. Panic messages still report file and line.
-# The release profile is not changed.
-[profile.dev]
-debug = "line-tables-only"
-
 [profile.dev.package."*"]
 opt-level = 1
 debug = false

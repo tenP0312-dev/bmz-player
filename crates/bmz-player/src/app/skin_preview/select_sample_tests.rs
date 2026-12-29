@@ -112,7 +112,7 @@ fn the_cursor_walks_folders_and_songs_then_starts_over() {
     assert!(song.selected_chart_id.is_some());
     assert!(song.chart_radar.is_some());
     assert_eq!(song.selection_time, TimeUs(1_000_000));
-    assert_eq!(song.skin_attempt.source_key_mode, Some(KeyMode::K7));
+    assert_eq!(song.skin_attempt.keys.source_key_mode().map(|mode| mode.raw()), Some(KeyMode::K7));
     assert!(row.chart_total_gauge > 0.0);
     assert!(!row.chart_distribution.is_empty());
     assert!(!row.chart_bpm_graph_segments.is_empty());

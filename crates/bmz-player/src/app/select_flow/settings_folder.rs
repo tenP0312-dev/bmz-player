@@ -386,7 +386,7 @@ impl WinitApp {
     fn settings_folder_skin(&self, target: crate::ui::Lr2SkinTarget) -> SkinFolderExtras {
         let locale = self.boot.profile_config.ui.locale();
         let skin = &self.boot.profile_config.skin;
-        let (path, options, _) = target.settings_key(skin);
+        let (path, options) = target.settings_key(skin);
         let defs = skin_defs_from_path(
             &self.boot.app_paths,
             skin,
@@ -397,7 +397,13 @@ impl WinitApp {
         SkinFolderExtras {
             target,
             skins: target.skin_choices(skin, self.skin.skin_catalog.get(), Localizer::new(locale)),
-            items: lr2_skin_item_choices(target, &defs, skin, &self.boot.app_paths, locale),
+            items: lr2_skin_item_choices(
+                target,
+                &defs,
+                skin,
+                &self.boot.app_paths,
+                Localizer::new(locale),
+            ),
         }
     }
 }

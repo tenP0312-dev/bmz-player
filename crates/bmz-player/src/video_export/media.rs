@@ -18,31 +18,49 @@ pub struct Media {
     idle_bga: Vec<(BgaAssetId, VideoBgaDecoder)>,
     output_texture_base: u32,
     pub(super) stagefile_size: Option<bmz_render::skin::SkinImageSize>,
-    backbmp: bool,
+    pub(super) backbmp: bool,
     skin_videos: SkinVideos,
-    document: bmz_render::skin::SkinDocument,
-    skin_video_options: Vec<i32>,
     animated_bga: crate::animated_bga::AnimatedBgaState,
-    /// Animated BACKBMP / BANNER, played from Play entry (scene time 0).
+    /// Chart images restart on each scene. Play has separate STAGEFILE clocks.
     meta_animations: Vec<MetaAnimation>,
     /// Animated STAGEFILE with live play's Loading / READY waits.
     presentation: crate::play_presentation::PresentationPlayback,
     ready_us: i64,
 }
 
-/// スキンの動画ソース。指定した時刻のフレームを待って読み込む。
-pub(super) struct SkinVideos(Vec<SkinVideo>);
+struct MetaAnimation {
+    texture: TextureId,
+    image: std::sync::Arc<bmz_render::assets::AnimatedImage>,
+    uploaded: Option<usize>,
+}
+
+struct SkinVideo {
+    options: bmz_video::ClockedVideoOptions,
+    texture: TextureId,
+    path: PathBuf,
+    period: i64,
+    ops: Vec<Vec<i32>>,
+    origin: Option<i64>,
+    cycle: i64,
+    next_loop_prefetched: bool,
+    decoder: Option<VideoBgaDecoder>,
+}
+
+pub(super) struct SkinVideos {
+    entries: Vec<SkinVideo>,
+    options: Vec<i32>,
+}
 
 impl SkinVideos {
     pub(super) fn load(decoded: &crate::skin_loader::DecodedSkin) -> Result<Self> {
-        let mut videos = Vec::new();
+        let mut entries = Vec::new();
         for source in decoded.sources.iter().filter(|s| s.is_video) {
             let (active, ops) =
                 crate::app::offline_skin_video_gating(&decoded.document, &source.source_id);
             if !active {
                 continue;
             }
-            videos.push(SkinVideo {
+            entries.push(SkinVideo {
                 options: crate::skin_loader::document_video_options(
                     &decoded.document,
                     &source.source_id,
@@ -50,7 +68,6 @@ impl SkinVideos {
                 texture: TextureId(source.texture.0),
                 path: source.path.clone(),
                 period: bmz_video::video_duration_us(&source.path)?,
-                active,
                 ops,
                 origin: None,
                 cycle: 0,
@@ -58,22 +75,27 @@ impl SkinVideos {
                 decoder: None,
             });
         }
-        Ok(Self(videos))
+        Ok(Self { entries, options: decoded.document.enabled_options() })
     }
 
-    pub(super) fn textures(&self) -> impl Iterator<Item = TextureId> + '_ {
-        self.0.iter().map(|video| video.texture)
-    }
-
-    /// `visible` には番号と表示条件を渡し、表示中のソースだけを読み進める。
     pub(super) fn update(
         &mut self,
-        scene_us: i64,
         renderer: &mut Renderer,
-        mut visible: impl FnMut(usize, &[Vec<i32>]) -> bool,
+        scene_us: i64,
+        mut state: impl FnMut(&Renderer) -> Option<bmz_render::skin::SkinDrawState>,
     ) -> Result<()> {
-        for (index, source) in self.0.iter_mut().enumerate() {
-            if !source.active || !visible(index, &source.ops) {
+        let mut gated_state = None;
+        for source in &mut self.entries {
+            if !source.ops.is_empty()
+                && gated_state.get_or_insert_with(|| state(renderer)).as_ref().is_some_and(
+                    |state| {
+                        !source
+                            .ops
+                            .iter()
+                            .any(|ops| bmz_render::skin::test_skin_ops(ops, &self.options, state))
+                    },
+                )
+            {
                 if !source.options.play_once {
                     source.decoder = None;
                     source.origin = None;
@@ -120,25 +142,6 @@ impl SkinVideos {
     }
 }
 
-struct MetaAnimation {
-    texture: TextureId,
-    image: std::sync::Arc<bmz_render::assets::AnimatedImage>,
-    uploaded: Option<usize>,
-}
-
-struct SkinVideo {
-    options: bmz_video::ClockedVideoOptions,
-    texture: TextureId,
-    path: PathBuf,
-    period: i64,
-    active: bool,
-    ops: Vec<Vec<i32>>,
-    origin: Option<i64>,
-    cycle: i64,
-    next_loop_prefetched: bool,
-    decoder: Option<VideoBgaDecoder>,
-}
-
 impl Media {
     /// Applies the animated STAGEFILE waits and fixes its offline origins.
     pub fn presentation_timing(
@@ -172,8 +175,6 @@ impl Media {
             videos: HashMap::new(),
             bga_event_starts: BgaEventStarts::new(chart),
             skin_videos: SkinVideos::load(decoded)?,
-            document: decoded.document.clone(),
-            skin_video_options: decoded.document.enabled_options(),
             active_bga: std::array::from_fn(|_| None),
             idle_bga: Vec::new(),
             output_texture_base: max_texture.checked_add(16).context("texture ID overflow")?,
@@ -199,20 +200,19 @@ impl Media {
             {
                 let image = decoded.first_frame();
                 renderer.upsert_image_asset(id, image)?;
-                match decoded.animation() {
-                    Some(animation) if id == bmz_render::plan::SELECT_STAGE_TEXTURE => {
+                if let Some(animation) = decoded.animation() {
+                    if id == bmz_render::plan::SELECT_STAGE_TEXTURE {
                         media.presentation = crate::play_presentation::PresentationPlayback::new(
                             crate::play_presentation::PresentationImages::from_stagefile(Some(
                                 animation.clone(),
                             )),
                         );
                     }
-                    Some(animation) => media.meta_animations.push(MetaAnimation {
+                    media.meta_animations.push(MetaAnimation {
                         texture: id,
                         image: animation.clone(),
                         uploaded: Some(0),
-                    }),
-                    None => {}
+                    });
                 }
                 if id == bmz_render::plan::SELECT_STAGE_TEXTURE {
                     media.stagefile_size = Some(bmz_render::skin::SkinImageSize {
@@ -256,6 +256,33 @@ impl Media {
         Ok(media)
     }
 
+    pub(super) fn update_art(
+        &mut self,
+        renderer: &mut Renderer,
+        scene_us: i64,
+        play: bool,
+    ) -> Result<()> {
+        let meta_elapsed_us = u64::try_from(scene_us).unwrap_or(0);
+        for meta in &mut self.meta_animations {
+            let index = if play && meta.texture == bmz_render::plan::SELECT_STAGE_TEXTURE {
+                0
+            } else {
+                meta.image.frame_index(meta_elapsed_us)
+            };
+            if meta.uploaded != Some(index) {
+                let frame = meta.image.frame(index);
+                renderer.upsert_rgba_texture_ref(
+                    meta.texture,
+                    frame.width,
+                    frame.height,
+                    &frame.pixels,
+                )?;
+                meta.uploaded = Some(index);
+            }
+        }
+        Ok(())
+    }
+
     /// 譜面の動画 BGA の長さ。読めないものは、終了の判断に含めない。
     pub fn video_durations(&self) -> HashMap<BgaAssetId, i64> {
         self.videos
@@ -282,33 +309,12 @@ impl Media {
         snapshot.stagefile_background = self.stagefile_size.is_some();
         snapshot.stagefile_image_size = self.stagefile_size;
         snapshot.backbmp_background = self.backbmp;
-        let mut gated_state = None;
-        let (document, options) = (&self.document, &self.skin_video_options);
-        self.skin_videos.update(scene_us, renderer, |_, ops| {
-            ops.is_empty()
-                || ops.iter().any(|ops| {
-                    let state = gated_state.get_or_insert_with(|| {
-                        crate::app::offline_skin_video_state(snapshot, document)
-                    });
-                    bmz_render::skin::test_skin_ops(ops, options, state)
-                })
+        self.skin_videos.update(renderer, scene_us, |r| {
+            r.play_skin_document().map(|doc| crate::app::offline_skin_video_state(snapshot, doc))
         })?;
         snapshot.stagefile_override =
             self.presentation.draw(renderer, scene_us, scene_us >= self.ready_us);
-        let meta_elapsed_us = u64::try_from(scene_us).unwrap_or(0);
-        for meta in &mut self.meta_animations {
-            let index = meta.image.frame_index(meta_elapsed_us);
-            if meta.uploaded != Some(index) {
-                let frame = meta.image.frame(index);
-                renderer.upsert_rgba_texture_ref(
-                    meta.texture,
-                    frame.width,
-                    frame.height,
-                    &frame.pixels,
-                )?;
-                meta.uploaded = Some(index);
-            }
-        }
+        self.update_art(renderer, scene_us, true)?;
         let chart = &session.chart;
         let judgements = &snapshot.recent_judgements;
         if !Arc::ptr_eq(chart, &self.bga_event_starts.chart) {

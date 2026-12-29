@@ -1,17 +1,12 @@
 [package]
 name = "bmz-arena"
-description = "BMS-IR Arena client: protocol, session state machine and a connection thread that exists only while Arena is open."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+authors.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-serde.workspace = true
+bmz-arena-proto = { path = "../bmz-arena-proto" }
+
+[dev-dependencies]
 serde_json.workspace = true
-tracing.workspace = true
-md5.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time", "net", "macros"] }
-tokio-tungstenite.workspace = true
-futures-util.workspace = true
-reqwest = { workspace = true }

@@ -17,12 +17,12 @@ pub(super) fn load_initial_skin_textures(
     player_stats: &PlayerStatsSnapshot,
     load_frontend_skins: bool,
     lua_runtime_mode: bmz_skin::LuaSkinRuntimeMode,
-    experimental_detail_options: bool,
+    app_config: &AppConfig,
     startup_started_at: Instant,
 ) -> (Option<SkinManifest>, HashMap<SkinKind, Vec<ActiveSkinVideoSource>>, bool, bool, bool) {
     tracing::info!("startup initial skin texture load begin");
     let skin = &profile.skin;
-    let frontend = FrontendLuaLoadInputs::from_profile(profile, player_stats);
+    let frontend = FrontendLuaLoadInputs::from_profile(profile, player_stats, app_config);
     // Queue Select before loading the default assets. Its decode overlaps
     // window/surface initialization and ensure_window installs it before presenting.
     let mut pending_select = false;
@@ -50,6 +50,17 @@ pub(super) fn load_initial_skin_textures(
             }
         };
         if !result_path.as_os_str().is_empty() && is_decodable_skin_path(&result_path) {
+            let mut result_state = lua_runtime_state_for_result(
+                false,
+                frontend.ir_name,
+                false,
+                false,
+                bmz_render::snapshot::SkinKeyState::Unknown,
+                BTreeMap::new(),
+                [None; bmz_core::lane::LANE_COUNT],
+                frontend.player_name,
+            );
+            frontend.apply_buttons(&mut result_state);
             pipeline.initial_result_decode = Some(
                 SkinDecodeRequest::new(
                     generation,
@@ -66,18 +77,10 @@ pub(super) fn load_initial_skin_textures(
                         skin.result_files.clone()
                     },
                     lua_runtime_state_with_mode(
-                        lua_runtime_state_with_skin_offsets(
-                            lua_runtime_state_for_result(
-                                false,
-                                frontend.ir_name,
-                                false,
-                                false,
-                                KeyMode::default(),
-                                BTreeMap::new(),
-                                [None; bmz_core::lane::LANE_COUNT],
-                                frontend.player_name,
-                            ),
+                        lua_runtime_state_with_skin_settings(
+                            result_state,
                             &skin.result_offsets,
+                            skin.numeric(SkinSlot::Result),
                         ),
                         lua_runtime_mode,
                     ),
@@ -100,8 +103,10 @@ pub(super) fn load_initial_skin_textures(
         let empty_files = BTreeMap::new();
         let active_select_options =
             if select_trimmed.is_empty() { &empty_options } else { &skin.select_options };
-        let active_select_options =
-            select_skin_options(active_select_options, experimental_detail_options);
+        let active_select_options = select_skin_options(
+            active_select_options,
+            app_config.select.experimental_detail_options,
+        );
         let active_select_files =
             if select_trimmed.is_empty() { &empty_files } else { &skin.select_files };
         match select_path {
@@ -120,9 +125,10 @@ pub(super) fn load_initial_skin_textures(
                         active_select_options,
                         active_select_files.clone(),
                         lua_runtime_state_with_mode(
-                            lua_runtime_state_with_skin_offsets(
+                            lua_runtime_state_with_skin_settings(
                                 frontend.select_lua_runtime_state(None),
                                 &skin.select_offsets,
+                                skin.numeric(SkinSlot::Select),
                             ),
                             lua_runtime_mode,
                         ),
@@ -204,7 +210,11 @@ pub(super) fn load_initial_skin_textures(
                         skin.decide_files.clone()
                     },
                     lua_runtime_state_with_mode(
-                        lua_runtime_state_with_skin_offsets(runtime_state, &skin.decide_offsets),
+                        lua_runtime_state_with_skin_settings(
+                            runtime_state,
+                            &skin.decide_offsets,
+                            skin.numeric(SkinSlot::Decide),
+                        ),
                         lua_runtime_mode,
                     ),
                 )
@@ -251,6 +261,7 @@ pub(super) fn reload_skin_textures(
     experimental_detail_options: bool,
     select_last_played_at: Option<i64>,
     frontend_chart: Option<&RenderSnapshot>,
+    decide_rank: Option<PlaySkinChartState>,
 ) -> (bool, bool, bool) {
     let mut pending_select = false;
     let mut pending_decide = false;
@@ -284,7 +295,8 @@ pub(super) fn reload_skin_textures(
         ) else {
             continue;
         };
-        spawn_frontend_skin_decode(app_paths, pipeline, skin, generation, kind, load);
+        let chart_state = if kind == SkinKind::Decide { decide_rank.clone() } else { None };
+        spawn_frontend_skin_decode(app_paths, pipeline, skin, generation, kind, load, chart_state);
         match kind {
             SkinKind::Select => pending_select = true,
             SkinKind::Decide => pending_decide = true,
@@ -304,9 +316,10 @@ pub(super) fn load_initial_front_skins(
     pipeline: &mut SkinPipelineRuntime,
     profile: &ProfileConfig,
     player_stats: &PlayerStatsSnapshot,
+    app_config: &AppConfig,
     lua_runtime_mode: bmz_skin::LuaSkinRuntimeMode,
 ) {
-    let frontend = FrontendLuaLoadInputs::from_profile(profile, player_stats);
+    let frontend = FrontendLuaLoadInputs::from_profile(profile, player_stats, app_config);
     for kind in [SkinKind::Title, SkinKind::ModeSelect] {
         let generation = pipeline.bump_generation(kind);
         let Some(load) = frontend_skin_load(
@@ -321,7 +334,15 @@ pub(super) fn load_initial_front_skins(
         ) else {
             continue;
         };
-        spawn_frontend_skin_decode(app_paths, pipeline, &profile.skin, generation, kind, load);
+        spawn_frontend_skin_decode(
+            app_paths,
+            pipeline,
+            &profile.skin,
+            generation,
+            kind,
+            load,
+            None,
+        );
         pipeline.set_pending(kind, true);
     }
 }
@@ -347,36 +368,41 @@ pub(super) fn frontend_skin_load(
     select_last_played_at: Option<i64>,
     frontend_chart: Option<&RenderSnapshot>,
 ) -> Option<FrontendSkinLoad> {
-    let (path_text, options, files, offsets) = match kind {
+    let (path_text, options, files, offsets, slot) = match kind {
         SkinKind::Select => (
             skin.select.as_str(),
             &skin.select_options,
             &skin.select_files,
             skin.select_offsets.as_slice(),
+            SkinSlot::Select,
         ),
         SkinKind::Decide => (
             skin.decide.as_str(),
             &skin.decide_options,
             &skin.decide_files,
             skin.decide_offsets.as_slice(),
+            SkinSlot::Decide,
         ),
         SkinKind::Result => (
             skin.result.as_str(),
             &skin.result_options,
             &skin.result_files,
             skin.result_offsets.as_slice(),
+            SkinSlot::Result,
         ),
         SkinKind::Title => (
             skin.title.as_str(),
             &skin.title_options,
             &skin.title_files,
             skin.title_offsets.as_slice(),
+            SkinSlot::Title,
         ),
         SkinKind::ModeSelect => (
             skin.mode_select.as_str(),
             &skin.mode_select_options,
             &skin.mode_select_files,
             skin.mode_select_offsets.as_slice(),
+            SkinSlot::ModeSelect,
         ),
         SkinKind::Play => unreachable!("play skin handled via spawn_play_skin_decode_for"),
     };
@@ -417,6 +443,10 @@ pub(super) fn frontend_skin_load(
         frontend.lua_runtime_state(None)
     };
     if kind == SkinKind::Select {
+        apply_judge_rank_lua_load_state(
+            &mut runtime_state,
+            frontend_chart.and_then(|chart| chart.judge_rank),
+        );
         apply_chart_hashes_lua_load_state(
             &mut runtime_state,
             frontend_chart.and_then(|chart| chart.chart_md5),
@@ -425,7 +455,12 @@ pub(super) fn frontend_skin_load(
     }
     if kind == SkinKind::Decide {
         let no_chart = RenderSnapshot::default();
-        apply_decide_chart_lua_load_state(&mut runtime_state, frontend_chart.unwrap_or(&no_chart));
+        let chart = frontend_chart.unwrap_or(&no_chart);
+        // Startup and Select-side reloads have no play attempt yet.
+        if chart.skin_attempt.keys.source_key_mode().is_some() {
+            apply_attempt_key_lua_load_state(&mut runtime_state, chart.skin_attempt);
+        }
+        apply_decide_chart_lua_load_state(&mut runtime_state, chart);
     }
     Some(FrontendSkinLoad {
         path,
@@ -436,7 +471,7 @@ pub(super) fn frontend_skin_load(
         },
         files: if trimmed.is_empty() { BTreeMap::new() } else { files.clone() },
         runtime_state: lua_runtime_state_with_mode(
-            lua_runtime_state_with_skin_offsets(runtime_state, offsets),
+            lua_runtime_state_with_skin_settings(runtime_state, offsets, skin.numeric(slot)),
             lua_runtime_mode,
         ),
     })
@@ -449,6 +484,7 @@ pub(super) fn spawn_frontend_skin_decode(
     generation: u64,
     kind: SkinKind,
     load: FrontendSkinLoad,
+    chart_state: Option<PlaySkinChartState>,
 ) {
     spawn_skin_decode(
         pipeline,
@@ -460,12 +496,33 @@ pub(super) fn spawn_frontend_skin_decode(
             load.files,
             load.runtime_state,
         )
+        .with_play_chart_state(chart_state)
         .with_skin_access(app_paths, skin)
         .reuse_installed_fonts(pipeline),
     );
 }
 
-/// Profile values that Select / Decide skins read while loading.
+/// Select exposes the saved conversion even if the current row is a folder
+/// or its chart cannot use the conversion. Play and Result use the attempt.
+pub(super) fn conversion_buttons_for_profile(
+    profile: &ProfileConfig,
+    double: DoubleOption,
+) -> bmz_render::snapshot::SkinConversionButtons {
+    let play = &profile.play;
+    let index = crate::skin_extension::key_mode_convert_index(play.key_mode_conversion, double);
+    bmz_render::snapshot::SkinConversionButtons {
+        index,
+        auto_scratch: match double {
+            DoubleOption::Battle => false,
+            DoubleOption::BattleAutoScratch => true,
+            _ => play.double_mirror_auto_scratch,
+        },
+        pattern: if index == 1 { play.seven_to_nine_pattern.value() } else { 0 },
+        scratch_type: play.seven_to_nine_type.value(),
+    }
+}
+
+/// Profile and display values that Select / Decide skins read while loading.
 #[derive(Clone, Copy)]
 pub(super) struct FrontendLuaLoadInputs<'a> {
     pub(super) rule_mode: bmz_gameplay::rule::RuleMode,
@@ -473,20 +530,49 @@ pub(super) struct FrontendLuaLoadInputs<'a> {
     pub(super) ir_name: Option<&'a str>,
     pub(super) select_rival_name: Option<&'a str>,
     pub(super) player_stats: &'a PlayerStatsSnapshot,
+    pub(super) display: bmz_render::snapshot::SkinDisplayOptions,
+    pub(super) conversion_buttons: bmz_render::snapshot::SkinConversionButtons,
 }
 
 impl<'a> FrontendLuaLoadInputs<'a> {
     pub(super) fn from_profile(
         profile: &'a ProfileConfig,
         player_stats: &'a PlayerStatsSnapshot,
+        app_config: &AppConfig,
     ) -> Self {
+        let double = double_option_from_profile(profile.play.double_option);
         Self {
             rule_mode: profile.play.rule_mode,
             player_name: &profile.display_name,
             ir_name: result_ir_skin_name(&profile.ir),
             select_rival_name: crate::screens::select_ir::configured_rival_name(profile),
+            display: skin_display_events::skin_display_options(&app_config.video),
+            conversion_buttons: conversion_buttons_for_profile(profile, double),
             player_stats,
         }
+    }
+
+    pub(super) fn from_select(
+        profile: &'a ProfileConfig,
+        app_config: &AppConfig,
+        select: &'a SelectRuntimeState,
+    ) -> Self {
+        Self {
+            select_rival_name: select.select_ir.active_rival_display_name(),
+            conversion_buttons: conversion_buttons_for_profile(profile, select.double_option),
+            ..Self::from_profile(profile, &select.player_stats, app_config)
+        }
+    }
+
+    fn apply_buttons(self, state: &mut bmz_skin::LuaLoadRuntimeState) {
+        state.event_index_values.extend(self.display.button_indices());
+        let buttons = self.conversion_buttons;
+        state.event_index_values.extend([
+            (355, i32::from(buttons.index)),
+            (356, i32::from(buttons.auto_scratch)),
+            (360, i32::from(buttons.pattern)),
+            (361, i32::from(buttons.scratch_type)),
+        ]);
     }
 
     pub(super) fn select_lua_runtime_state(
@@ -495,6 +581,7 @@ impl<'a> FrontendLuaLoadInputs<'a> {
     ) -> bmz_skin::LuaLoadRuntimeState {
         let mut state = self.lua_runtime_state(last_played_at);
         apply_scoring_rule_lua_load_state(&mut state, self.rule_mode, None, None);
+        apply_judge_rank_lua_load_state(&mut state, None);
         state
     }
 
@@ -509,6 +596,7 @@ impl<'a> FrontendLuaLoadInputs<'a> {
         );
         runtime_state.text_values.insert(1, self.select_rival_name.unwrap_or_default().to_string());
         apply_player_stats_lua_load_state(&mut runtime_state, self.player_stats);
+        self.apply_buttons(&mut runtime_state);
         runtime_state
     }
 }

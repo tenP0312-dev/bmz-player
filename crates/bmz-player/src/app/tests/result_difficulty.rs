@@ -8,14 +8,47 @@ fn difficulty_runtime(summary: &ResultSummary) -> bmz_skin::LuaLoadRuntimeState 
         None,
         true,
         false,
-        summary.key_mode,
-        result_lua_runtime_number_values_for_summary(summary),
+        summary.skin_attempt.keys,
+        result_lua_runtime_number_values_for_summary(summary, false),
         [None; bmz_core::lane::LANE_COUNT],
         "test",
     );
     apply_skin_attempt_lua_load_state(&mut runtime, summary.skin_attempt);
     apply_result_summary_lua_load_state(&mut runtime, summary, "", "", "");
     runtime
+}
+
+#[test]
+fn result_load_keeps_displayed_rates_and_suppresses_primary_target_on_comparison() {
+    let mut summary = debug_boot_result_summary();
+    summary.total_notes = 80;
+    summary.ex_score = 100;
+    summary.previous_best_ex_score = Some(90);
+    summary.target_ex_score = Some(120);
+    summary.effective_target_name = Some("Rival".into());
+    for comparison in [None, Some(1), None] {
+        summary.skin_attempt.display_rule_index = comparison;
+        let state = difficulty_runtime(&summary);
+        for id in [102, 115, 155] {
+            assert_eq!(state.number_values[&id], 62);
+            assert_eq!(state.number_values[&(id + 1)], 50);
+        }
+        assert_eq!(state.number_values[&183], 56);
+        assert_eq!(state.number_values[&184], 25);
+        let primary = comparison.is_none();
+        for id in [121, 151, 271] {
+            assert_eq!(state.number_values.get(&id).copied(), primary.then_some(120));
+        }
+        for id in [122, 135, 157] {
+            assert_eq!(state.number_values.get(&id).copied(), primary.then_some(75));
+            assert_eq!(state.number_values.get(&(id + 1)).copied(), primary.then_some(0));
+        }
+        assert_eq!(state.option_values[&353], primary);
+        assert_eq!(state.text_values[&1], if primary { "Rival" } else { "" });
+        if !primary {
+            assert!(state.text_values[&3].is_empty());
+        }
+    }
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use bmz_render::snapshot::SkinKeyState;
 
 /// Zero is the pending initial selection until the first IR task check.
 pub(super) fn resolved_result_panel(
@@ -34,6 +35,7 @@ pub(super) fn result_panel_action(
 
 pub(super) fn result_skin_click_action(event_id: i32) -> Option<ResultSkinClickAction> {
     match event_id {
+        bmz_render::skin::SKIN_EVENT_SCORING_RULE => Some(ResultSkinClickAction::ChangeScoringRule),
         SKIN_EVENT_RESULT_PANEL_IR => Some(ResultSkinClickAction::SetPanel(1)),
         bmz_render::skin::SKIN_EVENT_RESULT_PANEL_TOGGLE => {
             Some(ResultSkinClickAction::TogglePanel)
@@ -157,11 +159,13 @@ pub(super) fn result_skin_signature_for_config(
     slot: ResultSkinSlot,
     mut runtime_state: bmz_skin::LuaLoadRuntimeState,
 ) -> ResultSkinSignature {
-    runtime_state.offset_values.clear();
-    runtime_state.offset_id_values.clear();
     match slot {
         ResultSkinSlot::Normal => {
-            apply_skin_offsets_to_lua_runtime_state(&mut runtime_state, &skin.result_offsets);
+            apply_skin_settings_to_lua_runtime_state(
+                &mut runtime_state,
+                &skin.result_offsets,
+                skin.numeric(SkinSlot::Result),
+            );
             (
                 slot,
                 skin.result.trim().to_string(),
@@ -171,9 +175,10 @@ pub(super) fn result_skin_signature_for_config(
             )
         }
         ResultSkinSlot::Course => {
-            apply_skin_offsets_to_lua_runtime_state(
+            apply_skin_settings_to_lua_runtime_state(
                 &mut runtime_state,
                 &skin.course_result_offsets,
+                skin.numeric(SkinSlot::CourseResult),
             );
             (
                 slot,
@@ -188,6 +193,7 @@ pub(super) fn result_skin_signature_for_config(
 
 pub(super) fn result_lua_runtime_number_values_for_summary(
     summary: &ResultSummary,
+    autoplay: bool,
 ) -> BTreeMap<i32, i32> {
     let mut number_values = BTreeMap::new();
     number_values.extend(
@@ -206,89 +212,43 @@ pub(super) fn result_lua_runtime_number_values_for_summary(
             number_values.insert(2320 + index as i32, value(point.measure));
         }
     }
-    // Lua skins choose number sheets while loading; use the same next-rank
-    // calculation as rendering rather than letting ref 154 fall back to zero.
-    let grade_state = bmz_render::skin::SkinDrawState {
+    // Resolve judge values, rates and the next-rank sheet just like the Result draw state.
+    let (judge_counts, fast_slow_counts) = super::scene_state::result_skin_counts(summary);
+    let state = bmz_render::skin::SkinDrawState {
         ex_score: summary.ex_score,
         total_notes: summary.total_notes,
+        past_notes: summary.total_notes,
+        previous_best_ex_score: summary.previous_best_ex_score,
+        target_ex_score: summary
+            .target_ex_score
+            .filter(|_| summary.skin_attempt.display_rule_index.is_none()),
+        result_failed: Some(result_failed_for_skin_ops(summary.clear_type, None)),
+        result_bp: Some(summary.bp),
+        result_cb: Some(summary.cb),
+        autoplay,
+        judge_counts,
+        fast_slow_counts: Some(fast_slow_counts),
         ..Default::default()
     };
-    number_values.insert(
-        154,
-        bmz_render::skin::lua_main_state_number(154, &grade_state)
-            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
-    );
+    let target_ids = [108, 121, 122, 123, 128, 135, 136, 151, 153, 157, 158, 271];
+    for id in [76, 102, 103, 154, 155, 156, 177, 183, 184]
+        .into_iter()
+        .chain(80..=89)
+        .chain(110..=116)
+        .chain(410..=427)
+        .chain(target_ids.into_iter().filter(|_| state.target_ex_score.is_some()))
+    {
+        let number = bmz_render::skin::lua_main_state_number(id, &state);
+        number_values.insert(id, number.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
+    }
     number_values.insert(101, value(summary.ex_score));
     number_values.insert(171, value(summary.ex_score));
     number_values.insert(107, summary.gauge_value.floor().clamp(0.0, i32::MAX as f32) as i32);
-    number_values.insert(110, value(summary.judge_counts.pgreat));
-    number_values.insert(111, value(summary.judge_counts.great));
-    number_values.insert(112, value(summary.judge_counts.good));
-    number_values.insert(113, value(summary.judge_counts.bad));
-    number_values.insert(114, value(summary.judge_counts.poor));
     let previous_best_ex_score = summary.previous_best_ex_score.unwrap_or(0);
     number_values.insert(150, value(previous_best_ex_score));
     number_values.insert(170, value(previous_best_ex_score));
     number_values.insert(152, difference(summary.ex_score, previous_best_ex_score));
     number_values.insert(172, difference(summary.ex_score, previous_best_ex_score));
-    if let Some(target_ex_score) = summary.target_ex_score {
-        number_values.insert(121, value(target_ex_score));
-        number_values.insert(151, value(target_ex_score));
-        let target_diff = difference(summary.ex_score, target_ex_score);
-        number_values.extend([(108, target_diff), (128, target_diff), (153, target_diff)]);
-    }
-    number_values.insert(177, value(summary.bp));
-    let counts = summary.fast_slow_counts;
-    number_values.insert(410, value(counts.fast_pgreat));
-    number_values.insert(411, value(counts.slow_pgreat));
-    number_values.insert(412, value(counts.fast_great));
-    number_values.insert(413, value(counts.slow_great));
-    number_values.insert(414, value(counts.fast_good));
-    number_values.insert(415, value(counts.slow_good));
-    number_values.insert(416, value(counts.fast_bad));
-    number_values.insert(417, value(counts.slow_bad));
-    number_values.insert(418, value(counts.fast_poor));
-    number_values.insert(419, value(counts.slow_poor));
-    number_values.insert(420, value(summary.judge_counts.empty_poor));
-    number_values.insert(421, value(counts.fast_empty_poor));
-    number_values.insert(422, value(counts.slow_empty_poor));
-    number_values.insert(
-        423,
-        value(
-            counts
-                .fast_great
-                .saturating_add(counts.fast_good)
-                .saturating_add(counts.fast_bad)
-                .saturating_add(counts.fast_poor)
-                .saturating_add(counts.fast_empty_poor),
-        ),
-    );
-    number_values.insert(
-        424,
-        value(
-            counts
-                .slow_great
-                .saturating_add(counts.slow_good)
-                .saturating_add(counts.slow_bad)
-                .saturating_add(counts.slow_poor)
-                .saturating_add(counts.slow_empty_poor),
-        ),
-    );
-    number_values.insert(425, i32::try_from(summary.cb).unwrap_or(i32::MAX));
-    number_values.insert(
-        426,
-        value(summary.judge_counts.poor.saturating_add(summary.judge_counts.empty_poor)),
-    );
-    number_values.insert(
-        427,
-        value(
-            summary
-                .judge_counts
-                .bad
-                .saturating_add(summary.judge_counts.poor)
-                .saturating_add(summary.judge_counts.empty_poor),
-        ),
-    );
     number_values.insert(370, summary.clear_type as i32);
     number_values.insert(371, summary.previous_best_clear_type.unwrap_or(ClearType::NoPlay) as i32);
     if let Some((average_timing_ms, _)) = summary.graph.timing_distribution.stats() {
@@ -471,10 +431,12 @@ pub(super) fn apply_result_summary_lua_load_state(
     }
     // Asset #IF branches must see the finished chart and score before decoding.
     // Share difficulty conversion and rank boundaries with Result rendering.
+    let show_target = summary.skin_attempt.display_rule_index.is_none();
     let result_state = bmz_render::skin::SkinDrawState {
         difficulty: bmz_render::plan::skin_difficulty_code(&summary.difficulty_name),
         ex_score: summary.ex_score,
         total_notes: summary.total_notes,
+        target_ex_score: summary.target_ex_score.filter(|_| show_target),
         skin_attempt: summary.skin_attempt,
         previous_best_ex_score: summary.previous_best_ex_score,
         previous_best_max_combo: summary.previous_best_max_combo,
@@ -490,10 +452,15 @@ pub(super) fn apply_result_summary_lua_load_state(
         331,
         332,
         335,
+        336,
+        352,
+        353,
+        354,
         1330,
         1331,
         1332,
         1335,
+        1336,
     ]) {
         runtime_state
             .option_values
@@ -508,8 +475,15 @@ pub(super) fn apply_result_summary_lua_load_state(
         runtime_state.option_values.insert(option, true);
     }
     runtime_state.text_values.extend([
-        (1, summary.effective_target_name.clone().unwrap_or_default()),
-        (3, bmz_render::skin::target_setting_name(&summary.target.as_string())),
+        (1, summary.effective_target_name.clone().filter(|_| show_target).unwrap_or_default()),
+        (
+            3,
+            if show_target {
+                bmz_render::skin::target_setting_name(&summary.target.as_string())
+            } else {
+                String::new()
+            },
+        ),
         (1001, table_primary.to_string()),
         (1002, table_level.to_string()),
         (1003, table_full.to_string()),
@@ -582,20 +556,6 @@ fn result_best_rank_option_id(ex_score: u32, total_notes: u32) -> Option<i32> {
     Some(320 + rank)
 }
 
-pub(super) fn result_judge_rank_option_id(judge_rank: Option<i32>) -> Option<i32> {
-    let Some(rank) = judge_rank else {
-        return Some(182);
-    };
-    match rank {
-        0 | 10..=34 => Some(180),
-        1 | 35..=59 => Some(181),
-        2 | 60..=84 => Some(182),
-        3 | 85..=109 => Some(183),
-        4 | 110.. => Some(184),
-        _ => None,
-    }
-}
-
 pub(super) fn result_long_note_mode_index(mode: bmz_chart::model::LongNoteMode) -> usize {
     match mode {
         bmz_chart::model::LongNoteMode::Ln => 0,
@@ -617,7 +577,7 @@ pub(super) fn lua_runtime_state_for_result(
     ir_name: Option<&str>,
     score_save_enabled: bool,
     autoplay: bool,
-    key_mode: KeyMode,
+    keys: SkinKeyState,
     mut number_values: BTreeMap<i32, i32>,
     lane_scores: [Option<bmz_render::scene::ResultLaneScore>; LANE_COUNT],
     player_name: &str,
@@ -642,16 +602,21 @@ pub(super) fn lua_runtime_state_for_result(
     // Entry into the actual Result overrides these with the recorded outcome.
     option_values.insert(90, true);
     option_values.insert(91, false);
+    let rule = keys.rule_key_mode().raw();
     for option in 160..=164 {
-        option_values.insert(option, result_key_mode_option_matches(option, key_mode));
+        option_values.insert(option, result_key_mode_option_matches(option, rule));
     }
-    extend_bmz_key_mode_lua_state(&mut number_values, &mut option_values, key_mode);
+    extend_bmz_key_mode_lua_state(&mut number_values, &mut option_values, rule);
     let mut text_values = BTreeMap::from([
         (2, player_name.to_string()),
         (1020, ir_name.unwrap_or_default().to_string()),
     ]);
     let count = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
-    for (lane, score) in Lane::ALL.into_iter().zip(lane_scores).take(key_mode.pattern_len()) {
+    // Keep missing lane IDs at the Lua sentinel. The input board determines
+    // the table size even if the skin's key-mode options describe other rules.
+    for (lane, score) in
+        Lane::ALL.into_iter().zip(lane_scores).take(keys.input_key_mode().pattern_len())
+    {
         let rank = SkinLaneValue::Rank.id(lane);
         number_values.extend([
             (SkinLaneValue::Notes.id(lane), score.map_or(i32::MIN, |s| count(s.notes))),
@@ -711,14 +676,15 @@ fn apply_chart_text_lua_load_state(
     ]);
 }
 
-fn apply_judge_rank_lua_load_state(
+pub(super) fn apply_judge_rank_lua_load_state(
     state: &mut bmz_skin::LuaLoadRuntimeState,
     judge_rank: Option<i32>,
 ) {
     for option in 180..=184 {
         state.option_values.insert(option, false);
     }
-    if let Some(option) = result_judge_rank_option_id(judge_rank) {
+    state.number_values.insert(400, judge_rank.unwrap_or(i32::MIN));
+    if let Some(option) = bmz_render::chart_graph::judge_rank_option_id(judge_rank) {
         state.option_values.insert(option, true);
     }
 }
@@ -815,7 +781,6 @@ pub(super) fn apply_chart_hashes_lua_load_state(
 pub(super) fn lua_runtime_state_for_play(
     options: &PlayStartOptions,
     profile_autoplay: bool,
-    key_mode: KeyMode,
     previous_best_ex_score: Option<u32>,
     player_name: &str,
     skin_attempt: bmz_render::snapshot::SkinAttemptState,
@@ -829,7 +794,7 @@ pub(super) fn lua_runtime_state_for_play(
         && !autoplay
         && !replay_playback
         && !options.score_save_disabled;
-    let mut option_values = BTreeMap::from([
+    let option_values = BTreeMap::from([
         (32, !autoplay),
         (33, autoplay),
         (60, !score_save_enabled),
@@ -843,11 +808,10 @@ pub(super) fn lua_runtime_state_for_play(
     // 初回判定optionは実際の保存履歴から独立して保持する。
     let previous_best_ex_score =
         if practice_mode { 0 } else { previous_best_ex_score.unwrap_or(0) };
-    let mut number_values = BTreeMap::from([
+    let number_values = BTreeMap::from([
         (150, i32::try_from(previous_best_ex_score).unwrap_or(i32::MAX)),
         (170, i32::try_from(previous_best_ex_score).unwrap_or(i32::MAX)),
     ]);
-    extend_bmz_key_mode_lua_state(&mut number_values, &mut option_values, key_mode);
     let mut runtime_state = bmz_skin::LuaLoadRuntimeState {
         number_values,
         text_values: BTreeMap::from([
@@ -902,38 +866,7 @@ pub(super) fn apply_skin_attempt_lua_load_state(
         );
     }
 
-    if let Some(mode) = attempt.effective_key_mode {
-        extend_bmz_key_mode_lua_state(
-            &mut runtime_state.number_values,
-            &mut runtime_state.option_values,
-            mode,
-        );
-    }
-    if let Some(mode) = attempt.source_key_mode {
-        let value = bmz_key_mode_number(mode);
-        runtime_state.number_values.insert(SKIN_REF_BMZ_SOURCE_KEY_MODE, value);
-        runtime_state.event_index_values.insert(SKIN_REF_BMZ_SOURCE_KEY_MODE, value);
-        runtime_state.option_values.extend([
-            (bmz_render::skin::SKIN_OPTION_BMZ_SOURCE_KEY_MODE_24K, mode == KeyMode::K24),
-            (bmz_render::skin::SKIN_OPTION_BMZ_SOURCE_KEY_MODE_48K, mode == KeyMode::K48),
-        ]);
-        for option in SKIN_OPTION_BMZ_SOURCE_KEY_MODE_BASE..=SKIN_OPTION_BMZ_SOURCE_KEY_MODE_LAST {
-            let effective_option =
-                SKIN_OPTION_BMZ_KEY_MODE_BASE + option - SKIN_OPTION_BMZ_SOURCE_KEY_MODE_BASE;
-            runtime_state
-                .option_values
-                .insert(option, bmz_key_mode_option_matches(effective_option, mode));
-        }
-    }
-    runtime_state.option_values.insert(SKIN_OPTION_BMZ_SEVEN_TO_SIX, attempt.seven_to_six);
-    runtime_state.option_values.insert(SKIN_OPTION_BMZ_SEVEN_TO_EIGHT, attempt.seven_to_eight);
-    for (ref_id, value) in [
-        (360, i32::from(attempt.seven_to_nine_pattern)),
-        (361, i32::from(attempt.seven_to_nine_type)),
-    ] {
-        runtime_state.number_values.insert(ref_id, value);
-        runtime_state.event_index_values.insert(ref_id, value);
-    }
+    apply_attempt_key_lua_load_state(runtime_state, attempt);
 
     if let Some(bits) = attempt.source_ln_profile_bits {
         runtime_state.number_values.insert(SKIN_REF_BMZ_SOURCE_LN_PROFILE, i32::from(bits));
@@ -959,7 +892,6 @@ pub(super) fn apply_skin_attempt_lua_load_state(
 
     for (ref_id, value) in [
         (SKIN_REF_BMZ_SELECT_SESSION_MODE, attempt.session_mode_index),
-        (54, attempt.double_option_index),
         (55, attempt.hsfix_index),
         (78, attempt.gauge_auto_shift_index),
         (308, attempt.ln_mode_index),
@@ -981,6 +913,57 @@ pub(super) fn apply_skin_attempt_lua_load_state(
     }
 }
 
+/// Decide shares the attempt's key refs without inheriting Play-only options.
+pub(super) fn apply_attempt_key_lua_load_state(
+    runtime_state: &mut bmz_skin::LuaLoadRuntimeState,
+    attempt: bmz_render::snapshot::SkinAttemptState,
+) {
+    use bmz_render::skin::*;
+    if let Some(mode) = attempt.keys.effective_key_mode() {
+        runtime_state.event_index_values.insert(SKIN_REF_BMZ_KEY_MODE, bmz_key_mode_number(mode));
+        extend_bmz_key_mode_lua_state(
+            &mut runtime_state.number_values,
+            &mut runtime_state.option_values,
+            mode,
+        );
+    }
+    if let Some(source) = attempt.keys.source_key_mode() {
+        let mode = source.raw();
+        let value = bmz_key_mode_number(mode);
+        runtime_state.number_values.insert(SKIN_REF_BMZ_SOURCE_KEY_MODE, value);
+        runtime_state.event_index_values.insert(SKIN_REF_BMZ_SOURCE_KEY_MODE, value);
+        runtime_state.option_values.extend([
+            (bmz_render::skin::SKIN_OPTION_BMZ_SOURCE_KEY_MODE_24K, mode == KeyMode::K24),
+            (bmz_render::skin::SKIN_OPTION_BMZ_SOURCE_KEY_MODE_48K, mode == KeyMode::K48),
+        ]);
+        for option in SKIN_OPTION_BMZ_SOURCE_KEY_MODE_BASE..=SKIN_OPTION_BMZ_SOURCE_KEY_MODE_LAST {
+            let effective_option =
+                SKIN_OPTION_BMZ_KEY_MODE_BASE + option - SKIN_OPTION_BMZ_SOURCE_KEY_MODE_BASE;
+            runtime_state
+                .option_values
+                .insert(option, bmz_key_mode_option_matches(effective_option, mode));
+        }
+    }
+    runtime_state.option_values.insert(SKIN_OPTION_BMZ_SEVEN_TO_SIX, attempt.keys.seven_to_six());
+    runtime_state
+        .option_values
+        .insert(SKIN_OPTION_BMZ_SEVEN_TO_EIGHT, attempt.keys.seven_to_eight());
+
+    if let Some(index) = attempt.keys.double_option_index() {
+        runtime_state.event_index_values.insert(54, index as i32);
+        runtime_state.number_values.insert(54, index as i32);
+    }
+    let buttons = attempt.keys.buttons();
+    runtime_state.event_index_values.insert(355, i32::from(buttons.index));
+    runtime_state.event_index_values.insert(356, i32::from(buttons.auto_scratch));
+    for (ref_id, value) in
+        [(360, i32::from(buttons.pattern)), (361, i32::from(buttons.scratch_type))]
+    {
+        runtime_state.number_values.insert(ref_id, value);
+        runtime_state.event_index_values.insert(ref_id, value);
+    }
+}
+
 /// Selected-chart values that Decide skins read while loading.
 ///
 /// beatoraja loads the Decide skin with the selected song, so skins such as
@@ -995,6 +978,7 @@ pub(super) fn apply_decide_chart_lua_load_state(
     snapshot: &RenderSnapshot,
 ) {
     apply_chart_hashes_lua_load_state(runtime_state, snapshot.chart_md5, snapshot.chart_sha256);
+    apply_judge_rank_lua_load_state(runtime_state, snapshot.judge_rank);
     apply_chart_difficulty_lua_load_state(
         runtime_state,
         &snapshot.difficulty_name,
@@ -1179,12 +1163,9 @@ impl ResultLaneAction {
     }
 }
 
-/// リザルト画面で押すと終了アニメーションを開始するレーン。
-/// BMZ では Key1/3/5/7 を「次へ進む」、Key2/4/6 を「戻る/変更」系に寄せるため、
-/// beatoraja と異なり Key2 は終了開始に使わない。
-/// Key6 は CHANGE_GRAPH、scratch は無割り当てなので開始しない。
+/// 単曲・コースとも奇数鍵だけで退出を開始する。比較結果がなくてもKey4は退出に使わない。
 pub(super) fn lane_starts_result_exit(lane: Lane) -> bool {
-    matches!(lane, Lane::Key1 | Lane::Key3 | Lane::Key4 | Lane::Key5 | Lane::Key7)
+    matches!(lane, Lane::Key1 | Lane::Key3 | Lane::Key5 | Lane::Key7)
 }
 
 pub(super) fn lane_skips_result_exit(lane: Lane) -> bool {
@@ -1201,12 +1182,9 @@ pub(super) fn lane_skips_result_exit(lane: Lane) -> bool {
     )
 }
 
-pub(super) fn retry_preload_kind(
-    mode: ResultRetryMode,
-    cached_chart_available: bool,
-) -> RetryPreloadKind {
+pub(super) fn retry_preload_kind(mode: ResultRetryMode, reusable_chart: bool) -> RetryPreloadKind {
     match mode {
-        ResultRetryMode::SameArrange if cached_chart_available => {
+        ResultRetryMode::SameArrange if reusable_chart => {
             RetryPreloadKind::CachedChartWithFreshAudio
         }
         ResultRetryMode::SameArrange | ResultRetryMode::DifferentArrange => {

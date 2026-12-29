@@ -1,5 +1,6 @@
 use super::*;
 use crate::screens::select_model::{SelectCourseRow, SelectFolderSummary};
+use bmz_core::key_mode::SourceKeyMode;
 
 /// Shared physical row window for snapshots, chart analysis, and row assets.
 pub(in crate::app) const SELECT_VISIBLE_ROWS: usize = 25;
@@ -226,7 +227,14 @@ fn select_snapshot_row(
         SelectItem::Config(row) => {
             let value = row.value_text(context.profile);
             let description = row.description_text(context.profile);
-            select_config_snapshot(index, row.label().to_string(), value, description)
+            let mut snapshot =
+                select_config_snapshot(index, row.label().to_string(), value, description);
+            if !row.availability(context.profile).is_available() {
+                snapshot.setting_inactive = true;
+                snapshot.genre = Localizer::new(context.profile.ui.locale())
+                    .text("settings-entry-status-unavailable");
+            }
+            snapshot
         }
         SelectItem::AppConfig(row) => {
             let value = row.value_text(context.app_config, context.profile.ui.locale());
@@ -312,6 +320,32 @@ fn select_folder_snapshot(
     }
 }
 
+/// MusicSelector refreshes the selected song's model after notesGraphDuration.
+/// Revalidate the cached percentage without opening the chart on the UI thread.
+pub(in crate::app) fn selected_judge_rank(
+    rank: Option<i32>,
+    in_library: bool,
+    elapsed: TimeUs,
+    rule: bmz_gameplay::rule::RuleMode,
+) -> Option<i32> {
+    if in_library && elapsed.0 / 1_000 > 350 {
+        rank.map(|value| bmz_gameplay::judge::window::loaded_judge_percent(value, rule))
+    } else {
+        rank
+    }
+}
+
+#[test]
+fn selected_judge_rank_revalidates_only_registered_songs_after_the_delay() {
+    let rank = |present, time| {
+        selected_judge_rank(Some(0), present, TimeUs(time), bmz_gameplay::rule::RuleMode::Beatoraja)
+    };
+    assert_eq!(rank(true, 350_000), Some(0));
+    assert_eq!(rank(true, 350_999), Some(0));
+    assert_eq!(rank(true, 351_000), Some(100));
+    assert_eq!(rank(false, 351_000), Some(0));
+}
+
 fn select_chart_snapshot(
     index: usize,
     row: &SelectChartRow,
@@ -320,25 +354,22 @@ fn select_chart_snapshot(
     let chart = row.chart.as_ref();
     let score = row.best_score.as_ref();
     let analysis = row.chart_analysis.as_ref();
+    let options = context.profile.source_options_for(
+        chart.and_then(|chart| chart.source_key_mode()).unwrap_or(SourceKeyMode::K7),
+    );
     let scored_total_notes = chart
-        .map(|chart| chart.scored_total_notes_for_setting(context.profile.play.ln_mode_policy))
+        .map(|chart| chart.scored_total_notes_for_setting(options.ln_mode_policy))
         .unwrap_or(0);
     let distribution = chart.and_then(|chart| context.chart_distributions.get(&chart.chart_id));
-    let key_mode = chart.and_then(|chart| KeyMode::from_str_opt(&chart.mode));
+    let source_key_mode = chart.and_then(|chart| chart.mode_for_rule(options.rule_mode));
     let rival_score = context.select_ir.and_then(|(select_ir, double_option)| {
         let chart_sha256 = row.score_sha256()?;
         let ln_profile = chart.map(|chart| chart.ln_profile).unwrap_or_default();
-        let policy =
-            crate::ln_policy::score_ln_policy(context.profile.play.ln_mode_policy, ln_profile);
+        let policy = crate::ln_policy::score_ln_policy(options.ln_mode_policy, ln_profile);
         let ln_mode = crate::screens::select_ir::rian_ln_mode_for_chart(ln_profile, policy);
-        let key_mode = key_mode.unwrap_or_default();
+        let key_mode = source_key_mode.unwrap_or(SourceKeyMode::K7);
         let double_option = double_option.normalize_for_key_mode(key_mode).score_bucket();
-        let key = ScoreKey::with_options(
-            chart_sha256,
-            policy,
-            double_option,
-            context.profile.play.rule_mode,
-        );
+        let key = ScoreKey::with_options(chart_sha256, policy, double_option, options.rule_mode);
         Some((
             select_ir.rival_snapshot_for(key, ln_mode)?,
             select_ir.rival_ex_score_for(key, ln_mode),
@@ -395,7 +426,7 @@ fn select_chart_snapshot(
         table_text_primary: row.table_text.table_name.clone(),
         table_text_secondary: row.table_text.table_level.clone(),
         table_text_fallback: row.table_text.table_full.clone(),
-        judge_rank: chart.and_then(|chart| chart.judge_rank),
+        judge_rank: Some(chart.map_or(0, |chart| chart.judge_percent(options.rule_mode))),
         total_notes: scored_total_notes,
         initial_bpm: chart.map(|chart| chart.initial_bpm).unwrap_or(0.0),
         min_bpm: chart.map(|chart| chart.min_bpm).unwrap_or(0.0),
@@ -444,8 +475,8 @@ fn select_chart_snapshot(
             .unwrap_or(0.0) as f32,
         chart_total_gauge: chart
             .map(|chart| {
-                bmz_gameplay::gauge::gauge_total_for_key_mode(
-                    key_mode.unwrap_or_default(),
+                bmz_gameplay::gauge::gauge_total_for_source(
+                    source_key_mode.unwrap_or(SourceKeyMode::K7),
                     (chart.bms_total > 0.0).then_some(chart.bms_total),
                     scored_total_notes,
                 ) as f32
@@ -459,7 +490,7 @@ fn select_chart_snapshot(
             .map(|cached| cached.bpm_graph_segments.clone())
             .unwrap_or_default(),
         in_library: row.in_library(),
-        chart_key_mode: key_mode,
+        chart_key_mode: source_key_mode,
         ..SelectRowSnapshot::default()
     }
 }
@@ -615,5 +646,45 @@ mod lr2_bar_tests {
             row.kind == bmz_render::scene::SelectRowKind::NewCourse && !row.is_folder
         }));
         assert!(rows.iter().any(|row| row.kind == bmz_render::scene::SelectRowKind::RandomCourse));
+    }
+
+    #[test]
+    fn inactive_config_row_snapshot_is_dimmed_with_reason() {
+        use crate::config::settings_registry::SettingsEntryId;
+        use crate::screens::settings_model::ConfigSelectRow;
+        let items = [
+            SelectItem::Config(ConfigSelectRow { entry_id: SettingsEntryId::JudgeAlgorithm }),
+            SelectItem::Config(ConfigSelectRow { entry_id: SettingsEntryId::InputOffsetMs }),
+        ];
+        let mut profile = ProfileConfig::new_default("test", "Test", 0);
+        profile.play.rule_mode = bmz_gameplay::rule::RuleMode::Lr2;
+        let rows = select_snapshot_rows(&items, 0, 2, &profile, None, &HashMap::new());
+        let judge = rows.iter().find(|row| row.title == "JUDGE ALGO").expect("judge row");
+        assert!(judge.setting_inactive);
+        assert!(judge.dimmed());
+        assert_eq!(judge.bar_text, "JUDGE ALGO [COMBO]");
+        assert_eq!(judge.artist, "COMBO");
+        let text = Localizer::new(profile.ui.locale());
+        assert_eq!(judge.subtitle, text.text("settings-entry-unavailable-judge-algorithm-lr2"));
+        assert_eq!(judge.genre, "[非適用]");
+        assert!(judge.in_library);
+        let offset = rows.iter().find(|row| row.title != "JUDGE ALGO").expect("offset row");
+        assert!(!offset.setting_inactive);
+        assert!(offset.genre.is_empty());
+
+        profile.play.additional_rules.push(bmz_gameplay::rule::RuleMode::Beatoraja.into());
+        let rows = select_snapshot_rows(&items, 0, 2, &profile, None, &HashMap::new());
+        let judge = rows.iter().find(|row| row.title == "JUDGE ALGO").expect("judge row");
+        assert!(!judge.setting_inactive && !judge.dimmed());
+        assert!(judge.genre.is_empty());
+        assert_eq!(judge.subtitle, text.text("settings-entry-note-judge-algorithm-lr2"));
+
+        profile.play.additional_rules.clear();
+        profile.play.rule_mode = bmz_gameplay::rule::RuleMode::Beatoraja;
+        let rows = select_snapshot_rows(&items, 0, 2, &profile, None, &HashMap::new());
+        let judge = rows.iter().find(|row| row.title == "JUDGE ALGO").expect("judge row");
+        assert!(!judge.setting_inactive);
+        assert!(!judge.dimmed());
+        assert!(judge.genre.is_empty());
     }
 }

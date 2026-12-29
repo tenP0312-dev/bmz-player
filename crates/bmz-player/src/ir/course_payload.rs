@@ -167,6 +167,7 @@ pub fn build_course_submission(
         "device_type": context.device_type.as_str(),
         "option": arrange_option_ir_from_persistent(&context.arrange),
         "floating_hispeed": result.floating_hispeed_used,
+        "double_option": result.battle_option().score_bucket().ir_value(),
     });
     if let Some(seed) = context.random_seed {
         play_options["random_seed"] = json!(seed.to_string());
@@ -287,7 +288,6 @@ fn course_result_clear_type(result: &CourseResultSummary) -> bmz_core::clear::Cl
 mod tests {
     use bmz_core::clear::{ClearType, GaugeType};
     use bmz_core::course::CourseKind;
-    use bmz_core::lane::KeyMode;
 
     use crate::ln_policy::LnScorePolicy;
     use crate::screens::result_model::{
@@ -404,6 +404,7 @@ mod tests {
             course_id: 1,
             course_score_id: None,
             course_played_at: None,
+            ln_policy_setting: crate::ln_policy::LnPolicySetting::ForceHcn,
             ln_policy: LnScorePolicy::ForceHcn,
             rule_mode: bmz_gameplay::rule::RuleMode::Beatoraja,
             title: "Dan 1".to_string(),
@@ -473,6 +474,7 @@ mod tests {
             course_id: 1,
             course_score_id: None,
             course_played_at: None,
+            ln_policy_setting: crate::ln_policy::LnPolicySetting::AutoLn,
             ln_policy: LnScorePolicy::AutoLn,
             rule_mode: bmz_gameplay::rule::RuleMode::Beatoraja,
             title: "Dan 1".to_string(),
@@ -541,6 +543,7 @@ mod tests {
             course_id: 1,
             course_score_id: None,
             course_played_at: None,
+            ln_policy_setting: crate::ln_policy::LnPolicySetting::AutoLn,
             ln_policy: LnScorePolicy::AutoLn,
             rule_mode: bmz_gameplay::rule::RuleMode::Beatoraja,
             title: "Dan 1".to_string(),
@@ -600,17 +603,21 @@ mod tests {
 
     #[test]
     fn course_submission_marks_failed_course_as_failed() {
+        use crate::screens::play_session::AppliedArrange;
+        use crate::select_options::DoubleOption;
+
         let definition = IrCourseDefinition {
             charts: vec!["ab".repeat(32)],
             constraints: json!({ "gauge": "ExHardClass" }),
             title: "Dan 1".to_string(),
             kind: "dan".to_string(),
         };
-        let result = CourseResultSummary {
+        let mut result = CourseResultSummary {
             folder_ir_disabled: false,
             course_id: 1,
             course_score_id: None,
             course_played_at: None,
+            ln_policy_setting: crate::ln_policy::LnPolicySetting::AutoLn,
             ln_policy: LnScorePolicy::AutoLn,
             rule_mode: bmz_gameplay::rule::RuleMode::Beatoraja,
             title: "Dan 1".to_string(),
@@ -643,24 +650,29 @@ mod tests {
             ir_ineligible: Vec::new(),
         };
 
-        let payload = build_course_submission(
-            &definition,
-            &result,
-            &IrCourseSubmissionContext {
-                played_at: 1_767_225_600,
-                ln_policy: LnScorePolicy::AutoLn.as_str().to_string(),
-                rule_mode: "Beatoraja".to_string(),
-                gauge: "ExHardClass".to_string(),
-                device_type: InputDeviceKind::Keyboard,
-                arrange: "NORMAL".to_string(),
-                random_seed: None,
-                idempotency_key: "course-failed".to_string(),
-                bms_ir_course_key: Some("ab".repeat(32)),
-            },
-        );
-
-        assert_eq!(payload["result"]["clear"], json!("Failed"));
-        assert_eq!(payload["result"]["bp"], json!(789));
+        let context = IrCourseSubmissionContext {
+            played_at: 1_767_225_600,
+            ln_policy: LnScorePolicy::AutoLn.as_str().to_string(),
+            rule_mode: "Beatoraja".to_string(),
+            gauge: "ExHardClass".to_string(),
+            device_type: InputDeviceKind::Keyboard,
+            arrange: "NORMAL".to_string(),
+            random_seed: None,
+            idempotency_key: "course-failed".to_string(),
+            bms_ir_course_key: Some("ab".repeat(32)),
+        };
+        for (double_option, expected) in [
+            (DoubleOption::Off, "off"),
+            (DoubleOption::Flip, "off"),
+            (DoubleOption::Battle, "battle"),
+            (DoubleOption::BattleAutoScratch, "battle_auto_scratch"),
+        ] {
+            result.entry_arranges = vec![AppliedArrange { double_option, ..Default::default() }];
+            let payload = build_course_submission(&definition, &result, &context);
+            assert_eq!(payload["result"]["clear"], json!("Failed"));
+            assert_eq!(payload["result"]["bp"], json!(789));
+            assert_eq!(payload["play_options"]["double_option"], expected);
+        }
     }
 
     #[test]
@@ -676,6 +688,7 @@ mod tests {
             course_id: 1,
             course_score_id: None,
             course_played_at: None,
+            ln_policy_setting: crate::ln_policy::LnPolicySetting::AutoLn,
             ln_policy: LnScorePolicy::AutoLn,
             rule_mode: bmz_gameplay::rule::RuleMode::Beatoraja,
             title: "Course 1".to_string(),
@@ -755,7 +768,7 @@ mod tests {
             total_gauge: 0.0,
             judge_rank: None,
             note_judge_window: None,
-            key_mode: KeyMode::K7,
+
             has_long_notes: false,
             long_note_mode: bmz_chart::model::LongNoteMode::Ln,
             judge_counts: ResultJudgeCounts::default(),

@@ -317,7 +317,6 @@ fn play_preview_loops_and_leaves_the_real_play_untouched() {
     let real_textures = renderer.active_skin_texture_ids();
     renderer.prepare_scene(AppSceneSnapshot::Play(RenderSnapshot {
         title: "REAL".to_string(),
-        key_mode: KeyMode::K7,
         ..RenderSnapshot::default()
     }));
     let real_frame = read_real_frame(&mut renderer);
@@ -434,7 +433,7 @@ fn sample_values_agree_for_every_slot() {
         let doubled = if battle { sample.chart.total_notes / 2 } else { sample.chart.total_notes };
         assert_eq!(doubled, notes, "{name}");
         // すべての鍵盤と皿にノーツがある。
-        for &lane in sample.chart.metadata.key_mode.active_lanes() {
+        for &lane in sample.chart.metadata.key_modes.layout().raw().active_lanes() {
             assert!(!sample.chart.notes_for_lane(lane).is_empty(), "{name} {lane:?}");
         }
         for long in &sample.chart.long_notes {
@@ -467,9 +466,13 @@ fn sample_values_agree_for_every_slot() {
             Some(crate::skin_extension::session_mode_index(mode)),
             "{name}"
         );
-        assert_eq!(snapshot.skin_attempt.double_option_index, Some(0), "{name}");
+        assert_eq!(snapshot.skin_attempt.keys.double_option_index(), Some(0), "{name}");
         assert_eq!(snapshot.skin_attempt.has_bga, Some(false), "{name}");
-        assert_eq!(snapshot.skin_attempt.source_key_mode, Some(key_mode), "{name}");
+        assert_eq!(
+            snapshot.skin_attempt.keys.source_key_mode().map(|mode| mode.raw()),
+            Some(key_mode),
+            "{name}"
+        );
     }
 }
 
@@ -582,8 +585,11 @@ fn the_play_sample_is_reused_until_the_key_count_changes_or_the_preview_closes()
     let first = runtime.play_sample(KeyMode::K7, false);
     assert!(Arc::ptr_eq(&first, &runtime.play_sample(KeyMode::K7, false)));
     let battle = runtime.play_sample(KeyMode::K7, true);
-    assert_eq!(battle.chart.metadata.key_mode, KeyMode::K14);
-    assert_eq!(runtime.play_sample(KeyMode::K5, false).chart.metadata.key_mode, KeyMode::K5);
+    assert_eq!(battle.chart.metadata.key_modes.layout().raw(), KeyMode::K14);
+    assert_eq!(
+        runtime.play_sample(KeyMode::K5, false).chart.metadata.key_modes.layout().raw(),
+        KeyMode::K5
+    );
     runtime.forget();
     assert!(runtime.play_sample.is_none());
     assert!(runtime.play_run.is_none());

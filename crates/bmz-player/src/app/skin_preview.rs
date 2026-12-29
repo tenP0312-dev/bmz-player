@@ -8,6 +8,7 @@
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use bmz_core::key_mode::{InputKeyMode, PlayKeyModes};
 use bmz_render::scene::{AppSceneSnapshot, FrontItemSnapshot, FrontScreenState, FrontSnapshot};
 
 mod play_sample;
@@ -92,7 +93,7 @@ impl PreviewKey {
             SkinPreviewTarget::Play { key_mode, battle } => {
                 let selection = crate::skin_loader::play_skin_selection_for_session(
                     skin,
-                    key_mode,
+                    preview_input_mode(key_mode),
                     play_preview_session_mode(battle),
                 );
                 (selection.path, selection.options, selection.files, selection.offsets)
@@ -110,6 +111,11 @@ impl PreviewKey {
             revision,
         }
     }
+}
+
+/// 見本で使う鍵盤モードの入力。変換は使わない。
+fn preview_input_mode(key_mode: KeyMode) -> InputKeyMode {
+    PlayKeyModes::from_import(key_mode).input()
 }
 
 fn skin_kind(target: SkinPreviewTarget) -> SkinKind {
@@ -266,7 +272,6 @@ pub(super) fn preview_decide_snapshot(elapsed: Duration) -> RenderSnapshot {
         table_text_primary: "SAMPLE TABLE".to_string(),
         table_text_secondary: "★12".to_string(),
         table_text_fallback: "★12".to_string(),
-        key_mode: KeyMode::K7,
         play_elapsed_time: TimeUs(elapsed_us),
         ..RenderSnapshot::default()
     }
@@ -329,6 +334,8 @@ pub(super) fn preview_skin_load(
             ir_name: None,
             select_rival_name: None,
             player_stats: stats,
+            display: Default::default(),
+            conversion_buttons: Default::default(),
         },
         skin,
         lua_runtime_mode,
@@ -348,11 +355,12 @@ fn preview_play_skin_load(
     lua_runtime_mode: bmz_skin::LuaSkinRuntimeMode,
 ) -> Option<FrontendSkinLoad> {
     let session_mode = play_preview_session_mode(battle);
+    let input_mode = preview_input_mode(key_mode);
     let selection =
-        crate::skin_loader::play_skin_selection_for_session(skin, key_mode, session_mode);
+        crate::skin_loader::play_skin_selection_for_session(skin, input_mode, session_mode);
     let trimmed = selection.path.trim();
     let path = if trimmed.is_empty() {
-        crate::skin_loader::default_session_skin_path(paths, key_mode, session_mode)
+        crate::skin_loader::default_session_skin_path(paths, input_mode, session_mode)
     } else {
         paths.resolve_path_ref(trimmed).ok()?
     };
@@ -378,12 +386,12 @@ fn preview_play_skin_load(
     let runtime_state = play_skin_load_state(
         &start,
         &session.chart,
-        key_mode,
         sample.skin_chart_facts(),
         Some(sample.best_ex_score()),
         PREVIEW_PLAYER_NAME,
         sample.skin_attempt(&session),
         selection.offsets,
+        selection.numeric,
     );
     Some(FrontendSkinLoad {
         path,

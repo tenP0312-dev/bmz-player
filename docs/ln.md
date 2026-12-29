@@ -12,9 +12,16 @@ KaleidBeat拡張のHLNの扱いは[HLN（KaleidBeat拡張）](#hlnkaleidbeat拡�
 - score policy: score DBの保存キーに使う、実プレイ結果の区別単位です。
 - effective LN mode: 実際に降らせるLN種別です。`LN`, `CN`, `HCN`, `HLN`、混在は`Mixed`です。
 
+## 4K・6K・8Kの終端レーン
+
+`#4K`・`#6K`・`#8K`を宣言したBMSでは、`#LNOBJ`・`#CNOBJ`・`#HCNOBJ`・`#HLNOBJ`の終端に
+始点と同じレーン変換を適用します。`#LNMODE`などの指定で終端に重ねた音を復元する場合も、同じレーンに置きます。
+たとえば`#6K`のチャンネル15のLNは始点も終端も4鍵に置き、同時刻のチャンネル18のタップは5鍵に残ります。
+
 ## プロファイル設定
 
-`profile.toml`の`[play]`に`ln_mode_policy`を保存します。
+`profile.toml`の`[source_options.7k]`などに、元譜面のキー数ごとに`ln_mode_policy`を保存します。
+従来の`[play]`の値は移行時に各キー数へコピーします。[キー数別設定](settings.md#プレイ)を参照してください。
 
 設定値:
 
@@ -170,7 +177,7 @@ LN / CN / HCN / HLNはいずれも、早押しが始点判定として受理さ�
   その直前の状態で数えます。HCNとHLNが別レーンで重なる場合も、各レーンのゲージ増減を
   閾値を超えた譜面時刻順に適用します。ゲージ増加の表示タイマーも回復した譜面時刻から始まります。
   HARDなどの途中終了ゲージが尽きた時点で採点を閉じます。
-- BMZは3ルール共通で、同じレーンの実効HCN本体を通過中に選ばれた空POORを抑止します。
+- BMZは4ルール共通で、同じレーンの実効HCN本体を通過中に選ばれた空POORを抑止します。
   保持復帰操作への追加ペナルティを避けるための仕様で、DXは上流と同じ、
   beatoraja / LR2orajaは意図的な互換例外です。
   補正済みの判定時刻で `start_time <= input_time < end_time` を確認します。
@@ -235,7 +242,7 @@ replay slotは同じchart SHA256 / slot番号を複数policyで使うため、�
 
 | 種別 | ソースDB | 照合キー | 保存`rule_mode` | `ln_policy` |
 | --- | --- | --- | --- | --- |
-| LR2 | LR2 `score` | MD5 | `Lr2Oraja` | 常に`ForceLn` |
+| LR2 | LR2 `score` | MD5 | `Lr2` または `Lr2Oraja`（初期値） | 常に`ForceLn` |
 | beatoraja | `score` / `scoredatalog` | SHA256 | `Beatoraja` | `score.mode` + 正規化 |
 | LR2oraja | beatoraja形式 | SHA256 | `Lr2Oraja` | 同上 |
 | LR2oraja (DX) | beatoraja形式 | SHA256 | `Dx` | 同上 |

@@ -2,13 +2,79 @@
 use super::bmz_official::{BmzOfficialIrClient, IrCourseRankingRequest, IrRankingRequest};
 use super::sync::ensure_fresh_credentials;
 use super::types::{IrCourseRankingResult, IrRankingResult, IrRankingScope};
+use crate::config::profile_config::KeyModeConversionConfig;
 use crate::ln_policy::LnScorePolicy;
 use crate::select_options::DoubleOptionScoreBucket;
+use crate::storage::library_db::ChartListItem;
 use bmz_gameplay::rule::RuleMode;
 use std::path::{Path, PathBuf};
 
+/// The LR2 rule keeps its rankings local: no ranking is requested from an IR. This is a refusal
+/// made before any communication, not a failed one, so screens treat it as "not fetched".
+#[derive(Debug)]
+pub(crate) struct LocalOnlyRule;
+
+impl std::fmt::Display for LocalOnlyRule {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("LR2 rankings are local only")
+    }
+}
+
+impl std::error::Error for LocalOnlyRule {}
+
+/// These conversions can move notes to BGM. The ranking remains the original 7K chart's.
+fn moves_notes_to_bgm(conversion: KeyModeConversionConfig) -> bool {
+    matches!(
+        conversion,
+        KeyModeConversionConfig::SevenToSix | KeyModeConversionConfig::SevenToEight
+    )
+}
+
+/// The library cannot predict a branch or the scratches/wheels removed by BATTLE AS.
+pub(crate) fn library_total_notes(
+    chart: &ChartListItem,
+    ln_policy: LnScorePolicy,
+    double_option: DoubleOptionScoreBucket,
+    conversion: KeyModeConversionConfig,
+) -> Option<u32> {
+    if chart.has_bms_random || chart.kaleid.source.conditional || moves_notes_to_bgm(conversion) {
+        return None;
+    }
+    let notes = chart.scored_total_notes(ln_policy);
+    match double_option {
+        DoubleOptionScoreBucket::Off => Some(notes),
+        DoubleOptionScoreBucket::Battle => notes.checked_mul(2),
+        DoubleOptionScoreBucket::BattleAutoScratch => None,
+    }
+}
+
+/// Only report the played count if it represents the requested ranking.
+pub(crate) fn play_total_notes(
+    assist: &bmz_gameplay::session::AssistRuntime,
+    applied_conversion: KeyModeConversionConfig,
+    scored_total_notes: u32,
+) -> Option<u32> {
+    // AUTO SCRATCH raises the assist level without setting a mask bit.
+    (assist.score_update_enabled()
+        && assist.effective_mask == 0
+        && !moves_notes_to_bgm(applied_conversion))
+    .then_some(scored_total_notes)
+}
+
+/// Parameters that must match within one BMS-IR login. The login's
+/// RankingSession fixes all_rules and old_ir_ghosts, including during the first fetch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BmsIrChartFilter {
+    pub md5: Option<[u8; 16]>,
+    pub total_notes: Option<u32>,
+    pub ln_policy: LnScorePolicy,
+    pub double_option: DoubleOptionScoreBucket,
+    pub rule_mode: RuleMode,
+}
+
 #[derive(Debug, Clone)]
 pub struct ChartRankingQuery {
+    pub(crate) bms_ir_session: Option<super::bms_ir::RankingSession>,
     pub(crate) local_score_id: Option<i64>,
     pub profile_root: PathBuf,
     pub provider: String,
@@ -18,10 +84,10 @@ pub struct ChartRankingQuery {
     /// the file MD5 is unknown, e.g. a select row outside the library whose table
     /// data has no MD5.
     pub chart_md5_hex: Option<String>,
+    pub total_notes: Option<u32>,
     pub ln_policy: LnScorePolicy,
     pub double_option: DoubleOptionScoreBucket,
     pub rule_mode: RuleMode,
-    pub bokutachi_game: Option<super::bokutachi::Game>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -31,6 +97,7 @@ pub struct CourseRankingTarget {
     pub course_hash: String,
     pub rian_course_hash_v1: String,
     pub bms_ir_course_key: Option<String>,
+    pub double_option: DoubleOptionScoreBucket,
     pub gauge: String,
     pub ln_policy: String,
     pub rule_mode: RuleMode,
@@ -40,8 +107,12 @@ pub(crate) async fn fetch_course_ranking(
     profile_root: &Path,
     provider: &str,
     base_url: &str,
+    bms_ir_session: Option<&super::bms_ir::RankingSession>,
     target: &CourseRankingTarget,
 ) -> anyhow::Result<IrCourseRankingResult> {
+    if target.rule_mode == RuleMode::Lr2 {
+        return Err(LocalOnlyRule.into());
+    }
     let check = || {
         super::folder_privacy::check_course(
             profile_root,
@@ -50,9 +121,6 @@ pub(crate) async fn fetch_course_ranking(
         )
     };
     check()?;
-    if crate::ir::bokutachi::is_provider(provider) {
-        return Err(crate::ir::bokutachi::unsupported());
-    }
     let now = now_unix_seconds();
     if crate::ir::rian_ir::is_rian_ir_provider(provider) {
         let credentials =
@@ -67,8 +135,20 @@ pub(crate) async fn fetch_course_ranking(
             )
             .await;
     }
+    let request = IrCourseRankingRequest {
+        gauge: target.gauge.clone(),
+        double_option: target.double_option,
+        ln_policy: target.ln_policy.clone(),
+        rule_mode: target.rule_mode,
+        limit: 20,
+    };
     if crate::ir::bms_ir::is_bms_ir_provider(provider) {
         let credentials = ensure_fresh_credentials(profile_root, provider, base_url, now).await?;
+        super::bms_ir::RankingSession::check_current(
+            bms_ir_session,
+            base_url,
+            &credentials.account_id,
+        )?;
         return crate::ir::bms_ir::BmsIrClient::new(base_url)?
             .with_privacy(super::folder_privacy::RequestPrivacy::Course {
                 profile_root: profile_root.to_owned(),
@@ -78,12 +158,7 @@ pub(crate) async fn fetch_course_ranking(
             .fetch_course_ranking(
                 &target.course_hash,
                 target.bms_ir_course_key.as_deref().unwrap_or(""),
-                &IrCourseRankingRequest {
-                    gauge: target.gauge.clone(),
-                    ln_policy: target.ln_policy.clone(),
-                    limit: 20,
-                },
-                target.rule_mode,
+                &request,
                 &credentials.account_id,
                 &credentials.access_token,
             )
@@ -96,16 +171,7 @@ pub(crate) async fn fetch_course_ranking(
         client.set_access_token(credentials.access_token);
     }
     check()?;
-    client
-        .fetch_course_ranking(
-            &target.course_hash,
-            &IrCourseRankingRequest {
-                gauge: target.gauge.clone(),
-                ln_policy: target.ln_policy.clone(),
-                limit: 20,
-            },
-        )
-        .await
+    client.fetch_course_ranking(&target.course_hash, &request).await
 }
 
 pub(crate) async fn fetch_ranking(
@@ -119,8 +185,6 @@ pub(crate) async fn fetch_ranking(
 pub(crate) fn result_ranking_limit(provider: &str) -> u32 {
     if crate::ir::rian_ir::is_rian_ir_provider(provider) {
         crate::ir::rian_ir::RIAN_IR_RANKING_LIMIT
-    } else if super::bokutachi::is_provider(provider) {
-        super::bokutachi::RANKING_LIMIT
     } else {
         crate::ir::types::default_ranking_limit()
     }
@@ -198,15 +262,13 @@ const FULL_RANKING_MAX_PAGES: u32 = 40;
 ///
 /// Read only (GET, or the read-only ranking POST of BMS-IR). It follows the rows the IR
 /// returns (not the requested size) so a server with a smaller page limit still works, and
-/// stops at [`FULL_RANKING_MAX_ROWS`] rows. rianIR returns every row in one response and
-/// Bokutachi caps at its own limit, so those are one request.
+/// stops at [`FULL_RANKING_MAX_ROWS`] rows. rianIR returns every row in one response.
 pub(crate) async fn fetch_full_ranking(
     query: &ChartRankingQuery,
 ) -> anyhow::Result<IrRankingResult> {
-    let single_response = crate::ir::rian_ir::is_rian_ir_provider(&query.provider)
-        || crate::ir::bokutachi::is_provider(&query.provider);
+    let single_response = crate::ir::rian_ir::is_rian_ir_provider(&query.provider);
     let page_size = if single_response {
-        // rianIR: the response holds every row; Bokutachi clamps this to its own limit.
+        // rianIR: the response holds every row.
         FULL_RANKING_MAX_ROWS
     } else {
         FULL_RANKING_PAGE_SIZE
@@ -316,26 +378,11 @@ async fn request_ranking_page(
     offset: u32,
     rian_cap: u32,
 ) -> anyhow::Result<IrRankingResult> {
+    if query.rule_mode == RuleMode::Lr2 {
+        return Err(LocalOnlyRule.into());
+    }
     let guard = chart_privacy(query);
     guard.check()?;
-    if crate::ir::bokutachi::is_provider(&query.provider) {
-        anyhow::ensure!(scope == IrRankingScope::Global, "{}", super::bokutachi::unsupported());
-        let Some(game) = query.bokutachi_game else {
-            return Err(super::bokutachi::unsupported());
-        };
-        let account_id = super::credentials::load_credentials(
-            &query.profile_root,
-            &query.provider,
-            &query.base_url,
-        )
-        .ok()
-        .flatten()
-        .and_then(|credentials| credentials.account_id.parse().ok());
-        return super::bokutachi::BokutachiClient::new(&query.base_url)?
-            .with_privacy(guard)
-            .fetch_chart_ranking(game, &query.chart_sha256_hex, limit, account_id)
-            .await;
-    }
     let now = now_unix_seconds();
     if crate::ir::rian_ir::is_rian_ir_provider(&query.provider) {
         let credentials =
@@ -357,11 +404,17 @@ async fn request_ranking_page(
         let credentials =
             ensure_fresh_credentials(&query.profile_root, &query.provider, &query.base_url, now)
                 .await?;
+        super::bms_ir::RankingSession::check_current(
+            query.bms_ir_session.as_ref(),
+            &query.base_url,
+            &credentials.account_id,
+        )?;
         return crate::ir::bms_ir::BmsIrClient::new(&query.base_url)?
             .with_privacy(guard)
             .fetch_ranking(
                 &query.chart_sha256_hex,
                 query.chart_md5_hex.as_deref(),
+                query.total_notes,
                 &IrRankingRequest {
                     scope,
                     ln_policy: query.ln_policy.as_str().to_string(),
@@ -400,22 +453,24 @@ async fn request_ranking_page(
 }
 
 pub(crate) async fn fetch_bms_ir_battle_ghost(
-    profile_root: &Path,
-    provider: &str,
-    base_url: &str,
+    query: &ChartRankingQuery,
     score_id: &str,
-    chart_sha256: &[u8; 32],
 ) -> anyhow::Result<Option<Vec<bmz_core::judge::Judge>>> {
-    let credentials =
-        ensure_fresh_credentials(profile_root, provider, base_url, now_unix_seconds()).await?;
+    let credentials = ensure_fresh_credentials(
+        &query.profile_root,
+        &query.provider,
+        &query.base_url,
+        now_unix_seconds(),
+    )
+    .await?;
     super::folder_privacy::check_chart(
-        profile_root,
+        &query.profile_root,
         None,
-        Some(&crate::storage::common::hash_to_hex(chart_sha256)),
-        None,
+        Some(&query.chart_sha256_hex),
+        query.chart_md5_hex.as_deref(),
     )?;
-    super::bms_ir::BmsIrClient::new(base_url)?
-        .fetch_battle_ghost(score_id, &credentials.account_id, &credentials.access_token)
+    super::bms_ir::BmsIrClient::new(&query.base_url)?
+        .fetch_battle_ghost(score_id, query, &credentials.account_id, &credentials.access_token)
         .await
 }
 
@@ -438,6 +493,8 @@ mod full_ranking_tests {
     fn entry(rank: u32) -> IrRankingEntry {
         IrRankingEntry {
             rank,
+            name_prefix: String::new(),
+            record: None,
             scope_rank: None,
             player: IrRankingPlayer {
                 id: format!("p{rank}"),
@@ -480,6 +537,7 @@ mod full_ranking_tests {
             entries.push(entry(rank));
         }
         IrRankingResult {
+            all_rules: None,
             chart: IrRankingChartRef { sha256: "00".repeat(32) },
             ranking: IrRankingBody {
                 scope: IrRankingScope::Global,

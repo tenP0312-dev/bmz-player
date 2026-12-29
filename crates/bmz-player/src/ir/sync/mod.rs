@@ -25,14 +25,12 @@ static CREDENTIAL_REFRESH_LOCK: Mutex<()> = Mutex::const_new(());
 
 #[derive(Debug, Default, Clone)]
 pub struct IrSyncReport {
-    /// Claimed jobs, including asynchronous imports still awaiting confirmation.
+    /// Claimed jobs, including jobs held by the folder privacy policy.
     pub processed: u32,
     /// Jobs moved back to the queue under the folder privacy policy.
     pub folder_held: u32,
     /// Holds identified before submission processing could make HTTP requests.
     pub(crate) folder_held_before_send: u32,
-    /// Jobs scheduled for a later attempt by the provider's submission flow.
-    pub(crate) deferred: u32,
     pub submitted: u32,
     pub failed: u32,
     pub messages: Vec<String>,
@@ -151,7 +149,7 @@ pub async fn ensure_fresh_credentials(
     let Some(credentials) = load_credentials(profile_root, provider_key, base_url)? else {
         return Err(crate::ir::http_error::IrSignInRequired(provider_key.to_string()).into());
     };
-    if crate::ir::bokutachi::is_provider(provider_key) || !credentials.needs_refresh(now) {
+    if !credentials.needs_refresh(now) {
         return Ok(credentials);
     }
     let client = BmzOfficialIrClient::anonymous(base_url)?;
@@ -176,7 +174,7 @@ pub async fn ensure_fresh_credentials(
     Ok(refreshed)
 }
 
-async fn credentials_for_job(
+pub(crate) async fn credentials_for_account(
     profile_root: &Path,
     provider: &IrProviderConfig,
     account_id: &str,
@@ -187,7 +185,7 @@ async fn credentials_for_job(
     let credentials =
         ensure_fresh_credentials(profile_root, provider_key, &provider.base_url, now).await?;
     if credentials.account_id != account_id {
-        bail!("IR job belongs to account '{account_id}'; sign in to that account to retry");
+        bail!("IR request belongs to account '{account_id}'; sign in to that account to retry");
     }
     Ok(credentials)
 }
@@ -338,12 +336,12 @@ mod tests {
             expires_at: None,
         };
         save_credentials(&root, &credentials).unwrap();
-        let error = credentials_for_job(&root, &provider, "account-a", 100).await.unwrap_err();
+        let error = credentials_for_account(&root, &provider, "account-a", 100).await.unwrap_err();
         assert!(error.to_string().contains("belongs to account 'account-a'"));
         credentials.account_id = "account-a".into();
         credentials.access_token = "token-a".into();
         save_credentials(&root, &credentials).unwrap();
-        let checked = credentials_for_job(&root, &provider, "account-a", 100).await.unwrap();
+        let checked = credentials_for_account(&root, &provider, "account-a", 100).await.unwrap();
         credentials.account_id = "account-b".into();
         save_credentials(&root, &credentials).unwrap();
         assert_eq!(checked.account_id, "account-a");
@@ -387,6 +385,9 @@ mod tests {
         let mut primary = IrProviderConfig::bms_ir();
         primary.provider_key = crate::ir::bms_ir::BMS_IR_PROVIDER.to_string();
         primary.enabled = true;
+        let url = "https://submit-ranking.test";
+        primary.account_id = "123".into();
+        primary.base_url = url.into();
         let mut submit_only = IrProviderConfig::rian_ir();
         submit_only.provider_key = crate::ir::rian_ir::RIAN_IR_PROVIDER.to_string();
         submit_only.enabled = true;
@@ -396,8 +397,12 @@ mod tests {
             ..IrConfig::default()
         };
 
+        assert!(!score_submission_includes_ranking(&config, crate::ir::bms_ir::BMS_IR_PROVIDER));
+        crate::ir::bms_ir::RankingSession::logged_in(&url.parse().unwrap(), 123, false);
         assert!(score_submission_includes_ranking(&config, crate::ir::bms_ir::BMS_IR_PROVIDER));
         assert!(!score_submission_includes_ranking(&config, crate::ir::rian_ir::RIAN_IR_PROVIDER));
+        crate::ir::bms_ir::RankingSession::logged_in(&url.parse().unwrap(), 123, true);
+        assert!(!score_submission_includes_ranking(&config, crate::ir::bms_ir::BMS_IR_PROVIDER));
     }
 
     #[test]

@@ -4,6 +4,9 @@ use std::sync::Arc;
 
 use bmz_judge_plugin::{Limits, WasmiRuntime};
 
+use bmz_core::key_mode::PlayKeyModes;
+use bmz_core::lane::KeyMode;
+
 use super::*;
 use crate::plugin_rule::{PluginRule, PluginRuleError};
 
@@ -37,8 +40,14 @@ fn plugin_windows_come_from_the_table_and_ignore_rank() {
 
     let mut engine = plugin_engine();
     // `#RANK` の倍率（50%）を渡しても、表の窓のまま。
-    engine.set_ranked_window_set(rule.windows(), 50, RuleMode::Beatoraja, KeyMode::K7, 100);
-    assert_eq!(engine.window_set.note.pgreat_us, 20_000);
+    engine.set_ranked_window_set(
+        rule.windows(),
+        50,
+        RuleMode::Beatoraja,
+        PlayKeyModes::from_import(KeyMode::K7).rule(),
+        100,
+    );
+    assert_eq!(engine.core.window_set.note.pgreat_us, 20_000);
 }
 
 #[test]
@@ -591,7 +600,7 @@ fn plugin_can_consume_a_long_start_without_holding() {
     let run = |wat: &str| {
         let mut engine = engine_for(wat);
         let mut events = engine.process_input(&ln, press(Lane::Key1, 1_000_000)).events;
-        let holding = engine.lanes[Lane::Key1.index()].active_long.is_some();
+        let holding = engine.core.lanes[Lane::Key1.index()].active_long.is_some();
         events.extend(
             engine.process_input(&ln, release_lane_at(Lane::Key1, TimeUs(1_500_000))).events,
         );
@@ -956,7 +965,7 @@ fn an_unheld_long_start_keeps_ticking_and_takes_a_repress() {
     // 始点は BAD。保持はしない。
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].judge, Judge::Bad);
-    assert!(engine.lanes[Lane::Key1.index()].active_long.is_none());
+    assert!(engine.core.lanes[Lane::Key1.index()].active_long.is_none());
     // 押している間（物理的に押したまま）の Tick。
     let mut ticks = engine.process_misses(&chart, TimeUs(1_250_000)).hold_ticks;
     // 離しても、終端の判定は出ない。離している間の Tick が続く。
@@ -1013,7 +1022,7 @@ fn plugin_and_built_in_engines() -> (JudgeEngine, JudgeEngine) {
     // 内蔵ルールにも、プラグインと同じ窓を入れて、入力の扱いだけを比べる。
     let mut built_in = JudgeEngine::new(windows());
     built_in.set_window_set(rule.windows());
-    built_in.bad_judge_vanish = true;
+    built_in.core.bad_judge_vanish = true;
     let mut plugin = JudgeEngine::new(windows());
     plugin.install_plugin(rule.clone());
     plugin.set_window_set(rule.windows());

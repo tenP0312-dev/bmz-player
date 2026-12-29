@@ -74,6 +74,7 @@ fn fetch(
         &profile_paths.root_dir,
         prepared.play.score_key,
         hash_to_hex(&identity.file_md5),
+        prepared.play.session.scored_total_notes,
     ) else {
         crate::stdio::stderr_line(format_args!(
             "IR ranking: the profile has no IR that video export can use"
@@ -102,19 +103,18 @@ fn fetch(
     .map(Some)
 }
 
-/// Bokutachi ranks by input device, which an export does not know, so it is left out.
 fn query(
     ir: &IrConfig,
     profile_root: &Path,
     key: crate::storage::score_db::ScoreKey,
     chart_md5_hex: String,
+    total_notes: u32,
 ) -> Option<ChartRankingQuery> {
     let provider = provider_key::primary_provider_config(ir)?;
     let name = provider_key::configured_provider_key(provider)?;
-    if crate::ir::bokutachi::is_provider(name) {
-        return None;
-    }
     Some(ChartRankingQuery {
+        bms_ir_session: crate::ir::bms_ir::RankingSession::for_provider(provider),
+        total_notes: Some(total_notes),
         local_score_id: None,
         profile_root: profile_root.to_path_buf(),
         provider: name.to_string(),
@@ -124,7 +124,6 @@ fn query(
         ln_policy: key.ln_policy,
         double_option: key.double_option,
         rule_mode: key.rule_mode,
-        bokutachi_game: None,
     })
 }
 
@@ -140,6 +139,6 @@ mod tests {
             Default::default(),
             bmz_gameplay::rule::RuleMode::Beatoraja,
         );
-        assert!(query(&IrConfig::default(), Path::new("profile"), key, String::new()).is_none());
+        assert!(query(&IrConfig::default(), Path::new("profile"), key, String::new(), 0).is_none());
     }
 }

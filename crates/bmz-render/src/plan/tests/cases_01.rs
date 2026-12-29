@@ -2,7 +2,12 @@ use super::*;
 
 #[test]
 fn first_axis_tick_preserves_default_digital_phase() {
-    let mut snapshot = RenderSnapshot { key_mode: KeyMode::K7, ..Default::default() };
+    let mut snapshot = RenderSnapshot {
+        skin_attempt: crate::snapshot::SkinAttemptState::resolved(
+            bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K7),
+        ),
+        ..Default::default()
+    };
     let skin = SkinContext::default();
     let angle = |s: &RenderSnapshot| {
         play::build_play_skin_state(s, &skin, 300).skin_offsets.get(1).unwrap().r
@@ -31,7 +36,9 @@ fn scratchangle_axis_replaces_only_synthetic_holds() {
         let doc: SkinDocument = serde_json::from_str(json).unwrap();
         let skin = SkinContext::from_manifest_and_document(SkinManifest::default(), doc, []);
         let snapshot = RenderSnapshot {
-            key_mode: KeyMode::K14,
+            skin_attempt: crate::snapshot::SkinAttemptState::resolved(
+                bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K14),
+            ),
             analog_rotation: [(90., 180.), (-90., 180.)],
             scratch_motion: Some((
                 TimeUs(duration),
@@ -83,7 +90,9 @@ fn scratchangle_merges_each_side_and_preserves_input_history() {
             serde_json::from_str(&format!(r#"{{"type":1,"scratchangle":{settings}}}"#)).unwrap();
         let skin = SkinContext::from_manifest_and_document(SkinManifest::default(), doc, []);
         let mut snapshot = RenderSnapshot {
-            key_mode: KeyMode::K14,
+            skin_attempt: crate::snapshot::SkinAttemptState::resolved(
+                bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K14),
+            ),
             time: TimeUs(-1_000_000),
             scratch_motion: Some((
                 TimeUs(1_200_000),
@@ -144,7 +153,9 @@ fn kaleid_battle_numbers_and_scratch_speeds_use_independent_sides() {
     .unwrap();
     let skin = SkinContext::from_manifest_and_document(SkinManifest::default(), doc, []);
     let mut snapshot = RenderSnapshot {
-        key_mode: bmz_core::lane::KeyMode::K14,
+        skin_attempt: crate::snapshot::SkinAttemptState::resolved(
+            bmz_core::key_mode::PlayKeyModes::from_import(bmz_core::lane::KeyMode::K14),
+        ),
         time: TimeUs(-1_000_000),
         play_elapsed_time: TimeUs(1_000_000),
         opponent: Some(crate::snapshot::OpponentRenderSnapshot {
@@ -263,7 +274,7 @@ fn play_snapshot_exports_result_timing_numbers_without_a_visualizer() {
 #[test]
 fn play_skin_state_carries_frozen_rule_and_ln_score_policy() {
     let window = bmz_gameplay::judge::window::judge_windows_for_keymode_and_rule_mode(
-        bmz_core::lane::KeyMode::K9,
+        bmz_core::key_mode::RuleKeyMode::K9,
         bmz_gameplay::rule::RuleMode::Dx,
     )
     .note;
@@ -311,6 +322,7 @@ fn play_plan_renders_long_note_body() {
         mode: bmz_chart::model::LongNoteMode::Ln,
         head_y: 0.1,
         tail_y: 0.7,
+        tail_clipped: false,
         alpha: 1.0,
         body_state: LongBodyState::Inactive,
     });
@@ -337,6 +349,7 @@ fn play_plan_colors_long_note_body_by_mode() {
         mode: LongNoteMode::Cn,
         head_y: 0.1,
         tail_y: 0.7,
+        tail_clipped: false,
         alpha: 1.0,
         body_state: LongBodyState::Inactive,
     });
@@ -345,6 +358,7 @@ fn play_plan_colors_long_note_body_by_mode() {
         mode: LongNoteMode::Hcn,
         head_y: 0.1,
         tail_y: 0.7,
+        tail_clipped: false,
         alpha: 1.0,
         body_state: LongBodyState::Inactive,
     });
@@ -357,6 +371,96 @@ fn play_plan_colors_long_note_body_by_mode() {
     assert!(plan.commands.iter().any(
         |command| matches!(command, DrawCommand::Rect { color, .. } if *color == HCN_BODY_COLOR)
     ));
+}
+
+#[test]
+fn constant_clipping_fills_the_default_tail_without_drawing_a_cap() {
+    for mode in [LongNoteMode::Ln, LongNoteMode::Cn, LongNoteMode::Hcn, LongNoteMode::Hln] {
+        let render = |clipped| {
+            let plan = DrawPlan::from_scene(&constant_long_scene(mode, clipped));
+            let caps = images_for_texture(&plan, DEFAULT_NOTE_TEXTURE);
+            let body = plan.commands.iter().find_map(|command| match command {
+                DrawCommand::Rect { rect, color } if *color == long_note_body_color(mode) => {
+                    Some(*rect)
+                }
+                _ => None,
+            });
+            (caps, body.unwrap())
+        };
+        let (full_caps, full_body) = render(false);
+        let (caps, body) = render(true);
+        assert_eq!(full_caps.len(), 2);
+        assert_eq!(caps, full_caps[..1]);
+        assert!(approx_eq(body.y, full_caps[1].y));
+        assert!(approx_eq(body.y + body.height, full_body.y + full_body.height));
+    }
+}
+
+fn constant_long_scene(mode: LongNoteMode, tail_clipped: bool) -> AppSceneSnapshot {
+    let mut snapshot = RenderSnapshot { show_ln_tail_cap: true, ..Default::default() };
+    snapshot.visible_long_notes.push(VisibleLongNote {
+        lane: Lane::Key1,
+        mode,
+        head_y: 0.0,
+        tail_y: 0.5,
+        tail_clipped,
+        alpha: 1.0,
+        body_state: LongBodyState::Processing,
+    });
+    snapshot
+        .skin_offsets
+        .set(30, crate::skin_offset::SkinOffsetValue { w: 5, h: 3, ..Default::default() });
+    AppSceneSnapshot::Play(snapshot)
+}
+
+fn images_for_texture(plan: &DrawPlan, id: TextureId) -> Vec<Rect> {
+    plan.commands
+        .iter()
+        .filter_map(|command| match command {
+            DrawCommand::Image { rect, texture, .. } if *texture == id => Some(*rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn constant_clipping_fills_the_resized_document_tail_and_keeps_the_held_head() {
+    let document = serde_json::from_value(serde_json::json!({
+        "type":0, "w":100, "h":100,
+        "source":[{"id":1,"path":"note.png"}],
+        "image":[{"id":"note","src":1,"w":1,"h":1}],
+        "note":{"id":"lanes","note":["note"],"size":[10],
+                "dst":[{"x":10,"y":20,"w":20,"h":60}]},
+        "destination":[{"id":"lanes","offsetcenter":9,"offset":30}]
+    }))
+    .unwrap();
+    let skin = SkinContext::from_manifest_and_document(
+        SkinManifest::default(),
+        document,
+        [SkinDocumentTexture {
+            source_id: "1".into(),
+            texture: SkinTextureId(78),
+            source_size: SkinImageSize { width: 1.0, height: 1.0 },
+        }],
+    );
+    for mode in [LongNoteMode::Ln, LongNoteMode::Cn, LongNoteMode::Hcn, LongNoteMode::Hln] {
+        let render = |clipped| {
+            let plan = DrawPlan::from_scene_with_skin(
+                &constant_long_scene(mode, clipped),
+                &skin,
+                &mut crate::skin::DynamicTimerRuntime::default(),
+            );
+            images_for_texture(&plan, TextureId(78))
+        };
+        let full = render(false);
+        let clipped = render(true);
+        assert_eq!(full.len(), 3);
+        assert_eq!(clipped.len(), 2);
+        assert_eq!(clipped[1], full[1]);
+        assert!(approx_eq(clipped[1].height, 0.13));
+        assert!(approx_eq(clipped[0].y, full[2].y));
+        assert!(approx_eq(clipped[0].y + clipped[0].height, clipped[1].y));
+    }
 }
 
 #[test]
@@ -652,7 +756,7 @@ fn result_plan_uses_skin_document_for_result_and_course_result_types() {
             total_gauge: 0.0,
             judge_rank: None,
             note_judge_window: None,
-            key_mode: bmz_core::lane::KeyMode::default(),
+
             has_long_notes: false,
             ln_mode_index: 0,
             rule_mode_index: 0,
@@ -911,7 +1015,7 @@ fn result_plan_supplies_result_judge_graph_data_to_skin_document() {
         total_gauge: 0.0,
         judge_rank: None,
         note_judge_window: None,
-        key_mode: bmz_core::lane::KeyMode::default(),
+
         has_long_notes: false,
         ln_mode_index: 0,
         rule_mode_index: 0,
@@ -1041,6 +1145,49 @@ fn result_skin_state_maps_favorites_as_two_state_indices() {
     let favorite = build_result_skin_draw_state(&snapshot, 0);
     assert_eq!(favorite.result_favorite_chart, Some(true));
     assert_eq!(favorite.result_favorite_song, Some(true));
+}
+
+#[test]
+fn play_and_result_resolve_random_refs_at_the_time_the_lanes_are_shuffled() {
+    use bmz_core::key_mode::{KeyTransformation, SourceKeyMode};
+    use bmz_core::lane::{LEGACY_LANE_COUNT, Lane};
+
+    // RANDOM-EX swaps scratch and key 1. 7→9 runs afterwards, so key 1
+    // still refers to scratch (8), not key 9. Padded entries are not lanes.
+    let mut pattern: Vec<u8> = (0..LEGACY_LANE_COUNT as u8).collect();
+    pattern.swap(Lane::Scratch.index(), Lane::Key1.index());
+    for (change, p2) in [
+        (KeyTransformation::SevenToNine { keep_seven_key_rules: true }, 0),
+        (KeyTransformation::SevenToNine { keep_seven_key_rules: false }, 0),
+        (KeyTransformation::OpponentBattle, 0),
+        (KeyTransformation::DoubleBattle { auto_scratch: false }, 1),
+        (KeyTransformation::SpToDp, 1),
+    ] {
+        let modes = bmz_core::key_mode::PlayKeyModes::try_new(SourceKeyMode::K7, change).unwrap();
+        let play = RenderSnapshot {
+            skin_attempt: crate::snapshot::SkinAttemptState::resolved(modes),
+            arrange: "RANDOM-EX".into(),
+            arrange_2p: "RANDOM".into(),
+            lane_shuffle_pattern: pattern.clone(),
+            ..Default::default()
+        };
+        let AppSceneSnapshot::Result(mut result) = crate::sample::sample_result_scene() else {
+            unreachable!()
+        };
+        result.skin_attempt = play.skin_attempt;
+        result.arrange.clone_from(&play.arrange);
+        result.arrange_2p.clone_from(&play.arrange_2p);
+        result.lane_shuffle_pattern.clone_from(&play.lane_shuffle_pattern);
+        let playing = play::build_play_skin_state(&play, &SkinContext::default(), 0);
+        let finished = build_result_skin_draw_state(&result, 0);
+        for refs in [playing.random_lane_refs, finished.random_lane_refs] {
+            assert_eq!(
+                [refs[0], refs[7], refs[8], refs[9], refs[10]],
+                [8, 0, 0, 1, p2],
+                "{change:?}"
+            );
+        }
+    }
 }
 
 #[test]

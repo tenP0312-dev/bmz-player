@@ -534,7 +534,7 @@ impl Renderer {
         self.skin_context_for(scene).queue_lua_float_writer(event_id, value)
     }
 
-    /// The Lua `act` under a click in the Play or Decide skin, tested against
+    /// The Lua callback or display button under a Play or Decide click, tested against
     /// the last drawn frame. Select and Result have their own hit tests. The
     /// hit rect is in normalized surface coordinates, like `x` / `y`.
     pub fn skin_lua_act_click_hit(
@@ -588,6 +588,12 @@ impl Renderer {
         }
         self.play_skin_context = skin_context;
         self.deferred.forget_sequences();
+    }
+
+    /// A successful in-scene seek replaces the gameplay input stream. Keep
+    /// STARTINPUT, custom timers and skin flags running across the seek.
+    pub fn reset_play_key_log(&mut self) {
+        self.play_dynamic_timer_runtime.reset_key_log();
     }
 
     pub fn set_select_skin_context(&mut self, skin_context: SkinContext) {
@@ -1448,6 +1454,21 @@ impl Renderer {
             AppSceneSnapshot::Result(_) => self.result_skin_canvas_render_policy(),
             AppSceneSnapshot::Front(snapshot) => self.front_skin_canvas_render_policy(snapshot),
         }
+    }
+
+    /// Lua uses unclipped skin pixels, measured from the bottom left of the viewport.
+    pub fn skin_pointer_position(
+        &self,
+        scene: &AppSceneSnapshot,
+        surface: SurfaceSize,
+        point: [f64; 2],
+    ) -> [f64; 2] {
+        let policy = self.canvas_policy_for_scene(scene);
+        CanvasViewport::from_policy(surface, policy).skin_pointer_position(
+            surface,
+            policy.canvas_size,
+            point,
+        )
     }
 
     fn select_skin_canvas_render_policy(&self) -> CanvasRenderPolicy {

@@ -6,8 +6,10 @@ pub(super) fn import(
     kind: ScoreImportKind,
     library: &LibraryDatabase,
     scores: &mut ScoreDatabase,
+    rejected: &preflight::RejectedPlays,
 ) -> Result<ScoreImportReport> {
-    let optional = optional_columns(source, "scorelog", &["oldavgjudge", "avgjudge"])?;
+    let optional =
+        optional_columns(source, "scorelog", &["oldavgjudge", "avgjudge", "scoring_rule"])?;
     let mut stmt = source.prepare(&format!(
         "SELECT sha256, mode, date, oldclear, clear, oldscore, score, oldcombo, combo,
                 oldminbp, minbp, {optional} FROM scorelog"
@@ -26,11 +28,22 @@ pub(super) fn import(
         while let Some(row) = rows.next()? {
             report.scanned += 1;
             let result = (|| -> Result<()> {
+                if skip_alternate_rule(&mut report, row.get::<_, Option<String>>(13)?.as_deref()) {
+                    return Ok(());
+                }
                 let sha = row.get::<_, String>(0)?.to_ascii_lowercase();
                 let mode: i64 = row.get(1)?;
                 let date =
                     normalize_imported_played_at(row.get(2)?).context("invalid scorelog date")?;
                 anyhow::ensure!(mode >= 0, "invalid scorelog mode");
+                if rejected.contains(&(sha.clone(), mode, date)) {
+                    report.skipped += 1;
+                    report.issue(
+                        ScoreImportIssueKind::NoteCountMismatch,
+                        format!("{sha} mode={mode} date={date}"),
+                    );
+                    return Ok(());
+                }
                 let (target, hash, ln) =
                     if is_course_hash(&sha, 64) || (sha.len() == 64 && mode >= 10) {
                         let index = match &courses {

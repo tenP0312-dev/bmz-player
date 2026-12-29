@@ -167,6 +167,14 @@ export interface LocalBackfillDeleteResult {
   retained_score_ids: string[]
 }
 
+export function parseListPagination(query: Record<string, unknown>) {
+  // 一覧では limit=0 も既定件数を指定する。ランキング用の offset 上限は適用しない。
+  return {
+    limit: clampInteger(Number(query.limit) || 50, 50, 1, 100),
+    offset: clampInteger(query.offset, 0, 0, Number.MAX_SAFE_INTEGER),
+  }
+}
+
 export function parseRankingQuery(query: Record<string, unknown>): RankingQuery {
   const scope = asScope(String(query.scope ?? 'global'))
   const limit = clampInteger(query.limit, 100, 1, 200)
@@ -248,6 +256,7 @@ export function validateScoreSubmission(value: unknown): IrScoreSubmission {
   for (const field of ['ex_score', 'max_combo', 'notes', 'min_bp', 'min_cb'] as const) {
     requireNonNegativeInteger(payload.result[field], `result.${field}`)
   }
+  playedAtDate(payload.result.played_at)
   if (payload.result.pass_notes != null) {
     requireNonNegativeInteger(payload.result.pass_notes, 'result.pass_notes')
   }
@@ -340,13 +349,12 @@ export function validateScoreAttestation(value: unknown): ScoreAttestationPayloa
 }
 
 export function playedAtDate(value: unknown): Date | null {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return new Date(value * 1000)
+  if (value == null) return null
+  if (typeof value === 'number' || typeof value === 'string') {
+    const date = new Date(typeof value === 'number' ? value * 1000 : value)
+    if (Number.isFinite(date.getTime())) return date
   }
-  if (typeof value === 'string' && value.length > 0) {
-    return new Date(value)
-  }
-  return null
+  throw new Error('result.played_at must be a valid Unix timestamp or date string')
 }
 
 export function judgeTotal(

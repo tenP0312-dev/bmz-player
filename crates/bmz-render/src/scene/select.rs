@@ -1,10 +1,11 @@
 use super::*;
+use bmz_core::key_mode::SourceKeyMode;
 
 /// Opponent data for the open G-BATTLE list. Missing metadata stays unknown.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectBattleSnapshot {
     pub name: String,
-    pub key_mode: KeyMode,
+    pub key_mode: SourceKeyMode,
     pub arrange: Option<String>,
     pub arrange_2p: Option<String>,
     pub double_option: Option<String>,
@@ -49,6 +50,20 @@ pub struct SettingMenuSnapshot {
 /// 譜面傾向レーダーの 6 軸（各 0〜200）。順に NOTES / PEAK / SCRATCH / SOFLAN / CHARGE / CHORD。
 pub type ChartRadar = [u16; 6];
 
+impl Default for SelectBattleSnapshot {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            key_mode: SourceKeyMode::K7,
+            arrange: None,
+            arrange_2p: None,
+            double_option: None,
+            lane_shuffle_pattern: Vec::new(),
+            loading: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectSnapshot {
     /// Physical output dimensions injected by Renderer before skin evaluation.
@@ -69,7 +84,7 @@ pub struct SelectSnapshot {
     pub selection_time: TimeUs,
     pub option_panel_time: TimeUs,
     /// TIMER_PANEL1_OFF..6_OFF (31..36) の経過時間。None は対応タイマーOFF。
-    pub option_panel_off_times: [Option<TimeUs>; 6],
+    pub option_panel_off_times: [Option<TimeUs>; 7],
     pub option_panel: u8,
     pub detail_options: Option<std::sync::Arc<super::detail_options::DetailOptionsSnapshot>>,
     /// Remaining E2 movement in column units (-1..=1); separate from cached labels.
@@ -168,6 +183,7 @@ pub struct SelectSnapshot {
     pub hidden_enabled: bool,
     /// beatoraja image/index ref 342。
     pub hispeed_auto_adjust: bool,
+    pub mixer: bmz_core::audio_mixer::MixerSettings,
     pub master_volume: f32,
     pub key_volume: f32,
     pub bgm_volume: f32,
@@ -355,7 +371,7 @@ impl Default for SelectSnapshot {
             skin_offsets: SkinOffsetValues::default(),
             selection_time: TimeUs::default(),
             option_panel_time: TimeUs::default(),
-            option_panel_off_times: [None; 6],
+            option_panel_off_times: [None; 7],
             option_panel: 0,
             detail_options: None,
             detail_options_scroll: 0.0,
@@ -420,6 +436,7 @@ impl Default for SelectSnapshot {
             lift_enabled: true,
             hidden_enabled: false,
             hispeed_auto_adjust: false,
+            mixer: Default::default(),
             master_volume: 0.0,
             key_volume: 0.0,
             bgm_volume: 0.0,
@@ -504,7 +521,7 @@ pub struct SelectRowSnapshot {
     /// songlist のレベル装飾を表示するか。G-BATTLEの固定行など、
     /// Song 行の描画を使いつつレベル欄だけ隠す場合に false。
     pub show_level: bool,
-    /// 現在の曲の #RANK / 判定ランク。0..4 は VERYHARD..VERYEASY、10 以上は直接倍率。
+    /// 現在の曲の判定倍率（%）。SongData.judge と同じく変換済み。
     pub judge_rank: Option<i32>,
     pub total_notes: u32,
     pub initial_bpm: f64,
@@ -568,6 +585,8 @@ pub struct SelectRowSnapshot {
     pub kind: SelectRowKind,
     /// library.db に登録済みかどうか。未登録の難易度表エントリは false。
     pub in_library: bool,
+    /// Config行のみ。現在の設定では使われない項目。未所持譜面と同じ灰色のバーで描く。
+    pub setting_inactive: bool,
     /// コース行の場合のみ、これまでに達成したトロフィー名のリスト
     /// （`course_trophy_achievements` の DISTINCT、アルファ順）。
     /// それ以外の行 (Song / Folder / TableFolder) では常に空。
@@ -585,7 +604,7 @@ pub struct SelectRowSnapshot {
     /// beatoraja OPTION_GRADEBAR_* (1002..1017) for course rows.
     pub course_constraints: CourseConstraintFlags,
     /// 曲行のみ。beatoraja OPTION_MODE_* (160..164, 1160..1161) 用。
-    pub chart_key_mode: Option<bmz_core::lane::KeyMode>,
+    pub chart_key_mode: Option<SourceKeyMode>,
     /// Selected song row only: BEGINNER..INSANE of the charts in the same folder,
     /// for LR2's level bar. None when not loaded.
     pub same_folder_difficulties: Option<[SelectSameFolderDifficulty; 5]>,
@@ -605,6 +624,11 @@ pub struct SelectSameFolderDifficulty {
 }
 
 impl SelectRowSnapshot {
+    /// 未所持譜面または非適用の設定行。灰色で描く。
+    pub fn dimmed(&self) -> bool {
+        !self.in_library || self.setting_inactive
+    }
+
     pub fn display_bar_text(&self) -> &str {
         if self.bar_text.is_empty() { &self.title } else { &self.bar_text }
     }
@@ -678,6 +702,7 @@ impl Default for SelectRowSnapshot {
             is_folder: false,
             kind: SelectRowKind::default(),
             in_library: true,
+            setting_inactive: false,
             achieved_trophy_names: Vec::new(),
             course_trophy_names: Vec::new(),
             course_titles: Default::default(),

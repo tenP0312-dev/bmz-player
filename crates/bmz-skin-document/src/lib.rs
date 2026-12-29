@@ -12,9 +12,12 @@ use serde::de::{Error as DeError, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value as JsonValue;
 
+mod key_log;
+pub use key_log::*;
 mod key_property;
 pub use key_property::SkinKeyProperty;
 mod load;
+pub mod mixer;
 mod property_names;
 mod property_value;
 pub use property_names::*;
@@ -446,10 +449,18 @@ impl SkinDocument {
         self.image.iter().map(|image| (image.id.as_str(), image)).collect()
     }
 
-    /// beatoraja `PlaySkin.judgeregion` 相当 (`max(judge.index) + 1`、最低 1)。
+    /// beatoraja はロード時に destination から参照された判定だけで領域数を決める。
+    /// フレームごとの op / draw による非表示では領域を変えない。
     pub fn judge_region_count(&self) -> usize {
-        let max_index = self.judge.iter().map(|judge| judge.index).max().unwrap_or(-1);
-        (max_index.max(0) as usize + 1).max(1)
+        if !self.judge.iter().any(|judge| judge.index > 0) {
+            return 1;
+        }
+        self.all_destinations(&self.enabled_options())
+            .into_iter()
+            .filter_map(|dst| self.judge.iter().find(|judge| judge.id == dst.id))
+            .map(|judge| judge.index.max(0) as usize + 1)
+            .max()
+            .unwrap_or(1)
     }
 
     pub fn enabled_options(&self) -> Vec<i32> {
@@ -458,14 +469,7 @@ impl SkinDocument {
         } else {
             self.property
                 .iter()
-                .filter_map(|property| {
-                    let selected = if property.def.is_empty() {
-                        property.item.first()
-                    } else {
-                        property.item.iter().find(|item| item.name == property.def)
-                    };
-                    selected.map(|item| item.op)
-                })
+                .filter_map(|property| property.default_item().map(|item| item.op))
                 .collect()
         };
         self.with_internal_enabled_options(options)

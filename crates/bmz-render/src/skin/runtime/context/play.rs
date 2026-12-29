@@ -7,11 +7,13 @@ pub(crate) use layout::PreparedNoteLayout;
 pub(super) fn notes_clip_candidate(document: &SkinDocument) -> bool {
     document.destination.iter().any(|entry| match entry {
         DestinationListEntry::Single(destination) => {
-            destination.id == "notes" && destination_has_clip(destination)
+            destination.id == notes_marker_id(document) && destination_has_clip(destination)
         }
-        DestinationListEntry::Conditional { destinations, .. } => destinations
-            .iter()
-            .any(|destination| destination.id == "notes" && destination_has_clip(destination)),
+        DestinationListEntry::Conditional { destinations, .. } => {
+            destinations.iter().any(|destination| {
+                destination.id == notes_marker_id(document) && destination_has_clip(destination)
+            })
+        }
     })
 }
 
@@ -31,7 +33,7 @@ impl SkinContext {
         let destination = document
             .all_destinations(&enabled_options)
             .into_iter()
-            .find(|destination| destination.id == "notes")?;
+            .find(|destination| destination.id == notes_marker_id(document))?;
         if !destination_has_clip(destination) {
             return None;
         }
@@ -59,7 +61,7 @@ impl SkinContext {
     pub fn document_note_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
     ) -> Option<SkinRenderItem> {
         let document = self.document.as_ref()?;
@@ -69,7 +71,7 @@ impl SkinContext {
     pub fn document_processed_note_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
     ) -> Option<SkinRenderItem> {
         let document = self.document.as_ref()?;
@@ -79,7 +81,7 @@ impl SkinContext {
     pub fn document_ln_start_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
         mode: LongNoteMode,
     ) -> Option<SkinRenderItem> {
@@ -90,7 +92,7 @@ impl SkinContext {
     pub fn document_ln_end_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
         mode: LongNoteMode,
     ) -> Option<SkinRenderItem> {
@@ -102,7 +104,7 @@ impl SkinContext {
     pub fn document_long_body_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
         mode: LongNoteMode,
         state: LongBodyState,
@@ -126,7 +128,7 @@ impl SkinContext {
     pub fn document_mine_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
     ) -> Option<SkinRenderItem> {
         let document = self.document.as_ref()?;
@@ -134,10 +136,10 @@ impl SkinContext {
     }
 
     pub fn document_notes_offset_alpha(&self, state: &SkinDrawState) -> i32 {
-        self.document.as_ref().map_or(0, |document| document.notes_destination_offset(state).a)
+        self.document.as_ref().map_or(0, |document| document.notes_destination_offset(state).alpha)
     }
 
-    pub fn document_note_height(&self, lane: Lane, key_mode: KeyMode) -> Option<f32> {
+    pub fn document_note_height(&self, lane: Lane, key_mode: LayoutKeyMode) -> Option<f32> {
         let document = self.document.as_ref()?;
         document.note_height_for_lane(lane, key_mode)
     }
@@ -162,7 +164,7 @@ impl SkinContext {
     pub fn document_bar_line_items(
         &self,
         note_y: f32,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         state: &SkinDrawState,
     ) -> Vec<SkinRenderItem> {
         let Some(document) = self.document.as_ref() else {
@@ -175,7 +177,7 @@ impl SkinContext {
     pub fn document_bpm_line_items(
         &self,
         note_y: f32,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         state: &SkinDrawState,
     ) -> Vec<SkinRenderItem> {
         let Some(document) = self.document.as_ref() else {
@@ -191,7 +193,7 @@ impl SkinContext {
     pub fn document_stop_line_items(
         &self,
         note_y: f32,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         state: &SkinDrawState,
     ) -> Vec<SkinRenderItem> {
         let Some(document) = self.document.as_ref() else {
@@ -213,7 +215,7 @@ impl SkinContext {
     pub fn document_time_line_items(
         &self,
         note_y: f32,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         state: &SkinDrawState,
     ) -> Vec<SkinRenderItem> {
         let Some(document) = self.document.as_ref() else {
@@ -360,7 +362,7 @@ impl SkinContext {
     pub fn note_rect_for_progress(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         note_y: f32,
         note_height: f32,
         state: &SkinDrawState,
@@ -375,13 +377,13 @@ impl SkinContext {
         let bottom_y = note_progress_to_y(area, note_y, state, canvas_h);
         let rect =
             Rect { x: area.x, y: bottom_y - note_height, width: area.width, height: note_height };
-        Some(document.apply_notes_offset_to_rect(rect, state))
+        Some(document.notes_destination_offset(state).cap(rect))
     }
 
     pub fn missed_note_rect_for_fall(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         fall: f32,
         note_height: f32,
         state: &SkinDrawState,
@@ -404,7 +406,7 @@ impl SkinContext {
         }
         let rect =
             Rect { x: area.x, y: bottom_y - note_height, width: area.width, height: note_height };
-        Some(document.apply_notes_offset_to_rect(rect, state))
+        Some(document.notes_destination_offset(state).cap(rect))
     }
 
     /// ロングノート胴体の矩形を計算する。`head_y`/`tail_y` は `VisibleNote::y` と同じ
@@ -412,7 +414,7 @@ impl SkinContext {
     pub fn note_body_rect(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         head_y: f32,
         tail_y: f32,
         state: &SkinDrawState,
@@ -435,9 +437,11 @@ impl SkinContext {
         // 胴体は tail キャップの下端から head キャップの上端まで、キャップと重ならない。
         let top = head_bottom.min(tail_bottom);
         let bottom = head_bottom.max(tail_bottom) - note_height;
-        Some(document.apply_notes_offset_to_long_body_rect(
-            Rect { x: area.x, y: top, width: area.width, height: bottom - top },
-            state,
-        ))
+        Some(document.notes_destination_offset(state).body(Rect {
+            x: area.x,
+            y: top,
+            width: area.width,
+            height: bottom - top,
+        }))
     }
 }

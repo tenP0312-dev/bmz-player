@@ -276,14 +276,22 @@ fn lr2_button_indices_and_click_panel_restrictions_are_separate_from_bmz() {
         ),
         -1
     );
-    let doc: SkinDocument = serde_json::from_value(serde_json::json!({
+    let mut doc: SkinDocument = serde_json::from_value(serde_json::json!({
         "w":100,"h":100,"lr2":true,
         "image":[{"id":"button","src":"src","w":10,"h":10,"act":90040,"clickable":true,"lr2Panel":1}],
         "destination":[{"id":"button","dst":[{"x":10,"y":10,"w":10,"h":10}]}]
     })).unwrap();
-    assert!(doc.result_click_hit(&state, 0.15, 0.85).is_none());
-    let state = SkinDrawState { select_option_panel: 1, ..state };
-    assert!(doc.result_click_hit(&state, 0.15, 0.85).is_some());
+    for panel in [0, 1, 7] {
+        let state = SkinDrawState { select_option_panel: panel, ..state.clone() };
+        for required in [-1, 0, 1, 7] {
+            doc.image[0].lr2_panel = Some(required);
+            assert_eq!(
+                doc.result_click_hit(&state, 0.15, 0.85).is_some(),
+                required < 0 || required == i32::from(panel)
+            );
+            assert!(doc.result_click_hit(&state, 0.25, 0.85).is_none());
+        }
+    }
 }
 
 #[test]
@@ -322,7 +330,6 @@ fn lr2_numbers_follow_lr2_definitions() {
     let lr2 = |id: i32, state: &SkinDrawState| skin_state_number(LR2_NUMBER_BASE + id, state);
     let mut state = SkinDrawState {
         play_screen: true,
-        key_mode: KeyMode::K7,
         total_notes: 100,
         past_notes: 50,
         ex_score: 120,
@@ -434,6 +441,41 @@ fn lr2_options_follow_lr2_definitions() {
 }
 
 #[test]
+fn lr2_selected_best_uses_the_saved_chart_even_when_the_next_play_will_not_save() {
+    use bmz_core::key_mode::{KeyTransformation, PlayKeyModes};
+
+    for change in [
+        KeyTransformation::SevenToNine { keep_seven_key_rules: true },
+        KeyTransformation::SevenToNine { keep_seven_key_rules: false },
+        KeyTransformation::SevenToSix,
+        KeyTransformation::SevenToEight,
+        KeyTransformation::OpponentBattle,
+    ] {
+        let planned = PlayKeyModes::try_new(SourceKeyMode::K7, change).unwrap();
+        let state = SkinDrawState {
+            select_screen: true,
+            select_row_kind: SelectRowKind::Song,
+            select_in_library: true,
+            select_chart_key_mode: Some(SourceKeyMode::K7),
+            select_total_notes: 1,
+            select_ex_score: Some(2),
+            judge_counts: crate::snapshot::DisplayJudgeCounts { pgreat: 1, ..Default::default() },
+            skin_attempt: SkinAttemptState {
+                keys: crate::snapshot::SkinKeyState::Select {
+                    planned: Some(planned),
+                    buttons: Default::default(),
+                    double_option_index: 0,
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(skin_state_number(LR2_NUMBER_BASE + 70, &state), Some(200_000), "{change:?}");
+        assert_eq!(lr2_level_bar_limit(&state), 12);
+    }
+}
+
+#[test]
 fn lr2_select_numbers_follow_lr2_definitions() {
     let mut state = SkinDrawState {
         select_screen: true,
@@ -446,7 +488,6 @@ fn lr2_select_numbers_follow_lr2_definitions() {
         judge_timing_offset_ms: -15,
         select_sort_index: 2,
         select_double_option_index: 1,
-        key_mode: KeyMode::K7,
         judge_counts: crate::snapshot::DisplayJudgeCounts {
             pgreat: 300,
             great: 180,
@@ -462,7 +503,8 @@ fn lr2_select_numbers_follow_lr2_definitions() {
     assert_eq!(lr2(48, &state), Some(12));
     assert_eq!((lr2(45, &state), lr2(49, &state)), (None, None));
     // EQ4 is not BMZ's DP option index.
-    assert_eq!((lr2(54, &state), skin_state_number(54, &state)), (None, Some(1)));
+    state.mixer.gains[4] = -6;
+    assert_eq!((lr2(54, &state), skin_state_number(54, &state)), (Some(-6), Some(1)));
     assert_eq!(lr2(70, &state), Some((300 * 4 + 180 * 2 + 15) * 50_000 / 500));
     assert_eq!(lr2(73, &state), Some(78));
     // IR clear classes: FAILED / EASY (assist + easy) / CLEAR / HARD (+EX-HARD) / FULLCOMBO.
@@ -485,7 +527,7 @@ fn lr2_pitch_amount_number_and_slider_follow_profile_freq() {
         assert!((slider - progress).abs() < 1e-6, "FREQ {freq}: {slider}");
         assert_eq!(lr2_pitch_slider_semitones(slider), freq);
     }
-    // EQ / FX stay hidden whatever FREQ is.
+    // The mixer panel belongs to Select, independently of FREQ.
     let state = SkinDrawState { freq_semitones: 5, ..Default::default() };
     for id in (50..=56).chain(60..=65) {
         assert_eq!(lr2(id, &state), None, "number {id}");
@@ -497,6 +539,39 @@ fn lr2_pitch_amount_number_and_slider_follow_profile_freq() {
     assert_eq!(lr2_pitch_slider_semitones(2.0), 12);
     assert_eq!(lr2_pitch_slider_progress(13), 1.0);
     assert_eq!(lr2_pitch_slider_progress(-13), 0.0);
+}
+
+#[test]
+fn lr2_target_rates_require_available_select_metadata() {
+    let mut state = SkinDrawState {
+        select_screen: true,
+        select_row_kind: SelectRowKind::Song,
+        select_in_library: true,
+        select_is_folder: false,
+        total_notes: 4,
+        target_ex_score: Some(5),
+        ..Default::default()
+    };
+    let check = |state: &SkinDrawState, available: bool| {
+        for (id, value) in [(122, 62), (123, 50), (135, 62), (136, 50), (157, 62), (158, 50)] {
+            assert_eq!(
+                skin_state_number(LR2_NUMBER_BASE + id, state),
+                available.then_some(value),
+                "ref {id}"
+            );
+        }
+    };
+    check(&state, true);
+    state.select_in_library = false;
+    check(&state, false);
+    state.select_in_library = true;
+    state.select_is_folder = true;
+    check(&state, false);
+    state.select_is_folder = false;
+    state.select_row_kind = SelectRowKind::Command;
+    check(&state, false);
+    state.select_screen = false;
+    check(&state, true);
 }
 
 #[test]
@@ -524,8 +599,7 @@ fn lr2_select_dp_conditions_follow_style_instead_of_chart() {
             let state = SkinDrawState {
                 select_screen: true,
                 lr2_select_mode_index: mode,
-                key_mode,
-                select_chart_key_mode: Some(key_mode),
+                select_chart_key_mode: Some(SourceKeyMode::new(key_mode)),
                 ..Default::default()
             };
             assert_eq!(
@@ -603,7 +677,7 @@ fn lr2_level_bar_uses_same_folder_difficulties() {
         select_screen: true,
         select_row_kind: SelectRowKind::Song,
         select_in_library: true,
-        select_chart_key_mode: Some(KeyMode::K7),
+        select_chart_key_mode: Some(SourceKeyMode::K7),
         select_same_folder: Some([
             empty,
             Slot { charts: 1, level: Some(5), clear_index: 4 },

@@ -108,6 +108,9 @@ pub(in crate::app) fn preloaded_matches_start(
         && preloaded.session_options.seven_to_nine_pattern == options.seven_to_nine_pattern
         && preloaded.session_options.seven_to_nine_type == options.seven_to_nine_type
         && preloaded.session_options.seven_to_nine_rule_mode == options.seven_to_nine_rule_mode
+        && preloaded.session_options.beatoraja_replay_layout == options.beatoraja_replay_layout
+        && preloaded.session_options.bmz_modifier_seed == options.bmz_modifier_seed
+        && preloaded.session_options.assist == options.assist
         && preloaded.session_options.score_save_disabled == options.score_save_disabled
         && preloaded.session_options.freq_semitones == options.freq_semitones
         && preloaded.session_options.freq_audio_mode == options.freq_audio_mode
@@ -115,17 +118,20 @@ pub(in crate::app) fn preloaded_matches_start(
             == (options.freq_audio_mode, options.base_playback_rate_percent())
         && preloaded.session_options.arrange == options.arrange
         && preloaded.session_options.arrange_2p == options.arrange_2p
+        && preloaded.session_options.course_blocks_pms_second == options.course_blocks_pms_second
         && preloaded.session_options.double_option == options.double_option
         && preloaded.session_options.hs_fix == options.hs_fix
         && preloaded.session_options.arrange_seed == options.arrange_seed
         && preloaded.session_options.arrange_seed_2p == options.arrange_seed_2p
         && preloaded.session_options.random_trainer_seed == options.random_trainer_seed
         && preloaded.session_options.legacy_arrange_seed == options.legacy_arrange_seed
+        && preloaded.session_options.lr2_read_version == options.lr2_read_version
         && preloaded.session_options.s_random_scheme == options.s_random_scheme
         && preloaded.session_options.s_random_scheme_2p == options.s_random_scheme_2p
         && preloaded.session_options.bms_random_seed == options.bms_random_seed
         && preloaded.session_options.lr2_seed == options.lr2_seed
         && preloaded.session_options.mirror_lr2_arrangement == options.mirror_lr2_arrangement
+        && preloaded.session_options.lr2_placement == options.lr2_placement
         && preloaded.session_options.bms_random_choices == options.bms_random_choices
         && preloaded.session_options.bms_switch_choices == options.bms_switch_choices
         && preloaded.session_options.arrange_pattern == options.arrange_pattern

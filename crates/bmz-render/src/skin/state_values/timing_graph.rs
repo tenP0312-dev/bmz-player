@@ -114,20 +114,20 @@ pub(super) struct TimingJudgeArea {
 }
 
 pub(super) fn beatoraja_timing_judge_areas(state: &SkinDrawState) -> [TimingJudgeArea; 5] {
-    let base = bmz_gameplay::judge::window::beatoraja_note_judge_window_for_keymode(state.key_mode);
-    let percent = beatoraja_judge_rank_percent_for_mode(state.key_mode, state.judge_rank);
+    let rule_key_mode = state.rule_key_mode();
+    let base = bmz_gameplay::judge::window::beatoraja_note_judge_window_for_keymode(rule_key_mode);
+    let percent = beatoraja_judge_rank_percent_for_mode(rule_key_mode, state.judge_rank);
     let window = bmz_gameplay::judge::window::beatoraja_judge_window_for_rank_and_keymode(
         base,
         percent,
-        state.key_mode,
+        rule_key_mode,
     );
     timing_judge_areas_from_window(window)
 }
 
 pub(super) fn timing_judge_areas(state: &SkinDrawState) -> [TimingJudgeArea; 5] {
     use bmz_gameplay::judge::window::{
-        judge_rank_to_percent_optional_for_rule_mode, judge_window_for_rule_mode_and_keymode,
-        judge_windows_for_keymode_and_rule_mode,
+        judge_window_for_rule_mode_and_keymode, judge_windows_for_keymode_and_rule_mode,
     };
     use bmz_gameplay::rule::RuleMode;
 
@@ -139,15 +139,17 @@ pub(super) fn timing_judge_areas(state: &SkinDrawState) -> [TimingJudgeArea; 5] 
     let rule_mode = match state.displayed_rule_mode_index() {
         1 => RuleMode::Lr2Oraja,
         2 => RuleMode::Dx,
+        3 => RuleMode::Lr2,
         _ => return beatoraja_timing_judge_areas(state),
     };
-    let base = judge_windows_for_keymode_and_rule_mode(state.key_mode, rule_mode).note;
-    let percent = judge_rank_to_percent_optional_for_rule_mode(state.judge_rank, rule_mode);
+    let rule_key_mode = state.rule_key_mode();
+    let base = judge_windows_for_keymode_and_rule_mode(rule_key_mode, rule_mode).note;
+    let percent = state.judge_rank.unwrap_or(75);
     timing_judge_areas_from_window(judge_window_for_rule_mode_and_keymode(
         base,
         percent,
         rule_mode,
-        state.key_mode,
+        rule_key_mode,
     ))
 }
 
@@ -176,14 +178,12 @@ pub(super) fn timing_judge_areas_from_window(
 }
 
 pub(super) fn beatoraja_judge_rank_percent_for_mode(
-    key_mode: KeyMode,
+    key_mode: RuleKeyMode,
     judge_rank: Option<i32>,
 ) -> i32 {
-    let rank = judge_rank.unwrap_or(2);
-    if rank >= 10 {
-        return rank;
-    }
-    bmz_gameplay::judge::window::beatoraja_judge_rank_to_percent_for_keymode(rank, key_mode)
+    judge_rank.unwrap_or_else(|| {
+        bmz_gameplay::judge::window::beatoraja_judge_rank_to_percent_for_keymode(2, key_mode)
+    })
 }
 
 pub(super) fn timing_distribution_x(rect: Rect, center: usize, value_ms: f32) -> f32 {

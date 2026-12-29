@@ -22,9 +22,25 @@ pub fn normalize_chart_with_assets(
     warnings: &mut Vec<ImportWarning>,
     assets: AssetLookup,
 ) -> Result<PlayableChart, ImportError> {
-    let metadata = normalize_metadata(&intermediate.metadata);
-    let sound_table = build_sound_table(source_path, &intermediate, warnings, assets);
-    let bga_table = build_bga_table(source_path, &intermediate, warnings, assets);
+    let mut metadata = normalize_metadata(&intermediate.metadata);
+    let resolver = bmz_song_resource::FileResolver::for_chart(source_path);
+    let sound_table = build_sound_table(source_path, &intermediate, warnings, assets, &resolver);
+    if intermediate.metadata.total_is_bmson_percent && intermediate.metadata.conditional.is_none() {
+        // WAV keys are sorted before SoundIds are assigned. Neither the ID nor
+        // the sample path identifies a BMSON channel after slicing.
+        let mut sound_channels = vec![None; sound_table.assets.len()];
+        for slice in &intermediate.resources.metric_sound_slices {
+            if let Some(id) = sound_table.by_wav_key.get(&slice.wav_key) {
+                sound_channels[id.0 as usize] = Some(slice.channel);
+            }
+        }
+        metadata.bmson_source = Some(std::sync::Arc::new(crate::model::BmsonSource {
+            popn_5k: intermediate.metadata.bmson_popn_5k,
+            section_measures: intermediate.metadata.bmson_section_measures.clone(),
+            sound_channels,
+        }));
+    }
+    let bga_table = build_bga_table(source_path, &intermediate, warnings, assets, &resolver);
     let tick_objects = materialize_tick_objects(&intermediate)?;
     let tick_timing_events = collect_timing_events(&intermediate, warnings)?;
     let timing_map = build_timing_map_with_tick_scale(
@@ -148,15 +164,23 @@ fn isolate_hln_sounds(chart: &mut PlayableChart, starts: &LongNoteStarts) {
 pub(super) fn normalize_metadata(input: &IntermediateMetadata) -> ChartMetadata {
     ChartMetadata {
         kaleid: input.kaleid.clone(),
+        key_modes: bmz_core::key_mode::PlayKeyModes::from_import(input.key_mode),
+        registered_key_mode: None,
         source_note_counts: None,
+        battle_first_player_total: None,
         start_note_margin: TimeUs(0),
+        retimed_to_constant_bpm: false,
         free_zones: Vec::new(),
         isolated_sound_sources: Default::default(),
         conditional: input.conditional.clone(),
         conditional_bgm_keys: Vec::new(),
+        legacy_note_ms: None,
+        legacy_song_runtime_ms: None,
+        lr2_pms_scratch: false,
         conditional_evaluation_times: Vec::new(),
         conditional_revision: 0,
         source_format: crate::model::ChartSourceFormat::Unknown,
+        bmson_source: None,
         title: input.title.clone(),
         subtitle: input.subtitle.clone(),
         artist: input.artist.clone(),
@@ -165,10 +189,17 @@ pub(super) fn normalize_metadata(input: &IntermediateMetadata) -> ChartMetadata 
         difficulty_name: input.difficulty_name.clone(),
         judge_rank: input.judge_rank,
         judge_rank_spec: input.judge_rank_spec,
+        legacy_judge_rank_spec: input.legacy_judge_rank_spec,
+        lr2_rank: input.lr2_rank,
+        lr2_total: input.lr2_total,
+        lr2_branch_headers: input.lr2_branch_headers,
+        pre_lr2_headers: None,
+        lr2_dsc: false,
         play_level: input.play_level.clone(),
         initial_bpm: input.initial_bpm,
         total: input.total,
         bmson_total_percent: None,
+        beatoraja_modifier_total: None,
         stage_file: input.stage_file.clone(),
         banner_file: input.banner_file.clone(),
         backbmp_file: input.backbmp_file.clone(),
@@ -182,6 +213,5 @@ pub(super) fn normalize_metadata(input: &IntermediateMetadata) -> ChartMetadata 
         append_url: input.append_url.clone(),
         bms_headers: input.bms_headers.clone(),
         miss_text: input.miss_text.clone(),
-        key_mode: input.key_mode,
     }
 }

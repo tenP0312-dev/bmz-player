@@ -206,6 +206,9 @@ fn test_chart() -> ChartListItem {
         has_mines: true,
         has_bms_random: false,
         judge_rank: Some(100),
+        judge_rank_kind: Some(bmz_chart::model::JudgeRankKind::BmsonJudgeRank),
+        lr2_rank: None,
+        lr2_dsc: false,
         bms_total: 300.0,
         ln_profile: crate::ln_policy::ChartLnProfile {
             has_defined_hln: false,
@@ -351,6 +354,29 @@ fn local_backfill_payload_uses_history_counts_and_options() {
     assert_eq!(payload.rule.key_mode, "7K");
     assert_eq!(payload.chart.notes.total, test_chart().scored_total_notes(LnScorePolicy::ForceCn));
     assert_eq!(payload.result.notes, 2 * payload.chart.notes.total);
+}
+
+#[test]
+fn backfill_derives_both_rule_fields_from_the_unmodified_chart_mode() {
+    for (mode, play_mode, option) in [
+        ("5K", "single", DoubleOption::Battle),
+        ("7K", "single", DoubleOption::BattleAutoScratch),
+        ("24K", "single", DoubleOption::Battle),
+        ("10K", "double", DoubleOption::Off),
+        ("14K", "double", DoubleOption::Flip),
+        ("48K", "double", DoubleOption::Off),
+        ("unknown", "single", DoubleOption::Off),
+    ] {
+        let mut chart = test_chart();
+        chart.mode = mode.to_owned();
+        let mut row = test_row();
+        row.double_option = option.score_bucket();
+        row.applied_double_option = option;
+        let payload = build_local_score_submission(&row, &chart, None, None);
+        assert_eq!(payload.chart.mode, mode);
+        assert_eq!(payload.rule.key_mode, mode);
+        assert_eq!(payload.rule.play_mode, play_mode, "{mode} {option:?}");
+    }
 }
 
 #[test]
@@ -643,6 +669,94 @@ fn downloaded_scores_are_skipped_only_for_their_source_account_even_with_resend(
 }
 
 #[test]
+fn reimport_uses_the_uploaded_key_and_links_the_download_to_the_new_id() {
+    let mut scores = test_score_db();
+    let mut network = test_network_db();
+    let chart_sha256 = [77; 32];
+    let mut entry = imported_score_entry(chart_sha256);
+    let mut record = crate::ir::download::score_record_from_ir_entry(&entry).unwrap();
+    let old = scores.insert_score(&record).unwrap();
+    let key = scores.ir_submission_idempotency_key_for_history(old).unwrap();
+    let job_id = network
+        .enqueue_ir_score_job(&NewIrScoreJob {
+            provider: "bmz".into(),
+            account_id: "account-a".into(),
+            kind: IrJobKind::Score,
+            local_score_id: old,
+            chart_sha256,
+            ln_policy: LnScorePolicy::ForceLn,
+            payload_json: serde_json::json!({"idempotency_key":key}).to_string(),
+            now: 10,
+        })
+        .unwrap();
+    network
+        .complete_ir_score_job(
+            &NewIrScoreSubmission {
+                job_id,
+                provider: "bmz".into(),
+                account_id: "account-a".into(),
+                kind: IrJobKind::Score,
+                local_score_id: old,
+                remote_score_id: entry.score_id.clone(),
+                status: "succeeded".into(),
+                submitted_at: 11,
+                log_path: String::new(),
+                error: String::new(),
+            },
+            None,
+            "{}",
+        )
+        .unwrap();
+    scores.purge_score_history_ids_and_rebuild(&[old]).unwrap();
+    record.played_at += 1;
+    let new = scores.insert_score(&record).unwrap();
+    assert_ne!(old, new);
+    assert_eq!(scores.ir_submission_idempotency_key_for_history(new).unwrap(), key);
+    let mut provider = IrProviderConfig::bmz_ir();
+    provider.provider_key = "bmz".into();
+    provider.account_id = "account-a".into();
+    provider.enabled = true;
+    let config = IrConfig {
+        primary_provider: "bmz".into(),
+        providers: vec![provider],
+        ..Default::default()
+    };
+    for resend in [false, true] {
+        let report = enqueue_local_score_jobs(
+            Path::new("."),
+            &config,
+            &scores,
+            &test_library_db(),
+            &mut network,
+            &IrLocalUploadOptions {
+                provider: Some("bmz".into()),
+                dry_run: true,
+                resend,
+                ..Default::default()
+            },
+            20,
+        )
+        .unwrap();
+        assert_eq!(report.skipped_already_submitted, 1);
+    }
+    assert_eq!(network.local_score_id_for_submission_key("bmz", "account-b", &key).unwrap(), None);
+    entry.idempotency_key = Some(key);
+    let mut downloaded = crate::ir::download::IrScoreDownloadReport::default();
+    import_ir_score_entries(
+        &mut scores,
+        &network,
+        "bmz",
+        "account-a",
+        &[entry],
+        false,
+        30,
+        &mut downloaded,
+    )
+    .unwrap();
+    assert_eq!((downloaded.linked_existing, downloaded.imported), (1, 0));
+}
+
+#[test]
 fn successful_snapshot_resend_does_not_need_current_chart_or_options() {
     let mut score_db = test_score_db();
     let chart_sha256 = [77; 32];
@@ -865,6 +979,7 @@ fn folder_privacy_survives_backfill_resend_and_new_allowed_history_still_queues(
                 disabled: true,
                 ..Default::default()
             },
+            None,
         )
         .unwrap();
     let moved = data.paths.data_dir.join("Published.bms");
@@ -875,6 +990,7 @@ fn folder_privacy_survives_backfill_resend_and_new_allowed_history_still_queues(
             crate::storage::score_db::ScoreInsertMode::Full,
             None,
             &crate::ir::folder_privacy::PlayIrPrivacy { source: Some(moved), ..Default::default() },
+            None,
         )
         .unwrap();
     assert_eq!(scores.recent_history(10, 0).unwrap().len(), 2);
@@ -1219,4 +1335,34 @@ fn backfill_skips_histories_whose_rule_cannot_be_sent_to_ir() {
     for id in &ids[1..] {
         assert!(!network_db.has_ir_score_job("bmz", "account-a", IrJobKind::Score, *id).unwrap());
     }
+}
+
+#[test]
+fn lr2_scores_are_counted_as_not_ir_eligible() {
+    let (mut score_db, library_db, ir_config, _) = paging_fixture(1);
+    let record = crate::ir::download::score_record_from_ir_entry(&imported_score_entry(
+        test_playable_chart("paged-backfill").identity.file_sha256,
+    ))
+    .unwrap();
+    score_db
+        .insert_score(&ScoreRecord {
+            rule_mode: bmz_gameplay::rule::RuleMode::Lr2.as_str().to_string(),
+            played_at: 5_000,
+            ..record
+        })
+        .unwrap();
+    let mut network_db = test_network_db();
+    let report = enqueue_local_score_jobs(
+        std::path::Path::new("."),
+        &ir_config,
+        &score_db,
+        &library_db,
+        &mut network_db,
+        &IrLocalUploadOptions { dry_run: true, ..IrLocalUploadOptions::default() },
+        1_800_000_000,
+    )
+    .unwrap();
+    assert_eq!((report.scanned, report.candidates), (2, 1));
+    assert_eq!((report.skipped_not_ir_eligible, report.skipped_invalid), (1, 0));
+    assert!(report.messages.is_empty(), "{:?}", report.messages);
 }

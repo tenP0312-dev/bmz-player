@@ -13,6 +13,7 @@ use crate::input::backend::{
 };
 use crate::input::binding::{BindingEntry, LaneBinding};
 use crate::judge::window::dx_judge_windows;
+use bmz_core::key_mode::RuleKeyMode;
 
 /// テストから後で入力を足せる backend。時刻は取得した更新の譜面時刻になる。
 #[derive(Clone, Default)]
@@ -48,7 +49,7 @@ fn tap_chart(time: TimeUs) -> PlayableChart {
     let mut chart = chart_with_keysound();
     chart.lane_notes[Lane::Key1.index()][0].time = time;
     chart.end_time = time;
-    chart.metadata.key_mode = KeyMode::K7;
+    chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K7);
     chart
 }
 
@@ -74,7 +75,7 @@ fn dx_human_session(chart: PlayableChart, input_offset_us: i64) -> (GameSession,
     let mut session = session_with_autoplay(chart);
     let windows = dx_judge_windows();
     session.rule_mode = RuleMode::Dx;
-    session.primary_key_mode = KeyMode::K7;
+
     session.base_judge_windows = windows;
     session.base_judge_window = windows.note;
     session.judge = JudgeEngine::new_with_window_set(windows, RuleMode::Dx)
@@ -132,15 +133,15 @@ fn hcn_regrab_session(rule: RuleMode, with_next_tap: bool) -> (GameSession, Shar
     }
     let (mut session, backend) = dx_human_session(chart, 0);
     session.rule_mode = rule;
-    session.base_judge_windows = judge_windows_for_keymode_and_rule_mode(KeyMode::K7, rule);
+    session.base_judge_windows = judge_windows_for_keymode_and_rule_mode(RuleKeyMode::K7, rule);
     session.judge = JudgeEngine::new_with_window_set(session.base_judge_windows, rule)
         .with_chart_index(Arc::clone(&session.chart));
-    session.score = ScoreState::for_rule_mode(KeyMode::K7, rule);
+    session.score = ScoreState::for_rule_mode(RuleKeyMode::K7, rule);
     session.gauge = GaugeState::new_with_property_and_rule_mode(
         GaugeType::Class,
         260.0,
         session.scored_total_notes,
-        GaugeProperty::for_rule_mode(KeyMode::K7, rule, None),
+        GaugeProperty::for_rule_mode(RuleKeyMode::K7, rule, None),
         rule,
     );
     session.gauge.set_initial_value(75.0);
@@ -167,8 +168,8 @@ fn live_hcn_regrab_does_not_penalize_the_following_tap_or_the_consumed_head() {
         keys.release();
         let tail = advance_at(&mut session, &mut audio, release);
         assert_eq!(tail.judgements[0].judge, Judge::Poor);
-        assert_eq!(session.judge.judged_notes.get(&NoteId(2)), Some(&Judge::Poor));
-        assert!(session.judge.lanes[Lane::Key1.index()].active_long.is_none());
+        assert_eq!(session.judge.core.judged_notes.get(&NoteId(2)), Some(&Judge::Poor));
+        assert!(session.judge.core.lanes[Lane::Key1.index()].active_long.is_none());
         assert!(!session.lane_hcn_timer[Lane::Key1.index()].unwrap().inclease);
         let release_gauge = session.gauge.current().value;
         advance_at(&mut session, &mut audio, regrab - 1);
@@ -187,7 +188,7 @@ fn live_hcn_regrab_does_not_penalize_the_following_tap_or_the_consumed_head() {
         assert_eq!(session.score.ghost, ghost);
         assert!(session.lane_hcn_timer[Lane::Key1.index()].unwrap().inclease);
         assert_eq!(session.lane_hcn_keysound_muted[Lane::Key1.index()], Some(false));
-        assert!(!session.judge.judged_notes.contains_key(&NoteId(3)));
+        assert!(!session.judge.core.judged_notes.contains_key(&NoteId(3)));
 
         if with_tap {
             advance_at(&mut session, &mut audio, 1_999_999);
@@ -249,7 +250,7 @@ fn hcn_regrab_is_the_same_for_own_and_opponent_replays_across_frame_sizes() {
                         .independent
                         .as_ref()
                         .map_or(&session.judge, |opponent| &opponent.judge);
-                    assert_eq!(judge.judged_notes.get(&NoteId(2)), Some(&Judge::Poor));
+                    assert_eq!(judge.core.judged_notes.get(&NoteId(2)), Some(&Judge::Poor));
                     advance_at(&mut session, &mut audio, 1_700_000);
                 }
                 advance_at(&mut session, &mut audio, 2_100_000);
@@ -289,13 +290,13 @@ fn batched_live_hcn_regrab_suppresses_empty_poor_and_keeps_the_mine_hit() {
             .extend([human_press(TimeUs(1_000_000)), human_release(TimeUs(1_200_000))]);
         if !batched {
             advance_at(&mut session, &mut audio, 1_200_001);
-            assert_eq!(session.judge.judged_notes.get(&NoteId(2)), Some(&Judge::Poor));
+            assert_eq!(session.judge.core.judged_notes.get(&NoteId(2)), Some(&Judge::Poor));
         }
         session.conditional.pending_inputs.push(human_press(TimeUs(1_700_000)));
         let frame = advance_at(&mut session, &mut audio, 1_700_000);
         assert_eq!(frame.mine_hits.len(), 1);
         assert_eq!(frame.mine_hits[0].damage, 8.0);
-        assert_eq!(session.judge.judged_notes.get(&NoteId(2)), Some(&Judge::Poor));
+        assert_eq!(session.judge.core.judged_notes.get(&NoteId(2)), Some(&Judge::Poor));
         assert_eq!(empty_poor_count(&session), 0);
         assert_eq!((session.score.bp(), session.score.past_notes), (1, 2));
         assert_eq!(session.score.ghost, [0, 4]);
@@ -467,7 +468,7 @@ fn opponent_keeps_no_good_after_recalculating_replay_windows() {
     let chart = tap_chart(TimeUs(1_000_000));
     let (mut session, _) = dx_human_session(chart.clone(), 0);
     let (mut rival, _) = dx_human_session(chart, 0);
-    rival.judge.window_rates.keys = [100, 100, 0];
+    rival.judge.core.window_rates.keys = [100, 100, 0];
     let mut recorder = ReplayRecorder::default();
     recorder.record(human_press(TimeUs(1_080_000)));
     session.opponent.independent =
@@ -535,7 +536,7 @@ fn duration_replay_batch_settles_earlier_miss_before_the_next_hit() {
         let (mut session, _) = dx_human_session(chart.clone(), 0);
         session.rule_mode = RuleMode::Beatoraja;
         session.base_judge_windows =
-            crate::judge::window::beatoraja_judge_windows_for_keymode(KeyMode::K7);
+            crate::judge::window::beatoraja_judge_windows_for_keymode(RuleKeyMode::K7);
         session.judge = JudgeEngine::new_with_window_set_and_algorithm(
             session.base_judge_windows,
             session.rule_mode,
@@ -581,7 +582,8 @@ fn orphan_charge_end_counts_before_clear_without_failed_bp_compensation() {
             chart.total_notes = 2;
             let (mut session, _) = dx_human_session(chart, 0);
             session.rule_mode = rule;
-            session.base_judge_windows = judge_windows_for_keymode_and_rule_mode(KeyMode::K7, rule);
+            session.base_judge_windows =
+                judge_windows_for_keymode_and_rule_mode(RuleKeyMode::K7, rule);
             session.judge = JudgeEngine::new_with_window_set(session.base_judge_windows, rule);
             let gauge_type =
                 if rule == RuleMode::Lr2Oraja { GaugeType::ExClass } else { GaugeType::Hard };
@@ -589,7 +591,7 @@ fn orphan_charge_end_counts_before_clear_without_failed_bp_compensation() {
                 gauge_type,
                 260.0,
                 3,
-                GaugeProperty::for_rule_mode(KeyMode::K7, rule, None),
+                GaugeProperty::for_rule_mode(RuleKeyMode::K7, rule, None),
                 rule,
             );
             let mut audio = TestAudio::default();
@@ -607,7 +609,7 @@ fn orphan_charge_end_counts_before_clear_without_failed_bp_compensation() {
             let miss_damage = if rule == RuleMode::Lr2Oraja { 10.0 } else { 9.0 };
             assert_eq!(session.gauge.current().value, gauge_before - miss_damage);
             assert_eq!(
-                session.judge.judged_notes[&session.chart.long_notes[0].end_note_id],
+                session.judge.core.judged_notes[&session.chart.long_notes[0].end_note_id],
                 Judge::Poor
             );
             assert!(session.judge.is_exhausted(&session.chart));
@@ -633,7 +635,7 @@ fn manual_failure_adds_unprocessed_notes_after_non_consuming_bad_and_retry() {
 
     for rule in [RuleMode::Beatoraja, RuleMode::Dx] {
         let mut chart = tap_chart(TimeUs(1_000_000));
-        chart.metadata.key_mode = KeyMode::K9;
+        chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K9);
         let notes = &mut chart.lane_notes[Lane::Key1.index()];
         for (id, time) in [(22, 2_000_000), (23, 3_000_000)] {
             notes.push(NoteEvent { id: NoteId(id), time: TimeUs(time), ..notes[0].clone() });
@@ -642,15 +644,15 @@ fn manual_failure_adds_unprocessed_notes_after_non_consuming_bad_and_retry() {
         chart.end_time = TimeUs(3_000_000);
         let (mut session, _) = dx_human_session(chart, 0);
         session.rule_mode = rule;
-        session.primary_key_mode = KeyMode::K9;
-        session.base_judge_windows = judge_windows_for_keymode_and_rule_mode(KeyMode::K9, rule);
+
+        session.base_judge_windows = judge_windows_for_keymode_and_rule_mode(RuleKeyMode::K9, rule);
         session.judge = JudgeEngine::new_with_window_set_algorithm_and_keymode(
             session.base_judge_windows,
             rule,
             Default::default(),
-            KeyMode::K9,
+            RuleKeyMode::K9,
         );
-        session.score = ScoreState::for_rule_mode(KeyMode::K9, rule);
+        session.score = ScoreState::for_rule_mode(RuleKeyMode::K9, rule);
         let initial = session.gauge.current().value;
         let bad_damage = session.gauge.current().definition.values[3];
         process_session_input(&mut session, human_press(TimeUs(850_000)));
@@ -680,7 +682,7 @@ fn dx_negative_input_offset_scores_late_empty_poor_before_settling() {
     let (mut session, keys) =
         dx_human_session(with_trailing_invisible(tap_chart(TimeUs(end))), -20_000);
     let mut audio = TestAudio::default();
-    assert_eq!(session.judge.window_set.result_settle_margin_us(), 200_000);
+    assert_eq!(session.judge.core.window_set.result_settle_margin_us(), 200_000);
 
     // 取得時刻 E+20ms の押鍵は -20ms 補正で E ちょうどの PGREAT。
     keys.press();
@@ -764,6 +766,160 @@ fn full_replay_settles_only_after_the_processed_tick_passes_the_window() {
     assert_eq!(session.natural_result_settled_at, session.scoring_closed_at);
 }
 
+fn late_comparison_replay(chart: PlayableChart) -> GameSession {
+    use super::legacy::replay_event;
+    use crate::judge::window::beatoraja_judge_windows_for_keymode;
+
+    let (mut primary, _) = dx_human_session(chart, 0);
+    // DX settles at +201 ms. At the chart's default rank beatoraja
+    // still accepts a late BAD through +210 ms.
+    let mut press = replay_event(Lane::Key1, InputKind::Press, 1_205, None);
+    press.applied_after = Some(TimeUs(1_205_400));
+    primary.replay_player = Some(ReplayPlayer::new(vec![
+        press,
+        replay_event(Lane::Key1, InputKind::Release, 1_208, None),
+    ]));
+    let mut other = session_with_autoplay_chart(primary.chart.clone());
+    other.autoplay = None;
+    other.replay_player = Some(ReplayPlayer::default());
+    let windows = beatoraja_judge_windows_for_keymode(RuleKeyMode::K7);
+    other.base_judge_windows = windows;
+    other.base_judge_window = windows.note;
+    other.judge = JudgeEngine::new_with_window_set(windows, RuleMode::Beatoraja)
+        .with_chart_index(primary.chart.clone());
+    primary.comparisons.push(RuleComparison::new(other));
+    primary
+}
+
+#[test]
+fn replay_comparison_can_judge_late_inputs_after_the_primary_settles() {
+    let build = || late_comparison_replay(with_trailing_invisible(tap_chart(TimeUs(1_000_000))));
+    let mut audio = TestAudio::default();
+    let mut batch = build();
+    advance_at(&mut batch, &mut audio, 1_400_000);
+    let expected = &batch.comparisons[0].session;
+    assert_eq!(expected.score.judges.slow_bad, 1);
+
+    let mut split = build();
+    advance_at(&mut split, &mut audio, 1_201_000);
+    assert!(split.scoring_closed_at.is_some());
+    assert!(split.comparisons[0].session.scoring_closed_at.is_none());
+    let before = split.result_judgements.clone();
+    let frame = advance_at(&mut split, &mut audio, 1_205_500);
+    assert!(frame.skin_events.iter().all(|e| !matches!(e.kind, SkinRuntimeEventKind::Input(_))));
+    assert_eq!(split.comparisons[0].session.score.past_notes, 0);
+    advance_at(&mut split, &mut audio, 1_400_000);
+    assert_eq!(split.result_judgements, before);
+
+    let mut seek = build();
+    prepare_viewer_seek(&mut seek, TimeUs(1_300_000));
+    advance_at(&mut seek, &mut audio, 1_400_000);
+    for session in [&split, &seek] {
+        let other = &session.comparisons[0].session;
+        assert_eq!(other.result_judgements, expected.result_judgements);
+        assert_eq!(other.gauge, expected.gauge);
+        assert!(other.scoring_closed_at.is_some());
+        assert!(!other.lane_key_hold[Lane::Key1.index()].is_held());
+    }
+
+    let mut stopped = build();
+    stopped.replay_player.as_mut().unwrap().kaleid = Some(bmz_chart::kaleid::KaleidPlayEvidence {
+        finished_early: true,
+        scored_through: Some(TimeUs(1_205_100)),
+        ended_at: TimeUs(1_300_000),
+        ..Default::default()
+    });
+    advance_at(&mut stopped, &mut audio, 1_201_000);
+    advance_at(&mut stopped, &mut audio, 1_400_000);
+    assert_eq!(stopped.comparisons[0].session.score.judges.slow_bad, 0);
+    assert_eq!(stopped.comparisons[0].session.score.judges.slow_poor, 1);
+}
+
+#[test]
+fn ordered_replay_comparison_respects_the_recorded_cutoff_after_primary_settlement() {
+    for (cutoff, bad) in [(1_205_399, 0), (1_205_400, 1)] {
+        let mut chart = with_trailing_invisible(tap_chart(TimeUs(1_000_000)));
+        // A later reflection selects ordered scoring without moving this note.
+        super::legacy_progression::reflect_at(&mut chart, 2_000_000);
+        let mut session = late_comparison_replay(chart);
+        session.offsets.input_offset_us = -20_000;
+        session.replay_player.as_mut().unwrap().kaleid =
+            Some(bmz_chart::kaleid::KaleidPlayEvidence {
+                finished_early: true,
+                scored_through: Some(TimeUs(cutoff)),
+                ended_at: TimeUs(1_300_000),
+                ..Default::default()
+            });
+        let mut audio = TestAudio::default();
+        advance_at(&mut session, &mut audio, 1_201_000);
+        assert!(session.scoring_closed_at.is_some());
+        assert!(session.comparisons[0].session.scoring_closed_at.is_none());
+
+        // Full replay ignores the live offset. The press at 1205 ms was delivered
+        // at 1205.4 ms, and only a cutoff including that instant may judge it.
+        advance_at(&mut session, &mut audio, 1_205_399);
+        let other = &session.comparisons[0].session;
+        assert_eq!(other.conditional.processed_time, Some(TimeUs(1_205_399)));
+        assert_eq!(other.score.past_notes, 0);
+        advance_at(&mut session, &mut audio, 1_220_000);
+        let other = &session.comparisons[0].session;
+        assert_eq!(other.conditional.processed_time, Some(TimeUs(cutoff)));
+        assert_eq!(other.score.judges.slow_bad, bad);
+        assert_eq!(other.score.judges.slow_poor, 0);
+
+        advance_at(&mut session, &mut audio, 1_300_000);
+        let other = &session.comparisons[0].session;
+        assert_eq!(other.score.judges.slow_bad, bad);
+        assert_eq!(other.score.judges.slow_poor, 1 - bad);
+    }
+}
+
+#[test]
+fn replay_press_preview_matches_millisecond_playback_across_natural_settlement() {
+    use super::legacy::replay_event;
+    use crate::replay::ReplayPress;
+    use InputKind::{Press, Release};
+
+    // DX settles on the first tick past 1200ms. An imported replay can still
+    // carry a press at 1250ms during the BGM or an invisible-note tail.
+    let build = || {
+        let (mut session, _) =
+            dx_human_session(with_trailing_invisible(tap_chart(TimeUs(1_000_000))), 0);
+        session.replay_player = Some(ReplayPlayer::new(vec![
+            replay_event(Lane::Key1, Press, 1_000, None),
+            replay_event(Lane::Key1, Release, 1_010, None),
+            replay_event(Lane::Key1, Press, 1_200, None),
+            replay_event(Lane::Key2, Press, 1_201, None),
+            replay_event(Lane::Key3, Press, 1_250, None),
+        ]));
+        session
+    };
+    let mut playback = build();
+    let mut audio = TestAudio::default();
+    let mut actual = Vec::new();
+    for ms in 0..=1_300 {
+        for event in advance_at(&mut playback, &mut audio, ms * 1_000).skin_events {
+            if let SkinRuntimeEventKind::Input(input) = event.kind
+                && input.kind == Press
+            {
+                actual.push(ReplayPress {
+                    time: input.time,
+                    lane: input.lane,
+                    judgement: event.press_judgement,
+                });
+            }
+        }
+    }
+    assert_eq!(playback.scoring_closed_at, Some(TimeUs(1_201_000)));
+    assert_eq!(actual.len(), 3);
+    assert_eq!(actual[1].judgement, Some((Judge::EmptyPoor, TimingSide::Slow)));
+    let mut preview = build();
+    let presses = collect_replay_presses(&mut preview, || false).unwrap();
+    assert_eq!(&*presses, actual);
+    assert!(preview.recent_display_judgements.is_empty());
+    assert!(preview.pending_skin_events.is_empty());
+}
+
 #[test]
 fn replay_settlement_releases_only_unpaired_directions_without_changing_results() {
     use InputKind::{Press, Release};
@@ -844,7 +1000,7 @@ fn post_settlement_scratch_ignores_both_edges_of_an_unheld_direction() {
     for projected in [false, true] {
         let mut chart = tap_chart(TimeUs(1_000_000));
         if projected {
-            chart.metadata.key_mode = KeyMode::K9;
+            chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K9);
         }
         let (mut s, _) = dx_human_session(chart, 0);
         let lane = if projected { Lane::Key8 } else { Lane::Scratch };
@@ -887,7 +1043,7 @@ fn post_settlement_scratch_ignores_both_edges_of_an_unheld_direction() {
 #[test]
 fn replay_cleanup_respects_live_lanes_and_projected_scratch_releases() {
     let mut chart = tap_chart(TimeUs(1_000_000));
-    chart.metadata.key_mode = KeyMode::K14;
+    chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K14);
     let (mut s, _) = dx_human_session(chart, 0);
     let mut mask = [false; LANE_COUNT];
     mask[Lane::Scratch2.index()] = true;
@@ -904,7 +1060,7 @@ fn replay_cleanup_respects_live_lanes_and_projected_scratch_releases() {
     assert!(!s.lane_key_hold[Lane::Scratch2.index()].is_held());
 
     let mut chart = tap_chart(TimeUs(1_000_000));
-    chart.metadata.key_mode = KeyMode::K9;
+    chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K9);
     let (mut s, _) = dx_human_session(chart, 0);
     s.replay_lane_projection = Some(ReplayLaneProjection {
         record_to_source: [None; LANE_COUNT],
@@ -1480,13 +1636,15 @@ fn missed_long_notes_keep_settlement_past_the_tail_in_every_mode() {
     }
 }
 
-fn independent_replay(rival: GameSession, replay: ReplayPlayer) -> BattleOpponentSession {
+pub(super) fn independent_replay(
+    rival: GameSession,
+    replay: ReplayPlayer,
+) -> BattleOpponentSession {
     BattleOpponentSession {
         ghost: None,
         conditional: Default::default(),
         judge: rival.judge,
         chart: rival.chart,
-        key_mode: rival.primary_key_mode,
         scored_total_notes: rival.scored_total_notes,
         base_judge_windows: rival.base_judge_windows,
         rule_mode: rival.rule_mode,
@@ -1504,6 +1662,7 @@ fn independent_replay(rival: GameSession, replay: ReplayPlayer) -> BattleOpponen
         lane_key_hold: std::array::from_fn(|_| Default::default()),
         lane_hcn_timer: std::array::from_fn(|_| Default::default()),
         last_hcn_gauge_at: None,
+        lane_hcn_gauge_at: std::array::from_fn(|_| None),
     }
 }
 
@@ -1678,7 +1837,7 @@ fn bss_reverse_press_stays_silent_after_the_release_settles_scoring() {
         },
     });
     let mut audio = TestAudio::default();
-    assert_eq!(session.judge.window_set.result_settle_margin_us(), 200_000);
+    assert_eq!(session.judge.core.window_set.result_settle_margin_us(), 200_000);
 
     advance_at(&mut session, &mut audio, 0);
     push_scratch(&keys, "Down", InputKind::Press);
@@ -1687,7 +1846,7 @@ fn bss_reverse_press_stays_silent_after_the_release_settles_scoring() {
     push_scratch(&keys, "Down", InputKind::Release);
     let frame = advance_at(&mut session, &mut audio, end + 190_000);
     assert!(frame.judgements.iter().any(|event| event.note_id == Some(NoteId(3))));
-    assert!(session.judge.lanes[Lane::Scratch.index()].scratch_press_suppression.is_some());
+    assert!(session.judge.core.lanes[Lane::Scratch.index()].scratch_press_suppression.is_some());
     // E+201ms: 最大SLOW窓 200ms を超えて採点を閉じる。
     advance_at(&mut session, &mut audio, end + 201_000);
     assert_eq!(session.scoring_closed_at, Some(TimeUs(end + 201_000)));
@@ -1761,7 +1920,7 @@ fn installed_chart_settles_before_trailing_invisible_notes() {
         .unwrap();
     let mut audio = TestAudio::default();
     let autoplay = session.autoplay.take();
-    let first_miss = first.0 + session.judge.window_set.result_settle_margin_us() + 1;
+    let first_miss = first.0 + session.judge.core.window_set.result_settle_margin_us() + 1;
     advance_at(&mut session, &mut audio, first_miss);
     session.autoplay = autoplay;
     for now in (first_miss + 1000..=session.chart.end_time.0).step_by(1000) {
@@ -1772,7 +1931,7 @@ fn installed_chart_settles_before_trailing_invisible_notes() {
     }
     let settled =
         session.scoring_closed_at.expect("natural result must settle before the invisible notes");
-    let margin = session.judge.window_set.result_settle_margin_us();
+    let margin = session.judge.core.window_set.result_settle_margin_us();
     assert!(settled.0 > scoring_end.0 + margin);
     assert!(settled.0 <= scoring_end.0 + margin + 1000);
     assert!(settled < session.chart.end_time);

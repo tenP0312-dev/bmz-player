@@ -16,6 +16,14 @@ const PCM_BLOCK_FRAMES: usize = 4096;
 /// 完走後に曲が鳴り終わったかを確かめ直す間隔（10ms）。出力の FPS に依らない。
 const END_CHECK_FRAMES: u64 = 480;
 
+fn check_export_duration(end_time: TimeUs) -> Result<()> {
+    ensure!(
+        end_time.0 <= bmz_render::chart_graph::MAX_GRAPH_DURATION_US,
+        "video export does not support charts longer than 24 hours"
+    );
+    Ok(())
+}
+
 pub struct Simulation {
     pub prepared: prepare::Prepared,
     timing: SceneTiming,
@@ -41,7 +49,6 @@ pub struct Simulation {
     skin_events: Vec<bmz_gameplay::session::SkinRuntimeEvent>,
     judge_graph: crate::screens::result_model::PlayJudgeGraphTracker,
     note_graphs: bmz_render::snapshot::PlayNoteGraphs,
-    target_note_count: u32,
     /// `--ir-ranking` の一覧と取得状態。指定しなければ空（IRを使わない）。
     pub play_ir: bmz_render::snapshot::PlayIrDisplay,
     bga_picture: crate::bga_size::BgaPicture,
@@ -67,6 +74,7 @@ impl Simulation {
     ) -> Result<Self> {
         let bga_picture =
             crate::bga_size::measure(&prepared.play.session.chart, prepared.play.crop_black_bars);
+        check_export_duration(prepared.play.session.chart.end_time)?;
         let rate = prepared.play.session.audio_clock.playback_rate_percent();
         prepared.play.session.audio_clock = offline_play_clock(timing, rate);
         prepared.play.audio.set_playback_rate_percent(rate);
@@ -83,8 +91,18 @@ impl Simulation {
         for (index, (kind, candidates)) in
             SoundType::ALL.into_iter().zip(candidates_by_type).enumerate()
         {
-            // 動画出力はPlayだけを描画するため、RESULT専用BGMはロードしない。
-            if kind.is_result_bgm() {
+            if !matches!(
+                kind,
+                SoundType::PlayReady
+                    | SoundType::PlayStop
+                    | SoundType::Landmine
+                    | SoundType::GuideSePGreat
+                    | SoundType::GuideSeGreat
+                    | SoundType::GuideSeGood
+                    | SoundType::GuideSeBad
+                    | SoundType::GuideSePoor
+                    | SoundType::GuideSeMiss
+            ) {
                 continue;
             }
             for candidate in candidates {
@@ -103,8 +121,6 @@ impl Simulation {
             }
         }
         let note_graphs = prepared.play.render_snapshot_cache.play_note_graphs.clone();
-        let target_note_count =
-            bmz_gameplay::score::scored_note_count(&prepared.play.session.chart);
         let judge_graph = crate::screens::result_model::PlayJudgeGraphTracker::new(
             &prepared.play.session.chart,
             &prepared.play.session.result_judgements,
@@ -134,7 +150,6 @@ impl Simulation {
             skin_events: Vec::new(),
             judge_graph,
             note_graphs,
-            target_note_count,
             play_ir: Default::default(),
             bga_picture,
             bga_videos: Default::default(),
@@ -197,7 +212,7 @@ impl Simulation {
             }
         }
         if previous_chart.is_some_and(|before| !std::sync::Arc::ptr_eq(&before, &session.chart)) {
-            self.target_note_count = bmz_gameplay::score::scored_note_count(&session.chart);
+            check_export_duration(session.chart.end_time)?;
             self.prepared.play.render_snapshot_cache =
                 crate::screens::play_snapshot::PlayRenderSnapshotCache::from_chart(&session.chart);
             self.judge_graph.rebind_chart(
@@ -386,6 +401,16 @@ impl Simulation {
     pub fn acknowledge_frame(&mut self) {
         self.skin_events.clear();
     }
+    pub(super) fn sync_audio_mix(&mut self) {
+        let session = &mut self.prepared.play.session;
+        session.audio_mix = crate::config::play::audio_mix_from_profile(&self.prepared.profile)
+            .with_chart_normalization_gain(session.audio_mix.chart_normalization_gain);
+        self.prepared
+            .play
+            .audio
+            .set_chart_limiter_enabled(session.audio_mix.normalize_chart_volume);
+    }
+
     /// Applies what the Play skin's Lua `customEvents` requested while the frame
     /// was drawn, like live play does after `prepare_scene`. Sounds start at the
     /// current sample cursor; volume changes stay in this export's profile copy.
@@ -400,12 +425,7 @@ impl Simulation {
                 SkinLuaEffect::SetVolume { channel, value } => {
                     let profile = &mut self.prepared.profile;
                     if crate::app::set_audio_mix_volume(&mut profile.audio_mix, channel, value) {
-                        let session = &mut self.prepared.play.session;
-                        session.audio_mix =
-                            crate::config::play::audio_mix_from_profile_with_chart_gain(
-                                profile,
-                                session.audio_mix.chart_normalization_gain,
-                            );
+                        self.sync_audio_mix();
                     }
                 }
                 // Play has no built-in event for a Lua event action, as in live play.
@@ -421,7 +441,7 @@ impl Simulation {
         let play = &self.prepared.play;
         let session = &play.session;
         let target = play.resolved_target.clone().or_else(|| {
-            play.target_option.resolve_local_target(self.target_note_count, self.prepared.best)
+            play.target_option.resolve_local_target(session.scored_total_notes, self.prepared.best)
         });
         let mut snapshot = build_offline_play_snapshot(
             session,
@@ -460,8 +480,8 @@ impl Simulation {
         snapshot.skin_events = self.skin_events.clone();
         apply_fast_slow_display_filter(
             &mut snapshot,
-            self.prepared.profile.judge.fast_slow_display_threshold_ms,
-            self.prepared.profile.judge.fast_slow_display_scope,
+            self.prepared.input_judge.fast_slow_display_threshold_ms,
+            self.prepared.input_judge.fast_slow_display_scope,
         );
         snapshot
     }
@@ -478,4 +498,12 @@ impl Simulation {
                 + self.fadeout_duration_us
         })
     }
+}
+
+#[test]
+fn export_duration_rejects_extreme_chart_times_before_estimation() {
+    let limit = bmz_render::chart_graph::MAX_GRAPH_DURATION_US;
+    assert!(check_export_duration(TimeUs(limit)).is_ok());
+    assert!(check_export_duration(TimeUs(limit + 1)).is_err());
+    assert!(check_export_duration(TimeUs(i64::MAX)).is_err());
 }

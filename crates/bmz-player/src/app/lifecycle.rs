@@ -1,4 +1,41 @@
 use super::*;
+use crate::config::profile_config::MouseCursorMode;
+
+#[derive(Clone, Copy)]
+struct CursorPolicy {
+    active: bool,
+    focused: bool,
+    system_only: bool,
+}
+
+impl CursorPolicy {
+    fn new(
+        mode: MouseCursorMode,
+        scene: AppSceneKind,
+        idle: Duration,
+        focused: bool,
+        system_only: bool,
+    ) -> Self {
+        let active = match mode {
+            MouseCursorMode::AlwaysShow => true,
+            MouseCursorMode::HideDuringPlay
+                if matches!(scene, AppSceneKind::Decide | AppSceneKind::Play) && !system_only =>
+            {
+                false
+            }
+            _ => idle < Duration::from_secs(2),
+        };
+        Self { active, focused, system_only }
+    }
+
+    fn skin_hidden(self) -> bool {
+        !self.focused || !self.active || self.system_only
+    }
+
+    fn system_visible(self, skin_drawn: bool) -> bool {
+        !self.focused || (self.active && (self.system_only || !skin_drawn))
+    }
+}
 
 pub(super) fn clear_window_cursor_state(
     position: &mut Option<PhysicalPosition<f64>>,
@@ -25,28 +62,76 @@ fn file_drop_requires_idle_select() {
     assert!(!select_drop_scene(Select, false, false, true));
 }
 
+#[test]
+fn mouse_cursor_mode_visibility_policy() {
+    use AppSceneKind::*;
+    use MouseCursorMode::*;
+    for mode in MouseCursorMode::ORDER {
+        for scene in [Select, Decide, Play, Result] {
+            for idle in [Duration::ZERO, Duration::from_millis(1999), Duration::from_secs(2)] {
+                for system_only in [false, true] {
+                    for focused in [false, true] {
+                        let policy = CursorPolicy::new(mode, scene, idle, focused, system_only);
+                        let active = mode == AlwaysShow
+                            || (idle < Duration::from_secs(2)
+                                && (mode != HideDuringPlay
+                                    || !matches!(scene, Decide | Play)
+                                    || system_only));
+                        assert_eq!(policy.skin_hidden(), !focused || !active || system_only);
+                        assert_eq!(policy.system_visible(false), !focused || active);
+                        assert_eq!(
+                            policy.system_visible(true),
+                            !focused || (active && system_only)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl WinitApp {
+    fn cursor_policy(&self) -> CursorPolicy {
+        let practice_overlay = self
+            .play
+            .practice_session
+            .as_ref()
+            .is_some_and(|practice| practice.phase == PracticePhase::Config);
+        let system_only =
+            self.ui.egui.as_ref().is_some_and(|egui| practice_overlay || egui.uses_system_cursor());
+        CursorPolicy::new(
+            self.boot.profile_config.ui.mouse_cursor_mode,
+            self.current_scene_kind(),
+            self.ui.last_cursor_action_at.elapsed(),
+            self.ui.focused,
+            system_only,
+        )
+    }
+
     pub(super) fn skin_cursor_hidden(&self) -> bool {
-        !self.ui.focused
-            || self.ui.last_cursor_action_at.elapsed() >= Duration::from_secs(2)
-            || self.ui.egui.as_ref().is_some_and(|egui| egui.uses_system_cursor())
+        self.cursor_policy().skin_hidden()
     }
 
     fn update_system_cursor(&mut self) {
-        let active = self.ui.last_cursor_action_at.elapsed() < Duration::from_secs(2);
-        let drawn = active
+        let policy = self.cursor_policy();
+        let drawn = !policy.skin_hidden()
             && self.ui.last_cursor_position.is_some()
             && match self.current_scene_kind() {
                 AppSceneKind::Select => self.renderer.select_skin_cursor_drawn(),
                 AppSceneKind::Result => self.renderer.result_skin_cursor_drawn(),
                 _ => false,
             };
-        let visible = !self.ui.focused || (active && !drawn && !self.mouse_scratch.capturing());
-        if visible != self.ui.cursor_visible {
+        let visible =
+            policy.system_visible(drawn) && (!self.ui.focused || !self.mouse_scratch.capturing());
+        // egui-winit can independently change window visibility when its cursor icon changes.
+        // Reassert the game policy after that change, even if our desired value stayed the same.
+        let egui_changed =
+            self.ui.egui.as_mut().is_some_and(|egui| egui.take_cursor_icon_changed());
+        if self.ui.cursor_visible != Some(visible) || egui_changed {
             if let Some(window) = &self.window {
                 window.set_cursor_visible(visible);
             }
-            self.ui.cursor_visible = visible;
+            self.ui.cursor_visible = Some(visible);
         }
     }
 }
@@ -242,6 +327,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 if let Some(key) = stroke {
                     self.dispatch_keyboard(
                         &key,
+                        is_synthetic,
                         play_owns_keyboard_input,
                         egui_consumed,
                         search_paste,
@@ -278,7 +364,11 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 self.route_mouse_wheel(delta);
             }
             WindowEvent::CursorMoved { position, .. } => {
+                if self.ui.last_cursor_position.is_none() {
+                    self.ui.cursor_visible = None;
+                }
                 self.ui.last_cursor_position = Some(position);
+                self.input.skin_pointer_position = Some(position);
                 self.ui.last_cursor_action_at = Instant::now();
                 if self.daily_result_open() {
                     return;
@@ -295,6 +385,9 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 );
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                if state == ElementState::Released || (self.ui.focused && !egui_consumed) {
+                    self.input.record_skin_mouse(button, state == ElementState::Pressed);
+                }
                 self.ui.last_cursor_action_at = Instant::now();
                 // 離した通知は、今日のリザルトの間も受ける（押したままにしない）。
                 if self.daily_result_open() && state == ElementState::Pressed {
@@ -479,7 +572,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                         self.advance_detail_value_repeat();
                         self.advance_setting_menu_repeat();
                     }
-                    self.flush_lr2_freq_slider_save();
+                    self.flush_select_slider_saves();
                 }
                 self.advance_result_ir_scroll_hold();
                 self.advance_result_ir_analog_scroll();
@@ -496,6 +589,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 self.poll_select_list();
                 self.poll_select_ir_battle_replay();
                 self.poll_dropped_replay();
+                self.poll_arena();
                 self.poll_select_battle_preview();
                 let background_us = instant_elapsed_us_u64(background_start);
                 let transition_start = Instant::now();
@@ -515,6 +609,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 let consume_active_play_us = instant_elapsed_us_u64(consume_active_play_start);
                 let scene_start = Instant::now();
                 let scene_profile = self.render_current_scene(song_scan_status.as_deref());
+                self.input.clear_skin_press_edges();
                 let scene_us = instant_elapsed_us_u64(scene_start);
                 let cursor_start = Instant::now();
                 self.update_system_cursor();
@@ -591,6 +686,10 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
                 self.tick_select_back_hold();
                 self.tick_select_button_gestures();
                 let mut exit = self.take_select_exit_action();
+                // In an arena room the same long press leaves the room.
+                if exit.is_some() && self.arena_takes_exit_request() {
+                    exit = None;
+                }
                 if exit == Some(SelectExitAction::ConfirmedQuit) {
                     exit = (!self.open_daily_result()).then_some(SelectExitAction::Quit);
                 }
@@ -620,6 +719,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppUserEvent) {
         match event {
+            AppUserEvent::ChartQuery(request) => request.capture(self),
             AppUserEvent::LatencyProbe(ticket) => {
                 self.update_event_loop_probe_context();
                 if let Some(probe) = &mut self.event_loop_probe {
@@ -755,6 +855,17 @@ impl WinitApp {
         match command {
             crate::viewer_ipc::ViewerCommand::Stop => {
                 tracing::info!("external viewer playback stopped; waiting for next command");
+                if self.integrations.applied_obs_config.rules.is_some()
+                    && !self.viewer_waiting
+                    // ViewerWait already sent PLAY_END. Stop cancels ViewerExit
+                    // before its completion handler can send the notification.
+                    && !self.play.play_ending.as_ref().is_some_and(|ending| {
+                        ending.completion == PlayEndingCompletion::ViewerWait
+                    })
+                    && (self.play.active_play.is_some() || self.play.pending_play_start.is_some())
+                {
+                    self.notify_obs_play_ended();
+                }
                 self.stop_viewer_playback();
                 self.request_redraw();
             }
@@ -868,6 +979,14 @@ impl WinitApp {
         self.save_configs_for_exit(self.active_hispeed(), "game exit");
         self.jobs.config_saver.shutdown();
         self.wait_for_pending_play_result_on_exit();
+        // The PulseAudio workaround below may intentionally retain active_play.
+        // Retire the producer explicitly before draining its statistics writer.
+        if let Some(profile) = self.play.key_press_profile.take() {
+            if let Some(active) = &mut self.play.active_play {
+                active.running.gameplay.shutdown();
+            }
+            profile.finish();
+        }
         // Queue screenshot/replay retention decisions before closing the OBS worker.
         if let Some(obs) = &self.integrations.obs_controller {
             obs.request_shutdown();
@@ -893,6 +1012,10 @@ impl WinitApp {
 
 impl WinitApp {
     pub(super) fn can_open_select_drop(&self) -> bool {
+        !self.arena_blocks_ordinary_play() && self.select_scene_ready()
+    }
+
+    pub(super) fn select_scene_ready(&self) -> bool {
         select_drop_scene(
             self.view_state(),
             self.viewer_mode || self.viewer_waiting,
@@ -917,12 +1040,16 @@ impl WinitApp {
                 || in_settings_stack(&self.select.folder_stack)
                 || self.select.course_builder.is_some()
                 || self.select.delete_score_dialog.is_some()
+                || self.jobs.song_scan.review.is_some()
                 || self.jobs.updates.has_dialog()
                 || self.ui.egui.as_ref().is_some_and(|ui| ui.menu_or_modal_open()),
         )
     }
 
     pub(super) fn open_dropped_file(&mut self, path: &Path) {
+        if self.arena_refuses_ordinary_play() {
+            return;
+        }
         if crate::storage::replay::is_replay_file_path(path) {
             if self.can_open_select_drop() {
                 self.open_external_replay(path);

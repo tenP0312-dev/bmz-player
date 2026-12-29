@@ -5,3 +5,7 @@
 # this among its recommended compile-time options. An existing environment
 # variable of the same name takes precedence.
 LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"
+# A GameSession is about 50 KB, and unoptimized builds keep a copy per move. Tests
+# that hold a session for each of the four rules overflow the default 2 MB stack of
+# a test thread. This only affects programs started by cargo.
+RUST_MIN_STACK = "8388608"

@@ -69,7 +69,6 @@ pub(crate) fn configure_latency_stall_test(enabled: bool) {
 
 mod export;
 mod help;
-pub(crate) use export::resolve_video_output;
 pub use export::{
     DEFAULT_VIDEO_OUTPUT, ExportJudgePlugin, ExportResultValues, FrameRate, VideoCodec,
     VideoEncoder, VideoExportOptions,
@@ -79,6 +78,7 @@ pub(crate) use export::{
     parse_max_size_mb,
 };
 pub(crate) use export::{ffmpeg_option_names, parse_ffmpeg_args};
+pub(crate) use export::{resolve_video_output, resolve_video_output_with_stamp};
 pub mod audio_probe;
 mod ir;
 mod model;

@@ -1,5 +1,7 @@
 use super::skin_ir::default_true;
 use super::*;
+use bmz_core::key_mode::InputKeyMode;
+use bmz_core::key_mode::{KeyTransformation, PlayKeyModes, SourceKeyMode};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileConfig {
@@ -16,13 +18,18 @@ pub struct ProfileConfig {
     pub judge: JudgeConfig,
     pub lane: LaneViewConfig,
     /// Key-mode-specific play presentation settings. Lowercase keys match
-    /// `KeyMode::play_map_key()` (`4k`, `5k`, ..., `14k`).
+    /// `InputKeyMode::play_map_key()` (`4k`, `5k`, ..., `14k`).
     #[serde(default)]
     pub play_mode: BTreeMap<String, PlayModeConfig>,
     /// `play` / `judge` / `lane` contain the editable mirror for this mode.
     /// Runtime-only so legacy callers can keep using the existing fields.
     #[serde(skip)]
-    pub active_play_mode: KeyMode,
+    pub active_play_mode: InputKeyMode,
+    /// Scoring follows the original chart even when the input layout changes.
+    #[serde(default)]
+    pub source_options: BTreeMap<String, SourceOptions>,
+    #[serde(skip, default = "default_source_mode")]
+    pub active_source_mode: SourceKeyMode,
     pub input: ProfileInputConfig,
     pub rival: RivalConfig,
     pub replay: ReplayConfig,
@@ -273,6 +280,7 @@ pub const fn default_select_exit_hold_ms() -> u32 {
 pub struct PlayDefaultsConfig {
     #[serde(default)]
     pub rule_mode: RuleMode,
+    /// Explicit checkbox choices, including any choice masked by the current primary.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_rules: Vec<AdditionalRule>,
     /// 最後に「プラグイン」モードで選んだ判定プラグインの id（`data/judges/<id>.wasm`）。
@@ -305,6 +313,9 @@ pub struct PlayDefaultsConfig {
     /// the chart unchanged and remain score-eligible.
     #[serde(default)]
     pub key_mode_conversion: KeyModeConversionConfig,
+    /// Event 356 remembers the DOUBLE MIRROR scratch setting even when conversion is off.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub double_mirror_auto_scratch: bool,
     /// beatoraja `sevenToNinePattern` (1..=6). OFF is represented by
     /// `key_mode_conversion = "Off"`, so this value always remembers the last
     /// active placement.
@@ -406,6 +417,8 @@ pub struct PlayDefaultsConfig {
     /// 採点は従来と同じ時点で閉じ、スコア・replay・IR 送信は変わらない。Practice は対象外。
     #[serde(default)]
     pub end_play_at_last_note: bool,
+    #[serde(default)]
+    pub assist_easy_equal_damage: bool,
     /// E1+E2 長押し強制終了までの時間(ms)。beatoraja 既定 1000ms。
     #[serde(default = "default_play_exit_hold_ms")]
     pub play_exit_hold_ms: u32,
@@ -415,6 +428,8 @@ pub struct PlayDefaultsConfig {
     pub show_ln_tail_cap: bool,
     #[serde(default)]
     pub show_hidden_notes: bool,
+    #[serde(default)]
+    pub show_replay_inputs: bool,
     #[serde(default)]
     pub hide_auto_scratch_notes: bool,
     #[serde(default)]
@@ -533,7 +548,7 @@ impl PlayDefaultsConfig {
         match selection {
             JudgeSelection::Builtin(mode) => {
                 self.active_judge_plugin = None;
-                self.set_primary_rule(mode);
+                self.rule_mode = mode;
             }
             JudgeSelection::Plugin(id) => self.active_judge_plugin = Some(id),
         }
@@ -548,16 +563,6 @@ impl PlayDefaultsConfig {
     /// プラグインモードを抜ける。「最後に選んだ」は残す。
     pub fn leave_plugin_mode(&mut self) {
         self.active_judge_plugin = None;
-    }
-
-    pub(crate) fn set_primary_rule(&mut self, next: RuleMode) {
-        let next_rule = AdditionalRule::Builtin(next);
-        if self.rule_mode != next && self.additional_rules.contains(&next_rule) {
-            let current = AdditionalRule::Builtin(self.rule_mode);
-            self.additional_rules.retain(|rule| *rule != next_rule && *rule != current);
-            self.additional_rules.push(current);
-        }
-        self.rule_mode = next;
     }
 
     /// 通常モードで主判定にするプラグイン。プラグインモード中は使わない（`active_judge_plugin` が先）。
@@ -654,25 +659,25 @@ impl KeyModeConversionConfig {
         }
     }
 
-    pub const fn applies_to(self, source: KeyMode) -> bool {
-        match self {
-            Self::Off => false,
-            Self::SpToDp => matches!(source, KeyMode::K5 | KeyMode::K7),
-            Self::SevenToNine | Self::SevenToSix | Self::SevenToEight => {
-                matches!(source, KeyMode::K7)
-            }
-        }
+    pub(crate) const fn resolve(
+        self,
+        source: SourceKeyMode,
+        rule: SevenToNineRuleMode,
+    ) -> Option<PlayKeyModes> {
+        let transformation = match self {
+            Self::Off => return None,
+            Self::SpToDp => KeyTransformation::SpToDp,
+            Self::SevenToNine => KeyTransformation::SevenToNine {
+                keep_seven_key_rules: matches!(rule, SevenToNineRuleMode::Keys7),
+            },
+            Self::SevenToSix => KeyTransformation::SevenToSix,
+            Self::SevenToEight => KeyTransformation::SevenToEight,
+        };
+        PlayKeyModes::try_new(source, transformation)
     }
 
-    pub const fn effective_key_mode(self, source: KeyMode) -> KeyMode {
-        match (self, source) {
-            (Self::SpToDp, KeyMode::K5) => KeyMode::K10,
-            (Self::SpToDp, KeyMode::K7) => KeyMode::K14,
-            (Self::SevenToNine, KeyMode::K7) => KeyMode::K9,
-            (Self::SevenToSix, KeyMode::K7) => KeyMode::K6,
-            (Self::SevenToEight, KeyMode::K7) => KeyMode::K8,
-            _ => source,
-        }
+    pub const fn applies_to(self, source: SourceKeyMode) -> bool {
+        self.resolve(source, SevenToNineRuleMode::Keys7).is_some()
     }
 
     pub const fn score_persistence_disabled(
@@ -1561,10 +1566,93 @@ pub const fn default_hispeed_transition_ms() -> u32 {
 /// HS変更時のアニメーション時間の上限。
 pub const HISPEED_TRANSITION_MS_MAX: u32 = 1000;
 
-/// Per-key-mode values corresponding to beatoraja/LR2orajaED `PlayConfig`.
-/// Global input latency and adjustment step sizes remain outside this type.
+fn default_source_mode() -> SourceKeyMode {
+    SourceKeyMode::K7
+}
+
+/// Keep source lookups allocation-free when rendering a mixed-mode song list.
+/// On disk the choices use the same list of rule names as play.additional_rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Vec<RuleMode>", into = "Vec<RuleMode>")]
+pub struct AdditionalRules([bool; RuleMode::ALL.len()]);
+
+impl AdditionalRules {
+    /// 判定プラグインは全モード共通なので、ここには入れない。
+    pub(super) fn from_choices(rules: &[AdditionalRule]) -> Self {
+        Self(RuleMode::ALL.map(|rule| rules.contains(&AdditionalRule::Builtin(rule))))
+    }
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = RuleMode> {
+        RuleMode::ALL.into_iter().zip(self.0).filter_map(|(rule, checked)| checked.then_some(rule))
+    }
+}
+
+impl From<Vec<RuleMode>> for AdditionalRules {
+    fn from(rules: Vec<RuleMode>) -> Self {
+        Self(RuleMode::ALL.map(|rule| rules.contains(&rule)))
+    }
+}
+
+impl From<AdditionalRules> for Vec<RuleMode> {
+    fn from(rules: AdditionalRules) -> Self {
+        rules.iter().collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceOptions {
+    pub rule_mode: RuleMode,
+    /// None denotes an older profile. An explicit empty list disables comparisons.
+    #[serde(default)]
+    pub additional_rules: Option<AdditionalRules>,
+    pub judge_algorithm: JudgeAlgorithmConfig,
+    pub ln_mode_policy: LnPolicySetting,
+    pub target: TargetOptionConfig,
+    pub gauge_auto_shift: GaugeAutoShiftConfig,
+    pub bottom_shiftable_gauge: BottomShiftableGaugeConfig,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ModeAdjustments {
+    pub classic_hispeed_step: f32,
+    pub floating_hispeed_step: f32,
+    pub hispeed_change_type: HispeedChangeTypeConfig,
+    pub hispeed_change_ratio: f32,
+    pub lane_cover_step: u32,
+    pub lane_cover_hold_delay_ms: u32,
+    pub lane_cover_hold_step: u32,
+    pub lane_cover_wheel_step: u32,
+}
+
+/// Timing and feedback follow the input layout, independently of the scoring algorithm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeJudgeConfig {
+    pub input_offset_us: i64,
+    pub visual_offset_auto_adjust: bool,
+    pub fast_slow_display_scope: FastSlowDisplayScope,
+    pub fast_slow_display_threshold_ms: u32,
+}
+
+impl From<&JudgeConfig> for ModeJudgeConfig {
+    fn from(judge: &JudgeConfig) -> Self {
+        Self {
+            input_offset_us: judge.input_offset_us,
+            visual_offset_auto_adjust: judge.visual_offset_auto_adjust,
+            fast_slow_display_scope: judge.fast_slow_display_scope,
+            fast_slow_display_threshold_ms: judge.fast_slow_display_threshold_ms,
+        }
+    }
+}
+
+/// Presentation and controls follow the actual input layout.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayModeConfig {
+    /// Older profiles already have lane settings but no per-mode steps.
+    #[serde(default)]
+    pub adjustments: Option<ModeAdjustments>,
+    /// Missing in profiles that only stored visual_offset_us per mode.
+    #[serde(default)]
+    pub judge: Option<ModeJudgeConfig>,
     #[serde(default = "default_mode_hispeed", rename = "classic_hispeed", alias = "hispeed")]
     pub hispeed: f32,
     #[serde(default = "default_base_hispeed")]
@@ -1604,6 +1692,8 @@ pub struct PlayModeConfig {
 impl Default for PlayModeConfig {
     fn default() -> Self {
         Self {
+            adjustments: None,
+            judge: None,
             hispeed: default_mode_hispeed(),
             base_hispeed: default_base_hispeed(),
             floating_policy: default_floating_policy(),
@@ -1624,6 +1714,10 @@ impl Default for PlayModeConfig {
 }
 
 impl PlayModeConfig {
+    pub fn judge_settings(&self, legacy: &JudgeConfig) -> ModeJudgeConfig {
+        self.judge.unwrap_or_else(|| legacy.into())
+    }
+
     pub const fn hispeed_config(&self) -> HispeedConfigPreset {
         HispeedConfigPreset::from_parts(self.base_hispeed, self.floating_policy)
     }
@@ -1829,6 +1923,8 @@ impl ProfileConfig {
             lane,
             play_mode,
             active_play_mode: _,
+            active_source_mode: _,
+            source_options,
             input,
             rival,
             replay,
@@ -1855,6 +1951,7 @@ impl ProfileConfig {
             && play.persisted_eq(&other.play)
             && *judge == other.judge
             && lane.persisted_eq(&other.lane)
+            && *source_options == other.source_options
             && play_mode_eq
             && input.persisted_eq(&other.input)
             && *rival == other.rival
@@ -1878,6 +1975,7 @@ impl PlayDefaultsConfig {
             additional_rules,
             ln_mode_policy,
             key_mode_conversion,
+            double_mirror_auto_scratch,
             seven_to_nine_pattern,
             seven_to_nine_type,
             seven_to_nine_rule_mode,
@@ -1911,9 +2009,11 @@ impl PlayDefaultsConfig {
             play_keysound_on_miss,
             h_random_threshold_bpm,
             end_play_at_last_note,
+            assist_easy_equal_damage,
             play_exit_hold_ms,
             show_ln_tail_cap,
             show_hidden_notes,
+            show_replay_inputs,
             hide_auto_scratch_notes,
             playback_seek_controls,
             pre_start_e3_quick_retry,
@@ -1931,6 +2031,7 @@ impl PlayDefaultsConfig {
             && *ir_judge_rule == other.ir_judge_rule
             && *ln_mode_policy == other.ln_mode_policy
             && *key_mode_conversion == other.key_mode_conversion
+            && *double_mirror_auto_scratch == other.double_mirror_auto_scratch
             && *seven_to_nine_pattern == other.seven_to_nine_pattern
             && *seven_to_nine_type == other.seven_to_nine_type
             && *seven_to_nine_rule_mode == other.seven_to_nine_rule_mode
@@ -1964,9 +2065,11 @@ impl PlayDefaultsConfig {
             && *play_keysound_on_miss == other.play_keysound_on_miss
             && *h_random_threshold_bpm == other.h_random_threshold_bpm
             && *end_play_at_last_note == other.end_play_at_last_note
+            && *assist_easy_equal_damage == other.assist_easy_equal_damage
             && *play_exit_hold_ms == other.play_exit_hold_ms
             && *show_ln_tail_cap == other.show_ln_tail_cap
             && *show_hidden_notes == other.show_hidden_notes
+            && *show_replay_inputs == other.show_replay_inputs
             && *hide_auto_scratch_notes == other.hide_auto_scratch_notes
             && *playback_seek_controls == other.playback_seek_controls
             && *pre_start_e3_quick_retry == other.pre_start_e3_quick_retry
@@ -2067,9 +2170,24 @@ impl LaneViewConfig {
     }
 }
 
+impl ModeAdjustments {
+    fn persisted_eq(&self, other: &Self) -> bool {
+        persisted_f32_eq(self.classic_hispeed_step, other.classic_hispeed_step)
+            && persisted_f32_eq(self.floating_hispeed_step, other.floating_hispeed_step)
+            && persisted_f32_eq(self.hispeed_change_ratio, other.hispeed_change_ratio)
+            && self.hispeed_change_type == other.hispeed_change_type
+            && self.lane_cover_step == other.lane_cover_step
+            && self.lane_cover_hold_delay_ms == other.lane_cover_hold_delay_ms
+            && self.lane_cover_hold_step == other.lane_cover_hold_step
+            && self.lane_cover_wheel_step == other.lane_cover_wheel_step
+    }
+}
+
 impl PlayModeConfig {
     fn persisted_eq(&self, other: &Self) -> bool {
         let Self {
+            adjustments,
+            judge,
             hispeed,
             base_hispeed,
             floating_policy,
@@ -2100,6 +2218,12 @@ impl PlayModeConfig {
             && *target_green_number == other.target_green_number
             && *constant_enabled == other.constant_enabled
             && *constant_fade_ms == other.constant_fade_ms
+            && match (adjustments, &other.adjustments) {
+                (Some(a), Some(b)) => a.persisted_eq(b),
+                (None, None) => true,
+                _ => false,
+            }
+            && *judge == other.judge
             && *visual_offset_us == other.visual_offset_us
     }
 }

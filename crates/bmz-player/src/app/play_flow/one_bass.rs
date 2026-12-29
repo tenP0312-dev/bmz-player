@@ -10,6 +10,7 @@ use crate::random_option_seed::RandomOptionSeed;
 use crate::screens::play_session::{
     OneBassBase, OneBassSide, one_bass_seed, pressed_target, seed_permutation, supports_key_mode,
 };
+use bmz_core::key_mode::{InputKeyMode, PlayKeyModes, SourceKeyMode};
 use std::collections::HashSet;
 
 /// Facts from the app that decide whether one-bass may act for this launch.
@@ -18,7 +19,8 @@ pub(super) struct OneBassGate {
     /// `play.one_bass_input`.
     pub(super) enabled: bool,
     /// Source key mode of the chart (before any key-count conversion).
-    pub(super) key_mode: KeyMode,
+    /// 判定ルールに応じて読み直した後の鍵盤数。
+    pub(super) key_mode: SourceKeyMode,
     /// A normal play launch; Practice configuration is not one.
     pub(super) plain_launch: bool,
     /// A course / dan / RANDOM MIX is running.
@@ -37,7 +39,7 @@ impl OneBassGate {
             && !self.in_course
             && !self.random_trainer
             && !self.cli_layout
-            && supports_key_mode(self.key_mode)
+            && supports_key_mode(self.key_mode.raw())
             && options.session_mode == SessionMode::Normal
             && !options.autoplay
             && options.replay_player.is_none()
@@ -161,7 +163,7 @@ pub(super) fn plan_one_bass(
         return Vec::new();
     }
     let lanes = one_bass_pressed_lanes(pressed, input);
-    apply_one_bass(options, gate.key_mode, &lanes, entropy)
+    apply_one_bass(options, gate.key_mode.raw(), &lanes, entropy)
 }
 
 /// Whether to read the input now. Called each frame at the end of the decide screen;
@@ -179,7 +181,7 @@ impl WinitApp {
     pub(super) fn one_bass_gate(&self, chart_id: i64, plain_launch: bool) -> OneBassGate {
         OneBassGate {
             enabled: self.boot.profile_config.play.one_bass_input,
-            key_mode: self.key_mode_for_chart(chart_id),
+            key_mode: self.chart_modes_for_start(chart_id, None).1,
             plain_launch,
             in_course: self.play.active_course.is_some(),
             random_trainer: self.select.random_trainer.is_enabled(),
@@ -188,7 +190,7 @@ impl WinitApp {
     }
 
     /// The input layout the play screen will use, built before the play scene exists.
-    fn one_bass_play_input(&self, key_mode: KeyMode) -> PlayOptionInput {
+    fn one_bass_play_input(&self, key_mode: InputKeyMode) -> PlayOptionInput {
         let slots = crate::input::gamepad::GamepadSlotMap::from_device_ids(
             resolve_gamepad_runtime_slots(&self.boot.app_config.input, self.gamepad.as_ref()),
         );
@@ -218,7 +220,7 @@ impl WinitApp {
         if !gate.enabled || !gate.allows(&options) {
             return false;
         }
-        let input = self.one_bass_play_input(gate.key_mode);
+        let input = self.one_bass_play_input(PlayKeyModes::native(gate.key_mode).input());
         let mut entropy = || crate::random_option_seed::RandomOptionSeeds::fresh(false).p1;
         let applied = plan_one_bass(
             &gate,

@@ -160,7 +160,7 @@ pub trait SkinDocumentRenderExt {
     fn note_lane_area(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         enabled_options: &[i32],
     ) -> Option<Rect>;
 
@@ -529,7 +529,7 @@ pub(super) trait SkinDocumentRenderInternal {
     fn note_image_render_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
         sources: &HashMap<String, SkinDocumentTexture>,
     ) -> Option<SkinRenderItem>;
@@ -537,7 +537,7 @@ pub(super) trait SkinDocumentRenderInternal {
     fn note_processed_render_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
         sources: &HashMap<String, SkinDocumentTexture>,
     ) -> Option<SkinRenderItem>;
@@ -545,7 +545,7 @@ pub(super) trait SkinDocumentRenderInternal {
     fn note_ln_start_render_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
         mode: LongNoteMode,
         sources: &HashMap<String, SkinDocumentTexture>,
@@ -554,7 +554,7 @@ pub(super) trait SkinDocumentRenderInternal {
     fn note_ln_end_render_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
         mode: LongNoteMode,
         sources: &HashMap<String, SkinDocumentTexture>,
@@ -594,7 +594,7 @@ pub(super) trait SkinDocumentRenderInternal {
     fn note_long_body_render_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
         mode: LongNoteMode,
         state: LongBodyState,
@@ -605,12 +605,12 @@ pub(super) trait SkinDocumentRenderInternal {
     fn note_mine_render_item(
         &self,
         lane: Lane,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         rect: Rect,
         sources: &HashMap<String, SkinDocumentTexture>,
     ) -> Option<SkinRenderItem>;
 
-    fn note_height_for_lane(&self, lane: Lane, key_mode: KeyMode) -> Option<f32>;
+    fn note_height_for_lane(&self, lane: Lane, key_mode: LayoutKeyMode) -> Option<f32>;
 
     fn note_part_sprite(
         &self,
@@ -630,7 +630,7 @@ pub(super) trait SkinDocumentRenderInternal {
     fn note_group_render_items(
         &self,
         note_y: f32,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         state: &SkinDrawState,
         sources: &HashMap<String, SkinDocumentTexture>,
     ) -> Vec<SkinRenderItem>;
@@ -639,16 +639,12 @@ pub(super) trait SkinDocumentRenderInternal {
         &self,
         destinations: &[SkinDestinationDef],
         note_y: f32,
-        key_mode: KeyMode,
+        key_mode: LayoutKeyMode,
         state: &SkinDrawState,
         sources: &HashMap<String, SkinDocumentTexture>,
     ) -> Vec<SkinRenderItem>;
 
-    fn notes_destination_offset(&self, state: &SkinDrawState) -> SkinOffsetValue;
-
-    fn apply_notes_offset_to_rect(&self, rect: Rect, state: &SkinDrawState) -> Rect;
-
-    fn apply_notes_offset_to_long_body_rect(&self, rect: Rect, state: &SkinDrawState) -> Rect;
+    fn notes_destination_offset(&self, state: &SkinDrawState) -> NoteOffset;
 
     fn gauge_render_items(
         &self,

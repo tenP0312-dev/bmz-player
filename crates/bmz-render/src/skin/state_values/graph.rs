@@ -6,19 +6,14 @@ pub(super) fn graph_value(graph_type: i32, state: &SkinDrawState) -> f32 {
         101 => state.play_progress, // BARGRAPH_MUSIC_PROGRESS: elapsed / total playtime
         102 => state.resource_load_progress, // BARGRAPH_LOAD_PROGRESS
         SKIN_REF_BMZ_EXIT_HOLD_PERCENT => state.exit_hold.progress(),
-        110 => {
-            // BARGRAPH_SCORERATE: ex_score / max_ex_score
-            let max = (state.total_notes * 2) as f32;
-            if max > 0.0 { state.ex_score as f32 / max } else { 0.0 }
-        }
+        // The displayed score is relative to the full chart, including during Play.
+        110 | 147 => score_rate(state.ex_score, select_or_total_notes(state)),
         111 => current_score_rate_value(state),
-        // BARGRAPH_RATE_PGREAT..RATE_EXSCORE: judge count / past_notes (or total_notes).
-        // Select shows the selected score over the selected chart's notes.
-        140 => judge_rate(state.judge_counts.pgreat, judge_rate_notes(state)),
-        141 => judge_rate(state.judge_counts.great, judge_rate_notes(state)),
-        142 => judge_rate(state.judge_counts.good, judge_rate_notes(state)),
-        143 => judge_rate(state.judge_counts.bad, judge_rate_notes(state)),
-        144 => judge_rate(state.judge_counts.poor, judge_rate_notes(state)),
+        140 => judge_rate(state.judge_counts.pgreat, select_or_total_notes(state)),
+        141 => judge_rate(state.judge_counts.great, select_or_total_notes(state)),
+        142 => judge_rate(state.judge_counts.good, select_or_total_notes(state)),
+        143 => judge_rate(state.judge_counts.bad, select_or_total_notes(state)),
+        144 => judge_rate(state.judge_counts.poor, select_or_total_notes(state)),
         145 => judge_rate(state.max_combo, select_or_total_notes(state)),
         146 => {
             // BARGRAPH_RATE_SCORE: (pgreat + great*0.5) / total_notes
@@ -29,53 +24,16 @@ pub(super) fn graph_value(graph_type: i32, state: &SkinDrawState) -> f32 {
                 0.0
             }
         }
-        147 => {
-            // BARGRAPH_RATE_EXSCORE: ex_score so far / (past_notes * 2)
-            let notes = if state.select_screen {
-                state.select_total_notes.max(state.total_notes)
-            } else {
-                state.past_notes
-            };
-            let max = (notes * 2) as f32;
-            if max > 0.0 { state.ex_score as f32 / max } else { 0.0 }
-        }
-        // BARGRAPH_BESTSCORERATE_NOW (112): best score at current progress / max_ex_score.
-        // When a beatoraja ghost is available, use its per-note progression instead of a
-        // linear projection from the final best score.
-        112 => {
-            let max = (state.total_notes * 2) as f32;
-            if max > 0.0 {
-                projected_best_score_at_progress(state).unwrap_or(0) as f32 / max
-            } else {
-                0.0
-            }
-        }
-        // BARGRAPH_BESTSCORERATE (113): best_ex_score / (total_notes * 2)
-        113 => {
-            let max = (state.total_notes * 2) as f32;
-            if max > 0.0 { result_mybest_ex_score(state).unwrap_or(0) as f32 / max } else { 0.0 }
-        }
-        // BARGRAPH_TARGETSCORERATE_NOW (114): the target's EX score at the current note
-        // (integer floor of final * played / notes, spec 10.2) / (total_notes * 2).
-        114 => {
-            let max = (state.total_notes * 2) as f32;
-            if max > 0.0 {
-                projected_score_at_progress(state.target_ex_score.unwrap_or(0), state) as f32 / max
-            } else {
-                0.0
-            }
-        }
-        // BARGRAPH_TARGETSCORERATE (115): target_ex_score / (total_notes * 2)
-        115 => {
-            let max = (state.total_notes * 2) as f32;
-            if max > 0.0 { state.target_ex_score.unwrap_or(0) as f32 / max } else { 0.0 }
-        }
+        // Project the integer EX first, just like the score difference numbers.
+        112 => score_rate(projected_best_score_at_progress(state).unwrap_or(0), state.total_notes),
+        113 => score_rate(result_mybest_ex_score(state).unwrap_or(0), state.total_notes),
+        114 => score_rate(
+            projected_score_at_progress(state.target_ex_score.unwrap_or(0), state),
+            state.total_notes,
+        ),
+        115 => score_rate(state.target_ex_score.unwrap_or(0), state.total_notes),
         -1 => (state.select_clear_index as f32 / 10.0).clamp(0.0, 1.0),
-        -2 => {
-            let total_notes = state.select_total_notes.max(state.total_notes);
-            let max = (total_notes * 2) as f32;
-            if max > 0.0 { state.ex_score as f32 / max } else { 0.0 }
-        }
+        -2 => score_rate(state.ex_score, state.select_total_notes.max(state.total_notes)),
         // BARGRAPH_LEVEL (103): the selected chart's level over the maximum level (10), not
         // clamped to 1 (spec 10.1).
         103 => select_level_rate(state, None),
@@ -86,6 +44,9 @@ pub(super) fn graph_value(graph_type: i32, state: &SkinDrawState) -> f32 {
             .map_or(0.0, |level| {
                 (level.max(0) as f32 / lr2_level_bar_limit(state) as f32).clamp(0.0, 1.0)
             }),
+        10..=16 | 20..=25 if state.select_screen => {
+            mixer::slider(&state.mixer, graph_type).unwrap_or_default()
+        }
         17 => state.select_master_volume.clamp(0.0, 1.0),
         18 => state.select_key_volume.clamp(0.0, 1.0),
         19 => state.select_bgm_volume.clamp(0.0, 1.0),
@@ -209,10 +170,6 @@ fn select_or_total_notes(state: &SkinDrawState) -> u32 {
     }
 }
 
-fn judge_rate_notes(state: &SkinDrawState) -> u32 {
-    if state.select_screen { select_or_total_notes(state) } else { state.past_notes }
-}
-
 pub(super) fn judge_rate(count: u32, total: u32) -> f32 {
     if total > 0 { count as f32 / total as f32 } else { 0.0 }
 }
@@ -226,6 +183,7 @@ pub(super) fn skin_slider_progress(slider: &SkinSliderDef, state: &SkinDrawState
     }
     if !slider.value_expr.trim().is_empty()
         && let Some(progress) = skin_builtin_value_f32(&slider.value_expr, state)
+            .or_else(|| skin_state_float_expr(&slider.value_expr, state))
     {
         return Some(progress.clamp(0.0, 1.0));
     }
@@ -259,11 +217,13 @@ pub(super) fn skin_slider_progress_by_type(slider_type: i32, state: &SkinDrawSta
         // LR2 embedded skin settings list scroll.
         7 if state.select_screen => Some(state.lr2_skin_scroll.clamp(0.0, 1.0)),
         8 => Some(ir_ranking_scroll_progress(state)),
+        10..=16 | 20..=25 if state.select_screen => mixer::slider(&state.mixer, slider_type),
         17 => Some(state.select_master_volume.clamp(0.0, 1.0)),
         18 => Some(state.select_key_volume.clamp(0.0, 1.0)),
         19 => Some(state.select_bgm_volume.clamp(0.0, 1.0)),
         // LR2 pitch slider: FREQ -12..=12 semitones over the travel.
         26 => Some(lr2_pitch_slider_progress(state.freq_semitones)),
+        110..=115 | 140..=145 | 147 => Some(graph_value(slider_type, state).clamp(0.0, 1.0)),
         _ => None,
     }
 }

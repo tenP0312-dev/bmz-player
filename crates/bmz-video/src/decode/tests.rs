@@ -383,6 +383,46 @@ fn export_yuv420_uses_the_same_frame_times_after_restart() {
 }
 
 #[test]
+fn channel_catch_up_publishes_the_same_final_picture_as_full_decode() {
+    bmz_ffmpeg::ensure_init().unwrap();
+    let decode = |target_us| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/export-restart.m1v");
+        let (sender, receiver) = sync_channel(2);
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let worker = std::thread::spawn(move || {
+            decode_video_restartable(
+                &path,
+                sender,
+                worker_stop,
+                Arc::new(ChannelDecodeState::default()),
+                Arc::new(AtomicI64::new(target_us)),
+            )
+        });
+        let mut frames = Vec::new();
+        loop {
+            worker.thread().unpark();
+            let message = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+            let Some(frame) = message.frame else { break };
+            frames.push((frame.pts_us, frame.pixels));
+        }
+        stop.store(true, Ordering::Release);
+        worker.thread().unpark();
+        worker.join().unwrap().unwrap();
+        frames
+    };
+
+    // MPEG-1 delays the final picture until the decoder is flushed.
+    let all = decode(0);
+    assert_eq!(all.len(), 16);
+    assert_ne!(all[14].1, all[15].1);
+    let caught_up = decode(1_000_000);
+    assert_eq!(caught_up.len(), 2);
+    assert_eq!(caught_up[0], all[0]);
+    assert_eq!(caught_up[1], all[15]);
+}
+
+#[test]
 fn channel_catch_up_preserves_latest_skipped_frame_for_eof() {
     let mut catch_up = ChannelFrameCatchUp::default();
 
@@ -564,6 +604,45 @@ fn offline_selection_waits_for_a_future_frame_instead_of_reusing_stale_data() {
 }
 
 #[test]
+fn channel_restart_preserves_failure_but_allows_rewinding_eof() {
+    for eof in [true, false] {
+        let (sender, mut decoder) = decoder_with_channel([]);
+        if eof {
+            sender.send(ChannelMessage { generation: 0, frame: None }).unwrap();
+        } else {
+            drop(sender);
+        }
+        assert_eq!(decoder.poll_frame(10).unwrap().pts_us, 0);
+        assert!(decoder.is_finished());
+        decoder.restart_at(1234);
+        assert_eq!(decoder.has_failed(), !eof);
+        assert_eq!(decoder.is_finished(), !eof);
+        decoder.restart();
+        assert_eq!(decoder.has_failed(), !eof);
+    }
+}
+
+#[test]
+fn channel_restart_detects_a_disconnect_before_the_next_poll() {
+    for queued in [false, true] {
+        let (sender, mut decoder) = decoder_with_channel([]);
+        assert!(decoder.poll_frame(0).is_some());
+        assert!(!decoder.is_finished());
+        if queued {
+            sender.send(queued_frame(0, 10)).unwrap();
+        }
+        drop(sender);
+
+        decoder.restart_at(1234);
+        assert!(decoder.has_failed());
+        assert!(decoder.is_finished());
+        assert_eq!(decoder.channel_decode.generation(), 0);
+        assert!(decoder.poll_frame(1234).is_none());
+        assert!(decoder.frame_at_blocking(1234).is_err());
+    }
+}
+
+#[test]
 fn live_channel_distinguishes_eof_from_failure_after_the_last_picture() {
     for eof in [true, false] {
         let (sender, mut decoder) = decoder_with_channel([]);
@@ -720,7 +799,10 @@ fn polling_does_not_replace_the_requested_channel_restart_position() {
 #[test]
 fn previous_channel_generation_cannot_finish_a_restart() {
     let (sender, mut decoder) = decoder_with_channel([]);
+    // A queued EOF belongs to the previous pass. Its worker is still alive.
+    sender.send(ChannelMessage { generation: 0, frame: None }).unwrap();
     decoder.restart();
+    assert!(!decoder.is_finished());
     sender.send(ChannelMessage { generation: 0, frame: None }).unwrap();
 
     assert!(decoder.poll_frame(0).is_none());

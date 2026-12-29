@@ -54,7 +54,7 @@ fn charge_end_miss_is_silent_with_or_without_a_captured_head() {
 fn scratch_hold(lane: Lane, mode: LongNoteMode) -> PlayableChart {
     let mut chart = chart_with_hcn_long_note();
     if lane == Lane::Scratch2 {
-        chart.metadata.key_mode = KeyMode::K14;
+        chart.metadata.key_modes = bmz_core::key_mode::PlayKeyModes::from_import(KeyMode::K14);
     }
     let notes = std::mem::take(&mut chart.lane_notes[Lane::Key1.index()]);
     chart.lane_notes[lane.index()] = notes
@@ -68,6 +68,155 @@ fn scratch_hold(lane: Lane, mode: LongNoteMode) -> PlayableChart {
     chart.long_notes[0].mode = Some(mode);
     chart.end_time = TimeUs(2_000_000);
     chart
+}
+
+#[test]
+fn skin_press_judgements_include_a_bss_reverse_even_outside_the_bad_window() {
+    for lane in [Lane::Scratch, Lane::Scratch2] {
+        for mode in [LongNoteMode::Cn, LongNoteMode::Hcn] {
+            for (time, expected) in [(100_000, Judge::Poor), (1_000_000, Judge::PGreat)] {
+                let mut session = session_with_autoplay(scratch_hold(lane, mode));
+                session.autoplay = None;
+                let head = InputEvent {
+                    lane,
+                    scratch_direction: Some(ScratchDirection::Up),
+                    ..human_press(TimeUs(0))
+                };
+                process_session_input(&mut session, head);
+                let reverse = InputEvent {
+                    time: TimeUs(time),
+                    scratch_direction: Some(ScratchDirection::Down),
+                    ..head
+                };
+                let index = session.pending_skin_events.len();
+                let events = process_session_input(&mut session, reverse);
+                let tail = events.iter().find(|event| event.note_id == Some(NoteId(2))).unwrap();
+                assert_eq!(tail.judge, expected);
+                assert_eq!(session.score.ex_score(), if expected == Judge::Poor { 2 } else { 4 });
+                let event = &session.pending_skin_events[index];
+                assert_eq!(event.kind, SkinRuntimeEventKind::Input(reverse));
+                assert_eq!(event.press_judgement, Some((expected, tail.side)), "{lane:?} {mode:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn skin_press_judgements_exclude_display_only_bss_grades() {
+    let lane = Lane::Scratch2;
+    let mut session = session_with_autoplay(scratch_hold(lane, LongNoteMode::Cn));
+    session.autoplay = None;
+    session.display_only_lane_mask[lane.index()] = true;
+    for (time, direction) in [(0, ScratchDirection::Up), (100_000, ScratchDirection::Down)] {
+        let input =
+            InputEvent { lane, scratch_direction: Some(direction), ..human_press(TimeUs(time)) };
+        let events = process_session_input(&mut session, input);
+        assert_eq!(events.len(), 1);
+        assert!(!events[0].affects_score);
+    }
+    assert_eq!(session.score.ex_score(), 0);
+    assert!(session.pending_skin_events.iter().all(|event| event.press_judgement.is_none()));
+}
+
+#[test]
+fn skin_press_judgements_exclude_an_automatic_hln_end_at_the_same_time() {
+    let mut session = session_with_autoplay(chart(LongNoteMode::Hln));
+    session.autoplay = None;
+    process_session_input(&mut session, human_press(TimeUs(0)));
+    let index = session.pending_skin_events.len();
+    let events = process_session_input(&mut session, human_press(TimeUs(1_000_000)));
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].judge, Judge::PGreat);
+    assert_eq!(session.score.ex_score(), 2);
+    assert_eq!(session.pending_skin_events[index].press_judgement, None);
+}
+
+#[test]
+fn charge_end_judgements_do_not_feed_visual_offset_auto_adjust() {
+    let press = human_press(TimeUs(2_000));
+    let release = human_release(TimeUs(1_008_000));
+    let scratch_press =
+        InputEvent { lane: Lane::Scratch, scratch_direction: Some(ScratchDirection::Up), ..press };
+    let scratch_reverse = InputEvent {
+        time: release.time,
+        scratch_direction: Some(ScratchDirection::Down),
+        ..scratch_press
+    };
+
+    for mode in [LongNoteMode::Cn, LongNoteMode::Hcn] {
+        for (chart, head, tail) in [
+            (chart(mode), press, release),
+            (scratch_hold(Lane::Scratch, mode), scratch_press, scratch_reverse),
+        ] {
+            let mut session = session_with_autoplay(chart);
+            session.autoplay = None;
+            session.input_offset_auto_adjust = Some(InputOffsetAutoAdjustState::default());
+
+            session.conditional.pending_inputs.push(head);
+            session.audio_clock.pause_at(head.time);
+            process_human_inputs(&mut session);
+            let head_sample = Some(InputOffsetAutoAdjustState { sum_delta_us: 2_000, count: 1 });
+            assert_eq!(session.input_offset_auto_adjust, head_sample, "{mode:?} {head:?}");
+
+            session.conditional.pending_inputs.push(tail);
+            session.audio_clock.pause_at(tail.time);
+            let events = process_human_inputs(&mut session);
+            assert!(
+                events.iter().any(|event| {
+                    event.note_id == Some(NoteId(2)) && event.judge == Judge::PGreat
+                })
+            );
+            assert_eq!(session.score.ex_score(), 4);
+            assert_eq!(session.input_offset_auto_adjust, head_sample, "{mode:?} {tail:?}");
+        }
+    }
+}
+
+#[test]
+fn ln_and_hln_auto_adjust_samples_the_press_once_for_each_rule() {
+    for rule in [RuleMode::Beatoraja, RuleMode::Lr2Oraja, RuleMode::Dx] {
+        for mode in [LongNoteMode::Ln, LongNoteMode::Hln] {
+            for head_error in [-2_000, 2_000] {
+                for early_release_by in [0, 1_000, 10_000] {
+                    let mut chart = chart(mode);
+                    let start = TimeUs(10_000);
+                    let end = chart.long_notes[0].end_time;
+                    chart.long_notes[0].start_time = start;
+                    chart.lane_notes[Lane::Key1.index()][0].time = start;
+                    let mut session = session_with_autoplay(chart);
+                    session.autoplay = None;
+                    session.rule_mode = rule;
+                    session.judge =
+                        JudgeEngine::new_with_rule_mode(session.base_judge_window, rule)
+                            .with_chart_index(session.chart.clone());
+                    session.input_offset_auto_adjust = Some(InputOffsetAutoAdjustState::default());
+
+                    let press = human_press(TimeUs(start.0 + head_error));
+                    process_session_input(&mut session, press);
+                    let expected =
+                        Some(InputOffsetAutoAdjustState { sum_delta_us: head_error, count: 1 });
+                    assert_eq!(session.score.past_notes, 0);
+                    assert_eq!(session.input_offset_auto_adjust, expected, "{rule:?} {mode:?}");
+
+                    if early_release_by > 0 {
+                        let release = human_release(TimeUs(end.0 - early_release_by));
+                        process_session_input(&mut session, release);
+                        assert_eq!(session.input_offset_auto_adjust, expected, "{rule:?} {mode:?}");
+                    }
+
+                    let after_end = TimeUs(end.0 + 1_000);
+                    let unrelated_press = InputEvent { lane: Lane::Key2, ..human_press(after_end) };
+                    let events = process_session_input(&mut session, unrelated_press);
+                    if mode == LongNoteMode::Hln && early_release_by == 0 {
+                        assert!(events.iter().any(|event| event.affects_score));
+                    }
+                    process_misses(&mut session, after_end);
+                    assert_eq!(session.score.past_notes, 1, "{rule:?} {mode:?}");
+                    assert_eq!(session.input_offset_auto_adjust, expected, "{rule:?} {mode:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -132,7 +281,7 @@ fn autoplay_scratch_hold_keeps_an_overlapping_hln_pressed_until_its_own_tail() {
     let split = TimeUs(250_000);
     let end = TimeUs(1_500_000);
     let first = auto.poll_until(&chart, split)[0].scratch_direction;
-    auto.resume_at(&chart, split);
+    auto.rebind_chart(&chart, &chart);
     let edges = auto.poll_until(&chart, end);
     assert_eq!(edges[1].scratch_direction, first);
     assert_eq!(edges[2].scratch_direction, edges[0].scratch_direction);

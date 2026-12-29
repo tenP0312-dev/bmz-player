@@ -68,6 +68,8 @@ pub struct CourseResultSummary {
     pub course_id: i64,
     pub course_score_id: Option<i64>,
     pub course_played_at: Option<i64>,
+    /// IR eligibility uses the setting at launch, before score-key normalization.
+    pub(crate) ln_policy_setting: LnPolicySetting,
     pub ln_policy: LnScorePolicy,
     pub rule_mode: RuleMode,
     pub title: String,
@@ -125,6 +127,24 @@ pub struct CourseResultSummary {
 pub struct TrophyResult {
     pub name: String,
     pub achieved: bool,
+}
+
+impl CourseResultSummary {
+    /// A course can start with a DP stage on which the selected BATTLE has no effect.
+    pub(crate) fn battle_option(&self) -> crate::select_options::DoubleOption {
+        self.entry_arranges
+            .iter()
+            .map(|stage| stage.double_option)
+            .find(|option| option.is_battle())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn freq_semitones(&self) -> Option<i8> {
+        let (first, rest) = self.entry_arranges.split_first()?;
+        rest.iter()
+            .all(|stage| stage.freq_semitones == first.freq_semitones)
+            .then_some(first.freq_semitones)
+    }
 }
 
 impl ActiveCourseSession {
@@ -295,6 +315,7 @@ impl ActiveCourseSession {
             course_id: self.course_id,
             course_score_id: None,
             course_played_at: None,
+            ln_policy_setting: self.ln_policy_setting,
             ln_policy: self.ln_policy,
             rule_mode: self.rule_mode,
             title: self.definition.title,
@@ -525,6 +546,7 @@ mod tests {
                                 device_type: bmz_core::input::InputDeviceKind::Keyboard,
                             },
                             &make_result_chart(total_notes),
+                            75,
                         ),
                         gauge_carry: Vec::new(),
                         course_combo,
@@ -542,7 +564,6 @@ mod tests {
                         saved_best_score: None,
                         ir_backing: None,
                         plugin_record: None,
-                        bokutachi_dan_stage: None,
                     },
                 }
             })
@@ -588,54 +609,10 @@ mod tests {
     }
 
     #[test]
-    fn bokutachi_dan_capture_keeps_played_order_and_rejects_incomplete_or_changed_courses() {
-        use crate::ir::bokutachi::dan;
-        let mut course = make_session(7, vec![(ScoreState::default(), 100); 4]);
-        course.rule_mode = RuleMode::Lr2Oraja;
-        for (i, entry) in course.entry_results.iter_mut().enumerate() {
-            let evidence = dan::tests::stage(i, bmz_core::lane::KeyMode::K7);
-            course.definition.entries[i].md5 = Some(evidence.chart_md5.clone());
-            course.definition.entries[i].sha256 = Some(evidence.chart_sha256.clone());
-            entry.finished.result.gauge_type = GaugeType::Class;
-            entry.finished.result.clear_type = ClearType::Normal;
-            entry.finished.bokutachi_dan_stage = Some(evidence);
-        }
-        let frozen = serde_json::to_value(dan::capture(&course).unwrap()).unwrap();
-        for i in 0..4 {
-            assert_eq!(frozen["stages"][i]["chart_md5"], format!("{:032x}", i + 1));
-        }
-        let mut changed = course.clone();
-        changed.definition.entries.swap(0, 1);
-        assert!(dan::capture(&changed).is_err());
-        changed = course.clone();
-        changed.definition.entries[0].md5 = Some("ff".repeat(16));
-        assert!(dan::capture(&changed).is_err());
-        changed = course.clone();
-        changed.entry_results[1].finished.bokutachi_dan_stage.as_mut().unwrap().completed = false;
-        assert_eq!(changed.entry_results.len(), 4);
-        assert!(changed.clone().into_result().course_clear);
-        assert!(
-            dan::capture(&changed).is_err(),
-            "played count and course_clear alone cannot prove completion"
-        );
-        for count in [0, 1, 3, 5] {
-            changed = course.clone();
-            changed.definition.entries.resize(count, course.definition.entries[0].clone());
-            assert!(dan::capture(&changed).is_err());
-        }
-        changed = course.clone();
-        changed.entry_results.pop();
-        assert!(dan::capture(&changed).is_err());
-        changed = course;
-        changed.entry_results[2].finished.bokutachi_dan_stage = None;
-        assert!(dan::capture(&changed).is_err());
-        assert_eq!(frozen["stages"][0]["chart_md5"], format!("{:032x}", 1));
-    }
-
-    #[test]
     fn into_result_aggregates_scores() {
         let mut session =
             make_session(1, vec![(make_score(100, 0), 100), (make_score(100, 0), 100)]);
+        session.ln_policy_setting = LnPolicySetting::AutoCn;
         session.ln_policy = LnScorePolicy::ForceCn;
         session.entry_results[0].finished.course_max_combo = 100;
         session.entry_results[1].finished.course_max_combo = 200;
@@ -646,6 +623,7 @@ mod tests {
         assert_eq!(result.course_max_combo, 200);
         assert_eq!(result.judge_counts.pgreat, 200);
         assert_eq!(result.bp, 0);
+        assert_eq!(result.ln_policy_setting, LnPolicySetting::AutoCn);
         assert_eq!(result.ln_policy, LnScorePolicy::ForceCn);
         assert_eq!(result.course_ln_mode, Some(bmz_chart::model::LongNoteMode::Ln));
     }
@@ -743,6 +721,32 @@ mod tests {
         assert!(result.course_clear);
     }
 
+    #[test]
+    fn course_battle_bucket_uses_played_stages_including_a_failed_stage() {
+        use crate::select_options::DoubleOption;
+        let mut attempt = make_partial_session(
+            3,
+            vec![
+                (make_score(100, 0), 100, ClearType::Normal),
+                (make_score(40, 0), 100, ClearType::Failed),
+            ],
+        );
+        attempt.entry_results[1].finished.applied_arrange.double_option = DoubleOption::Battle;
+        assert_eq!(attempt.into_result().battle_option(), DoubleOption::Battle);
+    }
+
+    #[test]
+    fn course_result_freq_requires_agreement_between_played_stages() {
+        let played = || vec![(make_score(100, 0), 100, ClearType::Normal); 2];
+        for (rates, expected) in [([7, 7], Some(7)), ([0, 0], Some(0)), ([7, 3], None)] {
+            let mut attempt = make_partial_session(3, played());
+            for (stage, rate) in attempt.entry_results.iter_mut().zip(rates) {
+                stage.finished.applied_arrange.freq_semitones = rate;
+            }
+            assert_eq!(attempt.into_result().freq_semitones(), expected);
+        }
+    }
+
     /// Build a session of `entry_count` entries, but only fill `played` of them
     /// with results.  Used to simulate a course that was aborted by a Failed.
     fn make_partial_session(
@@ -784,6 +788,7 @@ mod tests {
                     &result,
                     &stored,
                     &make_result_chart(total_notes),
+                    75,
                 );
                 CourseEntryResult {
                     chart_id: i as i64 + 1,
@@ -812,7 +817,6 @@ mod tests {
                         saved_best_score: None,
                         ir_backing: None,
                         plugin_record: None,
-                        bokutachi_dan_stage: None,
                     },
                 }
             })

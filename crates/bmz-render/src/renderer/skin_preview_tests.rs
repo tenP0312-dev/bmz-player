@@ -149,3 +149,34 @@ fn preview_draws_deferred_images_apart_from_the_real_ones() {
     assert!(!resident(&renderer, id) && resident(&renderer, real));
     assert_eq!(renderer.skin_preview_gpu_bytes(), 0);
 }
+
+/// Workers copy through their own staging buffer, whose rows are padded.
+#[test]
+#[ignore = "requires a GPU"]
+fn textures_uploaded_by_a_worker_keep_every_pixel_when_rows_are_padded() {
+    const SIDE: u32 = 37;
+    let mut renderer = Renderer::default();
+    renderer.attach_offscreen(SurfaceSize { width: SIDE, height: SIDE }).unwrap();
+    let pixels: Vec<u8> = (0..SIDE * SIDE)
+        .flat_map(|i| [(i % SIDE) as u8 * 6, (i / SIDE) as u8 * 6, (i % 251) as u8, 255])
+        .collect();
+    let uploader = renderer.gpu_uploader().unwrap();
+    let source = pixels.clone();
+    let prepared =
+        thread::spawn(move || uploader.upload(SIDE, SIDE, &source).unwrap()).join().unwrap();
+    assert!(renderer.insert_prepared_texture(TextureId(900), prepared));
+    renderer.last_plan = Some(DrawPlan {
+        clear: Color::rgb(0.0, 0.0, 0.0),
+        commands: vec![DrawCommand::Image {
+            rect: Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+            uv: crate::plan::UvRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+            texture: TextureId(900),
+            tint: Color::rgb(1.0, 1.0, 1.0),
+            blend: BlendMode::Normal,
+            source_size: None,
+            sampling: crate::plan::ImageSampling::Nearest,
+        }],
+    });
+    renderer.render_last_plan().unwrap();
+    assert_eq!(renderer.read_offscreen_rgba().unwrap(), pixels);
+}

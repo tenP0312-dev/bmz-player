@@ -76,7 +76,7 @@ fn build_profile_settings_part(
         build_profile_system_sound_section(ui, &mut section);
         build_profile_select_input_section(ui, &mut section);
         build_profile_analog_scratch_section(ui, &mut section);
-        build_profile_lane_cover_control_section(ui, &mut section);
+        with_edited_mode(ui, &mut section, false, build_profile_lane_cover_control_section);
         build_profile_chatter_section(ui, &mut section);
         build_profile_ir_section(ui, &mut section);
         build_profile_ui_section(ui, &mut section);
@@ -97,11 +97,13 @@ fn build_profile_settings_part(
         );
         profile_action = manager_action;
         build_profile_volume_section(ui, &mut section);
-        build_profile_play_options_section(ui, &mut section);
-        build_profile_judge_section(ui, app_paths, &mut section);
-        build_profile_layout_section(ui, &mut section);
-        build_profile_display_section(ui, &mut section);
-        build_profile_in_play_section(ui, &mut section);
+        with_edited_mode(ui, &mut section, true, |ui, section| {
+            build_profile_play_options_section(ui, section);
+            build_profile_judge_section(ui, app_paths, section);
+            build_profile_layout_section(ui, section);
+            build_profile_display_section(ui, section);
+            build_profile_in_play_section(ui, section);
+        });
         build_profile_select_section(ui, &mut section);
         build_profile_rival_section(ui, app_paths, &mut section);
         build_profile_key_config_section(ui, &mut section);
@@ -194,13 +196,15 @@ mod tests {
     }
 
     #[test]
-    fn play_display_cover_and_hidden_notes_checkboxes_remain_editable_during_play() {
+    fn play_page_restricts_assist_and_details_but_keeps_live_display_controls_editable() {
         let ctx = egui::Context::default();
         SettingsNavigation::select(&ctx, SettingsPage::Play);
         let text = Localizer::new(AppLocale::En);
         let mut profile = ProfileConfig::new_default("test", "Test", 1);
         profile.play.lane_effect = LaneEffectConfig::Off;
         profile.play.show_hidden_notes = false;
+        profile.play.hide_auto_scratch_notes = false;
+        profile.play.guide_se = false;
         let mut app_config = AppConfig::default();
         let mut show_fps = false;
         let mut ir_login = IrLoginUiState::default();
@@ -285,6 +289,11 @@ mod tests {
         SettingsNavigation::select(&ctx, SettingsPage::Play);
         click_checkbox(&mut frame, &mut profile, "profile-display-show-hidden-notes");
         assert!(profile.play.show_hidden_notes);
+
+        click_checkbox(&mut frame, &mut profile, "profile-display-show-replay-inputs");
+        assert!(profile.play.show_replay_inputs);
+        click_checkbox(&mut frame, &mut profile, "profile-display-show-replay-inputs");
+        assert!(!profile.play.show_replay_inputs);
     }
 
     #[test]

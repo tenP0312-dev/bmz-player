@@ -14,12 +14,14 @@
 //! 生の名前が必要なキーコンフィグ待ち受け・診断表示は、解決前の専用経路で扱う。
 
 use bmz_core::input::ScratchDirection;
+use bmz_core::key_mode::InputKeyMode;
 use bmz_core::lane::{KeyMode, Lane};
 use bmz_gameplay::input::backend::{DeviceId, DeviceTimestamp, PhysicalControl};
 
 use super::input_runtime::ControlInputEvent;
 use crate::config::play_input::{
-    control_from_config, gamepad_player_index, resolve_play_bindings_with_markers,
+    control_from_config, gamepad_player_index, numeric_keypad_alias,
+    resolve_play_bindings_with_markers,
 };
 use crate::config::profile_config::{
     BindingConfigEntry, InputActionConfig, LaneConfig, ProfileInputConfig, ScratchDirectionConfig,
@@ -136,6 +138,27 @@ pub(super) struct ResolvedLane {
 }
 
 impl ResolvedLane {
+    /// beatoraja input slots include two independent directions after each side's keys.
+    pub(super) fn skin_input_index(self) -> Option<usize> {
+        if !self.mode.active_lanes().contains(&self.lane) {
+            return None;
+        }
+        Some(match self.mode {
+            KeyMode::K24 | KeyMode::K48 => self.lane.keyboard_index()?,
+            KeyMode::K4 | KeyMode::K8 | KeyMode::K9 => self.lane.index() - 1,
+            // BMZ 6K uses the outside six keys of the seven-key layout.
+            KeyMode::K6 => self.lane.index() - 1 + usize::from(self.lane.index() >= 4),
+            KeyMode::K5 | KeyMode::K7 | KeyMode::K10 | KeyMode::K14 => {
+                let keys = if matches!(self.mode, KeyMode::K5 | KeyMode::K10) { 5 } else { 7 };
+                let side_start = self.side.slot_index() * (keys + 2);
+                side_start
+                    + self.side_key().map_or_else(
+                        || keys + usize::from(self.scratch == Some(ScratchDirection::Down)),
+                        |key| usize::from(key - 1),
+                    )
+            }
+        })
+    }
     /// 各側の KEY 番号。7K/14K は 1..=7、9K は 1..=9。スクラッチは `None`。
     pub(super) fn side_key(self) -> Option<u8> {
         if self.mode.is_keyboard() {
@@ -266,7 +289,7 @@ fn shortcut_bit(action: InputActionConfig) -> Option<u32> {
     SHORTCUT_ACTIONS.iter().position(|candidate| *candidate == action).map(|index| 1 << index)
 }
 
-fn e_action_index(action: InputActionConfig) -> Option<usize> {
+pub(super) fn e_action_index(action: InputActionConfig) -> Option<usize> {
     E_ACTIONS.iter().position(|candidate| *candidate == action)
 }
 
@@ -329,11 +352,12 @@ impl ResolvedControl {
     /// プレイ用 resolver ([`super::PlayOptionInput`]) の解決結果から作る。
     pub(super) fn for_play(
         slot: Option<PlayerSide>,
-        mode: KeyMode,
+        mode: InputKeyMode,
         binding: Option<bmz_gameplay::input::binding::BindingResolution>,
         actions: &ActionTable,
         control: &PhysicalControl,
     ) -> Self {
+        let mode = mode.raw();
         let lane = binding.map(|binding| {
             // 方向未指定のスクラッチは、解決した binding 自身のコントロール名から方向を推測する。
             let scratch = binding.scratch_direction.or_else(|| {
@@ -394,6 +418,15 @@ impl ResolvedControl {
     /// E1〜E4。
     pub(super) fn e_action(&self) -> Option<InputActionConfig> {
         self.e_action
+    }
+
+    pub(super) fn add_held_lua_input(self, input: &mut bmz_skin::SkinLuaInput) {
+        if let Some(index) = self.lane().and_then(ResolvedLane::skin_input_index) {
+            input.assigned_inputs |= 1 << index;
+        }
+        if let Some(index) = self.e_action().and_then(e_action_index) {
+            input.e_buttons[index] = true;
+        }
     }
 
     /// E-action と重なっていても保持するレーン (プレイ・9K設定画面用)。
@@ -853,10 +886,10 @@ struct ActionEntry {
 
 impl ActionTable {
     pub(super) fn from_config(input: &ProfileInputConfig) -> Self {
-        Self::for_play(input, KeyMode::K7)
+        Self::for_play(input, InputKeyMode::K7)
     }
 
-    pub(super) fn for_play(input: &ProfileInputConfig, key_mode: KeyMode) -> Self {
+    pub(super) fn for_play(input: &ProfileInputConfig, key_mode: InputKeyMode) -> Self {
         let mut table = Self { separated_numpad: input.separated_numpad_keys(), ..Self::default() };
         for entry in &input.ui.bindings {
             let Some(action) = entry.action else { continue };
@@ -872,7 +905,7 @@ impl ActionTable {
             }
             let controls = keyboard_aliases(
                 device,
-                crate::config::play_input::play_action_control(key_mode, entry),
+                crate::config::play_input::play_action_control(key_mode.raw(), entry),
                 &table.separated_numpad,
             );
             for control in controls {
@@ -884,52 +917,24 @@ impl ActionTable {
             }
         }
         if let Some(legacy_start) = input.start_key.as_ref().filter(|key| !key.is_empty()) {
-            table.push_keyboard_default(InputActionConfig::E1, legacy_start, true);
+            table.push_keyboard_default(InputActionConfig::E1, legacy_start);
         }
         if !table.entries.iter().any(|entry| {
             entry.action == InputActionConfig::E1 && entry.device != BindingDevice::Midi
         }) {
-            table.push_keyboard_default(InputActionConfig::E1, "Q", true);
+            table.push_keyboard_default(InputActionConfig::E1, "Q");
         }
         table
     }
 
-    /// 選曲用の既定ショートカット (F8 / F9 / 0 / 5)。
-    ///
-    /// 設定されておらず、そのキーを E1〜E4 が使っていないときだけ追加する。
-    pub(super) fn with_select_defaults(mut self) -> Self {
-        for (action, default) in [
-            (InputActionConfig::SelectFavoriteSong, "F8"),
-            (InputActionConfig::SelectFavoriteChart, "F9"),
-            (InputActionConfig::SelectDifficultyFilter, "0"),
-            (InputActionConfig::SelectReplayPlay, "5"),
-        ] {
-            if self.entries.iter().any(|entry| entry.action == action) {
-                continue;
-            }
-            let default_control = PhysicalControl::KeyboardKey(default.to_string());
-            let used_by_e_action = self.entries.iter().any(|entry| {
-                e_action_index(entry.action).is_some()
-                    && entry.device == BindingDevice::Keyboard
-                    && entry.control == default_control
-            });
-            if !used_by_e_action {
-                self.push_keyboard_default(action, default, false);
-            }
-        }
-        self
-    }
-
-    fn push_keyboard_default(&mut self, action: InputActionConfig, control: &str, unique: bool) {
+    fn push_keyboard_default(&mut self, action: InputActionConfig, control: &str) {
         for alias in keyboard_aliases(BindingDevice::Keyboard, control, &self.separated_numpad) {
             let control = PhysicalControl::KeyboardKey(alias);
-            if unique
-                && self.entries.iter().any(|entry| {
-                    entry.action == action
-                        && entry.device == BindingDevice::Keyboard
-                        && entry.control == control
-                })
-            {
+            if self.entries.iter().any(|entry| {
+                entry.action == action
+                    && entry.device == BindingDevice::Keyboard
+                    && entry.control == control
+            }) {
                 continue;
             }
             self.entries.push(ActionEntry { device: BindingDevice::Keyboard, control, action });
@@ -1016,19 +1021,12 @@ impl ActionTable {
 fn keyboard_aliases(device: BindingDevice, control: &str, separated: &[String]) -> Vec<String> {
     let mut controls = vec![control.to_string()];
     if device == BindingDevice::Keyboard {
-        let alias = match control {
-            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
-                Some(format!("Numpad{control}"))
-            }
-            _ => control
-                .strip_prefix("Numpad")
-                .filter(|digit| digit.len() == 1 && digit.chars().all(|c| c.is_ascii_digit()))
-                .map(str::to_string),
-        };
         controls.extend(
-            alias.filter(|alias| {
-                !separated.iter().any(|numpad| numpad == alias || numpad == control)
-            }),
+            numeric_keypad_alias(control)
+                .filter(|alias| {
+                    !separated.iter().any(|numpad| numpad == alias || numpad == control)
+                })
+                .map(str::to_string),
         );
     }
     controls
@@ -1149,7 +1147,7 @@ pub(super) struct SceneInputResolver {
 impl SceneInputResolver {
     pub(super) fn from_profile(input: &ProfileInputConfig) -> Self {
         let nine_key = input.select_input_mode == SelectInputModeConfig::Key9;
-        let actions = ActionTable::from_config(input).with_select_defaults();
+        let actions = ActionTable::from_config(input);
         let (primary, double) = if nine_key {
             (LaneTable::from_config(input, KeyMode::K9), LaneTable::default())
         } else {
@@ -1543,7 +1541,7 @@ impl super::WinitApp {
     /// 進行中のプレーの入力設定。
     ///
     /// 読み込み中・プレー中・終了演出・Practice の間は `Some`。選曲・決定・リザルトでは `None`。
-    fn play_session_input(&self) -> Option<&super::PlayOptionInput> {
+    pub(super) fn play_session_input(&self) -> Option<&super::PlayOptionInput> {
         let in_progress = self.play.pending_play_start.is_some()
             || self.play.active_play.is_some()
             || self.play.practice_session.is_some();

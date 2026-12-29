@@ -66,6 +66,12 @@ fn unique_test_dir(name: &str) -> TestDir {
     TestDir::new(name)
 }
 
+fn wmii_skin_library() -> PathBuf {
+    std::env::var_os("BMZ_INSTALLED_SKIN_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/skins"))
+}
+
 #[derive(Default)]
 struct TestLuaMainState {
     screen_size: [u32; 2],
@@ -85,6 +91,7 @@ struct TestLuaMainState {
     keys: crate::LuaKeyboardState,
     /// `(side, scratch) -> timing`.
     play_key_timings: BTreeMap<(u8, bool), crate::LuaPlayKeyTiming>,
+    input: crate::SkinLuaInput,
 }
 
 impl LuaMainState for TestLuaMainState {
@@ -142,6 +149,10 @@ impl LuaMainState for TestLuaMainState {
 
     fn key_pressed(&self, keycode: i32) -> bool {
         crate::lua_keyboard_pressed(&self.keys, keycode)
+    }
+
+    fn skin_input(&self) -> Option<&crate::SkinLuaInput> {
+        Some(&self.input)
     }
 
     fn time_us(&self) -> i32 {

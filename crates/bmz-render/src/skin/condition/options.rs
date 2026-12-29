@@ -191,21 +191,21 @@ pub(in crate::skin) fn test_skin_op(
         }
         SKIN_OPTION_BMZ_LN_SCORE_POLICY_AVAILABLE => state.ln_score_policy_index.is_some(),
         SKIN_OPTION_BMZ_SOURCE_KEY_MODE_BASE..=SKIN_OPTION_BMZ_SOURCE_KEY_MODE_LAST => {
-            state.skin_attempt.source_key_mode.is_some_and(|mode| {
+            state.skin_attempt.keys.source_key_mode().is_some_and(|mode| {
                 key_mode_option_matches(
                     SKIN_OPTION_BMZ_KEY_MODE_BASE + (op - SKIN_OPTION_BMZ_SOURCE_KEY_MODE_BASE),
-                    mode,
+                    mode.raw(),
                 )
             })
         }
         SKIN_OPTION_BMZ_SOURCE_KEY_MODE_24K => {
-            state.skin_attempt.source_key_mode == Some(KeyMode::K24)
+            state.skin_attempt.keys.source_key_mode() == Some(SourceKeyMode::K24)
         }
         SKIN_OPTION_BMZ_SOURCE_KEY_MODE_48K => {
-            state.skin_attempt.source_key_mode == Some(KeyMode::K48)
+            state.skin_attempt.keys.source_key_mode() == Some(SourceKeyMode::K48)
         }
-        SKIN_OPTION_BMZ_SEVEN_TO_SIX => state.skin_attempt.seven_to_six,
-        SKIN_OPTION_BMZ_SEVEN_TO_EIGHT => state.skin_attempt.seven_to_eight,
+        SKIN_OPTION_BMZ_SEVEN_TO_SIX => state.skin_attempt.keys.seven_to_six(),
+        SKIN_OPTION_BMZ_SEVEN_TO_EIGHT => state.skin_attempt.keys.seven_to_eight(),
         SKIN_OPTION_BMZ_SOURCE_LN_UNDEFINED => state
             .skin_attempt
             .source_ln_profile_bits
@@ -331,9 +331,7 @@ pub(in crate::skin) fn test_skin_op(
                 && (op != 100
                     || matches!(state.select_row_kind, SelectRowKind::Song | SelectRowKind::Course))
         }
-        21 => state.select_option_panel == 1,
-        22 => state.select_option_panel == 2,
-        23 => state.select_option_panel == 3,
+        21..=27 => i32::from(state.select_option_panel) == op - 20,
         160..=164 => select_key_mode_option_matches(op, state),
         1160 | 1161 | SKIN_OPTION_BMZ_KEY_MODE_24K | SKIN_OPTION_BMZ_KEY_MODE_48K => {
             select_key_mode_option_matches(op, state)
@@ -404,6 +402,8 @@ pub(in crate::skin) fn test_skin_op(
         // OPTION_1P_0_9 .. OPTION_1P_100. beatoraja evaluates these only on
         // BMSPlayer and compares the displayed gauge value with its configured maximum.
         230..=240 => gauge_range_option_matches(op, state),
+        // OPTION_1P_BORDER_OR_MORE. A zero gauge fails even when the border is zero.
+        1240 => state.play_screen && state.gauge > 0.0 && state.gauge >= state.gauge_border,
         // Judgement-existence options are live on BMSPlayer as well as Result.
         // Play skins use negative BAD/POOR ops to gate full-combo effects.
         // EmptyPoor is beatoraja's MISS bucket.
@@ -480,9 +480,11 @@ pub(in crate::skin) fn test_skin_op(
         151..=155 => state.difficulty == i64::from(op - 150),
         // OPTION_JUDGE_VERYHARD..VERYEASY (180..184)
         180..=184 => {
-            !(state.select_screen && state.in_settings)
-                && select_chart_metadata_available(state)
-                && judge_rank_option_matches(op, state.judge_rank)
+            (!state.select_screen
+                || (!state.in_settings
+                    && state.select_row_kind == SelectRowKind::Song
+                    && !state.select_is_folder))
+                && crate::chart_graph::judge_rank_option_id(state.judge_rank) == Some(op)
         }
         // OPTION_RESULT_CLEAR=90, OPTION_RESULT_FAIL=91
         // Result 画面以外 (result_failed == None) では両方 false。
@@ -513,6 +515,9 @@ pub(in crate::skin) fn test_skin_op(
             state.judge_index[0].is_some_and(|index| index > 0)
                 && state.judge_timing_sign[0] == Some(-1)
         }
+        1244..=1247 => split_judge_option_matches(state, 0, op - 1244),
+        1264..=1267 => split_judge_option_matches(state, 1, op - 1264),
+        1364..=1367 => split_judge_option_matches(state, 2, op - 1364),
         261..=266 => state.judge_index[1] == Some((op - 261) as usize),
         1262 => {
             state.judge_index[1].is_some_and(|index| index > 0)
@@ -556,7 +561,7 @@ pub(in crate::skin) fn test_skin_op(
         283 => state.course_stage == Some(CourseStageMarker::Stage4),
         289 => state.course_stage == Some(CourseStageMarker::Final),
         // OPTION_MODE_COURSE
-        290 => state.course_stage.is_some(),
+        290 => state.course_stage.is_some() || state.course_result.definition_stage_count > 0,
         2330 if state.select_screen => state.first_select,
         // beatoraja defines OPTION_MODE_NONSTOP / EXPERT / GRADE (291..293)
         // but does not expose BooleanProperty handlers for them.  Return
@@ -573,6 +578,14 @@ fn play_rank_option_matches(op: i32, state: &SkinDrawState) -> bool {
     let rank_index = if op == 227 { 0 } else { 24_i64.saturating_sub(i64::from(op - 220) * 3) };
     let threshold_numerator = rank_index.max(0);
     i64::from(state.ex_score) * 27 >= i64::from(state.total_notes) * 2 * threshold_numerator
+}
+
+fn split_judge_option_matches(state: &SkinDrawState, region: usize, option: i32) -> bool {
+    // Per region: keys early/late, scratch early/late. Upstream compares whole milliseconds.
+    let slot = region * 2 + usize::from(option < 2);
+    state.judge_lane_index[slot].is_some_and(|rank| rank > 0)
+        && state.judge_lane_timing_ms[slot]
+            .is_some_and(|ms| if option % 2 == 0 { ms < 0 } else { ms > 0 })
 }
 
 /// The pre-save best value an update option compares with. Result without a

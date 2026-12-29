@@ -24,7 +24,10 @@ pub(super) fn window_title_for_scene(scene_kind: AppSceneKind) -> &'static str {
     }
 }
 
-pub(super) fn discord_key_mode_label(key_mode: KeyMode) -> String {
+pub(super) fn discord_key_mode_label(
+    session: &crate::gameplay_runtime::PlaySessionObservation,
+) -> String {
+    let key_mode = session.key_modes().input();
     let value = key_mode.as_str().strip_suffix('K').unwrap_or(key_mode.as_str());
     format!("{value}Keys")
 }
@@ -82,6 +85,7 @@ pub(super) enum PrimaryIrPageIdentity {
         canonical_hash: Option<String>,
         rian_hash_v1: Option<String>,
         bms_ir_course_key: Option<String>,
+        double_option: crate::select_options::DoubleOptionScoreBucket,
     },
 }
 
@@ -89,9 +93,6 @@ pub(super) fn primary_ir_page_url(
     provider: &crate::config::profile_config::IrProviderConfig,
     identity: &PrimaryIrPageIdentity,
 ) -> Result<String> {
-    if crate::ir::bokutachi::is_config(provider) {
-        return crate::ir::credentials::credential_origin(&provider.base_url);
-    }
     match identity {
         PrimaryIrPageIdentity::Chart { md5, sha256 } => {
             if crate::ir::bms_ir::is_bms_ir_config(provider) {
@@ -118,7 +119,12 @@ pub(super) fn primary_ir_page_url(
                 Ok(format!("{}/charts/{sha256}", provider.base_url.trim_end_matches('/')))
             }
         }
-        PrimaryIrPageIdentity::Course { canonical_hash, rian_hash_v1, bms_ir_course_key } => {
+        PrimaryIrPageIdentity::Course {
+            canonical_hash,
+            rian_hash_v1,
+            bms_ir_course_key,
+            double_option,
+        } => {
             let hash = if crate::ir::bms_ir::is_bms_ir_config(provider) {
                 bms_ir_course_key.as_deref()
             } else if crate::ir::rian_ir::is_rian_ir_config(provider) {
@@ -134,7 +140,11 @@ pub(super) fn primary_ir_page_url(
             } else if crate::ir::rian_ir::is_rian_ir_config(provider) {
                 crate::ir::rian_ir::course_page_url(&provider.base_url, hash)
             } else {
-                Ok(format!("{}/courses/{hash}", provider.base_url.trim_end_matches('/')))
+                let mut url = format!("{}/courses/{hash}", provider.base_url.trim_end_matches('/'));
+                if let Some(option) = double_option.ir_query_value() {
+                    url.push_str(&format!("?double_option={option}"));
+                }
+                Ok(url)
             }
         }
     }

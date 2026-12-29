@@ -563,6 +563,9 @@ mod tests {
                         nonstop: None,
                         saved_best_score: None,
                         ir_backing: None,
+                        ir_excluded: false,
+                        other_records: Vec::new(),
+                        select_rule_not_recorded: None,
                         plugin_record: None,
                     },
                 }
@@ -816,6 +819,9 @@ mod tests {
                         nonstop: None,
                         saved_best_score: None,
                         ir_backing: None,
+                        ir_excluded: false,
+                        other_records: Vec::new(),
+                        select_rule_not_recorded: None,
                         plugin_record: None,
                     },
                 }

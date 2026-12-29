@@ -769,13 +769,13 @@ pub struct SkinProfileConfig {
 
 /// スキンプロファイルに含めた判定の設定。
 ///
-/// 裏で採点するルールと IR へ送る判定は、記録と送信の範囲を決めるので含めない。
+/// 裏で採点するルール、IR に送る判定、選曲画面の判定は、記録と送信の範囲を決めるので含めない。
+/// 以前の版で保存した `main_judge_plugin` は読み捨てる。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SkinProfileJudge {
+    #[serde(deserialize_with = "RuleMode::deserialize_selectable")]
     pub rule_mode: RuleMode,
     pub judge_algorithm: JudgeAlgorithmConfig,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub main_judge_plugin: Option<String>,
     pub input_offset_us: i64,
     pub visual_offset_us: i64,
     pub visual_offset_auto_adjust: bool,
@@ -1068,11 +1068,11 @@ impl ProfileConfig {
             play: PlayDefaultsConfig {
                 rule_mode: RuleMode::Beatoraja,
                 additional_rules: Vec::new(),
-                judge_plugin: None,
                 active_judge_plugin: None,
+                ir_judge: IrJudgeChoice::Display,
+                select_judge: SelectJudgeChoice::Display,
                 main_judge_plugin: None,
                 ir_judge_rule: None,
-                plugin_gauge_kinds: BTreeMap::new(),
                 ln_mode_policy: LnPolicySetting::AutoLn,
                 key_mode_conversion: KeyModeConversionConfig::Off,
                 double_mirror_auto_scratch: false,

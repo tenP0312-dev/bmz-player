@@ -26,6 +26,24 @@ impl WinitApp {
             .unwrap_or(true)
     }
 
+    /// 「IR に送る判定」の設定で送らないときに、Result の IR パネルに出す理由。
+    pub(super) fn course_ir_excluded_providers(
+        &self,
+    ) -> Vec<crate::screens::result_ir::ResultIrIneligibleProvider> {
+        self.boot
+            .profile_config
+            .ir
+            .providers
+            .iter()
+            .filter(|p| p.enabled && !p.base_url.is_empty())
+            .filter_map(crate::ir::provider_key::configured_provider_key)
+            .map(|provider_key| crate::screens::result_ir::ResultIrIneligibleProvider {
+                provider_key: provider_key.to_string(),
+                reason: crate::screens::play_finish::IR_EXCLUDED_REASON.to_string(),
+            })
+            .collect()
+    }
+
     pub(super) fn course_kaleid_provenance(
         &self,
         result: &crate::screens::course_session::CourseResultSummary,
@@ -105,17 +123,18 @@ impl WinitApp {
     }
 
     pub(super) fn start_result_ir_for_finished_play(&mut self, finished: &FinishedPlaySession) {
-        if finished.summary.folder_ir_disabled || finished.stored.score_history_id <= 0 {
+        let (score_history_id, ir_rule) = finished.ir_record();
+        if finished.summary.folder_ir_disabled || score_history_id <= 0 {
             return;
         }
         let chart_sha256_hex = crate::storage::common::hash_to_hex(&finished.result.chart_sha256);
         if self.result.result_ir.as_ref().is_some_and(|state| {
             state.matches_chart_result(
-                finished.stored.score_history_id,
+                score_history_id,
                 &chart_sha256_hex,
                 finished.ln_policy,
                 finished.double_option,
-                finished.rule_mode,
+                ir_rule,
             )
         }) {
             return;
@@ -124,13 +143,13 @@ impl WinitApp {
             &self.boot.profile_paths,
             self.boot.app_paths.logs_dir.clone(),
             &self.boot.profile_config.ir,
-            finished.stored.score_history_id,
+            score_history_id,
             chart_sha256_hex,
             finished.summary.chart_md5.as_ref().map(|md5| crate::storage::common::hash_to_hex(md5)),
             finished.ranking_total_notes(),
             finished.ln_policy,
             finished.double_option,
-            finished.rule_mode,
+            ir_rule,
         );
         if let Some(state) = self.result.result_ir.as_mut() {
             state.apply_local_submission_outcome(

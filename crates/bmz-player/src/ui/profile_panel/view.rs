@@ -99,7 +99,7 @@ fn build_profile_settings_part(
         build_profile_volume_section(ui, &mut section);
         with_edited_mode(ui, &mut section, true, |ui, section| {
             build_profile_play_options_section(ui, section);
-            build_profile_judge_section(ui, app_paths, section);
+            build_profile_judge_section(ui, section);
             build_profile_layout_section(ui, section);
             build_profile_display_section(ui, section);
             build_profile_in_play_section(ui, section);

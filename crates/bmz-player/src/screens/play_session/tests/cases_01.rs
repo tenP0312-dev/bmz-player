@@ -1091,40 +1091,50 @@ fn judge_plugin_replaces_windows_gauge_and_score_in_the_built_session() {
     assert!(session.score.point_table.is_none());
 }
 
+/// Issue #345：IR に送る判定・選曲画面の判定が表示する判定と違うときは、「採点するルール」に
+/// チェックしていなくても裏で採点し、同じ判定を二重に採点しない。
 #[test]
-fn plugin_main_judge_scores_checked_builtin_rules_behind_it() {
+fn ir_and_select_judges_are_scored_behind_the_display_judge() {
+    use crate::config::profile_config::{IrJudgeChoice, SelectJudgeChoice};
     let mut profile = ProfileConfig::new_default("default", "Default", 1);
-    profile.play.rule_mode = RuleMode::Dx;
-    profile.play.additional_rules = vec![RuleMode::Beatoraja.into(), RuleMode::Lr2Oraja.into()];
-    let options = PlaySessionOptions {
-        judge_plugin: Some(crate::judge_plugins::test_support::fixed_window_rule()),
-        compare_rules: true,
-        ..Default::default()
+    profile.play.rule_mode = RuleMode::NantokaMania;
+    let options = PlaySessionOptions { compare_rules: true, ..Default::default() };
+    let rules = |profile: &ProfileConfig, options: &PlaySessionOptions| {
+        let session = build_game_session(Arc::new(chart()), profile, options.clone());
+        let rules: Vec<_> =
+            session.comparisons.iter().map(|c| (c.session.rule_mode, c.record, c.hidden)).collect();
+        (rules, session.ir_excluded, session.ir_backing_rule)
     };
-    let session = build_game_session(Arc::new(chart()), &profile, options.clone());
-    // 画面に出る主判定はプラグイン。裏の採点は内蔵ルールで、主ルールと同じ名前でも除かない。
-    assert_eq!(session.judge.plugin().map(|rule| rule.id()), Some("fixed-window"));
-    let rules: Vec<_> = session.comparisons.iter().map(|c| c.session.rule_mode).collect();
-    assert_eq!(rules, vec![RuleMode::Beatoraja, RuleMode::Lr2Oraja]);
-    assert!(session.comparisons.iter().all(|c| c.session.judge.plugin().is_none()));
+    // 既定：裏の採点は無い。ナントカマニアは IR に送れない。
+    assert_eq!(rules(&profile, &options), (vec![], true, None));
 
-    // IR に送る裏の判定は、主判定がプラグインで、そのルールを採点に入れているときだけ印が付く。
-    assert!(session.comparisons.iter().all(|c| !c.ir_backing));
-    profile.play.main_judge_plugin = Some("fixed-window".into());
-    profile.play.ir_judge_rule = Some(RuleMode::Lr2Oraja);
-    let session = build_game_session(Arc::new(chart()), &profile, options.clone());
-    let marked: Vec<_> =
-        session.comparisons.iter().map(|c| (c.session.rule_mode, c.ir_backing)).collect();
-    assert_eq!(marked, vec![(RuleMode::Beatoraja, false), (RuleMode::Lr2Oraja, true)]);
-    // DX は IR に送れないので、選んでいても印は付かない。
-    profile.play.additional_rules.push(RuleMode::Dx.into());
-    profile.play.ir_judge_rule = Some(RuleMode::Dx);
-    let session = build_game_session(Arc::new(chart()), &profile, options.clone());
-    assert!(session.comparisons.iter().all(|c| !c.ir_backing));
-    profile.play.additional_rules = vec![RuleMode::Beatoraja.into(), RuleMode::Lr2Oraja.into()];
+    profile.play.ir_judge = IrJudgeChoice::Lr2Oraja;
+    profile.play.select_judge = SelectJudgeChoice::Beatoraja;
+    assert_eq!(
+        rules(&profile, &options),
+        (
+            vec![(RuleMode::Beatoraja, true, true), (RuleMode::Lr2Oraja, true, true)],
+            true,
+            Some(RuleMode::Lr2Oraja)
+        )
+    );
+    // 同じ判定は 1 回だけ。チェックしてあれば比較表示にも出る。
+    profile.play.select_judge = SelectJudgeChoice::Lr2Oraja;
+    profile.play.additional_rules = vec![RuleMode::Lr2Oraja.into()];
+    assert_eq!(
+        rules(&profile, &options),
+        (vec![(RuleMode::Lr2Oraja, true, false)], true, Some(RuleMode::Lr2Oraja))
+    );
+    // 裏の採点が使えない場面では足さない。
+    let single = PlaySessionOptions::default();
+    assert_eq!(rules(&profile, &single), (vec![], true, None));
 
-    // 「採点するルール」が空なら、裏の採点は無い。
+    // LR2 との組み合わせは記録しない。
     profile.play.additional_rules.clear();
-    let session = build_game_session(Arc::new(chart()), &profile, options);
-    assert!(session.comparisons.is_empty());
+    profile.play.rule_mode = RuleMode::Lr2;
+    assert_eq!(rules(&profile, &options), (vec![], true, Some(RuleMode::Lr2Oraja)));
+    profile.play.rule_mode = RuleMode::Beatoraja;
+    profile.play.ir_judge = IrJudgeChoice::Display;
+    profile.play.select_judge = SelectJudgeChoice::Lr2;
+    assert_eq!(rules(&profile, &options), (vec![], false, None));
 }

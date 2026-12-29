@@ -598,7 +598,8 @@ impl ScoreDatabase {
             &format!(
                 "UPDATE retained_player_max SET max_combo=MAX(max_combo, COALESCE((
             SELECT MAX(max_combo) FROM score_history WHERE {history_filter} AND source_kind='Local'
-                AND course_score_id IS NULL AND normal_best_eligible=1),0))"
+                AND course_score_id IS NULL AND normal_best_eligible=1
+                AND id NOT IN (SELECT score_history_id FROM score_history_other_rules)),0))"
             ),
             key,
         )?;

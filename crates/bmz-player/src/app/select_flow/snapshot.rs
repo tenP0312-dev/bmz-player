@@ -34,7 +34,7 @@ impl WinitApp {
                         .chart
                         .as_ref()
                         .and_then(|chart| {
-                            chart.mode_for_rule(self.boot.profile_config.play.rule_mode)
+                            chart.mode_for_rule(self.boot.profile_config.play.select_rule_mode())
                         })
                         .unwrap_or(SourceKeyMode::K7);
                     self.select.select_ir.rival_snapshot_for(
@@ -45,7 +45,7 @@ impl WinitApp {
                                 .double_option
                                 .normalize_for_key_mode(key_mode)
                                 .score_bucket(),
-                            self.boot.profile_config.play.rule_mode,
+                            self.boot.profile_config.play.select_rule_mode(),
                         ),
                         ln_mode,
                     )
@@ -138,7 +138,9 @@ impl WinitApp {
             Some(SelectItem::Chart(row)) if !in_settings_stack(&self.select.folder_stack) => row
                 .chart
                 .as_ref()
-                .and_then(|chart| chart.mode_for_rule(self.boot.profile_config.play.rule_mode))
+                .and_then(|chart| {
+                    chart.mode_for_rule(self.boot.profile_config.play.select_rule_mode())
+                })
                 .map(|mode| self.selected_key_options().resolve(mode)),
             _ => None,
         };
@@ -160,7 +162,6 @@ impl WinitApp {
             arrange_2p: self.select.arrange_option_2p,
             target: &self.select.target_option,
             gauge: self.select.gauge_option,
-            gauge_label: self.plugin_gauge_label(),
             gauge_auto_shift: self.select.gauge_auto_shift_option,
             bottom_shiftable_gauge: self.select.bottom_shiftable_gauge_option,
             double_option: self.select.double_option,
@@ -234,7 +235,7 @@ impl WinitApp {
                 selected_row.judge_rank,
                 selected_row.in_library,
                 selection_time,
-                self.boot.profile_config.play.rule_mode,
+                self.boot.profile_config.play.select_rule_mode(),
             );
             selected_row.replay_slots = self.display_replay_slots();
             selected_row.same_folder_difficulties = details.difficulties;
@@ -475,7 +476,7 @@ impl WinitApp {
                 .as_str()
                 .to_string(),
             ln_policy: row.ln_policy.as_str().to_string(),
-            rule_mode: self.boot.profile_config.play.rule_mode,
+            rule_mode: self.boot.profile_config.play.select_rule_mode(),
         })
     }
 
@@ -536,7 +537,6 @@ pub(in crate::app) struct SelectOptionInputs<'a> {
     pub(in crate::app) target: &'a TargetOption,
     pub(in crate::app) gauge: GaugeTypeConfig,
     /// 判定プラグインのゲージの名前。
-    pub(in crate::app) gauge_label: Option<String>,
     pub(in crate::app) gauge_auto_shift: GaugeAutoShiftConfig,
     pub(in crate::app) bottom_shiftable_gauge: BottomShiftableGaugeConfig,
     pub(in crate::app) double_option: DoubleOption,
@@ -563,7 +563,6 @@ pub(in crate::app) fn select_option_snapshot(inputs: SelectOptionInputs<'_>) -> 
         arrange_2p,
         target,
         gauge,
-        gauge_label,
         gauge_auto_shift,
         bottom_shiftable_gauge,
         double_option,
@@ -661,7 +660,7 @@ pub(in crate::app) fn select_option_snapshot(inputs: SelectOptionInputs<'_>) -> 
         lane_shuffle_pattern: Vec::new(),
         target: target.as_string(),
         chart_replication_mode: profile.rival.chart_replication_mode.as_str().to_string(),
-        gauge: gauge_label.unwrap_or_else(|| gauge_option_as_str(gauge).to_string()),
+        gauge: gauge_option_as_str(gauge).to_string(),
         gauge_auto_shift: gauge_auto_shift_as_str(gauge_auto_shift).to_string(),
         bottom_shiftable_gauge: bottom_shiftable_gauge_as_str(bottom_shiftable_gauge).to_string(),
         double_option: double_option.as_str().to_string(),

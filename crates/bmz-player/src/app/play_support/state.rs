@@ -246,23 +246,13 @@ pub(in crate::app) struct SelectScoreContext {
     pub(in crate::app) fallback_ln: LnPolicySetting,
     /// 判定プラグインを選んでいるとき、その id（成績の読み先が変わる）。
     pub(in crate::app) judge_plugin: Option<String>,
-    /// そのプラグインで保存してある、ゲージの種類の id（成績の読み先がゲージの種類ごとに分かれる。Issue #158）。
-    pub(in crate::app) plugin_gauge_kind: Option<u16>,
 }
 
 impl SelectScoreContext {
     pub(in crate::app) fn from_profile(profile: &ProfileConfig) -> Self {
         let play = &profile.play;
         let (fallback_ln, modes) = profile.score_modes_with_fallback();
-        Self {
-            modes,
-            fallback_ln,
-            judge_plugin: play.active_judge_plugin.clone(),
-            plugin_gauge_kind: play
-                .active_judge_plugin
-                .as_ref()
-                .and_then(|id| play.plugin_gauge_kinds.get(id).copied()),
-        }
+        Self { modes, fallback_ln, judge_plugin: play.active_judge_plugin.clone() }
     }
 }
 

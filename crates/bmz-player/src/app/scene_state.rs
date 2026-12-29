@@ -36,7 +36,6 @@ impl WinitApp {
             Some(FrontStage::Title) => return AppViewState::Title,
             Some(
                 FrontStage::ModeSelect
-                | FrontStage::PluginSelect
                 | FrontStage::NonstopSelect
                 | FrontStage::NonstopDetail
                 | FrontStage::IrSets
@@ -75,7 +74,6 @@ impl WinitApp {
             Some(FrontStage::Title) => return AppSceneKind::Title,
             Some(
                 FrontStage::ModeSelect
-                | FrontStage::PluginSelect
                 | FrontStage::NonstopSelect
                 | FrontStage::NonstopDetail
                 | FrontStage::IrSets

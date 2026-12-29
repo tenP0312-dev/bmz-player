@@ -124,7 +124,9 @@ impl WinitApp {
             self.play.play_media_cache = None;
         } else if select_entry.is_none()
             && before.play.rule_mode == self.boot.profile_config.play.rule_mode
-            && before.additional_rules != self.boot.profile_config.additional_rules_by_mode()
+            && (before.additional_rules != self.boot.profile_config.additional_rules_by_mode()
+                || before.play.ir_judge != self.boot.profile_config.play.ir_judge
+                || before.play.select_judge != self.boot.profile_config.play.select_judge)
         {
             self.invalidate_play_preload();
         }

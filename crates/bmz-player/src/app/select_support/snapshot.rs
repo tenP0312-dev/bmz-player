@@ -361,7 +361,9 @@ fn select_chart_snapshot(
         .map(|chart| chart.scored_total_notes_for_setting(options.ln_mode_policy))
         .unwrap_or(0);
     let distribution = chart.and_then(|chart| context.chart_distributions.get(&chart.chart_id));
-    let source_key_mode = chart.and_then(|chart| chart.mode_for_rule(options.rule_mode));
+    // ライバルは、選曲画面で表示する判定の記録どうしで比べる。
+    let select_rule = options.select_judge.resolve(options.rule_mode);
+    let source_key_mode = chart.and_then(|chart| chart.mode_for_rule(select_rule));
     let rival_score = context.select_ir.and_then(|(select_ir, double_option)| {
         let chart_sha256 = row.score_sha256()?;
         let ln_profile = chart.map(|chart| chart.ln_profile).unwrap_or_default();
@@ -369,7 +371,7 @@ fn select_chart_snapshot(
         let ln_mode = crate::screens::select_ir::rian_ln_mode_for_chart(ln_profile, policy);
         let key_mode = source_key_mode.unwrap_or(SourceKeyMode::K7);
         let double_option = double_option.normalize_for_key_mode(key_mode).score_bucket();
-        let key = ScoreKey::with_options(chart_sha256, policy, double_option, options.rule_mode);
+        let key = ScoreKey::with_options(chart_sha256, policy, double_option, select_rule);
         Some((
             select_ir.rival_snapshot_for(key, ln_mode)?,
             select_ir.rival_ex_score_for(key, ln_mode),

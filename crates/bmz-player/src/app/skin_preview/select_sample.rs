@@ -493,7 +493,6 @@ impl SelectSample {
             arrange_2p: ArrangeOption::Normal,
             target: &TargetOption::RankAaa,
             gauge: GaugeTypeConfig::Normal,
-            gauge_label: None,
             gauge_auto_shift: GaugeAutoShiftConfig::Off,
             bottom_shiftable_gauge: profile.play.bottom_shiftable_gauge,
             double_option: DoubleOption::Off,

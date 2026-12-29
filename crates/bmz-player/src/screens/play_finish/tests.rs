@@ -2588,6 +2588,9 @@ pub(crate) fn session() -> GameSession {
         &chart.timing_events,
     );
     GameSession {
+        ir_excluded: false,
+        ir_backing_rule: None,
+        select_backing_rule: None,
         mix_gains: None,
         comparisons: Vec::new(),
         comparison_only: false,
@@ -4103,124 +4106,202 @@ mod nonstop_ir {
     }
 }
 
-/// 主判定がプラグインのセッション。裏で採点した内蔵ルール（`rule`）を 1 つ持ち、IR に送る裏の判定にする。
-fn plugin_main_session(rule: bmz_gameplay::rule::RuleMode, ir_backing: bool) -> GameSession {
+/// 表示する判定が `display` のセッション。IR に送る判定 `ir` と選曲画面の判定 `select` が違うときは、
+/// プレイを組み立てる側と同じく、その判定の裏の採点を足して印を付ける。
+fn split_judge_session(
+    display: bmz_gameplay::rule::RuleMode,
+    ir: Option<bmz_gameplay::rule::RuleMode>,
+    select: bmz_gameplay::rule::RuleMode,
+) -> GameSession {
+    use crate::config::profile_config::can_record_hidden_rule;
     use bmz_gameplay::session::RuleComparison;
-    let mut primary = plugin_comparison_session("fixed-window", 5);
-    primary.rule_mode = bmz_gameplay::rule::RuleMode::Beatoraja;
-    let mut backing = assist_easy_session(assist_easy_gauge());
-    backing.rule_mode = rule;
-    let mut comparison = RuleComparison::new(backing);
-    comparison.ir_backing = ir_backing;
-    primary.comparisons.push(comparison);
+    let mut primary = assist_easy_session(assist_easy_gauge());
+    primary.rule_mode = display;
+    primary.ir_excluded = ir != Some(display);
+    primary.ir_backing_rule = ir.filter(|&rule| rule != display);
+    primary.select_backing_rule = Some(select).filter(|&rule| rule != display);
+    for rule in bmz_gameplay::rule::RuleMode::ALL {
+        if (Some(rule) == ir || rule == select) && can_record_hidden_rule(display, rule) {
+            let mut other = assist_easy_session(assist_easy_gauge());
+            other.rule_mode = rule;
+            let mut comparison = RuleComparison::new(other);
+            comparison.record = true;
+            comparison.hidden = true;
+            primary.comparisons.push(comparison);
+        }
+    }
     primary
 }
 
-/// Issue #205：主判定がプラグインでも、IR に送る裏の判定（内蔵ルール）は、通常のプレイと同じように
-/// 内蔵ルールの `score.db` に保存して IR に送る。プラグインの成績はプラグインの記録先にだけ残る。
+fn best_exists(score: &ScoreDatabase, key: ScoreKey, rule: bmz_gameplay::rule::RuleMode) -> bool {
+    !score.best_scores_for_charts(&[key.with_rule_mode(rule)]).unwrap().is_empty()
+}
+
+/// Issue #345：表示ナントカマニア・IR LR2oraja・選曲 beatoraja。3 つとも記録し、IR には
+/// LR2oraja だけを送り、1 回のプレイは 1 回と数える。
 #[test]
-fn ir_backing_rule_is_stored_in_score_db_and_sent_while_the_plugin_stays_local() {
+fn three_different_judges_are_scored_stored_and_only_the_ir_judge_is_sent() {
     use bmz_gameplay::rule::RuleMode;
-    let paths = profile_paths(&make_temp_dir("ir-backing"));
+    let paths = profile_paths(&make_temp_dir("split-judges"));
+    crate::storage::migration::migrate_score_db(&paths.score_db).unwrap();
+    let mut score = ScoreDatabase::open(&paths.score_db).unwrap();
+    let mut network = open_network_db();
+    let session =
+        split_judge_session(RuleMode::NantokaMania, Some(RuleMode::Lr2Oraja), RuleMode::Beatoraja);
+    let key = score_key(&session);
+    let finished =
+        finish_with_all_providers(&mut score, &mut network, &paths, &session, 1_700_000_600);
+
+    for rule in [RuleMode::NantokaMania, RuleMode::Lr2Oraja, RuleMode::Beatoraja] {
+        assert!(best_exists(&score, key, rule), "{rule:?}");
+    }
+    assert!(!best_exists(&score, key, RuleMode::Lr2));
+    assert_eq!(score.recent_history(10, 0).unwrap().len(), 3);
+    // リザルトと画面の記録は表示する判定のもの。裏の判定は比較表示に出さない。
+    assert_eq!(finished.rule_mode, RuleMode::NantokaMania);
+    assert!(finished.comparisons.is_empty());
+    let jobs = network.pending_ir_score_jobs(1_700_000_700, 100).unwrap();
+    let backing = finished.ir_backing.clone().unwrap();
+    assert_eq!(backing.rule, RuleMode::Lr2Oraja);
+    assert!(backing.scored && !backing.lr2_mix);
+    assert!(backing.queued_jobs > 0);
+    assert_eq!(jobs.len(), backing.queued_jobs as usize);
+    assert!(jobs.iter().all(|job| job.local_score_id == backing.score_history_id));
+    assert_eq!(finished.ir_record(), (backing.score_history_id, RuleMode::Lr2Oraja));
+    // 選曲の一覧は、選曲画面の判定（beatoraja）の記録で更新する。
+    assert!(finished.other_records.iter().any(|r| r.rule_mode == RuleMode::Beatoraja));
+    // 後からの一括送信でも、IR に送る判定の行だけが対象になる（ナントカマニアの行は、もともと
+    // IR に送れない。beatoraja の行には送らない印が付く）。
+    let disabled: i64 = score
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM score_history h JOIN score_history_ir_privacy p
+                 ON p.score_history_id = h.id WHERE p.disabled = 1 AND h.rule_mode = 'Beatoraja'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(disabled, 1);
+    assert!(!score.play_ir_privacy(backing.score_history_id).unwrap().disabled);
+
+    // 二重に数えない：統計・今日の統計・今日のリザルトは 1 回。
+    assert_eq!(score.player_stats().unwrap().play_count, 1);
+    assert_eq!(
+        score.daily_player_stats_between(1_700_000_000, 1_700_001_000).unwrap().play_count,
+        1
+    );
+    let window = crate::storage::daily_result::day_window(1_700_000_600).unwrap();
+    let daily = crate::storage::daily_result::load_daily_summary(&paths, &window).unwrap();
+    assert_eq!(daily.play_count, 1);
+}
+
+/// 既定（3 つとも同じ判定）は、今までどおり 1 件だけ保存して、そのまま送る。
+#[test]
+fn default_judges_store_and_send_the_display_judge_only() {
+    use bmz_gameplay::rule::RuleMode;
+    let paths = profile_paths(&make_temp_dir("default-judges"));
     let mut score = open_score_db();
     let mut network = open_network_db();
-    let primary = plugin_main_session(RuleMode::Lr2Oraja, true);
-    let key = score_key(&primary);
+    let session =
+        split_judge_session(RuleMode::Lr2Oraja, Some(RuleMode::Lr2Oraja), RuleMode::Lr2Oraja);
     let finished =
-        finish_with_all_providers(&mut score, &mut network, &paths, &primary, 1_700_000_600);
-
-    // 裏の判定の成績が、その内蔵ルールの `score.db` にある。
+        finish_with_all_providers(&mut score, &mut network, &paths, &session, 1_700_000_610);
     let history = score.recent_history(10, 0).unwrap();
     assert_eq!(history.len(), 1);
-    let lr2 = score.best_scores_for_charts(&[key.with_rule_mode(RuleMode::Lr2Oraja)]).unwrap();
-    assert_eq!(lr2.len(), 1);
-    // IR のジョブは、裏の判定の成績から作る（`rule_mode` が内蔵ルール）。
-    let jobs = network.pending_ir_score_jobs(1_700_000_700, 10).unwrap();
-    assert!(!jobs.is_empty());
+    assert!(!score.play_ir_privacy(history[0].id).unwrap().disabled);
+    assert!(finished.ir_backing.is_none() && finished.other_records.is_empty());
+    assert!(!finished.ir_excluded);
     assert!(finished.summary.ir_queued_jobs > 0);
     assert!(finished.summary.ir_ineligible.is_empty());
-    assert!(jobs.iter().all(|job| job.payload_json.to_lowercase().contains("lr2")));
-    // 保存した成績と送った成績は、同じ裏の判定のもの（食い違わない）。選曲画面もその区分で更新する。
-    assert!(finished.summary.ir_last_error.is_none());
-    assert_eq!(finished.rule_mode, RuleMode::Lr2Oraja);
-    assert_eq!(
-        finished.ir_backing,
-        Some(super::IrBackingResult {
-            rule: RuleMode::Lr2Oraja,
-            scored: true,
-            queued_jobs: finished.summary.ir_queued_jobs,
-            last_error: None,
-        })
-    );
-    assert!(finished.score_data_changed);
-    assert!(finished.saved_best_score.is_some());
-    // 画面の主判定（プラグイン）の成績は、プラグインの記録先にだけある。IR にも内蔵の `score.db` にも出ない。
-    assert_eq!(finished.summary.judge_plugin.as_deref(), Some("fixed-window"));
-    let plugin_best = plugin_records_best(&paths, "fixed-window", Some(12), key).unwrap();
-    assert_eq!(finished.summary.ex_score, plugin_best.ex_score);
-    assert!(
-        score
-            .best_scores_for_charts(&[key.with_rule_mode(RuleMode::Beatoraja)])
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(finished.ir_record(), (finished.stored.score_history_id, RuleMode::Lr2Oraja));
+    assert_eq!(score.player_stats().unwrap().play_count, 1);
 }
 
 #[test]
-fn ir_backing_rule_that_did_not_finish_is_neither_stored_nor_sent() {
+fn an_ir_judge_that_did_not_finish_is_neither_stored_nor_sent() {
     use bmz_gameplay::rule::RuleMode;
-    let paths = profile_paths(&make_temp_dir("ir-backing-cut"));
+    let paths = profile_paths(&make_temp_dir("split-judges-cut"));
     let mut score = open_score_db();
     let mut network = open_network_db();
-    // 主判定のゲージ落ち・手動中断などで、裏の判定が最後まで採点できなかった。
-    let mut primary = plugin_main_session(RuleMode::Beatoraja, true);
-    primary.comparisons[0].interrupted = true;
+    // 表示する判定の閉店・手動中断で、裏の判定が最後まで採点できなかった。
+    let mut session =
+        split_judge_session(RuleMode::Lr2Oraja, Some(RuleMode::Beatoraja), RuleMode::Beatoraja);
+    session.comparisons[0].interrupted = true;
+    let key = score_key(&session);
     let finished =
-        finish_with_all_providers(&mut score, &mut network, &paths, &primary, 1_700_000_800);
-    assert_eq!(score.recent_history(10, 0).unwrap().len(), 0);
+        finish_with_all_providers(&mut score, &mut network, &paths, &session, 1_700_000_800);
+    assert_eq!(score.recent_history(10, 0).unwrap().len(), 1);
+    assert!(!best_exists(&score, key, RuleMode::Beatoraja));
+    // 表示する判定の成績も、IR には送らない。
     assert!(network.pending_ir_score_jobs(1_700_000_900, 10).unwrap().is_empty());
     assert_eq!(finished.summary.ir_queued_jobs, 0);
     let backing = finished.ir_backing.as_ref().unwrap();
-    assert!(!backing.scored);
-    assert_eq!(backing.queued_jobs, 0);
-    assert!(!finished.score_data_changed);
-    // プラグイン自体は今までどおり、IR に送らない理由が出る。
+    assert!(!backing.scored && !backing.lr2_mix);
+    assert!(finished.other_records.is_empty());
+}
+
+#[test]
+fn lr2_combinations_are_neither_stored_nor_sent() {
+    use bmz_gameplay::rule::RuleMode;
+    for (display, ir, select) in [
+        (RuleMode::Lr2, Some(RuleMode::Beatoraja), RuleMode::Beatoraja),
+        (RuleMode::Beatoraja, None, RuleMode::Lr2),
+    ] {
+        let paths = profile_paths(&make_temp_dir("split-judges-lr2"));
+        let mut score = open_score_db();
+        let mut network = open_network_db();
+        let session = split_judge_session(display, ir, select);
+        assert!(session.comparisons.is_empty());
+        let finished =
+            finish_with_all_providers(&mut score, &mut network, &paths, &session, 1_700_000_805);
+        assert_eq!(score.recent_history(10, 0).unwrap().len(), 1);
+        assert!(network.pending_ir_score_jobs(1_700_000_900, 10).unwrap().is_empty());
+        if display == RuleMode::Lr2 {
+            let backing = finished.ir_backing.as_ref().unwrap();
+            assert!(backing.lr2_mix && !backing.scored);
+        } else {
+            assert_eq!(finished.select_rule_not_recorded, Some(RuleMode::Lr2));
+        }
+    }
+}
+
+#[test]
+fn ir_off_stores_the_play_without_sending_it_now_or_later() {
+    use bmz_gameplay::rule::RuleMode;
+    let paths = profile_paths(&make_temp_dir("split-judges-off"));
+    let mut score = open_score_db();
+    let mut network = open_network_db();
+    let session = split_judge_session(RuleMode::Beatoraja, None, RuleMode::Beatoraja);
+    let finished =
+        finish_with_all_providers(&mut score, &mut network, &paths, &session, 1_700_000_810);
+    let history = score.recent_history(10, 0).unwrap();
+    assert_eq!(history.len(), 1);
+    assert!(score.play_ir_privacy(history[0].id).unwrap().disabled);
+    assert!(network.pending_ir_score_jobs(1_700_000_900, 10).unwrap().is_empty());
     assert!(!finished.summary.ir_ineligible.is_empty());
+    assert!(!finished.summary.folder_ir_disabled);
+    assert!(finished.ir_excluded);
 }
 
+/// アシスト使用のプレイは、裏の判定も通常のプレイと同じく、点数を更新せず IR にも送らず、
+/// 1 回と数える。
 #[test]
-fn plugin_main_without_an_ir_backing_rule_sends_nothing() {
+fn a_split_judge_follows_the_assist_rules_of_a_normal_play() {
     use bmz_gameplay::rule::RuleMode;
-    let paths = profile_paths(&make_temp_dir("ir-backing-none"));
+    let paths = profile_paths(&make_temp_dir("split-judges-assist"));
     let mut score = open_score_db();
     let mut network = open_network_db();
-    // 裏で採点した内蔵ルールがあっても、「IR に送る裏の判定」に選んでいなければ送らない。
-    let primary = plugin_main_session(RuleMode::Beatoraja, false);
+    let mut session =
+        split_judge_session(RuleMode::Lr2Oraja, Some(RuleMode::Beatoraja), RuleMode::Beatoraja);
+    session.assist.level = bmz_gameplay::session::AssistLevel::Assist;
+    let key = score_key(&session);
     let finished =
-        finish_with_all_providers(&mut score, &mut network, &paths, &primary, 1_700_000_810);
-    assert!(finished.ir_backing.is_none());
-    assert_eq!(score.recent_history(10, 0).unwrap().len(), 0);
+        finish_with_all_providers(&mut score, &mut network, &paths, &session, 1_700_000_820);
     assert!(network.pending_ir_score_jobs(1_700_000_900, 10).unwrap().is_empty());
     assert_eq!(finished.summary.ir_queued_jobs, 0);
-}
-
-/// アシスト使用のプレイは、裏の判定も通常のプレイと同じく、点数を更新せず IR にも送らない。
-#[test]
-fn ir_backing_rule_follows_the_assist_rules_of_a_normal_play() {
-    use bmz_gameplay::rule::RuleMode;
-    let paths = profile_paths(&make_temp_dir("ir-backing-assist"));
-    let mut score = open_score_db();
-    let mut network = open_network_db();
-    let mut primary = plugin_main_session(RuleMode::Beatoraja, true);
-    primary.assist.level = bmz_gameplay::session::AssistLevel::Assist;
-    let key = score_key(&primary);
-    let finished =
-        finish_with_all_providers(&mut score, &mut network, &paths, &primary, 1_700_000_820);
-    assert!(network.pending_ir_score_jobs(1_700_000_900, 10).unwrap().is_empty());
-    assert_eq!(finished.summary.ir_queued_jobs, 0);
-    // 通常のプレイと同じ扱い：数値のベストは更新しない。
     let best = score.best_scores_for_charts(&[key.with_rule_mode(RuleMode::Beatoraja)]).unwrap();
     assert!(best.iter().all(|b| !b.numeric_score_available));
+    assert_eq!(score.player_stats().unwrap().play_count, 1);
 }
 
 #[test]

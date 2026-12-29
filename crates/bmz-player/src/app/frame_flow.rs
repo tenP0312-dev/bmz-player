@@ -738,7 +738,8 @@ impl WinitApp {
         if finished.summary.folder_ir_disabled {
             return;
         }
-        if finished.stored.score_history_id <= 0 {
+        let (score_history_id, ir_rule) = finished.ir_record();
+        if score_history_id <= 0 {
             if super::result_support::cached_result_ir_applies(
                 finished.result.autoplay,
                 finished.replay_playback,
@@ -752,13 +753,13 @@ impl WinitApp {
             &self.boot.profile_paths,
             self.boot.app_paths.logs_dir.clone(),
             &self.boot.profile_config.ir,
-            finished.stored.score_history_id,
+            score_history_id,
             crate::storage::common::hash_to_hex(&finished.result.chart_sha256),
             finished.summary.chart_md5.as_ref().map(|md5| crate::storage::common::hash_to_hex(md5)),
             finished.ranking_total_notes(),
             finished.ln_policy,
             finished.double_option,
-            finished.rule_mode,
+            ir_rule,
         );
         if let Some(state) = self.result.result_ir.as_mut() {
             state.apply_local_submission_outcome(
@@ -814,16 +815,17 @@ impl WinitApp {
         if finished.summary.folder_ir_disabled {
             return None;
         }
+        let (_, ir_rule) = finished.ir_record();
         let context = select_ir_cache_context(
             self.boot.profile_config.play.ln_mode_policy,
             finished.ln_policy,
             finished.double_option,
-            finished.rule_mode,
+            ir_rule,
         );
         let (ln_policy, double_option, rule_mode, sha256, md5) = (
             finished.ln_policy,
             finished.double_option,
-            finished.rule_mode,
+            ir_rule,
             finished.result.chart_sha256,
             finished.summary.chart_md5,
         );
@@ -1017,7 +1019,7 @@ impl WinitApp {
         crate::ir::ranking::BmsIrChartFilter {
             ln_policy,
             double_option,
-            rule_mode: self.boot.profile_config.play.rule_mode,
+            rule_mode: self.boot.profile_config.play.select_rule_mode(),
             md5: row.and_then(|row| row.score_md5()),
             total_notes: chart.and_then(|chart| {
                 crate::ir::ranking::library_total_notes(chart, ln_policy, double_option, conversion)

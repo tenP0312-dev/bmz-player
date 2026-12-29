@@ -3,10 +3,11 @@ use crate::paths::{AppPaths, resolve_profile_paths};
 use crate::storage::migration::SCORE_DB_VERSION;
 use crate::storage::score_db::{BestScoreSummary, ScoreDatabase, ScoreKey};
 
-// v52–56 add key counters, import cleanup state and LR2 layouts. Keep v51 rivals usable,
+// v52–57 add key counters, import cleanup state, LR2 layouts and the markers of rows scored
+// with another judge (best rows are unchanged). Keep v51 rivals usable,
 // but require the latest schema again for any subsequent, unreviewed migration.
 const REQUIRED_RIVAL_DB_VERSION: i32 = match SCORE_DB_VERSION {
-    52..=56 => 51,
+    52..=57 => 51,
     latest => latest,
 };
 

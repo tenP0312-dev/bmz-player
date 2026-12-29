@@ -426,10 +426,13 @@ pub(super) fn rebuild_score_aggregates(conn: &Connection) -> Result<()> {
 }
 
 pub(super) fn refresh_player_max(conn: &Connection) -> Result<()> {
+    let counted = counted_play_condition(conn);
     conn.execute(
-        "UPDATE player_stats SET max_combo=MAX(
+        &format!(
+            "UPDATE player_stats SET max_combo=MAX(
         COALESCE((SELECT max_combo FROM retained_player_max WHERE id=1),0),
-        COALESCE((SELECT MAX(max_combo) FROM score_history WHERE normal_best_eligible=1),0))",
+        COALESCE((SELECT MAX(max_combo) FROM score_history WHERE normal_best_eligible=1 {counted}),0))"
+        ),
         [],
     )?;
     Ok(())
@@ -522,8 +525,16 @@ pub(super) fn preserve_cleanup_aggregates(conn: &Connection, ids: &[i64]) -> Res
                    SUM(normal_best_eligible) AS eligible_plays
             FROM score_history WHERE id NOT IN (SELECT history_id FROM hidden_course_stages)
             GROUP BY chart_sha256, ln_policy, double_option, rule_mode, clear_type;
-         CREATE INDEX cleanup_history_keys ON cleanup_history(chart_sha256,ln_policy,double_option);",
+         CREATE INDEX cleanup_history_keys ON cleanup_history(chart_sha256,ln_policy,double_option);
+         CREATE TEMP TABLE cleanup_other_rules (id INTEGER PRIMARY KEY);",
     )?;
+    // The markers cascade away with their histories, so keep them for the totals.
+    if !counted_play_condition(conn).is_empty() {
+        conn.execute(
+            "INSERT INTO cleanup_other_rules SELECT score_history_id FROM score_history_other_rules",
+            [],
+        )?;
+    }
     for ids in ids.chunks(500) {
         let placeholders = std::iter::repeat_n("?", ids.len()).collect::<Vec<_>>().join(",");
         conn.execute(
@@ -645,12 +656,13 @@ pub(super) fn restore_cleanup_aggregates(conn: &Connection) -> Result<()> {
             }
             _ => format!("SUM({column})"),
         };
-        conn.execute(&format!("UPDATE player_stats SET {column} = MAX(0, {column} - (SELECT COALESCE({removed}, 0) FROM cleanup_removed WHERE source_kind='Local'))"), [])?;
+        conn.execute(&format!("UPDATE player_stats SET {column} = MAX(0, {column} - (SELECT COALESCE({removed}, 0) FROM cleanup_removed WHERE source_kind='Local' AND id NOT IN (SELECT id FROM cleanup_other_rules)))"), [])?;
     }
     refresh_player_max(conn)?;
     conn.execute_batch(
         "DROP TABLE cleanup_best;
-         DROP TABLE cleanup_removed; DROP TABLE cleanup_history;",
+         DROP TABLE cleanup_removed; DROP TABLE cleanup_history;
+         DROP TABLE cleanup_other_rules;",
     )?;
     Ok(())
 }
@@ -662,8 +674,10 @@ fn rebuild_player_stats(conn: &Connection) -> Result<()> {
         .optional()?
         .unwrap_or(0);
     conn.execute("DELETE FROM player_stats", [])?;
+    let counted = counted_play_condition(conn);
     conn.execute(
-        "INSERT INTO player_stats (
+        &format!(
+            "INSERT INTO player_stats (
             id, play_count, clear_count, playtime_seconds, max_combo,
             fast_pgreat, slow_pgreat, fast_great, slow_great,
             fast_good, slow_good, fast_bad, slow_bad,
@@ -688,7 +702,8 @@ fn rebuild_player_stats(conn: &Connection) -> Result<()> {
             COALESCE(SUM(fast_empty_poor), 0),
             COALESCE(SUM(slow_empty_poor), 0),
             COALESCE(MAX(played_at), 0)
-         FROM score_history",
+         FROM score_history WHERE 1 {counted}"
+        ),
         params![preserved_playtime_seconds],
     )?;
     Ok(())

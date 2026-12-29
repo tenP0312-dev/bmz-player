@@ -6,7 +6,12 @@
 use std::path::Path;
 
 use crate::config::app_config::{AppConfig, LogLevel, ScreenshotFormat};
-use crate::config::profile_config::{IrSendPolicyConfig, ProfileConfig};
+use crate::config::profile_config::{
+    IrJudgeChoice, IrSendPolicyConfig, ProfileConfig, SelectJudgeChoice,
+};
+use crate::config::settings_registry::{
+    SettingsAvailability, SettingsEntryId, ir_judge_choice_name, select_judge_choice_name,
+};
 use crate::i18n::{AppLocale, FluentArgs, Localizer};
 use crate::screens::select_model::SelectItem;
 use crate::screens::settings_model::{
@@ -232,9 +237,20 @@ pub fn apply_choice_to_config(
             Some(ChangedConfig::App)
         }
         SettingsChoiceTarget::Judge => {
-            // 判定プラグインはモード選択の「プラグイン」で選ぶ。ここは内蔵ルールだけ。
             let mode = BUILTIN_JUDGES.iter().find(|(name, _)| *name == key)?.1;
             (profile.play.rule_mode != mode).then(|| profile.play.rule_mode = mode)?;
+            Some(ChangedConfig::Profile)
+        }
+        SettingsChoiceTarget::IrJudge => {
+            let index = IR_JUDGE_KEYS.iter().position(|&name| name == key)?;
+            let choice = IrJudgeChoice::ALL[index];
+            (profile.play.ir_judge != choice).then(|| profile.play.ir_judge = choice)?;
+            Some(ChangedConfig::Profile)
+        }
+        SettingsChoiceTarget::SelectJudge => {
+            let index = SELECT_JUDGE_KEYS.iter().position(|&name| name == key)?;
+            let choice = SelectJudgeChoice::ALL[index];
+            (profile.play.select_judge != choice).then(|| profile.play.select_judge = choice)?;
             Some(ChangedConfig::Profile)
         }
         SettingsChoiceTarget::IrSendPolicy => {
@@ -247,6 +263,66 @@ pub fn apply_choice_to_config(
     }
 }
 
+/// Play フォルダの「IR に送る判定」。
+pub fn ir_judge_choice_row(text: Localizer, profile: &ProfileConfig) -> SelectItem {
+    let choices = IrJudgeChoice::ALL
+        .into_iter()
+        .zip(IR_JUDGE_KEYS)
+        .map(|(choice, key)| SettingsChoice::new(key, ir_judge_choice_name(text, choice)))
+        .collect();
+    let current = IrJudgeChoice::ALL.iter().position(|&c| c == profile.play.ir_judge);
+    judge_row(
+        SettingsChoiceTarget::IrJudge,
+        SettingsEntryId::IrJudge,
+        text,
+        profile,
+        choices,
+        current.unwrap_or_default(),
+    )
+}
+
+/// Play フォルダの「選曲画面でスコアとランプを表示する判定」。
+pub fn select_judge_choice_row(text: Localizer, profile: &ProfileConfig) -> SelectItem {
+    let choices = SelectJudgeChoice::ALL
+        .into_iter()
+        .zip(SELECT_JUDGE_KEYS)
+        .map(|(choice, key)| SettingsChoice::new(key, select_judge_choice_name(text, choice)))
+        .collect();
+    let current = SelectJudgeChoice::ALL.iter().position(|&c| c == profile.play.select_judge);
+    judge_row(
+        SettingsChoiceTarget::SelectJudge,
+        SettingsEntryId::SelectJudge,
+        text,
+        profile,
+        choices,
+        current.unwrap_or_default(),
+    )
+}
+
+/// 項目の説明の後ろに、今の組み合わせで送らない・記録しない理由を足す。
+fn judge_row(
+    target: SettingsChoiceTarget,
+    entry: SettingsEntryId,
+    text: Localizer,
+    profile: &ProfileConfig,
+    choices: Vec<SettingsChoice>,
+    current: usize,
+) -> SelectItem {
+    let (label, mut description) = match entry {
+        SettingsEntryId::IrJudge => ("profile-play-ir-judge", String::new()),
+        _ => ("profile-play-select-judge", String::new()),
+    };
+    description.push_str(&text.text(entry.description_key()));
+    if let SettingsAvailability::AvailableWithNote { note_key } = entry.availability(profile) {
+        description.push(' ');
+        description.push_str(&text.text(note_key));
+    }
+    choice_row(target, text.text(label), description, choices, current)
+}
+
+const IR_JUDGE_KEYS: [&str; 4] = ["display", "beatoraja", "lr2oraja", "off"];
+const SELECT_JUDGE_KEYS: [&str; 5] = ["display", "beatoraja", "lr2oraja", "nantoka-mania", "lr2"];
+
 const BUILTIN_JUDGES: [(&str, bmz_gameplay::rule::RuleMode); 4] = [
     ("beatoraja", bmz_gameplay::rule::RuleMode::Beatoraja),
     ("lr2oraja", bmz_gameplay::rule::RuleMode::Lr2Oraja),
@@ -254,8 +330,7 @@ const BUILTIN_JUDGES: [(&str, bmz_gameplay::rule::RuleMode); 4] = [
     ("lr2", bmz_gameplay::rule::RuleMode::Lr2),
 ];
 
-/// Play フォルダの「判定」。内蔵 4 ルールだけを並べる。
-/// 判定プラグインはモード選択の「プラグイン」でだけ選ぶ（Issue #143）。
+/// Play フォルダの「プレイ中に表示する判定」。内蔵 4 ルールを並べる。
 /// 選択肢のキーは CLI の `--judge` の内蔵ルールと同じ
 /// （`beatoraja` / `lr2oraja` / `nantoka-mania` / `lr2`）。
 pub fn judge_choice_row(text: Localizer, profile: &ProfileConfig) -> SelectItem {
@@ -785,12 +860,10 @@ mod tests {
         assert_eq!(
             keys,
             ["beatoraja", "lr2oraja", "nantoka-mania", "lr2"],
-            "plugins are chosen in the plugin mode"
+            "judge plugins are not offered"
         );
         assert_eq!(row.value_text(), "beatoraja");
 
-        // 最後に選んだプラグインがあっても、判定の行は内蔵ルールを指す。
-        profile.play.judge_plugin = Some("osu".into());
         profile.play.rule_mode = bmz_gameplay::rule::RuleMode::NantokaMania;
         let row = judge_row(&profile);
         assert_eq!(row.value_text(), "ナントカマニア");
@@ -801,7 +874,6 @@ mod tests {
     fn judge_row_writes_the_builtin_rule_only() {
         let (mut app, mut profile) = configs();
         profile.play.additional_rules = vec![bmz_gameplay::rule::RuleMode::Dx.into()];
-        profile.play.judge_plugin = Some("osu".into());
         let mut apply =
             |key| apply_choice_to_config(&mut app, &mut profile, SettingsChoiceTarget::Judge, key);
         // プラグインはここでは選べない。同じ値・不正な値は何も変えない。
@@ -810,8 +882,37 @@ mod tests {
         assert_eq!(apply("beatoraja"), None);
         assert_eq!(apply("lr2oraja"), Some(ChangedConfig::Profile));
         assert_eq!(profile.play.rule_mode, bmz_gameplay::rule::RuleMode::Lr2Oraja);
-        assert_eq!(profile.play.judge_plugin.as_deref(), Some("osu"), "last chosen plugin is kept");
         assert_eq!(profile.play.active_judge_plugin, None);
+    }
+
+    #[test]
+    fn judge_rows_follow_the_display_judge_and_offer_no_plugin() {
+        use bmz_gameplay::rule::RuleMode;
+        let (mut app, mut profile) = configs();
+        let text = Localizer::new(AppLocale::En);
+        let row = |item| match item {
+            SelectItem::SettingsChoice(row) => row,
+            _ => panic!("choice row"),
+        };
+        profile.play.rule_mode = RuleMode::NantokaMania;
+        let ir = row(ir_judge_choice_row(text, &profile));
+        let keys: Vec<&str> = ir.choices.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys, ["display", "beatoraja", "lr2oraja", "off"]);
+        assert!(ir.description.contains(&text.text("settings-entry-note-ir-judge-not-eligible")));
+        let select = row(select_judge_choice_row(text, &profile));
+        assert_eq!(select.choices.len(), 5);
+        assert!(select.choices.iter().all(|c| !c.key.contains("plugin")));
+
+        let mut apply = |target, key| apply_choice_to_config(&mut app, &mut profile, target, key);
+        assert_eq!(apply(SettingsChoiceTarget::IrJudge, "display"), None);
+        assert_eq!(apply(SettingsChoiceTarget::IrJudge, "plugin:osu"), None);
+        assert_eq!(apply(SettingsChoiceTarget::IrJudge, "off"), Some(ChangedConfig::Profile));
+        assert_eq!(apply(SettingsChoiceTarget::SelectJudge, "lr2"), Some(ChangedConfig::Profile));
+        assert_eq!(profile.play.ir_judge, IrJudgeChoice::Off);
+        assert_eq!(profile.play.select_judge, SelectJudgeChoice::Lr2);
+        assert_eq!(profile.play.rule_mode, RuleMode::NantokaMania);
+        let select = row(select_judge_choice_row(text, &profile));
+        assert!(select.description.contains(&text.text("settings-entry-note-judge-lr2-mix")));
     }
 
     #[test]

@@ -164,6 +164,9 @@ fn session_with_autoplay_chart(chart: Arc<PlayableChart>) -> GameSession {
     GameSession {
         comparisons: Vec::new(),
         comparison_only: false,
+        ir_excluded: false,
+        ir_backing_rule: None,
+        select_backing_rule: None,
         play_end: Arc::default(),
         mix_gains: None,
         conditional: Default::default(),

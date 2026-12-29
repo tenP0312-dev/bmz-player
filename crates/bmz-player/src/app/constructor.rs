@@ -284,12 +284,6 @@ impl WinitApp {
         });
         phase.complete();
         let phase = StartupPhase::begin(startup_started_at, "select_folder_summary_runtime");
-        let front_plugin_ids = crate::judge_plugins::list_plugin_files(
-            &crate::judge_plugins::judges_dir(&boot.app_paths),
-        )
-        .into_iter()
-        .map(|f| f.id)
-        .collect::<Vec<_>>();
         let select_score_source = crate::judge_plugins::select_score_source(
             &boot.app_paths,
             &boot.profile_paths,
@@ -397,7 +391,6 @@ impl WinitApp {
                 delete_score_dialog: None,
                 select_items,
                 plugin_view_db: RefCell::new(None),
-                plugin_gauge_cache: RefCell::new(None),
                 replay_slot_cache: RefCell::new(None),
                 select_distribution_cache: RefCell::new(HashMap::new()),
                 details: Box::default(),
@@ -682,11 +675,7 @@ impl WinitApp {
                 quick_menu: Default::default(),
                 text_input: Default::default(),
             },
-            front: {
-                let mut front = FrontMenuRuntime::starting_at_title(options.front_menu);
-                front.set_plugin_ids(front_plugin_ids);
-                front
-            },
+            front: FrontMenuRuntime::starting_at_title(options.front_menu),
             hand_camera: crate::hand_camera::HandCameraRuntime::new(),
             hand_camera_recording: {
                 crate::hand_camera_recording::HandCameraRecording::spawn_startup_cleanup(

@@ -172,7 +172,6 @@ fn capture(profile: &ProfileConfig, scope: Scope, item: &mut SkinProfileConfig) 
         }
         Scope::JudgeShared => {
             if let Some(judge) = &mut item.judge {
-                judge.main_judge_plugin.clone_from(&profile.play.main_judge_plugin);
                 judge.visual_offset_auto_adjust_restore =
                     profile.judge.visual_offset_auto_adjust_restore;
             }
@@ -248,7 +247,6 @@ fn apply(profile: &mut ProfileConfig, scope: Scope, item: &SkinProfileConfig) ->
             p.judge.fast_slow_display_threshold_ms = judge.fast_slow_display_threshold_ms;
         }),
         (Scope::JudgeShared, Some(judge), ..) => {
-            profile.play.main_judge_plugin.clone_from(&judge.main_judge_plugin);
             profile.judge.visual_offset_auto_adjust_restore =
                 judge.visual_offset_auto_adjust_restore;
         }
@@ -396,7 +394,6 @@ fn include_group(
                 item.judge = Some(SkinProfileJudge {
                     rule_mode: play.rule_mode,
                     judge_algorithm: judge.judge_algorithm,
-                    main_judge_plugin: None,
                     input_offset_us: judge.input_offset_us,
                     visual_offset_us: judge.visual_offset_us,
                     visual_offset_auto_adjust: judge.visual_offset_auto_adjust,
@@ -811,6 +808,48 @@ mod tests {
         profile.ir.primary_provider = "bms-ir".into();
     }
 
+    /// Issue #345：以前の版で保存した判定プラグインは使わず、DX はナントカマニアとして読む。
+    #[test]
+    fn saved_plugin_and_dx_values_in_a_profile_are_not_restored() {
+        let mut profile = profile_with("Score");
+        add(&mut profile, KeyMode::K7, &[SkinProfileGroup::Judge]);
+        let mut saved = toml::Value::try_from(&profile.skin).unwrap();
+        let (_, profiles) = saved["profiles"].as_table_mut().unwrap().iter_mut().next().unwrap();
+        let judge = profiles["items"][0]["judge"].as_table_mut().unwrap();
+        judge.insert("rule_mode".into(), "Dx".into());
+        judge.insert("main_judge_plugin".into(), "osu".into());
+        let loaded: SkinConfig = saved.try_into().unwrap();
+        let item = &loaded.profiles.values().next().unwrap().items[0];
+        assert_eq!(item.judge.as_ref().unwrap().rule_mode, RuleMode::NantokaMania);
+        let written = toml::to_string(&loaded).unwrap();
+        assert!(!written.contains("main_judge_plugin"), "{written}");
+    }
+
+    /// IR と選曲画面の判定はプロファイルに含めない。「表示する判定と同じ」なら、切り替えた
+    /// 表示の判定に追従し、ほかの値を選んでいれば切り替えても変わらない。
+    #[test]
+    fn switching_the_display_judge_keeps_the_ir_and_select_choices() {
+        use crate::config::profile_config::{IrJudgeChoice, SelectJudgeChoice};
+
+        let mut profile = profile_with("Score");
+        profile.play.rule_mode = RuleMode::Beatoraja;
+        add(&mut profile, KeyMode::K7, &[SkinProfileGroup::Judge]);
+        add(&mut profile, KeyMode::K7, &[SkinProfileGroup::Judge]);
+        profile.play.rule_mode = RuleMode::Lr2Oraja;
+        for rule in [RuleMode::Beatoraja, RuleMode::Lr2Oraja] {
+            assert!(step(&mut profile, 1).is_some());
+            assert_eq!(profile.play.rule_mode, rule);
+            assert_eq!(profile.play.select_rule_mode(), rule);
+            assert_eq!(profile.play.ir_judge.resolve(profile.play.rule_mode), Some(rule));
+        }
+        profile.play.ir_judge = IrJudgeChoice::Off;
+        profile.play.select_judge = SelectJudgeChoice::NantokaMania;
+        assert!(step(&mut profile, 1).is_some());
+        assert_eq!(profile.play.rule_mode, RuleMode::Beatoraja);
+        assert_eq!(profile.play.ir_judge, IrJudgeChoice::Off);
+        assert_eq!(profile.play.select_rule_mode(), RuleMode::NantokaMania);
+    }
+
     #[test]
     fn profiles_saved_before_the_groups_load_and_stay_the_same() {
         let old = r#"
@@ -837,7 +876,6 @@ Graph = "Score"
     fn groups_round_trip_without_account_data() {
         let mut profile = profile_with("Score");
         sign_in(&mut profile);
-        profile.play.main_judge_plugin = Some("osu".into());
         add(
             &mut profile,
             KeyMode::K7,

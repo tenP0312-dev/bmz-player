@@ -5,7 +5,8 @@ use bmz_render::scene::detail_options::{DetailOptionChoice, DetailOptionRow, Det
 use crate::config::play::{FREQ_SEMITONES_MAX, FREQ_SEMITONES_MIN};
 use crate::config::profile_config::*;
 use crate::config::settings_registry::{
-    RULE_MODES, SettingsAvailability, SettingsEntryId, adjust_settings_value, format_settings_value,
+    RULE_MODES, SettingsAvailability, SettingsEntryId, adjust_settings_value,
+    format_settings_value, ir_judge_choice_name, select_judge_choice_name,
 };
 use crate::i18n::Localizer;
 use crate::ir::provider_key::{
@@ -73,9 +74,10 @@ const fn item(
             | SettingsEntryId::ShowHiddenNotes
             | SettingsEntryId::ShowReplayInputs => DetailEffects::Presentation,
             SettingsEntryId::JudgeAlgorithm => DetailEffects::Judgement,
-            SettingsEntryId::LnModePolicy | SettingsEntryId::RuleMode => {
-                DetailEffects::ScoreContext
-            }
+            SettingsEntryId::LnModePolicy
+            | SettingsEntryId::RuleMode
+            | SettingsEntryId::IrJudge
+            | SettingsEntryId::SelectJudge => DetailEffects::ScoreContext,
             SettingsEntryId::PrimaryIr => DetailEffects::PrimaryIr,
             _ if mode_scoped => DetailEffects::Lane,
             _ => DetailEffects::Assist,
@@ -140,6 +142,15 @@ pub const CATALOG: &[DetailOptionDef] = &[
         FREQ_SEMITONES_MAX as i64,
     ),
     item(801, "primary-rule", 8, SettingsEntryId::RuleMode, false, RULE_MODES.len() as i64),
+    item(803, "ir-judge", 8, SettingsEntryId::IrJudge, false, IrJudgeChoice::ALL.len() as i64),
+    item(
+        804,
+        "select-judge",
+        8,
+        SettingsEntryId::SelectJudge,
+        false,
+        SelectJudgeChoice::ALL.len() as i64,
+    ),
     item(
         802,
         "primary-ir",
@@ -261,6 +272,13 @@ impl DetailOptionDef {
                 let current = p.play.rule_mode.selectable();
                 RULE_MODES.iter().position(|&rule| rule == current).unwrap() as i64
             }
+            IrJudge => {
+                IrJudgeChoice::ALL.iter().position(|&c| c == p.play.ir_judge).unwrap() as i64
+            }
+            SelectJudge => {
+                SelectJudgeChoice::ALL.iter().position(|&c| c == p.play.select_judge).unwrap()
+                    as i64
+            }
             PrimaryIr => primary_index(&p.ir),
             _ => unreachable!("catalog entry needs a value reader"),
         }
@@ -376,6 +394,10 @@ impl DetailOptionDef {
             }
             SettingsEntryId::BgaMode => ["ON", "AUTO", "OFF"][index].into(),
             SettingsEntryId::RuleMode => RULE_MODES[index].display_name().into(),
+            SettingsEntryId::IrJudge => ir_judge_choice_name(*text, IrJudgeChoice::ALL[index]),
+            SettingsEntryId::SelectJudge => {
+                select_judge_choice_name(*text, SelectJudgeChoice::ALL[index])
+            }
             SettingsEntryId::JudgeAlgorithm => {
                 JudgeAlgorithmConfig::ORDER[index].beatoraja_name().to_uppercase()
             }
@@ -474,7 +496,9 @@ impl DetailOptionDef {
             format_settings_value(p, self.setting)
         };
         let auxiliary = match self.setting {
-            SettingsEntryId::RuleMode => p.active_source_mode.as_str().to_owned(),
+            SettingsEntryId::RuleMode | SettingsEntryId::IrJudge | SettingsEntryId::SelectJudge => {
+                p.active_source_mode.as_str().to_owned()
+            }
             SettingsEntryId::PrimaryIr => text.text("detail-options-scope-global"),
             _ if self.id == LANE_COVER_ID && mode_resolved => format!(
                 "{}: SUDDEN+ {} / HIDDEN+ {} / LIFT {} (/ 1000)",
@@ -526,6 +550,8 @@ impl DetailOptionDef {
                     | SettingsEntryId::GaugeAutoShift
                     | SettingsEntryId::LnModePolicy
                     | SettingsEntryId::RuleMode
+                    | SettingsEntryId::IrJudge
+                    | SettingsEntryId::SelectJudge
             ) {
                 p.active_source_mode.as_str().trim_end_matches('K').parse().unwrap_or(-1)
             } else if self.mode_scoped {
@@ -1176,10 +1202,9 @@ mod tests {
     fn freq_is_a_profile_common_assist_number_with_semitones_and_rate() {
         let item = DetailOptionDef::for_setting(SettingsEntryId::Freq).unwrap();
         assert_eq!((item.id, item.key, item.category), (508, "freq", 5));
-        assert_eq!(
-            CATALOG.iter().rev().take(3).map(|d| d.id).collect::<Vec<_>>(),
-            [802, 801, item.id]
-        );
+        assert_eq!(CATALOG.iter().rev().take(3).map(|d| d.id).collect::<Vec<_>>(), [802, 804, 803]);
+        assert_eq!(CATALOG.iter().rev().nth(3).map(|d| d.id), Some(801));
+        assert_eq!(CATALOG.iter().rev().nth(4).map(|d| d.id), Some(item.id));
         assert!(!item.mode_scoped);
         assert_eq!(item.effects, DetailEffects::Assist);
         assert_eq!(item.kind, DetailValueKind::Number { min: -12, max: 12, step: 1 });

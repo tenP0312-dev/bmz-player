@@ -23,7 +23,7 @@ use bmz_gameplay::session::{
     AssistLevel, AssistRuntime, GameSession, PlayState, ResultJudgementDetail,
 };
 
-use crate::config::profile_config::{IrConfig, ReplayConfig};
+use crate::config::profile_config::{IrConfig, ReplayConfig, can_record_hidden_rule};
 use crate::ir::payload::{IrSubmissionContext, build_score_submission};
 use crate::ln_policy::ChartLnProfile;
 use crate::paths::ProfilePaths;
@@ -35,6 +35,10 @@ use crate::storage::play_result::{
 };
 use crate::storage::replay::RecordedGaugeAutoShift;
 use crate::storage::score_db::{ScoreDatabase, ScoreKey};
+
+/// IR に送らない設定のときに、Result の IR パネルに出す理由。
+pub(crate) const IR_EXCLUDED_REASON: &str =
+    "Not sent: the judge to send to IR is set to another rule or off";
 
 #[derive(Debug, Clone)]
 pub struct ComparisonResult {
@@ -102,8 +106,14 @@ pub struct FinishedPlaySession {
     /// ノンストップミックスのとき、セット全体の記録と曲ごとの内訳。通常のプレイでは `None`。
     pub nonstop: Option<Arc<NonstopFinished>>,
     pub(crate) saved_best_score: Option<Arc<crate::storage::score_db::BestScoreSummary>>,
-    /// 主判定がプラグインで、IR に送る裏の判定を選んでいたときの、その採点と送信の結果（Issue #205）。
+    /// 「IR に送る判定」が画面の判定と違うときの、その採点と送信の結果。
     pub ir_backing: Option<IrBackingResult>,
+    /// このプレイの成績は「IR に送る判定」の設定で IR に送らない（コースの送信の可否に使う）。
+    pub ir_excluded: bool,
+    /// 画面の判定とは別の判定で保存した記録。
+    pub other_records: Vec<OtherRuleRecord>,
+    /// 「選曲画面の判定」が LR2 との組み合わせなので、このプレイでは記録できなかった判定。
+    pub select_rule_not_recorded: Option<bmz_gameplay::rule::RuleMode>,
     /// 主判定が判定プラグインのプレイの、プラグインの記録先（`judges/<id>/`）への保存結果。
     /// `stored` は内蔵ルールの `score.db` 向けに空にするので、リザルトからのスロット保存・動画出力は
     /// こちらを使う。内蔵ルールのプレイでは `None`。
@@ -118,19 +128,31 @@ pub struct PluginPlayRecord {
     pub stored: StoredPlayResult,
 }
 
-/// IR に送る裏の判定（内蔵ルール）の結果。主判定のプラグインの成績は IR に送らず、
-/// こちらの成績を内蔵ルールの `score.db` に残して IR に送る。
+/// 「IR に送る判定」が画面の判定と違うときの、その判定の採点と送信の結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IrBackingResult {
-    /// 送る裏の判定（beatoraja / LR2oraja）。
+    /// IR に送る判定（beatoraja / LR2oraja）。
     pub rule: bmz_gameplay::rule::RuleMode,
-    /// 曲の最後まで採点できた（主判定の落ち・手動中断・途中終了で打ち切られていない）。
+    /// 曲の最後まで採点できた（画面の判定の落ち・手動中断・途中終了で打ち切られていない）。
     /// 偽のときは記録も IR 送信もしない。
     pub scored: bool,
+    /// LR2 とほかの判定の組み合わせなので、記録も IR 送信もしない。
+    pub lr2_mix: bool,
+    /// 保存した記録の `score_history.id`（保存していなければ 0）。
+    pub score_history_id: i64,
     /// 作った IR ジョブの数。
     pub queued_jobs: u32,
     /// 送れなかった理由（IR ジョブの作成に失敗したときなど）。
     pub last_error: Option<String>,
+}
+
+/// 画面の判定とは別の判定で、記録を保存した結果。選曲の一覧の更新に使う。
+#[derive(Debug, Clone)]
+pub struct OtherRuleRecord {
+    pub rule_mode: bmz_gameplay::rule::RuleMode,
+    pub(crate) saved_best_score: Option<Arc<crate::storage::score_db::BestScoreSummary>>,
+    pub last_played_at: Option<i64>,
+    pub saved_replay_slots: [bool; 4],
 }
 
 /// ノンストップミックスの結果。専用の記録（`nonstopmix/records`）に保存した内容。
@@ -210,7 +232,7 @@ fn nonstop_finish(
             replay: snapshot.replay_playback,
             // 通常の IR 送信と同じ基準（アシスト・IR に送れない判定）
             assist_allows_score: snapshot.assist.score_update_enabled(),
-            judge_ir_eligible: snapshot.judge_id.ir_eligible(),
+            judge_ir_eligible: snapshot.judge_id.ir_eligible() && !snapshot.ir_excluded,
         },
         crate::nonstop_ir::production_factory(profile_paths.root_dir.clone()),
     );
@@ -256,6 +278,17 @@ impl FinishedPlaySession {
             self.rule_mode,
             slot,
         )
+    }
+
+    /// このプレイを IR に送った（送るはずだった）記録の `(score_history.id, 判定)`。
+    /// リザルトのランキングと送信状況は、この記録を見る。
+    pub(crate) fn ir_record(&self) -> (i64, bmz_gameplay::rule::RuleMode) {
+        match &self.ir_backing {
+            Some(backing) if backing.scored && backing.score_history_id > 0 => {
+                (backing.score_history_id, backing.rule)
+            }
+            _ => (self.stored.score_history_id, self.rule_mode),
+        }
     }
 
     pub(crate) fn ranking_total_notes(&self) -> Option<u32> {
@@ -549,13 +582,21 @@ pub struct FinishSessionSnapshot {
     battle_opponent: Option<bmz_render::snapshot::OpponentRenderSnapshot>,
     /// ゲージが 0 になった時点の小節位置（skin number 379）。
     fail_measure: Option<u32>,
-    /// 主判定がプラグインのとき、IR に送る裏の判定（Issue #205）。
-    ir_backing: Option<IrBackingSnapshot>,
+    /// このプレイの成績は IR に送らない（「IR に送る判定」が、この判定ではない）。
+    pub(crate) ir_excluded: bool,
+    /// IR に送る判定が画面の判定と違うときの、その判定。
+    ir_backing_rule: Option<bmz_gameplay::rule::RuleMode>,
+    /// 選曲画面の判定が画面の判定と違うときの、その判定。
+    select_rule: Option<bmz_gameplay::rule::RuleMode>,
+    /// 画面の判定とは別に記録を残す判定。
+    rule_records: Vec<RuleRecordSnapshot>,
+    /// 同じプレイを別の判定で採点した記録（[`StorePlayResultMode::OtherRule`] で保存する）。
+    other_rule: bool,
 }
 
-/// IR に送る裏の判定の採点結果。`snapshot` は、最後まで採点できたときだけある。
+/// 裏で採点した判定の結果。`snapshot` は、最後まで採点できたときだけある。
 #[derive(Debug, Clone)]
-struct IrBackingSnapshot {
+struct RuleRecordSnapshot {
     rule: bmz_gameplay::rule::RuleMode,
     snapshot: Option<Box<FinishSessionSnapshot>>,
 }
@@ -599,41 +640,50 @@ impl FinishSessionSnapshot {
         let chart_us_per_second =
             1_000_000 * i64::from(session.audio_clock.playback_rate_percent()) / 100;
         let playtime_seconds = playtime_end.0.max(0) / chart_us_per_second;
-        let ir_backing = session
-            .judge
-            .plugin()
-            .and_then(|_| session.comparisons.iter().find(|comparison| comparison.ir_backing))
-            .map(|comparison| IrBackingSnapshot {
+        let rule_records = session
+            .comparisons
+            .iter()
+            .filter(|comparison| comparison.record)
+            .map(|comparison| RuleRecordSnapshot {
                 rule: comparison.session.rule_mode,
                 snapshot: (!comparison.interrupted && comparison.plugin_failure.is_none()).then(
                     || {
-                        let mut backing = Self::from_session_with_graphs(
+                        let mut other = Self::from_session_with_graphs(
                             &comparison.session,
                             source_ln_profile,
                             applied_arrange,
                             &[],
                         );
-                        // 入力の記録は主判定のセッションだけが持つ。裏の判定も同じ入力で採点した。
+                        // 入力の記録は画面の判定のセッションだけが持つ。裏の判定も同じ入力で採点した。
                         let recorder = &session.replay_recorder;
-                        backing.replay_events.clone_from(&recorder.events);
-                        backing.late_batch_starts.clone_from(&recorder.late_batch_starts);
-                        backing.input_grace.clone_from(&recorder.input_grace);
-                        backing.post_settlement_events.clone_from(&recorder.post_settlement_events);
-                        backing.ready_holds.clone_from(&recorder.ready_holds);
-                        backing.assist = session.assist;
-                        Box::new(backing)
+                        other.replay_events.clone_from(&recorder.events);
+                        other.late_batch_starts.clone_from(&recorder.late_batch_starts);
+                        other.input_grace.clone_from(&recorder.input_grace);
+                        other.post_settlement_events.clone_from(&recorder.post_settlement_events);
+                        other.ready_holds.clone_from(&recorder.ready_holds);
+                        other.assist = session.assist;
+                        other.other_rule = true;
+                        other.ir_excluded =
+                            session.ir_backing_rule != Some(comparison.session.rule_mode);
+                        Box::new(other)
                     },
                 ),
-            });
+            })
+            .collect();
         Self {
             completed: !session.manually_stopped
                 && (session.state == PlayState::Finished
                     || (session.state == PlayState::Playing && settled_time.is_some())),
-            ir_backing,
+            rule_records,
+            ir_excluded: session.ir_excluded,
+            ir_backing_rule: session.ir_backing_rule,
+            select_rule: session.select_backing_rule,
+            other_rule: false,
             comparisons: session
                 .comparisons
                 .iter()
                 .enumerate()
+                .filter(|(_, comparison)| !comparison.hidden)
                 .map(|(i, comparison)| {
                     let other = &comparison.session;
                     let result = play_result_from_session(other);
@@ -1159,53 +1209,66 @@ fn finish_session_snapshot_result(
         && !practice_mode
         && !conversion_persistence_disabled
         && !plugin_play_stored;
-    let stored = if full_autoplay
-        || replay_playback
-        || practice_mode
-        || conversion_persistence_disabled
-    {
-        StoredPlayResult {
-            score_history_id: 0,
-            played_at,
-            replay_path: String::new(),
-            replay_sha256: None,
-            replay_sizes: Default::default(),
-            replay_save_failed: false,
-            pending_replay: None,
-            slot_paths: [None, None, None, None],
-            device_type: InputDeviceKind::Keyboard,
-        }
-    } else {
-        crate::storage::play_result::store_play_result_with_judge_plugin(
-            score_db,
-            profile_paths,
-            replay_config,
-            &result,
-            store_request(
-                snapshot,
-                &recorded_arrange,
-                score_key,
+    // 「IR に送る判定」でない記録は、あとからの一括送信でも送らないように印を残す。
+    let ir_eligible = snapshot.judge_id.ir_eligible();
+    let mut stored_privacy = ir_privacy.clone();
+    stored_privacy.disabled |= snapshot.ir_excluded && ir_eligible;
+    let stored =
+        if full_autoplay || replay_playback || practice_mode || conversion_persistence_disabled {
+            StoredPlayResult {
+                score_history_id: 0,
                 played_at,
-                finish_mode,
-                // プラグインのプレイは、選んだゲージの種類（宣言があるときだけ）を残す。
-                snapshot.judge_plugin.as_ref().map(|meta| meta.gauge_option()).unwrap_or_default(),
-                // プラグインの記録先では、区分の列は一定の値（`score_key` と同じ）。
-                if plugin_play_stored {
-                    bmz_gameplay::rule::RuleMode::Beatoraja
-                } else {
-                    snapshot.rule_mode
+                replay_path: String::new(),
+                replay_sha256: None,
+                replay_sizes: Default::default(),
+                replay_save_failed: false,
+                pending_replay: None,
+                slot_paths: [None, None, None, None],
+                device_type: InputDeviceKind::Keyboard,
+            }
+        } else {
+            crate::storage::play_result::store_play_result_with_judge_plugin(
+                score_db,
+                profile_paths,
+                replay_config,
+                &result,
+                {
+                    let mut request = store_request(
+                        snapshot,
+                        &recorded_arrange,
+                        score_key,
+                        played_at,
+                        finish_mode,
+                        // プラグインのプレイは、選んだゲージの種類（宣言があるときだけ）を残す。
+                        snapshot
+                            .judge_plugin
+                            .as_ref()
+                            .map(|meta| meta.gauge_option())
+                            .unwrap_or_default(),
+                        // プラグインの記録先では、区分の列は一定の値（`score_key` と同じ）。
+                        if plugin_play_stored {
+                            bmz_gameplay::rule::RuleMode::Beatoraja
+                        } else {
+                            snapshot.rule_mode
+                        },
+                        true,
+                        &stored_privacy,
+                    );
+                    if snapshot.other_rule {
+                        request.mode = StorePlayResultMode::OtherRule;
+                    }
+                    request
                 },
-                true,
-                &ir_privacy,
-            ),
-            snapshot.judge_plugin.as_ref().map(|meta| crate::storage::replay::ReplayJudgePlugin {
-                plugin_id: meta.plugin_id.clone(),
-                rule_revision: meta.rule_revision,
-                wasm_sha256: meta.wasm_sha256.clone(),
-                gauge_kind: meta.gauge_kind,
-            }),
-        )?
-    };
+                snapshot.judge_plugin.as_ref().map(|meta| {
+                    crate::storage::replay::ReplayJudgePlugin {
+                        plugin_id: meta.plugin_id.clone(),
+                        rule_revision: meta.rule_revision,
+                        wasm_sha256: meta.wasm_sha256.clone(),
+                        gauge_kind: meta.gauge_kind,
+                    }
+                }),
+            )?
+        };
     // プラグインの記録は別の DB にある。履歴の番号やリプレイの場所は、内蔵ルールの `score.db`
     // では意味が無く、IR・選曲画面の成績に取り違えられないよう、返す値からは外す。
     let mut stored = stored;
@@ -1268,7 +1331,8 @@ fn finish_session_snapshot_result(
         && finish_mode.enqueue_score_ir()
         && snapshot.assist.score_update_enabled()
         && !conversion_persistence_disabled
-        && snapshot.judge_id.ir_eligible()
+        && ir_eligible
+        && !snapshot.ir_excluded
     {
         enqueue_ir_jobs(
             network_db,
@@ -1295,6 +1359,19 @@ fn finish_session_snapshot_result(
         // IR に送れない判定（DX・プラグイン）は、送らない理由を各 provider に出す。
         for provider in ir_config.providers.iter().filter(|p| p.enabled && !p.base_url.is_empty()) {
             record_ir_ineligible(&mut summary, provider, reason.to_string());
+        }
+    }
+    // 送らない設定のときも、理由を出す（裏の判定を送るときは、その結果を出す）。
+    else if finish_mode.enqueue_score_ir()
+        && snapshot.assist.score_update_enabled()
+        && !conversion_persistence_disabled
+        && ir_eligible
+        && snapshot.ir_excluded
+        && !snapshot.other_rule
+        && snapshot.ir_backing_rule.is_none()
+    {
+        for provider in ir_config.providers.iter().filter(|p| p.enabled && !p.base_url.is_empty()) {
+            record_ir_ineligible(&mut summary, provider, IR_EXCLUDED_REASON.to_string());
         }
     }
 
@@ -1353,73 +1430,78 @@ fn finish_session_snapshot_result(
             }
         }
     }
-    // 主判定がプラグインのとき、IR に送る裏の判定（内蔵ルール）の成績を、通常のプレイと同じ手順で
-    // 内蔵ルールの `score.db` に保存して IR に送る。プラグインの成績は今までどおりプラグインの記録先に
-    // だけ残し、IR には送らない。保存した成績と送った成績は同じ結果なので、食い違わない。
-    let mut score_data_changed = score_data_changed;
-    let ir_backing = match &snapshot.ir_backing {
-        None => None,
-        Some(IrBackingSnapshot { rule, snapshot: None }) => {
-            Some(IrBackingResult { rule: *rule, scored: false, queued_jobs: 0, last_error: None })
-        }
-        Some(IrBackingSnapshot { rule, snapshot: Some(backing) }) => {
-            let backed = finish_session_snapshot_result(
-                original_score_db,
-                network_db,
-                FinishSessionSnapshotResultRequest {
-                    ir_privacy: Some(&ir_privacy),
-                    profile_paths: original_profile_paths,
-                    replay_config,
-                    ir_config,
-                    snapshot: backing,
-                    played_at,
-                    applied_arrange,
-                    source_ln_profile,
-                    chart_length_ms,
-                    play_duration_ms,
-                    target_ex_score,
-                    score_key: original_score_key.with_rule_mode(*rule),
-                    practice_mode,
-                    finish_mode,
-                },
-            );
-            match backed {
-                Ok(backed) => {
-                    // 選曲画面の成績は、保存した裏の判定の成績で更新する。
-                    score_data_changed = backed.score_data_changed;
-                    saved_best_score = backed.saved_best_score.clone();
-                    summary.last_played_at = backed.summary.last_played_at;
-                    summary.saved_replay_slots = backed.summary.saved_replay_slots;
-                    summary.replay_slots = backed.summary.replay_slots;
-                    summary.ir_queued_jobs = backed.summary.ir_queued_jobs;
-                    summary.ir_last_error = backed.summary.ir_last_error.clone();
-                    summary.ir_ineligible = backed.summary.ir_ineligible.clone();
-                    Some(IrBackingResult {
-                        rule: *rule,
-                        scored: true,
-                        queued_jobs: backed.summary.ir_queued_jobs,
-                        last_error: backed.summary.ir_last_error,
-                    })
+    // 裏で採点した判定（IR に送る判定・選曲画面の判定）の成績を、通常のプレイと同じ手順で
+    // その判定の記録として保存し、「IR に送る判定」だけを IR に送る。最後まで採点できたときだけ。
+    let mut ir_backing = snapshot.ir_backing_rule.map(|rule| IrBackingResult {
+        rule,
+        scored: false,
+        lr2_mix: !can_record_hidden_rule(snapshot.rule_mode, rule),
+        score_history_id: 0,
+        queued_jobs: 0,
+        last_error: None,
+    });
+    let mut other_records = Vec::new();
+    for record in &snapshot.rule_records {
+        let Some(other) = &record.snapshot else { continue };
+        let is_ir_rule = snapshot.ir_backing_rule == Some(record.rule);
+        let saved = finish_session_snapshot_result(
+            original_score_db,
+            network_db,
+            FinishSessionSnapshotResultRequest {
+                ir_privacy: Some(&ir_privacy),
+                profile_paths: original_profile_paths,
+                replay_config,
+                ir_config,
+                snapshot: other,
+                played_at,
+                applied_arrange,
+                source_ln_profile,
+                chart_length_ms,
+                play_duration_ms,
+                target_ex_score,
+                score_key: original_score_key.with_rule_mode(record.rule),
+                practice_mode,
+                finish_mode,
+            },
+        );
+        let backing = ir_backing.as_mut().filter(|_| is_ir_rule);
+        match saved {
+            Ok(saved) => {
+                if let Some(backing) = backing {
+                    backing.scored = true;
+                    backing.score_history_id = saved.stored.score_history_id;
+                    backing.queued_jobs = saved.summary.ir_queued_jobs;
+                    backing.last_error = saved.summary.ir_last_error.clone();
+                    summary.ir_queued_jobs = saved.summary.ir_queued_jobs;
+                    summary.ir_last_error = saved.summary.ir_last_error.clone();
+                    summary.ir_ineligible = saved.summary.ir_ineligible.clone();
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "failed to record the IR judge result");
-                    Some(IrBackingResult {
-                        rule: *rule,
-                        scored: true,
-                        queued_jobs: 0,
-                        last_error: Some(error.to_string()),
-                    })
+                if saved.score_data_changed {
+                    other_records.push(OtherRuleRecord {
+                        rule_mode: record.rule,
+                        saved_best_score: saved.saved_best_score,
+                        last_played_at: saved.summary.last_played_at,
+                        saved_replay_slots: saved.summary.saved_replay_slots,
+                    });
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, rule = record.rule.as_str(), "failed to record the rule result");
+                if let Some(backing) = backing {
+                    backing.scored = true;
+                    backing.last_error = Some(error.to_string());
                 }
             }
         }
-    };
-    // 選曲画面の成績の更新は、保存した裏の判定の区分で探す。
-    let saved_rule_mode = match &ir_backing {
-        Some(IrBackingResult { rule, scored: true, .. }) => *rule,
-        _ => score_key.rule_mode,
-    };
+    }
     Ok(FinishedPlaySession {
         ir_backing,
+        ir_excluded: snapshot.ir_excluded && ir_eligible,
+        other_records,
+        select_rule_not_recorded: snapshot
+            .select_rule
+            .filter(|&rule| rule != snapshot.rule_mode)
+            .filter(|&rule| !can_record_hidden_rule(snapshot.rule_mode, rule)),
         plugin_record,
         comparisons,
         display_index: 0,
@@ -1437,16 +1519,16 @@ fn finish_session_snapshot_result(
         applied_arrange: recorded_arrange,
         ln_policy: score_key.ln_policy,
         double_option: score_key.double_option,
-        rule_mode: saved_rule_mode,
+        rule_mode: score_key.rule_mode,
         assist: snapshot.assist,
         floating_hispeed_used: snapshot.floating_hispeed_used,
         score_data_changed,
-        nonstop: nonstop_finish(
-            snapshot,
-            profile_paths,
-            played_at,
-            applied_arrange.arrange.as_str(),
-        ),
+        // 裏の判定の保存では、ノンストップミックスの記録をもう一度作らない。
+        nonstop: (!snapshot.other_rule)
+            .then(|| {
+                nonstop_finish(snapshot, profile_paths, played_at, applied_arrange.arrange.as_str())
+            })
+            .flatten(),
         saved_best_score,
     })
 }

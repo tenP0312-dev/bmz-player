@@ -239,6 +239,13 @@ fn read_plays(source: &Source, window: &DayWindow, plays: &mut Vec<Play>) -> Res
         [],
         |row| row.get(0),
     )?;
+    // 同じプレイを別の判定で採点した行は、数えない（古いままの DB には表が無い）。
+    let has_other_rules = conn.prepare("SELECT 1 FROM score_history_other_rules LIMIT 0").is_ok();
+    let other_rules = if has_other_rules {
+        "AND h.id NOT IN (SELECT score_history_id FROM score_history_other_rules)"
+    } else {
+        ""
+    };
     let (playtime, join, downloaded) = if has_details {
         (
             "d.playtime_seconds",
@@ -256,7 +263,7 @@ fn read_plays(source: &Source, window: &DayWindow, plays: &mut Vec<Play>) -> Res
                 old_clear_type, old_ex_score, {playtime}, gauge_option
          FROM score_history AS h {join}
          WHERE source_kind = 'Local' AND autoplay = 0 AND played_at >= ?1 AND played_at < ?2
-               {downloaded}"
+               {downloaded} {other_rules}"
     ))?;
     let mut rows = statement.query(params![window.start_at, window.end_at])?;
     while let Some(row) = rows.next()? {

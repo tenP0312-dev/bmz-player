@@ -1328,7 +1328,12 @@ impl EguiLayer {
                         result
                             .play
                             .and_then(|play| play.displayed_summary().judge_plugin.as_deref()),
-                        result.play.and_then(|play| play.ir_backing.as_ref()),
+                        ResultIrNotes {
+                            backing: result.play.and_then(|play| play.ir_backing.as_ref()),
+                            select_rule_not_recorded: result
+                                .play
+                                .and_then(|play| play.select_rule_not_recorded),
+                        },
                         result.started_at,
                         text,
                     );

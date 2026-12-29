@@ -275,7 +275,8 @@ impl ScoreDatabase {
                  WHERE source_kind = 'Local'
                    AND autoplay = 0
                    AND played_at >= ?1
-                   AND played_at < ?2",
+                   AND played_at < ?2
+                   AND id NOT IN (SELECT score_history_id FROM score_history_other_rules)",
             params![start_at, end_at],
             daily_player_stats_from_row,
         )?;

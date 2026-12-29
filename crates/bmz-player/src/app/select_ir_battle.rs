@@ -130,7 +130,7 @@ impl WinitApp {
         Some((
             chart.chart_id,
             row.score_sha256()?,
-            chart.mode_for_rule(self.boot.profile_config.play.rule_mode)?,
+            chart.mode_for_rule(self.boot.profile_config.play.select_rule_mode())?,
         ))
     }
 

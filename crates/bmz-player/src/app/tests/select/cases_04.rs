@@ -28,12 +28,14 @@ fn select_score_context_changes_only_for_rule_or_ln_mode() {
     let mut rule_changed = profile.clone();
     rule_changed.play.rule_mode = RuleMode::Dx;
     assert_ne!(before, SelectScoreContext::from_profile(&rule_changed));
-    // 最後に選んだプラグインだけでは成績の読み先は変わらない。プラグインモードに入ると変わる。
-    let mut last_chosen = profile.clone();
-    last_chosen.play.judge_plugin = Some("osu".into());
-    assert_eq!(before, SelectScoreContext::from_profile(&last_chosen));
+    // 選曲画面の判定を変えると、成績の読み先が変わる。
+    let mut select_changed = profile.clone();
+    select_changed.play.select_judge = crate::config::profile_config::SelectJudgeChoice::Lr2Oraja;
+    assert_ne!(before, SelectScoreContext::from_profile(&select_changed));
     let mut plugin_changed = profile.clone();
-    plugin_changed.play.enter_plugin_mode("osu".into());
+    plugin_changed
+        .play
+        .set_judge_selection(crate::config::profile_config::JudgeSelection::Plugin("osu".into()));
     assert_ne!(before, SelectScoreContext::from_profile(&plugin_changed));
     plugin_changed.play.leave_plugin_mode();
     assert_eq!(before, SelectScoreContext::from_profile(&plugin_changed));

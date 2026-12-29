@@ -22,6 +22,9 @@ use super::profile_config::{
 use bmz_core::{freq::FreqAudioMode, lane::KeyMode};
 use bmz_gameplay::rule::RuleMode;
 
+use crate::config::profile_config::{IrJudgeChoice, SelectJudgeChoice, can_record_hidden_rule};
+use crate::i18n::Localizer;
+
 use crate::i18n::AppLocale;
 use crate::ln_policy::LnPolicySetting;
 use crate::select_options::SessionMode;
@@ -79,6 +82,8 @@ impl SettingsEntryId {
     pub const PLAY_ENTRIES: &'static [Self] = &[
         Self::Gauge,
         Self::RuleMode,
+        Self::IrJudge,
+        Self::SelectJudge,
         Self::LnModePolicy,
         Self::GaugeAutoShift,
         Self::BottomShiftableGauge,
@@ -189,6 +194,28 @@ impl SettingsEntryId {
 
     /// 現在のprofileでその設定が使われるか。
     pub fn availability(self, profile: &ProfileConfig) -> SettingsAvailability {
+        // 表示する判定との組み合わせで、送らない・記録しないときは、理由を添える。
+        let note = |note_key| SettingsAvailability::AvailableWithNote { note_key };
+        let display = profile.play.rule_mode;
+        if self == Self::IrJudge {
+            return match profile.play.ir_judge.resolve(display) {
+                Some(rule) if rule != display && !can_record_hidden_rule(display, rule) => {
+                    note("settings-entry-note-judge-lr2-mix")
+                }
+                None if profile.play.ir_judge == IrJudgeChoice::Display => {
+                    note("settings-entry-note-ir-judge-not-eligible")
+                }
+                _ => SettingsAvailability::Available,
+            };
+        }
+        if self == Self::SelectJudge {
+            let rule = profile.play.select_judge.resolve(display);
+            return if rule != display && !can_record_hidden_rule(display, rule) {
+                note("settings-entry-note-judge-lr2-mix")
+            } else {
+                SettingsAvailability::Available
+            };
+        }
         if self != Self::JudgeAlgorithm {
             return SettingsAvailability::Available;
         }
@@ -304,6 +331,8 @@ impl SettingsEntryId {
             Self::FastSlowDisplayScope => "FAST/SLOW MODE",
             Self::FastSlowDisplayThresholdMs => "FAST/SLOW LIMIT",
             Self::RuleMode => "RULE MODE",
+            Self::IrJudge => "IR JUDGE",
+            Self::SelectJudge => "SELECT JUDGE",
             Self::PrimaryIr => "PRIMARY IR",
             Self::LnModePolicy => "LN MODE",
             Self::Gauge => "GAUGE",
@@ -478,6 +507,8 @@ impl SettingsEntryId {
                 "settings-entry-description-fast-slow-display-threshold"
             }
             Self::RuleMode => "settings-entry-description-rule-mode",
+            Self::IrJudge => "settings-entry-description-ir-judge",
+            Self::SelectJudge => "settings-entry-description-select-judge",
             Self::PrimaryIr => "settings-entry-description-primary-ir",
             Self::LnModePolicy => "settings-entry-description-ln-mode-policy",
             Self::Gauge => "settings-entry-description-gauge",
@@ -666,6 +697,33 @@ pub(crate) use support::{RULE_MODES, format_bottom_shiftable_gauge, format_hispe
 pub use value::settings_adjust_step;
 
 use support::*;
+/// 「IR に送る判定」の選択肢の表示名。
+pub fn ir_judge_choice_name(text: Localizer, choice: IrJudgeChoice) -> String {
+    match choice {
+        IrJudgeChoice::Display => text.text("settings-judge-same-as-display"),
+        IrJudgeChoice::Beatoraja => RuleMode::Beatoraja.display_name().to_string(),
+        IrJudgeChoice::Lr2Oraja => RuleMode::Lr2Oraja.display_name().to_string(),
+        IrJudgeChoice::Off => text.text("settings-judge-ir-off"),
+    }
+}
+
+/// 「選曲画面でスコアとランプを表示する判定」の選択肢の表示名。
+pub fn select_judge_choice_name(text: Localizer, choice: SelectJudgeChoice) -> String {
+    match choice {
+        SelectJudgeChoice::Display => text.text("settings-judge-same-as-display"),
+        other => other.resolve(RuleMode::Beatoraja).display_name().to_string(),
+    }
+}
+
+/// 判定の 2 項目の、今の値の表示名。
+pub fn judge_choice_label(text: Localizer, profile: &ProfileConfig, id: SettingsEntryId) -> String {
+    match id {
+        SettingsEntryId::IrJudge => ir_judge_choice_name(text, profile.play.ir_judge),
+        SettingsEntryId::SelectJudge => select_judge_choice_name(text, profile.play.select_judge),
+        _ => format_settings_value(profile, id),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -744,7 +802,8 @@ mod tests {
             }
         );
         for id in SettingsEntryId::ALL.iter().copied() {
-            if id != SettingsEntryId::JudgeAlgorithm {
+            // LR2 は IR に送れないので、「IR に送る判定」にはその注記が付く。
+            if !matches!(id, SettingsEntryId::JudgeAlgorithm | SettingsEntryId::IrJudge) {
                 assert_eq!(id.availability(&profile), SettingsAvailability::Available, "{id:?}");
             }
         }

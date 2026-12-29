@@ -36,8 +36,6 @@ enum NonstopEditorEntry {
 pub(super) enum FrontStage {
     Title,
     ModeSelect,
-    /// 「プラグイン」モードで、使う判定プラグインを選ぶ（2つ以上あるとき）。
-    PluginSelect,
     /// 「ノンストップミックス」で、保存済みのセットを選ぶ。
     NonstopSelect,
     /// 選んだセットの詳細。プレイ・オートで通し再生を決める。
@@ -98,8 +96,6 @@ pub(super) enum FrontMode {
     Normal,
     Course,
     Arena,
-    /// 判定プラグインで遊ぶ。判定プラグインはここだけで使う（Issue #143）。
-    Plugin,
     /// 保存済みのセットを、曲をつないで通しで遊ぶ。
     Nonstop,
     Settings,
@@ -109,11 +105,10 @@ pub(super) enum FrontMode {
 }
 
 impl FrontMode {
-    pub(super) const ALL: [Self; 8] = [
+    pub(super) const ALL: [Self; 7] = [
         Self::Normal,
         Self::Course,
         Self::Arena,
-        Self::Plugin,
         Self::Nonstop,
         Self::Settings,
         Self::Ir,
@@ -121,7 +116,6 @@ impl FrontMode {
     ];
 
     /// アリーナは feature `arena` があるビルドだけ選べる。
-    /// プラグインは `data/judges/` に1つもないと選べない（`FrontMenuRuntime::is_available`）。
     pub(super) const fn available(self) -> bool {
         match self {
             Self::Arena => crate::arena::MODE_AVAILABLE,
@@ -133,7 +127,6 @@ impl FrontMode {
     pub(super) const fn unavailable_key(self) -> &'static str {
         match self {
             Self::Arena => "front-mode-arena-not-in-build",
-            Self::Plugin => "front-mode-plugin-none",
             Self::Nonstop => "front-mode-nonstop-none",
             _ => "front-mode-unavailable",
         }
@@ -144,7 +137,6 @@ impl FrontMode {
             Self::Normal => "front-mode-normal",
             Self::Course => "front-mode-course",
             Self::Arena => "front-mode-arena",
-            Self::Plugin => "front-mode-plugin",
             Self::Nonstop => "front-mode-nonstop",
             Self::Settings => "front-mode-settings",
             Self::Ir => "front-mode-ir",
@@ -157,7 +149,6 @@ impl FrontMode {
             Self::Normal => "front-mode-normal-description",
             Self::Course => "front-mode-course-description",
             Self::Arena => "front-mode-arena-description",
-            Self::Plugin => "front-mode-plugin-description",
             Self::Nonstop => "front-mode-nonstop-description",
             Self::Settings => "front-mode-settings-description",
             Self::Ir => "front-mode-ir-description",
@@ -185,8 +176,6 @@ pub(super) enum FrontCommand {
     StageChanged,
     /// 項目を決定した。
     Run(FrontMode),
-    /// プラグインの選択画面で、`plugin_ids` の何番目かを決定した。
-    RunPlugin(usize),
     /// セットの一覧で、何番目のセットを開くか（詳細へ進む）。
     OpenNonstopSet(usize),
     /// セットの詳細で、プレイ（`auto: false`）かオートで通し再生（`auto: true`）を決定した。
@@ -302,8 +291,6 @@ pub(super) struct FrontMenuRuntime {
     /// 直前の操作で入れなかった理由の翻訳キー。カーソルを動かすか画面が変わると消える。
     notice: Option<&'static str>,
     analog: AnalogStepper,
-    /// `data/judges/` にある判定プラグインの id（id 順）。モード選択へ入るたびに読み直す。
-    plugin_ids: Vec<String>,
     /// 保存済みのノンストップミックスのセット（新しい順）。モード選択へ入るたびに読み直す。
     nonstop_sets: Vec<crate::nonstop_menu::NonstopSetEntry>,
     /// セットの詳細で開いているセット（`nonstop_sets` の何番目か）。
@@ -333,7 +320,6 @@ impl FrontMenuRuntime {
             has_title: start_at_title,
             notice: None,
             analog: AnalogStepper::default(),
-            plugin_ids: Vec::new(),
             nonstop_sets: Vec::new(),
             nonstop_open: 0,
             delete_armed: false,
@@ -346,7 +332,7 @@ impl FrontMenuRuntime {
         }
     }
 
-    /// 画面（タイトル / モード選択 / プラグイン選択）が変わった。スキンのタイマーを数え直す。
+    /// 画面（タイトル / モード選択）が変わった。スキンのタイマーを数え直す。
     fn restart_timers(&mut self) {
         self.entered_at = Some(Instant::now());
         self.cursor_moved_at = None;
@@ -370,15 +356,6 @@ impl FrontMenuRuntime {
         )
     }
 
-    pub(super) fn plugin_ids(&self) -> &[String] {
-        &self.plugin_ids
-    }
-
-    /// 見つかった判定プラグインを覚える。
-    pub(super) fn set_plugin_ids(&mut self, ids: Vec<String>) {
-        self.plugin_ids = ids;
-    }
-
     pub(super) fn nonstop_sets(&self) -> &[crate::nonstop_menu::NonstopSetEntry] {
         &self.nonstop_sets
     }
@@ -397,12 +374,10 @@ impl FrontMenuRuntime {
         self.nonstop_sets.get(self.nonstop_open)
     }
 
-    /// 項目を選べるか。プラグイン・ノンストップミックスは、対象が1つも見つからないと選べない。
-    /// ノンストップミックスは、アリーナに接続している間も選べない。
+    /// 項目を選べるか。ノンストップミックスは、アリーナに接続している間は選べない。
     pub(super) fn is_available(&self, mode: FrontMode) -> bool {
         mode.available()
             && match mode {
-                FrontMode::Plugin => !self.plugin_ids.is_empty(),
                 // 先頭の「IR のセット」があるので、保存済みのセットが無くても入れる。
                 FrontMode::Nonstop => !self.arena_open,
                 _ => true,
@@ -434,7 +409,6 @@ impl FrontMenuRuntime {
     /// カーソルを動かす一覧の項目数。
     fn item_count(&self) -> usize {
         match self.stage {
-            Some(FrontStage::PluginSelect) => self.plugin_ids.len(),
             // 先頭は「IR のセット」。保存済みのセットはその次から。
             Some(FrontStage::NonstopSelect) => self.nonstop_sets.len() + NONSTOP_TOP_ROWS,
             Some(FrontStage::NonstopDetail) => {
@@ -452,7 +426,6 @@ impl FrontMenuRuntime {
             Some(FrontStage::ModeSelect) => {
                 FrontMode::ALL.get(index).is_some_and(|mode| self.is_available(*mode))
             }
-            Some(FrontStage::PluginSelect) => index < self.plugin_ids.len(),
             Some(FrontStage::NonstopSelect) => index < self.nonstop_sets.len() + NONSTOP_TOP_ROWS,
             Some(FrontStage::IrSets) => index < self.ir.rows().len(),
             Some(FrontStage::IrDetail) => {
@@ -559,15 +532,6 @@ impl FrontMenuRuntime {
         self.stage = Some(FrontStage::IrDetail);
         self.scroll = 0;
         self.cursor = (0..IR_DETAIL_ACTIONS).find(|i| self.ir_actions_available(*i)).unwrap_or(0);
-        self.notice = None;
-        self.analog.reset();
-        self.restart_timers();
-    }
-
-    /// プラグインを選ぶ画面を出す。`last` が見つかればそこへカーソルを置く。
-    pub(super) fn show_plugin_select(&mut self, last: Option<&str>) {
-        self.stage = Some(FrontStage::PluginSelect);
-        self.cursor = last.and_then(|id| self.plugin_ids.iter().position(|v| v == id)).unwrap_or(0);
         self.notice = None;
         self.analog.reset();
         self.restart_timers();
@@ -696,23 +660,6 @@ impl FrontMenuRuntime {
                 }
                 FrontInput::Back => FrontCommand::None,
             },
-            Some(FrontStage::PluginSelect) => match input {
-                FrontInput::Up => self.moved(-1),
-                FrontInput::Down => self.moved(1),
-                FrontInput::Confirm if self.cursor < self.plugin_ids.len() => {
-                    FrontCommand::RunPlugin(self.cursor)
-                }
-                FrontInput::Confirm => FrontCommand::None,
-                FrontInput::Back => {
-                    // モード選択へ戻る。カーソルは「プラグイン」に置く。
-                    self.show_mode_select();
-                    self.cursor = FrontMode::ALL
-                        .iter()
-                        .position(|mode| *mode == FrontMode::Plugin)
-                        .unwrap_or(0);
-                    FrontCommand::StageChanged
-                }
-            },
             Some(FrontStage::NonstopSelect) => match input {
                 FrontInput::Up => self.moved(-1),
                 FrontInput::Down => self.moved(1),
@@ -795,13 +742,6 @@ impl FrontMenuRuntime {
                 }
                 self.cursor = index;
                 FrontCommand::Run(mode)
-            }
-            Some(FrontStage::PluginSelect) => {
-                if index >= self.plugin_ids.len() {
-                    return FrontCommand::None;
-                }
-                self.cursor = index;
-                FrontCommand::RunPlugin(index)
             }
             Some(FrontStage::NonstopSelect) => {
                 let index = self.scroll + index;
@@ -1030,13 +970,12 @@ impl WinitApp {
         self.front.is_active()
     }
 
-    /// 今の画面に使うスキンの種類。プラグイン選択はスキン化しない（常にBMZの画面）。
+    /// 今の画面に使うスキンの種類。セットの一覧などはスキン化しない（常にBMZの画面）。
     fn front_skin_kind(&self) -> Option<SkinKind> {
         match self.front.stage()? {
             FrontStage::Title => Some(SkinKind::Title),
             FrontStage::ModeSelect => Some(SkinKind::ModeSelect),
-            FrontStage::PluginSelect
-            | FrontStage::NonstopSelect
+            FrontStage::NonstopSelect
             | FrontStage::NonstopDetail
             | FrontStage::IrSets
             | FrontStage::IrDetail
@@ -1113,21 +1052,6 @@ impl WinitApp {
         let mut heading = text.text("front-mode-title");
         let mut notice = self.front.notice().map(|key| text.text(key));
         let (items, cursor): (Vec<_>, usize) = match stage {
-            FrontStage::PluginSelect => {
-                heading = text.text("front-plugin-title");
-                let items = self
-                    .front
-                    .plugin_ids()
-                    .iter()
-                    .map(|id| crate::front_menu_ui::FrontMenuPanelItem {
-                        label: id.clone(),
-                        description: text.text("front-plugin-item-description"),
-                        available: true,
-                        status: None,
-                    })
-                    .collect();
-                (items, self.front.cursor())
-            }
             FrontStage::NonstopSelect => {
                 heading = text.text("front-nonstop-title");
                 let window = self.front.window();
@@ -1304,9 +1228,8 @@ impl WinitApp {
         // アリーナが開いていれば閉じる（BMZ メニューの「閉じる」と同じ）。
         // モード選択では、何も接続しない・何も動かさない。
         self.close_arena_on_leaving_select();
-        // 判定プラグインはプラグインモードの中だけ。モード選択へ戻ると外れる。
-        self.set_active_judge_plugin(None);
-        self.refresh_front_plugins();
+        // 判定プラグイン（CLI の指定）は、モード選択へ戻ると外れる。
+        self.leave_judge_plugin_mode();
         self.refresh_front_nonstop();
         self.front.show_mode_select();
         self.play_system_sound(crate::system_sound::SoundType::FolderClose);
@@ -1359,12 +1282,6 @@ impl WinitApp {
                 self.front.mark_decided();
                 self.run_front_mode(mode);
             }
-            FrontCommand::RunPlugin(index) => {
-                self.front.mark_decided();
-                if let Some(id) = self.front.plugin_ids().get(index).cloned() {
-                    self.enter_plugin_play_select(id);
-                }
-            }
             FrontCommand::OpenNonstopSet(index) => {
                 self.front.mark_decided();
                 self.front.show_nonstop_detail(index);
@@ -1399,13 +1316,6 @@ impl WinitApp {
                 self.run_ir_set(play);
             }
         }
-    }
-
-    /// `data/judges/` の判定プラグインを読み直す。
-    pub(super) fn refresh_front_plugins(&mut self) {
-        let dir = crate::judge_plugins::judges_dir(&self.boot.app_paths);
-        let ids = crate::judge_plugins::list_plugin_files(&dir).into_iter().map(|f| f.id).collect();
-        self.front.set_plugin_ids(ids);
     }
 
     /// 保存済みのノンストップミックスのセットを読み直す。アリーナの接続状態も見る。
@@ -1447,45 +1357,14 @@ impl WinitApp {
         self.start_nonstop_mix(plan, auto);
     }
 
-    /// 判定プラグインを使う・外す。成績の読み先（`judges/<id>/score.db`）と選曲の一覧が変わる。
-    pub(super) fn set_active_judge_plugin(&mut self, id: Option<String>) {
-        if self.boot.profile_config.play.active_judge_plugin == id {
+    /// CLI の `--judge plugin:ID` で始めたプラグインモードを抜ける。成績の読み先と選曲の一覧が変わる。
+    pub(super) fn leave_judge_plugin_mode(&mut self) {
+        if self.boot.profile_config.play.active_judge_plugin.is_none() {
             return;
         }
         let before = SelectScoreContext::from_profile(&self.boot.profile_config);
-        match id {
-            Some(id) => self.boot.profile_config.play.enter_plugin_mode(id),
-            None => self.boot.profile_config.play.leave_plugin_mode(),
-        }
+        self.boot.profile_config.play.leave_plugin_mode();
         self.sync_changed_select_score_context(before);
-    }
-
-    /// プラグインモード。1つなら選ばずに入り、2つ以上なら選ぶ画面を出す。
-    fn enter_plugin_mode(&mut self) {
-        self.refresh_front_plugins();
-        match self.front.plugin_ids() {
-            [] => self.front.set_notice("front-mode-plugin-none"),
-            [only] => {
-                let id = only.clone();
-                self.enter_plugin_play_select(id);
-            }
-            _ => {
-                let last = self.boot.profile_config.play.judge_plugin.clone();
-                self.front.show_plugin_select(last.as_deref());
-                self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
-            }
-        }
-    }
-
-    /// 判定プラグインで遊ぶ選曲画面へ入る（単曲だけ）。
-    fn enter_plugin_play_select(&mut self, id: String) {
-        tracing::info!(plugin = %id, "entering plugin mode");
-        self.set_active_judge_plugin(Some(id));
-        self.set_select_course_only(false);
-        self.front.leave();
-        self.request_scene_skin(SkinKind::Select);
-        self.restart_select_scene_timers();
-        self.play_system_sound(crate::system_sound::SoundType::FolderOpen);
     }
 
     fn run_front_mode(&mut self, mode: FrontMode) {
@@ -1513,7 +1392,6 @@ impl WinitApp {
             }
             FrontMode::Course => self.enter_course_select(),
             FrontMode::Arena => self.enter_arena_select(),
-            FrontMode::Plugin => self.enter_plugin_mode(),
             FrontMode::Nonstop => self.enter_nonstop_mode(),
         }
     }
@@ -1539,7 +1417,7 @@ impl WinitApp {
 
     /// 通常プレイの選曲画面へ入る。
     fn enter_normal_play_select(&mut self) {
-        self.set_active_judge_plugin(None);
+        self.leave_judge_plugin_mode();
         self.set_select_course_only(false);
         self.front.leave();
         // 選曲の演出はここから始める。スキンが読み込み中なら読み込み完了を待つ。
@@ -1564,7 +1442,7 @@ impl WinitApp {
 
     /// コース・段位だけを並べた選曲画面へ入る。
     fn enter_course_select(&mut self) {
-        self.set_active_judge_plugin(None);
+        self.leave_judge_plugin_mode();
         self.set_select_course_only(true);
         self.front.leave();
         self.request_scene_skin(SkinKind::Select);
@@ -2238,7 +2116,7 @@ mod tests {
     #[test]
     fn lists_past_the_mode_select_say_that_even_keys_go_back() {
         assert_eq!(front_hint_key(FrontStage::ModeSelect), "front-mode-hint");
-        for stage in [FrontStage::PluginSelect, FrontStage::NonstopSelect, FrontStage::IrSets] {
+        for stage in [FrontStage::NonstopSelect, FrontStage::IrSets] {
             assert_eq!(front_hint_key(stage), "front-list-hint");
         }
     }
@@ -2321,7 +2199,6 @@ mod tests {
     fn cursor_visits_only_available_modes_and_wraps() {
         let mut front = mode_select();
         let modes = available_modes(&front);
-        assert!(!modes.contains(&FrontMode::Plugin), "no plugins installed");
         for expected in modes.iter().skip(1) {
             assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
             assert_eq!(FrontMode::ALL[front.cursor()], *expected);
@@ -2590,25 +2467,14 @@ mod tests {
         );
     }
 
-    fn mode_select_with_plugins(ids: &[&str]) -> FrontMenuRuntime {
-        let mut front = mode_select();
-        front.set_plugin_ids(ids.iter().map(|id| id.to_string()).collect());
-        front
-    }
-
-    fn plugin_index() -> usize {
-        FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Plugin).unwrap()
-    }
-
     #[test]
-    fn mode_order_puts_plugin_and_nonstop_between_arena_and_settings() {
+    fn mode_order_puts_nonstop_between_arena_and_settings_without_a_plugin_item() {
         assert_eq!(
             FrontMode::ALL,
             [
                 FrontMode::Normal,
                 FrontMode::Course,
                 FrontMode::Arena,
-                FrontMode::Plugin,
                 FrontMode::Nonstop,
                 FrontMode::Settings,
                 FrontMode::Ir,
@@ -2656,71 +2522,6 @@ mod tests {
     }
 
     #[test]
-    fn plugin_cannot_be_chosen_without_plugins() {
-        let mut front = mode_select();
-        assert!(!front.is_available(FrontMode::Plugin));
-        assert_eq!(FrontMode::Plugin.unavailable_key(), "front-mode-plugin-none");
-        front.hover(plugin_index());
-        assert_eq!(front.cursor(), 0, "hover skips an unavailable item");
-        assert_eq!(front.click(plugin_index()), FrontCommand::None);
-        // カーソルを回しても止まらない。
-        for _ in 0..FrontMode::ALL.len() {
-            front.handle(FrontInput::Down);
-            assert_ne!(FrontMode::ALL[front.cursor()], FrontMode::Plugin);
-        }
-    }
-
-    #[test]
-    fn plugin_is_chosen_when_plugins_exist() {
-        let mut front = mode_select_with_plugins(&["a"]);
-        assert!(front.is_available(FrontMode::Plugin));
-        assert_eq!(front.click(plugin_index()), FrontCommand::Run(FrontMode::Plugin));
-        assert_eq!(front.cursor(), plugin_index());
-    }
-
-    #[test]
-    fn plugin_select_starts_at_the_last_chosen_plugin() {
-        let mut front = mode_select_with_plugins(&["a", "b", "c"]);
-        front.show_plugin_select(Some("b"));
-        assert_eq!(front.stage(), Some(FrontStage::PluginSelect));
-        assert_eq!(front.cursor(), 1);
-        assert_eq!(front.handle(FrontInput::Confirm), FrontCommand::RunPlugin(1));
-        // 知らない id・未選択は先頭。
-        front.show_plugin_select(Some("gone"));
-        assert_eq!(front.cursor(), 0);
-        front.show_plugin_select(None);
-        assert_eq!(front.cursor(), 0);
-    }
-
-    #[test]
-    fn plugin_select_moves_wraps_and_goes_back_to_mode_select() {
-        let mut front = mode_select_with_plugins(&["a", "b"]);
-        front.show_plugin_select(None);
-        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
-        assert_eq!(front.cursor(), 1);
-        assert_eq!(front.handle(FrontInput::Down), FrontCommand::Moved);
-        assert_eq!(front.cursor(), 0, "wraps");
-        assert_eq!(front.handle(FrontInput::Up), FrontCommand::Moved);
-        assert_eq!(front.cursor(), 1);
-        assert_eq!(front.click(0), FrontCommand::RunPlugin(0));
-        assert_eq!(front.click(5), FrontCommand::None);
-        // 戻ると、モード選択の「プラグイン」に戻る。
-        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
-        assert_eq!(front.stage(), Some(FrontStage::ModeSelect));
-        assert_eq!(front.cursor(), plugin_index());
-    }
-
-    #[test]
-    fn plugin_select_goes_back_one_step_at_a_time() {
-        let mut front = mode_select_with_plugins(&["a", "b"]);
-        front.show_plugin_select(None);
-        front.handle(FrontInput::Back);
-        // もう一度戻ると、タイトルから始めたときはタイトルへ。
-        assert_eq!(front.handle(FrontInput::Back), FrontCommand::StageChanged);
-        assert_eq!(front.stage(), Some(FrontStage::Title));
-    }
-
-    #[test]
     fn skin_clicks_do_what_the_same_input_does() {
         use bmz_render::skin::{
             SKIN_EVENT_BMZ_FRONT_BACK, SKIN_EVENT_BMZ_FRONT_CONFIRM, SKIN_EVENT_BMZ_FRONT_ITEM_BASE,
@@ -2751,19 +2552,6 @@ mod tests {
             front.skin_event(Some(SKIN_EVENT_BMZ_FRONT_ITEM_BASE)),
             FrontCommand::StageChanged
         );
-    }
-
-    #[test]
-    fn skin_click_on_an_unavailable_item_does_nothing() {
-        use bmz_render::skin::SKIN_EVENT_BMZ_FRONT_ITEM_BASE;
-        let mut front = mode_select();
-        let plugin = FrontMode::ALL.iter().position(|mode| *mode == FrontMode::Plugin).unwrap();
-        assert!(!front.is_available(FrontMode::Plugin), "no plugins installed");
-        assert_eq!(
-            front.skin_event(Some(SKIN_EVENT_BMZ_FRONT_ITEM_BASE + plugin as i32)),
-            FrontCommand::None
-        );
-        assert_eq!(front.cursor(), 0);
     }
 
     #[test]

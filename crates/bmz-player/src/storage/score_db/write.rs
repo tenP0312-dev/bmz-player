@@ -16,6 +16,16 @@ pub(super) fn eligible_prior_condition(conn: &Connection) -> &'static str {
     }
 }
 
+/// 別の判定で採点した行（[`ScoreInsertMode::OtherRule`]）を除く条件。プレイを数える集計で使う。
+/// score.db v57 より前の移行の途中では、まだ表が無い。
+pub(super) fn counted_play_condition(conn: &Connection) -> &'static str {
+    if conn.prepare_cached("SELECT 1 FROM score_history_other_rules LIMIT 0").is_ok() {
+        "AND id NOT IN (SELECT score_history_id FROM score_history_other_rules)"
+    } else {
+        ""
+    }
+}
+
 pub(super) fn ln_policy_from_row(
     row: &rusqlite::Row<'_>,
     index: usize,

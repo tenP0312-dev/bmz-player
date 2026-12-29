@@ -184,6 +184,12 @@ impl ScoreDatabase {
                     [history_id],
                 )?;
             }
+            ScoreInsertMode::OtherRule => {
+                tx.execute(
+                    "INSERT INTO score_history_other_rules (score_history_id) VALUES (?1)",
+                    [history_id],
+                )?;
+            }
             ScoreInsertMode::Full => {}
         }
         insert_score_history_ir_identity(tx, history_id)?;
@@ -201,7 +207,9 @@ impl ScoreDatabase {
         }
         if mode != ScoreInsertMode::HistoryOnly {
             upsert_score_best(tx, record, history_id)?;
-            update_player_stats(tx, record)?;
+            if mode != ScoreInsertMode::OtherRule {
+                update_player_stats(tx, record)?;
+            }
         }
         Ok(history_id)
     }
@@ -211,6 +219,18 @@ impl ScoreDatabase {
     /// score history と数値ベストは更新せず、曲別のプレイ回数・クリア回数・
     /// クリアランプ、および profile 全体のプレイヤー統計を更新する。
     pub fn update_score_clear_only(&mut self, record: &ScoreRecord) -> Result<()> {
+        self.write_score_clear_only(record, true)
+    }
+
+    /// 同じプレイを別の判定で採点した記録の `updateScore=false`。プレイ全体の統計は数えない。
+    pub(crate) fn update_other_rule_score_clear_only(
+        &mut self,
+        record: &ScoreRecord,
+    ) -> Result<()> {
+        self.write_score_clear_only(record, false)
+    }
+
+    fn write_score_clear_only(&mut self, record: &ScoreRecord, count_stats: bool) -> Result<()> {
         let tx = self.conn.transaction()?;
         upsert_score_best_clear_only(&tx, record)?;
         if !record.autoplay && record.played_at > 0 {
@@ -229,7 +249,9 @@ impl ScoreDatabase {
                 ],
             )?;
         }
-        update_player_stats(&tx, record)?;
+        if count_stats {
+            update_player_stats(&tx, record)?;
+        }
         tx.commit()?;
         Ok(())
     }

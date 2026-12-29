@@ -1112,6 +1112,8 @@ impl WinitApp {
         );
         let mut snapshot = RenderSnapshot {
             rule_mode_index: crate::skin_extension::rule_mode_index(source.rule_mode),
+            // 決定画面のスキンも、今日のプレイ数（ref 1930 など）を読む。
+            player_stats: Some(Arc::clone(&self.select.player_stats)),
             ..RenderSnapshot::default()
         };
         let chart_hint = metadata.as_ref().map(|(chart, _)| chart);

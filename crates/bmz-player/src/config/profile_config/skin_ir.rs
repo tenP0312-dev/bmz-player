@@ -773,6 +773,7 @@ pub struct SkinProfileConfig {
 /// 以前の版で保存した `main_judge_plugin` は読み捨てる。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SkinProfileJudge {
+    #[serde(deserialize_with = "RuleMode::deserialize_selectable")]
     pub rule_mode: RuleMode,
     pub judge_algorithm: JudgeAlgorithmConfig,
     pub input_offset_us: i64,

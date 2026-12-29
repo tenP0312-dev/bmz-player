@@ -503,6 +503,201 @@ fn uploader_without_an_attached_device_fails_instead_of_using_a_stale_one() {
     assert!(format!("{error:#}").contains("not attached"));
 }
 
+/// Large enough for the uploads of one frame to be visible in the allocator report.
+const UPLOAD_SIZE: u32 = 256;
+
+/// Uploads through `Queue::write_texture` only. RGBA textures are left out: when
+/// their upload slots run out they submit by themselves, which would hide a leak.
+fn queue_frame_uploads(renderer: &mut Renderer, frame: u8) {
+    let size = UPLOAD_SIZE;
+    let yuv = vec![128; (size * size * 3 / 2) as usize];
+    renderer.upsert_yuv420_texture(TextureId(9), size, size, &yuv).unwrap();
+    let image = egui::ColorImage::filled([size as usize; 2], egui::Color32::from_gray(frame));
+    renderer.set_egui_frame(EguiFrame {
+        primitives: vec![],
+        pixels_per_point: 1.0,
+        textures_delta: egui::TexturesDelta {
+            set: vec![(
+                egui::TextureId::Managed(7),
+                egui::epaint::ImageDelta::full(image, egui::TextureOptions::NEAREST),
+            )],
+            free: vec![],
+        },
+    });
+}
+
+/// Bytes held by the device after its finished submissions are released.
+/// `None` on backends without an allocator report, such as Metal and GL.
+fn allocated_bytes(renderer: &Renderer) -> Option<u64> {
+    let device = &renderer.gpu.as_ref().unwrap().device;
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    Some(device.generate_allocator_report()?.total_allocated_bytes)
+}
+
+/// Runs `frames` skipped frames and checks that none of them leaves its uploads behind.
+fn assert_skipped_frames_release_uploads(
+    renderer: &mut Renderer,
+    label: &str,
+    mut skip: impl FnMut(&mut Renderer),
+) {
+    const FRAMES: u8 = 40;
+    let submits = |renderer: &Renderer| {
+        renderer.gpu.as_ref().unwrap().surface_test.as_ref().unwrap().skipped_frame_submits
+    };
+    // The first frames create the textures, instance buffers and upload slots.
+    for frame in 0..4 {
+        queue_frame_uploads(renderer, frame);
+        skip(renderer);
+    }
+    let submits_before = submits(renderer);
+    let before = allocated_bytes(renderer);
+    for frame in 0..FRAMES {
+        queue_frame_uploads(renderer, frame);
+        skip(renderer);
+    }
+    assert_eq!(submits(renderer) - submits_before, u32::from(FRAMES), "{label}");
+    let Some((before, after)) = before.zip(allocated_bytes(renderer)) else { return };
+    // One frame uploads more than 300 KiB, so a leak would exceed 12 MiB.
+    assert!(after <= before + 1024 * 1024, "{label}: {before} -> {after} bytes");
+}
+
+#[test]
+#[ignore = "requires a GPU; measures the device memory held across skipped frames"]
+fn skipped_frames_do_not_accumulate_uploads() {
+    type Status = fn() -> wgpu::CurrentSurfaceTexture;
+    let acquire: [(&str, Status); 3] = [
+        ("occluded", || wgpu::CurrentSurfaceTexture::Occluded),
+        ("timeout", || wgpu::CurrentSurfaceTexture::Timeout),
+        ("validation", || wgpu::CurrentSurfaceTexture::Validation),
+    ];
+    for (label, status) in acquire {
+        let mut renderer = renderer();
+        draw_full_canvas(&mut renderer, TextureId(9));
+        assert_skipped_frames_release_uploads(&mut renderer, label, |renderer| {
+            let test = renderer.gpu.as_mut().unwrap().surface_test.as_mut().unwrap();
+            test.acquire_result = Some(status());
+            assert_eq!(renderer.render_last_plan().unwrap(), RenderSurfaceStatus::TimedOut);
+        });
+    }
+    // Outdated / Lost stop at acquisition once and then before it.
+    for (label, status) in [
+        ("outdated", wgpu::CurrentSurfaceTexture::Outdated),
+        ("lost", wgpu::CurrentSurfaceTexture::Lost),
+    ] {
+        let mut renderer = renderer();
+        draw_full_canvas(&mut renderer, TextureId(9));
+        renderer.gpu.as_mut().unwrap().surface_test.as_mut().unwrap().acquire_result = Some(status);
+        assert_skipped_frames_release_uploads(&mut renderer, label, |renderer| {
+            assert_eq!(renderer.render_last_plan().unwrap(), RenderSurfaceStatus::Recovering);
+        });
+    }
+    let mut minimized = renderer();
+    draw_full_canvas(&mut minimized, TextureId(9));
+    minimized.resize_surface(SurfaceSize { width: 0, height: 0 }).unwrap();
+    assert_skipped_frames_release_uploads(&mut minimized, "minimized", |renderer| {
+        assert_eq!(renderer.render_last_plan().unwrap(), RenderSurfaceStatus::SkippedZeroSize);
+    });
+    let mut loading = renderer();
+    loading.last_plan = None;
+    assert_skipped_frames_release_uploads(&mut loading, "no plan", |renderer| {
+        assert_eq!(renderer.render_last_plan().unwrap(), RenderSurfaceStatus::SkippedNoSurface);
+    });
+}
+
+fn text_plan(text: &str) -> DrawPlan {
+    DrawPlan {
+        clear: Color::rgb(0.0, 0.0, 0.0),
+        commands: vec![DrawCommand::Text {
+            origin: Point { x: 0.1, y: 0.1 },
+            text: text.into(),
+            style: TextStyle {
+                font_id: None,
+                size: 0.6,
+                bitmap_size: None,
+                color: Color::rgb(1.0, 1.0, 1.0),
+                layer: TextLayer::Skin,
+                align: TextAlign::Left,
+                max_width: 0.0,
+                overflow: TextOverflow::Overflow,
+                wrapping: false,
+                outline: None,
+                shadow: None,
+                gradient: None,
+            },
+            blend: BlendMode::Normal,
+            caret: None,
+            post_scale: Point { x: 1.0, y: 1.0 },
+        }],
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU; compares the first visible frame with one that was never hidden"]
+fn first_frame_after_occlusion_draws_uploads_made_while_hidden() {
+    // Textures first uploaded while hidden, including an ordered overwrite.
+    let mut hidden = renderer();
+    for value in [10, 200] {
+        queue_frame_uploads(&mut hidden, value);
+        // Through a reused upload slot, and too small for one.
+        let slot = [value, 0, 0, 255].repeat(256 * 256);
+        hidden.upsert_rgba_texture_ref(TextureId(7), 256, 256, &slot).unwrap();
+        let small = [0, value, 0, 255].repeat(64 * 64);
+        hidden.upsert_rgba_texture_ref(TextureId(8), 64, 64, &small).unwrap();
+        draw_full_canvas(&mut hidden, TextureId(7));
+        hidden.gpu.as_mut().unwrap().surface_test.as_mut().unwrap().acquire_result =
+            Some(wgpu::CurrentSurfaceTexture::Occluded);
+        assert_eq!(hidden.render_last_plan().unwrap(), RenderSurfaceStatus::TimedOut);
+    }
+    for (id, expected) in [(7, [200, 0, 0, 255]), (8, [0, 200, 0, 255])] {
+        draw_full_canvas(&mut hidden, TextureId(id));
+        assert_eq!(hidden.render_last_plan().unwrap(), RenderSurfaceStatus::Rendered);
+        assert_eq!(&hidden.read_offscreen_rgba().unwrap()[..4], &expected);
+    }
+    // The video planes were written while hidden; their conversion waited for a visible frame.
+    draw_full_canvas(&mut hidden, TextureId(9));
+    assert_eq!(hidden.render_last_plan().unwrap(), RenderSurfaceStatus::Rendered);
+    let gray = hidden.read_offscreen_rgba().unwrap()[0];
+    assert!((125..=135).contains(&gray), "{gray}");
+
+    // The atlas counts glyphs rasterized while hidden as uploaded.
+    hidden.last_plan = Some(text_plan("Ab"));
+    hidden.gpu.as_mut().unwrap().surface_test.as_mut().unwrap().acquire_result =
+        Some(wgpu::CurrentSurfaceTexture::Occluded);
+    assert_eq!(hidden.render_last_plan().unwrap(), RenderSurfaceStatus::TimedOut);
+    assert_eq!(hidden.render_last_plan().unwrap(), RenderSurfaceStatus::Rendered);
+    let mut visible = renderer();
+    visible.last_plan = Some(text_plan("Ab"));
+    assert_eq!(visible.render_last_plan().unwrap(), RenderSurfaceStatus::Rendered);
+    let expected = visible.read_offscreen_rgba().unwrap();
+    assert!(expected.iter().step_by(4).any(|red| *red > 128), "the text must be visible");
+    assert_eq!(hidden.read_offscreen_rgba().unwrap(), expected);
+}
+
+#[test]
+#[ignore = "requires a GPU; a lost device must not receive the uploads of a skipped frame"]
+fn skipped_frame_does_not_submit_to_a_lost_device() {
+    for has_plan in [true, false] {
+        let mut renderer = renderer();
+        queue_frame_uploads(&mut renderer, 1);
+        if !has_plan {
+            renderer.last_plan = None;
+        }
+        renderer.simulate_device_loss("skipped frame test");
+        for _ in 0..3 {
+            let expected = if has_plan {
+                RenderSurfaceStatus::Recovering
+            } else {
+                RenderSurfaceStatus::SkippedNoSurface
+            };
+            assert_eq!(renderer.render_last_plan().unwrap(), expected);
+        }
+        let gpu = renderer.gpu.as_ref().unwrap();
+        assert_eq!(gpu.surface_test.as_ref().unwrap().skipped_frame_submits, 0);
+        let failure = renderer.take_surface_failure().unwrap();
+        assert_eq!(failure.kind, SurfaceFailureKind::DeviceLost);
+    }
+}
+
 fn draw_full_canvas(renderer: &mut Renderer, texture: TextureId) {
     renderer.last_plan = Some(DrawPlan {
         clear: Color::rgb(0.0, 0.0, 0.0),

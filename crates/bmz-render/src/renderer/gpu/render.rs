@@ -33,7 +33,31 @@ impl WgpuRenderer {
         if let Some(frame) = egui {
             self.egui.free_textures(frame);
         }
+        // Every other outcome returned before the frame's submit.
+        if !matches!(result, Ok((RenderSurfaceStatus::Rendered, _))) {
+            self.submit_skipped_frame();
+        }
         result
+    }
+
+    /// Submit the uploads of a frame that is not drawn.
+    ///
+    /// wgpu keeps the staging memory of `write_buffer` / `write_texture` until the
+    /// next submit. A hidden window skips every frame (`Occluded` on macOS), so
+    /// without this the uploads pile up until the memory runs out. They cannot be
+    /// dropped: caches such as the text atlas already count them as uploaded.
+    /// The submit also polls the device, which releases the finished submissions.
+    pub(in crate::renderer) fn submit_skipped_frame(&mut self) {
+        if self.device_loss.is_lost() {
+            return;
+        }
+        #[cfg(test)]
+        if let Some(test) = &mut self.surface_test {
+            test.skipped_frame_submits += 1;
+        }
+        let copies = self.texture_uploads.finish(&self.device);
+        self.queue.submit(copies);
+        self.texture_uploads.submitted();
     }
 
     fn render_plan_inner(

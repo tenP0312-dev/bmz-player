@@ -9,7 +9,7 @@
 |---|---|---|---|
 | BMS-IR（接続・ログイン・スコア送信・ランキング・ライバル・表・履歴） | `ir/bms_ir.rs` | 残す | 従来どおり。origin はビルド時に固定済み |
 | BMS-IR 新規登録（規約の取得・`register`） | `ir/bms_ir/register.rs`、`ui/ir_state.rs`、`ir_cmd/auth.rs` | 押したときだけ | 利用者が「規約を読み込む」「登録してログイン」を押す（CLI は `ir register`）まで何も送らない。宛先は BMS-IR の固定 origin のみで、HTTPS 以外へはパスワードを送らない。パスワードは保存・ログ出力しない（[IR](../ir.md#bms-irの新規登録)） |
-| BMS-IR Arena（WebSocket） | `crates/bmz-arena`、`arena/` | 開いたときだけ | 利用者が「Arena を開く」を押すまで何も接続しない。宛先は `ensure_arena_url_allowed` が BMS-IR の origin に限る（[Arena](ARENA.md)） |
+| BMS-IR Arena（WebSocket） | `crates/bmz-bmsir-arena`、`arena/` | 開いたときだけ | 利用者が「Arena を開く」を押すまで何も接続しない。宛先は `ensure_arena_url_allowed` が BMS-IR の origin に限る（[Arena](ARENA.md)） |
 | BMZ 公式 IR | `ir/bmz_official.rs` | 止める | クライアント生成時に BMS-IR 以外の origin を拒否（`ensure_ir_origin_allowed`）。provider 一覧からも除外 |
 | rianIR | `ir/rian_ir*` | 止める | 同上 |
 | Bokutachi | `ir/bokutachi/` | 止める | `BokutachiClient::new` で BMS-IR 以外の origin を拒否。provider 一覧からも除外（本家で後から追加された接続） |

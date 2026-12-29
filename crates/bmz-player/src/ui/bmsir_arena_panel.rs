@@ -14,7 +14,7 @@ pub(super) fn build_arena_section(
     text: Localizer,
 ) {
     use crate::arena::OpenError;
-    use bmz_arena::{ConnectionStatus, DisconnectReason, RefusalKind};
+    use bmz_bmsir_arena::{ConnectionStatus, DisconnectReason, RefusalKind};
 
     SettingsSection::new(SettingsPage::Ir, tr!(text, "arena-title"))
         .info(tr!(text, "arena-title"), "arena-help")
@@ -53,7 +53,7 @@ pub(super) fn build_arena_section(
                 return;
             };
 
-            if ui.button(tr!(text, "arena-close")).clicked() {
+            if ui.button(tr!(text, "arena-connection-close")).clicked() {
                 arena.close();
                 return;
             }

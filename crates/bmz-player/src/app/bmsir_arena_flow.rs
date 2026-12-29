@@ -4,7 +4,7 @@
 //! without the `arena` feature) every method is a cheap no-op and the play flow
 //! is exactly the ordinary one.
 //!
-//! The Arena session (`bmz-arena`) only follows the server. This file is the one
+//! The Arena session (`bmz-bmsir-arena`) only follows the server. This file is the one
 //! place where its decisions reach the play flow:
 //!
 //! * the select-screen options are handed to Arena as a `play_option`;
@@ -98,7 +98,7 @@ mod real {
                 self.play.arena_play = None;
             }
             if let Some(option) = &current.option
-                && current.stage == bmz_arena::session::MatchStage::Options
+                && current.stage == bmz_bmsir_arena::session::MatchStage::Options
             {
                 let play_mode = option.play_mode.unwrap_or(7);
                 let choice = crate::arena::options::encode_play_option(
@@ -132,7 +132,7 @@ mod real {
         }
 
         /// `live` while the match song plays and `final` once it has ended.
-        fn report_arena_progress(&mut self, handle: &bmz_arena::ArenaHandle) {
+        fn report_arena_progress(&mut self, handle: &bmz_bmsir_arena::ArenaHandle) {
             let Some(arena_play) = self.play.arena_play.as_ref() else {
                 return;
             };
@@ -149,7 +149,7 @@ mod real {
             };
             if let Some(finished) = &ending.finished {
                 let score = &finished.result.score;
-                let values = bmz_arena::session::PlayValues {
+                let values = bmz_bmsir_arena::session::PlayValues {
                     exscore: score.ex_score(),
                     processed_notes: score.past_notes,
                     minbp: score.bp(),
@@ -229,8 +229,8 @@ mod real {
 
         fn launch_arena_play(
             &mut self,
-            handle: &bmz_arena::ArenaHandle,
-            prepare: bmz_arena::protocol::Prepare,
+            handle: &bmz_bmsir_arena::ArenaHandle,
+            prepare: bmz_bmsir_arena::protocol::Prepare,
         ) {
             let match_id = prepare.match_id.clone();
             handle.prepare_taken(match_id.clone());
@@ -426,9 +426,9 @@ impl WinitApp {
 #[cfg(feature = "arena")]
 fn snapshot_play_values(
     snapshot: &bmz_render::snapshot::RenderSnapshot,
-) -> bmz_arena::session::PlayValues {
+) -> bmz_bmsir_arena::session::PlayValues {
     let counts = &snapshot.judge_counts;
-    bmz_arena::session::PlayValues {
+    bmz_bmsir_arena::session::PlayValues {
         exscore: snapshot.ex_score,
         processed_notes: snapshot.past_notes,
         minbp: counts.bad + counts.poor + counts.empty_poor,

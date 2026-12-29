@@ -207,7 +207,7 @@ impl ArenaController {
         }));
         let (commands, receiver) = unbounded_channel();
         let thread_panel = Arc::clone(&panel);
-        let thread = std::thread::Builder::new().name("bmz-arena".into()).spawn(move || {
+        let thread = std::thread::Builder::new().name("bmz-bmsir-arena".into()).spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 Ok(runtime) => runtime,
                 Err(error) => {

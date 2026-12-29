@@ -137,7 +137,7 @@ pub(crate) use skin_panel::{
     lr2_cycle_skin_item, lr2_set_skin_item, lr2_skin_item_choices, lr2_skin_items,
 };
 
-mod arena_panel;
+mod bmsir_arena_panel;
 pub(crate) mod chart_tools;
 mod delete_score_dialog;
 mod download_task_list;
@@ -153,8 +153,8 @@ mod runtime;
 mod song_merge;
 mod widgets;
 
-use arena_panel::*;
 use auxiliary_arena::*;
+use bmsir_arena_panel::*;
 use delete_score_dialog::*;
 pub use delete_score_dialog::{
     DeleteScoreBucketSummary, DeleteScoreDialogAction, DeleteScoreDialogState,

@@ -15,7 +15,7 @@ const WAIT: Duration = Duration::from_secs(5);
 type Server = WebSocketStream<tokio::net::TcpStream>;
 
 fn test_hello() -> Hello {
-    bmz_arena::build_hello(ArenaLogin {
+    bmz_bmsir_arena::build_hello(ArenaLogin {
         account_id: "4242",
         game_token: "secret-token",
         ruleset_profile: RulesetProfile::Lr2,
@@ -63,7 +63,8 @@ async fn accept_and_welcome(listener: &TcpListener) -> (Server, Value) {
 }
 
 fn scratch_root(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("bmz-arena-slot-{name}-{}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("bmz-bmsir-arena-slot-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     root
 }

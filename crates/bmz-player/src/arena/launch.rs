@@ -2,7 +2,7 @@
 //! `prepare` asks for, and when the server's `start_at` has come.
 
 use super::options::{ArenaRules, ln_policy_for_ln_mode, rule_mode_for_ruleset, ruleset_from_text};
-use bmz_arena::protocol::Prepare;
+use bmz_bmsir_arena::protocol::Prepare;
 
 /// Why a `prepare` cannot be played by this build.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +60,7 @@ pub fn may_leave_ready(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bmz_arena::protocol::Prepare;
+    use bmz_bmsir_arena::protocol::Prepare;
     use bmz_gameplay::rule::RuleMode;
 
     fn prepare(ln_mode: &str, ruleset: &str, play_mode: Option<u32>) -> Prepare {

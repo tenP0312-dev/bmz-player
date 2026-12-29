@@ -195,7 +195,7 @@ use bmz_render::skin::{
 };
 
 mod app_support;
-mod arena_flow;
+mod bmsir_arena_flow;
 mod daily_result;
 mod front_hold;
 mod front_menu;

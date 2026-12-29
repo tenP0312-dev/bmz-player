@@ -372,7 +372,7 @@ impl WinitApp {
                 update_dialog,
                 delete_score_dialog: self.select.delete_score_dialog.as_mut(),
                 obs_connection_status: &obs_connection_status,
-                arena: &mut self.integrations.arena,
+                bmsir_arena: &mut self.integrations.arena,
                 connected_gamepads: &connected_gamepads,
                 active_keyboard_backend: keyboard_backend_status,
                 active_gamepad_backend: self

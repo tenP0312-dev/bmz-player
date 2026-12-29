@@ -516,7 +516,8 @@ impl WinitApp {
         }
         // An Arena song stays in READY until the server clock reaches `start_at`.
         let playstart_lead_us = (-self.play_skin_playstart_offset().0).max(0);
-        if self.arena_start_gate(playstart_lead_us) == super::arena_flow::ArenaStartGate::Hold {
+        if self.arena_start_gate(playstart_lead_us) == super::bmsir_arena_flow::ArenaStartGate::Hold
+        {
             self.update_pending_play_snapshot_timers();
             return;
         }

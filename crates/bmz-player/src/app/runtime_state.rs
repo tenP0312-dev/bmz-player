@@ -158,7 +158,7 @@ pub(super) struct PlayRuntimeState {
     pub(super) pending_play_start: Option<PendingPlayStart>,
     /// The BMS-IR Arena song being started or played (rule and note policy override).
     #[cfg(feature = "arena")]
-    pub(super) arena_play: Option<super::arena_flow::ArenaPlayLaunch>,
+    pub(super) arena_play: Option<super::bmsir_arena_flow::ArenaPlayLaunch>,
     pub(super) pending_play_preload: Option<PendingPlayPreload>,
     /// Result saves that had started when a renderer failure left their play.
     /// They finish on their own; exit waits for them like `pending_finished`.

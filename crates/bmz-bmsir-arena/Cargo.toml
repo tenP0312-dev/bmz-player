@@ -1,5 +1,5 @@
 [package]
-name = "bmz-arena"
+name = "bmz-bmsir-arena"
 description = "BMS-IR Arena client: protocol, session state machine and a connection thread that exists only while Arena is open."
 edition.workspace = true
 version.workspace = true

@@ -863,7 +863,7 @@ impl EguiLayer {
             update_dialog,
             mut delete_score_dialog,
             obs_connection_status,
-            arena,
+            bmsir_arena,
             connected_gamepads,
             active_keyboard_backend,
             active_gamepad_backend,
@@ -1031,7 +1031,7 @@ impl EguiLayer {
                 open_ir_settings = ir_hint.show(ui.ctx(), text);
             }
             if info.scene == "Select" || info.scene == "Result" {
-                build_arena_select_panel(ui.ctx(), arena, text, info.scene == "Result");
+                build_arena_select_panel(ui.ctx(), bmsir_arena, text, info.scene == "Result");
             }
             if !*visible_flag && info.scene != "Play" {
                 video_export.progress_overlay(ui.ctx(), text);
@@ -1230,7 +1230,13 @@ impl EguiLayer {
                             save_app_config |= late_actions.save_app_config;
                             // Decide / Play 中は IR 設定と同様に、一括操作・再送信を開かない。
                             if settings_editable {
-                                build_arena_section(ui, arena, profile_config, profile_root, text);
+                                build_arena_section(
+                                    ui,
+                                    bmsir_arena,
+                                    profile_config,
+                                    profile_root,
+                                    text,
+                                );
                                 if ir_login.tab == IrTab::Send {
                                     build_ir_queue_section(
                                         ui,

@@ -387,7 +387,7 @@ pub struct EguiRunContext<'a, 'practice> {
     pub delete_score_dialog: Option<&'a mut DeleteScoreDialogState>,
     pub obs_connection_status: &'a crate::obs::ObsConnectionStatus,
     /// BMS-IR Arena の箱。IR 設定の「Arena を開く／閉じる」だけが使う。
-    pub arena: &'a mut crate::arena::ArenaSlot,
+    pub bmsir_arena: &'a mut crate::arena::ArenaSlot,
     /// 現在の backend が認識しているゲームパッド一覧。未初期化時は空。
     pub connected_gamepads: &'a [crate::input::gamepad::ConnectedGamepad],
     pub active_keyboard_backend: &'static str,

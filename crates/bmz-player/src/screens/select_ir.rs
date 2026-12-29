@@ -152,7 +152,7 @@ impl SelectRivalFetchTarget {
         let provider = select_rival_provider(profile)?;
         let provider_key = crate::ir::provider_key::configured_provider_key(provider)?;
         let rival = selected_ir_rival(profile, provider_key)?;
-        let rule_mode = profile.play.rule_mode;
+        let rule_mode = profile.play.select_rule_mode();
         let bmz_account_id = crate::ir::bmz_official::is_bmz_rival_provider(provider)
             .then(|| provider.account_id.trim().to_string());
         let body = if let Some(account) = &bmz_account_id {
@@ -173,12 +173,13 @@ impl SelectRivalFetchTarget {
 }
 
 fn select_rival_provider(profile: &ProfileConfig) -> Option<&IrProviderConfig> {
-    if crate::ir::ranking::is_local_only_rule(profile.play.rule_mode) {
+    let rule_mode = profile.play.select_rule_mode();
+    if crate::ir::ranking::is_local_only_rule(rule_mode) {
         return None;
     }
     let provider = crate::ir::provider_key::primary_provider_config(&profile.ir)?;
     let supported = if crate::ir::bms_ir::is_bms_ir_config(provider) {
-        profile.play.rule_mode != RuleMode::Dx
+        rule_mode != RuleMode::Dx
     } else if crate::ir::bmz_official::is_bmz_rival_provider(provider) {
         !provider.account_id.trim().is_empty()
     } else {

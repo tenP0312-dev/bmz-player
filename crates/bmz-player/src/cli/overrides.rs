@@ -726,10 +726,6 @@ mod tests {
         assert!(o.play_overrides.affects_replay());
         profile.set_cli_play(o.play_overrides);
         assert_eq!(profile.play.active_judge_plugin.as_deref(), Some("osu"));
-        assert_eq!(
-            profile.play.judge_plugin, None,
-            "the CLI does not touch the last chosen plugin"
-        );
         assert_eq!(profile.play.rule_mode, RuleMode::Lr2Oraja);
         profile.clear_cli_play();
         assert_eq!(profile.play.active_judge_plugin, None);
@@ -747,7 +743,7 @@ mod tests {
         let path = dir.path().join("profile.toml");
         crate::config::save::save_profile_config(&path, &profile).unwrap();
         let saved = crate::config::load::load_profile_config(&path).unwrap();
-        assert_eq!(saved.play.judge_plugin, None);
+        assert_eq!(saved.play.active_judge_plugin, None);
 
         for args in ["chart.bms --judge osu", "chart.bms --judge plugin:../x", "chart.bms --judge"]
         {

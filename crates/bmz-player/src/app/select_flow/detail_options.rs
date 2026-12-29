@@ -589,6 +589,8 @@ impl WinitApp {
             if item.setting == SettingsEntryId::RuleMode {
                 self.sync_selected_play_mode();
             }
+            // IR の判定だけの変更は成績の読み先を変えないので、先読み済みのプレイはここで捨てる。
+            self.invalidate_play_preload();
             self.sync_changed_select_score_context(before);
         } else {
             self.invalidate_play_preload();

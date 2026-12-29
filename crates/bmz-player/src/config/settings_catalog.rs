@@ -330,6 +330,8 @@ pub const CATALOG: &[CatalogEntry] = &[
     assist(SettingsEntryId::AssistScratchGoodRate),
     assist(SettingsEntryId::AssistLongNoteMarginRate),
     profile(SettingsEntryId::RuleMode, SettingsHeading::Judge, true),
+    profile(SettingsEntryId::IrJudge, SettingsHeading::Judge, true),
+    profile(SettingsEntryId::SelectJudge, SettingsHeading::Judge, true),
     profile(SettingsEntryId::JudgeAlgorithm, SettingsHeading::Judge, true),
     profile(SettingsEntryId::InputOffsetMs, SettingsHeading::Judge, true),
     profile(SettingsEntryId::VisualOffsetMs, SettingsHeading::Judge, true),

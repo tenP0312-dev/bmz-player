@@ -180,7 +180,7 @@ impl WinitApp {
                         chart.ln_profile,
                     ),
                     self.select.double_option.normalize_for_key_mode(key_mode).score_bucket(),
-                    self.boot.profile_config.play.rule_mode,
+                    self.boot.profile_config.play.select_rule_mode(),
                 );
                 self.boot
                     .score_db

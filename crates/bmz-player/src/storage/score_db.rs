@@ -330,6 +330,9 @@ pub enum ScoreInsertMode {
     /// Updates single-chart bests like Full, even when no course attempt is linked later.
     CourseStage,
     HistoryOnly,
+    /// Full と同じく最高記録を更新するが、同じプレイを別の判定で採点した行なので、
+    /// profile 全体の統計には数えない（Issue #345）。
+    OtherRule,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -414,7 +414,7 @@ fn build_select_items_for_stack_with_startup(
                 boot.score_db,
                 &active_table_sources,
                 boot.profile_config.play.ln_mode_policy,
-                boot.profile_config.play.rule_mode,
+                boot.profile_config.play.select_rule_mode(),
             )?;
             items.push(random_mix_item());
             phase.complete();

@@ -17,7 +17,8 @@ fn ranking_chart(
         None
     };
     let mode = chart.as_ref().and_then(ChartListItem::source_key_mode).unwrap_or(SourceKeyMode::K7);
-    let rule = profile.source_options_for(mode).rule_mode;
+    let options = profile.source_options_for(mode);
+    let rule = options.select_judge.resolve(options.rule_mode);
     anyhow::ensure!(
         !crate::ir::ranking::is_local_only_rule(rule),
         "{} rankings are local only",

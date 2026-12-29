@@ -38,7 +38,7 @@ impl ResultPanelState {
         details: ResultPanelDetails<'_>,
         ir: Option<&mut ResultIrState>,
         judge_plugin: Option<&str>,
-        ir_backing: Option<&crate::screens::play_finish::IrBackingResult>,
+        ir_notes: ResultIrNotes<'_>,
         started_at: Instant,
         text: Localizer,
     ) {
@@ -104,16 +104,15 @@ impl ResultPanelState {
                                 // ノンストップミックスは通常の IR には送らない。BMS-IR のセットは別に送る。
                                 build_nonstop_ir_content(ui, mix, text);
                             } else if judge_plugin.is_some() {
-                                // 判定プラグインの成績は IR に送らない（Issue #26）。送るのは、選んだ裏の判定
-                                // （内蔵ルール）の成績だけ（Issue #205）。
+                                // 判定プラグインの成績は IR に送らない（Issue #26）。
                                 ui.label(tr!(text, "result-ir-judge-plugin-not-sent"));
-                                if let Some(backing) = ir_backing {
-                                    build_ir_backing_content(ui, backing, text);
-                                }
-                            } else if let Some(ir) = ir {
-                                build_result_ir_content(ui, ir, text);
                             } else {
-                                ui.label(tr!(text, "result-panel-ranking-unavailable"));
+                                build_ir_notes(ui, ir_notes, text);
+                                if let Some(ir) = ir {
+                                    build_result_ir_content(ui, ir, text);
+                                } else {
+                                    ui.label(tr!(text, "result-panel-ranking-unavailable"));
+                                }
                             }
                         }
                     });
@@ -125,14 +124,32 @@ impl ResultPanelState {
     }
 }
 
-/// 主判定がプラグインのとき、IR に送る裏の判定（内蔵ルール）の採点と送信の状況。
+/// IR タブに出す、画面の判定以外の記録の状況。
+#[derive(Debug, Clone, Copy, Default)]
+pub(in crate::ui) struct ResultIrNotes<'a> {
+    pub(in crate::ui) backing: Option<&'a crate::screens::play_finish::IrBackingResult>,
+    pub(in crate::ui) select_rule_not_recorded: Option<bmz_gameplay::rule::RuleMode>,
+}
+
+fn build_ir_notes(ui: &mut egui::Ui, notes: ResultIrNotes<'_>, text: Localizer) {
+    if let Some(backing) = notes.backing {
+        build_ir_backing_content(ui, backing, text);
+    }
+    if let Some(rule) = notes.select_rule_not_recorded {
+        ui.label(tr!(text, "result-select-judge-lr2-mix", "rule" => rule.display_name()));
+    }
+}
+
+/// 「IR に送る判定」が画面の判定と違うときの、その採点と送信の状況。
 fn build_ir_backing_content(
     ui: &mut egui::Ui,
     backing: &crate::screens::play_finish::IrBackingResult,
     text: Localizer,
 ) {
     let rule = backing.rule.display_name();
-    let line = if !backing.scored {
+    let line = if backing.lr2_mix {
+        tr!(text, "result-ir-backing-lr2-mix", "rule" => rule)
+    } else if !backing.scored {
         tr!(text, "result-ir-backing-incomplete", "rule" => rule)
     } else if backing.queued_jobs > 0 {
         tr!(text, "result-ir-backing-sent", "rule" => rule)

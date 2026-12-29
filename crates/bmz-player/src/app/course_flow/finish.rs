@@ -161,6 +161,8 @@ impl WinitApp {
         let folder_ir_disabled = course.folder_ir_disabled
             || course.entry_results.iter().any(|entry| entry.finished.summary.folder_ir_disabled)
             || self.course_folder_ir_disabled(&course.ir_charts);
+        // 「IR に送る判定」がコースを遊んだ判定でないときは、コースの成績も送らない。
+        let ir_excluded = course.entry_results.iter().any(|entry| entry.finished.ir_excluded);
         let ir_charts = course.ir_charts.clone();
         let any_autoplay = course.entry_results.iter().any(|entry| entry.finished.result.autoplay);
         let any_replay_playback =
@@ -285,7 +287,7 @@ impl WinitApp {
                     ln_policy: course_ln_policy,
                     rule_mode: course_rule_mode,
                     source: stored_course.source.clone(),
-                    folder_ir_disabled,
+                    folder_ir_disabled: folder_ir_disabled || ir_excluded,
                     course_key: stored_course.definition.key.clone(),
                     title: stored_course.definition.title.clone(),
                     kind: identity.definition.kind.clone(),
@@ -314,7 +316,9 @@ impl WinitApp {
                     !any_assist,
                 ) {
                     Ok(course_score_id) => {
-                        if !any_assist && !folder_ir_disabled {
+                        if !any_assist && !folder_ir_disabled && ir_excluded {
+                            course_result.ir_ineligible = self.course_ir_excluded_providers();
+                        } else if !any_assist && !folder_ir_disabled {
                             course_result.ir_ineligible =
                                 self.enqueue_ir_course_job(EnqueueIrCourseJobRequest {
                                     course_id,

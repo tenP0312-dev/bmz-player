@@ -112,7 +112,7 @@ pub fn select_score_source(
     let play = &profile.play;
     let (ln, modes) = profile.score_modes_with_fallback();
     if let Some(id) = &play.active_judge_plugin {
-        let kind = effective_gauge_kind(app_paths, id, play);
+        let kind = effective_gauge_kind(app_paths, id);
         match crate::storage::judge_plugin_records::plugin_score_db_for_view(
             profile_paths,
             id,
@@ -191,22 +191,11 @@ fn declared_gauge_kinds(app_paths: &AppPaths, id: &str) -> Option<DeclaredGaugeK
     declared
 }
 
-/// 選曲が今使うゲージの種類の `id`（記録の保存と同じ決め方）。保存してある種類がプラグインの
-/// 一覧にあればそれ、無ければ既定の種類。種類を宣言しないプラグインは `None`。
-/// プラグインを読み込めないときは、保存してある種類をそのまま使う。
-pub fn effective_gauge_kind(
-    app_paths: &AppPaths,
-    id: &str,
-    play: &PlayDefaultsConfig,
-) -> Option<u16> {
-    let saved = play.plugin_gauge_kinds.get(id).copied();
-    match declared_gauge_kinds(app_paths, id) {
-        Some(declared) if declared.ids.is_empty() => None,
-        Some(declared) => {
-            Some(saved.filter(|k| declared.ids.contains(k)).unwrap_or(declared.default_id))
-        }
-        None => saved,
-    }
+/// 選曲が今使うゲージの種類の `id`（記録の保存と同じ）。プラグインの既定の種類。
+/// 種類を宣言しないプラグイン・読み込めないプラグインは `None`。
+pub fn effective_gauge_kind(app_paths: &AppPaths, id: &str) -> Option<u16> {
+    declared_gauge_kinds(app_paths, id)
+        .and_then(|declared| (!declared.ids.is_empty()).then_some(declared.default_id))
 }
 
 /// CLI の `--judge` の値を解釈する。
@@ -305,20 +294,6 @@ pub fn load_replay_plugin_rule(
         })?;
     }
     Ok(Some(rule))
-}
-
-/// 選曲で選んだゲージの種類（プラグインごとに保存）を、読み込んだプラグインに渡す。
-/// 保存が無い・一覧に無い id（プラグインの更新で消えた）は、既定の種類のままにする。
-pub fn apply_saved_gauge_kind(
-    rule: &bmz_gameplay::plugin_rule::PluginRule,
-    play: &PlayDefaultsConfig,
-) {
-    let Some(&kind) = play.plugin_gauge_kinds.get(rule.id()) else {
-        return;
-    };
-    if let Err(error) = rule.set_gauge_kind(Some(kind)) {
-        tracing::warn!(plugin = %rule.id(), %error, "saved gauge kind is not available");
-    }
 }
 
 /// 「採点するルール」に入れた判定プラグインを、プレイごとに読み込み直す（状態をプレイごとに別にするため）。
@@ -473,36 +448,6 @@ mod tests {
     }
 
     #[test]
-    fn saved_gauge_kind_is_applied_and_unknown_ids_fall_back_to_the_default() {
-        use super::test_support::gauge_kinds_rule;
-        let mut play = ProfileConfig::new_default("p", "P", 0).play;
-        let rule = gauge_kinds_rule("osu");
-        // 保存が無ければ既定（先頭）。
-        apply_saved_gauge_kind(&rule, &play);
-        assert_eq!(rule.selected_gauge_kind().map(|k| k.id), Some(11));
-        // 保存した種類を使う。ほかのプラグインの保存は見ない。
-        play.plugin_gauge_kinds.insert("other".into(), 11);
-        play.plugin_gauge_kinds.insert("osu".into(), 12);
-        apply_saved_gauge_kind(&rule, &play);
-        assert_eq!(rule.selected_gauge_kind().map(|k| k.id), Some(12));
-        // 一覧に無い id は、既定のまま。
-        let rule = gauge_kinds_rule("osu");
-        play.plugin_gauge_kinds.insert("osu".into(), 99);
-        apply_saved_gauge_kind(&rule, &play);
-        assert_eq!(rule.selected_gauge_kind().map(|k| k.id), Some(11));
-    }
-
-    #[test]
-    fn saved_gauge_kinds_round_trip_and_an_empty_map_is_not_written() {
-        let mut profile = ProfileConfig::new_default("p", "P", 0);
-        let text = toml::to_string(&profile).unwrap();
-        assert!(!text.contains("plugin_gauge_kinds"), "{text}");
-        profile.play.plugin_gauge_kinds.insert("osu".into(), 12);
-        let back: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
-        assert_eq!(back.play.plugin_gauge_kinds.get("osu"), Some(&12));
-    }
-
-    #[test]
     fn plugin_id_accepts_only_path_safe_names() {
         for ok in ["osu", "iidx-like", "a1", "0"] {
             assert!(validate_plugin_id(ok).is_ok(), "{ok}");
@@ -554,10 +499,7 @@ mod tests {
         assert_eq!(builtin.plugin, None);
         assert!(!dir.join("judges").exists(), "a built-in rule creates nothing");
 
-        // 最後に選んだだけでは、成績の読み先は変わらない。
-        profile.play.judge_plugin = Some("osu".into());
-        assert_eq!(select_score_source(&app, &paths, &profile), builtin);
-        profile.play.enter_plugin_mode("osu".into());
+        profile.play.active_judge_plugin = Some("osu".into());
         let plugin = select_score_source(&app, &paths, &profile);
         assert_eq!(plugin.score_db, dir.join("judges/osu/score.db"));
         assert_eq!(
@@ -677,61 +619,22 @@ mod tests {
         .unwrap();
         let mut play = ProfileConfig::new_default("p", "P", 0).play;
 
-        // 保存が無い・一覧に無い id は既定の種類、保存した種類はそれ。宣言しないプラグインは種類なし。
-        assert_eq!(effective_gauge_kind(&app, "osu", &play), Some(11));
-        play.plugin_gauge_kinds.insert("osu".into(), 12);
-        assert_eq!(effective_gauge_kind(&app, "osu", &play), Some(12));
-        play.plugin_gauge_kinds.insert("osu".into(), 99);
-        assert_eq!(effective_gauge_kind(&app, "osu", &play), Some(11));
-        assert_eq!(effective_gauge_kind(&app, "plain", &play), None);
-        // 読み込めない（ファイルが無い）ときは、保存した種類のまま。
-        play.plugin_gauge_kinds.insert("gone".into(), 7);
-        assert_eq!(effective_gauge_kind(&app, "gone", &play), Some(7));
+        // 宣言しないプラグインは種類なし。読み込めないときも種類なし。
+        assert_eq!(effective_gauge_kind(&app, "osu"), Some(11));
+        assert_eq!(effective_gauge_kind(&app, "plain"), None);
+        assert_eq!(effective_gauge_kind(&app, "gone"), None);
 
-        play.plugin_gauge_kinds.insert("osu".into(), 12);
-        play.enter_plugin_mode("osu".into());
+        play.active_judge_plugin = Some("osu".into());
         let with_play = |play: &PlayDefaultsConfig| {
             let mut profile = ProfileConfig::new_default("p", "P", 0);
             profile.play = play.clone();
             profile
         };
         let strict = select_score_source(&app, &paths, &with_play(&play));
-        assert_eq!(strict.score_db, profile_root.join("judges/osu/score.kind-12.db"));
-        play.plugin_gauge_kinds.insert("osu".into(), 11);
-        let soft = select_score_source(&app, &paths, &with_play(&play));
-        assert_eq!(soft.score_db, profile_root.join("judges/osu/score.kind-11.db"));
-        play.enter_plugin_mode("plain".into());
+        assert_eq!(strict.score_db, profile_root.join("judges/osu/score.kind-11.db"));
+        play.active_judge_plugin = Some("plain".into());
         let plain = select_score_source(&app, &paths, &with_play(&play));
         assert_eq!(plain.score_db, profile_root.join("judges/plain/score.db"));
-    }
-
-    #[test]
-    fn ir_judge_rule_needs_a_plugin_main_judge_and_a_scored_eligible_rule() {
-        let mut play = ProfileConfig::new_default("p", "P", 0).play;
-        play.additional_rules = vec![RuleMode::Beatoraja.into(), RuleMode::Dx.into()];
-        play.ir_judge_rule = Some(RuleMode::Beatoraja);
-        // 主判定が内蔵ルールのままなら、裏の判定は無い。
-        assert_eq!(play.ir_judge_rule_in_effect(), None);
-
-        play.main_judge_plugin = Some("osu".into());
-        assert_eq!(play.main_plugin_id(), Some("osu"));
-        assert_eq!(play.ir_judge_rule_in_effect(), Some(RuleMode::Beatoraja));
-        assert_eq!(
-            play.plugin_main_builtin_rules().collect::<Vec<_>>(),
-            vec![RuleMode::Beatoraja, RuleMode::Dx]
-        );
-
-        // DX は IR に送れない。採点に入っていないルールも選べない。
-        play.ir_judge_rule = Some(RuleMode::Dx);
-        assert_eq!(play.ir_judge_rule_in_effect(), None);
-        play.ir_judge_rule = Some(RuleMode::Lr2Oraja);
-        assert_eq!(play.ir_judge_rule_in_effect(), None);
-
-        // プラグインモードの間は、通常モードの主判定プラグインを使わない。
-        play.ir_judge_rule = Some(RuleMode::Beatoraja);
-        play.enter_plugin_mode("other".into());
-        assert_eq!(play.main_plugin_id(), None);
-        assert_eq!(play.ir_judge_rule_in_effect(), None);
     }
 
     #[test]
@@ -745,19 +648,13 @@ mod tests {
         assert_eq!(play.judge_selection(), JudgeSelection::Plugin("osu".into()));
         assert_eq!(play.rule_mode, RuleMode::Lr2Oraja);
 
-        // CLI の選び方は「最後に選んだ」へ記録しない。
-        assert_eq!(play.judge_plugin, None);
-
         play.set_judge_selection(JudgeSelection::Builtin(RuleMode::Dx));
         assert_eq!(play.active_judge_plugin, None);
         assert_eq!(play.rule_mode, RuleMode::Dx);
 
-        // プラグインモード：入ると使い、出ても「最後に選んだ」は残る。
-        play.enter_plugin_mode("osu".into());
-        assert_eq!(play.judge_selection(), JudgeSelection::Plugin("osu".into()));
+        play.active_judge_plugin = Some("osu".into());
         play.leave_plugin_mode();
         assert_eq!(play.judge_selection(), JudgeSelection::Builtin(RuleMode::Dx));
-        assert_eq!(play.judge_plugin.as_deref(), Some("osu"));
     }
 
     #[test]
@@ -798,17 +695,5 @@ mod tests {
         assert!(parse_judge_selection("plugin:../x").is_err());
         assert!(parse_judge_selection("plugin:").is_err());
         assert!(parse_judge_selection("osu").is_err());
-    }
-
-    #[test]
-    fn profile_toml_omits_plugin_when_unset_and_reads_old_files() {
-        let play = ProfileConfig::new_default("p", "P", 0).play;
-        assert!(!toml::to_string(&play).unwrap().contains("judge_plugin"));
-        let mut with_plugin = play.clone();
-        with_plugin.judge_plugin = Some("osu".into());
-        let text = toml::to_string(&with_plugin).unwrap();
-        assert!(text.contains(r#"judge_plugin = "osu""#));
-        let back: PlayDefaultsConfig = toml::from_str(&text).unwrap();
-        assert_eq!(back.judge_plugin.as_deref(), Some("osu"));
     }
 }

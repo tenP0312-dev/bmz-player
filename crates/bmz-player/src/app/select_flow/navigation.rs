@@ -1230,7 +1230,9 @@ impl WinitApp {
             self.boot.profile_config.source_options_for(key_mode).ln_mode_policy,
             ln_profile,
         );
-        let rule_mode = self.boot.profile_config.source_options_for(key_mode).rule_mode;
+        // 削除の対象は、選曲画面で表示している判定の記録。
+        let options = self.boot.profile_config.source_options_for(key_mode);
+        let rule_mode = options.select_judge.resolve(options.rule_mode);
         let key_mode =
             row.chart.as_ref().and_then(|chart| chart.mode_for_rule(rule_mode)).unwrap_or(key_mode);
         let double_option =

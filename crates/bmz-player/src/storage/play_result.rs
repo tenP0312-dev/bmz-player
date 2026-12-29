@@ -97,6 +97,8 @@ pub struct StorePlayResultRequest {
 pub enum StorePlayResultMode {
     Normal,
     CourseStage,
+    /// 同じプレイを別の判定で採点した記録。プレイ回数や統計は、表示する判定の記録だけで数える。
+    OtherRule,
 }
 
 impl StorePlayResultMode {
@@ -104,19 +106,20 @@ impl StorePlayResultMode {
         match self {
             Self::Normal => ScoreInsertMode::Full,
             Self::CourseStage => ScoreInsertMode::CourseStage,
+            Self::OtherRule => ScoreInsertMode::OtherRule,
         }
     }
 
     fn save_replay_slots(self) -> bool {
         match self {
-            Self::Normal => true,
+            Self::Normal | Self::OtherRule => true,
             Self::CourseStage => false,
         }
     }
 
     fn stored_clear_type(self, clear_type: ClearType) -> ClearType {
         match self {
-            Self::Normal => clear_type,
+            Self::Normal | Self::OtherRule => clear_type,
             Self::CourseStage => course_stage_clear_type(clear_type),
         }
     }
@@ -331,7 +334,11 @@ pub fn store_play_result_with_judge_plugin(
             layout,
         )?
     } else {
-        score_db.update_score_clear_only(&record)?;
+        if request.mode == StorePlayResultMode::OtherRule {
+            score_db.update_other_rule_score_clear_only(&record)?;
+        } else {
+            score_db.update_score_clear_only(&record)?;
+        }
         0
     };
 

@@ -287,33 +287,24 @@ pub struct PlayDefaultsConfig {
         deserialize_with = "deserialize_additional_rules"
     )]
     pub additional_rules: Vec<AdditionalRule>,
-    /// 最後に「プラグイン」モードで選んだ判定プラグインの id（`data/judges/<id>.wasm`）。
-    /// プラグインモードの初期選択に使うだけで、これだけでは判定は変わらない
-    /// （実際に使うのは `active_judge_plugin`。Issue #143）。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub judge_plugin: Option<String>,
     /// いま判定に使う判定プラグインの id。保存しない。プラグインモードの間と、
     /// CLI の `--judge plugin:ID`（直接起動）の間だけ `Some`。`None` なら内蔵ルール
     /// （`rule_mode`）で遊ぶ。
     #[serde(skip)]
     pub active_judge_plugin: Option<String>,
-    /// 通常モードで画面に出る主判定にする判定プラグインの id（`data/judges/<id>.wasm`。Issue #205）。
-    /// `None` なら主判定は内蔵ルール（`rule_mode`）。プラグインモード（`active_judge_plugin`）とは別で、
-    /// こちらは「採点するルール」の内蔵ルールを裏で採点する。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub main_judge_plugin: Option<String>,
-    /// 主判定がプラグインのとき、IR に送る裏の判定（beatoraja か LR2oraja。Issue #205）。
-    /// 「採点するルール」に入れた内蔵ルールのうち 1 つ。`None` なら IR には送らない。
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_rule_mode"
-    )]
-    pub ir_judge_rule: Option<RuleMode>,
-    /// 判定プラグインごとに最後に選んだゲージの種類の id（プラグインが宣言した一覧の中から。Issue #145）。
-    /// 一覧に無い id（プラグインの更新で消えたなど）は使わず、既定の種類で遊ぶ。
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub plugin_gauge_kinds: BTreeMap<String, u16>,
+    /// IR に送る判定（元譜面のキー数ごと。`source_options` に保存し、ここは編集中の値）。
+    #[serde(default, skip_serializing_if = "IrJudgeChoice::is_default")]
+    pub ir_judge: IrJudgeChoice,
+    /// 選曲画面でスコアとランプを表示する判定（元譜面のキー数ごと）。
+    #[serde(default, skip_serializing_if = "SelectJudgeChoice::is_default")]
+    pub select_judge: SelectJudgeChoice,
+    /// 古い設定の「主判定のプラグイン」。読み込み時に引き継ぎに使って消す
+    /// （`migrate_plugin_judge_settings`）。
+    #[serde(default, skip_serializing)]
+    pub(super) main_judge_plugin: Option<String>,
+    /// 古い設定の「IR に送る裏の判定」。同上。
+    #[serde(default, skip_serializing, deserialize_with = "deserialize_optional_rule_mode")]
+    pub(super) ir_judge_rule: Option<RuleMode>,
     /// 保存済みの AUTO(CN) / AUTO(HCN) は AUTO(LN) として読みます。
     #[serde(default, deserialize_with = "LnPolicySetting::deserialize_selectable")]
     pub ln_mode_policy: LnPolicySetting,
@@ -581,38 +572,14 @@ impl PlayDefaultsConfig {
         }
     }
 
-    /// プラグインモードで判定プラグインを使い始める。「最後に選んだ」も更新する。
-    pub fn enter_plugin_mode(&mut self, id: String) {
-        self.judge_plugin = Some(id.clone());
-        self.active_judge_plugin = Some(id);
-    }
-
-    /// プラグインモードを抜ける。「最後に選んだ」は残す。
+    /// プラグインモード（CLI の `--judge plugin:ID`）を抜ける。
     pub fn leave_plugin_mode(&mut self) {
         self.active_judge_plugin = None;
     }
 
-    /// 通常モードで主判定にするプラグイン。プラグインモード中は使わない（`active_judge_plugin` が先）。
-    pub fn main_plugin_id(&self) -> Option<&str> {
-        if self.active_judge_plugin.is_some() { None } else { self.main_judge_plugin.as_deref() }
-    }
-
-    /// 主判定がプラグインのときに、裏で採点する内蔵ルール（「採点するルール」の内蔵ルール。
-    /// 主ルールと同じでも除かない。`RuleMode::ALL` の順）。
-    pub fn plugin_main_builtin_rules(&self) -> impl Iterator<Item = RuleMode> + '_ {
-        RuleMode::ALL
-            .into_iter()
-            .filter(|mode| self.additional_rules.contains(&AdditionalRule::Builtin(*mode)))
-    }
-
-    /// IR に送る裏の判定。主判定がプラグインで、そのルールが採点に入っていて、IR に送れるときだけ。
-    pub fn ir_judge_rule_in_effect(&self) -> Option<RuleMode> {
-        use bmz_gameplay::judge_id::JudgeId;
-        self.main_plugin_id()?;
-        let rule = self.ir_judge_rule?;
-        (JudgeId::Builtin(rule).ir_eligible()
-            && self.additional_rules.contains(&AdditionalRule::Builtin(rule)))
-        .then_some(rule)
+    /// 選曲画面でスコアとランプを表示する判定（解決後）。
+    pub fn select_rule_mode(&self) -> RuleMode {
+        self.select_judge.resolve(self.rule_mode)
     }
 
     /// 追加ルールの内蔵ルール（主ルールと同じものは除く。`RuleMode::ALL` の順）。
@@ -1597,6 +1564,76 @@ fn default_source_mode() -> SourceKeyMode {
     SourceKeyMode::K7
 }
 
+/// IR に送る判定の設定。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IrJudgeChoice {
+    /// 表示する判定と同じ。その判定を IR に送れなければ送らない。
+    #[default]
+    Display,
+    Beatoraja,
+    Lr2Oraja,
+    /// 送らない。
+    Off,
+}
+
+impl IrJudgeChoice {
+    pub const ALL: [Self; 4] = [Self::Display, Self::Beatoraja, Self::Lr2Oraja, Self::Off];
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::Display
+    }
+
+    /// 表示する判定が `display` のときに、IR に送る判定。`None` は送らない。
+    pub fn resolve(self, display: RuleMode) -> Option<RuleMode> {
+        match self {
+            Self::Display => {
+                bmz_gameplay::judge_id::JudgeId::Builtin(display).ir_eligible().then_some(display)
+            }
+            Self::Beatoraja => Some(RuleMode::Beatoraja),
+            Self::Lr2Oraja => Some(RuleMode::Lr2Oraja),
+            Self::Off => None,
+        }
+    }
+}
+
+/// 選曲画面でスコアとランプを表示する判定の設定。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SelectJudgeChoice {
+    /// 表示する判定と同じ。
+    #[default]
+    Display,
+    Beatoraja,
+    Lr2Oraja,
+    #[serde(alias = "Dx")]
+    NantokaMania,
+    Lr2,
+}
+
+impl SelectJudgeChoice {
+    pub const ALL: [Self; 5] =
+        [Self::Display, Self::Beatoraja, Self::Lr2Oraja, Self::NantokaMania, Self::Lr2];
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::Display
+    }
+
+    pub fn resolve(self, display: RuleMode) -> RuleMode {
+        match self {
+            Self::Display => display,
+            Self::Beatoraja => RuleMode::Beatoraja,
+            Self::Lr2Oraja => RuleMode::Lr2Oraja,
+            Self::NantokaMania => RuleMode::NantokaMania,
+            Self::Lr2 => RuleMode::Lr2,
+        }
+    }
+}
+
+/// 表示する判定 `display` のプレイで、`other` の判定の成績を裏で記録できるか。
+/// LR2 は譜面の読み込みが違うので、ほかのルールとの組み合わせは記録も IR 送信もしない。
+pub fn can_record_hidden_rule(display: RuleMode, other: RuleMode) -> bool {
+    display != other && display != RuleMode::Lr2 && other != RuleMode::Lr2
+}
+
 /// Keep source lookups allocation-free when rendering a mixed-mode song list.
 /// On disk the choices use the same list of rule names as play.additional_rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1634,6 +1671,10 @@ pub struct SourceOptions {
     /// None denotes an older profile. An explicit empty list disables comparisons.
     #[serde(default)]
     pub additional_rules: Option<AdditionalRules>,
+    #[serde(default, skip_serializing_if = "IrJudgeChoice::is_default")]
+    pub ir_judge: IrJudgeChoice,
+    #[serde(default, skip_serializing_if = "SelectJudgeChoice::is_default")]
+    pub select_judge: SelectJudgeChoice,
     pub judge_algorithm: JudgeAlgorithmConfig,
     pub ln_mode_policy: LnPolicySetting,
     pub target: TargetOptionConfig,
@@ -2046,18 +2087,18 @@ impl PlayDefaultsConfig {
             hide_auto_scratch_notes,
             playback_seek_controls,
             pre_start_e3_quick_retry,
-            judge_plugin,
             active_judge_plugin: _,
-            main_judge_plugin,
-            ir_judge_rule,
-            plugin_gauge_kinds,
+            ir_judge,
+            select_judge,
+            main_judge_plugin: _,
+            ir_judge_rule: _,
             ready_first_notes,
             one_bass_input,
         } = self;
         *rule_mode == other.rule_mode
             && *additional_rules == other.additional_rules
-            && *main_judge_plugin == other.main_judge_plugin
-            && *ir_judge_rule == other.ir_judge_rule
+            && *ir_judge == other.ir_judge
+            && *select_judge == other.select_judge
             && *ln_mode_policy == other.ln_mode_policy
             && *key_mode_conversion == other.key_mode_conversion
             && *double_mirror_auto_scratch == other.double_mirror_auto_scratch
@@ -2102,8 +2143,6 @@ impl PlayDefaultsConfig {
             && *hide_auto_scratch_notes == other.hide_auto_scratch_notes
             && *playback_seek_controls == other.playback_seek_controls
             && *pre_start_e3_quick_retry == other.pre_start_e3_quick_retry
-            && *judge_plugin == other.judge_plugin
-            && *plugin_gauge_kinds == other.plugin_gauge_kinds
             && *ready_first_notes == other.ready_first_notes
             && *one_bass_input == other.one_bass_input
     }

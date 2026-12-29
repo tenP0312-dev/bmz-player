@@ -795,9 +795,7 @@ impl WinitApp {
             &self.boot.profile_paths,
             &self.boot.profile_config,
         );
-        if before.judge_plugin != after.judge_plugin
-            || before.plugin_gauge_kind != after.plugin_gauge_kind
-        {
+        if before.judge_plugin != after.judge_plugin {
             // 成績の読み先の DB が変わるので、フォルダの集計の作業スレッドを作り直す。
             match SelectFolderSummaryRuntime::new(
                 self.boot.app_paths.library_db.clone(),
@@ -1032,17 +1030,11 @@ impl WinitApp {
         }
         match control.ui_key() {
             Some(3) => {
-                if self.cycle_plugin_gauge_kind(1) {
-                    return true;
-                }
                 self.select.gauge_option = cycle_gauge_option(self.select.gauge_option);
                 tracing::info!(gauge = ?self.select.gauge_option, "gauge option changed");
                 true
             }
             Some(4) => {
-                if self.cycle_plugin_gauge_kind(-1) {
-                    return true;
-                }
                 self.select.gauge_option = cycle_gauge_option_prev(self.select.gauge_option);
                 tracing::info!(gauge = ?self.select.gauge_option, "gauge option changed");
                 true

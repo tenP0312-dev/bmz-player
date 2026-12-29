@@ -3,6 +3,8 @@ use bmz_core::key_mode::InputKeyMode;
 use bmz_core::time::ChartTick;
 use bmz_gameplay::gauge::GaugeRules;
 
+use crate::config::profile_config::can_record_hidden_rule;
+
 fn gauge_rules(
     key_mode: bmz_core::key_mode::RuleKeyMode,
     rule_mode: RuleMode,
@@ -302,25 +304,6 @@ pub(crate) fn build_game_session_reusing_chart_index(
             None,
         );
         session.install_plugin_rule(rule);
-        // 通常モードの主判定プラグイン（Issue #205）：「採点するルール」の内蔵ルールを裏で採点する。
-        // 主判定のプラグインが画面・音・プレイ終了を決める。判定プラグインの追加ルールは使わない。
-        if options.compare_rules
-            && options.session_mode == SessionMode::Normal
-            && !options.autoplay
-            && !profile.play.auto_play
-            && options.replay_player.is_none()
-            && options.battle_opponent.is_none()
-            && !options.viewer_replay_seek
-        {
-            let ir_rule = profile.play.ir_judge_rule_in_effect();
-            let additional = profile.additional_rules_for(session.chart.profile_key_mode());
-            for rule in additional.iter() {
-                push_builtin_comparison(&mut session, profile, &options, primary, rule);
-                if let Some(comparison) = session.comparisons.last_mut() {
-                    comparison.ir_backing = Some(rule) == ir_rule;
-                }
-            }
-        }
         return session;
     }
     let compare = options.compare_rules
@@ -329,10 +312,40 @@ pub(crate) fn build_game_session_reusing_chart_index(
         && (!profile.play.auto_play || options.replay_player.is_some())
         && options.battle_opponent.is_none()
         && !options.viewer_replay_seek;
+    let settings = profile.source_options_for(chart.profile_key_mode());
+    let ir_rule = settings.ir_judge.resolve(primary);
+    // 表示する判定と違う「IR に送る判定」「選曲画面の判定」は、裏で採点して記録する。
+    // 記録を残さないプレイ（リプレイ再生など）では採点しない。
+    let records = compare && options.replay_player.is_none();
+    let select = settings.select_judge.resolve(primary);
+    let recorded: Vec<RuleMode> = if records {
+        RuleMode::ALL
+            .into_iter()
+            .filter(|&rule| Some(rule) == ir_rule || rule == select)
+            .filter(|&rule| can_record_hidden_rule(primary, rule))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let additional = profile.additional_rules_for(chart.profile_key_mode());
-    let mut comparisons = additional.iter().filter(|&rule| rule != primary).peekable();
-    if !compare || (comparisons.peek().is_none() && options.additional_plugins.is_empty()) {
-        return build_rule_session(chart, profile, options, input_backend, reusable_index, None);
+    let mut comparisons: Vec<RuleMode> =
+        additional.iter().filter(|&rule| compare && rule != primary).collect();
+    let visible = comparisons.len();
+    for &rule in &recorded {
+        if !comparisons.contains(&rule) {
+            comparisons.push(rule);
+        }
+    }
+    let ir_excluded = ir_rule != Some(primary);
+    let ir_backing_rule = ir_rule.filter(|&rule| records && rule != primary);
+    let select_backing_rule = Some(select).filter(|&rule| records && rule != primary);
+    if comparisons.is_empty() && (!compare || options.additional_plugins.is_empty()) {
+        let mut session =
+            build_rule_session(chart, profile, options, input_backend, reusable_index, None);
+        session.ir_excluded = ir_excluded;
+        session.ir_backing_rule = ir_backing_rule;
+        session.select_backing_rule = select_backing_rule;
+        return session;
     }
     // Only the primary reads the recording. RuleComparison receives its timed
     // inputs and branch choices from that session, just as it does in live play.
@@ -345,8 +358,15 @@ pub(crate) fn build_game_session_reusing_chart_index(
         reusable_index,
         None,
     );
-    for rule in comparisons {
+    session.ir_excluded = ir_excluded;
+    session.ir_backing_rule = ir_backing_rule;
+    session.select_backing_rule = select_backing_rule;
+    for (index, rule) in comparisons.into_iter().enumerate() {
         push_builtin_comparison(&mut session, profile, &options, primary, rule);
+        if let Some(comparison) = session.comparisons.last_mut() {
+            comparison.record = recorded.contains(&rule);
+            comparison.hidden = index >= visible;
+        }
     }
     for slot in &options.additional_plugins {
         push_plugin_comparison(&mut session, profile, &options, primary, slot);
@@ -853,6 +873,9 @@ fn build_rule_session(
     let result_wait_end_time = (profile.play.wait_all_notes_result && !session_mode.is_practice())
         .then(|| result_wait_end_time(&chart));
     let mut session = GameSession {
+        ir_excluded: false,
+        ir_backing_rule: None,
+        select_backing_rule: None,
         mix_gains: options
             .nonstop
             .as_ref()

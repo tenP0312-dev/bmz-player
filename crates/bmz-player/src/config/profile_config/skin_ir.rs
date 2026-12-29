@@ -1019,11 +1019,11 @@ impl ProfileConfig {
             play: PlayDefaultsConfig {
                 rule_mode: RuleMode::Beatoraja,
                 additional_rules: Vec::new(),
-                judge_plugin: None,
                 active_judge_plugin: None,
+                ir_judge: IrJudgeChoice::Display,
+                select_judge: SelectJudgeChoice::Display,
                 main_judge_plugin: None,
                 ir_judge_rule: None,
-                plugin_gauge_kinds: BTreeMap::new(),
                 ln_mode_policy: LnPolicySetting::AutoLn,
                 key_mode_conversion: KeyModeConversionConfig::Off,
                 double_mirror_auto_scratch: false,

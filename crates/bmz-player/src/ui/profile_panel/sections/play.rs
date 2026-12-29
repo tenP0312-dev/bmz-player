@@ -1,14 +1,14 @@
 use super::*;
 use crate::config::play::{FREQ_SEMITONES_MAX, FREQ_SEMITONES_MIN, format_freq};
 use crate::config::profile_config::{
-    AdditionalRule, EXTRA_NOTE_MAX_DEPTH, KeyModeConversionConfig, MAX_ADDITIONAL_PLUGIN_RULES,
+    AdditionalRule, EXTRA_NOTE_MAX_DEPTH, IrJudgeChoice, KeyModeConversionConfig,
     PLAY_EXIT_HOLD_MAX_MS, PLAY_EXIT_HOLD_MIN_MS, PlayDefaultsConfig, SRandomCorrectionConfig,
-    SevenToNinePattern, SevenToNineRuleMode, SevenToNineType,
+    SelectJudgeChoice, SevenToNinePattern, SevenToNineRuleMode, SevenToNineType,
 };
+use crate::config::settings_registry::SettingsAvailability;
 /// 判定の見出しの先頭に出す、主ルールと採点ルール。
 pub(in crate::ui::profile_panel) fn build_play_rule_rows(
     ui: &mut egui::Ui,
-    app_paths: &AppPaths,
     profile: &mut ProfileConfig,
     text: Localizer,
 ) {
@@ -21,9 +21,42 @@ pub(in crate::ui::profile_panel) fn build_play_rule_rows(
         })
         .response
         .info_entry(tr!(text, "profile-play-rule"), SettingsEntryId::RuleMode);
+    let label = |id, profile: &ProfileConfig| {
+        crate::config::settings_registry::judge_choice_label(text, profile, id)
+    };
+    let selected = label(SettingsEntryId::IrJudge, profile);
+    egui::ComboBox::new("profile_ir_judge", tr!(text, "profile-play-ir-judge"))
+        .selected_text(selected)
+        .show_ui(ui, |ui| {
+            for choice in IrJudgeChoice::ALL {
+                let name = crate::config::settings_registry::ir_judge_choice_name(text, choice);
+                ui.selectable_value(&mut profile.play.ir_judge, choice, name);
+            }
+        })
+        .response
+        .info_entry(tr!(text, "profile-play-ir-judge"), SettingsEntryId::IrJudge);
+    if let SettingsAvailability::AvailableWithNote { note_key } =
+        SettingsEntryId::IrJudge.availability(profile)
+    {
+        ui.small(text.text(note_key));
+    }
+    let selected = label(SettingsEntryId::SelectJudge, profile);
+    egui::ComboBox::new("profile_select_judge", tr!(text, "profile-play-select-judge"))
+        .selected_text(selected)
+        .show_ui(ui, |ui| {
+            for choice in SelectJudgeChoice::ALL {
+                let name = crate::config::settings_registry::select_judge_choice_name(text, choice);
+                ui.selectable_value(&mut profile.play.select_judge, choice, name);
+            }
+        })
+        .response
+        .info_entry(tr!(text, "profile-play-select-judge"), SettingsEntryId::SelectJudge);
+    if let SettingsAvailability::AvailableWithNote { note_key } =
+        SettingsEntryId::SelectJudge.availability(profile)
+    {
+        ui.small(text.text(note_key));
+    }
     ui.horizontal_wrapped(|ui| scoring_rules(ui, &mut profile.play, text));
-    build_main_plugin_rows(ui, app_paths, profile, text);
-    build_additional_plugin_rows(ui, app_paths, profile, text);
 }
 
 /// 採点する内蔵ルール。主ルールは印を付けて固定し、手で選んだ分は変えない。
@@ -42,119 +75,6 @@ fn scoring_rules(ui: &mut egui::Ui, play: &mut PlayDefaultsConfig, text: Localiz
             }
         }
     }
-}
-
-/// 通常モードの主判定にする判定プラグインと、そのとき IR に送る裏の判定（Issue #205）。
-fn build_main_plugin_rows(
-    ui: &mut egui::Ui,
-    app_paths: &AppPaths,
-    profile: &mut ProfileConfig,
-    text: Localizer,
-) {
-    let dir = crate::judge_plugins::judges_dir(app_paths);
-    let mut ids: Vec<String> =
-        crate::judge_plugins::list_plugin_files(&dir).into_iter().map(|f| f.id).collect();
-    if let Some(id) = profile.play.main_judge_plugin.as_deref()
-        && !ids.iter().any(|seen| seen == id)
-    {
-        ids.push(id.to_owned());
-    }
-    if ids.is_empty() {
-        return;
-    }
-    let off = tr!(text, "profile-play-main-judge-plugin-off");
-    ui.horizontal_wrapped(|ui| {
-        ui.label(tr!(text, "profile-play-main-judge-plugin"))
-            .info(tr!(text, "profile-play-main-judge-plugin"), "settings-info-main-judge-plugin");
-        egui::ComboBox::new("profile_main_judge_plugin", "")
-            .selected_text(profile.play.main_judge_plugin.as_deref().unwrap_or(&off))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut profile.play.main_judge_plugin, None, off.as_str());
-                for id in &ids {
-                    ui.selectable_value(&mut profile.play.main_judge_plugin, Some(id.clone()), id);
-                }
-            });
-    });
-    if profile.play.main_judge_plugin.is_none() {
-        return;
-    }
-    // IR に送る裏の判定は、採点に入れた内蔵ルールのうち IR に送れるものから 1 つ選ぶ。
-    let candidates: Vec<RuleMode> = profile
-        .play
-        .plugin_main_builtin_rules()
-        .filter(|mode| bmz_gameplay::judge_id::JudgeId::Builtin(*mode).ir_eligible())
-        .collect();
-    if profile.play.ir_judge_rule.is_some_and(|rule| !candidates.contains(&rule)) {
-        profile.play.ir_judge_rule = None;
-    }
-    let none = tr!(text, "profile-play-ir-judge-none");
-    ui.horizontal_wrapped(|ui| {
-        ui.label(tr!(text, "profile-play-ir-judge"))
-            .info(tr!(text, "profile-play-ir-judge"), "settings-info-ir-judge");
-        egui::ComboBox::new("profile_ir_judge_rule", "")
-            .selected_text(
-                profile.play.ir_judge_rule.map_or(none.clone(), |rule| rule.display_name().into()),
-            )
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut profile.play.ir_judge_rule, None, none.as_str());
-                for rule in candidates {
-                    ui.selectable_value(
-                        &mut profile.play.ir_judge_rule,
-                        Some(rule),
-                        rule.display_name(),
-                    );
-                }
-            });
-    });
-}
-
-/// 「採点するルール」の判定プラグイン。`data/judges/` にあるものを選ぶ。
-/// 見つからない設定済みのプラグインも並べ、外せるようにする。
-fn build_additional_plugin_rows(
-    ui: &mut egui::Ui,
-    app_paths: &AppPaths,
-    profile: &mut ProfileConfig,
-    text: Localizer,
-) {
-    let dir = crate::judge_plugins::judges_dir(app_paths);
-    let mut ids: Vec<String> =
-        crate::judge_plugins::list_plugin_files(&dir).into_iter().map(|f| f.id).collect();
-    for rule in &profile.play.additional_rules {
-        if let Some(id) = rule.plugin_id()
-            && !ids.iter().any(|seen| seen == id)
-        {
-            ids.push(id.to_owned());
-        }
-    }
-    if ids.is_empty() {
-        return;
-    }
-    ui.horizontal_wrapped(|ui| {
-        ui.label(tr!(text, "profile-play-score-rule-plugins"))
-            .info(tr!(text, "profile-play-score-rule-plugins"), "settings-info-score-rule-plugins");
-        let selected = profile.play.additional_plugin_rules().len();
-        for id in ids {
-            let position = profile
-                .play
-                .additional_rules
-                .iter()
-                .position(|rule| rule.plugin_id() == Some(id.as_str()));
-            let mut checked = position.is_some();
-            let enabled = checked || selected < MAX_ADDITIONAL_PLUGIN_RULES;
-            if ui.add_enabled(enabled, egui::Checkbox::new(&mut checked, &id)).changed() {
-                match (checked, position) {
-                    (false, Some(index)) => {
-                        profile.play.additional_rules.remove(index);
-                    }
-                    (true, None) => profile
-                        .play
-                        .additional_rules
-                        .push(AdditionalRule::Plugin { id: id.clone(), gauge_kind: None }),
-                    _ => {}
-                }
-            }
-        }
-    });
 }
 
 /// 「プレイオプション」: ゲージ・配置・ターゲットと、折りたたんだ「アシスト」。

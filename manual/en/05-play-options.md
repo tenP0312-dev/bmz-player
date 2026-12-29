@@ -139,6 +139,22 @@ You can choose AUTO(LN), FORCE(LN), FORCE(CN) or FORCE(HCN). If you had chosen A
 
 You can also press **3** on the song select screen to switch. Scores are saved separately for each LN mode.
 
+## Judge
+
+**F1 → Play → Judge**, and Play > Judge in the settings folder on song select, have these three items. Each is set per key mode.
+
+| Item | Choices | Default |
+| --- | --- | --- |
+| Judge shown during play | beatoraja / LR2oraja / LR2 / ナントカマニア | beatoraja |
+| Judge sent to IR | Same as shown / beatoraja / LR2oraja / Do not send | Same as shown |
+| Judge for song select scores and lamps | Same as shown / beatoraja / LR2oraja / LR2 / ナントカマニア | Same as shown |
+
+- **Judge shown during play** decides the screen, sound, gauge, failure and result.
+- If you choose a different judge in the other two, the play is also scored with it in the background, and saved only when scored to the end of the song. Only the **Judge sent to IR** score is sent.
+- LR2 and ナントカマニア cannot be sent to IR. If the shown judge is one of them and IR is "Same as shown", nothing is sent.
+- LR2 reads charts differently, so combinations of LR2 and another judge are not saved or sent.
+- Courses, practice and battles use only the shown judge.
+
 ## Rule
 
 The rule sets the timing windows, gauges, and score calculation together. Scores are saved separately for each rule.
@@ -153,7 +169,7 @@ The rule sets the timing windows, gauges, and score calculation together. Scores
 The former DX rule can no longer be selected. A setting of DX is replaced with ナントカマニア. Your DX records are not deleted.
 
 Under **F1 → Play → Scoring rules**, you can select several rules, including LR2. After playing a single song manually or watching its replay, press **F7** on the results screen to switch rules.
-All rules use the chart loaded for the primary rule. Comparison scores are never saved.
+All rules use the chart loaded for the shown judge. Comparison scores are never saved.
 
 When you select only LR2, **Judgement algorithm** is locked. If you also select beatoraja, LR2oraja, or ナントカマニア, you can change the setting. It applies only to those other rules.
 

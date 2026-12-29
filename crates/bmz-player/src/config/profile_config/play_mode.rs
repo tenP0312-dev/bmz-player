@@ -89,7 +89,7 @@ impl ProfileConfig {
     pub fn score_modes(&self) -> ScoreModes {
         let modes = PLAY_MODE_CONFIG_MODES.map(|mode| {
             let options = self.source_options_for(SourceKeyMode::new(mode));
-            (options.ln_mode_policy, options.rule_mode)
+            (options.ln_mode_policy, options.select_judge.resolve(options.rule_mode))
         });
         if modes.iter().all(|&pair| pair == modes[0]) {
             ScoreModes::Single(modes[0].1)
@@ -150,8 +150,10 @@ impl ProfileConfig {
     /// すべてのモードの成績の区分を `rule` に揃える（判定プラグインの記録を読むとき）。
     pub(crate) fn force_score_rule(&mut self, rule: RuleMode) {
         self.play.rule_mode = rule;
+        self.play.select_judge = SelectJudgeChoice::Display;
         for options in self.source_options.values_mut() {
             options.rule_mode = rule;
+            options.select_judge = SelectJudgeChoice::Display;
         }
     }
 
@@ -171,6 +173,8 @@ impl ProfileConfig {
         SourceOptions {
             rule_mode: self.play.rule_mode,
             additional_rules: Some(AdditionalRules::from_choices(&self.play.additional_rules)),
+            ir_judge: self.play.ir_judge,
+            select_judge: self.play.select_judge,
             judge_algorithm: self.judge.judge_algorithm,
             ln_mode_policy: self.play.ln_mode_policy,
             target: self.play.target,
@@ -186,6 +190,8 @@ impl ProfileConfig {
             self.play.additional_rules.retain(|rule| matches!(rule, AdditionalRule::Plugin { .. }));
             self.play.additional_rules.splice(0..0, rules.iter().map(AdditionalRule::Builtin));
         }
+        self.play.ir_judge = options.ir_judge;
+        self.play.select_judge = options.select_judge;
         self.judge.judge_algorithm = options.judge_algorithm;
         self.play.ln_mode_policy = options.ln_mode_policy;
         self.play.target = options.target;
@@ -390,6 +396,28 @@ fn normalize_play_mode_config(config: &mut PlayModeConfig) {
 }
 
 impl ProfileConfig {
+    /// 画面から消した判定プラグインの設定を引き継いで消す（Issue #345）。
+    /// `normalize_play_mode_configs` の後に呼ぶ。
+    ///
+    /// - 「主判定のプラグイン」を選んでいた profile は、内蔵ルールの表示へ戻り、
+    ///   「IR に送る裏の判定」を全キー数の「IR に送る判定」にする（選んでいなければ「送らない」）。
+    /// - 「採点する判定プラグイン」は外す。`data/judges/` と記録は触らない。
+    pub fn migrate_plugin_judge_settings(&mut self) {
+        let ir_rule = self.play.ir_judge_rule.take();
+        if self.play.main_judge_plugin.take().is_some() {
+            let choice = match ir_rule {
+                Some(RuleMode::Beatoraja) => IrJudgeChoice::Beatoraja,
+                Some(RuleMode::Lr2Oraja) => IrJudgeChoice::Lr2Oraja,
+                _ => IrJudgeChoice::Off,
+            };
+            self.play.ir_judge = choice;
+            for options in self.source_options.values_mut() {
+                options.ir_judge = choice;
+            }
+        }
+        self.play.additional_rules.retain(|rule| rule.plugin_id().is_none());
+    }
+
     /// 旧既定 (LIFT有効・量0) の profile を、読込時にLIFT無効へ移行する。
     /// プレイ開始時の0→既定量の補正で判定ラインが上がらないようにするため。
     /// 量は既定値にする。`version` 2 未満の profile だけが対象で、移行後は
@@ -788,5 +816,140 @@ mod tests {
                 .expect("serialize migrated profile")
                 .contains("note_display_duration_ms")
         );
+    }
+}
+
+#[cfg(test)]
+mod judge_setting_tests {
+    use super::*;
+    use crate::config::profile_config::AdditionalRule;
+
+    /// プロファイルの TOML を読み込んだときと同じ順で、古い設定を引き継ぐ。
+    fn load(profile: &ProfileConfig, edit: impl FnOnce(&mut toml::Value)) -> ProfileConfig {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profile.toml");
+        let mut saved = toml::Value::try_from(profile).unwrap();
+        edit(&mut saved);
+        std::fs::write(&path, toml::to_string(&saved).unwrap()).unwrap();
+        crate::config::load::load_profile_config(&path).unwrap()
+    }
+
+    fn profile() -> ProfileConfig {
+        let mut profile = ProfileConfig::new_default("test", "Test", 1);
+        profile.normalize_play_mode_configs();
+        profile
+    }
+
+    #[test]
+    fn saved_plugin_choices_are_dropped_and_the_ir_judge_is_kept_for_every_mode() {
+        let mut old = profile();
+        old.activate_play_mode(InputKeyMode::K9);
+        old.play.rule_mode = RuleMode::NantokaMania;
+        old.activate_play_mode(InputKeyMode::K7);
+        old.play.additional_rules = vec![RuleMode::Lr2Oraja.into()];
+        old.sync_active_play_mode();
+        let loaded = load(&old, |saved| {
+            let play = saved["play"].as_table_mut().unwrap();
+            play.insert("main_judge_plugin".into(), "osu".into());
+            play.insert("ir_judge_rule".into(), "Lr2Oraja".into());
+            play.insert("judge_plugin".into(), "osu".into());
+            play.insert(
+                "additional_rules".into(),
+                toml::Value::Array(vec!["Lr2Oraja".into(), "plugin:osu".into()]),
+            );
+        });
+        // 表示する判定は、キー数ごとの内蔵ルールのまま。
+        assert_eq!(loaded.source_options_for(SourceKeyMode::K7).rule_mode, RuleMode::Beatoraja);
+        assert_eq!(loaded.source_options_for(SourceKeyMode::K9).rule_mode, RuleMode::NantokaMania);
+        for mode in PLAY_MODE_CONFIG_MODES {
+            let options = loaded.source_options_for(SourceKeyMode::new(mode));
+            assert_eq!(options.ir_judge, IrJudgeChoice::Lr2Oraja);
+            assert_eq!(options.select_judge, SelectJudgeChoice::Display);
+        }
+        assert_eq!(loaded.play.additional_rules, [AdditionalRule::Builtin(RuleMode::Lr2Oraja)]);
+        let written = toml::to_string(&loaded).unwrap();
+        for gone in ["judge_plugin", "ir_judge_rule", "plugin:"] {
+            assert!(!written.contains(gone), "{gone}: {written}");
+        }
+    }
+
+    /// 引き継ぎは 1 回だけ。保存し直したファイルに古いキーが残らないので、あとで選んだ値が戻らない。
+    #[test]
+    fn the_migration_is_not_applied_again_after_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profile.toml");
+        let mut saved = toml::Value::try_from(profile()).unwrap();
+        let play = saved["play"].as_table_mut().unwrap();
+        play.insert("main_judge_plugin".into(), "osu".into());
+        play.insert("ir_judge_rule".into(), "Lr2Oraja".into());
+        std::fs::write(&path, toml::to_string(&saved).unwrap()).unwrap();
+
+        let mut loaded = crate::config::load::load_profile_config(&path).unwrap();
+        loaded.play.ir_judge = IrJudgeChoice::Display;
+        loaded.sync_active_play_mode();
+        crate::config::save::save_profile_config(&path, &loaded).unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(!written.contains("main_judge_plugin"), "{written}");
+        let reloaded = crate::config::load::load_profile_config(&path).unwrap();
+        assert_eq!(reloaded.play.ir_judge, IrJudgeChoice::Display);
+    }
+
+    #[test]
+    fn a_plugin_main_judge_without_an_ir_rule_keeps_sending_nothing() {
+        let loaded = load(&profile(), |saved| {
+            saved["play"].as_table_mut().unwrap().insert("main_judge_plugin".into(), "osu".into());
+        });
+        assert_eq!(loaded.play.ir_judge, IrJudgeChoice::Off);
+        // 主判定のプラグインが無いのに残っていた IR の値は、使われていなかったので引き継がない。
+        let loaded = load(&profile(), |saved| {
+            saved["play"].as_table_mut().unwrap().insert("ir_judge_rule".into(), "Lr2Oraja".into());
+        });
+        assert_eq!(loaded.play.ir_judge, IrJudgeChoice::Display);
+    }
+
+    #[test]
+    fn default_judges_write_nothing_new_and_follow_the_display_judge() {
+        let profile = profile();
+        let written = toml::to_string(&profile).unwrap();
+        assert!(!written.contains("ir_judge"), "{written}");
+        assert!(!written.contains("select_judge"), "{written}");
+        for rule in RuleMode::SELECTABLE {
+            let mut profile = profile.clone();
+            profile.play.rule_mode = rule;
+            assert_eq!(profile.score_modes().resolve(None, LnPolicySetting::AutoLn).1, rule);
+            assert_eq!(profile.play.select_rule_mode(), rule);
+            let ir = profile.play.ir_judge.resolve(rule);
+            assert_eq!(
+                ir,
+                matches!(rule, RuleMode::Beatoraja | RuleMode::Lr2Oraja).then_some(rule)
+            );
+        }
+    }
+
+    #[test]
+    fn the_select_judge_is_per_key_mode_and_copies_to_other_modes() {
+        let mut profile = profile();
+        profile.play.rule_mode = RuleMode::NantokaMania;
+        profile.play.ir_judge = IrJudgeChoice::Lr2Oraja;
+        profile.play.select_judge = SelectJudgeChoice::Beatoraja;
+        let modes = profile.score_modes();
+        assert_eq!(
+            modes.resolve(Some(KeyMode::K7), LnPolicySetting::AutoLn).1,
+            RuleMode::Beatoraja
+        );
+        assert_eq!(
+            modes.resolve(Some(KeyMode::K9), LnPolicySetting::AutoLn).1,
+            RuleMode::Beatoraja
+        );
+        profile.copy_mode_settings(KeyMode::K7, [KeyMode::K9], |src, dst| {
+            dst.play.ir_judge = src.play.ir_judge;
+            dst.play.select_judge = src.play.select_judge;
+        });
+        let nine = profile.source_options_for(SourceKeyMode::K9);
+        assert_eq!(
+            (nine.ir_judge, nine.select_judge),
+            (IrJudgeChoice::Lr2Oraja, SelectJudgeChoice::Beatoraja)
+        );
+        assert_eq!(profile.source_options_for(SourceKeyMode::K14).ir_judge, IrJudgeChoice::Display);
     }
 }

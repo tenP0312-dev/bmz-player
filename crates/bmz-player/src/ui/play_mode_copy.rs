@@ -19,6 +19,8 @@ const GROUPS: &[(&str, &[Item])] = &[
         "profile-mode-scoring",
         &[
             item!("profile-play-rule", play.rule_mode),
+            item!("profile-play-ir-judge", play.ir_judge),
+            item!("profile-play-select-judge", play.select_judge),
             Item {
                 label: "profile-play-score-rules",
                 copy: |from, to| to.play.additional_rules.clone_from(&from.play.additional_rules),

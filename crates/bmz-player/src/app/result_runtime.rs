@@ -332,6 +332,9 @@ pub(super) fn debug_boot_finished_play_session() -> FinishedPlaySession {
         nonstop: None,
         saved_best_score: None,
         ir_backing: None,
+        ir_excluded: false,
+        other_records: Vec::new(),
+        select_rule_not_recorded: None,
         plugin_record: None,
     }
 }

@@ -1521,4 +1521,12 @@ pub const SCORE_MIGRATIONS: &[Migration] = &[
              );",
         ],
     },
+    Migration {
+        version: 57,
+        // 1 回のプレイを別の判定でも採点して残した履歴の印（Issue #345）。
+        // プレイ回数・統計・今日のリザルトは、表示する判定の行だけを数える。
+        statements: &["CREATE TABLE IF NOT EXISTS score_history_other_rules (
+            score_history_id INTEGER PRIMARY KEY REFERENCES score_history(id) ON DELETE CASCADE
+        );"],
+    },
 ];

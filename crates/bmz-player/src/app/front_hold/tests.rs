@@ -167,7 +167,7 @@ fn front_screens_repeat_held_inputs_and_exit_on_a_held_even_key() {
     // 画面が変わった・クイックメニューを開いた・フォーカスを失ったら止まる。
     mode_select(&mut app);
     pad(&mut app, "Axis1-", true);
-    app.front.show_plugin_select(None);
+    app.front.show_nonstop_select(None);
     app.front.show_mode_select();
     app.front.show_settings();
     later(&mut app, 200);
@@ -223,7 +223,7 @@ fn front_screens_repeat_held_inputs_and_exit_on_a_held_even_key() {
 
     // 一覧の偶数鍵は、今までどおり押した時に1つ前へ戻る。離しても確認は出ない。
     mode_select(&mut app);
-    app.front.show_plugin_select(None);
+    app.front.show_nonstop_select(None);
     pad(&mut app, "Button2", true);
     stays(&app);
     pad(&mut app, "Button2", false);

@@ -81,6 +81,7 @@ fn parse_profile_config(text: &str) -> Result<ProfileConfig> {
     config.migrate_legacy_key_mode_conversion();
     config.normalize_play_mode_configs();
     config.migrate_enabled_zero_lift();
+    config.migrate_plugin_judge_settings();
     config.skin.migrate_legacy_offsets();
     config.skin.migrate_legacy_ambient_option();
     config.skin.migrate_antique_bga_brightness();

@@ -117,7 +117,9 @@ impl WinitApp {
             | SettingsChoiceTarget::ScreenshotSoundVolume
             | SettingsChoiceTarget::ScreenshotFormat
             | SettingsChoiceTarget::IrSendPolicy
-            | SettingsChoiceTarget::Judge => self.apply_config_choice(target, &choice.key),
+            | SettingsChoiceTarget::Judge
+            | SettingsChoiceTarget::IrJudge
+            | SettingsChoiceTarget::SelectJudge => self.apply_config_choice(target, &choice.key),
         }
     }
 
@@ -126,8 +128,13 @@ impl WinitApp {
     fn apply_config_choice(&mut self, target: SettingsChoiceTarget, key: &str) -> bool {
         let app_before = self.boot.app_config.clone();
         let ir_before = self.boot.profile_config.ir.clone();
-        let play_before =
-            (target == SettingsChoiceTarget::Judge).then(|| self.boot.profile_config.play.clone());
+        let judge_target = matches!(
+            target,
+            SettingsChoiceTarget::Judge
+                | SettingsChoiceTarget::IrJudge
+                | SettingsChoiceTarget::SelectJudge
+        );
+        let play_before = judge_target.then(|| self.boot.profile_config.play.clone());
         let score_context_before = SelectScoreContext::from_profile(&self.boot.profile_config);
         let Some(changed) = apply_choice_to_config(
             &mut self.boot.app_config,
@@ -162,7 +169,10 @@ impl WinitApp {
                 self.invalidate_difficulty_table_memberships();
                 self.invalidate_select_folder_summaries();
             }
-            SettingsChoiceTarget::Judge => {
+            SettingsChoiceTarget::Judge
+            | SettingsChoiceTarget::IrJudge
+            | SettingsChoiceTarget::SelectJudge => {
+                self.invalidate_play_preload();
                 // BMZ メニューと同じく、選曲画面の成績の見え方を判定に合わせる。
                 self.sync_changed_select_score_context(score_context_before);
             }

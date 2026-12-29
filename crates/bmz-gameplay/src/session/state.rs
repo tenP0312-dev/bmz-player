@@ -253,6 +253,12 @@ impl AssistRuntime {
 pub struct GameSession {
     pub comparisons: Vec<RuleComparison>,
     pub comparison_only: bool,
+    /// このセッションの成績は IR に送らない（「IR に送る判定」が、この判定ではない）。
+    pub ir_excluded: bool,
+    /// IR に送る判定が画面の判定と違うときの、その判定。裏で採点できる場面だけ `Some`。
+    pub ir_backing_rule: Option<RuleMode>,
+    /// 選曲画面の判定が画面の判定と違うときの、その判定。裏で採点できる場面だけ `Some`。
+    pub select_backing_rule: Option<RuleMode>,
     pub conditional: super::conditional::ConditionalRuntime,
     pub play_end: Arc<PlayEndSignal>,
     /// SessionMode is owned by the app crate; keep its stable skin/API index so
@@ -464,9 +470,10 @@ pub struct RuleComparison {
     pub plugin_failure: Option<String>,
     /// 判定プラグインの追加ルールのときの、そのプラグインの id（読み込めなかったときも持つ）。
     pub plugin_id: Option<String>,
-    /// 主判定が判定プラグインのとき、この内蔵ルールの成績を IR に送る（Issue #205）。
-    /// プレイを組み立てる側が、設定の「IR に送る裏の判定」と一致する追加ルールにだけ立てる。
-    pub ir_backing: bool,
+    /// 最後まで採点できたら、このルールの記録として保存する（IR に送る判定・選曲に出す判定）。
+    pub record: bool,
+    /// 「採点するルール」にチェックしていない裏の採点。リザルトの比較表示には出さない。
+    pub hidden: bool,
     pub(super) inputs: Vec<crate::replay::TimedInput>,
 }
 
@@ -487,7 +494,8 @@ impl RuleComparison {
             interrupted: false,
             plugin_failure: None,
             plugin_id,
-            ir_backing: false,
+            record: false,
+            hidden: false,
         }
     }
 

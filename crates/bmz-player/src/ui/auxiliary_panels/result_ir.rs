@@ -275,7 +275,7 @@ mod tests {
                             ResultPanelDetails::Play(None),
                             Some(&mut state),
                             None,
-                            None,
+                            Default::default(),
                             started_at,
                             text,
                         );
@@ -367,7 +367,7 @@ mod tests {
                     ResultPanelDetails::Play(None),
                     None,
                     plugin,
-                    None,
+                    Default::default(),
                     started_at,
                     text,
                 );

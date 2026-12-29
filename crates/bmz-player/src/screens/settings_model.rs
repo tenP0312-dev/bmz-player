@@ -307,8 +307,12 @@ pub enum SettingsChoiceTarget {
     ScreenshotSoundVolume,
     ScreenshotFormat,
     IrSendPolicy,
-    /// 判定：内蔵 3 ルールと `data/judges/` のプラグイン。
+    /// プレイ中に表示する判定（内蔵ルール）。
     Judge,
+    /// IR に送る判定。
+    IrJudge,
+    /// 選曲画面でスコアとランプを表示する判定。
+    SelectJudge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -662,8 +666,13 @@ fn heading_items(
     for entry in entries_under(heading).filter(|entry| entry.folder && !entry.assist) {
         match entry.id {
             CatalogId::Profile(SettingsEntryId::RuleMode) => {
-                // 判定プラグインは「プラグイン」モードで選ぶ（Issue #143）。ここは内蔵ルールだけ。
                 items.push(library::judge_choice_row(text, profile_config));
+            }
+            CatalogId::Profile(SettingsEntryId::IrJudge) => {
+                items.push(library::ir_judge_choice_row(text, profile_config));
+            }
+            CatalogId::Profile(SettingsEntryId::SelectJudge) => {
+                items.push(library::select_judge_choice_row(text, profile_config));
             }
             CatalogId::Profile(entry_id) => {
                 if heading == SettingsHeading::HispeedLane
@@ -1157,8 +1166,17 @@ mod tests {
                 .map(|entry| entry.id)
                 .collect();
             if *heading == SettingsHeading::Judge {
-                // The rule is a choice row (judge plugins are chosen in plugin mode).
-                expected.retain(|id| *id != CatalogId::Profile(SettingsEntryId::RuleMode));
+                // The three judges are choice rows.
+                expected.retain(|id| {
+                    !matches!(
+                        id,
+                        CatalogId::Profile(
+                            SettingsEntryId::RuleMode
+                                | SettingsEntryId::IrJudge
+                                | SettingsEntryId::SelectJudge
+                        )
+                    )
+                });
             }
             assert_eq!(listed, expected, "{heading:?}");
         }
@@ -1214,8 +1232,12 @@ mod tests {
                 }
             }
         }
-        // The rule is a choice row in the judge heading, not the raw entry.
-        reached.insert(CatalogId::Profile(SettingsEntryId::RuleMode));
+        // The judges are choice rows in the judge heading, not the raw entries.
+        for id in
+            [SettingsEntryId::RuleMode, SettingsEntryId::IrJudge, SettingsEntryId::SelectJudge]
+        {
+            reached.insert(CatalogId::Profile(id));
+        }
         for entry in crate::config::settings_catalog::CATALOG.iter().filter(|entry| entry.folder) {
             assert!(reached.contains(&entry.id), "{:?} is not reachable in the folder", entry.id);
         }

@@ -231,6 +231,36 @@ define_settings! {
             .is_some(),
         format: |profile| profile.play.rule_mode.display_name().to_string(),
     }
+    IrJudge(IrJudgeChoice) {
+        value: [field play.ir_judge],
+        adjust: |profile, delta| {
+            cycle_enum(delta, profile.play.ir_judge, |current, forward| {
+                cycle_in_slice(&IrJudgeChoice::ALL, current, forward)
+            })
+            .map(|next| profile.play.ir_judge = next)
+            .is_some()
+        },
+        format: |profile| match profile.play.ir_judge {
+            IrJudgeChoice::Display => "AS DISPLAYED".to_string(),
+            IrJudgeChoice::Beatoraja => RuleMode::Beatoraja.display_name().to_string(),
+            IrJudgeChoice::Lr2Oraja => RuleMode::Lr2Oraja.display_name().to_string(),
+            IrJudgeChoice::Off => "OFF".to_string(),
+        },
+    }
+    SelectJudge(SelectJudgeChoice) {
+        value: [field play.select_judge],
+        adjust: |profile, delta| {
+            cycle_enum(delta, profile.play.select_judge, |current, forward| {
+                cycle_in_slice(&SelectJudgeChoice::ALL, current, forward)
+            })
+            .map(|next| profile.play.select_judge = next)
+            .is_some()
+        },
+        format: |profile| match profile.play.select_judge {
+            SelectJudgeChoice::Display => "AS DISPLAYED".to_string(),
+            other => other.resolve(profile.play.rule_mode).display_name().to_string(),
+        },
+    }
     PrimaryIr(String) {
         value: [access |p| p.ir.primary_provider.clone(), |p, key| {
             p.ir.primary_provider.clone_from(key);

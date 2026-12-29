@@ -115,6 +115,7 @@ fn front_screens_repeat_held_inputs_and_exit_on_a_held_even_key() {
             },
             false,
             false,
+            false,
             None,
         );
     };

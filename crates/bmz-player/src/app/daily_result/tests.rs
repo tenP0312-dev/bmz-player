@@ -134,6 +134,7 @@ fn confirming_the_exit_shows_the_daily_result_and_escape_returns() {
             },
             false,
             false,
+            false,
             None,
         );
     };

@@ -128,6 +128,7 @@ pub(super) struct SelectRuntimeState {
     pub(super) option_session: super::select_flow_panel_session::OptionPanelSession,
     pub(super) detail_options: super::select_flow_detail_options::DetailOptionsState,
     pub(super) setting_menu: super::select_flow_setting_menu::SettingMenuState,
+    pub(super) last_skin_profile_switch: Option<LastSkinProfileSwitch>,
     /// 選曲画面でESCを長押し中の開始時刻。離されたり画面を抜けると None になる。
     pub(super) select_exit_hold_started_at: Option<Instant>,
     pub(super) select_exit_requested: bool,
@@ -151,6 +152,15 @@ pub(super) struct SelectRuntimeState {
     pub(super) search: SelectSearchRuntime,
     /// 左ボタンを押している間の Select / Result スキンのスライダー操作。
     pub(super) slider_drag: SkinSliderDrag,
+}
+
+/// 最後のスキンプロファイルの切り替え。選曲スキンが結果を表示する。
+pub(super) struct LastSkinProfileSwitch {
+    pub(super) target: crate::ui::Lr2SkinTarget,
+    pub(super) index: usize,
+    pub(super) changed: u8,
+    pub(super) ir: bmz_render::scene::SkinProfileIrResult,
+    pub(super) at: Instant,
 }
 
 pub(super) struct SelectCourseBuilderState {

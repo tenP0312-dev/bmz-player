@@ -19,6 +19,31 @@ pub struct SelectSkinProfilesSnapshot {
     pub names: Vec<String>,
     /// 0-based.
     pub active: Option<usize>,
+    /// `SKIN_PROFILE_*` flags of the settings each profile carries, parallel to `names`.
+    pub contents: Vec<u8>,
+    /// The last switch of this skin's profiles.
+    pub last_switch: Option<SkinProfileSwitchSnapshot>,
+}
+
+pub const SKIN_PROFILE_JUDGE: u8 = 1;
+pub const SKIN_PROFILE_GAUGE: u8 = 2;
+pub const SKIN_PROFILE_IR: u8 = 4;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SkinProfileSwitchSnapshot {
+    /// `SKIN_PROFILE_*` flags of the settings whose values changed.
+    pub changed: u8,
+    pub ir: SkinProfileIrResult,
+    pub elapsed_ms: i32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SkinProfileIrResult {
+    #[default]
+    NotIncluded,
+    Applied,
+    /// The saved IR is missing, off or signed out. The previous IR stays.
+    Unusable,
 }
 
 /// Rivals that follow the fixed targets in the TARGET list.

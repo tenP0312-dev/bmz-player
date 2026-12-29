@@ -24,6 +24,23 @@ pub(super) fn select_target_name_by_offset(target: &str, offset: i32) -> String 
     SELECT_TARGET_NAMES[shifted].to_string()
 }
 
+/// What the skin profiles carry and what the last switch changed.
+pub(super) fn skin_profile_number(ref_id: i32, state: &SkinDrawState) -> Option<i64> {
+    let profiles = state.select_skin_profiles.as_ref()?;
+    let contents = |index: usize| profiles.contents.get(index).map_or(0, |&flags| i64::from(flags));
+    Some(match ref_id {
+        SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS => profiles.active.map_or(0, contents),
+        SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS_1..=SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS_6 => {
+            contents((ref_id - SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS_1) as usize)
+        }
+        SKIN_REF_BMZ_SKIN_PROFILE_CHANGED => {
+            profiles.last_switch.map_or(0, |switch| i64::from(switch.changed))
+        }
+        SKIN_REF_BMZ_SKIN_PROFILE_IR => profiles.last_switch.map_or(0, |switch| switch.ir as i64),
+        _ => return None,
+    })
+}
+
 pub(super) fn setting_menu_number(ref_id: i32, state: &SkinDrawState) -> Option<i64> {
     let menu = state.select_setting_menu.as_ref()?;
     let selected = menu.rows.get(menu.index);

@@ -450,6 +450,7 @@ impl WinitApp {
                 option_session: Default::default(),
                 detail_options: Default::default(),
                 setting_menu: Default::default(),
+                last_skin_profile_switch: None,
                 select_exit_hold_started_at: None,
                 select_exit_requested: false,
                 exit_confirmed: false,

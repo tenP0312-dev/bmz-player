@@ -62,6 +62,8 @@ fn skin_profiles_reach_numbers_and_texts_only_when_present() {
         Some(std::sync::Arc::new(crate::scene::SelectSkinProfilesSnapshot {
             names: vec!["SCORE".into(), "CLEAR".into()],
             active: Some(1),
+            contents: vec![0, crate::scene::SKIN_PROFILE_JUDGE | crate::scene::SKIN_PROFILE_IR],
+            last_switch: None,
         }));
     assert_eq!(skin_state_number(SKIN_REF_BMZ_SKIN_PROFILE_COUNT, &state), Some(2));
     assert_eq!(skin_state_number(SKIN_REF_BMZ_SKIN_PROFILE_INDEX, &state), Some(2));
@@ -69,6 +71,30 @@ fn skin_profiles_reach_numbers_and_texts_only_when_present() {
     assert_eq!(text(SKIN_TEXT_BMZ_SKIN_PROFILE), "CLEAR");
     assert_eq!(text(SKIN_TEXT_BMZ_SKIN_PROFILE_1), "SCORE");
     assert_eq!(text(SKIN_TEXT_BMZ_SKIN_PROFILE_6), "");
+    let number = |state: &SkinDrawState, id| skin_state_number(id, state);
+    let timer =
+        |state: &SkinDrawState| skin_timer_elapsed_ms(Some(SKIN_TIMER_BMZ_SKIN_PROFILE), state);
+    assert_eq!(number(&state, SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS), Some(5));
+    assert_eq!(number(&state, SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS_1), Some(0));
+    assert_eq!(number(&state, SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS_1 + 1), Some(5));
+    assert_eq!(number(&state, SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS_6), Some(0));
+    assert_eq!(number(&state, SKIN_REF_BMZ_SKIN_PROFILE_CHANGED), Some(0));
+    assert_eq!(number(&state, SKIN_REF_BMZ_SKIN_PROFILE_IR), Some(0));
+    assert_eq!(timer(&state), None);
+    std::sync::Arc::make_mut(state.select_skin_profiles.as_mut().unwrap()).last_switch =
+        Some(crate::scene::SkinProfileSwitchSnapshot {
+            changed: crate::scene::SKIN_PROFILE_JUDGE,
+            ir: crate::scene::SkinProfileIrResult::Unusable,
+            elapsed_ms: 120,
+        });
+    assert_eq!(number(&state, SKIN_REF_BMZ_SKIN_PROFILE_CHANGED), Some(1));
+    assert_eq!(number(&state, SKIN_REF_BMZ_SKIN_PROFILE_IR), Some(2));
+    assert_eq!(timer(&state), Some(120));
+    state.select_skin_profiles = None;
+    for id in SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS..=SKIN_REF_BMZ_SKIN_PROFILE_IR {
+        assert_eq!(number(&state, id), None);
+    }
+    assert_eq!(timer(&state), None);
 }
 
 #[test]

@@ -1,4 +1,5 @@
 /// スキン設定パネルからのアクション要求。
+#[derive(Default)]
 pub(in crate::ui) struct SkinPanelActions {
     /// 「保存」ボタンが押された (profile.toml へ書き出し)。
     pub(in crate::ui) save: bool,
@@ -6,6 +7,8 @@ pub(in crate::ui) struct SkinPanelActions {
     pub(in crate::ui) reset: bool,
     /// パネル内のスキン設定変更に対して必要な反映対象。
     pub(in crate::ui) reload: SkinReloadRequest,
+    /// スキンプロファイルの操作。スキン以外の設定も変えるので、本体側で行う。
+    pub(in crate::ui) profile: Option<(Lr2SkinTarget, SkinProfileAction)>,
 }
 
 impl SkinSlot {

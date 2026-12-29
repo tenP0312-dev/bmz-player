@@ -97,11 +97,11 @@ impl EguiSurface {
             | wgpu::CurrentSurfaceTexture::Suboptimal(output) => output,
             wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(&self.device, &self.config);
-                self.painter.free_textures(frame);
+                self.skip_frame(frame);
                 return false;
             }
             _ => {
-                self.painter.free_textures(frame);
+                self.skip_frame(frame);
                 return false;
             }
         };
@@ -132,6 +132,12 @@ impl EguiSurface {
         output.present();
         self.painter.free_textures(frame);
         true
+    }
+
+    /// wgpu keeps the texture uploads of this frame in memory until the next submit.
+    fn skip_frame(&mut self, frame: &EguiFrame) {
+        self.painter.free_textures(frame);
+        self.queue.submit([]);
     }
 }
 

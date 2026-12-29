@@ -270,7 +270,7 @@ fn the_float_values_never_drift_from_the_integer_calculation() {
                     90..=94 => Judge::Poor,
                     _ => Judge::EmptyPoor,
                 };
-                let half = (seed >> 40) % 16 == 0;
+                let half = (seed >> 40).is_multiple_of(16);
                 if expected == 0 {
                     state = self::state(gauge, notes);
                     expected = units(&state);

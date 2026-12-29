@@ -796,7 +796,7 @@ fn a_recorded_dx_replay_still_plays_as_dx() {
     let mut options = options_for(file);
     options.rule_mode = profile.play.rule_mode;
     assert_eq!(options.chart_rule(), RuleMode::Dx);
-    let session = build_game_session(Arc::new(chart()), &profile, options);
+    let session = build_game_session(Arc::new(chart().chart), &profile, options);
     assert_eq!(session.rule_mode, RuleMode::Dx);
     assert_eq!(session.judge.rule_mode(), RuleMode::Dx);
 }

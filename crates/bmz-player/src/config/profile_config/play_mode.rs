@@ -516,9 +516,12 @@ mod tests {
             ]
         );
         profile.normalize_play_mode_configs();
-        for mode in PLAY_MODE_CONFIG_MODES {
-            assert_eq!(profile.source_options_for(mode).rule_mode, RuleMode::NantokaMania);
-            assert!(profile.additional_rules_for(mode).iter().eq([RuleMode::NantokaMania]));
+        assert!(!profile.source_options.is_empty());
+        for options in profile.source_options.values() {
+            assert_eq!(options.rule_mode, RuleMode::NantokaMania);
+        }
+        for rules in profile.additional_rules_by_mode() {
+            assert!(rules.iter().eq([RuleMode::NantokaMania]));
         }
         let written = toml::to_string(&profile).unwrap();
         assert!(!written.contains("\"Dx\""), "{written}");

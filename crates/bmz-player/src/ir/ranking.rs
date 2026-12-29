@@ -9,14 +9,19 @@ use crate::storage::library_db::ChartListItem;
 use bmz_gameplay::rule::RuleMode;
 use std::path::{Path, PathBuf};
 
-/// The LR2 rule keeps its rankings local: no ranking is requested from an IR. This is a refusal
+/// Rules that keep their rankings local. No IR has these rules.
+pub(crate) const fn is_local_only_rule(rule_mode: RuleMode) -> bool {
+    matches!(rule_mode, RuleMode::Lr2 | RuleMode::NantokaMania)
+}
+
+/// LR2 and ナントカマニア keep their rankings local: no ranking is requested from an IR. This is a refusal
 /// made before any communication, not a failed one, so screens treat it as "not fetched".
 #[derive(Debug)]
 pub(crate) struct LocalOnlyRule;
 
 impl std::fmt::Display for LocalOnlyRule {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("LR2 rankings are local only")
+        formatter.write_str("the rankings of this rule are local only")
     }
 }
 
@@ -110,7 +115,7 @@ pub(crate) async fn fetch_course_ranking(
     bms_ir_session: Option<&super::bms_ir::RankingSession>,
     target: &CourseRankingTarget,
 ) -> anyhow::Result<IrCourseRankingResult> {
-    if target.rule_mode == RuleMode::Lr2 {
+    if is_local_only_rule(target.rule_mode) {
         return Err(LocalOnlyRule.into());
     }
     let check = || {
@@ -378,7 +383,7 @@ async fn request_ranking_page(
     offset: u32,
     rian_cap: u32,
 ) -> anyhow::Result<IrRankingResult> {
-    if query.rule_mode == RuleMode::Lr2 {
+    if is_local_only_rule(query.rule_mode) {
         return Err(LocalOnlyRule.into());
     }
     let guard = chart_privacy(query);

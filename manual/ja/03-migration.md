@@ -75,7 +75,7 @@ BMZ Player では、ルール（判定やゲージの仕組み）ごとにスコ
 | beatoraja | beatoraja |
 | LR2 | LR2 または LR2oraja |
 | LR2oraja | LR2oraja |
-| LR2oraja（DX Mode） | DX |
+| LR2oraja（DX Mode） | DX（保存はしますが、DX はルールとして選べません） |
 
 選曲画面にスコアが表示されないときは、設定 → **プレイ** の「ルール」が取り込んだときのルールになっているか確認してください。
 ルールについては[プレイオプション](05-play-options.md)を参照してください。

@@ -315,6 +315,7 @@ impl PluginRule {
                 fail_on_floor: Some(kind.fail != GaugeFail::Never),
                 display_step: percent(kind.display_step),
                 legacy: None,
+                units: None,
             }
         } else {
             let (gauge_type, clear_type) = if p.gauge_death {
@@ -335,6 +336,7 @@ impl PluginRule {
                 fail_on_floor: None,
                 display_step: 0.0,
                 legacy: None,
+                units: None,
             }
         };
         let gauge_type = definition.gauge_type;

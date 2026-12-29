@@ -1,5 +1,6 @@
 //! egui overlay for practice configuration (pre-play).
 
+use bmz_gameplay::rule::RuleMode;
 use egui::{Context, RichText};
 
 use crate::i18n::Localizer;
@@ -122,7 +123,7 @@ pub fn build_practice_panel(
         practice_field_label(ui, practice.cursor, 3, text.text("practice-gauge-category"));
         ui.horizontal(|ui| {
             if practice.rules.field_is_fixed(3) {
-                ui.label(RichText::new(dx_rule_label(practice.rules)).weak());
+                ui.label(RichText::new(fixed_category_label(practice.rules)).weak());
             } else {
                 let category = practice.rules.gauge_category(practice.property);
                 egui::ComboBox::from_id_salt("practice_gauge_category")
@@ -150,7 +151,7 @@ pub fn build_practice_panel(
         practice_field_label(ui, practice.cursor, 5, text.text("practice-judge-rank"));
         ui.horizontal(|ui| {
             if practice.rules.field_is_fixed(5) {
-                ui.label(RichText::new(dx_rule_label(practice.rules)).weak());
+                ui.label(RichText::new(fixed_category_label(practice.rules)).weak());
             } else {
                 ui.add(
                     egui::DragValue::new(&mut practice.property.judgerank)
@@ -161,7 +162,7 @@ pub fn build_practice_panel(
         });
         practice_field_label(ui, practice.cursor, 6, text.text("practice-total"));
         if practice.rules.field_is_fixed(6) {
-            ui.label(RichText::new("AUTO (DX)").weak());
+            ui.label(RichText::new(fixed_auto_label(practice.rules)).weak());
         } else if let Some(total) = practice.property.total.as_mut() {
             ui.horizontal(|ui| {
                 ui.add(egui::DragValue::new(total).range(10.0..=5000.0).speed(1.0));
@@ -282,8 +283,23 @@ fn format_time_ms(ms: u32) -> String {
     format!("{minutes:02}:{seconds:02}.{tenths}")
 }
 
-fn dx_rule_label(rules: PracticeRuleContext) -> &'static str {
-    if rules.key_mode.raw() == bmz_core::lane::KeyMode::K9 { "POP (DX)" } else { "IIDX (DX)" }
+/// 判定幅とゲージの区分が固定のルールで、区分の欄に出す名前。
+fn fixed_category_label(rules: PracticeRuleContext) -> &'static str {
+    let nine_keys = rules.key_mode.raw() == bmz_core::lane::KeyMode::K9;
+    match (rules.rule_mode, nine_keys) {
+        (RuleMode::NantokaMania, true) => "POP (ナントカマニア)",
+        (RuleMode::NantokaMania, false) => "ナントカマニア",
+        (_, true) => "POP (DX)",
+        (_, false) => "IIDX (DX)",
+    }
+}
+
+fn fixed_auto_label(rules: PracticeRuleContext) -> &'static str {
+    if rules.rule_mode == RuleMode::NantokaMania {
+        "AUTO (ナントカマニア)"
+    } else {
+        "AUTO (DX)"
+    }
 }
 
 fn practice_gauges() -> [PracticeGaugeType; 9] {

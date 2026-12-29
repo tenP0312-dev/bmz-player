@@ -258,7 +258,8 @@ impl DetailOptionDef {
             AssistBpmGuide => i64::from(p.play.assist.bpm_guide),
             Freq => i64::from(p.play.freq_semitones),
             RuleMode => {
-                RULE_MODES.iter().position(|&rule| rule == p.play.rule_mode).unwrap() as i64
+                let current = p.play.rule_mode.selectable();
+                RULE_MODES.iter().position(|&rule| rule == current).unwrap() as i64
             }
             PrimaryIr => primary_index(&p.ir),
             _ => unreachable!("catalog entry needs a value reader"),
@@ -865,7 +866,7 @@ mod tests {
         let rule = def(801);
         p.activate_input_mode(InputKeyMode::K9);
         assert!(rule.select_choice(&mut p, Some(InputKeyMode::K9), 2));
-        assert_eq!(p.play.rule_mode, RuleMode::Dx);
+        assert_eq!(p.play.rule_mode, RuleMode::NantokaMania);
         p.activate_play_mode(InputKeyMode::K9);
         assert_eq!(p.play.rule_mode, RuleMode::Beatoraja);
         assert!(rule.select_choice(&mut p, Some(InputKeyMode::K9), 1));
@@ -877,7 +878,7 @@ mod tests {
         p.activate_play_mode(InputKeyMode::K9);
         assert_eq!(p.play.rule_mode, RuleMode::Lr2Oraja);
         p.activate_play_mode(InputKeyMode::K7);
-        assert_eq!(p.play.rule_mode, RuleMode::Dx);
+        assert_eq!(p.play.rule_mode, RuleMode::NantokaMania);
         assert_eq!(before, p.additional_rules_by_mode());
     }
 

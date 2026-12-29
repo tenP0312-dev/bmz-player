@@ -191,8 +191,8 @@ impl ResultIrTaskQuery {
     }
 
     fn supports_scope(&self, scope: IrRankingScope) -> bool {
-        // LR2 rankings are local only: nothing is requested, so nothing can fail.
-        if self.target.rule_mode() == RuleMode::Lr2 {
+        // Local only rankings: nothing is requested, so nothing can fail.
+        if crate::ir::ranking::is_local_only_rule(self.target.rule_mode()) {
             return false;
         }
         self.target.supports_scope(scope)

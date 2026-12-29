@@ -57,7 +57,7 @@ E1 hold=通常、E2 hold=Assist、E1+E2 hold=旧詳細で、短押し固定表�
 |22|512 / show-replay-inputs|ASSIST / MODIFIER|ShowReplayInputs|OFF / ON|profile共通|
 |23|507 / bpm-guide|ASSIST / MODIFIER|AssistBpmGuide|OFF / ON|profile共通|
 |24|508 / freq|ASSIST / MODIFIER|Freq|-12..+12半音、刻み1（`+3 (119%)`のように再生速度を併記）|profile共通|
-|25|801 / primary-rule|SCORE / IR|RuleMode|beatoraja / LR2oraja / DX / LR2|元譜面のキー数|
+|25|801 / primary-rule|SCORE / IR|RuleMode|beatoraja / LR2oraja / ナントカマニア / LR2|元譜面のキー数|
 |26|802 / primary-ir|SCORE / IR|PrimaryIr|未設定 / 設定済みのIR|profile共通|
 
 PRIMARY RULEは7K→9K変換時なら7K、キー数混在コースなら7Kを編集します。比較用に選んだルールは保持します。

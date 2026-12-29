@@ -172,6 +172,7 @@ impl JudgeEngine {
                             lane,
                             time: TimeUs(at),
                             increase: delta >= 0,
+                            judge: None,
                             gauge_delta: Some(delta),
                             gauge_basis: response.gauge_basis,
                         });
@@ -254,6 +255,7 @@ impl JudgeEngine {
                 lane: input.lane,
                 time: input.time,
                 increase: delta >= 0,
+                judge: None,
                 gauge_delta: Some(delta),
                 gauge_basis: response.gauge_basis,
             });

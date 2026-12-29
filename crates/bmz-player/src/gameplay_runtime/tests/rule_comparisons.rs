@@ -67,13 +67,14 @@ fn summary(s: &GameSession) -> ResultSummary {
 fn lr2_and_other_rules_compare_in_both_directions_after_reloading_a_profile() {
     use crate::config::profile_config::ProfileConfig;
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
-    profile.play.additional_rules = vec![RuleMode::Dx.into(), RuleMode::Lr2.into()];
+    profile.play.additional_rules = vec![RuleMode::NantokaMania.into(), RuleMode::Lr2.into()];
     profile.play.rule_mode = RuleMode::Lr2;
     let mut loaded: ProfileConfig = toml::from_str(&toml::to_string(&profile).unwrap()).unwrap();
     assert_eq!(loaded.play.rule_mode, RuleMode::Lr2);
     assert_eq!(
         loaded.play.additional_rules,
-        [RuleMode::Dx, RuleMode::Lr2].map(crate::config::profile_config::AdditionalRule::Builtin)
+        [RuleMode::NantokaMania, RuleMode::Lr2]
+            .map(crate::config::profile_config::AdditionalRule::Builtin)
     );
     for primary in RuleMode::ALL {
         loaded.play.rule_mode = primary;
@@ -83,7 +84,9 @@ fn lr2_and_other_rules_compare_in_both_directions_after_reloading_a_profile() {
             &loaded,
         );
         assert_eq!(session.rule_mode, primary);
-        let expected = [RuleMode::Dx, RuleMode::Lr2].into_iter().filter(|&r| r != primary);
+        // 比較ルールは `RuleMode::ALL` の順。
+        let expected =
+            [RuleMode::Lr2, RuleMode::NantokaMania].into_iter().filter(|&r| r != primary);
         assert!(session.comparisons.iter().map(|c| c.session.rule_mode).eq(expected));
     }
 }
@@ -93,7 +96,7 @@ fn finish_after_last_note_settles_comparisons_instead_of_interrupting_them() {
     use super::result_settlement::{key, single_note_chart};
     let mut profile = crate::config::profile_config::ProfileConfig::new_default("test", "Test", 1);
     profile.play.additional_rules =
-        vec![RuleMode::Lr2Oraja.into(), RuleMode::Dx.into(), RuleMode::Lr2.into()];
+        vec![RuleMode::Lr2Oraja.into(), RuleMode::NantokaMania.into(), RuleMode::Lr2.into()];
     let input = SharedInputBackend::default();
     let mut session = prepared_for_rules(input.clone(), single_note_chart(), &profile);
     // Leave the final note pending on both the DX and LR2 clocks at the stop.
@@ -124,7 +127,7 @@ fn finish_after_last_note_settles_comparisons_instead_of_interrupting_them() {
 fn independent_settlement_and_interruption_use_the_primary_stop_boundary() {
     let input = SharedInputBackend::default();
     let mut profile = crate::config::profile_config::ProfileConfig::new_default("test", "Test", 1);
-    profile.play.additional_rules = vec![RuleMode::Dx.into(), RuleMode::Lr2Oraja.into()];
+    profile.play.additional_rules = vec![RuleMode::NantokaMania.into(), RuleMode::Lr2Oraja.into()];
     let mut session =
         prepared_for_rules(input.clone(), super::result_settlement::single_note_chart(), &profile);
     let mut audio = AudioEngine::new(1_000_000);

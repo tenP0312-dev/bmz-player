@@ -49,7 +49,8 @@ pub fn body_for_rule_mode(rule_mode: RuleMode) -> &'static str {
         RuleMode::Beatoraja => "beatoraja",
         RuleMode::Lr2Oraja => "LR2oraja",
         RuleMode::Dx => "DX MODE",
-        RuleMode::Lr2 => RuleMode::Lr2.as_str(),
+        // rianIR にはない判定。取得も送信もしないので、どのルールの一覧にも当たらない名前にする。
+        RuleMode::Lr2 | RuleMode::NantokaMania => rule_mode.as_str(),
     }
 }
 

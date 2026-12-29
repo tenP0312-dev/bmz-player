@@ -2,6 +2,22 @@ use crate::judge::model::HoldGaugeEvent;
 
 use crate::judge::hold::{INTERVAL_US, integrate};
 
+/// ナントカマニアの HCN の格子の間隔は 400_000 / 3 µs（133.333 ms）。
+/// 格子は時刻 0 から数え、k 番目の時刻は k × 400_000 / 3 の切り捨て（積み上げの誤差を出さない）。
+const GRID_NUMERATOR_US: i64 = 400_000;
+const GRID_DENOMINATOR: i64 = 3;
+
+/// `from` 以上 `to` 未満の格子の時刻。
+fn hcn_grid_times(from: TimeUs, to: TimeUs) -> impl Iterator<Item = TimeUs> {
+    let time_of = |k: i64| {
+        (i128::from(k) * i128::from(GRID_NUMERATOR_US)).div_euclid(i128::from(GRID_DENOMINATOR))
+            as i64
+    };
+    let first = -(-i128::from(from.0) * i128::from(GRID_DENOMINATOR))
+        .div_euclid(i128::from(GRID_NUMERATOR_US));
+    (first as i64..).map(time_of).take_while(move |&at| at < to.0).map(TimeUs)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldTimerSource {
     Hcn(NoteId),
@@ -20,6 +36,8 @@ pub struct HcnLaneTimer {
     /// 符号付き経過時間 (us)。±200ms を超えるたびにゲージを 1 tick 更新する。
     /// inclease の反転ではリセットせず (相殺される)、passing 終了でリセットする。
     pub passing_count_us: i64,
+    /// HCN の終点（HLN では使わない）。ナントカマニアの格子はここより前まで。
+    pub until: TimeUs,
 }
 
 /// beatoraja の TIMER_HCN_ACTIVE / TIMER_HCN_DAMAGE 切り替えと
@@ -151,6 +169,7 @@ fn hcn_timer_for_pair(
             inclease: held,
             since,
             passing_count_us: counter,
+            until: pair.end_time,
         });
     }
     if pair.mode.unwrap_or(chart.metadata.long_note_mode) != LongNoteMode::Hcn
@@ -162,16 +181,19 @@ fn hcn_timer_for_pair(
     }
     let source = HoldTimerSource::Hcn(pair.start_note_id);
     let previous = previous.filter(|prev| prev.source == source);
+    // ナントカマニアは、終端の判定に関係なく、押しているかだけで決める。
     let inclease = keyon.is_some()
-        || matches!(
-            judge.core.judged_notes.get(&pair.end_note_id),
-            Some(Judge::PGreat | Judge::Great | Judge::Good)
-        );
+        || (!judge.uses_nantoka_mania_long_notes()
+            && matches!(
+                judge.core.judged_notes.get(&pair.end_note_id),
+                Some(Judge::PGreat | Judge::Great | Judge::Good)
+            ));
     Some(HcnLaneTimer {
         source,
         inclease,
         since: previous.filter(|prev| prev.inclease == inclease).map_or(now, |prev| prev.since),
         passing_count_us: previous.map_or(0, |prev| prev.passing_count_us),
+        until: pair.end_time,
     })
 }
 
@@ -240,19 +262,36 @@ fn hcn_ticks(
     timers: &mut [Option<HcnLaneTimer>; LANE_COUNT],
     starts: &[Option<TimeUs>; LANE_COUNT],
     now: TimeUs,
+    grid: bool,
 ) -> impl Iterator<Item = HoldGaugeEvent> + use<> {
     use std::cmp::Reverse;
     let mut next = std::collections::BinaryHeap::new();
+    let mut grid_ticks = Vec::new();
     for (lane, timer) in timers[..chart.layout_key_mode().pattern_len()].iter_mut().enumerate() {
         let Some(timer) = timer else { continue };
         let Some(previous) = starts[lane].filter(|&start| start < now) else { continue };
         // HLN is integrated by its own body. Its lane timer is a display projection.
         let HoldTimerSource::Hcn(start_note_id) = timer.source else { continue };
+        if grid {
+            grid_ticks.extend(hcn_grid_times(previous, now.min(timer.until)).map(|time| {
+                HoldGaugeEvent {
+                    start_note_id,
+                    time,
+                    lane: Lane::ALL[lane],
+                    increase: timer.inclease,
+                    judge: timer.inclease.then_some(Judge::PGreat),
+                    gauge_delta: None,
+                    gauge_basis: Default::default(),
+                }
+            }));
+            continue;
+        }
         if let Some(first) = integrate(&mut timer.passing_count_us, timer.inclease, previous, now) {
             next.push(Reverse((first, lane, timer.inclease, start_note_id)));
         }
     }
-    std::iter::from_fn(move || {
+    grid_ticks.sort_by_key(|tick| (tick.time, tick.lane.index()));
+    grid_ticks.into_iter().chain(std::iter::from_fn(move || {
         let Reverse((at, lane, held, start_note_id)) = next.pop()?;
         if let Some(next_at) = at.0.checked_add(INTERVAL_US).map(TimeUs).filter(|&t| t <= now) {
             next.push(Reverse((next_at, lane, held, start_note_id)));
@@ -262,10 +301,11 @@ fn hcn_ticks(
             time: at,
             lane: Lane::ALL[lane],
             increase: held,
+            judge: None,
             gauge_delta: None,
             gauge_basis: Default::default(),
         })
-    })
+    }))
 }
 
 /// Include HLN body events up to each HCN crossing. The common outcome handler
@@ -278,7 +318,29 @@ fn next_hold_outcome(
 ) -> Option<JudgeOutcome> {
     let time = ticks.peek()?.time;
     let mut outcome = judge.advance_hln_in(chart, time, only);
-    while let Some(tick) = ticks.next_if(|tick| tick.time == time) {
+    let grid = judge.uses_nantoka_mania_long_notes();
+    while let Some(mut tick) = ticks.next_if(|tick| tick.time == time) {
+        if grid {
+            if judge.core.hcn_forced_drain.remove(&tick.start_note_id) {
+                tick.increase = false;
+                tick.judge = None;
+            }
+            // 離しの格子は、空 POOR と同じ扱い。
+            if !tick.increase {
+                outcome.events.push(
+                    JudgementEvent::new(
+                        None,
+                        tick.lane,
+                        Judge::EmptyPoor,
+                        TimingSide::Slow,
+                        TimeUs(0),
+                        tick.time,
+                    )
+                    .advancing(false),
+                );
+                continue;
+            }
+        }
         outcome.hold_ticks.push(tick);
     }
     Some(outcome)
@@ -294,8 +356,14 @@ pub(super) fn apply_battle_opponent_hcn_gauge(
     {
         opponent.last_hcn_gauge_at = Some(now);
         let starts = [Some(previous); LANE_COUNT];
-        let mut ticks =
-            hcn_ticks(&opponent.chart, &mut opponent.lane_hcn_timer, &starts, now).peekable();
+        let mut ticks = hcn_ticks(
+            &opponent.chart,
+            &mut opponent.lane_hcn_timer,
+            &starts,
+            now,
+            opponent.judge.uses_nantoka_mania_long_notes(),
+        )
+        .peekable();
         // An LR2 poll finishes all its lanes before the gauge closes play.
         while (opponent.conditional.legacy_polling || !opponent.gauge.current_closes_play_on_zero())
             && let Some(outcome) =
@@ -355,8 +423,14 @@ fn legacy_battle_opponent_hcn_gauge(
         opponent.last_hcn_gauge_at = Some(now);
     }
     note_legacy_integrated(&mut opponent.lane_hcn_gauge_at, &starts, now, only);
-    let mut ticks =
-        hcn_ticks(&opponent.chart, &mut opponent.lane_hcn_timer, &starts, now).peekable();
+    let mut ticks = hcn_ticks(
+        &opponent.chart,
+        &mut opponent.lane_hcn_timer,
+        &starts,
+        now,
+        opponent.judge.uses_nantoka_mania_long_notes(),
+    )
+    .peekable();
     // An LR2 poll finishes all its lanes before the gauge closes play.
     while (opponent.conditional.legacy_polling || !opponent.gauge.current_closes_play_on_zero())
         && let Some(outcome) =
@@ -413,8 +487,14 @@ pub fn apply_hcn_gauge(session: &mut GameSession, audio_now: TimeUs) -> Vec<Judg
     session.last_hcn_gauge_at = Some(audio_now);
 
     let starts = [Some(previous); LANE_COUNT];
-    let mut ticks =
-        hcn_ticks(&session.chart, &mut session.lane_hcn_timer, &starts, audio_now).peekable();
+    let mut ticks = hcn_ticks(
+        &session.chart,
+        &mut session.lane_hcn_timer,
+        &starts,
+        audio_now,
+        session.judge.uses_nantoka_mania_long_notes(),
+    )
+    .peekable();
     while session.state != PlayState::Failed
         && let Some(outcome) =
             next_hold_outcome(&mut ticks, &mut session.judge, &session.chart, None)
@@ -462,14 +542,18 @@ pub(super) fn next_legacy_hold_boundary(
     let limit = session.judge.core.next_hln_tick(&session.chart, until).unwrap_or(until);
     let mut timers = session.lane_hcn_timer;
     let starts = legacy_hcn_starts(&timers, &session.lane_hcn_gauge_at, from, None);
-    hcn_ticks(&session.chart, &mut timers, &starts, limit).next().map_or(limit, |tick| tick.time)
+    hcn_ticks(&session.chart, &mut timers, &starts, limit, false)
+        .next()
+        .map_or(limit, |tick| tick.time)
 }
 
 /// During early exit there may be minutes of constant holds between two
 /// chart events. Opposing effects can repeat a cycle even if no individual
 /// tick is a no-op. Check all gauges and all signed counters in tick order.
 pub(super) fn skip_repeating_holds(session: &mut GameSession, from: TimeUs, to: TimeUs) -> bool {
-    if to <= from
+    // ナントカマニアの格子の回復・空 POOR は、まとめて飛ばさない。
+    if session.judge.uses_nantoka_mania_long_notes()
+        || to <= from
         || to.0.abs_diff(from.0) < (2 * INTERVAL_US) as u64
         || session.last_hcn_gauge_at != Some(from)
         || session.lane_hcn_gauge_at.iter().any(Option::is_some)
@@ -488,7 +572,7 @@ pub(super) fn skip_repeating_holds(session: &mut GameSession, from: TimeUs, to: 
     let mut timers = session.lane_hcn_timer;
     let starts = [Some(from); LANE_COUNT];
     let end = TimeUs(from.0 + INTERVAL_US);
-    ticks.extend(hcn_ticks(&session.chart, &mut timers, &starts, end));
+    ticks.extend(hcn_ticks(&session.chart, &mut timers, &starts, end, false));
     if timers != session.lane_hcn_timer {
         return false;
     }
@@ -553,7 +637,8 @@ fn legacy_hcn_gauge(
         session.last_hcn_gauge_at = Some(previous.max(now));
     }
     note_legacy_integrated(&mut session.lane_hcn_gauge_at, &starts, now, only);
-    let mut ticks = hcn_ticks(&session.chart, &mut session.lane_hcn_timer, &starts, now).peekable();
+    let mut ticks =
+        hcn_ticks(&session.chart, &mut session.lane_hcn_timer, &starts, now, false).peekable();
     while session.state != PlayState::Failed
         && let Some(outcome) =
             next_hold_outcome(&mut ticks, &mut session.judge, &session.chart, only)

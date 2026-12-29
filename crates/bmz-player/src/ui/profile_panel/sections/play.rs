@@ -15,7 +15,7 @@ pub(in crate::ui::profile_panel) fn build_play_rule_rows(
     egui::ComboBox::new("profile_rule", tr!(text, "profile-play-rule"))
         .selected_text(profile.play.rule_mode.display_name())
         .show_ui(ui, |ui| {
-            for rule in RuleMode::ALL {
+            for rule in RuleMode::SELECTABLE {
                 ui.selectable_value(&mut profile.play.rule_mode, rule, rule.display_name());
             }
         })
@@ -30,7 +30,7 @@ pub(in crate::ui::profile_panel) fn build_play_rule_rows(
 fn scoring_rules(ui: &mut egui::Ui, play: &mut PlayDefaultsConfig, text: Localizer) {
     ui.label(tr!(text, "profile-play-score-rules"))
         .info(tr!(text, "profile-play-score-rules"), "settings-info-score-rules");
-    for rule in RuleMode::ALL {
+    for rule in RuleMode::SELECTABLE {
         let item = AdditionalRule::Builtin(rule);
         let primary = play.rule_mode == rule;
         let mut checked = primary || play.additional_rules.contains(&item);
@@ -847,12 +847,12 @@ fn primary_checkbox_masks_but_never_changes_the_manual_choice() {
             .iter()
             .rev()
             .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(label) if label.galley.job.text == "DX" => {
+                egui::Shape::Text(label) if label.galley.job.text == "ナントカマニア" => {
                     Some(label.galley.rect.translate(label.pos.to_vec2()).center())
                 }
                 _ => None,
             })
-            .expect("DX checkbox");
+            .expect("ナントカマニア checkbox");
         for pressed in [true, false] {
             frame(vec![
                 egui::Event::PointerMoved(pos),
@@ -865,15 +865,15 @@ fn primary_checkbox_masks_but_never_changes_the_manual_choice() {
             ]);
         }
     };
-    play.rule_mode = RuleMode::Dx;
+    play.rule_mode = RuleMode::NantokaMania;
     click_dx(&mut play);
     assert!(play.additional_rules.is_empty());
     play.rule_mode = RuleMode::Beatoraja;
     click_dx(&mut play);
-    assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::Dx)]);
-    play.rule_mode = RuleMode::Dx;
+    assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::NantokaMania)]);
+    play.rule_mode = RuleMode::NantokaMania;
     click_dx(&mut play);
-    assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::Dx)]);
+    assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::NantokaMania)]);
     play.rule_mode = RuleMode::Beatoraja;
     click_dx(&mut play);
     assert!(play.additional_rules.is_empty());
@@ -884,8 +884,8 @@ fn scoring_rules_offer_all_four_rules_for_every_primary() {
     let ctx = egui::Context::default();
     let text = Localizer::new(AppLocale::En);
     let mut play = ProfileConfig::new_default("test", "Test", 1).play;
-    play.additional_rules.push(RuleMode::Dx.into());
-    for primary in RuleMode::ALL {
+    play.additional_rules.push(RuleMode::NantokaMania.into());
+    for primary in RuleMode::SELECTABLE {
         play.rule_mode = primary;
         let output = ctx.run_ui(Default::default(), |ui| scoring_rules(ui, &mut play, text));
         let visible = |label: &str| {
@@ -895,9 +895,9 @@ fn scoring_rules_offer_all_four_rules_for_every_primary() {
         };
         // This group contains only comparisons, the primary selector is above it.
         assert!(visible(&text.text("profile-play-score-rules")));
-        for rule in RuleMode::ALL {
+        for rule in RuleMode::SELECTABLE {
             assert!(visible(rule.display_name()));
         }
-        assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::Dx)]);
+        assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::NantokaMania)]);
     }
 }

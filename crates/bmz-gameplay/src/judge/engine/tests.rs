@@ -254,3 +254,5 @@ mod legacy_mine;
 mod mine;
 #[path = "tests/miss_keysound.rs"]
 mod miss_keysound;
+#[path = "tests/nantoka_mania.rs"]
+mod nantoka_mania;

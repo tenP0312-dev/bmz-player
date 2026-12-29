@@ -563,6 +563,7 @@ mod tests {
                     fail_on_floor: None,
                     display_step: 0.0,
                     legacy: None,
+                    units: None,
                 },
                 value,
                 legacy_hp: None,

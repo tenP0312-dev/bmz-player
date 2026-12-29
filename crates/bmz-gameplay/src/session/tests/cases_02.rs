@@ -251,12 +251,14 @@ fn overlapping_hcn_recovery_and_damage_follow_their_chart_times() {
         inclease: true,
         since: TimeUs(0),
         passing_count_us: 190_000,
+        until: TimeUs(i64::MAX),
     });
     session.lane_hcn_timer[Lane::Key2.index()] = Some(HcnLaneTimer {
         source: HoldTimerSource::Hcn(NoteId(1)),
         inclease: false,
         since: TimeUs(0),
         passing_count_us: -199_500,
+        until: TimeUs(i64::MAX),
     });
     let mut expected = session.gauge.clone();
     expected.apply_hcn_drain(); // 501us

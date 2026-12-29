@@ -210,13 +210,16 @@ pub fn effective_gauge_kind(
 }
 
 /// CLI の `--judge` の値を解釈する。
-/// `beatoraja` / `lr2oraja` / `dx` / `lr2`（大小文字を区別しない）か `plugin:<id>`。
+/// `beatoraja` / `lr2oraja` / `nantoka-mania` / `lr2`（大小文字を区別しない）か `plugin:<id>`。
+/// `dx` は `nantoka-mania` の別名。
 pub fn parse_judge_selection(value: &str) -> Result<JudgeSelection> {
     let lower = value.to_ascii_lowercase();
     match lower.as_str() {
         "beatoraja" => Ok(JudgeSelection::Builtin(RuleMode::Beatoraja)),
         "lr2oraja" => Ok(JudgeSelection::Builtin(RuleMode::Lr2Oraja)),
-        "dx" => Ok(JudgeSelection::Builtin(RuleMode::Dx)),
+        "nantoka-mania" | "nantokamania" | "dx" => {
+            Ok(JudgeSelection::Builtin(RuleMode::NantokaMania))
+        }
         "lr2" => Ok(JudgeSelection::Builtin(RuleMode::Lr2)),
         _ => match lower.strip_prefix("plugin:") {
             Some(id) => {
@@ -224,7 +227,9 @@ pub fn parse_judge_selection(value: &str) -> Result<JudgeSelection> {
                 Ok(JudgeSelection::Plugin(id.to_string()))
             }
             None => {
-                bail!("invalid --judge: {value}; expected beatoraja, lr2oraja, dx, lr2, plugin:ID")
+                bail!(
+                    "invalid --judge: {value}; expected beatoraja, lr2oraja, nantoka-mania, lr2, plugin:ID"
+                )
             }
         },
     }
@@ -778,7 +783,14 @@ mod tests {
             parse_judge_selection("LR2oraja").unwrap(),
             JudgeSelection::Builtin(RuleMode::Lr2Oraja)
         );
-        assert_eq!(parse_judge_selection("dx").unwrap(), JudgeSelection::Builtin(RuleMode::Dx));
+        // `dx` は、ナントカマニアの別名。
+        for value in ["nantoka-mania", "NantokaMania", "dx", "DX"] {
+            assert_eq!(
+                parse_judge_selection(value).unwrap(),
+                JudgeSelection::Builtin(RuleMode::NantokaMania),
+                "{value}"
+            );
+        }
         assert_eq!(
             parse_judge_selection("plugin:osu").unwrap(),
             JudgeSelection::Plugin("osu".into())

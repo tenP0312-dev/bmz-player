@@ -437,6 +437,8 @@ mod long_end_tests;
 mod lr2_conditional;
 #[path = "tests/lr2_hln_free_zone.rs"]
 mod lr2_hln_free_zone;
+#[path = "tests/nantoka_mania.rs"]
+mod nantoka_mania;
 #[path = "tests/optional_play_behaviors.rs"]
 mod optional_play_behaviors;
 #[path = "tests/performance.rs"]

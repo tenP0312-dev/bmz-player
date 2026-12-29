@@ -250,13 +250,14 @@ pub fn apply_choice_to_config(
 const BUILTIN_JUDGES: [(&str, bmz_gameplay::rule::RuleMode); 4] = [
     ("beatoraja", bmz_gameplay::rule::RuleMode::Beatoraja),
     ("lr2oraja", bmz_gameplay::rule::RuleMode::Lr2Oraja),
-    ("dx", bmz_gameplay::rule::RuleMode::Dx),
+    ("nantoka-mania", bmz_gameplay::rule::RuleMode::NantokaMania),
     ("lr2", bmz_gameplay::rule::RuleMode::Lr2),
 ];
 
 /// Play フォルダの「判定」。内蔵 4 ルールだけを並べる。
 /// 判定プラグインはモード選択の「プラグイン」でだけ選ぶ（Issue #143）。
-/// 選択肢のキーは CLI の `--judge` の内蔵ルールと同じ（`beatoraja` / `lr2oraja` / `dx` / `lr2`）。
+/// 選択肢のキーは CLI の `--judge` の内蔵ルールと同じ
+/// （`beatoraja` / `lr2oraja` / `nantoka-mania` / `lr2`）。
 pub fn judge_choice_row(text: Localizer, profile: &ProfileConfig) -> SelectItem {
     let choices: Vec<SettingsChoice> = BUILTIN_JUDGES
         .iter()
@@ -783,16 +784,16 @@ mod tests {
         let keys: Vec<&str> = row.choices.iter().map(|c| c.key.as_str()).collect();
         assert_eq!(
             keys,
-            ["beatoraja", "lr2oraja", "dx", "lr2"],
+            ["beatoraja", "lr2oraja", "nantoka-mania", "lr2"],
             "plugins are chosen in the plugin mode"
         );
         assert_eq!(row.value_text(), "beatoraja");
 
         // 最後に選んだプラグインがあっても、判定の行は内蔵ルールを指す。
         profile.play.judge_plugin = Some("osu".into());
-        profile.play.rule_mode = bmz_gameplay::rule::RuleMode::Dx;
+        profile.play.rule_mode = bmz_gameplay::rule::RuleMode::NantokaMania;
         let row = judge_row(&profile);
-        assert_eq!(row.value_text(), "DX");
+        assert_eq!(row.value_text(), "ナントカマニア");
         assert_eq!(row.current, 2);
     }
 

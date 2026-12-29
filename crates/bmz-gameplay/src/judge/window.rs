@@ -36,7 +36,7 @@ pub fn judge_rank_to_percent_optional(rank: Option<i32>) -> i32 {
 pub fn judge_rank_to_percent_for_rule_mode(rank: i32, rule_mode: RuleMode) -> i32 {
     match rule_mode {
         RuleMode::Lr2Oraja | RuleMode::Lr2 => lr2oraja_judge_rank_to_percent(rank),
-        RuleMode::Beatoraja | RuleMode::Dx => judge_rank_to_percent(rank),
+        RuleMode::Beatoraja | RuleMode::Dx | RuleMode::NantokaMania => judge_rank_to_percent(rank),
     }
 }
 
@@ -45,7 +45,9 @@ pub fn judge_rank_to_percent_optional_for_rule_mode(rank: Option<i32>, rule_mode
         RuleMode::Lr2Oraja | RuleMode::Lr2 => {
             rank.map(lr2oraja_judge_rank_to_percent).unwrap_or(75)
         }
-        RuleMode::Beatoraja | RuleMode::Dx => judge_rank_to_percent_optional(rank),
+        RuleMode::Beatoraja | RuleMode::Dx | RuleMode::NantokaMania => {
+            judge_rank_to_percent_optional(rank)
+        }
     }
 }
 
@@ -63,7 +65,9 @@ pub fn judge_rank_spec_to_percent_optional_for_keymode_and_rule_mode(
 ) -> i32 {
     match rule_mode {
         RuleMode::Lr2Oraja | RuleMode::Lr2 => lr2oraja_judge_rank_spec_to_percent(spec),
-        RuleMode::Beatoraja | RuleMode::Dx => beatoraja_judge_rank_spec_to_percent(spec, key_mode),
+        RuleMode::Beatoraja | RuleMode::Dx | RuleMode::NantokaMania => {
+            beatoraja_judge_rank_spec_to_percent(spec, key_mode)
+        }
     }
 }
 
@@ -211,7 +215,7 @@ pub fn judge_window_for_rule_mode_and_keymode(
         RuleMode::Beatoraja => beatoraja_judge_window_for_rank_and_keymode(base, percent, key_mode),
         RuleMode::Lr2Oraja => lr2oraja_judge_window_for_rank(base, percent),
         RuleMode::Lr2 => legacy_window(percent),
-        RuleMode::Dx => base,
+        RuleMode::Dx | RuleMode::NantokaMania => base,
     }
 }
 
@@ -248,7 +252,7 @@ impl JudgeWindowRates {
             RuleMode::Lr2Oraja => lr2oraja_judge_window_for_rank(window, percent),
             // LR2 は上で `legacy_judge_windows` に分けている。
             RuleMode::Lr2 => window,
-            RuleMode::Dx => window,
+            RuleMode::Dx | RuleMode::NantokaMania => window,
         };
         // The 5K BSS table has a raw GOOD narrower than GREAT. Nest the bands only after both rates.
         self.apply(JudgeWindows {
@@ -283,7 +287,7 @@ pub const fn note_judge_window_for_rule_mode(
     key_mode: RuleKeyMode,
     rule_mode: RuleMode,
 ) -> JudgeWindow {
-    match rule_mode {
+    match rule_mode.table_rule(key_mode) {
         RuleMode::Beatoraja => beatoraja_note_judge_window_for_keymode(key_mode),
         RuleMode::Lr2Oraja => lr2oraja_note_judge_window(),
         RuleMode::Lr2 => legacy_window(75),
@@ -292,6 +296,7 @@ pub const fn note_judge_window_for_rule_mode(
             RuleKeyMode::K9 => dx_pop_note_judge_window(),
             _ => dx_note_judge_window(),
         },
+        RuleMode::NantokaMania => nantoka_mania_note_judge_window(),
     }
 }
 
@@ -299,7 +304,7 @@ pub const fn judge_windows_for_keymode_and_rule_mode(
     key_mode: RuleKeyMode,
     rule_mode: RuleMode,
 ) -> JudgeWindows {
-    match rule_mode {
+    match rule_mode.table_rule(key_mode) {
         RuleMode::Beatoraja => beatoraja_judge_windows_for_keymode(key_mode),
         RuleMode::Lr2Oraja => lr2oraja_judge_windows(),
         RuleMode::Lr2 => legacy_judge_windows(75),
@@ -307,6 +312,7 @@ pub const fn judge_windows_for_keymode_and_rule_mode(
             RuleKeyMode::K9 => dx_pop_judge_windows(),
             _ => dx_judge_windows(),
         },
+        RuleMode::NantokaMania => nantoka_mania_judge_windows(),
     }
 }
 
@@ -696,6 +702,58 @@ pub const fn dx_judge_windows() -> JudgeWindows {
     }
 }
 
+/// ナントカマニアの NOTE 窓（9K 以外）。`#RANK` などで変わらない。
+///
+/// `empty_poor_fast_us` / `empty_poor_slow_us` は、押下で相手にするノーツの範囲
+/// （ノーツの 350 ms 前の入力から 250 ms 後の入力まで）でもある。
+pub const fn nantoka_mania_note_judge_window() -> JudgeWindow {
+    nantoka_mania_window([16_667, 33_333, 116_667], 283_333)
+}
+
+/// ナントカマニアの皿の窓。
+pub const fn nantoka_mania_scratch_judge_window() -> JudgeWindow {
+    nantoka_mania_window([16_667, 66_667, 150_000], 316_667)
+}
+
+const fn nantoka_mania_window(bands: [i64; 3], bad_fast_us: i64) -> JudgeWindow {
+    JudgeWindow {
+        pgreat_us: bands[0],
+        great_us: bands[1],
+        good_us: bands[2],
+        bad_fast_us,
+        bad_slow_us: 250_000,
+        empty_poor_fast_us: 350_000,
+        empty_poor_slow_us: 250_000,
+        fast_bands: None,
+    }
+}
+
+/// CN / HCN の終端（LN / HLN の離し）の窓。GOOD 以内は PGREAT、BAD の幅は BAD。
+const fn nantoka_mania_long_end_window(note: JudgeWindow) -> JudgeWindow {
+    JudgeWindow {
+        pgreat_us: note.good_us,
+        great_us: note.good_us,
+        empty_poor_fast_us: 0,
+        empty_poor_slow_us: 0,
+        ..note
+    }
+}
+
+pub const fn nantoka_mania_judge_windows() -> JudgeWindows {
+    let note = nantoka_mania_note_judge_window();
+    let scratch = nantoka_mania_scratch_judge_window();
+    JudgeWindows {
+        note,
+        scratch,
+        long_note_end: nantoka_mania_long_end_window(note),
+        long_scratch_end: nantoka_mania_long_end_window(scratch),
+        long_note_end_fast: None,
+        long_scratch_end_fast: None,
+        long_note_release_margin_us: 0,
+        long_scratch_release_margin_us: 0,
+    }
+}
+
 /// LR2oraja Endless Dream (rian) `JudgeProperty.POP` の NOTE 窓。DX MODE の PMS 譜面で使う。
 ///
 /// 参照側では POPN_5K / POPN_9K が対象で、BMZ は PMS 5K も `RuleKeyMode::K9` として
@@ -814,7 +872,7 @@ pub const fn replay_judge_windows_for_keymode_and_rule_mode(
     rule_mode: RuleMode,
     dx_pop_revision: DxPopJudgeRevision,
 ) -> JudgeWindows {
-    match (rule_mode, key_mode, dx_pop_revision) {
+    match (rule_mode.table_rule(key_mode), key_mode, dx_pop_revision) {
         (RuleMode::Dx, RuleKeyMode::K9, DxPopJudgeRevision::Legacy) => {
             dx_pop_legacy_judge_windows()
         }
@@ -847,8 +905,8 @@ pub fn judge_percent_at_time_for_keymode(
         key_mode,
         rule_mode,
     );
-    if rule_mode == RuleMode::Dx {
-        // DX MODE uses JudgeProperty.IIDX with fixed windows; rank headers/events are ignored.
+    if matches!(rule_mode, RuleMode::Dx | RuleMode::NantokaMania) {
+        // DX MODE and ナントカマニア use fixed windows; rank headers/events are ignored.
         return 100;
     }
     if matches!(rule_mode, RuleMode::Beatoraja | RuleMode::Lr2Oraja | RuleMode::Lr2) {

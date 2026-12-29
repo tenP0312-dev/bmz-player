@@ -9,6 +9,10 @@ pub enum StandardRule {
     Beatoraja,
     Lr2Oraja,
     Dx,
+    /// ナントカマニア（9K 以外）。
+    NantokaMania,
+    /// ナントカマニアの 9K。判定は DX の 9K（POP）と同じ。
+    NantokaManiaPop,
 }
 
 impl StandardRule {
@@ -17,13 +21,14 @@ impl StandardRule {
             Self::Beatoraja => RuleMode::Beatoraja,
             Self::Lr2Oraja => RuleMode::Lr2Oraja,
             Self::Dx => RuleMode::Dx,
+            Self::NantokaMania | Self::NantokaManiaPop => RuleMode::NantokaMania,
         }
     }
 
     /// LR2oraja and DX MODE BAD every other note in range on one press
     /// (`MultiBad`) and judge a long note start only up to its GOOD width.
     fn judges_multi_bad(self) -> bool {
-        matches!(self, Self::Lr2Oraja | Self::Dx)
+        matches!(self, Self::Lr2Oraja | Self::Dx | Self::NantokaManiaPop)
     }
 }
 
@@ -62,6 +67,11 @@ impl StandardJudge {
         input_time: TimeUs,
         windows: JudgeWindow,
     ) -> Option<PressCandidate> {
+        if self.rule == StandardRule::NantokaMania {
+            return super::nantoka_mania::select_press_candidate(
+                core, chart, lane, input_time, windows,
+            );
+        }
         let mut selected: Option<PressCandidate> = None;
         let (scan_slow, scan_fast) = core.window_set.press_scan_limits();
         let notes = chart.notes_for_lane(lane);

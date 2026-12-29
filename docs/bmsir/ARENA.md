@@ -58,7 +58,7 @@ G-BATTLE の区分には手を入れていません。
 | 項目 | 値 |
 |---|---|
 | 認証 | IR 設定の BMS-IR のログイン（プレイヤー ID とゲームトークン）を、開くときに 1 回読むだけです。Arena 用の保存場所はありません |
-| ルール | プロファイルのルール。`Lr2Oraja` は `lr2`、`Beatoraja` は `oraja`。`Dx` は Arena では使えません（開けません） |
+| ルール | プロファイルのルール。`Lr2Oraja` は `lr2`、`Beatoraja` は `oraja`。`NantokaMania`・`Dx` は Arena では使えません（開けません） |
 | 接続先 | BMS-IR のホストだけ。本番は `wss://www.bms-ir.org/new/arena/ws/client`。ビルド時の `BMZ_BMS_IR_BASE_URL` で通常の IR を手元のサーバーへ向けたビルドでは、同じホストの `ws://…/new/arena/ws/client` になります。Arena 専用の上書きはありません |
 | `hello` | `passmd5` はゲームトークンを UTF-8 にした MD5（小文字 16 進）。トークンそのものは送りません。`client_flavor` は `bmz-player`、`client_version` は `bmz-bmsir-0.1.0`、`build_hash` はビルドのコミット。`server_cpu_v1` は送りません |
 
@@ -84,7 +84,7 @@ G-BATTLE の区分には手を入れていません。
 - `cargo test -p bmz-bmsir-arena`：プロトコル・状態機械・偽サーバー（テスト内の loopback）との接続。
 - `cargo test -p bmz-player --lib -- arena fork_policy`：「閉じている箱は何も作らず、接続しない」、
   「開くと hello が届く／閉じるとスレッドが止まりソケットが閉じ、再接続もしない」、
-  ログインなし・DX・BMS-IR 以外の宛先では開けない、プロファイル・ルールの変更で閉じる。
+  ログインなし・ナントカマニア・BMS-IR 以外の宛先では開けない、プロファイル・ルールの変更で閉じる。
 - Arena なし：`cargo test -p bmz-player --lib --no-default-features --features asio,pulseaudio,pipewire,experimental-coreaudio-ioproc`。
 
 ## 手元で確かめる（実機・未確認）

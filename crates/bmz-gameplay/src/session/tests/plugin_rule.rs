@@ -116,6 +116,7 @@ fn plugin_tick_gauge_delta_is_applied_instead_of_the_hcn_table() {
         lane: Lane::Key1,
         time: TimeUs(100_000),
         increase: true,
+        judge: None,
         gauge_delta,
         gauge_basis: Default::default(),
     };
@@ -132,6 +133,7 @@ fn plugin_gauge_change_can_be_a_ratio_of_the_current_or_remaining_gauge() {
         lane: Lane::Key1,
         time: TimeUs(100_000),
         increase: true,
+        judge: None,
         gauge_delta: Some(gauge_delta),
         gauge_basis,
     };

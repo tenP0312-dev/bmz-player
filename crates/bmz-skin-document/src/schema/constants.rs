@@ -185,7 +185,8 @@ pub const SKIN_OPTION_BMZ_SCORE_GRADE_AVAILABLE: i32 = 1985;
 /// BMZ extension: no persisted best existed for the current score key when
 /// the play attempt started. Result keeps the value captured by that attempt.
 pub const SKIN_OPTION_BMZ_FIRST_PLAY: i32 = 1986;
-/// BMZ extension: scoring rule mode (`0=beatoraja`, `1=LR2oraja`, `2=DX`, `3=LR2`).
+/// BMZ extension: scoring rule mode (`0=beatoraja`, `1=LR2oraja`, `2=DX`, `3=LR2`,
+/// `4=ナントカマニア`).
 pub const SKIN_REF_BMZ_RULE_MODE: i32 = 1987;
 /// BMZ extension: exact scoring rule mode options in beatoraja/LR2oraja/DX/LR2 order.
 pub const SKIN_OPTION_BMZ_RULE_MODE_BASE: i32 = 1988;
@@ -195,6 +196,9 @@ pub const SKIN_OPTION_BMZ_RULE_MODE_LAST: i32 = 1991;
 pub const SKIN_TEXT_BMZ_JUDGE_PLUGIN_NAME: i32 = 1991;
 /// BMZ extension: ON only while a judge plugin is selected / was used.
 pub const SKIN_OPTION_BMZ_JUDGE_PLUGIN: i32 = 1992;
+/// BMZ extension: exact scoring rule mode option of ナントカマニア (rule mode index 4).
+/// It does not follow `SKIN_OPTION_BMZ_RULE_MODE_LAST`: 1992 is already taken.
+pub const SKIN_OPTION_BMZ_RULE_MODE_NANTOKA_MANIA: i32 = 1993;
 /// BMZ LR2 conversion bridge: built-in Judge Detail selection.
 /// Keep 1997..=1999 reserved so public BMZ extensions cannot shadow generated LR2 ops.
 pub const SKIN_OPTION_BMZ_LR2_JUDGE_DETAIL_OFF: i32 = 1997;

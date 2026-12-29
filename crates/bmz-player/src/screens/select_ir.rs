@@ -173,7 +173,7 @@ impl SelectRivalFetchTarget {
 }
 
 fn select_rival_provider(profile: &ProfileConfig) -> Option<&IrProviderConfig> {
-    if profile.play.rule_mode == RuleMode::Lr2 {
+    if crate::ir::ranking::is_local_only_rule(profile.play.rule_mode) {
         return None;
     }
     let provider = crate::ir::provider_key::primary_provider_config(&profile.ir)?;

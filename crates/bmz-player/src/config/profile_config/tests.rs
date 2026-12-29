@@ -43,11 +43,11 @@ fn explicit_scoring_choices_roundtrip_even_when_the_primary_is_checked() {
     assert!(legacy["play"].get("additional_rules").is_none());
     let mut decoded: ProfileConfig = legacy.try_into().unwrap();
     assert!(decoded.play.additional_rules.is_empty());
-    decoded.play.additional_rules = vec![RuleMode::Dx.into()];
-    decoded.play.rule_mode = RuleMode::Dx;
+    decoded.play.additional_rules = vec![RuleMode::NantokaMania.into()];
+    decoded.play.rule_mode = RuleMode::NantokaMania;
     let restored: ProfileConfig = toml::from_str(&toml::to_string(&decoded).unwrap()).unwrap();
-    assert_eq!(restored.play.rule_mode, RuleMode::Dx);
-    assert_eq!(restored.play.additional_rules, [AdditionalRule::Builtin(RuleMode::Dx)]);
+    assert_eq!(restored.play.rule_mode, RuleMode::NantokaMania);
+    assert_eq!(restored.play.additional_rules, [AdditionalRule::Builtin(RuleMode::NantokaMania)]);
 }
 
 #[test]
@@ -63,7 +63,10 @@ fn additional_rules_read_old_settings_and_round_trip_judge_plugins() {
     let old: ProfileConfig = value.try_into().unwrap();
     assert_eq!(
         old.play.additional_rules,
-        [AdditionalRule::Builtin(RuleMode::Lr2Oraja), AdditionalRule::Builtin(RuleMode::Dx)]
+        [
+            AdditionalRule::Builtin(RuleMode::Lr2Oraja),
+            AdditionalRule::Builtin(RuleMode::NantokaMania)
+        ]
     );
     // プラグイン（id と、選んだゲージの種類）も同じ配列に入れられ、読み戻せる。
     let mut profile = old;
@@ -83,7 +86,7 @@ fn additional_rules_read_old_settings_and_round_trip_judge_plugins() {
     // 内蔵ルールの追加ルールは、プラグインに押されず `RuleMode::ALL` の順で取り出せる。
     assert_eq!(
         restored.play.additional_builtin_rules().collect::<Vec<_>>(),
-        [RuleMode::Lr2Oraja, RuleMode::Dx]
+        [RuleMode::Lr2Oraja, RuleMode::NantokaMania]
     );
     // 読めない値は読み込まない（設定の読み込みはエラーになる）。
     assert!(AdditionalRule::from_config_string("plugin:Bad/Id").is_none());
@@ -99,12 +102,12 @@ fn additional_plugin_rules_are_deduplicated_capped_and_survive_a_primary_change(
     for id in ["a", "b", "a", "c"] {
         play.additional_rules.push(AdditionalRule::Plugin { id: id.into(), gauge_kind: None });
     }
-    play.additional_rules.push(RuleMode::Dx.into());
+    play.additional_rules.push(RuleMode::NantokaMania.into());
     // 同じ id は 1 つ、上限（2）を超えた分は使わない。
     assert_eq!(play.additional_plugin_rules(), [("a", None), ("b", None)]);
     assert_eq!(MAX_ADDITIONAL_PLUGIN_RULES, 2);
     // 主ルールを追加ルールのものへ変えても、プラグインは残る。
-    play.rule_mode = RuleMode::Dx;
+    play.rule_mode = RuleMode::NantokaMania;
     assert_eq!(play.additional_plugin_rules(), [("a", None), ("b", None)]);
 }
 
@@ -116,13 +119,15 @@ fn lr2_can_be_selected_alongside_other_rules_once_per_key_mode() {
         toml::Value::try_from(ProfileConfig::new_default("default", "Player", 0)).unwrap();
     value["play"].as_table_mut().unwrap().insert(
         "additional_rules".into(),
-        toml::Value::try_from(vec![RuleMode::Lr2, RuleMode::Dx, RuleMode::Lr2]).unwrap(),
+        toml::Value::try_from(vec![RuleMode::Lr2, RuleMode::NantokaMania, RuleMode::Lr2]).unwrap(),
     );
     let mut decoded: ProfileConfig = value.try_into().unwrap();
     decoded.normalize_play_mode_configs();
     let saved: ProfileConfig = toml::from_str(&toml::to_string(&decoded).unwrap()).unwrap();
     for mode in [SourceKeyMode::K7, SourceKeyMode::K9] {
-        assert!(saved.additional_rules_for(mode).iter().eq([RuleMode::Dx, RuleMode::Lr2]));
+        assert!(
+            saved.additional_rules_for(mode).iter().eq([RuleMode::Lr2, RuleMode::NantokaMania])
+        );
     }
 }
 

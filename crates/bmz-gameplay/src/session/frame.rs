@@ -65,7 +65,7 @@ pub fn skin_judge_percent(
     replay: Option<&ReplayPlayer>,
     rule: RuleMode,
 ) -> i32 {
-    if rule == RuleMode::Dx {
+    if matches!(rule, RuleMode::Dx | RuleMode::NantokaMania) {
         return crate::judge::window::judge_rank_spec_to_percent_optional_for_keymode_and_rule_mode(
             rank_for_play(chart, rule, false),
             chart.metadata.key_modes.rule(),
@@ -1436,6 +1436,9 @@ pub(super) fn apply_battle_opponent_outcome(
     } else {
         opponent.judge.has_hln(&opponent.chart)
     };
+    for end in &outcome.unjudged_ends {
+        opponent.score.advance_unjudged(end.lane);
+    }
     if let Some(effects) = super::judgement::take_ordered_effects(&mut outcome, has_hln) {
         use super::judgement::Effect;
         let mut judgements = Vec::new();
@@ -1461,6 +1464,9 @@ pub(super) fn apply_battle_opponent_outcome(
                         judgement: event,
                         combo: opponent.score.combo,
                     });
+                }
+                Effect::Hold(event) if event.judge.is_some() => {
+                    opponent.gauge.apply_judge(event.judge.expect("checked by the guard"), 1.0);
                 }
                 Effect::Hold(event) if event.increase => opponent.gauge.apply_hcn_hold(),
                 Effect::Hold(_) => opponent.gauge.apply_hcn_drain(),

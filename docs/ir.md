@@ -800,7 +800,7 @@ Workerの更新前にD1のmigration `0018_score_cleanup_consistency.sql`と`0019
 - ローカルの`courses.course_key`とは独立に計算します。BMS-IR向けには、LR2互換の長い`course_key`を`course.course_key`として一緒に送ります。BMS-IRから取得した表はサーバーが提供したkeyをそのまま使い、それ以外は標準のDan headerと譜面順のMD5から作ります。rianIR用のhashとは別です。
 - BMZ IRのscore identityは`course_hash + gauge + ln_policy + double_option + rule_mode + scoring`です。段位（class系の制約）ではゲージが制約で決まりますが、通常のコースではユーザーが選ぶため、gaugeを含めます。`ln_policy`は、コース内の全譜面のLN情報とコースのLN制約から、単曲と同じ規則で正規化します。
 - BMZ IRとBMS-IRには段位・コースの`play_options.double_option`を送ります。途中FAILEDを含むプレイ済みの各曲から、最初に適用したD-BATTLE（`battle`）またはBATTLE AS（`battle_auto_scratch`）を採用します。どの曲にも適用しなかった場合はFLIPを含めて`off`です。コース定義のハッシュは変わりません。
-- BMZ Playerはコースランキングの取得時に`rule_mode`を指定し、該当ルールの順位と参加人数を表示します。LR2のランキングはローカルのみです。
+- BMZ Playerはコースランキングの取得時に`rule_mode`を指定し、該当ルールの順位と参加人数を表示します。LR2とナントカマニアのランキングはローカルのみです。
 - BMZ IRのランキングと本人履歴（`self-scores`）は`double_option`で区分を指定します。省略時は`off`です。順位・参加人数・自分の順位も区分ごとに集計します。WebのDOUBLEで切り替えられます。
 - 選曲画面とF11では、全曲がBATTLE非対応と分かる場合だけ通常区分に固定します。未所持の譜面などでキーモードが不明でも、コースのハッシュが分かれば選択中の区分を参照できます。AUTO SCRATCHが有効ならD-BATTLEをBATTLE ASとして扱います。Course Resultでは実際にプレイした区分を使います。
 - [移行0030](../server/db/migrations/sqlite/0030_course_double_option.sql)は既存の履歴とベストをIDごと保持し、すべて`off`に移します。旧データからBATTLEを特定できないためです。区分を送らない旧クライアントの投稿も`off`で受け付けます。ローカルの`score.db`に変更はありません。
@@ -1109,7 +1109,7 @@ jobの状態は`pending` / `sending` / `succeeded` / `failed` / `ineligible`で�
 - リザルト画面でのランキングAPIの取得は、primaryの今回分の送信が終わってから始めます。secondary providerやbacklogの送信は待ちません。
 - リザルト画面のオーバーレイには、送信対象なし・送信対象外・成功・失敗をproviderごとに表示します。
   - 送信対象なしは、送信ポリシーで送らなかったproviderです。
-  - 送信対象外は、providerの受入条件で送らなかったproviderです。譜面の拡張解釈・オプション・ルール・コースのIR公開設定などの理由を併記します。IRに送らない判定（DX MODEと判定プラグイン）で遊んだ単曲・コースは、有効な全providerを送信対象外とし、判定名を示す理由を出します。単曲は`kind=score`、コースは`kind=course`のjobを作るときの判定です。
+  - 送信対象外は、providerの受入条件で送らなかったproviderです。譜面の拡張解釈・オプション・ルール・コースのIR公開設定などの理由を併記します。IRに送らない判定（ナントカマニア、DX MODE、判定プラグイン）で遊んだ単曲・コースは、有効な全providerを送信対象外とし、判定名を示す理由を出します。単曲は`kind=score`、コースは`kind=course`のjobを作るときの判定です。
     通常モードで主判定にプラグインを選び、「IR に送る裏の判定」（beatoraja / LR2oraja）を選んでいるときは、画面の判定（プラグイン）の成績は送らず、裏の判定の成績を通常のプレイと同じ手順で内蔵ルールの`score.db`に保存してjobを作ります。裏の判定が曲の最後まで採点できなかったとき（主判定のゲージで途中で落ちた・手動中断・途中終了）は送りません。リザルトのIRタブには、送ったのは裏の判定の成績であることを出します（[rule.md](rule.md#通常モードで主判定にプラグインを選ぶ)、[score-persistence.md](score-persistence.md#主判定がプラグインのときの-ir-に送る裏の判定)）。
   - 送信対象外のproviderにはjobを作らないため、primaryでもスキンの送信状態と`TIMER_IR_CONNECT_BEGIN/SUCCESS/FAIL`は送信対象なしと同じです。
   - providerごとに表示できない理由（provider_keyが無い、jobの作成に失敗した等）は、オーバーレイの上部に表示します。
@@ -1279,7 +1279,7 @@ payloadと署名は次のとおりです。
   - `/score` で全ルール取得を指定できないため、対応時と機能確認前は送信後に `/ranking` を取得します。取得条件の違う送信応答の順位や `previous_rank` は使いません。
   - 選曲の単曲・コースランキングで一時的な通信障害やサーバーエラーが続いた場合は、取得失敗から10秒以上経って再選択すると再取得します。HTTP 429・503でより長い待ち時間が指定された場合は最大300秒まで待ちます。カーソルを置いたままのときや、曲フォルダの通信禁止・非対応ルールの場合は再試行しません。
   - 単曲の全体ランキングとライバルの取得中にWebの集計条件が変わった場合、全体と条件が異なるライバル情報は使いません。上と同じ待ち時間が経ってから再選択すると、全体とライバルをまとめて取得し直します。
-- プライマリIRがBMS-IRの場合、選曲の数字キー`7`または対応スキンのライバル選択から、登録済みの相手を1人選べます。選択中の相手のベストを比較とプレイ目標に使います。`NONE`では通常のランプを表示します。DXルールはライバル選択の対象外です。
+- プライマリIRがBMS-IRの場合、選曲の数字キー`7`または対応スキンのライバル選択から、登録済みの相手を1人選べます。選択中の相手のベストを比較とプレイ目標に使います。`NONE`では通常のランプを表示します。ナントカマニア・LR2・DXのルールはライバル選択の対象外です。
 - [G-BATTLE](controls.md#g-battle)では、単曲ランキングで `score_id` があり、`record.ghost_available` が `true` の行を決定したときだけ、`POST /api/bmz-player/v1/ghost` でゴーストを取得します。カーソル移動時や登録ライバルのベスト同期時には取得しません。
   - 旧IRの記録（`score_id` が `old-ir:` で始まる行）では、対応を確認したログインのまま、選んだ行を取得したときの `chart_sha256`、`rule_mode`、`ln_policy`、`double_option` を送ります。`chart_md5`、`all_rules`、`total_notes` も元の要求に含めた場合だけ送ります。異なるルールの記録を選んだ場合や `all_rules.applied` が `false` の場合も元の指定を使います。新IRの記録では認証情報と `score_id` だけを送ります。
   - `record.seed_replayable` が `true` で、形式と値を解釈できるseedだけを配置のプレビューと対戦に使います。従来の応答で利用可否がない場合もseedの形式と範囲を確認します。beatoraja形式ではSPは24 bit、DP・D-BATTLE・BATTLE ASは48 bitまで、LR2形式では0〜32766が有効です。
@@ -1298,7 +1298,7 @@ payloadと署名は次のとおりです。
   - 読み込み完了後のDecide・Play・リザルトでは、分岐と配置を反映した自分の採点数を使います。通常プレイのAUTO SCRATCHなど、アシストが実際に効いたときは省略します。起動時の `--auto-scratch on` も、譜面を読み込んでからプレイ目標を決めます。
   - 7Kから6K・8Kへの変換を適用するときは、選曲時も読み込み後も省略します。配置できないノーツがBGMに移ることがあり、問い合わせる元の7K譜面と採点数が異なるためです。
 - 送信の対象は、Beatoraja / LR2orajaのルール、実際のLN / CN / HCN、Off / Flip / Battle / Battle ASの、4 / 5 / 6 / 7 / 8 / 9 / 10 / 14 / 24 / 48Kです。BattleとBattle ASは別の区分、G-BATTLEは通常の区分を使います。4 / 6 / 8KもBMS-IRの正規のキーモードとして送ります。
-- DX、full autoplay、リプレイ再生、プラクティス、実効アシスト、リプレイファイルの送受信、local backfillは対象外です。
+- ナントカマニア・DX、full autoplay、リプレイ再生、プラクティス、実効アシスト、リプレイファイルの送受信、local backfillは対象外です。
 - クリアは`Failed` / `Easy` / `Normal` / `Hard` / `ExHard` / `FullCombo` / `Perfect` / `Max`と、`gauge`が`AssistEasy`の`LightAssistEasy`を送ります。後者はASSIST EASYゲージ（GASの最終ゲージを含む）のクリアで、実効アシストのプレイはqueueに入りません。実効Assistのランプである`AssistEasy`は送りません。ランプを`Easy`などへ置き換えて送ることもしません。
 - コース中の単曲のスコアには`course_stage=true`を付け、保存時と同じくNoPlay / FullCombo / Perfect / Maxへ丸めたランプを送ります。ゲージ枯渇や手動中断でNoPlayとなった曲も、送信するBP・CBと`UpdateScore`の比較値にはその曲の未処理ノーツを含めます。最後のコース / 段位のscoreは別のjobとして送ります。
 - ノンストップミックスの共有（公開・検索・取り込み・スコア・ランキング）は、同じログインで別のAPI（`/new/api/oraja/nonstop_mix.json`）を使います。通常のスコア送信・コース・段位には入りません。契約・エラーの扱い・曲フォルダごとのIR停止との関係は[ノンストップミックス](nonstop-mix.md#bms-ir-での共有issue-182)を参照してください。

@@ -2387,7 +2387,7 @@ Play の BPM GUIDE と BPM 変化予告の BPM 値も、描画時点の譜面時
 Select・Decide・Play・Resultの number 400（`judgerank`）は、[ルール別の判定倍率](rule.md#判定幅)を整数で返します。
 Decide・Play・ResultではLuaのロード時にも同じ値とoptionを渡します。CONSTANTのoption 400、event 400とは別です。
 たとえばbeatorajaの7KEYでは `#RANK 2` は75、`#DEFEXRANK 110` は82になり、どちらもNORMALです。
-判定幅のアシストや再生速度を適用する前の値です。DXの判定窓は譜面の倍率によらず固定です。
+判定幅のアシストや再生速度を適用する前の値です。ナントカマニア（とDX）の判定窓は譜面の倍率によらず固定です。
 
 | option | 表示 | number 400 |
 |---|---|---|
@@ -3949,7 +3949,7 @@ beatoraja 開発版の次の text ref は、ID と名前の両方で参照でき
 | 1015 | `primary_scoring_details` | 単曲リザルトの設定ルールと適用ルール。例 `beatoraja → beatoraja` |
 
 1011〜1013 は選曲・プレイ・リザルトで有効です。1014・1015 はコース総合など単曲リザルト以外では空文字列です。
-BMZ のルール名は `beatoraja`、`LR2oraja`、`DX`、`LR2` です。コースではコース開始時の主ルール名を使います。
+BMZ のルール名は `beatoraja`、`LR2oraja`、`ナントカマニア`、`LR2` です（過去のDXのリプレイは `DX`）。コースではコース開始時の主ルール名を使います。
 BMZ では設定したルールをそのまま適用し、1014 にルール固有の別スコアは追記しません。
 
 ### Result の採点ルール切替
@@ -3965,7 +3965,7 @@ beatoraja 0.9.0 の [scoring_rule](https://github.com/exch-bms2/beatoraja/blob/1
 
 ### BMZ Rule Mode / LN Policy Refs
 
-単曲リザルトの ref 1987 と option 1988〜1991 は、判定内訳やグラフと同じく表示中の採点ルールに従います。通常SCORE（数値 ref 100）の計算式も表示中のルールに合わせて切り替えます。比較表示中に主ルール名を表示するには text 1011 を使います。
+単曲リザルトの ref 1987 と option 1988〜1991・1993 は、判定内訳やグラフと同じく表示中の採点ルールに従います。通常SCORE（数値 ref 100）の計算式も表示中のルールに合わせて切り替えます。比較表示中に主ルール名を表示するには text 1011 を使います。
 
 BMZの[比較成績](score-persistence.md)は主ルールとターゲットを共有します。互換スキンでは、比較ルールの表示中は主ルールのターゲットを比較に使いません。
 数値のターゲット・率・差分は非表示、text 1 / 3は空文字、グラフ114 / 115は0、比較条件336 / 1336 / 352..354はオフです。
@@ -3983,15 +3983,16 @@ Rule Modeは次のindexとlabelを使います。ルール名を文字列で比�
 | 1 | `LR2oraja` | 1989 |
 | 2 | `DX` | 1990 |
 | 3 | `LR2` | 1991 |
+| 4 | `ナントカマニア` | 1993 |
 
 `ref=1987`はnumber / event index / imageset refでは上表のindex、textではlabelを返します。
-判定プラグインを選んでいるときも、ref 1987とoption 1988〜1990は下地の内蔵ルール
+判定プラグインを選んでいるときも、ref 1987とoption 1988〜1990・1993は下地の内蔵ルール
 （プラグインの`rule_mode`）のままです。text 1011〜1015も内蔵ルール名のままで、プラグイン名は入りません。
 
 ### BMZ Judge Plugin Refs
 
 判定プラグイン（`data/judges/`）の名前を出すBMZ独自拡張です。beatoraja互換ではありません。
-内蔵3ルールのref / optionの意味は変えていません。
+内蔵ルールのref / optionの番号と意味は変えていません。index 4（ナントカマニア）のoptionは、1992が判定プラグインで使われているため1993です。
 
 | ID | kind | meaning |
 | ---: | --- | --- |
@@ -4891,7 +4892,7 @@ select snapshotへ予定配置を設定します。
 
 ### BMZ Hispeed Mode Refs
 
-`1900..1996`はBMZ共通extension（判定プラグインはtext 1991 / option 1992）、`1997..1999`はLR2変換のJudge Detail用に予約し、
+`1900..1996`はBMZ共通extension（判定プラグインはtext 1991 / option 1992、ルールのナントカマニアはoption 1993）、`1997..1999`はLR2変換のJudge Detail用に予約し、
 `19000`以降はBMZの高位extensionとして扱います。beatoraja互換ref / option / timerと
 衝突させないため、BMZ独自状態はこれらの管理済み範囲へ追加します。
 

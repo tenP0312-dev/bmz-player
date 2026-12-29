@@ -22,6 +22,7 @@ pub(super) fn append_outcome(target: &mut JudgeOutcome, mut source: JudgeOutcome
     target.events.append(&mut source.events);
     target.keysounds.append(&mut source.keysounds);
     target.keysound_volumes.append(&mut source.keysound_volumes);
+    target.unjudged_ends.append(&mut source.unjudged_ends);
     target.consumed_input |= source.consumed_input;
 }
 
@@ -130,6 +131,7 @@ pub(super) fn in_bad_range(delta_us: i64, windows: JudgeWindow) -> bool {
 }
 
 pub fn bad_consumes_note_for_rule_mode(key_mode: RuleKeyMode, rule_mode: RuleMode) -> bool {
+    let rule_mode = rule_mode.table_rule(key_mode);
     !(matches!(rule_mode, RuleMode::Beatoraja | RuleMode::Dx) && key_mode == RuleKeyMode::K9)
 }
 

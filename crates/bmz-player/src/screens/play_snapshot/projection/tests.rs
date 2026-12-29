@@ -227,6 +227,7 @@ fn cached_projection_recomputes_all_skin_timers_across_ready_beats_and_event_bou
             inclease,
             since: TimeUs(500_999),
             passing_count_us: 0,
+            until: TimeUs(i64::MAX),
         });
     }
     let cache = PlayRenderSnapshotCache::from_chart(&session.chart);
@@ -482,6 +483,7 @@ fn dummy_long_bodies_follow_pair_indices_and_refresh_when_a_branch_changes() {
                 inclease: true,
                 since: TimeUs(700_000),
                 passing_count_us: 0,
+                until: TimeUs(i64::MAX),
             });
         }
         let cache = PlayRenderSnapshotCache::from_chart(&session.chart);
@@ -777,6 +779,7 @@ fn projection_matches_existing_playfield_rules_and_published_judgements() {
                     inclease: false,
                     since: TimeUs(500_000),
                     passing_count_us: 0,
+                    until: TimeUs(i64::MAX),
                 });
                 let cache = PlayRenderSnapshotCache::from_chart(&session.chart);
                 let pool = PlayfieldProjection::pool(&session, &cache);

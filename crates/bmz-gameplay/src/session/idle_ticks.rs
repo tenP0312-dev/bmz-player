@@ -118,6 +118,7 @@ impl IdleTicks {
 
     fn hcn_due(&self, session: &GameSession, now: TimeUs) -> Option<TimeUs> {
         if !self.batch_hcn
+            || session.judge.uses_nantoka_mania_long_notes()
             || session.chart.metadata.conditional.is_some()
             || session.opponent.independent.is_some()
             || session.last_hcn_gauge_at != Some(now)

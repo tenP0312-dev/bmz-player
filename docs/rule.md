@@ -4,7 +4,9 @@ BMZの`RuleMode`は、判定窓、判定ランク、ゲージ、コンボ、scor
 の保存キーを切り替えるための設定です。元譜面のキー数ごとに`[source_options.7k]`などの`rule_mode`に保存し、
 score DB / replay slotでも別条件として扱います。
 
-画面上のルール名は beatoraja / LR2oraja / DX / LR2 です。設定や保存データの値はそれぞれ `Beatoraja` / `Lr2Oraja` / `Dx` / `Lr2` です。
+画面上のルール名は beatoraja / LR2oraja / ナントカマニア / LR2 です。設定や保存データの値はそれぞれ `Beatoraja` / `Lr2Oraja` / `NantokaMania` / `Lr2` です。
+
+以前の `Dx`（DX）は選べません。設定に残っている `Dx` は読み込むときに `NantokaMania` に置き換えます（[DX](#dx過去の記録の再生用)）。
 
 互換確認の基準は次のコミットです。
 
@@ -24,11 +26,11 @@ score DB / replay slotでも別条件として扱います。
 
 単曲リプレイの主ルールは[録画の情報](score-persistence.md#リプレイファイル)から決まります。比較には現在の「採点するルール」で自分でチェックしたルールを使います。現在の主ルールに自動で付くチェックだけでは比較に加わりません。再生後のリザルトで KEY4 / F7 を押すと各ルールの成績を確認できます。どの成績も保存しません。
 
-beatoraja・LR2oraja・DX・LR2のどれも主ルールと比較ルールに選べます。LR2とほかのルールを組み合わせる場合も、主ルールで読み込んだ譜面を全ルールで使います。たとえば、主ルールがbeatorajaなら、LR2の比較採点もbeatorajaが加えた開始前の余白を含む時刻で行います。LR2を主にすると、ほかのルールもOpenLR2の読み込みで決まった時刻と配置を使います。比較側を主ルールにして同じ曲をプレイした場合とは、ノート数や時刻、配置が異なることがあります。
+beatoraja・LR2oraja・ナントカマニア・LR2のどれも主ルールと比較ルールに選べます。LR2とほかのルールを組み合わせる場合も、主ルールで読み込んだ譜面を全ルールで使います。たとえば、主ルールがbeatorajaなら、LR2の比較採点もbeatorajaが加えた開始前の余白を含む時刻で行います。LR2を主にすると、ほかのルールもOpenLR2の読み込みで決まった時刻と配置を使います。比較側を主ルールにして同じ曲をプレイした場合とは、ノート数や時刻、配置が異なることがあります。
 
 LR2を比較側にしたときも、LR2がヘッダーを読み取れるBMS・PMSでは[LR2の判定幅](#読み込みと判定幅)を使います。`#DEFEXRANK`があっても`#RANK`を参照し、未指定ならNORMALです。動的分岐の前後とリザルトでも同じ値を使います。BMSONや、LR2で動的分岐を読み取れずBMZのヘッダーを使う譜面では、通常の読み込みで得た判定ランクを使います。
 
-LR2を主にしたときも、beatorajaとLR2orajaの比較には通常の読み込みで決まる判定ランクを使います。`#DEFEXRANK`が有効ならその値を使い、DXの判定幅は固定です。`#TOTAL`も各ルールの読み方に従います。たとえば`#TOTAL 160.5`をLR2が整数の160として読み取っても、ほかのルールは元の160.5を参照します。
+LR2を主にしたときも、beatorajaとLR2orajaの比較には通常の読み込みで決まる判定ランクを使います。`#DEFEXRANK`が有効ならその値を使い、ナントカマニア（とDX）の判定幅は固定です。`#TOTAL`も各ルールの読み方に従います。たとえば`#TOTAL 160.5`をLR2が整数の160として読み取っても、ほかのルールは元の160.5を参照します。
 
 先頭のBOMでLR2から`#RANDOM`が見えず、単独での読み込み結果が異なる場合も、比較には実際に演奏する分岐のヘッダーを使います。LR2の読み込みで同じレーンのノートが時刻順に並ばない場合は、従来ルールの比較側だけ時刻順に並べます。ノートの時刻・配置・IDと、同時刻のノートの順序はそのままです。
 
@@ -38,24 +40,87 @@ LR2の読み込みで7鍵と判定した後、選んだ分岐に2P側のノー�
 
 コース（リプレイを含む）・Practice・Autoplay・Viewer・対戦相手を持つプレイは単一ルールです。比較成績はそのリザルトでだけ参照できます。[保存とIR送信](score-persistence.md#通常プレイのベスト更新条件)は主ルールの条件に従います。
 
-| item | beatoraja | LR2oraja | DX | LR2 |
+| item | beatoraja | LR2oraja | ナントカマニア | LR2 |
 | --- | --- | --- | --- | --- |
-| 主な参照 | beatoraja | LR2oraja | LR2oraja Endless Dream DX MODE | OpenLR2 |
-| 判定property | key mode別`JudgeProperty` | `JudgeProperty.LR2` | 9K（PMS 5K含む）は`JudgeProperty.POP`、それ以外は`IIDX` | OpenLR2のRANK別の4段階（[LR2](#lr2)） |
-| ゲージproperty | key mode別`GaugeProperty` | 既定は`GaugeProperty.LR2`、コース・Practiceの明示指定を優先 | 9K（PMS 5K含む）はPOP用、それ以外はIIDX用gauge | OpenLR2の単曲ゲージ |
+| 主な参照 | beatoraja | LR2oraja | BMZの内蔵ルール（[ナントカマニア](#ナントカマニア)） | OpenLR2 |
+| 判定property | key mode別`JudgeProperty` | `JudgeProperty.LR2` | 9K（PMS 5K含む）はDXの`JudgeProperty.POP`、それ以外は固定の表 | OpenLR2のRANK別の4段階（[LR2](#lr2)） |
+| ゲージproperty | key mode別`GaugeProperty` | 既定は`GaugeProperty.LR2`、コース・Practiceの明示指定を優先 | 9K（PMS 5K含む）はDXのPOP用、それ以外は整数ゲージ | OpenLR2の単曲ゲージ |
 | `#RANK`未指定 | 75%（PMSは70%） | 75% (`#RANK 2`相当) | 固定窓のため無視 | `#RANK 2`相当 |
 | `#RANK 4` | 125% (`PMS`は133%) | 75% (`#RANK 2`相当) | 固定窓のため無視 | `#RANK 2`相当 |
 | `#EXRANKxx` / chA0 | importはするがruntimeでは無視 | importはするがruntimeでは無視 | 固定窓のため無視 | 無視 |
-| MultiBad | 無効 | 有効 | 有効 | 有効（OpenLR2の再帰による連続判定） |
-| LN start late BAD抑制 | 無効 | 有効 | 有効 | 有効 |
+| MultiBad | 無効 | 有効 | 9KはDXと同じく有効、それ以外は無効 | 有効（OpenLR2の再帰による連続判定） |
+| LN start late BAD抑制 | 無効 | 有効 | LN / HLNは有効、CN / HCNは無効（9KはDXと同じ） | 有効 |
 | BAD消費 | 消費 (`PMS`だけ非消費) | 消費 | 9Kは非消費、それ以外は消費 | 消費 |
 | EmptyPoor combo break | 5K / 10K / 9Kだけbreak | 継続 | 9Kはbreak、それ以外は継続 | 継続 |
 | CN/HCN早離し猶予 | 9Kは200ms、それ以外は0 | 0 | 9Kは165ms、それ以外は0 | 0 |
-| score / replay保存 | `rule_mode=Beatoraja` | `rule_mode=Lr2Oraja` | `rule_mode=Dx` | `rule_mode=Lr2`（ローカルだけに保存） |
+| score / replay保存 | `rule_mode=Beatoraja` | `rule_mode=Lr2Oraja` | `rule_mode=NantokaMania` | `rule_mode=Lr2`（ローカルだけに保存） |
 
-DX固有のIR抑制はBMZ公式IR / rianIRには適用しません。
-BMS-IRは対応rule modeの制約によりDXを送信対象にしません。
-LR2のスコアはローカルにのみ保存します。
+ナントカマニアとLR2のスコアはローカルにだけ保存します。IRへは送らず、IRのランキングも取得しません。
+Arenaでも使えません。
+
+## ナントカマニア
+
+9K以外（5K / 7K / 10K / 14Kと、4K / 6K / 8K / 24K / 48K）は次の固定の判定とゲージを使います。
+9K（PMS 5Kを含む）はこのルールに元が無いため、判定・長いノーツ・ゲージ・コンボのすべてを
+[DXの9K](#dx過去の記録の再生用)（POP）と同じにします。
+
+時刻はフレームに区切らず、µsのまま判定します。どのノーツにも同じ幅を使い、`#RANK` / `#DEFEXRANK` /
+`#EXRANK` は使いません。EXPAND JUDGE は判定に適用せず、コースの NO GOOD / NO GREAT は適用します。
+判定アルゴリズムの設定は使いません。再生速度を変えたときは、ほかのルールと同じく実時間の幅を保ちます。
+
+### 判定幅
+
+ノーツの時刻からの差です。負はノーツより早い入力です。
+
+| | PGREAT | GREAT | GOOD | BAD（早い） | BAD（遅い） |
+| --- | --- | --- | --- | --- | --- |
+| 鍵盤 | ±16.667ms | ±33.333ms | ±116.667ms | 283.333ms | 250ms |
+| 皿 | ±16.667ms | ±66.667ms | ±150ms | 316.667ms | 250ms |
+
+見逃しPOORはノーツの250ms後に確定します。
+
+### 押下の相手
+
+同じレーンで、250ms前から350ms後までのノーツを見ます。
+
+1. 未判定のノーツのうち一番近いもの（同じ距離なら後ろのノーツ）を選びます。
+2. 差が上の表の中なら、その判定でノーツを消費します。早いBADも消費します。1回の押下で消費するのは1つだけで、MultiBadはありません。
+3. 表より早い（350msまで）なら空POORです。ノーツは消費しません。
+4. 未判定が無く、判定済みのノーツが範囲にあれば空POORです。何も無ければ何も起きません。
+
+コンボはBADと見逃しPOORで切れます。空POORでは切れません。
+
+### 長いノーツ
+
+- **CN**: 始点がGOOD以上なら保持を始めます。始点がBADか見逃しなら、その判定1つだけで、終端の判定は出しません（POORを足しません。処理済みノーツ数だけは終端の分も進めます）。
+  離しは終端との差を判定幅の表で見て、GOOD以内ならPGREAT、BADの幅ならBAD、それより早ければPOORです。押したまま終端の250ms後まで来たらPOORです。皿のCNは皿の幅を使います。
+- **HCN**: 判定はCNと同じです。さらに、時刻0から数える133.333ms（400ms ÷ 3）ごとの格子で、始点から終端の前まで、
+  押していればPGREATと同じ量だけゲージが回復し（判定・コンボ・スコアは無し）、離していれば空POORと同じ扱いにします。
+  押し直しは判定なしで「押している」に戻ります。格子は始点の判定が出たあとから数えます。
+  始点がBADのときも終端の判定はありませんが、格子の処理は続けます。最初の格子は、押したままでも空POORと同じ扱いを1回します。
+- **LN / HLN**: DXと同じ処理に、上の幅（通常ノーツの幅、GOOD以内の離しの扱い）を当てます。LN / HLNの始点にGOOD幅より遅いBADは付きません。
+
+### ゲージ
+
+整数で計算します。1単位 = 0.02%、最大5000です。`#TOTAL`は使いません。
+N は譜面の総判定数（CN / HCNは始点と終端を別々に数えます）で、E は N < 350 なら N、
+それ以外は 350 + (N − 350) / 3（切り捨て）です。割り算はすべて切り捨て、E = 0 なら回復は0です。
+
+| ゲージ | 初期 | PG・GR | GD | BAD・空POOR | 見逃しなどのPOOR | クリア |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| NORMAL | 1100 | 80000 / (6E) | 40000 / (6E) | −100 | −300 | 4000以上 |
+| EASY | 1100 | 同上 | 同上 | −80 | −240 | 4000以上 |
+| ASSIST EASY | 1100 | 同上 | 同上 | −80 | −240 | 3000以上 |
+| HARD | 5000 | +8 | 0 | −250 | −450 | 残っていれば |
+| EX-HARD | 5000 | +8 | 0 | −500 | −900 | 残っていれば |
+| 段位（CLASS） | 5000 | +8 | +2 | −85 | −125 | 残っていれば |
+
+- NORMAL / EASY / ASSIST EASYは、減ったあとの下限が100（2%）です。途中で落ちません。
+- HARDと段位は、判定の前の値が1666未満なら減る量が半分（切り捨て）です。EX-HARDは半分にしません。
+- HARD / EX-HARDは、更新後に100未満になると0になって失敗します（ちょうど100は続きます）。段位は0以下で失敗します。
+- 画面のゲージの数字は2%刻みで切り捨てます。クリアは丸める前の値で決めます。
+- HAZARD・EX段位・EX-HARD段位は、DXの値をそのまま使います。
+- 地雷のダメージは単位数に直して引きます。HLNの保持中・離し中の増減は、ほかのルールと同じくGREAT・BADの半分です。
 
 ## LR2
 
@@ -145,7 +210,7 @@ LR2 は [legacy-openlr2-parity.md](legacy-openlr2-parity.md) の方法で OpenLR
 
 ## 判定プラグインの選び方
 
-内蔵3ルールのほかに、`data/judges/<id>.wasm`の判定プラグイン（[ABI v0](judge-plugin-abi.md)）を
+内蔵ルールのほかに、`data/judges/<id>.wasm`の判定プラグイン（[ABI v0](judge-plugin-abi.md)）を
 選べます。選んだ判定はプロファイルの `[play]` に次のように保存します。
 
 | 設定 | 意味 |
@@ -177,9 +242,9 @@ CLI の `--judge plugin:ID`（直接起動）の間だけ `Some` で、モード
 |---|---|
 | 設定 | BMZ メニュー → プレイ →「判定」の「主判定のプラグイン」。`data/judges/` にプラグインがあるときだけ並びます。プロファイルの `play.main_judge_plugin` に id を保存し、未選択ならキー自体を書きません（`OFF`＝内蔵ルールが主判定） |
 | プラグインモードとの違い | プラグインモード（`active_judge_plugin`）は、内蔵ルールを裏で採点せず、IR にも送らない。通常モードの主判定プラグインは、「採点するルール」にチェックした内蔵ルールを裏で採点する。プラグインモードに入っている間は、こちらの設定を使わない |
-| 裏の採点 | 「採点するルール」の内蔵ルール（beatoraja / LR2oraja / DX）を、追加ルールと同じ仕組み（同じ配置・分岐・補正済みの入力、ノーツ消費・長押し・ゲージは別計算）で採点する。主ルール（`rule_mode`）と同じルールにもチェックでき、チェックしたものはすべて採点する。判定プラグインの追加ルールは、主判定がプラグインのときは使わない |
+| 裏の採点 | 「採点するルール」の内蔵ルール（beatoraja / LR2oraja / ナントカマニア）を、追加ルールと同じ仕組み（同じ配置・分岐・補正済みの入力、ノーツ消費・長押し・ゲージは別計算）で採点する。主ルール（`rule_mode`）と同じルールにもチェックでき、チェックしたものはすべて採点する。判定プラグインの追加ルールは、主判定がプラグインのときは使わない |
 | 画面・音・終了 | 主判定のプラグインが決める。リザルトの比較表示に、裏で採点した内蔵ルールの成績が出る |
-| IR に送る裏の判定 | 「IR に送る裏の判定」（`play.ir_judge_rule`）で、採点に入れた beatoraja / LR2oraja のどちらかを1つ選べる（`JudgeId::ir_eligible()` が真のものだけ。DX は選べない。選ばなければ送らない）。主判定がプラグインで、そのルールが採点に入っているときだけ有効（`ir_judge_rule_in_effect`） |
+| IR に送る裏の判定 | 「IR に送る裏の判定」（`play.ir_judge_rule`）で、採点に入れた beatoraja / LR2oraja のどちらかを1つ選べる（`JudgeId::ir_eligible()` が真のものだけ。ナントカマニアは選べない。選ばなければ送らない）。主判定がプラグインで、そのルールが採点に入っているときだけ有効（`ir_judge_rule_in_effect`） |
 | 使える場面 | 単曲の手動プレイだけ。コース・Practice・Autoplay・対戦・リプレイ再生では、選んでいても内蔵ルールで動く |
 
 #### IR に送る裏の判定の記録と送信
@@ -199,13 +264,13 @@ IR に送るのは、「IR に送る裏の判定」に選んだ内蔵ルール�
 
 ### 判定プラグインを追加ルールにする
 
-主ルールを内蔵ルール（beatoraja / LR2oraja / DX）にしたまま、同じプレイを判定プラグインでも採点できます。
+主ルールを内蔵ルール（beatoraja / LR2oraja / ナントカマニア）にしたまま、同じプレイを判定プラグインでも採点できます。
 主ルールの判定・表示・音・プレイ終了・IRへの送信は、プラグインを入れても変わりません（`ir_eligible()` も同じです）。
 
 | 項目 | 内容 |
 |---|---|
 | 設定 | BMZ メニュー → プレイ →「判定」の「採点する判定プラグイン」で、`data/judges/` にあるプラグインにチェックを入れます。プロファイルの `play.additional_rules` に、内蔵ルールと同じ配列で保存します |
-| 保存の形 | 内蔵ルールは今までどおり `"Dx"` などの名前。プラグインは `"plugin:<id>"`、ゲージの種類を選ぶときは `"plugin:<id>:<種類のid>"`。古い設定はそのまま読めます。種類を書かないときは、プラグインが宣言した既定の種類を使います |
+| 保存の形 | 内蔵ルールは `"NantokaMania"` などの名前（古い `"Dx"` は読み込むときに置き換える）。プラグインは `"plugin:<id>"`、ゲージの種類を選ぶときは `"plugin:<id>:<種類のid>"`。古い設定はそのまま読めます。種類を書かないときは、プラグインが宣言した既定の種類を使います |
 | 同時に入れられる数 | 判定プラグインは2つまで（`MAX_ADDITIONAL_PLUGIN_RULES`）。同じidは1つ、上限を超えた分は使いません。内蔵ルールの追加ルールとは別に数えます |
 | 使える場面 | 今の追加ルールと同じ、単曲の手動プレイだけです。プラグインモード（`active_judge_plugin`）のときは、追加ルールを使いません |
 | 採点 | 追加ルールの内蔵ルールと同じく、同じ配置・分岐・補正済みの入力で、ノーツ消費・長押し・ゲージを別に計算します。プラグインはプレイごとに読み込み直し、状態を共有しません |
@@ -466,7 +531,10 @@ BMSON `judge_rank` の整数値が0～4のときは上表を使うため、4は7
 `#EXRANKxx` / chA0はimportしてもruntimeでは無視します。
 LR2orajaのjbms-parser経路ではchA0がruntimeの判定ランク変更として使われないためです。
 
-### DX
+### DX（過去の記録の再生用）
+
+DXは新しいプレイでは選べません。記録済みのDXのリプレイはDXのまま再生し、DXの記録は
+消さず、書き換えず、ナントカマニアの記録と混ぜません。9KのPOPの定義はナントカマニアの9Kでも使います。
 
 DXは9K以外で`JudgeProperty.IIDX`、9Kで`JudgeProperty.POP`を使います。
 EXPAND JUDGEの任意倍率と再押下猶予倍率は設定に保持され、DXの実効窓には使いません。
@@ -569,7 +637,8 @@ beatoraja 0.9.0のリプレイでは、曲ごとに`scoringSettings.customJudge`
 
 ## MultiBad
 
-LR2oraja / DX modeでは、押下時に選ばれたノーツ周辺のBAD範囲ノーツへ追加BADを出します。
+LR2oraja / DX mode（とナントカマニアの9K）では、押下時に選ばれたノーツ周辺のBAD範囲ノーツへ追加BADを出します。
+ナントカマニアの9K以外では出しません。
 これはLR2oraja Endless Dreamの`MultiBadCollector`相当です。
 
 beatorajaではMultiBadを出しません。
@@ -583,7 +652,7 @@ late BAD幅より過ぎた時点でPOORにします。
 
 ## HCN中の空POOR
 
-BMZはbeatoraja／LR2oraja／DX／LR2の全4ルールで、同一レーンの実効HCN本体を通過中に
+BMZはbeatoraja／LR2oraja／ナントカマニア／LR2（とDXの再生）の全ルールで、同一レーンの実効HCN本体を通過中に
 発生する空POORを抑止します。保持復帰の押し直しに追加ペナルティを与えないための仕様です。
 DXはLR2oraja Endless Dreamの`state.passing != null && judge >= 4`の分岐と同じ扱いで、
 beatoraja／LR2orajaについては上流と異なる意図的な互換例外です。通常プレイ・リプレイ・コースで共通です。
@@ -654,7 +723,7 @@ LR2orajaのLR2 propertyではEXHARDCLASSを含む閉店ゲージが2%未満で�
 HARD / CLASS系のgutsやdeath borderは`crates/bmz-gameplay/src/gauge.rs`の
 `lr2oraja_gauge_definitions()`を正とします。
 
-### DX
+### DXのゲージ（DXの再生と、ナントカマニアの9K）
 
 DXはcourse gauge propertyに関係なく、9KではPOP用gauge定義、
 それ以外ではIIDX用gauge定義を使います。
@@ -728,13 +797,13 @@ Practiceでも同じrule mode・判定用key modeのゲージ定義を使いま�
 変換済み譜面を扱う開始経路では表示レーン数ではなく実セッションの判定用key modeに合わせます。
 7→9の7KルールならIIDX、9KルールならPOPとなります。通常のPractice開始は原譜面のkey modeを使います。
 
-Practiceのゲージカテゴリ・判定ランク・TOTALの保存値はDX採点では使わず、設定画面では
-固定表示とします。TOTAL式と判定窓は上記の通常DXと共通であり、Practice独自の計算へ置き換えません。
+Practiceのゲージカテゴリ・判定ランク・TOTALの保存値はDX・ナントカマニアの採点では使わず、設定画面では
+固定表示とします。判定窓とゲージは通常プレイと共通であり、Practice独自の計算へ置き換えません。
 
 ## スコアとリプレイの区別
 
 `RuleMode`はscore DBとreplay slotのキーに含めます。
-同じ譜面でもbeatoraja / LR2oraja / DX / LR2は別スコアとして保存します。
+同じ譜面でもbeatoraja / LR2oraja / ナントカマニア / LR2（と過去のDX）は別スコアとして保存します。
 
 保存箇所:
 
@@ -746,8 +815,8 @@ Practiceのゲージカテゴリ・判定ランク・TOTALの保存値はDX採�
 - `course_replay_slots.rule_mode`
 
 `RuleMode::Beatoraja`は後方互換のためreplay slot filename suffixを省略します。
-`RuleMode::Lr2Oraja` / `RuleMode::Dx` / `RuleMode::Lr2`はsuffixを付けます。
-コースリザルトも同じcourse hashでbeatoraja / LR2oraja / DX / LR2を別スコアとして保存します。
+`RuleMode::Lr2Oraja` / `RuleMode::Dx` / `RuleMode::Lr2` / `RuleMode::NantokaMania`はsuffixを付けます。
+コースリザルトも同じcourse hashでbeatoraja / LR2oraja / ナントカマニア / LR2（と過去のDX）を別スコアとして保存します。
 コースの集計キーは`(course_hash, ln_policy, rule_mode)`とし、`ln_policy`には
 全譜面の`ChartLnProfile`とコースLN constraintから正規化した`LnScorePolicy`を保存します。
 
@@ -758,16 +827,12 @@ replayはゲージ係数の世代を保存しておらず、入力を再生時�
 補正前の9K DX replayは保存当時とゲージ推移・クリア成否が異なる場合があります。
 replay再生結果はローカルスコアを更新せず、IRにも送信しません。
 
-新規プレイは補正後のゲージで保存・IR送信を行います。score / replayの形式と
-`RuleMode::Dx`の保存キーは変えず、IRのルール識別子も既存のまま扱う
-（BMZ公式IRは`Dx`、rianIRは`body=DX MODE`）です。BMS-IRはDXを
-送信対象にしません。
-ゲージ係数の世代ではランキングを分離しないため、過去のDXスコアと同じ区分になります。
+score / replayの形式と`RuleMode::Dx`の保存キーは変えません。
 送信条件は[score-persistence.md](score-persistence.md)を参照します。
 
 ## 既知の注意点
 
-- DX固有のIR抑制はBMZ公式IR / rianIRには適用しません。BMS-IRはDX非対応です。
+- ナントカマニアとDXはIRへ送りません。
 - beatorajaの`#DEFEXRANK`実機挙動は、必要になった時点で改めて
   beatoraja実行結果と突き合わせます。LR2oraja modeは元種別を保持して実装済みです。
 - ルールの選択は判定・スコア・ゲージに加え、スキンに渡す[判定倍率](skin.md#判定ランクの表示)にも反映されます。LR2 CSVスキンの対応範囲は[スキン互換性](skin-compatibility.md)を参照してください。

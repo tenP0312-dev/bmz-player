@@ -785,6 +785,23 @@ fn imported_layout_uses_its_original_rule_only_while_playing_the_recording() {
 }
 
 #[test]
+fn a_recorded_dx_replay_still_plays_as_dx() {
+    let mut profile = ProfileConfig::new_default("default", "Default", 1);
+    profile.play.rule_mode = RuleMode::NantokaMania;
+    let mut file = imported(json!({
+        "keyModeConvert": 0,
+        "keylog": [{"keycode": 1, "time": 2000, "pressed": true}]
+    }));
+    file.rule_mode = Some(RuleMode::Dx);
+    let mut options = options_for(file);
+    options.rule_mode = profile.play.rule_mode;
+    assert_eq!(options.chart_rule(), RuleMode::Dx);
+    let session = build_game_session(Arc::new(chart().chart), &profile, options);
+    assert_eq!(session.rule_mode, RuleMode::Dx);
+    assert_eq!(session.judge.rule_mode(), RuleMode::Dx);
+}
+
+#[test]
 fn explicit_beatoraja_scoring_is_local_to_playback_even_under_a_different_profile() {
     use crate::config::profile_config::JudgeAlgorithmConfig;
     use bmz_gameplay::judge::model::JudgeAlgorithm;

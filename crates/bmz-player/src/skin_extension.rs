@@ -18,6 +18,7 @@ pub(crate) const fn rule_mode_index(mode: RuleMode) -> usize {
         RuleMode::Lr2Oraja => 1,
         RuleMode::Dx => 2,
         RuleMode::Lr2 => 3,
+        RuleMode::NantokaMania => 4,
     }
 }
 
@@ -177,6 +178,10 @@ mod tests {
         assert_eq!(rule_mode_index(RuleMode::Lr2Oraja), 1);
         assert_eq!(rule_mode_index(RuleMode::Dx), 2);
         assert_eq!(rule_mode_index(RuleMode::Lr2), 3);
+        assert_eq!(
+            rule_mode_index(RuleMode::NantokaMania),
+            bmz_render::snapshot::NANTOKA_MANIA_RULE_MODE_INDEX
+        );
         assert_eq!(session_mode_index(SessionMode::Normal), 0);
         assert_eq!(session_mode_index(SessionMode::Practice), 1);
         assert_eq!(session_mode_index(SessionMode::Autoplay), 2);

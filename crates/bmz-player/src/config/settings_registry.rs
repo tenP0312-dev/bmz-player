@@ -955,8 +955,14 @@ mod tests {
         assert_eq!(format_settings_value(&profile, SettingsEntryId::RuleMode), "LR2oraja");
 
         assert!(adjust_settings_value(&mut profile, SettingsEntryId::RuleMode, 1));
-        assert_eq!(profile.play.rule_mode, RuleMode::Dx);
-        assert_eq!(format_settings_value(&profile, SettingsEntryId::RuleMode), "DX");
+        assert_eq!(profile.play.rule_mode, RuleMode::NantokaMania);
+        assert_eq!(format_settings_value(&profile, SettingsEntryId::RuleMode), "ナントカマニア");
+
+        // 一回りしても DX は出ない。
+        for _ in 0..8 {
+            assert!(adjust_settings_value(&mut profile, SettingsEntryId::RuleMode, 1));
+            assert_ne!(profile.play.rule_mode, RuleMode::Dx);
+        }
     }
 
     #[test]

@@ -287,7 +287,7 @@ mod tests {
         p.play.lane_effect = LaneEffectConfig::Hidden;
         p.lane.lift = 650;
         p.activate_play_mode(InputKeyMode::K7);
-        p.play.rule_mode = RuleMode::Dx;
+        p.play.rule_mode = RuleMode::NantokaMania;
         p.play.additional_rules = vec![RuleMode::Lr2Oraja.into()];
         p.play.lane_effect = LaneEffectConfig::Sudden;
         p.lane.sudden = 550;
@@ -306,7 +306,7 @@ mod tests {
         copy.apply(&mut p);
         assert_eq!(p.active_source_mode, SourceKeyMode::K7);
         assert_eq!(p.active_play_mode, InputKeyMode::K9);
-        assert_eq!(p.play.rule_mode, RuleMode::Dx);
+        assert_eq!(p.play.rule_mode, RuleMode::NantokaMania);
         assert_eq!(p.judge.input_offset_us, -12_000);
         assert_eq!(p.lane.sudden, 550);
         assert_eq!(p.play_mode_config(InputKeyMode::K5), untouched);
@@ -337,7 +337,7 @@ mod tests {
         p.play.lane_effect = LaneEffectConfig::HiddenSudden;
         p.judge.fast_slow_display_threshold_ms = 13;
         p.play.rule_mode = RuleMode::Lr2;
-        p.play.additional_rules = vec![RuleMode::Dx.into()];
+        p.play.additional_rules = vec![RuleMode::NantokaMania.into()];
         p.input.lane_cover_hold_delay_ms = 232;
         let mut copy = ModeCopy::new(KeyMode::K9);
         copy.fields.extend(items().map(|item| item.label));

@@ -398,7 +398,8 @@ pub(super) fn apply_scoring_rule_lua_load_state(
     result_gauge: Option<i32>,
 ) {
     use bmz_render::skin::{
-        SKIN_OPTION_BMZ_RULE_MODE_BASE, SKIN_OPTION_BMZ_RULE_MODE_LAST, SKIN_REF_BMZ_RULE_MODE,
+        SKIN_OPTION_BMZ_RULE_MODE_BASE, SKIN_OPTION_BMZ_RULE_MODE_LAST,
+        SKIN_OPTION_BMZ_RULE_MODE_NANTOKA_MANIA, SKIN_REF_BMZ_RULE_MODE,
         STRING_PRIMARY_SCORING_DETAILS, STRING_PRIMARY_SCORING_RULE, scoring_rule_text,
     };
     let displayed = comparison.unwrap_or(primary);
@@ -410,6 +411,9 @@ pub(super) fn apply_scoring_rule_lua_load_state(
         let matches = option - SKIN_OPTION_BMZ_RULE_MODE_BASE == index;
         state.option_values.extend([(option, matches), (-option, !matches)]);
     }
+    let matches = displayed == bmz_gameplay::rule::RuleMode::NantokaMania;
+    let option = SKIN_OPTION_BMZ_RULE_MODE_NANTOKA_MANIA;
+    state.option_values.extend([(option, matches), (-option, !matches)]);
     let primary = crate::skin_extension::rule_mode_index(primary);
     let comparison = comparison.map(crate::skin_extension::rule_mode_index);
     for id in STRING_PRIMARY_SCORING_RULE..=STRING_PRIMARY_SCORING_DETAILS {

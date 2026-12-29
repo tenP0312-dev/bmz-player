@@ -266,6 +266,7 @@ const SCORE_KEY: &str = "h.chart_sha256 = score_best.chart_sha256
         WHEN 'Lr2Oraja' THEN 'Lr2Oraja'
         WHEN 'Dx' THEN 'Dx'
         WHEN 'Lr2' THEN 'Lr2'
+        WHEN 'NantokaMania' THEN 'NantokaMania'
         ELSE 'Beatoraja'
     END = score_best.rule_mode
     AND h.normal_best_eligible = 1";
@@ -300,7 +301,7 @@ pub(super) fn refresh_best_bp(conn: &Connection, id: i64) -> Result<()> {
           AND h.id NOT IN (SELECT history_id FROM hidden_course_stages))
         WHERE (chart_sha256,ln_policy,double_option,rule_mode) = (
             SELECT chart_sha256,ln_policy,double_option,
-                CASE WHEN rule_mode IN ('Lr2','Lr2Oraja','Dx') THEN rule_mode ELSE 'Beatoraja' END
+                CASE WHEN rule_mode IN ('Lr2','Lr2Oraja','Dx','NantokaMania') THEN rule_mode ELSE 'Beatoraja' END
             FROM score_history WHERE id=?1 AND normal_best_eligible=1)"
         ),
         [id],
@@ -443,7 +444,7 @@ pub(crate) fn migrate_battle_as_bests(conn: &Connection, previous_v40: bool) -> 
             "CREATE TEMP TABLE battle_as_repair_keys AS
              SELECT DISTINCT chart_sha256, ln_policy, double_option,
                  CASE rule_mode WHEN 'Lr2Oraja' THEN 'Lr2Oraja' WHEN 'Dx' THEN 'Dx'
-                     WHEN 'Lr2' THEN 'Lr2' ELSE 'Beatoraja' END AS rule_mode
+                     WHEN 'Lr2' THEN 'Lr2' WHEN 'NantokaMania' THEN 'NantokaMania' ELSE 'Beatoraja' END AS rule_mode
              FROM score_history WHERE {BATTLE_AS}
                  AND source_kind <> 'Local' AND normal_best_eligible = 0;"
         ))?;
@@ -482,7 +483,7 @@ pub(crate) fn migrate_battle_as_bests(conn: &Connection, previous_v40: bool) -> 
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ''
          FROM (SELECT DISTINCT chart_sha256, ln_policy, double_option,
                 CASE rule_mode WHEN 'Lr2Oraja' THEN 'Lr2Oraja' WHEN 'Dx' THEN 'Dx'
-                    WHEN 'Lr2' THEN 'Lr2' ELSE 'Beatoraja' END AS rule_mode
+                    WHEN 'Lr2' THEN 'Lr2' WHEN 'NantokaMania' THEN 'NantokaMania' ELSE 'Beatoraja' END AS rule_mode
                FROM score_history WHERE {BATTLE_AS} AND normal_best_eligible = 1) AS score_best
          WHERE {affected};"
     ))?;
@@ -536,7 +537,7 @@ pub(super) fn preserve_cleanup_aggregates(conn: &Connection, ids: &[i64]) -> Res
              WHERE h.chart_sha256 = o.chart_sha256 AND h.ln_policy = o.ln_policy
              AND h.double_option = o.double_option
              AND CASE h.rule_mode WHEN 'Lr2Oraja' THEN 'Lr2Oraja' WHEN 'Dx' THEN 'Dx'
-                 WHEN 'Lr2' THEN 'Lr2' ELSE 'Beatoraja' END = o.rule_mode);
+                 WHEN 'Lr2' THEN 'Lr2' WHEN 'NantokaMania' THEN 'NantokaMania' ELSE 'Beatoraja' END = o.rule_mode);
          CREATE INDEX cleanup_best_keys ON cleanup_best(chart_sha256,ln_policy,double_option,rule_mode);",
     )?;
     Ok(())
@@ -546,7 +547,7 @@ pub(super) fn restore_cleanup_aggregates(conn: &Connection) -> Result<()> {
     const MATCH: &str = "h.chart_sha256 = o.chart_sha256 AND h.ln_policy = o.ln_policy
         AND h.double_option = o.double_option
         AND CASE h.rule_mode WHEN 'Lr2Oraja' THEN 'Lr2Oraja' WHEN 'Dx' THEN 'Dx'
-            WHEN 'Lr2' THEN 'Lr2' ELSE 'Beatoraja' END = o.rule_mode";
+            WHEN 'Lr2' THEN 'Lr2' WHEN 'NantokaMania' THEN 'NantokaMania' ELSE 'Beatoraja' END = o.rule_mode";
     const BEST_MATCH: &str = "o.chart_sha256 = score_best.chart_sha256
         AND o.ln_policy = score_best.ln_policy AND o.double_option = score_best.double_option
         AND o.rule_mode = score_best.rule_mode";
@@ -708,7 +709,7 @@ pub(crate) fn rebuild_bests_from_history(conn: &Connection) -> Result<()> {
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ''
          FROM (SELECT DISTINCT chart_sha256, ln_policy, double_option,
                 CASE rule_mode WHEN 'Lr2Oraja' THEN 'Lr2Oraja' WHEN 'Dx' THEN 'Dx'
-                    WHEN 'Lr2' THEN 'Lr2' ELSE 'Beatoraja' END AS rule_mode
+                    WHEN 'Lr2' THEN 'Lr2' WHEN 'NantokaMania' THEN 'NantokaMania' ELSE 'Beatoraja' END AS rule_mode
                FROM score_history WHERE normal_best_eligible = 1);",
     )?;
     rebuild_chart_score_aggregates(conn, "1")?;

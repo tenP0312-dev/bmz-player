@@ -15,6 +15,8 @@ use crate::skin_offset::SkinOffsetValues;
 
 /// The `rule_mode_index` of the LR2 rule (the player's `skin_extension::rule_mode_index`).
 pub const LR2_RULE_MODE_INDEX: usize = 3;
+/// The `rule_mode_index` of ナントカマニア.
+pub const NANTOKA_MANIA_RULE_MODE_INDEX: usize = 4;
 
 /// Play skin が fadeout 時間も timer=2 destination も持たない場合の黒フェード時間。
 pub const DEFAULT_PLAY_FADEOUT_DURATION_MS: i32 = 500;

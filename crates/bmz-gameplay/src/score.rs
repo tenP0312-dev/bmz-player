@@ -228,6 +228,16 @@ impl ScoreState {
         self.lane_scores.as_deref().map_or(LaneScore::default(), |scores| scores[lane.index()])
     }
 
+    /// 判定を出さないノーツを 1 つ処理済みにする（ナントカマニアの、始点が BAD・見逃しの
+    /// CN / HCN の終端）。判定数・コンボ・点数は変えない。
+    pub fn advance_unjudged(&mut self, lane: Lane) {
+        self.past_notes += 1;
+        self.ghost.push(ghost_judge_code(Judge::Poor));
+        self.lane_scores.get_or_insert_with(|| Box::new([LaneScore::default(); LANE_COUNT]))
+            [lane.index()]
+        .past_notes += 1;
+    }
+
     pub fn apply(&mut self, event: &JudgementEvent) {
         let lane = &mut self
             .lane_scores
@@ -377,7 +387,7 @@ pub fn empty_poor_breaks_combo_for_rule_mode(key_mode: RuleKeyMode, rule_mode: R
         RuleMode::Beatoraja => {
             matches!(key_mode, RuleKeyMode::K5 | RuleKeyMode::K10 | RuleKeyMode::K9)
         }
-        RuleMode::Dx => key_mode == RuleKeyMode::K9,
+        RuleMode::Dx | RuleMode::NantokaMania => key_mode == RuleKeyMode::K9,
         RuleMode::Lr2Oraja | RuleMode::Lr2 => false,
     }
 }

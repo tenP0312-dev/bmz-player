@@ -169,6 +169,7 @@ BMZの`RuleMode`とrianIRのcanonical rule valueは次のように対応させ�
 | `Beatoraja` | `beatoraja` |
 | `Lr2Oraja` | `LR2oraja` |
 | `Dx` | `DX MODE` |
+| `NantokaMania` | 送らない（ランキングも取得しない） |
 
 rianIRの既存契約どおり、この値を`body`に格納します。BMZは`rule_mode`を
 追加送信せず、送信とランキング取得の双方で同じ`body`値を使います。

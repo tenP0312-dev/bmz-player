@@ -58,7 +58,7 @@ fn comparisons_score_the_shared_heads_and_charge_ends_beyond_the_lr2_cap() {
         ]);
         let mut session = comparison_session(&text, options, player);
         assert_eq!(session.scored_total_notes, notes - 1);
-        assert_eq!(session.comparisons.len(), 3);
+        assert_eq!(session.comparisons.len(), 4);
         advance_to(&mut session, 5_500_000);
         if policy == AutoLn {
             assert_eq!((session.score.past_notes, session.score.ex_score()), (1, 2));
@@ -68,7 +68,7 @@ fn comparisons_score_the_shared_heads_and_charge_ends_beyond_the_lr2_cap() {
             let result = play_result_from_session(other);
             assert_eq!((result.total_notes, result.score.past_notes), (notes, notes));
             assert_eq!((result.score.ex_score(), result.score.max_combo), (2 * notes, notes));
-            if other.rule_mode != RuleMode::Dx {
+            if !other.rule_mode.has_fixed_windows() {
                 assert_eq!(other.gauge.current().definition.values[0], 60.5 / notes as f32);
             }
         }
@@ -109,7 +109,7 @@ fn comparisons_recount_shared_branches_but_keep_the_default_gauge() {
         assert!(Arc::ptr_eq(&other.chart, &session.chart));
         assert_eq!(other.conditional.reference_total, Some(2));
         assert_eq!((other.scored_total_notes, other.score.past_notes), (3, 3));
-        if other.rule_mode != RuleMode::Dx {
+        if !other.rule_mode.has_fixed_windows() {
             assert_eq!(other.gauge.current().definition.values[0], 30.25);
         }
     }
@@ -891,7 +891,7 @@ fn conventional_comparisons_share_one_chronological_copy_of_an_lr2_lane() {
     let original = session.chart.notes_for_lane(Lane::Key1);
     assert!(original[0].time > original[1].time);
     let first = comparison_for(&session, RuleMode::Beatoraja);
-    assert_eq!(session.comparisons.len(), 3);
+    assert_eq!(session.comparisons.len(), 4);
     for comparison in &session.comparisons {
         let other = &comparison.session;
         let ordered = other.chart.notes_for_lane(Lane::Key1);

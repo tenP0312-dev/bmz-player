@@ -552,9 +552,21 @@ fn score_best_is_separate_per_rule_mode() {
     let mut legacy = record(60, ClearType::Easy);
     legacy.rule_mode = RuleMode::Lr2.as_str().into();
     legacy.played_at = beatoraja.played_at + 100;
+    let mut nantoka_mania = record(40, ClearType::Normal);
+    nantoka_mania.rule_mode = RuleMode::NantokaMania.as_str().into();
     db.insert_score(&beatoraja).unwrap();
     db.insert_score(&dx).unwrap();
     db.insert_score(&legacy).unwrap();
+    db.insert_score(&nantoka_mania).unwrap();
+
+    // ナントカマニアの記録は別の区分。過去の DX の記録も beatoraja の記録も変わらない。
+    let new_key = key([7; 32]).with_rule_mode(RuleMode::NantokaMania);
+    assert_eq!(db.best_ex_score(new_key).unwrap(), Some(40));
+    let new_summary = db.best_scores_for_charts(&[new_key]).unwrap();
+    assert_eq!(new_summary.len(), 1);
+    assert_eq!(new_summary[0].rule_mode, RuleMode::NantokaMania);
+    assert_eq!(new_summary[0].ex_score, 40);
+    assert_eq!(db.clear_option_history(new_key).unwrap().len(), 1);
 
     let legacy_key = key([7; 32]).with_rule_mode(RuleMode::Lr2);
     let beatoraja_key = key([7; 32]).with_rule_mode(RuleMode::Beatoraja);

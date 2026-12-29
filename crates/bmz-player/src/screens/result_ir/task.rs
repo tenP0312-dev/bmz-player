@@ -61,8 +61,8 @@ pub fn cached_result_ir_state(
         submit: IrSubmitState::Done { submitted: 0, failed: 0, message: None },
         provider_submissions: Vec::new(),
         local_submission_notice: None,
-        // LR2 rankings are local only: nothing is fetched, so nothing is loading.
-        global: if rule_mode == RuleMode::Lr2 {
+        // Local only rankings: nothing is fetched, so nothing is loading.
+        global: if crate::ir::ranking::is_local_only_rule(rule_mode) {
             RankingLoadState::NotRequested
         } else {
             RankingLoadState::Loading

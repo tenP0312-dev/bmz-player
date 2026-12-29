@@ -3,8 +3,10 @@
 //! Visible frames are uploaded before drawing. Recently used frames stay on the
 //! GPU within a byte budget, so held or looping frames are not uploaded again,
 //! and the next frames of each animation are decoded on a worker thread so the
-//! window thread usually only uploads. A frame that cannot be decoded or
-//! uploaded is left out of the plan; the rest of the frame is still drawn.
+//! window thread usually only uploads. A frame drawn only invisibly (opacity up
+//! to 1/255) is preloaded: it is decoded on a worker, uploaded one per drawn
+//! frame, and never waited for. A frame that cannot be decoded or uploaded is
+//! left out of the plan; the rest of the frame is still drawn.
 use super::*;
 use crate::assets::deferred::DeferredImage;
 use std::collections::HashSet;
@@ -15,6 +17,10 @@ const RESIDENT_BUDGET_BYTES: u64 = 128 * 1024 * 1024;
 const PREFETCH_FRAMES: usize = 4;
 /// Decoded RGBA waiting for upload, or being decoded.
 const DECODED_BUDGET_BYTES: u64 = 64 * 1024 * 1024;
+/// Draws up to this opacity (1/255 and rounding) only preload their frame.
+const PRELOAD_OPACITY: f32 = 1.5 / 255.0;
+/// Large frames requested together are decoded in parallel.
+const DECODE_WORKERS: usize = 3;
 
 #[derive(Default)]
 pub(super) struct DeferredState {
@@ -121,8 +127,8 @@ struct DecodeResult {
     decoded: Result<RgbaImageAsset>,
 }
 
-/// Decodes requested frames in order on one worker thread. Results are matched to
-/// the image they were requested for, so a replaced frame's result is discarded.
+/// Decodes requested frames on worker threads. Results are matched to the image
+/// they were requested for, so a replaced frame's result is discarded.
 pub(super) struct DeferredDecoder {
     requests: mpsc::Sender<(TextureId, Arc<DeferredImage>)>,
     results: mpsc::Receiver<DecodeResult>,
@@ -133,20 +139,38 @@ pub(super) struct DeferredDecoder {
 impl DeferredDecoder {
     pub(super) fn spawn() -> Option<Self> {
         let (requests, receiver) = mpsc::channel::<(TextureId, Arc<DeferredImage>)>();
+        let receiver = Arc::new(Mutex::new(receiver));
         let (sender, results) = mpsc::channel();
-        thread::Builder::new()
-            .name("bmz-deferred-decode".into())
-            .spawn(move || {
-                // Ends when the renderer drops its request sender.
-                for (id, image) in receiver {
-                    let decoded = image.decode();
-                    if sender.send(DecodeResult { id, image, decoded }).is_err() {
-                        break;
-                    }
-                }
+        let spawned = (0..DECODE_WORKERS)
+            .filter(|_| {
+                let (receiver, sender) = (receiver.clone(), sender.clone());
+                thread::Builder::new()
+                    .name("bmz-deferred-decode".into())
+                    .spawn(move || {
+                        // Ends when the renderer drops its request sender.
+                        loop {
+                            let request = receiver.lock().map(|receiver| receiver.recv());
+                            let Ok(Ok((id, image))) = request else { break };
+                            let decoded = image.decode();
+                            if sender.send(DecodeResult { id, image, decoded }).is_err() {
+                                break;
+                            }
+                        }
+                    })
+                    .is_ok()
             })
-            .ok()?;
-        Some(Self { requests, results, in_flight: HashMap::new(), ready: HashMap::new() })
+            .count();
+        (spawned > 0).then_some(Self {
+            requests,
+            results,
+            in_flight: HashMap::new(),
+            ready: HashMap::new(),
+        })
+    }
+
+    fn is_ready(&mut self, id: TextureId, image: &Arc<DeferredImage>) -> bool {
+        self.drain();
+        self.ready.get(&id).is_some_and(|(ready, _)| Arc::ptr_eq(ready, image))
     }
 
     fn accept(&mut self, result: DecodeResult) {
@@ -227,6 +251,29 @@ fn collect_textures(commands: &[DrawCommand], ids: &mut Vec<TextureId>) {
             }
             DrawCommand::Ambient { layers, .. } => collect_textures(layers, ids),
             _ => {}
+        }
+    }
+}
+
+/// Whether a draw is too faint to be seen, so its frame need not be waited for.
+fn only_preloads(command: &DrawCommand) -> bool {
+    match command {
+        DrawCommand::Image { tint, .. } | DrawCommand::RotatedImage { tint, .. } => {
+            tint.a <= PRELOAD_OPACITY
+        }
+        DrawCommand::Mesh { vertices, range, .. } => vertices
+            .run(range)
+            .iter()
+            .all(|vertex| vertex.mul[3] <= PRELOAD_OPACITY && vertex.add[3] <= 0.0),
+        _ => false,
+    }
+}
+
+/// Textures that some command draws visibly.
+fn collect_visible_textures(commands: &[DrawCommand], ids: &mut Vec<TextureId>) {
+    for command in commands {
+        if !only_preloads(command) {
+            collect_textures(std::slice::from_ref(command), ids);
         }
     }
 }
@@ -313,7 +360,10 @@ impl DeferredState {
             return;
         }
         let mut drawn = Vec::new();
+        collect_visible_textures(commands, &mut drawn);
+        let visible = drawn.len();
         collect_textures(commands, &mut drawn);
+        let preloaded: HashSet<_> = drawn[visible..].iter().copied().collect();
         drawn.retain(|id| images.contains_key(id));
         let mut unavailable: HashSet<_> =
             drawn.iter().copied().filter(|id| self.failed.contains(id)).collect();
@@ -347,14 +397,35 @@ impl DeferredState {
             }
         }
 
+        if let Some(decoder) = &mut self.decoder {
+            // Ask for everything first: the wait below is then for the slowest
+            // frame, not for all of them one after another.
+            for id in required.iter().filter(|id| !self.resident.contains_key(id)) {
+                if !decoder.request(*id, &images[id]) {
+                    break;
+                }
+            }
+        }
+
         self.tick += 1;
         let tick = self.tick;
+        let mut preload_uploaded = false;
         for &id in &required {
             if let Some(last_used) = self.resident.get_mut(&id) {
                 *last_used = tick;
                 continue;
             }
             let image = images[&id].clone();
+            if preloaded.contains(&id)
+                && let Some(decoder) = &mut self.decoder
+                && decoder.is_pending(id, &image)
+            {
+                if preload_uploaded || !decoder.is_ready(id, &image) {
+                    unavailable.insert(id);
+                    continue;
+                }
+                preload_uploaded = true;
+            }
             let decoded = self
                 .decoder
                 .as_mut()
@@ -403,7 +474,7 @@ impl DeferredState {
         }
         if let Some(decoder) = &mut self.decoder {
             decoder.drain();
-            decoder.retain_ready(|id| upcoming.contains(id));
+            decoder.retain_ready(|id| upcoming.contains(id) || preloaded.contains(id));
             let mut stopped = false;
             for id in &upcoming {
                 let Some(image) = images.get(id) else { continue };
@@ -494,6 +565,88 @@ mod tests {
         assert!(decoder.take(TextureId(8), &replacement).is_none());
         assert!(decoder.request(TextureId(8), &replacement));
         assert_eq!(decoder.take(TextureId(8), &replacement).unwrap().unwrap().pixels[0], 2);
+    }
+
+    #[test]
+    fn faint_draws_only_preload_unless_the_frame_is_also_drawn_visibly() {
+        let image = |id, alpha| DrawCommand::Image {
+            rect: Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+            uv: crate::plan::UvRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+            texture: TextureId(id),
+            tint: Color::rgba(1.0, 1.0, 1.0, alpha),
+            blend: BlendMode::Normal,
+            source_size: None,
+            sampling: crate::plan::ImageSampling::Nearest,
+        };
+        let faint = 1.0 / 255.0;
+        let commands =
+            [image(1, faint), image(2, 2.0 / 255.0), image(3, faint), image(3, 1.0), image(4, 0.0)];
+        let mut visible = Vec::new();
+        collect_visible_textures(&commands, &mut visible);
+        assert_eq!(visible, ids(&[2, 3]));
+    }
+
+    #[test]
+    #[ignore = "requires a GPU"]
+    fn preloaded_gpu_frames_do_not_wait_and_upload_one_per_drawn_frame() {
+        let mut renderer = Renderer::default();
+        renderer.attach_offscreen(SurfaceSize { width: 16, height: 16 }).unwrap();
+        let image = RgbaImageAsset { width: 1, height: 1, pixels: vec![255, 0, 0, 255] };
+        for id in [900, 901] {
+            renderer.upsert_deferred_image(
+                TextureId(id),
+                Arc::new(DeferredImage::encode(&image).unwrap()),
+            );
+        }
+        let mut draw = |alpha: f32| {
+            renderer.last_plan = Some(DrawPlan {
+                clear: Color::rgb(0.0, 0.0, 0.0),
+                commands: [900, 901]
+                    .map(|id| DrawCommand::Image {
+                        rect: Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+                        uv: crate::plan::UvRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+                        texture: TextureId(id),
+                        tint: Color::rgba(1.0, 1.0, 1.0, alpha),
+                        blend: BlendMode::Normal,
+                        source_size: None,
+                        sampling: crate::plan::ImageSampling::Nearest,
+                    })
+                    .to_vec(),
+            });
+            renderer.render_last_plan().unwrap();
+            renderer.deferred.resident_ids().len()
+        };
+        let mut last = 0;
+        for _ in 0..200 {
+            let resident = draw(1.0 / 255.0);
+            assert!(resident <= last + 1, "at most one upload per drawn frame");
+            last = resident;
+            if last == 2 {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(last, 2, "both frames were preloaded");
+        assert_eq!(draw(1.0), 2);
+        assert_eq!(draw(0.0), 2, "still drawn, however faintly");
+        // Drawn visibly without a preload: the frame is waited for, as before.
+        renderer.deferred.resident.clear();
+        renderer.last_plan.as_mut().unwrap().commands.clear();
+        renderer.render_last_plan().unwrap();
+        renderer.last_plan = Some(DrawPlan {
+            clear: Color::rgb(0.0, 0.0, 0.0),
+            commands: vec![DrawCommand::Image {
+                rect: Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+                uv: crate::plan::UvRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+                texture: TextureId(900),
+                tint: Color::rgb(1.0, 1.0, 1.0),
+                blend: BlendMode::Normal,
+                source_size: None,
+                sampling: crate::plan::ImageSampling::Nearest,
+            }],
+        });
+        renderer.render_last_plan().unwrap();
+        assert_eq!(&renderer.read_offscreen_rgba().unwrap()[..4], &[255, 0, 0, 255]);
     }
 
     #[test]

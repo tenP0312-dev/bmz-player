@@ -181,16 +181,17 @@ impl GpuUploader {
 
     /// RGBA8 バイト列を GPU テクスチャへアップロードして `PreparedTexture` を返す。
     pub fn upload(&self, width: u32, height: u32, rgba: &[u8]) -> Result<PreparedTexture> {
-        let target = self.current()?;
-        create_rgba_texture(
-            &target.device,
-            &target.queue,
-            target.generation,
-            TextureId(0),
+        let GpuUploadTarget { device, queue, generation } = self.current()?;
+        validate_rgba_texture_for_device(
+            device.limits().max_texture_dimension_2d,
             width,
             height,
             rgba,
-        )
+        )?;
+        let texture = create_empty_rgba_texture(&device, width, height);
+        copy_rgba_off_queue(&device, &queue, &texture, width, height, rgba);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Ok(PreparedTexture { generation, texture, view, width, height, yuv: None })
     }
 }
 
@@ -209,7 +210,15 @@ pub(super) fn create_rgba_texture(
         height,
         rgba,
     )?;
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
+    let texture = create_empty_rgba_texture(device, width, height);
+    write_rgba_texture(queue, &texture, width, height, rgba);
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    tracing::debug!(texture_id = id.0, width, height, "registered render image texture");
+    Ok(PreparedTexture { generation, texture, view, width, height, yuv: None })
+}
+
+fn create_empty_rgba_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
         label: Some("bmz-render image texture"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
@@ -218,11 +227,56 @@ pub(super) fn create_rgba_texture(
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+    })
+}
+
+/// Fills `texture` from its own staging buffer and command buffer.
+/// `Queue::write_texture` holds the queue's lock while it copies the pixels, so a
+/// large skin image uploaded by a worker would stall the frame being drawn.
+fn copy_rgba_off_queue(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) {
+    let row_bytes = width as usize * 4;
+    let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("bmz-render worker texture upload"),
+        size: padded_row_bytes as u64 * u64::from(height),
+        usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: true,
     });
-    write_rgba_texture(queue, &texture, width, height, rgba);
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    tracing::debug!(texture_id = id.0, width, height, "registered render image texture");
-    Ok(PreparedTexture { generation, texture, view, width, height, yuv: None })
+    {
+        let mut mapped = buffer.slice(..).get_mapped_range_mut();
+        if row_bytes == padded_row_bytes {
+            mapped.copy_from_slice(rgba);
+        } else {
+            for (row, source) in rgba.chunks_exact(row_bytes).enumerate() {
+                let start = row * padded_row_bytes;
+                mapped.slice(start..start + row_bytes).copy_from_slice(source);
+            }
+        }
+    }
+    buffer.unmap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("bmz-render worker texture upload"),
+    });
+    encoder.copy_buffer_to_texture(
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_row_bytes as u32),
+                rows_per_image: Some(height),
+            },
+        },
+        texture.as_image_copy(),
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+    );
+    queue.submit([encoder.finish()]);
 }
 
 pub(super) fn validate_rgba_texture_for_device(

@@ -866,7 +866,7 @@ mod tests {
         let rule = def(801);
         p.activate_input_mode(InputKeyMode::K9);
         assert!(rule.select_choice(&mut p, Some(InputKeyMode::K9), 2));
-        assert_eq!(p.play.rule_mode, RuleMode::Dx);
+        assert_eq!(p.play.rule_mode, RuleMode::NantokaMania);
         p.activate_play_mode(InputKeyMode::K9);
         assert_eq!(p.play.rule_mode, RuleMode::Beatoraja);
         assert!(rule.select_choice(&mut p, Some(InputKeyMode::K9), 1));
@@ -878,7 +878,7 @@ mod tests {
         p.activate_play_mode(InputKeyMode::K9);
         assert_eq!(p.play.rule_mode, RuleMode::Lr2Oraja);
         p.activate_play_mode(InputKeyMode::K7);
-        assert_eq!(p.play.rule_mode, RuleMode::Dx);
+        assert_eq!(p.play.rule_mode, RuleMode::NantokaMania);
         assert_eq!(before, p.additional_rules_by_mode());
     }
 

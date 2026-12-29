@@ -173,7 +173,7 @@ mod tests {
                 .collect();
             profile.play.additional_rules.clone_from(&checked);
             let session = SettingsEditSession::capture(&profile, SettingsEntryId::RuleMode);
-            for next in [RuleMode::Lr2Oraja, RuleMode::Dx, RuleMode::Lr2] {
+            for next in [RuleMode::Lr2Oraja, RuleMode::NantokaMania, RuleMode::Lr2] {
                 assert!(adjust_settings_draft(&mut profile, &session, 1));
                 assert_eq!(profile.play.rule_mode, next);
                 assert_eq!(profile.play.additional_rules, checked);

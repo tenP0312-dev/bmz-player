@@ -446,7 +446,7 @@ mod tests {
     #[test]
     fn manual_rules_migrate_missing_slots_and_keep_explicit_empty_selections() {
         let mut profile = ProfileConfig::new_default("test", "Test", 1);
-        profile.play.additional_rules = vec![RuleMode::Dx.into()];
+        profile.play.additional_rules = vec![RuleMode::NantokaMania.into()];
         profile.normalize_play_mode_configs();
         let mut old = toml::Value::try_from(&profile).unwrap();
         for (_, slot) in old["source_options"].as_table_mut().unwrap().iter_mut() {
@@ -456,7 +456,7 @@ mod tests {
         let mut profile: ProfileConfig = old.try_into().unwrap();
         profile.normalize_play_mode_configs();
         for rules in profile.additional_rules_by_mode() {
-            assert!(rules.iter().eq([RuleMode::Dx]));
+            assert!(rules.iter().eq([RuleMode::NantokaMania]));
         }
         let before = profile.additional_rules_by_mode();
         profile.activate_play_mode(InputKeyMode::K14);
@@ -465,7 +465,7 @@ mod tests {
         assert_ne!(profile.additional_rules_by_mode(), before);
         assert_eq!(
             profile.play.additional_rules,
-            [RuleMode::Dx].map(crate::config::profile_config::AdditionalRule::Builtin)
+            [RuleMode::NantokaMania].map(crate::config::profile_config::AdditionalRule::Builtin)
         );
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("profile.toml");
@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(saved.play.rule_mode, RuleMode::Lr2);
         assert_eq!(
             saved.play.additional_rules,
-            [RuleMode::Dx].map(crate::config::profile_config::AdditionalRule::Builtin)
+            [RuleMode::NantokaMania].map(crate::config::profile_config::AdditionalRule::Builtin)
         );
     }
 
@@ -534,19 +534,19 @@ mod tests {
         p.activate_play_mode(InputKeyMode::K14);
         p.play.rule_mode = RuleMode::Lr2;
         p.activate_play_mode(InputKeyMode::K9);
-        p.play.rule_mode = RuleMode::Dx;
+        p.play.rule_mode = RuleMode::NantokaMania;
         p.play.additional_rules = vec![RuleMode::Lr2Oraja.into()];
         p.copy_mode_settings(p.active_source_mode.raw(), PLAY_MODE_CONFIG_MODES, |src, dst| {
             dst.play.additional_rules.clone_from(&src.play.additional_rules)
         });
-        assert_eq!(p.play.rule_mode, RuleMode::Dx);
+        assert_eq!(p.play.rule_mode, RuleMode::NantokaMania);
         p.activate_play_mode(InputKeyMode::K7);
         assert_eq!(p.play.rule_mode, RuleMode::Beatoraja);
         assert_eq!(
             p.play.additional_rules,
             [RuleMode::Lr2Oraja].map(crate::config::profile_config::AdditionalRule::Builtin)
         );
-        p.play.additional_rules.push(RuleMode::Dx.into());
+        p.play.additional_rules.push(RuleMode::NantokaMania.into());
         p.copy_mode_settings(p.active_source_mode.raw(), PLAY_MODE_CONFIG_MODES, |src, dst| {
             dst.play.additional_rules.clone_from(&src.play.additional_rules)
         });
@@ -554,15 +554,15 @@ mod tests {
         assert_eq!(p.play.rule_mode, RuleMode::Lr2);
         assert_eq!(
             p.play.additional_rules,
-            [RuleMode::Lr2Oraja, RuleMode::Dx]
+            [RuleMode::Lr2Oraja, RuleMode::NantokaMania]
                 .map(crate::config::profile_config::AdditionalRule::Builtin)
         );
         p.activate_play_mode(InputKeyMode::K9);
-        assert_eq!(p.play.rule_mode, RuleMode::Dx);
+        assert_eq!(p.play.rule_mode, RuleMode::NantokaMania);
         p.play.rule_mode = RuleMode::Beatoraja;
         assert_eq!(
             p.play.additional_rules,
-            [RuleMode::Lr2Oraja, RuleMode::Dx]
+            [RuleMode::Lr2Oraja, RuleMode::NantokaMania]
                 .map(crate::config::profile_config::AdditionalRule::Builtin)
         );
     }
@@ -618,7 +618,7 @@ mod tests {
     fn migrate_existing_slots_copy_one_setting_and_round_trip_converted_modes() {
         let mut profile = ProfileConfig::new_default("test", "Test", 1);
         profile.play.rule_mode = RuleMode::Lr2Oraja;
-        profile.play.additional_rules.push(RuleMode::Dx.into());
+        profile.play.additional_rules.push(RuleMode::NantokaMania.into());
         profile.play.target = TargetOptionConfig::RankAaa;
         profile.play.gauge_auto_shift = GaugeAutoShiftConfig::Continue;
         profile.play.bottom_shiftable_gauge = BottomShiftableGaugeConfig::Normal;
@@ -646,7 +646,7 @@ mod tests {
         }
         profile.activate_play_mode(InputKeyMode::K9);
         assert_eq!(profile.lane.hispeed, 3.75);
-        profile.play.rule_mode = RuleMode::Dx;
+        profile.play.rule_mode = RuleMode::NantokaMania;
         profile.play.ln_mode_policy = LnPolicySetting::ForceCn;
         profile.judge.judge_algorithm = JudgeAlgorithmConfig::Duration;
         profile.input.lane_cover_hold_delay_ms = 512;
@@ -671,10 +671,10 @@ mod tests {
         assert_eq!(saved.play.rule_mode, RuleMode::Lr2Oraja);
         assert_eq!(
             saved.play.additional_rules,
-            [RuleMode::Dx].map(crate::config::profile_config::AdditionalRule::Builtin)
+            [RuleMode::NantokaMania].map(crate::config::profile_config::AdditionalRule::Builtin)
         );
         saved.activate_play_mode(InputKeyMode::K9);
-        assert_eq!(saved.play.rule_mode, RuleMode::Dx);
+        assert_eq!(saved.play.rule_mode, RuleMode::NantokaMania);
         assert_eq!(saved.play.ln_mode_policy, LnPolicySetting::ForceCn);
         assert_eq!(saved.play.target, TargetOptionConfig::RankA);
         assert_eq!(saved.judge.judge_algorithm, JudgeAlgorithmConfig::Duration);

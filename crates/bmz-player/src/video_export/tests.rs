@@ -1313,9 +1313,9 @@ fn result_worker_uses_original_score_slot_and_played_hs_fix() {
     )
     .unwrap();
     for (source, played, rule, extra) in [
-        (SourceKeyMode::K5, PlayKeyModes::native(SourceKeyMode::K5), RuleMode::Dx, ""),
-        (SourceKeyMode::K9, PlayKeyModes::native(SourceKeyMode::K9), RuleMode::Dx, ""),
-        (SourceKeyMode::K7, seven_to_nine, RuleMode::Dx, "#00219:01\n"),
+        (SourceKeyMode::K5, PlayKeyModes::native(SourceKeyMode::K5), RuleMode::NantokaMania, ""),
+        (SourceKeyMode::K9, PlayKeyModes::native(SourceKeyMode::K9), RuleMode::NantokaMania, ""),
+        (SourceKeyMode::K7, seven_to_nine, RuleMode::NantokaMania, "#00219:01\n"),
         // Only OpenLR2's layout scan treats an empty 2P channel as DP.
         (
             SourceKeyMode::K7,
@@ -1413,7 +1413,7 @@ fn check_result_worker_random_layout(marker: &str) {
     let mut play = crate::app::video_export_test_play();
     let played = PlayKeyModes::native(SourceKeyMode::K7);
     play.summary.skin_attempt = bmz_render::snapshot::SkinAttemptState::resolved(played);
-    play.rule_mode = RuleMode::Dx;
+    play.rule_mode = RuleMode::NantokaMania;
     play.applied_arrange.bms_random_choices = vec![2];
     let mut snapshot = VideoExportPanel::result_snapshot(&profile, &play).unwrap();
     snapshot.result_replay = result_snapshot(&fixture).result_replay;
@@ -1430,7 +1430,7 @@ fn check_result_worker_random_layout(marker: &str) {
         assert_eq!(prepared.play.applied_arrange.bms_random_choices, [2]);
         assert_eq!(prepared.play.session.key_modes(), played);
         assert_eq!(prepared.profile.active_source_mode, SourceKeyMode::K7);
-        assert_eq!(prepared.play.score_key.rule_mode, RuleMode::Dx);
+        assert_eq!(prepared.play.score_key.rule_mode, RuleMode::NantokaMania);
         assert_eq!(prepared.play.session.hsfix_index, 2);
     };
     #[cfg(windows)]
@@ -1523,7 +1523,9 @@ fn result_video_export_keeps_the_recorded_rule_for_ordinary_layouts() {
     fixture.save_replay();
     fixture.options.replay_slot = None;
     for (rule_mode, recorded, expected) in [
-        (None, false, RuleMode::Dx),
+        // 設定の DX は読み込みで置き換わる。記録済みの DX の履歴は DX のまま書き出す。
+        (None, false, RuleMode::NantokaMania),
+        (Some(RuleMode::Dx), false, RuleMode::Dx),
         (Some(RuleMode::Lr2Oraja), false, RuleMode::Lr2Oraja),
         (None, true, RuleMode::Beatoraja),
     ] {

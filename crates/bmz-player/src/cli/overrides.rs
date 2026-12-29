@@ -736,7 +736,7 @@ mod tests {
 
         let Command::Run(o) = parse("chart.bms --judge=DX").command else { panic!() };
         profile.set_cli_play(o.play_overrides);
-        assert_eq!(profile.play.rule_mode, RuleMode::Dx);
+        assert_eq!(profile.play.rule_mode, RuleMode::NantokaMania);
         profile.clear_cli_play();
         assert_eq!(profile.play.rule_mode, RuleMode::Lr2Oraja);
 

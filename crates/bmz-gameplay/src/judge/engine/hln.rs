@@ -196,6 +196,7 @@ impl JudgeCore {
                     time,
                     increase: body.held,
                     gauge_basis: Default::default(),
+                    judge: None,
                     gauge_delta: None,
                 });
             }
@@ -422,6 +423,7 @@ impl JudgeCore {
                             time: TimeUs(time),
                             increase: body.held,
                             gauge_basis: Default::default(),
+                            judge: None,
                             gauge_delta: None,
                         });
                     }

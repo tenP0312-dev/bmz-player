@@ -42,7 +42,7 @@ JudgeEngine
      └─ Legacy(Box<LegacyJudge>)  LR2
 ```
 
-- `StandardJudge`は`StandardRule`（`Beatoraja` / `Lr2Oraja` / `Dx`の3値）だけを持ちます。`RuleMode::Lr2`を持つ`StandardJudge`は作れません。
+- `StandardJudge`は`StandardRule`（`Beatoraja` / `Lr2Oraja` / `Dx` / `NantokaMania` / `NantokaManiaPop`）だけを持ちます。`RuleMode::Lr2`を持つ`StandardJudge`は作れません。
 - `JudgeEngine`は`rule_mode`フィールドを持ちません。`JudgeEngine::rule_mode()`が`rule`から`RuleMode`を返します。
 - `GameSession::rule_mode`など、セッション側が持つ`RuleMode`は表示と保存に使います。時間進行の分岐には使いません。
 

@@ -250,13 +250,14 @@ pub fn apply_choice_to_config(
 const BUILTIN_JUDGES: [(&str, bmz_gameplay::rule::RuleMode); 4] = [
     ("beatoraja", bmz_gameplay::rule::RuleMode::Beatoraja),
     ("lr2oraja", bmz_gameplay::rule::RuleMode::Lr2Oraja),
-    ("dx", bmz_gameplay::rule::RuleMode::Dx),
+    ("nantoka-mania", bmz_gameplay::rule::RuleMode::NantokaMania),
     ("lr2", bmz_gameplay::rule::RuleMode::Lr2),
 ];
 
 /// Play フォルダの「判定」。内蔵 4 ルールだけを並べる。
 /// 判定プラグインはモード選択の「プラグイン」でだけ選ぶ（Issue #143）。
-/// 選択肢のキーは CLI の `--judge` の内蔵ルールと同じ（`beatoraja` / `lr2oraja` / `dx` / `lr2`）。
+/// 選択肢のキーは CLI の `--judge` の内蔵ルールと同じ
+/// （`beatoraja` / `lr2oraja` / `nantoka-mania` / `lr2`）。
 pub fn judge_choice_row(text: Localizer, profile: &ProfileConfig) -> SelectItem {
     let choices: Vec<SettingsChoice> = BUILTIN_JUDGES
         .iter()

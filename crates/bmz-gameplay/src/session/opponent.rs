@@ -80,6 +80,7 @@ impl PracticeReplaySection {
         outcome.mine_hits.retain(|hit| self.notes.contains(&hit.note_id));
         outcome.potion_hits.retain(|hit| self.notes.contains(&hit.note_id));
         outcome.hold_ticks.retain(|tick| self.notes.contains(&tick.start_note_id));
+        outcome.unjudged_ends.retain(|end| self.notes.contains(&end.note_id));
     }
 }
 

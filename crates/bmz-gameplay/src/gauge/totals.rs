@@ -60,7 +60,9 @@ pub fn gauge_total_for_chart_and_rule_mode(
             .unwrap_or_else(|| openlr2_default_gauge_total(total_notes));
     }
     metadata_total.filter(|total| *total > 0.0).unwrap_or_else(|| match rule_mode {
-        RuleMode::Beatoraja | RuleMode::Dx => default_gauge_total(total_notes),
+        RuleMode::Beatoraja | RuleMode::Dx | RuleMode::NantokaMania => {
+            default_gauge_total(total_notes)
+        }
         RuleMode::Lr2Oraja | RuleMode::Lr2 => lr2oraja_default_gauge_total(total_notes),
     })
 }

@@ -380,8 +380,7 @@ pub(super) fn cycle_language(current: AppLocale, forward: bool) -> AppLocale {
     cycle_in_slice(&AppLocale::SUPPORTED, current, forward)
 }
 
-pub(crate) const RULE_MODES: [RuleMode; 4] =
-    [RuleMode::Beatoraja, RuleMode::Lr2Oraja, RuleMode::Dx, RuleMode::Lr2];
+pub(crate) const RULE_MODES: [RuleMode; 4] = RuleMode::SELECTABLE;
 
 pub(super) fn cycle_rule_mode(current: RuleMode, forward: bool) -> RuleMode {
     cycle_in_slice(&RULE_MODES, current, forward)

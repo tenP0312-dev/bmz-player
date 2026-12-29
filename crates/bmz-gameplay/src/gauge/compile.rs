@@ -20,6 +20,12 @@ pub(super) fn compile_gauge_definition_for_rule(
         // Endless Dream DX 9KEY: 辛ゲージ帯では GOOD の基礎回復量を2倍にする。
         values[GaugeJudgeIndex::Gd as usize] *= 2.0;
     }
+    let units = (base.modifier == GaugeModifier::NantokaMania)
+        .then(|| unit_gauge_rule(base.gauge_type, total_notes))
+        .flatten();
+    if let Some(rule) = units {
+        values = rule.delta.map(percent_of_units);
+    }
     for value in &mut values {
         *value = if base.modifier == GaugeModifier::ModifyDamage
             && rule_mode == RuleMode::Beatoraja
@@ -49,6 +55,7 @@ pub(super) fn compile_gauge_definition_for_rule(
         guts: base.guts,
         fail_on_floor: None,
         display_step: 0.0,
+        units,
         legacy: (rule_mode == RuleMode::Lr2)
             .then(|| legacy_gauge_rule(base.gauge_type, total, total_notes))
             .flatten(),
@@ -130,7 +137,8 @@ fn apply_modifier(
     beatoraja_recovery: bool,
 ) -> f32 {
     match modifier {
-        GaugeModifier::None => value,
+        // ナントカマニアの増減は、総判定数から整数で決めた値をそのまま使う。
+        GaugeModifier::None | GaugeModifier::NantokaMania => value,
         GaugeModifier::Total => {
             if value > 0.0 && total_notes > 0 {
                 // GrooveGauge.TOTAL uses the model's double TOTAL until the final cast.

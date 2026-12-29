@@ -39,6 +39,9 @@ impl JudgeId {
             Self::Builtin(RuleMode::Beatoraja | RuleMode::Lr2Oraja) => None,
             Self::Builtin(RuleMode::Dx) => Some("DX MODE judge scores are not sent to IR"),
             Self::Builtin(RuleMode::Lr2) => Some("LR2 judge scores are not sent to IR"),
+            Self::Builtin(RuleMode::NantokaMania) => {
+                Some("ナントカマニア judge scores are not sent to IR")
+            }
             Self::Plugin { .. } => Some("Judge plugin scores are not sent to IR"),
         }
     }
@@ -48,7 +51,8 @@ impl JudgeId {
         match self {
             Self::Builtin(RuleMode::Beatoraja) => Some(IrRuleMode(RuleMode::Beatoraja)),
             Self::Builtin(RuleMode::Lr2Oraja) => Some(IrRuleMode(RuleMode::Lr2Oraja)),
-            Self::Builtin(RuleMode::Dx | RuleMode::Lr2) | Self::Plugin { .. } => None,
+            Self::Builtin(RuleMode::Dx | RuleMode::Lr2 | RuleMode::NantokaMania)
+            | Self::Plugin { .. } => None,
         }
     }
 

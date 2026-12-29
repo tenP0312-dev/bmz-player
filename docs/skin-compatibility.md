@@ -27,7 +27,7 @@ Playの終了演出（[Issue #250](https://github.com/tenP0312-dev/bmz-player/is
 [描画テスト](../crates/bmz-player/src/skin_loader/tests/keyboard.rs)ではBMZ標準3種と
 beatoraja標準の `play24.json`、`play24double.json`、`play24.luaskin` を対象にします。
 
-beatoraja 開発版の採点ルール文字列 1011〜1015 に対応します。数値と名前で参照でき、単曲リザルトでは表示ルールを切り替えると 1012 と 1014 が追従します。BMZ 拡張の ref 1987 と option 1988〜1991 も表示ルールに追従します。判定プラグインの名前は BMZ 独自の text 1991 と option 1992 で出します（beatoraja 互換ではありません。内蔵 3 ルールの番号は変えていません。[仕様](skin.md#bmz-judge-plugin-refs)）。BMZ 固有のルール名とコースの扱いは [採点ルールの文字列](skin.md#beatoraja-採点ルールの文字列) を参照してください。
+beatoraja 開発版の採点ルール文字列 1011〜1015 に対応します。数値と名前で参照でき、単曲リザルトでは表示ルールを切り替えると 1012 と 1014 が追従します。BMZ 拡張の ref 1987 と option 1988〜1991・1993 も表示ルールに追従します。判定プラグインの名前は BMZ 独自の text 1991 と option 1992 で出します（beatoraja 互換ではありません。内蔵ルールの番号は変えていません。[仕様](skin.md#bmz-judge-plugin-refs)）。BMZ 固有のルール名とコースの扱いは [採点ルールの文字列](skin.md#beatoraja-採点ルールの文字列) を参照してください。
 
 現在の譜面が所属する難易度表を、Luaの`main_state.difficulty_tables()`とLua / JSONの
 text・option `20400..=20411`から参照できます。BMZ独自拡張です。

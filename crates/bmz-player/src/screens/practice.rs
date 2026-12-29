@@ -193,8 +193,9 @@ impl PracticeRuleContext {
         Self { rule_mode, key_mode: chart.metadata.key_modes.rule() }
     }
 
-    pub fn is_dx(self) -> bool {
-        self.rule_mode == RuleMode::Dx
+    /// 判定幅とゲージの区分が固定のルール（DX・ナントカマニア）。
+    pub fn has_fixed_windows(self) -> bool {
+        self.rule_mode.has_fixed_windows()
     }
 
     pub fn gauge_category(self, property: &PracticeProperty) -> GaugeProperty {
@@ -229,7 +230,7 @@ impl PracticeRuleContext {
             return;
         }
         property.gauge = gauge;
-        if self.is_dx() {
+        if self.has_fixed_windows() {
             property.start_gauge = self.gauge_bounds(property).initial;
         } else {
             self.clamp_start_gauge(property);
@@ -237,7 +238,7 @@ impl PracticeRuleContext {
     }
 
     pub fn set_gauge_category(self, property: &mut PracticeProperty, category: GaugeProperty) {
-        if self.is_dx() {
+        if self.has_fixed_windows() {
             return;
         }
         let previous = self.gauge_category(property);
@@ -251,7 +252,7 @@ impl PracticeRuleContext {
     }
 
     pub fn field_is_fixed(self, field: usize) -> bool {
-        self.is_dx() && matches!(field, 3 | 5 | 6)
+        self.has_fixed_windows() && matches!(field, 3 | 5 | 6)
     }
 }
 
@@ -318,7 +319,7 @@ pub fn load_practice_property(
     }
     // Keep an unselected category empty. Saving the rule default would carry it into
     // other rule modes that open the same file.
-    if !loaded_from_file && rules.is_dx() {
+    if !loaded_from_file && rules.has_fixed_windows() {
         property.start_gauge = rules.gauge_bounds(&property).initial;
     }
     if property.total.is_none() {

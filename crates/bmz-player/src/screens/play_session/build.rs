@@ -368,7 +368,7 @@ fn push_builtin_comparison(
         // this rule's own windows instead of copying the primary's evidence.
         judge_algorithm: player.judge_algorithm,
         recorded_judge_assist: player.recorded_judge_assist,
-        judge_window_rates: if rule == RuleMode::Dx {
+        judge_window_rates: if rule.has_fixed_windows() {
             None
         } else {
             player.configured_judge_window_rates.or(player.judge_window_rates)
@@ -623,7 +623,7 @@ fn build_rule_session(
         });
     // DX keeps fixed windows. A later comparison can use the original EXPAND JUDGE settings
     // even if no other rule was selected when this recording was made.
-    let configured_judge_window_rates = (!is_replay && rule_mode == RuleMode::Dx)
+    let configured_judge_window_rates = (!is_replay && rule_mode.has_fixed_windows())
         .then(|| {
             crate::assist::configured_judge_window_rates(options.assist, options.judge_constraint)
         })

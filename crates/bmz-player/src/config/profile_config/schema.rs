@@ -278,10 +278,14 @@ pub const fn default_select_exit_hold_ms() -> u32 {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayDefaultsConfig {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "RuleMode::deserialize_selectable")]
     pub rule_mode: RuleMode,
     /// Explicit checkbox choices, including any choice masked by the current primary.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_additional_rules"
+    )]
     pub additional_rules: Vec<AdditionalRule>,
     /// 最後に「プラグイン」モードで選んだ判定プラグインの id（`data/judges/<id>.wasm`）。
     /// プラグインモードの初期選択に使うだけで、これだけでは判定は変わらない
@@ -300,7 +304,11 @@ pub struct PlayDefaultsConfig {
     pub main_judge_plugin: Option<String>,
     /// 主判定がプラグインのとき、IR に送る裏の判定（beatoraja か LR2oraja。Issue #205）。
     /// 「採点するルール」に入れた内蔵ルールのうち 1 つ。`None` なら IR には送らない。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_rule_mode"
+    )]
     pub ir_judge_rule: Option<RuleMode>,
     /// 判定プラグインごとに最後に選んだゲージの種類の id（プラグインが宣言した一覧の中から。Issue #145）。
     /// 一覧に無い id（プラグインの更新で消えたなど）は使わず、既定の種類で遊ぶ。
@@ -453,6 +461,25 @@ pub enum AdditionalRule {
     },
 }
 
+fn deserialize_optional_rule_mode<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<RuleMode>, D::Error> {
+    Option::<RuleMode>::deserialize(deserializer).map(|rule| rule.map(RuleMode::selectable))
+}
+
+/// 追加ルールの一覧を読む。`Dx` は `NantokaMania` に置き換わるので、同じ内蔵ルールは 1 つにする。
+fn deserialize_additional_rules<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<AdditionalRule>, D::Error> {
+    let mut rules: Vec<AdditionalRule> = Vec::new();
+    for rule in Vec::<AdditionalRule>::deserialize(deserializer)? {
+        if rule.plugin_id().is_some() || !rules.contains(&rule) {
+            rules.push(rule);
+        }
+    }
+    Ok(rules)
+}
+
 /// 判定プラグインを同時に採点に入れられる数の上限（負荷の計測で決めた。docs/rule.md）。
 pub const MAX_ADDITIONAL_PLUGIN_RULES: usize = 2;
 
@@ -497,7 +524,7 @@ impl AdditionalRule {
             }
             return Some(Self::Plugin { id: id.to_owned(), gauge_kind: kind });
         }
-        RuleMode::from_str_opt(value).map(Self::Builtin)
+        RuleMode::from_str_opt(value).map(|mode| Self::Builtin(mode.selectable()))
     }
 }
 
@@ -1589,7 +1616,8 @@ impl AdditionalRules {
 
 impl From<Vec<RuleMode>> for AdditionalRules {
     fn from(rules: Vec<RuleMode>) -> Self {
-        Self(RuleMode::ALL.map(|rule| rules.contains(&rule)))
+        // `Dx` は `NantokaMania` にする（真偽の配列なので、重複は 1 つになる）。
+        Self(RuleMode::ALL.map(|rule| rules.iter().any(|saved| saved.selectable() == rule)))
     }
 }
 
@@ -1601,6 +1629,7 @@ impl From<AdditionalRules> for Vec<RuleMode> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceOptions {
+    #[serde(deserialize_with = "RuleMode::deserialize_selectable")]
     pub rule_mode: RuleMode,
     /// None denotes an older profile. An explicit empty list disables comparisons.
     #[serde(default)]

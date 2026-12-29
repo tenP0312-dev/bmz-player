@@ -77,7 +77,8 @@ pub struct SkinDrawState {
     pub chart_has_long_notes: Option<bool>,
     /// Resultの実効LN種別imageset index (0=LN, 1=CN, 2=HCN)。
     pub result_ln_mode_index: Option<usize>,
-    /// BMZ extension: frozen scoring rule mode (0=BEATORAJA, 1=LR2ORAJA, 2=DX).
+    /// BMZ extension: frozen scoring rule mode (0=BEATORAJA, 1=LR2ORAJA, 2=DX,
+    /// 3=LR2, 4=ナントカマニア).
     pub rule_mode_index: usize,
     /// BMZ extension: judge plugin name (`None` = built-in rule).
     pub judge_plugin_name: Option<std::sync::Arc<str>>,

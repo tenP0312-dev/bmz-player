@@ -140,6 +140,7 @@ pub(super) fn timing_judge_areas(state: &SkinDrawState) -> [TimingJudgeArea; 5] 
         1 => RuleMode::Lr2Oraja,
         2 => RuleMode::Dx,
         3 => RuleMode::Lr2,
+        crate::snapshot::NANTOKA_MANIA_RULE_MODE_INDEX => RuleMode::NantokaMania,
         _ => return beatoraja_timing_judge_areas(state),
     };
     let rule_key_mode = state.rule_key_mode();

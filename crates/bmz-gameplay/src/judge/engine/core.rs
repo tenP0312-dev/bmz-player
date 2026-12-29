@@ -33,6 +33,8 @@ pub struct JudgeCore {
     pub(super) attempted_notes: HashSet<NoteId>,
     pub(super) bad_judge_vanish: bool,
     pub(super) orphan_charge_ends: [BTreeSet<(TimeUs, NoteId)>; LANE_COUNT],
+    /// ナントカマニアで始点が BAD だった HCN。最初の格子は、押していても離しの扱いにする。
+    pub(crate) hcn_forced_drain: HashSet<NoteId>,
     pub(super) hln: hln::HlnState,
     pub(super) free_zone_scratched: HashSet<NoteId>,
     pub(super) chart_index: Option<Arc<ChartIndex>>,
@@ -64,6 +66,7 @@ impl JudgeCore {
             attempted_notes: HashSet::new(),
             bad_judge_vanish,
             orphan_charge_ends: std::array::from_fn(|_| BTreeSet::new()),
+            hcn_forced_drain: HashSet::new(),
             hln: Default::default(),
             free_zone_scratched: HashSet::new(),
             chart_index: None,
@@ -153,6 +156,7 @@ impl JudgeCore {
         self.orphan_charge_ends.iter_mut().for_each(BTreeSet::clear);
         self.plugin.unheld_starts.clear();
         self.plugin.pending_edges.clear();
+        self.hcn_forced_drain.clear();
         self.hln = Default::default();
         self.free_zone_scratched.clear();
         for &lane in chart.layout_key_mode().active_lanes() {

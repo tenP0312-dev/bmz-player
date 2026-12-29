@@ -104,6 +104,8 @@ pub(super) fn apply_judge_outcome_with_display_time(
                                     past_notes: session.score.past_notes,
                                 }),
                             );
+                        } else if let Some(judge) = event.judge {
+                            gauge.apply_judge(judge, 1.0);
                         } else if event.increase {
                             gauge.apply_hcn_hold();
                         } else {
@@ -276,6 +278,15 @@ fn apply_untimed_judge_outcome(
     };
     outcome.keysounds.retain(|sound| primary_note(sound.note_id));
     outcome.keysound_volumes.retain(|&(id, _)| primary_note(id));
+    // 判定を出さずに処理済みにする終端は、ノーツ数とゴーストだけを進める。
+    for end in &outcome.unjudged_ends {
+        let display_only = session.display_only_lane_mask[end.lane.index()];
+        let score =
+            if display_only { session.opponent.score.as_mut() } else { Some(&mut session.score) };
+        if let Some(score) = score {
+            score.advance_unjudged(end.lane);
+        }
+    }
     let mut events = Vec::new();
     for (event, display_only_combo) in outcome.events.into_iter().zip(display_only_combos) {
         session.score.apply(&event);

@@ -460,6 +460,7 @@ fn display_only_opponent_hcn_updates_only_opponent_gauge() {
         inclease: true,
         since: TimeUs(0),
         passing_count_us: 0,
+        until: TimeUs(i64::MAX),
     });
     session.last_hcn_gauge_at = Some(TimeUs(0));
 

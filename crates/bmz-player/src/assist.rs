@@ -230,7 +230,7 @@ pub fn judge_window_rates(
     rule_mode: RuleMode,
     constraint: CourseJudgeConstraint,
 ) -> JudgeWindowRates {
-    config.expand_judge &= rule_mode != RuleMode::Dx;
+    config.expand_judge &= !rule_mode.has_fixed_windows();
     configured_judge_window_rates(config, constraint)
 }
 

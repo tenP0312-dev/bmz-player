@@ -72,6 +72,8 @@ pub enum GaugeModifier {
     ModifyDamage,
     Iidx,
     Pop,
+    /// ナントカマニアの整数ゲージ。増減は [`UnitGaugeRule`] で決める。
+    NantokaMania,
 }
 
 #[repr(u8)]
@@ -118,6 +120,16 @@ pub struct GaugeRuntimeDefinition {
     pub display_step: f32,
     /// LR2 only: OpenLR2's double-precision gauge arithmetic.
     pub legacy: Option<LegacyGaugeRule>,
+    /// ナントカマニアの整数ゲージ。`value` は単位数（1 単位 = 0.02%）の % 表記を持つ。
+    pub units: Option<UnitGaugeRule>,
+}
+
+/// ナントカマニアのゲージの増減（単位数）。判定は `GaugeJudgeIndex` の順。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitGaugeRule {
+    pub delta: [i32; 6],
+    /// 判定の前の単位数がこれより少ないとき、減る量を半分にする。
+    pub halve_below: Option<i32>,
 }
 
 /// OpenLR2 single-song gauge arithmetic (`judge_damage` and `ApplyJudgeNote`),
@@ -359,13 +371,17 @@ impl GaugeState {
             .definitions()
             .into_iter()
             .map(|base| {
-                let definition = compile::compile_gauge_definition_for_rule(
+                let mut definition = compile::compile_gauge_definition_for_rule(
                     &base,
                     total,
                     total_notes,
                     rules.rule_mode,
                     rules.legacy_beatoraja_gauge,
                 );
+                // ナントカマニアの 9K 以外は、画面の数字を 2% 刻みで切り捨てる。
+                if rules.rule_mode.uses_nantoka_mania_tables(rules.key_mode) {
+                    definition.display_step = display_step();
+                }
                 SingleGaugeState {
                     value: definition.init,
                     legacy_hp: definition.legacy.map(|_| f64::from(definition.init)),
@@ -397,6 +413,7 @@ impl GaugeState {
     pub fn set_initial_value(&mut self, value: f32) {
         for gauge in &mut self.gauges {
             gauge.value = value.clamp(gauge.definition.min, gauge.definition.max);
+            gauge.snap_to_units();
             if gauge.legacy_hp.is_some() {
                 gauge.legacy_hp = Some(f64::from(gauge.value));
             }
@@ -419,6 +436,7 @@ impl GaugeState {
                 self.gauges.iter_mut().find(|gauge| gauge.definition.gauge_type == value.gauge_type)
             {
                 gauge.value = value.value.clamp(gauge.definition.min, gauge.definition.max);
+                gauge.snap_to_units();
                 if gauge.legacy_hp.is_some() {
                     gauge.legacy_hp = Some(f64::from(gauge.value));
                 }
@@ -635,6 +653,7 @@ mod compile;
 mod definitions;
 mod definitions_common;
 mod definitions_dx;
+mod definitions_nantoka_mania;
 mod state;
 mod totals;
 
@@ -642,9 +661,13 @@ pub use compile::*;
 pub use definitions::*;
 use definitions_common::*;
 use definitions_dx::*;
+use definitions_nantoka_mania::*;
 use state::*;
 pub use totals::*;
 
 #[cfg(test)]
 #[path = "gauge/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "gauge/tests_nantoka_mania.rs"]
+mod tests_nantoka_mania;

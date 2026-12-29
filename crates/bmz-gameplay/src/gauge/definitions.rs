@@ -51,6 +51,10 @@ impl GaugeRules {
                 dx_pop_gauge_definition_table().to_vec()
             }
             RuleMode::Dx => dx_iidx_gauge_definitions(),
+            RuleMode::NantokaMania if self.key_mode == RuleKeyMode::K9 => {
+                dx_pop_gauge_definition_table().to_vec()
+            }
+            RuleMode::NantokaMania => nantoka_mania_gauge_definitions(),
         };
         // Keep ASSIST EASY's own border, lamp, starting value and other
         // metadata. Only the judgment deltas follow EASY's property table.

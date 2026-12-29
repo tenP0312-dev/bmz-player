@@ -288,6 +288,8 @@ pub struct JudgeOutcome {
     /// Per-note volume changes emitted by judgement side effects.  beatoraja
     /// mutes the held start sound when an LN/CN is released early badly.
     pub keysound_volumes: Vec<(NoteId, f32)>,
+    /// 判定を出さずに処理済みにした終端（ナントカマニアの、始点が BAD・見逃しの CN / HCN）。
+    pub unjudged_ends: Vec<UnjudgedEnd>,
     pub consumed_input: bool,
 }
 
@@ -306,11 +308,20 @@ impl JudgeOutcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnjudgedEnd {
+    pub note_id: NoteId,
+    pub lane: Lane,
+    pub time: TimeUs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HoldGaugeEvent {
     pub start_note_id: NoteId,
     pub lane: Lane,
     pub time: TimeUs,
     pub increase: bool,
+    /// `Some` のときは、この判定 1 つ分の増減を使う（ナントカマニアの HCN の格子の回復）。
+    pub judge: Option<Judge>,
     /// 判定プラグインの Tick が返したゲージの増減（1/10000）。`Some` のときは `increase` の表の増減の代わりに使う。
     pub gauge_delta: Option<i32>,
     pub gauge_basis: GaugeBasis,

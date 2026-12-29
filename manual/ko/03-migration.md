@@ -75,7 +75,7 @@ BMZ Player는 규칙(판정과 게이지의 구조)마다 점수를 따로 저�
 | beatoraja | beatoraja |
 | LR2 | LR2 또는 LR2oraja |
 | LR2oraja | LR2oraja |
-| LR2oraja (DX Mode) | DX |
+| LR2oraja (DX Mode) | DX (저장은 하지만 DX는 규칙으로 선택할 수 없습니다) |
 
 선곡 화면에 점수가 보이지 않으면 설정 → **플레이**의 '규칙'이 가져올 때의 규칙으로 되어 있는지 확인하세요.
 규칙에 대해서는 [플레이 옵션](05-play-options.md)을 참고하세요.

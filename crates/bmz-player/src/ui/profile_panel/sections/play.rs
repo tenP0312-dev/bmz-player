@@ -15,7 +15,7 @@ pub(in crate::ui::profile_panel) fn build_play_rule_rows(
     egui::ComboBox::new("profile_rule", tr!(text, "profile-play-rule"))
         .selected_text(profile.play.rule_mode.display_name())
         .show_ui(ui, |ui| {
-            for rule in RuleMode::ALL {
+            for rule in RuleMode::SELECTABLE {
                 ui.selectable_value(&mut profile.play.rule_mode, rule, rule.display_name());
             }
         })
@@ -30,7 +30,7 @@ pub(in crate::ui::profile_panel) fn build_play_rule_rows(
 fn scoring_rules(ui: &mut egui::Ui, play: &mut PlayDefaultsConfig, text: Localizer) {
     ui.label(tr!(text, "profile-play-score-rules"))
         .info(tr!(text, "profile-play-score-rules"), "settings-info-score-rules");
-    for rule in RuleMode::ALL {
+    for rule in RuleMode::SELECTABLE {
         let item = AdditionalRule::Builtin(rule);
         let primary = play.rule_mode == rule;
         let mut checked = primary || play.additional_rules.contains(&item);
@@ -895,7 +895,7 @@ fn scoring_rules_offer_all_four_rules_for_every_primary() {
         };
         // This group contains only comparisons, the primary selector is above it.
         assert!(visible(&text.text("profile-play-score-rules")));
-        for rule in RuleMode::ALL {
+        for rule in RuleMode::SELECTABLE {
             assert!(visible(rule.display_name()));
         }
         assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::Dx)]);

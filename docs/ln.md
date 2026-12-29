@@ -147,7 +147,7 @@ LN / CN / HCN / HLNはいずれも、早押しが始点判定として受理さ�
   終点前に押し直すと早離しを取り消し、始点の判定で確定します。押し直さなければ、離した時刻の
   判定（始点と終点の悪い方）を終点通過時に確定します。BAD以下は離し猶予が0ならその場で確定し、
   9Kでは猶予切れと終点通過のうち先に到達した時点で、保留中の離し判定を確定します。
-  LR2oraja / DX modeは上流と同じく離した時点で確定します。
+  LR2oraja / DX mode・ナントカマニアは離した時点で確定します。
 - CN / HCNは始点と終点を別々のスコア対象として扱います。始点は押下時、終点は離した時に
   それぞれ判定します。
 - CN / HCNの始点を見逃した場合、beatorajaと同じく始点と対応する終点の両方を
@@ -245,7 +245,7 @@ replay slotは同じchart SHA256 / slot番号を複数policyで使うため、�
 | LR2 | LR2 `score` | MD5 | `Lr2` または `Lr2Oraja`（初期値） | 常に`ForceLn` |
 | beatoraja | `score` / `scoredatalog` | SHA256 | `Beatoraja` | `score.mode` + 正規化 |
 | LR2oraja | beatoraja形式 | SHA256 | `Lr2Oraja` | 同上 |
-| LR2oraja (DX) | beatoraja形式 | SHA256 | `Dx` | 同上 |
+| LR2oraja (DX) | beatoraja形式 | SHA256 | `Dx`（過去のDXの区分） | 同上 |
 
 元DBの`minbp`は判定内訳由来の履歴BPと分けて保存し、独立したBEST BPへ反映します。
 旧版で失われたminbpも、修正版で同じ元DBを再インポートすると既存履歴へ補完できます。

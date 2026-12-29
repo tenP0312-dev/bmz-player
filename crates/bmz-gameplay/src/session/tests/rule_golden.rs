@@ -1,4 +1,4 @@
-//! 3ルール（Beatoraja / Lr2Oraja / Dx）の「同じ入力 → 同じ判定・ゲージ・スコア」金のテスト。
+//! 3ルール（Beatoraja / Lr2Oraja / Dx）とナントカマニアの「同じ入力 → 同じ判定・ゲージ・スコア」金のテスト。
 //!
 //! 判定プラグインの下ごしらえ（Issue #67 の P0）で、`RuleMode` の分岐を
 //! 整理したときに挙動が変わっていないことを確かめるために作った。
@@ -82,7 +82,7 @@ fn check_golden(name: &str, actual: &str) {
 // 表（純関数）
 // ---------------------------------------------------------------------------
 
-fn matrix_dump() -> String {
+fn matrix_dump(rules: &[RuleMode]) -> String {
     let mut out = String::new();
     let specs: [(&str, Option<JudgeRankSpec>); 9] = [
         ("none", None),
@@ -95,7 +95,7 @@ fn matrix_dump() -> String {
         ("defex0", Some(JudgeRankSpec { value: 0, kind: JudgeRankKind::DefExRank })),
         ("bmson0", Some(JudgeRankSpec { value: 0, kind: JudgeRankKind::BmsonJudgeRank })),
     ];
-    for rule in RULES {
+    for &rule in rules {
         let _ = writeln!(out, "## rule {rule:?}");
         for rank in -1..=5 {
             let _ = writeln!(
@@ -226,7 +226,7 @@ fn matrix_dump() -> String {
                             out,
                             "gauge {key_mode:?} {property:?} n={total_notes} {:?}: {}",
                             single.definition.gauge_type,
-                            definition.replace(", legacy: None", "")
+                            definition.replace(", legacy: None", "").replace(", units: None", "")
                         );
                     }
                 }
@@ -247,7 +247,12 @@ fn matrix_dump() -> String {
 
 #[test]
 fn rule_golden_matrix() {
-    check_golden("matrix.txt", &matrix_dump());
+    check_golden("matrix.txt", &matrix_dump(&RULES));
+}
+
+#[test]
+fn rule_golden_matrix_nantoka_mania() {
+    check_golden("matrix_nantoka_mania.txt", &matrix_dump(&[RuleMode::NantokaMania]));
 }
 
 // ---------------------------------------------------------------------------
@@ -265,10 +270,10 @@ const KEYS: [(&str, Lane); 7] = [
 ];
 
 #[derive(Clone, Default)]
-struct KeysBackend(Arc<Mutex<Vec<DeviceInputEvent>>>);
+pub(super) struct KeysBackend(Arc<Mutex<Vec<DeviceInputEvent>>>);
 
 impl KeysBackend {
-    fn push(&self, key: &str, kind: InputKind) {
+    pub(super) fn push(&self, key: &str, kind: InputKind) {
         self.0.lock().unwrap().push(DeviceInputEvent {
             device: DeviceId(1),
             control: PhysicalControl::KeyboardKey(key.to_string()),
@@ -285,7 +290,13 @@ impl InputBackend for KeysBackend {
     }
 }
 
-fn note(id: u32, lane: Lane, kind: NoteKind, time: i64, damage: Option<f64>) -> NoteEvent {
+pub(super) fn note(
+    id: u32,
+    lane: Lane,
+    kind: NoteKind,
+    time: i64,
+    damage: Option<f64>,
+) -> NoteEvent {
     NoteEvent {
         id: NoteId(id),
         lane,
@@ -299,7 +310,7 @@ fn note(id: u32, lane: Lane, kind: NoteKind, time: i64, damage: Option<f64>) -> 
     }
 }
 
-fn long_pair(
+pub(super) fn long_pair(
     lane: Lane,
     mode: LongNoteMode,
     start: u32,
@@ -323,12 +334,16 @@ fn long_pair(
     }
 }
 
-fn advance_at(session: &mut GameSession, audio: &mut TestAudio, now: i64) -> SessionFrame {
+pub(super) fn advance_at(
+    session: &mut GameSession,
+    audio: &mut TestAudio,
+    now: i64,
+) -> SessionFrame {
     session.audio_clock.pause_at(TimeUs(now));
     advance_session_frame(session, audio)
 }
 
-fn scenario_chart(key_mode: KeyMode, rank: Option<JudgeRankSpec>) -> PlayableChart {
+pub(super) fn scenario_chart(key_mode: KeyMode, rank: Option<JudgeRankSpec>) -> PlayableChart {
     let mut chart = chart_with_keysound();
     chart.lane_notes = std::array::from_fn(|_| Vec::new());
     chart.metadata.key_modes = PlayKeyModes::from_import(key_mode);
@@ -417,7 +432,15 @@ fn scenario_session(
     key_mode: KeyMode,
     rank: Option<JudgeRankSpec>,
 ) -> (GameSession, KeysBackend) {
-    let chart = Arc::new(scenario_chart(key_mode, rank));
+    session_with_chart(rule, key_mode, scenario_chart(key_mode, rank))
+}
+
+pub(super) fn session_with_chart(
+    rule: RuleMode,
+    key_mode: KeyMode,
+    chart: PlayableChart,
+) -> (GameSession, KeysBackend) {
+    let chart = Arc::new(chart);
     let mut session = session_with_autoplay_chart(Arc::clone(&chart));
     let key_mode = PlayKeyModes::from_import(key_mode).rule();
     let scored = scored_note_count(&chart);
@@ -596,4 +619,9 @@ fn rule_golden_session_lr2oraja() {
 #[test]
 fn rule_golden_session_dx() {
     check_golden("session_dx.txt", &session_golden(RuleMode::Dx));
+}
+
+#[test]
+fn rule_golden_session_nantoka_mania() {
+    check_golden("session_nantoka_mania.txt", &session_golden(RuleMode::NantokaMania));
 }

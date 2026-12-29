@@ -258,7 +258,8 @@ impl DetailOptionDef {
             AssistBpmGuide => i64::from(p.play.assist.bpm_guide),
             Freq => i64::from(p.play.freq_semitones),
             RuleMode => {
-                RULE_MODES.iter().position(|&rule| rule == p.play.rule_mode).unwrap() as i64
+                let current = p.play.rule_mode.selectable();
+                RULE_MODES.iter().position(|&rule| rule == current).unwrap() as i64
             }
             PrimaryIr => primary_index(&p.ir),
             _ => unreachable!("catalog entry needs a value reader"),

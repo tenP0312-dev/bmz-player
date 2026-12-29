@@ -23,6 +23,7 @@ mod hln;
 mod kaleid;
 mod legacy;
 mod long;
+mod nantoka_mania;
 mod plugin;
 mod plugin_tick;
 mod standard;
@@ -50,8 +51,15 @@ pub enum RuleJudge {
 }
 
 impl RuleJudge {
-    fn new(rule_mode: RuleMode) -> Self {
+    fn new(rule_mode: RuleMode, key_mode: RuleKeyMode) -> Self {
         match rule_mode {
+            RuleMode::NantokaMania => {
+                Self::Standard(StandardJudge::new(if key_mode == RuleKeyMode::K9 {
+                    StandardRule::NantokaManiaPop
+                } else {
+                    StandardRule::NantokaMania
+                }))
+            }
             RuleMode::Beatoraja => Self::Standard(StandardJudge::new(StandardRule::Beatoraja)),
             RuleMode::Lr2Oraja => Self::Standard(StandardJudge::new(StandardRule::Lr2Oraja)),
             RuleMode::Dx => Self::Standard(StandardJudge::new(StandardRule::Dx)),
@@ -87,6 +95,12 @@ pub struct JudgeEngine {
 impl JudgeEngine {
     pub fn rule_mode(&self) -> RuleMode {
         self.rule.rule_mode()
+    }
+
+    /// ナントカマニアの判定（9K 以外）。CN / HCN の始点が BAD・見逃しなら終端を判定せず、
+    /// HCN のゲージは 133.333 ms の格子で増減する。
+    pub fn uses_nantoka_mania_long_notes(&self) -> bool {
+        matches!(&self.rule, RuleJudge::Standard(s) if s.rule() == StandardRule::NantokaMania)
     }
 
     pub fn rebind_chart(&mut self, old: &PlayableChart, new: &PlayableChart) {
@@ -136,7 +150,7 @@ impl JudgeEngine {
                 algorithm,
                 bad_consumes_note_for_rule_mode(key_mode, rule_mode),
             ),
-            rule: RuleJudge::new(rule_mode),
+            rule: RuleJudge::new(rule_mode, key_mode),
         }
     }
 
@@ -405,6 +419,7 @@ impl JudgeEngine {
     ) {
         // An unconsumed LR2 inline mine blocks every later note of the lane.
         let mine_bound = self.legacy_pending_mine(chart, lane);
+        let unjudged_tails = self.uses_nantoka_mania_long_notes();
         let legacy = self.rule.legacy();
         let core = &mut self.core;
         let lane_state = &mut core.lanes[lane.index()];
@@ -486,7 +501,10 @@ impl JudgeEngine {
             // head and its paired tail become POOR immediately. If the head
             // had already produced a non-vanishing BAD, only the tail adds
             // another score event (MissCondition.ONE).
-            if let Some(charge) = head.filter(|h| h.charge() && !skip_tail) {
+            if let Some(charge) = head.filter(|h| h.charge() && unjudged_tails) {
+                // ナントカマニアは、始点の見逃し 1 つだけを数える。
+                nantoka_mania::skip_charge_tail(&mut core.judged_notes, charge, now, outcome);
+            } else if let Some(charge) = head.filter(|h| h.charge() && !skip_tail) {
                 let end_note_id = charge.pair.end_note_id;
                 core.judged_notes.insert(end_note_id, Judge::Poor);
                 outcome.events.push(JudgementEvent {
@@ -1038,7 +1056,30 @@ impl JudgeEngine {
             }
         }
         let edge = InputEvent { time: event_time, ..input };
+        // ナントカマニアの CN / HCN は、始点が BAD なら保持を始めず、終端も判定しない。
+        let bad_charge = (self.uses_nantoka_mania_long_notes()
+            && candidate.judge == Judge::Bad
+            && note.kind == NoteKind::LongStart)
+            .then(|| LongHead::find(chart, self.core.chart_index.as_deref(), note.id))
+            .flatten()
+            .filter(|head| head.charge());
+        let answer = if bad_charge.is_some() {
+            plugin::PressAnswer { no_hold: true, keep_ticks: true, ..answer }
+        } else {
+            answer
+        };
         let mut outcome = self.apply_selected_press(chart, edge, note, candidate, events, answer);
+        if let Some(head) = bad_charge {
+            nantoka_mania::skip_charge_tail(
+                &mut self.core.judged_notes,
+                head,
+                event_time,
+                &mut outcome,
+            );
+            if head.mode == LongNoteMode::Hcn {
+                self.core.hcn_forced_drain.insert(head.pair.start_note_id);
+            }
+        }
         // Play the selected sound first, then the extra HLNs in chart order.
         extra_hlns.sort_unstable_by_key(|(head, _)| head.index);
         for (head, delta) in extra_hlns {

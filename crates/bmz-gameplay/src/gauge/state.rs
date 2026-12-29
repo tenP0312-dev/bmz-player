@@ -112,6 +112,12 @@ impl SingleGaugeState {
             self.set_legacy_hp(rule, next);
             return;
         }
+        if let Some(rule) = self.definition.units {
+            if !self.is_frozen() {
+                self.apply_units(rule, index, rate);
+            }
+            return;
+        }
         self.apply_increase(self.definition.values[index as usize] * rate);
     }
 
@@ -193,6 +199,11 @@ impl SingleGaugeState {
         if self.is_frozen() {
             return;
         }
+        if self.definition.units.is_some() {
+            let damage = (damage * f64::from(UNITS_PER_PERCENT)).round() as i32;
+            self.set_units(units_of_percent(self.value).saturating_sub(damage));
+            return;
+        }
         self.value = (self.value - damage as f32).clamp(self.definition.min, self.definition.max);
         self.snap_to_grid();
         self.apply_death_threshold();
@@ -209,6 +220,14 @@ impl SingleGaugeState {
         }
         self.value = (self.value + recovery as f32).clamp(self.definition.min, self.definition.max);
         self.snap_to_grid();
+        self.snap_to_units();
+    }
+
+    /// 整数ゲージの値は、単位数（1 単位 = 0.02%）の値に揃える。
+    pub(super) fn snap_to_units(&mut self) {
+        if self.definition.units.is_some() {
+            self.value = percent_of_units(units_of_percent(self.value));
+        }
     }
 
     /// プラグインのゲージは 1/10000 の格子に揃える（`f32` の足し算の誤差で、しきい値ちょうどの値が

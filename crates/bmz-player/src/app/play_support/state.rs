@@ -303,7 +303,13 @@ pub(in crate::app) fn replace_skin_config_from_loaded_profile(
     current: &mut ProfileConfig,
     loaded: ProfileConfig,
 ) {
+    // The settings outside the skin stay as they are, so they no longer belong to the
+    // profiles that come back.
+    let same_profiles = current.skin.profiles == loaded.skin.profiles;
     current.skin = loaded.skin;
+    if !same_profiles {
+        current.skin.profile_owners.clear();
+    }
 }
 
 pub(in crate::app) fn merge_changed_select_play_options_from_profile(

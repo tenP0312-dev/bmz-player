@@ -556,6 +556,17 @@ pub const SKIN_REF_BMZ_LN_PRESS_JUDGE_2P: i32 = 20_741;
 /// Number of profiles, and the active one (1-based, 0 = none).
 pub const SKIN_REF_BMZ_SKIN_PROFILE_COUNT: i32 = 20_760;
 pub const SKIN_REF_BMZ_SKIN_PROFILE_INDEX: i32 = 20_761;
+/// Settings outside the skin that the active profile, then profiles 1..=6, carry.
+/// Sum of 1 = judge, 2 = gauge and target, 4 = IR.
+pub const SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS: i32 = 20_750;
+pub const SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS_1: i32 = 20_751;
+pub const SKIN_REF_BMZ_SKIN_PROFILE_CONTENTS_6: i32 = 20_756;
+/// The same sum for the settings whose values the last switch changed.
+pub const SKIN_REF_BMZ_SKIN_PROFILE_CHANGED: i32 = 20_757;
+/// IR in the last switch: 0 = not part of it, 1 = applied, 2 = unusable, so left as it was.
+pub const SKIN_REF_BMZ_SKIN_PROFILE_IR: i32 = 20_758;
+/// Started by the last switch.
+pub const SKIN_TIMER_BMZ_SKIN_PROFILE: i32 = 20_750;
 /// 0-based row of the TARGET list that ends with the rivals, and its number of rows.
 pub const SKIN_REF_BMZ_TARGET_LIST_INDEX: i32 = 20_770;
 pub const SKIN_REF_BMZ_TARGET_LIST_COUNT: i32 = 20_771;

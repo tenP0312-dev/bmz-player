@@ -110,6 +110,7 @@ pub struct EguiSettingsActions {
     pub ir_site_settings_saved: Option<bool>,
     pub devices: EguiDeviceActions,
     pub skin: SkinConfigAction,
+    pub skin_profile: Option<(Lr2SkinTarget, SkinProfileAction)>,
     pub check_for_update: bool,
     pub update_dialog: Option<UpdateDialogAction>,
 }
@@ -141,6 +142,7 @@ impl EguiSettingsActions {
 
     pub(super) fn record_skin(&mut self, panel: SkinPanelActions) {
         self.save_profile |= panel.save;
+        self.skin_profile = panel.profile.or(self.skin_profile.take());
         if panel.reset {
             self.skin = SkinConfigAction::Reset;
         } else if panel.reload.any() {
@@ -273,14 +275,34 @@ mod tests {
         let mut settings = EguiSettingsActions::default();
         let offsets = SkinReloadRequest { offsets: true, ..Default::default() };
         let select = SkinReloadRequest { select: true, ..Default::default() };
-        settings.record_skin(SkinPanelActions { save: true, reset: false, reload: offsets });
-        settings.record_skin(SkinPanelActions { save: false, reset: false, reload: select });
+        settings.record_skin(SkinPanelActions {
+            save: true,
+            reset: false,
+            reload: offsets,
+            ..Default::default()
+        });
+        settings.record_skin(SkinPanelActions {
+            save: false,
+            reset: false,
+            reload: select,
+            ..Default::default()
+        });
         assert_eq!(
             settings.skin,
             SkinConfigAction::Apply(SkinReloadRequest { select: true, ..offsets })
         );
-        settings.record_skin(SkinPanelActions { save: false, reset: true, reload: select });
-        settings.record_skin(SkinPanelActions { save: false, reset: false, reload: offsets });
+        settings.record_skin(SkinPanelActions {
+            save: false,
+            reset: true,
+            reload: select,
+            ..Default::default()
+        });
+        settings.record_skin(SkinPanelActions {
+            save: false,
+            reset: false,
+            reload: offsets,
+            ..Default::default()
+        });
         assert_eq!(settings.skin, SkinConfigAction::Reset);
         assert!(settings.save_profile);
     }

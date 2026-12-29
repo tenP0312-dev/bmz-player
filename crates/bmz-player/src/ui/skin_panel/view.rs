@@ -113,8 +113,9 @@ pub(in crate::ui) fn build_skin_panel(
     let save_clicked = false;
     let reset_clicked = false;
     let mut reload = SkinReloadRequest::default();
+    let mut profile_action = None;
     if SettingsNavigation::load(ui.ctx()).page != SettingsPage::Skin {
-        return SkinPanelActions { save: false, reset: false, reload };
+        return SkinPanelActions { reload, ..Default::default() };
     }
     let show_bundled_origin = show_bundled_skin_origin_cached(app_paths, skin_catalog, path_cache);
     let mut editor = SkinEditorState::load(ui.ctx());
@@ -211,7 +212,7 @@ pub(in crate::ui) fn build_skin_panel(
         editor.store(ui.ctx());
         ui.label(tr!(text, "skin-loading-settings"));
         ui.ctx().request_repaint();
-        return SkinPanelActions { save: false, reset: false, reload };
+        return SkinPanelActions { reload, ..Default::default() };
     }
     let selected_path = skin_slot_path(skin, editor.slot);
     if let Some(load_error) = &skin_meta.load_error
@@ -222,7 +223,7 @@ pub(in crate::ui) fn build_skin_panel(
         if !load_error.definitions_loaded {
             // Without the skin's own definitions, normalizing would drop its saved options.
             editor.store(ui.ctx());
-            return SkinPanelActions { save: false, reset: false, reload };
+            return SkinPanelActions { reload, ..Default::default() };
         }
         // An option can make the body fail (e.g. one that reads files the skin wrote).
         ui.label(tr!(text, "skin-load-error-options"));
@@ -230,8 +231,12 @@ pub(in crate::ui) fn build_skin_panel(
     }
     let target = Lr2SkinTarget::from_slot(editor.slot);
     if target.is_play() && !selected_path.is_empty() {
-        if profiles::build_skin_profiles(ui, skin, editor.slot, app_paths, text) {
-            request_skin_reload(&mut reload, editor.slot, true);
+        if let Some(action) = profiles::build_skin_profiles(ui, skin, editor.slot, app_paths, text)
+        {
+            if matches!(action, SkinProfileAction::Select(_)) {
+                request_skin_reload(&mut reload, editor.slot, true);
+            }
+            profile_action = Some((target, action));
         }
         ui.separator();
     }
@@ -330,7 +335,7 @@ pub(in crate::ui) fn build_skin_panel(
                 skin.numeric.insert(editor.slot, defaults);
             }
         });
-    SkinPanelActions { save: save_clicked, reset: reset_clicked, reload }
+    SkinPanelActions { save: save_clicked, reset: reset_clicked, reload, profile: profile_action }
 }
 
 #[allow(clippy::too_many_arguments)]

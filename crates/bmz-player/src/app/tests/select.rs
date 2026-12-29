@@ -26,3 +26,5 @@ mod session_mode;
 #[cfg(target_os = "windows")]
 #[path = "select/settings_controls.rs"]
 mod settings_controls;
+#[path = "select/skin_profiles.rs"]
+mod skin_profiles;

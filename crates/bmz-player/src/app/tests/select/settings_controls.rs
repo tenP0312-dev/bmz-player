@@ -198,10 +198,10 @@ fn kaleid_owned_select_routes_buttons_and_sibling_jumps_through_the_app() {
     app.boot.profile_config.skin.play7 = "data:skins/a/play7.luaskin".into();
     for (name, graph) in [("score", "On"), ("clear", "Off")] {
         app.boot.profile_config.skin.play7_options.insert("Graph".into(), graph.into());
-        target.add_skin_profile(
-            &mut app.boot.profile_config.skin,
+        target.apply_skin_profile_action(
+            &mut app.boot.profile_config,
             &app.boot.app_paths,
-            name.into(),
+            crate::ui::SkinProfileAction::Add(name.into()),
         );
     }
     let gauge = app.select.gauge_option;

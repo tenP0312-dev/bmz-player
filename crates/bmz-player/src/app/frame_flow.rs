@@ -1057,6 +1057,9 @@ impl WinitApp {
             self.reload_skins(SkinReloadRequest { select: true, ..Default::default() });
         }
         self.apply_profile_settings_changes(&profile_before.settings, None);
+        if let Some((target, action)) = settings.skin_profile {
+            self.apply_skin_profile_action(target, action);
+        }
         self.apply_egui_input_config(window, &profile_before.app_input);
         self.renderer.set_egui_frame(frame);
         if let Some(action) = settings.devices.key_config {

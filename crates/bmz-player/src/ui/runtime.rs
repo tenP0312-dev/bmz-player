@@ -1288,7 +1288,9 @@ impl EguiLayer {
                             );
                             settings.record_skin(skin_actions);
                             let diff = self.settings_diff.finish(app_config, profile_config);
-                            SettingsFeedback::changed(ctx, diff.app, diff.profile);
+                            // A profile action is applied after this frame.
+                            let profile_changed = diff.profile || settings.skin_profile.is_some();
+                            SettingsFeedback::changed(ctx, diff.app, profile_changed);
                             settings.devices.sync_obs |= diff.obs;
                             library.refresh_select |= diff.table_sources;
                         }

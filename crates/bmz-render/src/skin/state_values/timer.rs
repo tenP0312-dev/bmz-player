@@ -69,6 +69,11 @@ pub(super) fn skin_timer_elapsed_ms(timer: Option<i32>, state: &SkinDrawState) -
         }
         Some(SKIN_TIMER_BMZ_CHART_TEXT_EVENT) => state.chart_text_event_ms,
         Some(SKIN_TIMER_BMZ_CHART_MISS_TEXT) => state.chart_miss_text_ms,
+        Some(SKIN_TIMER_BMZ_SKIN_PROFILE) => state
+            .select_skin_profiles
+            .as_ref()
+            .and_then(|profiles| profiles.last_switch)
+            .map(|switch| switch.elapsed_ms),
         Some(SKIN_TIMER_BMZ_PLAY_IR_READY) => play_ir_timer(state, PlayIrState::Ready),
         Some(SKIN_TIMER_BMZ_PLAY_IR_FAILED) => play_ir_timer(state, PlayIrState::Failed),
         Some(SKIN_TIMER_BMZ_LN_PRESS_JUDGE | SKIN_TIMER_BMZ_LN_PRESS_JUDGE_2P) => {

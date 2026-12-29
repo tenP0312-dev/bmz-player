@@ -1287,11 +1287,12 @@ impl Renderer {
         let Some(plan) = &self.last_plan else {
             // Viewer can spend several frames loading its first skin. Texture
             // deltas still form an ordered stream before a draw plan exists.
-            if !gpu.check_device_loss()?
-                && let Some(frame) = self.pending_egui.take()
-            {
-                gpu.egui.update_textures(&gpu.device, &gpu.queue, &frame);
-                gpu.egui.free_textures(&frame);
+            if !gpu.check_device_loss()? {
+                if let Some(frame) = self.pending_egui.take() {
+                    gpu.egui.update_textures(&gpu.device, &gpu.queue, &frame);
+                    gpu.egui.free_textures(&frame);
+                }
+                gpu.submit_skipped_frame();
             }
             return Ok(RenderSurfaceStatus::SkippedNoSurface);
         };

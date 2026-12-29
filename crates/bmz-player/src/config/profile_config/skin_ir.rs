@@ -303,6 +303,11 @@ pub struct SkinConfig {
     /// プレイスキンごとに名前を付けて保存した設定（スキンプロファイル）。キーは [`history`] と同じ。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub profiles: BTreeMap<String, SkinProfilesConfig>,
+    /// スキン以外の設定（判定・ゲージ・IR）を最後に適用したプロファイルの枠。
+    /// 値は [`profiles`](Self::profiles) のキー。同じ設定を別の枠のプロファイルが変えたあとに、
+    /// 今の値を元の枠のプロファイルへ書き戻さないために使う。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profile_owners: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -635,6 +640,7 @@ impl SkinConfig {
             numeric,
             history,
             profiles,
+            profile_owners,
         } = self;
         *show_preview == other.show_preview
             && *last_target == other.last_target
@@ -718,6 +724,7 @@ impl SkinConfig {
             && *numeric == other.numeric
             && *history == other.history
             && *profiles == other.profiles
+            && *profile_owners == other.profile_owners
     }
 }
 
@@ -751,6 +758,47 @@ pub struct SkinProfileConfig {
     pub name: String,
     #[serde(flatten)]
     pub settings: SkinHistoryEntryConfig,
+    /// ここから下はスキン以外の組。`None` の組は切り替えても今の値を変えない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge: Option<SkinProfileJudge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gauge: Option<SkinProfileGauge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ir: Option<SkinProfileIr>,
+}
+
+/// スキンプロファイルに含めた判定の設定。
+///
+/// 裏で採点するルール、IR に送る判定、選曲画面の判定は、記録と送信の範囲を決めるので含めない。
+/// 以前の版で保存した `main_judge_plugin` は読み捨てる。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkinProfileJudge {
+    pub rule_mode: RuleMode,
+    pub judge_algorithm: JudgeAlgorithmConfig,
+    pub input_offset_us: i64,
+    pub visual_offset_us: i64,
+    pub visual_offset_auto_adjust: bool,
+    pub visual_offset_auto_adjust_restore: bool,
+    pub fast_slow_display_scope: FastSlowDisplayScope,
+    pub fast_slow_display_threshold_ms: u32,
+}
+
+/// スキンプロファイルに含めたゲージとターゲットの設定。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkinProfileGauge {
+    pub gauge: GaugeTypeConfig,
+    pub gauge_auto_shift: GaugeAutoShiftConfig,
+    pub bottom_shiftable_gauge: BottomShiftableGaugeConfig,
+    pub target: TargetOptionConfig,
+    pub ghost2_target: GhostTargetConfig,
+    pub ghost3_target: GhostTargetConfig,
+}
+
+/// スキンプロファイルに含めた IR。サーバーの識別子だけで、アカウントの情報は持たない。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkinProfileIr {
+    /// 空文字列は自動選択。
+    pub primary_provider: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]

@@ -18,6 +18,9 @@ pub(crate) use lr2::{
 };
 pub(super) use paths::*;
 pub(crate) use preview::{SkinPreviewStatus, SkinPreviewTarget, SkinPreviewView};
+#[cfg(test)]
+pub(crate) use profiles::SkinProfileGroup;
+pub(crate) use profiles::{SkinProfileAction, SkinProfileSwitch};
 pub(super) use qwilight::*;
 pub(super) use slots::*;
 pub(super) use view::*;

@@ -1,5 +1,8 @@
 use super::*;
 use crate::config::profile_config::SevenToNinePattern;
+use bmz_render::scene::{
+    SKIN_PROFILE_GAUGE, SKIN_PROFILE_IR, SkinProfileIrResult, SkinProfileSwitchSnapshot,
+};
 
 impl WinitApp {
     pub(super) fn apply_skin_mixer_change(&mut self) {
@@ -92,26 +95,134 @@ impl WinitApp {
         &self,
     ) -> Option<Arc<bmz_render::scene::SelectSkinProfilesSnapshot>> {
         self.select_skin_uses_skin_profiles().then(|| {
-            Arc::new(
-                self.selected_play_skin_target()
-                    .skin_profiles(&self.boot.profile_config.skin, &self.boot.app_paths),
-            )
+            let target = self.selected_play_skin_target();
+            let mut snapshot =
+                target.skin_profiles(&self.boot.profile_config.skin, &self.boot.app_paths);
+            snapshot.last_switch = self
+                .select
+                .last_skin_profile_switch
+                .as_ref()
+                .filter(|last| last.target == target && Some(last.index) == snapshot.active)
+                .map(|last| SkinProfileSwitchSnapshot {
+                    changed: last.changed,
+                    ir: last.ir,
+                    elapsed_ms: last.at.elapsed().as_millis().min(i32::MAX as u128) as i32,
+                });
+            Arc::new(snapshot)
         })
     }
 
     /// プレイスキンは曲の開始時に設定を比べて読むので、選曲中は読み直さない。
     pub(super) fn cycle_select_skin_profile(&mut self, direction: i32) -> bool {
-        let target = self.selected_play_skin_target();
-        if !target.cycle_skin_profile(
-            &mut self.boot.profile_config.skin,
-            &self.boot.app_paths,
-            direction,
-        ) {
+        let action = crate::ui::SkinProfileAction::Step(direction);
+        if !self.apply_skin_profile_action(self.selected_play_skin_target(), action) {
             return false;
         }
-        self.boot.profile_config.updated_at = now_unix_seconds();
         self.queue_profile_config_save("skin profile");
         true
+    }
+
+    /// スキンプロファイルの操作。判定・ゲージ・IR を含むプロファイルでは、設定を直接変えたときと
+    /// 同じ更新（記録の読み先、IR の再取得、先読みの破棄）も行う。保存は呼び出し側で行う。
+    pub(in crate::app) fn apply_skin_profile_action(
+        &mut self,
+        target: crate::ui::Lr2SkinTarget,
+        action: crate::ui::SkinProfileAction,
+    ) -> bool {
+        let uses_settings = target.skin_profile_uses_settings(
+            &self.boot.profile_config.skin,
+            &self.boot.app_paths,
+            &action,
+        );
+        if uses_settings && !self.skin_profile_settings_editable() {
+            let text = Localizer::new(self.boot.profile_config.ui.locale());
+            self.show_left_overlay_toast(text.text("toast-skin-profile-select-only"));
+            return false;
+        }
+        if uses_settings {
+            self.sync_selected_play_mode();
+            // START のパネルで選んだ値は、プレイ開始まで選曲側だけにある。
+            let options = self.current_select_play_options();
+            let play = &mut self.boot.profile_config.play;
+            play.gauge = options.gauge;
+            play.gauge_auto_shift = options.gauge_auto_shift;
+            play.bottom_shiftable_gauge = options.bottom_shiftable_gauge;
+            play.target = target_config_from_option(options.target);
+        }
+        let before = ProfileSettingsSnapshot::capture(&self.boot.profile_config);
+        let switches = action.is_switch();
+        let Some(switch) = target.apply_skin_profile_action(
+            &mut self.boot.profile_config,
+            &self.boot.app_paths,
+            action,
+        ) else {
+            return false;
+        };
+        self.boot.profile_config.updated_at = now_unix_seconds();
+        if switches {
+            self.finish_skin_profile_switch(target, &switch);
+        }
+        if uses_settings {
+            self.apply_profile_settings_changes(&before, None);
+        }
+        if switch.changed != 0 {
+            self.invalidate_play_preload();
+        }
+        if let Some(key) = switch.unusable_ir {
+            let ir = &self.boot.profile_config.ir;
+            let name = ir
+                .providers
+                .iter()
+                .find(|entry| entry.provider_key.trim() == key)
+                .and_then(crate::ir::provider_key::configured_provider_display_name)
+                .or((key == "bms-ir").then_some("BMS-IR"))
+                .unwrap_or(&key)
+                .to_owned();
+            let text = Localizer::new(self.boot.profile_config.ui.locale());
+            let mut args = FluentArgs::new();
+            args.set("ir", name);
+            self.show_left_overlay_toast(text.format("toast-skin-profile-ir-unavailable", &args));
+        }
+        true
+    }
+
+    /// 演奏中・開始待ち・IR対戦の選曲中は、判定やゲージをプロファイルで変えない。
+    fn skin_profile_settings_editable(&self) -> bool {
+        matches!(self.view_state(), AppViewState::Select | AppViewState::ModeSelect)
+            && self.play.active_play.is_none()
+            && self.play.pending_play_start.is_none()
+            && self.play.pending_decide.is_none()
+            && self.play.active_course.is_none()
+            && !self.select.ir_battle.active
+    }
+
+    fn finish_skin_profile_switch(
+        &mut self,
+        target: crate::ui::Lr2SkinTarget,
+        switch: &crate::ui::SkinProfileSwitch,
+    ) {
+        // ライバルが続く TARGET の一覧では、固定の目標を選ぶとライバルを外す。
+        if switch.contents & SKIN_PROFILE_GAUGE != 0
+            && self.select_skin_lists_rival_targets()
+            && self.target_list_rivals().1.is_some()
+            && self.boot.profile_config.play.target != TargetOptionConfig::RivalNext
+        {
+            self.boot.profile_config.rival.active_rival.clear();
+        }
+        let snapshot = target.skin_profiles(&self.boot.profile_config.skin, &self.boot.app_paths);
+        self.select.last_skin_profile_switch = snapshot.active.map(|index| LastSkinProfileSwitch {
+            target,
+            index,
+            changed: switch.changed,
+            ir: if switch.unusable_ir.is_some() {
+                SkinProfileIrResult::Unusable
+            } else if switch.contents & SKIN_PROFILE_IR != 0 {
+                SkinProfileIrResult::Applied
+            } else {
+                SkinProfileIrResult::NotIncluded
+            },
+            at: Instant::now(),
+        });
     }
 
     /// 選んでいる行がまとめた行なら、代表を `next` の譜面へ入れ替える。

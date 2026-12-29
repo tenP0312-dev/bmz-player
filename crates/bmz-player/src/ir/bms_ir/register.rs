@@ -180,7 +180,7 @@ pub fn validate_register_password(password: &str) -> Result<(), BmsIrRegisterErr
     Ok(())
 }
 
-fn platform_name() -> &'static str {
+pub(super) fn platform_name() -> &'static str {
     if cfg!(target_os = "windows") {
         "windows"
     } else if cfg!(target_os = "macos") {
@@ -190,7 +190,7 @@ fn platform_name() -> &'static str {
     }
 }
 
-fn is_loopback_host(url: &reqwest::Url) -> bool {
+pub(super) fn is_loopback_host(url: &reqwest::Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };

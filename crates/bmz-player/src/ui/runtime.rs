@@ -220,7 +220,7 @@ impl EguiLayer {
         profile: &ProfileConfig,
         profile_root: &Path,
         login_id: &str,
-        token: &str,
+        password: &str,
     ) -> bool {
         if self.ir_login.busy {
             return false;
@@ -236,14 +236,20 @@ impl EguiLayer {
         };
         let form = self.ir_login.provider_form_mut(index);
         form.email = login_id.to_string();
-        form.password = token.to_string();
+        form.password = password.to_string();
         self.ir_login.start_login(
             index,
             profile_root.to_path_buf(),
             provider.provider.clone(),
             provider.base_url.clone(),
+            Localizer::new(profile.ui.locale()),
         );
         true
+    }
+
+    /// 保存してあるログイン情報が変わったときに、画面の状態を読み直す。
+    pub(crate) fn invalidate_ir_credential_status(&mut self) {
+        self.ir_login.invalidate_credential_status();
     }
 
     /// ログインの実行中か。

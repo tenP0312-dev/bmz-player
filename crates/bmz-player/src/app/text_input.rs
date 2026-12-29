@@ -51,7 +51,7 @@ struct ActiveTextInput {
 }
 
 /// 画面キーボードの表示状態。
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct TextInputRuntime {
     active: Option<ActiveTextInput>,
     analog: AnalogStepper,
@@ -59,14 +59,21 @@ pub(super) struct TextInputRuntime {
     pub(super) search_via_pad: bool,
     /// 設定フォルダの IR フォルダで入れた BMS-IR の ID（ログインするまでメモリだけに置く）。
     pub(super) ir_login_id: String,
-    /// 同じく ゲーム用トークン。ログインを始めたら消す。表示はしない。
-    pub(super) ir_login_token: String,
+    /// 同じく パスワード。ログインを始めたら消す。表示はしない。
+    pub(super) ir_login_password: String,
     /// 設定フォルダからログインを始めて、結果を待っている間 true。
     pub(super) ir_login_pending: bool,
     /// 設定フォルダから新しく登録して、結果を待っている間 true。
     pub(super) ir_register_pending: bool,
     /// 設定フォルダから規約を取りにいって、結果を待っている間 true。
     pub(super) ir_register_terms_pending: bool,
+}
+
+/// パスワードと、入力中の文字は出さない。
+impl std::fmt::Debug for TextInputRuntime {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("TextInputRuntime").field("open", &self.active.is_some()).finish()
+    }
 }
 
 impl TextInputRuntime {

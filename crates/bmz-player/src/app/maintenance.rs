@@ -74,6 +74,7 @@ impl WinitApp {
         self.reconcile_rian_table_identity();
 
         self.poll_pending_table_store();
+        self.tick_ir_token_exchange();
 
         // 完了済み結果を先に反映する。channelはSelect外ではpollしないため、
         // workerがPlay中に完了しても新しい保存・一覧要求はここまで遅延される。
@@ -111,6 +112,25 @@ impl WinitApp {
         self.start_queued_song_scan_if_idle();
         self.tick_provisional_refresh();
         self.start_queued_update_check_if_idle();
+    }
+
+    /// 保存してある BMS-IR のゲーム用トークンを、BMZ 専用の鍵へ引きかえる。
+    /// ここはプレイ中には呼ばれず、通信は別タスクで行うので起動も待たせない。
+    fn tick_ir_token_exchange(&mut self) {
+        if self.viewer_mode
+            || crate::cli::latency_validation_enabled()
+            || self.ui.egui.as_ref().is_some_and(EguiLayer::ir_login_busy)
+        {
+            return;
+        }
+        if self.jobs.ir_token_exchange.tick(
+            &self.boot.profile_config.ir,
+            &self.boot.profile_paths.root_dir,
+            crate::ir::bms_ir::BmsIrClient::new,
+        ) && let Some(egui) = self.ui.egui.as_mut()
+        {
+            egui.invalidate_ir_credential_status();
+        }
     }
 
     pub(super) fn start_queued_song_scan_if_idle(&mut self) {

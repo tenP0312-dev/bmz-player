@@ -28,6 +28,9 @@ pub(super) struct IrLoginUiState {
     pub(super) site: super::ir_site_state::IrSiteSettingsUi,
     /// 実行中のログインタスクが「新しく登録」のとき true。
     registering: bool,
+    /// テスト用。ログインと revoke を偽のサーバーへ送る。
+    #[cfg(test)]
+    test_server: Option<String>,
 }
 
 /// BMS-IR の「新しく登録」の入力と規約の状態。パスワードは保存せず、
@@ -277,7 +280,10 @@ impl IrLoginUiState {
         let result = commit_logout(paths, &next, previous);
         let ok = result.is_ok();
         let message = match result {
-            Ok(_) => {
+            Ok(removed) => {
+                if let Some(removed) = removed {
+                    self.revoke_after_logout(previous, removed);
+                }
                 *profile = next;
                 self.invalidate_credential_status();
                 tr!(text, "profile-ir-logout-success")
@@ -410,6 +416,36 @@ impl IrLoginUiState {
         }
     }
 
+    fn bms_ir_client(&self, base_url: &str) -> anyhow::Result<crate::ir::bms_ir::BmsIrClient> {
+        #[cfg(test)]
+        if let Some(server) = &self.test_server {
+            return crate::ir::bms_ir::BmsIrClient::for_test(server);
+        }
+        crate::ir::bms_ir::BmsIrClient::new(base_url)
+    }
+
+    /// ログアウトした鍵を無効にするよう1回だけ知らせる。待たず、失敗してもログアウトのまま。
+    /// 鍵でない値（ゲーム用トークン）は知らせない。
+    fn revoke_after_logout(&self, previous: &IrProviderConfig, removed: IrStoredCredentials) {
+        if !crate::ir::bms_ir::is_bms_ir_config(previous)
+            || !crate::ir::bms_ir::is_bmz_key(&removed.access_token)
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
+        let client = self.bms_ir_client(&previous.base_url);
+        tokio::spawn(async move {
+            let result = async {
+                client?.revoke_token(&removed.account_id, &removed.access_token).await?;
+                anyhow::Ok(())
+            }
+            .await;
+            if let Err(error) = result {
+                tracing::warn!(%error, "failed to revoke the BMS-IR key; logged out locally");
+            }
+        });
+    }
+
     /// ログインタスクを起動する。
     pub(super) fn start_login(
         &mut self,
@@ -417,12 +453,17 @@ impl IrLoginUiState {
         profile_root: std::path::PathBuf,
         provider: String,
         base_url: String,
+        text: Localizer,
     ) {
-        let Some(form) = self.provider_forms.get(form_index) else {
+        let bms_ir = crate::ir::bms_ir::is_bms_ir_provider(&provider);
+        let client = bms_ir.then(|| self.bms_ir_client(&base_url));
+        let Some(form) = self.provider_forms.get_mut(form_index) else {
             return;
         };
         let email = form.email.clone();
-        let password = form.password.clone();
+        // BMS-IR のパスワードは、送り始めたら入力欄に残さない。
+        let password =
+            if bms_ir { std::mem::take(&mut form.password) } else { form.password.clone() };
         let api_key = form.api_key.clone();
         self.provider_forms[form_index].api_key.clear();
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -438,8 +479,8 @@ impl IrLoginUiState {
                     crate::ir::bokutachi::BokutachiClient::new(&base_url)?
                         .validate_key(&api_key)
                         .await?
-                } else if crate::ir::bms_ir::is_bms_ir_provider(&provider) {
-                    crate::ir::bms_ir::BmsIrClient::new(&base_url)?.login(&email, &password).await?
+                } else if let Some(client) = client {
+                    client?.issue_token(&email, &password).await?
                 } else if crate::ir::rian_ir::is_rian_ir_provider(&provider) {
                     crate::ir::rian_ir::RianIrClient::new(&base_url)?
                         .login(&email, &password)
@@ -464,9 +505,24 @@ impl IrLoginUiState {
                 })
             }
             .await
-            .map_err(|error| format!("{error:#}"));
+            .map_err(|error| login_failure_text(text, &error));
             let _ = sender.send(outcome);
         });
+    }
+}
+
+/// ログインの失敗の表示。BMS-IR の失敗は言語ごとの文にする。
+fn login_failure_text(text: Localizer, error: &anyhow::Error) -> String {
+    let Some(known) = error.downcast_ref::<crate::ir::bms_ir::BmsIrTokenError>() else {
+        return format!("{error:#}");
+    };
+    match known.retry_after_minutes() {
+        Some(minutes) => {
+            let mut args = FluentArgs::new();
+            args.set("minutes", minutes);
+            text.format(known.message_key(), &args)
+        }
+        None => text.text(known.message_key()),
     }
 }
 
@@ -664,38 +720,34 @@ async fn register_and_login(
 ) -> anyhow::Result<IrLoginOutcome> {
     let origin = credential_origin(&target.base_url)?;
     let registration = client.register(name, &password, terms_version).await?;
-    drop(password);
     let player_id = registration.player_id.to_string();
-    // 登録できたら、そのままログインして確かめる。確認に失敗しても
-    // トークンは応答にしか出ないので、登録の結果を保存する。
-    let tokens = match client.login(&player_id, &registration.game_token).await {
-        Ok(tokens) => tokens,
+    // 登録できたら、そのまま鍵を受け取る。受け取れなくても、登録の応答の
+    // トークンは残らないと二度と出ないので保存する（後で引きかえる）。
+    let tokens = client.issue_token(&player_id, &password).await;
+    drop(password);
+    let access_token = match tokens {
+        Ok(tokens) => tokens.access_token,
         Err(error) => {
-            tracing::warn!(%error, "BMS-IR login right after register failed; saving the registered token");
-            crate::ir::types::IrAuthTokens {
-                provider_key: crate::ir::bms_ir::BMS_IR_PROVIDER.to_string(),
-                access_token: registration.game_token.clone(),
-                refresh_token: String::new(),
-                expires_at: None,
-                player: crate::ir::types::IrPlayerInfo {
-                    id: player_id,
-                    email: None,
-                    display_name: None,
-                },
-            }
+            tracing::warn!(%error, "no BMZ key right after register; saving the registered token");
+            crate::ir::token_exchange::mark_tried(
+                &target.base_url,
+                &player_id,
+                &registration.game_token,
+            );
+            registration.game_token
         }
     };
     Ok(IrLoginOutcome {
         target,
         profile_root,
         credentials: IrStoredCredentials {
-            provider: tokens.provider_key,
+            provider: crate::ir::bms_ir::BMS_IR_PROVIDER.to_string(),
             origin,
-            account_id: tokens.player.id,
+            account_id: player_id,
             display_name: registration.player_name,
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
-            expires_at: tokens.expires_at,
+            access_token,
+            refresh_token: String::new(),
+            expires_at: None,
         },
     })
 }
@@ -923,6 +975,209 @@ mod tests {
         files
     }
 
+    fn body_of(request: &str) -> serde_json::Value {
+        serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+    }
+
+    fn assert_password_not_written(root: &Path) {
+        for file in files_under(root) {
+            let bytes = std::fs::read(&file).unwrap();
+            assert!(
+                !bytes.windows(TEST_PASSWORD.len()).any(|w| w == TEST_PASSWORD.as_bytes()),
+                "the password must not be written to {file:?}"
+            );
+        }
+    }
+
+    /// このスレッドのログを集める。
+    #[derive(Clone, Default)]
+    struct CapturedLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for CapturedLog {
+        fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buffer);
+            Ok(buffer.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl CapturedLog {
+        fn start(&self) -> tracing::subscriber::DefaultGuard {
+            let writer = self.clone();
+            tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_max_level(tracing::Level::TRACE)
+                    .with_writer(move || writer.clone())
+                    .finish(),
+            )
+        }
+
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    /// BMS-IR のログイン欄に ID とパスワードを入れて、偽のサーバーへ送る。
+    fn login_with_fake_server(
+        state: &mut IrLoginUiState,
+        paths: &ProfilePaths,
+        base_url: &str,
+        text: Localizer,
+    ) {
+        let entry = IrProviderConfig::bms_ir();
+        state.test_server = Some(base_url.to_string());
+        let form = state.provider_form_mut(0);
+        form.email = "777".into();
+        form.password = TEST_PASSWORD.into();
+        state.start_login(0, paths.root_dir.clone(), entry.provider, entry.base_url, text);
+        assert!(
+            state.provider_form_mut(0).password.is_empty(),
+            "the password leaves memory when sending starts"
+        );
+    }
+
+    fn stored_token(paths: &ProfilePaths) -> Option<String> {
+        let base = IrProviderConfig::bms_ir().base_url;
+        load_credentials(&paths.root_dir, crate::ir::bms_ir::BMS_IR_PROVIDER, &base)
+            .unwrap()
+            .map(|credentials| credentials.access_token)
+    }
+
+    #[tokio::test]
+    async fn login_saves_only_the_key_and_logout_revokes_it_once() {
+        use crate::ir::bms_ir::test_server::{Reply, spawn_server};
+        let log = CapturedLog::default();
+        let _guard = log.start();
+        for (status, body) in [
+            ("200 OK", r#"{"ok":true}"#),
+            ("401 Unauthorized", r#"{"error":"invalid_credentials"}"#),
+            ("503 Service Unavailable", r#"{"error":"db_busy"}"#),
+        ] {
+            let (base_url, requests) = spawn_server(vec![
+                Reply {
+                    status: "200 OK",
+                    headers: &[],
+                    body: r#"{"ok":true,"player_id":777,"player_name":"Taro","game_token":"bmzk1_secretkey"}"#,
+                },
+                Reply { status, headers: &[], body },
+            ]);
+            let data = ProfileTestDir::new();
+            let mut boot = data.boot();
+            let paths = &boot.profile_paths;
+            let profile = &mut boot.profile_config;
+            let text = Localizer::new(crate::i18n::AppLocale::En);
+            let mut state = IrLoginUiState::default();
+            login_with_fake_server(&mut state, paths, &base_url, text);
+            assert!(finish(&mut state, profile, paths, text).await);
+            assert_eq!(stored_token(paths).as_deref(), Some("bmzk1_secretkey"));
+            assert_eq!(profile.ir.providers[0].account_display_name, "Taro");
+            assert_password_not_written(&paths.root_dir);
+            requests.recv().unwrap();
+
+            let entry = IrProviderConfig::bms_ir();
+            state.pending_logout =
+                Some((0, IrProviderUiTarget::new(entry.provider, entry.base_url)));
+            assert!(state.poll(profile, paths, text, || {}), "logout does not wait: {status}");
+            assert_eq!(stored_token(paths), None, "{status}");
+            assert!(profile.ir.providers[0].account_id.is_empty());
+            let mut revoke = None;
+            for _ in 0..500 {
+                revoke = requests.try_recv().ok();
+                if revoke.is_some() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let revoke = revoke.expect("the key is revoked");
+            assert!(revoke.starts_with("POST /api/bmz-player/v1/token/revoke "));
+            assert_eq!(body_of(&revoke)["game_token"], "bmzk1_secretkey");
+            // 失敗の記録まで進める。
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let log = log.text();
+        assert!(log.contains("failed to revoke"), "the log is captured: {log}");
+        assert!(!log.contains(TEST_PASSWORD), "{log}");
+        assert!(!log.contains("bmzk1_secretkey"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn login_failures_show_their_own_text_and_save_nothing() {
+        use crate::ir::bms_ir::test_server::{Reply, spawn_server};
+        let text = Localizer::new(crate::i18n::AppLocale::En);
+        let log = CapturedLog::default();
+        let _guard = log.start();
+        for (status, body, expected) in [
+            ("401 Unauthorized", r#"{"error":"invalid_credentials"}"#, "Wrong ID or password"),
+            ("404 Not Found", r#"{"error":"unknown_endpoint"}"#, "not available"),
+            ("429 Too Many Requests", r#"{"error":"rate_limited","retry_after":61}"#, "2"),
+            ("503 Service Unavailable", r#"{"error":"db_busy"}"#, "busy"),
+        ] {
+            let (base_url, _requests) = spawn_server(vec![Reply { status, headers: &[], body }]);
+            let data = ProfileTestDir::new();
+            let mut boot = data.boot();
+            let paths = &boot.profile_paths;
+            let profile = &mut boot.profile_config;
+            let mut state = IrLoginUiState::default();
+            login_with_fake_server(&mut state, paths, &base_url, text);
+            assert!(!finish(&mut state, profile, paths, text).await);
+            let message = state.message.as_ref().unwrap();
+            assert!(!message.ok);
+            assert!(message.text.contains(expected), "{status}: {}", message.text);
+            assert!(!message.text.contains(TEST_PASSWORD));
+            assert!(profile.ir.providers[0].account_id.is_empty());
+            assert_eq!(stored_token(paths), None, "{status}");
+            assert_password_not_written(&paths.root_dir);
+        }
+        // 通信失敗。受け付けてすぐ閉じる。
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || drop(listener.accept()));
+        let data = ProfileTestDir::new();
+        let mut boot = data.boot();
+        let paths = &boot.profile_paths;
+        let profile = &mut boot.profile_config;
+        let mut state = IrLoginUiState::default();
+        login_with_fake_server(&mut state, paths, &base_url, text);
+        assert!(!finish(&mut state, profile, paths, text).await);
+        assert!(state.message.as_ref().unwrap().text.contains("Could not reach"));
+        assert_eq!(stored_token(paths), None);
+        assert!(!log.text().contains(TEST_PASSWORD));
+    }
+
+    #[tokio::test]
+    async fn a_register_without_the_token_endpoint_keeps_the_registered_token() {
+        use crate::ir::bms_ir::test_server::{Reply, spawn_server};
+        let (base_url, _requests) = spawn_server(vec![
+            Reply {
+                status: "201 Created",
+                headers: &[],
+                body: r#"{"ok":true,"player_id":778,"player_name":"Taro","game_token":"tok-only-once"}"#,
+            },
+            Reply {
+                status: "404 Not Found",
+                headers: &[],
+                body: r#"{"error":"unknown_endpoint"}"#,
+            },
+        ]);
+        let log = CapturedLog::default();
+        let _guard = log.start();
+        let data = ProfileTestDir::new();
+        let mut boot = data.boot();
+        let paths = &boot.profile_paths;
+        let profile = &mut boot.profile_config;
+        let text = Localizer::new(crate::i18n::AppLocale::En);
+        let mut state = ready_register();
+        assert!(start_with_fake_server(&mut state, paths, &base_url, text));
+        assert!(finish(&mut state, profile, paths, text).await);
+        assert_eq!(stored_token(paths).as_deref(), Some("tok-only-once"));
+        assert_password_not_written(&paths.root_dir);
+        let log = log.text();
+        assert!(!log.contains(TEST_PASSWORD) && !log.contains("tok-only-once"), "{log}");
+    }
+
     #[tokio::test]
     async fn register_saves_the_token_logs_in_and_stays_logged_in_until_logout() {
         use crate::ir::bms_ir::test_server::{Reply, spawn_server};
@@ -932,7 +1187,11 @@ mod tests {
                 headers: &[],
                 body: r#"{"ok":true,"player_id":777,"player_name":"Taro","game_token":"tok-test"}"#,
             },
-            Reply { status: "200 OK", headers: &[], body: r#"{"ok":true,"player_id":777}"# },
+            Reply {
+                status: "200 OK",
+                headers: &[],
+                body: r#"{"ok":true,"player_id":777,"game_token":"bmzk1_registered"}"#,
+            },
         ]);
         let data = ProfileTestDir::new();
         let mut boot = data.boot();
@@ -949,15 +1208,14 @@ mod tests {
         assert!(state.register.confirm.is_empty());
         assert!(finish(&mut state, profile, paths, text).await);
 
-        // 登録の次に、同じトークンでそのままログインしている。
+        // 登録の次に、同じパスワードで鍵を受け取っている。
         let register_request = requests.recv().unwrap();
         assert!(register_request.starts_with("POST /api/bmz-player/v1/register "));
-        let login_request = requests.recv().unwrap();
-        assert!(login_request.starts_with("POST /api/bmz-player/v1/login "));
-        let login_json: serde_json::Value =
-            serde_json::from_str(login_request.split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert_eq!(login_json["player_id"], 777);
-        assert!(login_json["game_token"] == "tok-test");
+        let token_request = requests.recv().unwrap();
+        assert!(token_request.starts_with("POST /api/bmz-player/v1/token "));
+        let token_json = body_of(&token_request);
+        assert_eq!(token_json["player_id"], 777);
+        assert_eq!(token_json["password"], TEST_PASSWORD);
 
         // ログインの状態になり、入力は消えている。
         let message = state.message.as_ref().unwrap();
@@ -973,21 +1231,14 @@ mod tests {
         let provider = crate::ir::bms_ir::BMS_IR_PROVIDER;
         let saved = load_credentials(&paths.root_dir, provider, &base).unwrap().unwrap();
         assert_eq!(saved.account_id, "777");
-        assert!(saved.access_token == "tok-test");
+        assert!(saved.access_token == "bmzk1_registered");
         let reloaded = load_profile_config(&paths.profile_toml).unwrap();
         assert_eq!(reloaded.ir, profile.ir);
         let store = reloaded.ir.credential_store;
         let mut fresh = IrLoginUiState::default();
         assert!(fresh.is_signed_in(0, &paths.root_dir, provider, &base, store));
 
-        // パスワードはどのファイルにも残らない。
-        for file in files_under(&paths.root_dir) {
-            let bytes = std::fs::read(&file).unwrap();
-            assert!(
-                !bytes.windows(TEST_PASSWORD.len()).any(|w| w == TEST_PASSWORD.as_bytes()),
-                "the password must not be written to {file:?}"
-            );
-        }
+        assert_password_not_written(&paths.root_dir);
 
         // ログアウトで初めて外れる。
         state.pending_logout =

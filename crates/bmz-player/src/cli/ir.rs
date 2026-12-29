@@ -31,6 +31,11 @@ pub(super) fn parse_ir_command(rest: &[String]) -> Result<Command> {
             } else {
                 email.ok_or_else(|| anyhow::anyhow!("ir login requires --id <ID>"))?
             };
+            // BMS-IR のパスワードは、履歴やプロセス一覧に残る引数では受け取らない。
+            anyhow::ensure!(
+                password.is_none() || !crate::ir::bms_ir::is_bms_ir_provider(&provider),
+                "ir login does not take the BMS-IR password as an argument; it is prompted"
+            );
             Ok(Command::Ir(IrCommand::Login { email, password, base_url, provider }))
         }
         Some("register") => {

@@ -470,8 +470,8 @@ pub fn ir_folder_items(
     let provider =
         profile.ir.providers.iter().find(|provider| crate::ir::bms_ir::is_bms_ir_config(provider));
     if let Some(provider) = provider {
-        // Login: the id and the game token are typed with the on-screen keyboard.
-        // The token is never shown, only whether one is typed.
+        // Login: the id and the password are typed with the on-screen keyboard.
+        // The password is never shown, only whether one is typed.
         let signed_in = !provider.provider_key.is_empty() && !provider.account_id.is_empty();
         let account = profile.ir.bms_ir_account_name().unwrap_or_default();
         if signed_in && !extras.ir_login_rejected {
@@ -494,10 +494,10 @@ pub fn ir_folder_items(
             ));
             items.push(text_row(
                 text,
-                SettingsActionKind::IrSetToken,
-                "profile-ir-game-token",
-                "settings-ir-game-token-help",
-                if extras.ir_token_typed { "********".to_string() } else { String::new() },
+                SettingsActionKind::IrSetPassword,
+                "profile-ir-password",
+                "settings-ir-password-help",
+                if extras.ir_password_typed { "********".to_string() } else { String::new() },
             ));
             items.push(text_row(
                 text,
@@ -980,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn text_rows_show_values_and_never_the_token() {
+    fn text_rows_show_values_and_never_the_password() {
         let (app, mut profile) = configs();
         profile.ir.providers.push(crate::config::profile_config::IrProviderConfig::bms_ir());
         let mut extras = SettingsFolderExtras::EMPTY;
@@ -997,7 +997,7 @@ mod tests {
             rows(&extras, &profile),
             vec![
                 (SettingsActionKind::IrSetId, "-".to_string()),
-                (SettingsActionKind::IrSetToken, "-".to_string()),
+                (SettingsActionKind::IrSetPassword, "-".to_string()),
                 (SettingsActionKind::IrLogin, "-".to_string()),
                 (SettingsActionKind::IrRegName, "-".to_string()),
                 (SettingsActionKind::IrRegPassword, "-".to_string()),
@@ -1009,10 +1009,10 @@ mod tests {
             "nothing typed yet"
         );
         extras.ir_login_id = "player".into();
-        extras.ir_token_typed = true;
+        extras.ir_password_typed = true;
         let typed = rows(&extras, &profile);
         assert_eq!(typed[0].1, "player");
-        assert_eq!(typed[1].1, "********", "only that a token is typed, never its value");
+        assert_eq!(typed[1].1, "********", "only that a password is typed, never its value");
 
         profile.ir.providers[0].provider_key = "bms-ir".into();
         profile.ir.providers[0].account_id = "42".into();
@@ -1028,7 +1028,7 @@ mod tests {
             rejected.iter().map(|row| row.0).collect::<Vec<_>>(),
             [
                 SettingsActionKind::IrSetId,
-                SettingsActionKind::IrSetToken,
+                SettingsActionKind::IrSetPassword,
                 SettingsActionKind::IrLogin
             ]
         );

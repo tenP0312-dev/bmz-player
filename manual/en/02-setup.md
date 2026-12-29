@@ -151,7 +151,7 @@ While you are not logged in to BMS-IR, "Connect to IR" appears at the bottom rig
 
 Settings → **IR** has three tabs: **Account**, **In game** and **Sending & sync**. The IR service is BMS-IR.
 
-If you already have an account, enter your ID and game token on the **Account** tab and press **Log in**.
+If you already have an account, enter your ID and password on the **Account** tab and press **Log in**. The password is the same as on the website, and the game does not save it.
 
 If you do not have an account, you can register one in the game and log in right away.
 
@@ -162,11 +162,11 @@ If you do not have an account, you can register one in the game and log in right
 
 When the registration succeeds you are logged in right away and stay logged in, even after restarting, until you log out. The password is not saved in the game, so type it again for each registration.
 
-If the registration fails, the reason is shown. When there are too many registrations, you see "Please wait (N more minutes)". Try again after that time. The game saves the game token itself, so you do not need to issue one on the web.
+If the registration fails, the reason is shown. When there are too many registrations, you see "Please wait (N more minutes)". Try again after that time.
 
 From the command line, `bmz-player ir register --name NAME` registers an account. The password is typed twice in the terminal, never as an argument.
 
-Once you are logged in, scores from later plays are sent automatically. When "Please log in again." appears, enter your ID and game token again.
+Once you are logged in, scores from later plays are sent automatically. When "Please log in again." appears, enter your ID and password again.
 
 - **In game**: the site settings for what is shown in the game. "Follow site settings", folders, rival folder contents, LAMP recommend and which clients count in rankings.
 - **Sending & sync**: when to send scores, fetching ranks after sending, rival notices, the last time a score was sent and bulk score operations.

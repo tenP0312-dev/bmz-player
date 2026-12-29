@@ -16,7 +16,6 @@ const PROFILE_NAME_MAX_CHARS: usize = 32;
 const PATH_MAX_CHARS: usize = 512;
 const URL_MAX_CHARS: usize = 512;
 const IR_ID_MAX_CHARS: usize = 128;
-const IR_TOKEN_MAX_CHARS: usize = 256;
 
 /// Why a typed value was refused. Each one has its own toast.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,21 +81,16 @@ pub(super) fn settings_text_spec(
             .with_initial_text(initial)
             .with_max_chars(IR_ID_MAX_CHARS)
             .without_space(),
-        // The game token is a password: the typed characters are hidden.
-        SettingsActionKind::IrSetToken => SoftKeyboardFieldSpec::ascii(label)
-            .masked()
-            .with_max_chars(IR_TOKEN_MAX_CHARS)
-            .without_space(),
         // The BMS-IR player name can hold any character, so every page is offered.
         SettingsActionKind::IrRegName => SoftKeyboardFieldSpec::text(label)
             .with_initial_text(initial)
             .with_max_chars(crate::ir::bms_ir::REGISTER_NAME_MAX_CHARS),
         // Passwords are hidden and never put back into the field.
-        SettingsActionKind::IrRegPassword | SettingsActionKind::IrRegConfirm => {
-            SoftKeyboardFieldSpec::text(label)
-                .masked()
-                .with_max_chars(crate::ir::bms_ir::REGISTER_PASSWORD_MAX_CHARS)
-        }
+        SettingsActionKind::IrSetPassword
+        | SettingsActionKind::IrRegPassword
+        | SettingsActionKind::IrRegConfirm => SoftKeyboardFieldSpec::text(label)
+            .masked()
+            .with_max_chars(crate::ir::bms_ir::REGISTER_PASSWORD_MAX_CHARS),
         _ => SoftKeyboardFieldSpec::text(label),
     }
 }
@@ -200,7 +194,7 @@ impl WinitApp {
             }
             SettingsActionKind::IrRegPassword => ("profile-ir-register-password", String::new()),
             SettingsActionKind::IrRegConfirm => ("profile-ir-register-confirm", String::new()),
-            _ => ("profile-ir-game-token", String::new()),
+            _ => ("profile-ir-password", String::new()),
         };
         let request = TextInputRequest {
             spec: settings_text_spec(kind, text.text(label_key), initial),
@@ -218,7 +212,7 @@ impl WinitApp {
             SettingsActionKind::SongRootAdd => self.commit_song_root(typed),
             SettingsActionKind::TableAdd => self.commit_table_url(typed),
             SettingsActionKind::IrSetId => self.commit_ir_login_id(typed),
-            SettingsActionKind::IrSetToken => self.commit_ir_login_token(typed),
+            SettingsActionKind::IrSetPassword => self.commit_ir_login_password(typed),
             SettingsActionKind::IrRegName
             | SettingsActionKind::IrRegPassword
             | SettingsActionKind::IrRegConfirm => self.commit_ir_register_field(kind, typed),
@@ -319,12 +313,15 @@ impl WinitApp {
         Ok(None)
     }
 
-    fn commit_ir_login_token(&mut self, typed: &str) -> Result<Option<&'static str>, TextRowError> {
-        let token = typed.trim();
-        if token.is_empty() {
+    fn commit_ir_login_password(
+        &mut self,
+        typed: &str,
+    ) -> Result<Option<&'static str>, TextRowError> {
+        // 前後の空白もパスワードの一部なので、削らない。
+        if typed.is_empty() {
             return Err(TextRowError::Empty);
         }
-        self.ui.text_input.ir_login_token = token.to_string();
+        self.ui.text_input.ir_login_password = typed.to_string();
         Ok(None)
     }
 
@@ -463,23 +460,23 @@ impl WinitApp {
         }
     }
 
-    /// Logs in to BMS-IR with the typed id and token. The token is dropped from memory
+    /// Logs in to BMS-IR with the typed id and password. The password is dropped from memory
     /// as soon as the request starts, and the result is shown by `poll_settings_ir_login`.
     pub(super) fn start_settings_ir_login(&mut self) {
         let text = Localizer::new(self.boot.profile_config.ui.locale());
         let runtime = &mut self.ui.text_input;
-        if runtime.ir_login_id.is_empty() || runtime.ir_login_token.is_empty() {
+        if runtime.ir_login_id.is_empty() || runtime.ir_login_password.is_empty() {
             self.show_left_overlay_toast(text.text("toast-settings-ir-input-missing"));
             return;
         }
-        let token = std::mem::take(&mut runtime.ir_login_token);
+        let password = std::mem::take(&mut runtime.ir_login_password);
         let login_id = runtime.ir_login_id.clone();
         let started = self.ui.egui.as_mut().is_some_and(|egui| {
             egui.start_settings_ir_login(
                 &self.boot.profile_config,
                 &self.boot.profile_paths.root_dir,
                 &login_id,
-                &token,
+                &password,
             )
         });
         if started {
@@ -592,11 +589,14 @@ mod tests {
 
     #[test]
     fn keyboards_match_each_field() {
-        let token =
-            settings_text_spec(SettingsActionKind::IrSetToken, "token".into(), "ignored".into());
-        assert!(token.masked, "the game token is shown as mask characters");
-        assert!(token.initial_text.is_empty(), "a typed token is never put back in the field");
-        assert!(!token.allow_space);
+        let password = settings_text_spec(
+            SettingsActionKind::IrSetPassword,
+            "password".into(),
+            "ignored".into(),
+        );
+        assert!(password.masked, "the password is shown as mask characters");
+        assert!(password.initial_text.is_empty(), "a typed password is never put back");
+        assert!(password.allow_space, "a password can hold spaces");
 
         let url = settings_text_spec(SettingsActionKind::TableAdd, "url".into(), String::new());
         assert_eq!(url.initial_text, "https://");
@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn only_text_rows_open_the_keyboard() {
         use SettingsActionKind::*;
-        for kind in [ProfileCreate, ProfileRename, SongRootAdd, TableAdd, IrSetId, IrSetToken] {
+        for kind in [ProfileCreate, ProfileRename, SongRootAdd, TableAdd, IrSetId, IrSetPassword] {
             assert!(kind.is_text_input(), "{kind:?}");
         }
         for kind in [IrLogin, LibraryRescan, FetchEnabledTables, GamepadSwap] {

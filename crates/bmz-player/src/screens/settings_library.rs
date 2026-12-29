@@ -784,16 +784,16 @@ mod tests {
         let keys: Vec<&str> = row.choices.iter().map(|c| c.key.as_str()).collect();
         assert_eq!(
             keys,
-            ["beatoraja", "lr2oraja", "dx", "lr2"],
+            ["beatoraja", "lr2oraja", "nantoka-mania", "lr2"],
             "plugins are chosen in the plugin mode"
         );
         assert_eq!(row.value_text(), "beatoraja");
 
         // 最後に選んだプラグインがあっても、判定の行は内蔵ルールを指す。
         profile.play.judge_plugin = Some("osu".into());
-        profile.play.rule_mode = bmz_gameplay::rule::RuleMode::Dx;
+        profile.play.rule_mode = bmz_gameplay::rule::RuleMode::NantokaMania;
         let row = judge_row(&profile);
-        assert_eq!(row.value_text(), "DX");
+        assert_eq!(row.value_text(), "ナントカマニア");
         assert_eq!(row.current, 2);
     }
 

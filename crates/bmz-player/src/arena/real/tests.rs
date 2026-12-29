@@ -121,6 +121,7 @@ fn rule_modes_map_to_the_arena_rulesets() {
     assert_eq!(ruleset_profile(RuleMode::Lr2Oraja), Some(RulesetProfile::Lr2));
     assert_eq!(ruleset_profile(RuleMode::Beatoraja), Some(RulesetProfile::Oraja));
     assert_eq!(ruleset_profile(RuleMode::Dx), None);
+    assert_eq!(ruleset_profile(RuleMode::NantokaMania), None);
 }
 
 #[tokio::test(flavor = "current_thread")]

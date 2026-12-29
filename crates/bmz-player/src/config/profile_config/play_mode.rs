@@ -482,6 +482,49 @@ mod tests {
     }
 
     #[test]
+    fn saved_dx_settings_load_as_nantoka_mania_without_duplicates() {
+        use crate::config::profile_config::AdditionalRule;
+
+        let mut profile = ProfileConfig::new_default("test", "Test", 1);
+        profile.normalize_play_mode_configs();
+        let mut saved = toml::Value::try_from(&profile).unwrap();
+        let list = |names: &[&str]| {
+            toml::Value::Array(names.iter().map(|&name| toml::Value::String(name.into())).collect())
+        };
+        let play = saved["play"].as_table_mut().unwrap();
+        play.insert("rule_mode".into(), "Dx".into());
+        play.insert("ir_judge_rule".into(), "Dx".into());
+        play.insert(
+            "additional_rules".into(),
+            list(&["Dx", "Beatoraja", "NantokaMania", "Dx", "plugin:osu"]),
+        );
+        for (_, slot) in saved["source_options"].as_table_mut().unwrap().iter_mut() {
+            let slot = slot.as_table_mut().unwrap();
+            slot.insert("rule_mode".into(), "Dx".into());
+            slot.insert("additional_rules".into(), list(&["Dx", "NantokaMania"]));
+        }
+        let mut profile: ProfileConfig = saved.try_into().unwrap();
+
+        assert_eq!(profile.play.rule_mode, RuleMode::NantokaMania);
+        assert_eq!(profile.play.ir_judge_rule, Some(RuleMode::NantokaMania));
+        assert_eq!(
+            profile.play.additional_rules,
+            [
+                AdditionalRule::Builtin(RuleMode::NantokaMania),
+                AdditionalRule::Builtin(RuleMode::Beatoraja),
+                AdditionalRule::Plugin { id: "osu".into(), gauge_kind: None },
+            ]
+        );
+        profile.normalize_play_mode_configs();
+        for mode in PLAY_MODE_CONFIG_MODES {
+            assert_eq!(profile.source_options_for(mode).rule_mode, RuleMode::NantokaMania);
+            assert!(profile.additional_rules_for(mode).iter().eq([RuleMode::NantokaMania]));
+        }
+        let written = toml::to_string(&profile).unwrap();
+        assert!(!written.contains("\"Dx\""), "{written}");
+    }
+
+    #[test]
     fn copying_manual_choices_preserves_primary_rules_and_masked_checks() {
         let mut p = ProfileConfig::new_default("test", "Test", 1);
         p.normalize_play_mode_configs();

@@ -783,7 +783,14 @@ mod tests {
             parse_judge_selection("LR2oraja").unwrap(),
             JudgeSelection::Builtin(RuleMode::Lr2Oraja)
         );
-        assert_eq!(parse_judge_selection("dx").unwrap(), JudgeSelection::Builtin(RuleMode::Dx));
+        // `dx` は、ナントカマニアの別名。
+        for value in ["nantoka-mania", "NantokaMania", "dx", "DX"] {
+            assert_eq!(
+                parse_judge_selection(value).unwrap(),
+                JudgeSelection::Builtin(RuleMode::NantokaMania),
+                "{value}"
+            );
+        }
         assert_eq!(
             parse_judge_selection("plugin:osu").unwrap(),
             JudgeSelection::Plugin("osu".into())

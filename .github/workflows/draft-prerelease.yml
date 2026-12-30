@@ -1,0 +1,56 @@
+# Release Apps の「公開しないビルド」でできたファイルを、下書きのプレリリースへ移す。
+# 公開は、下書きを確かめてから手で行う。
+name: Draft Prerelease
+
+'on':
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Release Apps run that built the files
+        required: true
+        type: string
+      tag:
+        description: New release tag (vX.Y.Z-suffix)
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Create a draft from the portable and macOS files
+        run: |
+          set -euo pipefail
+          [[ "${RUN_ID}" =~ ^[0-9]+$ ]]
+          [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "release ${TAG} already exists" >&2
+            exit 1
+          fi
+          version="${TAG%%-*}"
+          gh run download "${RUN_ID}" --dir in \
+            --name release-windows-x64 --name release-macos-arm64 --name release-macos-x64
+          mkdir out
+          for suffix in windows-x64-portable.zip macos-arm64.app.zip macos-x64.app.zip; do
+            mapfile -t found < <(find in -type f -name "bmz-player-${version}-${suffix}")
+            [[ "${#found[@]}" == 1 ]]
+            unzip -tq "${found[0]}"
+            mv "${found[0]}" "out/bmz-player-${TAG}-${suffix}"
+          done
+          for provenance in $(find in -type f -name '*-provenance.txt'); do
+            mv "${provenance}" out/
+          done
+          (cd out && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -l)
+          # The built commit: the run may have been given a ref other than its own head.
+          commit="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}" --jq .head_sha)"
+          gh release create "${TAG}" out/* --draft --prerelease --target "${commit}" --title "${TAG}" --notes "draft"

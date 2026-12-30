@@ -144,7 +144,7 @@ pub(crate) use skin_panel::{
     lr2_skin_item_choices, lr2_skin_items,
 };
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
 pub(crate) use skin_panel::SkinProfileGroup;
 
 mod arena_panel;

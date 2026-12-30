@@ -27,4 +27,6 @@ mod session_mode;
 #[path = "select/settings_controls.rs"]
 mod settings_controls;
 #[path = "select/skin_profiles.rs"]
+// macOSのイベントループはメインスレッド専用で、テストのスレッドからは作れない。
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 mod skin_profiles;

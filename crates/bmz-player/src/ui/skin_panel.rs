@@ -18,7 +18,7 @@ pub(crate) use lr2::{
 };
 pub(super) use paths::*;
 pub(crate) use preview::{SkinPreviewStatus, SkinPreviewTarget, SkinPreviewView};
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
 pub(crate) use profiles::SkinProfileGroup;
 pub(crate) use profiles::{SkinProfileAction, SkinProfileSwitch};
 pub(super) use qwilight::*;

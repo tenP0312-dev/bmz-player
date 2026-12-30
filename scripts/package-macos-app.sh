@@ -487,6 +487,7 @@ main() {
   version="$(cargo_version)"
   [[ -n "${version}" ]] || die "failed to read workspace version"
   [[ -f "${root}/data/skins/default/select.json" ]] || die "missing bundled default skin"
+  [[ -f "${root}/data/skins/Tsubaki/play7.luaskin" ]] || die "missing bundled Tsubaki skin"
   [[ -f "${root}/data/skins/Rmz-skin/play7main.luaskin" ]] || \
     die "missing Rmz-skin contents; run: git submodule update --init --recursive data/skins/Rmz-skin"
   [[ -f "${root}/data/skins/mz-select/music_select.luaskin" ]] || \
@@ -514,6 +515,7 @@ main() {
   chmod 755 "${macos_dir}/bmz-player"
 
   copy_dir "${root}/data/skins/default" "${resources_dir}/skins/default"
+  copy_dir "${root}/data/skins/Tsubaki" "${resources_dir}/skins/Tsubaki"
   copy_dir "${root}/data/skins/Rmz-skin" "${resources_dir}/skins/Rmz-skin"
   copy_dir "${root}/data/skins/mz-select" "${resources_dir}/skins/mz-select"
   copy_dir "${root}/data/skins/Luxez-Flat" "${resources_dir}/skins/Luxez-Flat"

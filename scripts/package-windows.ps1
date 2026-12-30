@@ -400,6 +400,7 @@ $version = Get-CargoVersion $repoRoot
 $issPath = Join-Path $repoRoot "installer\inno\bmz-player.iss"
 Sync-InnoAppVersion $issPath $version
 $defaultSkin = Join-Path $repoRoot "data\skins\default\select.json"
+$tsubakiSkin = Join-Path $repoRoot "data\skins\Tsubaki\play7.luaskin"
 $rmzSkin = Join-Path $repoRoot "data\skins\Rmz-skin\play7main.luaskin"
 $mzSelectSkin = Join-Path $repoRoot "data\skins\mz-select\music_select.luaskin"
 $luxezFlatSkin = Join-Path $repoRoot "data\skins\Luxez-Flat\music_select.luaskin"
@@ -408,6 +409,7 @@ $notoCjkFont = Join-Path $repoRoot "data\fonts\noto-cjk\NotoSansCJK-Regular.ttc"
 $notoCjkLicense = Join-Path $repoRoot "data\fonts\noto-cjk\LICENSE"
 $appIcon = Join-Path $repoRoot "assets\app-icon\bmz-player.ico"
 Require-File $defaultSkin
+Require-File $tsubakiSkin
 Require-File $rmzSkin
 Require-File $mzSelectSkin
 Require-File $luxezFlatSkin
@@ -434,6 +436,7 @@ Copy-RequiredFile $binary (Join-Path $stageDir "bmz-player.exe")
 $updaterRelative = if ($UpdaterLayout -eq "legacy") { "bmz-updater.exe" } else { "updater\bmz-updater.exe" }
 Copy-RequiredFile (Join-Path (Split-Path -Parent $binary) "bmz-updater.exe") (Join-Path $stageDir $updaterRelative)
 Copy-DirectoryMirror (Join-Path $repoRoot "data\skins\default") (Join-Path $resourcesDir "skins\default")
+Copy-DirectoryMirror (Join-Path $repoRoot "data\skins\Tsubaki") (Join-Path $resourcesDir "skins\Tsubaki")
 Copy-DirectoryMirror (Join-Path $repoRoot "data\skins\Rmz-skin") (Join-Path $resourcesDir "skins\Rmz-skin")
 Copy-DirectoryMirror (Join-Path $repoRoot "data\skins\mz-select") (Join-Path $resourcesDir "skins\mz-select")
 Copy-DirectoryMirror (Join-Path $repoRoot "data\skins\Luxez-Flat") (Join-Path $resourcesDir "skins\Luxez-Flat")

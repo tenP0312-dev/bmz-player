@@ -1057,7 +1057,39 @@ pub enum IrProviderRoleConfig {
     Primary,
 }
 
+impl SkinConfig {
+    /// 新しく作るプロファイルのスキン。同梱のTsubaki（7鍵・選曲・決定・リザルト）を選び、
+    /// Tsubakiにない画面と、ファイルが置かれていない画面は、空文字列のまま内蔵のデフォルトスキンに任せる。
+    pub fn bundled(resource_dir: &std::path::Path) -> Self {
+        let tsubaki = |file: &str| {
+            let relative = format!("skins/Tsubaki/{file}.luaskin");
+            if resource_dir.join(&relative).is_file() {
+                format!("resource:{relative}")
+            } else {
+                String::new()
+            }
+        };
+        Self {
+            select: tsubaki("select"),
+            decide: tsubaki("decide"),
+            play7: tsubaki("play7"),
+            result: tsubaki("result"),
+            ..Self::default()
+        }
+    }
+}
+
 impl ProfileConfig {
+    /// プレイヤーが使う新しいプロファイル。[`Self::new_default`] に同梱スキンの選択を加える。
+    pub fn new_player(
+        id: &str,
+        display_name: &str,
+        now: i64,
+        resource_dir: &std::path::Path,
+    ) -> Self {
+        Self { skin: SkinConfig::bundled(resource_dir), ..Self::new_default(id, display_name, now) }
+    }
+
     pub fn new_default(id: &str, display_name: &str, now: i64) -> Self {
         Self {
             version: PROFILE_CONFIG_VERSION,

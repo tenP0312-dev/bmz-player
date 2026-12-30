@@ -1,0 +1,7 @@
+SKINTYPE = 0
+local t = require("lua.bmz")
+if skin_config then
+	return t.main()
+else
+	return t.header
+end

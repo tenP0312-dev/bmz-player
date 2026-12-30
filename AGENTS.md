@@ -100,7 +100,7 @@ BMZ Player の継続開発で常に参照する作業方針です。機能の詳
 - 破壊的なschema変更も提案できます。変更時は既存データへの影響と移行・復旧方法を明示します。
 - runtimeのconfig・DB・profile・追加曲・外部スキン、`.local/` の参照コピーや検証ログはコミットしません。
   `data/` 全体が除外対象ではなく、既存のGit管理対象を維持します。
-- 同梱データは `data/skins/default`、`data/songs/sample-playable`、同梱フォント等です。
+- 同梱データは `data/skins/default`、`data/skins/Tsubaki`、`data/songs/sample-playable`、同梱フォント等です。
   `data/skins/Rmz-skin`、`data/skins/mz-select`、`data/skins/Luxez-Flat` は [.gitmodules](.gitmodules) 管理のsubmoduleです。
   初期化・worktree用データの準備は [development.md](docs/development.md) を参照します。
 - worktreeのDB/configはmainと独立させます。既存ファイルを無断で上書きせず、DBコピーは書き込み停止または整合したbackupを使います。

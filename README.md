@@ -94,6 +94,8 @@ git clone --recurse-submodules https://github.com/hyrorre/bmz-player.git
 git submodule update --init --recursive
 ```
 
+This fork's standard skin, `data/skins/Tsubaki` (7-key play, music select, decide and result), is part of the repository. New profiles select it automatically. See its `README.txt` for the terms.
+
 Currently bundled submodules:
 
 - `data/skins/Rmz-skin` — BMZ bundled fork of Rm-skin. See the skin repository's README and `_license/` directory for license details.

@@ -74,6 +74,7 @@ BMZ Player/
     bmz-player.ico
     skins/
       default/
+      Tsubaki/
       Rmz-skin/
       mz-select/
       Luxez-Flat/
@@ -387,6 +388,7 @@ BMZ Player.app/
       bmz-player.icns
       skins/
         default/
+        Tsubaki/
         Rmz-skin/
         mz-select/
         Luxez-Flat/
@@ -605,6 +607,7 @@ Flatpak layout:
 /app/share/bmz-player/
   skins/
     default/
+    Tsubaki/
     Rmz-skin/
     mz-select/
     Luxez-Flat/

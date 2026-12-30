@@ -203,6 +203,11 @@ data, are used only by tests, and are not part of release artifacts.
 
 `data/skins/default` is BMZ Player's first-party minimal skin.
 
+`data/skins/Tsubaki` is this fork's standard skin (7-key play, music select, decide and result). It is tracked directly, not as a submodule. Its artwork is not covered by BMZ Player's source license: `README.txt` allows personal modification but forbids reusing the artwork in other works and redistributing modified copies. It bundles M PLUS Rounded 1c and a subset of Noto Sans CJK JP under SIL Open Font License 1.1. Keep these files in release packages:
+
+- `data/skins/Tsubaki/README.txt`
+- `data/skins/Tsubaki/images/font/*.txt`
+
 `data/skins/Rmz-skin` is a Git submodule pointing to the BMZ bundled fork of Rm-skin. Its license terms are not identical to BMZ Player's source license. Check the submodule files before distribution:
 
 - `data/skins/Rmz-skin/README.md`

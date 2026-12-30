@@ -914,6 +914,35 @@ fn skin_catalog_lists_bundled_decide_json_skins() {
 }
 
 #[test]
+fn new_player_profile_selects_the_bundled_tsubaki_skins() {
+    let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let skin_root = resource_dir.join("skins");
+    let skin = ProfileConfig::new_player("default", "Default", 1, &resource_dir).skin;
+
+    for (path, expected_type) in
+        [(&skin.play7, 0), (&skin.select, 5), (&skin.decide, 6), (&skin.result, 7)]
+    {
+        let relative = path.strip_prefix("resource:skins/").expect("bundled skin reference");
+        let (skin_type, candidate) = load_skin_candidate(
+            &skin_root,
+            &skin_root.join(relative),
+            SkinCandidateOrigin::Bundled,
+        )
+        .unwrap_or_else(|| panic!("load bundled skin: {path}"));
+        assert_eq!(skin_type, expected_type, "{path}");
+        assert_eq!(&candidate.path, path);
+        assert!(candidate.name.contains("Tsubaki"), "candidate name: {}", candidate.name);
+    }
+
+    // Tsubakiにない画面は、内蔵のデフォルトスキンのまま。
+    assert!(skin.play5.is_empty() && skin.play14.is_empty() && skin.course_result.is_empty());
+
+    // 同梱スキンが置かれていない環境では、見つからないスキンを選ばない。
+    let missing = ProfileConfig::new_player("default", "Default", 1, &resource_dir.join("missing"));
+    assert!(missing.skin.select.is_empty() && missing.skin.play7.is_empty());
+}
+
+#[test]
 fn skin_catalog_loads_litone11_result_headers_when_available() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let skin_root = repo_root.join("data/skins");

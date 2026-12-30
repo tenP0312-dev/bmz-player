@@ -151,7 +151,7 @@ worktree側のDB / config / profileを独立させ、元checkoutを直接更新�
    以下の例は衝突時に停止します。既存データの上書きは自動で行いません。
 
 対象は`data/profiles`、`data/config.toml`、`data/library.db`、追加スキン・曲です。
-`default` / `Rmz-skin` / `mz-select` / `Luxez-Flat`と`sample-playable`はコピーから除外し、
+`default` / `Tsubaki` / `Rmz-skin` / `mz-select` / `Luxez-Flat`と`sample-playable`はコピーから除外し、
 worktree自身のGit / submodule checkoutを使います。
 
 ### macOS / Linux（Bash）
@@ -178,7 +178,7 @@ worktree自身のGit / submodule checkoutを使います。
     test -d "$bmz_path" || continue
     bmz_relative="${bmz_path#"$bmz_source_root"/}"
     case "$bmz_relative" in
-      data/skins/default|data/skins/Rmz-skin|data/skins/mz-select|data/skins/Luxez-Flat|data/songs/sample-playable) continue ;;
+      data/skins/default|data/skins/Tsubaki|data/skins/Rmz-skin|data/skins/mz-select|data/skins/Luxez-Flat|data/songs/sample-playable) continue ;;
     esac
     bmz_copy_paths+=("$bmz_relative")
   done
@@ -220,7 +220,7 @@ worktree自身のGit / submodule checkoutを使います。
         $bmzDirectory = Join-Path $bmzSourceRoot "data/$bmzGroup"
         if (-not (Test-Path -LiteralPath $bmzDirectory)) { continue }
         $bmzExcluded = if ($bmzGroup -eq 'skins') {
-            @('default', 'Rmz-skin', 'mz-select', 'Luxez-Flat')
+            @('default', 'Tsubaki', 'Rmz-skin', 'mz-select', 'Luxez-Flat')
         } else { @('sample-playable') }
         foreach ($bmzItem in Get-ChildItem -LiteralPath $bmzDirectory -Directory) {
             if ($bmzItem.Name -notin $bmzExcluded) {

@@ -85,7 +85,8 @@ pub fn create_profile(
     ensure_profile_can_be_created(&profile_paths, id)?;
 
     let now = now_unix_seconds();
-    let profile = ProfileConfig::new_default(id, display_name.unwrap_or(id), now);
+    let profile =
+        ProfileConfig::new_player(id, display_name.unwrap_or(id), now, &app_paths.resource_dir);
     profile_paths.ensure_dirs()?;
     if !create_profile_config(&profile_paths.profile_toml, &profile)? {
         bail!("profile already exists: {id}");

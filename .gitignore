@@ -5,6 +5,8 @@
 /data/skins/*
 !/data/skins/default/
 !/data/skins/default/**
+!/data/skins/Tsubaki/
+!/data/skins/Tsubaki/**
 !/data/skins/Rmz-skin/
 !/data/skins/Rmz-skin/**
 !/data/skins/mz-select/

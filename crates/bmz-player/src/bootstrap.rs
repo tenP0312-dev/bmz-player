@@ -461,7 +461,8 @@ fn load_or_create_profile_config(
 ) -> Result<ProfileConfig> {
     if !paths.profile_toml.try_exists()? {
         let now = now_unix_seconds();
-        let mut config = ProfileConfig::new_default(profile_id, "Default", now);
+        let mut config =
+            ProfileConfig::new_player(profile_id, "Default", now, &app_paths.resource_dir);
         config.normalize_play_mode_configs();
         create_profile_config(&paths.profile_toml, &config)?;
     }

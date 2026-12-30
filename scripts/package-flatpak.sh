@@ -139,6 +139,7 @@ main() {
 
   [[ -f "${manifest}" ]] || die "missing manifest: ${manifest}"
   [[ -f "${root}/data/skins/default/select.json" ]] || die "missing bundled default skin"
+  [[ -f "${root}/data/skins/Tsubaki/play7.luaskin" ]] || die "missing bundled Tsubaki skin"
   [[ -f "${root}/data/skins/Rmz-skin/play7main.luaskin" ]] || \
     die "missing Rmz-skin contents; run: git submodule update --init --recursive data/skins/Rmz-skin"
   [[ -f "${root}/data/skins/mz-select/music_select.luaskin" ]] || \

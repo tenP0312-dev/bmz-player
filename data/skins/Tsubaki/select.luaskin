@@ -1,0 +1,7 @@
+SKINTYPE = 5
+local t = require("lua.select")
+if skin_config then
+	return t.main()
+else
+	return t.header
+end

@@ -22,6 +22,7 @@ pub(super) async fn sync_pending_ir_jobs_with_filter(
         network_db,
         score_db_path,
     )?;
+    crate::ir::unqueued::import(network_db, profile_root);
     let privacy = crate::ir::folder_privacy::JobPrivacyCheck::load(profile_root, score_db_path)?;
     network_db.refresh_ir_folder_holds(privacy.policy_key())?;
     let jobs = match filter {
@@ -229,6 +230,7 @@ pub(super) async fn sync_pending_ir_jobs_with_filter(
                         Some(code) => IrSyncFailureClass::Moderated(code),
                         None => IrSyncFailureClass::Unauthorized,
                     };
+                    send_hold::record_failure(profile_root, provider, &job.provider, None, &error);
                     let updated = if let IrSyncFailureClass::Moderated(code) = class {
                         let updated =
                             mark_job_rejected(network_db, &job, rian_lease, job_now, &message)?;
@@ -258,6 +260,7 @@ pub(super) async fn sync_pending_ir_jobs_with_filter(
         if should_skip_deleted_claimed_job(network_db, &job, active_lease, job_now, &mut report)? {
             continue;
         }
+        let login = send_hold::fingerprint(&credentials);
         let include_ranking = job.kind == IrJobKind::Score
             && score_submission_includes_ranking(ir_config, &job.provider);
         let submitted = submit_ir_job(
@@ -295,6 +298,7 @@ pub(super) async fn sync_pending_ir_jobs_with_filter(
                 continue;
             }
             Ok(submitted) => {
+                send_hold::record_success(profile_root, &job.provider);
                 let mut completion = JobCompletion {
                     network_db,
                     report: &mut report,
@@ -364,6 +368,13 @@ pub(super) async fn sync_pending_ir_jobs_with_filter(
                 let account_restriction = crate::ir::http_error::moderation_code_from_error(&error)
                     .filter(|code| code.is_account_level())
                     .map(|code| (code, format!("{error:#}")));
+                send_hold::record_failure(
+                    profile_root,
+                    provider,
+                    &job.provider,
+                    Some(login),
+                    &error,
+                );
                 completion.fail_with_retry_after_margin_and_lease(
                     error,
                     FailureStage::Submission,

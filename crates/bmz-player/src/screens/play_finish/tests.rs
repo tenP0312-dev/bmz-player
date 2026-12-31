@@ -4114,3 +4114,92 @@ fn saved_lr2_repoll_keeps_grace_on_the_reordered_late_edge() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_score_whose_ir_job_could_not_be_added_is_sent_later_once() {
+    use crate::ir::test_http::{MockReply, mock_posts};
+
+    let (url, server) = mock_posts(vec![MockReply::send(
+        "200 OK",
+        "",
+        r#"{"accepted":true,"score_id":"1","best_updated":true}"#,
+    )])
+    .await;
+    let root = tempfile::tempdir().unwrap();
+    let paths = profile_paths(root.path());
+    crate::storage::migration::migrate_network_db(&paths.network_db).unwrap();
+    crate::storage::migration::migrate_score_db(&paths.score_db).unwrap();
+    let mut provider = IrProviderConfig::bms_ir();
+    provider.provider_key = crate::ir::bms_ir::BMS_IR_PROVIDER.into();
+    provider.base_url = url.clone();
+    provider.account_id = "1".into();
+    provider.enabled = true;
+    let ir_config = IrConfig { providers: vec![provider], ..Default::default() };
+    crate::ir::credentials::save_credentials(
+        &paths.root_dir,
+        &crate::ir::credentials::IrStoredCredentials {
+            provider: crate::ir::bms_ir::BMS_IR_PROVIDER.into(),
+            origin: crate::ir::credentials::credential_origin(&url).unwrap(),
+            account_id: "1".into(),
+            display_name: String::new(),
+            access_token: "bmzk1_token".into(),
+            refresh_token: String::new(),
+            expires_at: None,
+        },
+    )
+    .unwrap();
+
+    let mut score_db = ScoreDatabase::open(&paths.score_db).unwrap();
+    let mut network_db = NetworkDatabase::open(&paths.network_db).unwrap();
+    network_db.conn().busy_timeout(std::time::Duration::ZERO).unwrap();
+    let lock = Connection::open(&paths.network_db).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut session = session();
+    Arc::get_mut(&mut session.chart).unwrap().metadata.source_format =
+        bmz_chart::model::ChartSourceFormat::Bms;
+    let finished = finish_session_result(
+        &mut score_db,
+        &mut network_db,
+        FinishSessionResultRequest {
+            ir_privacy: None,
+            profile_paths: &paths,
+            replay_config: &ReplayConfig {
+                auto_save: false,
+                slot_rules: crate::config::profile_config::default_slot_rules(),
+            },
+            ir_config: &ir_config,
+            session: &session,
+            source_ln_profile: ChartLnProfile::from_chart(&session.chart),
+            chart_length_ms: None,
+            play_duration_ms: None,
+            played_at: 100,
+            applied_arrange: &AppliedArrange::default(),
+            target_ex_score: None,
+            score_key: score_key(&session),
+            practice_mode: false,
+            finish_mode: FinishResultMode::Normal,
+        },
+    )
+    .unwrap();
+    assert!(finished.stored.score_history_id > 0);
+    assert_eq!(finished.summary.ir_queued_jobs, 0);
+    assert!(finished.summary.ir_last_error.is_some(), "{:?}", finished.summary.ir_ineligible);
+    lock.execute_batch("ROLLBACK").unwrap();
+
+    let logs = root.path().join("logs");
+    for expected in [1, 0] {
+        let step = crate::ir::sync::sync_next_ir_jobs(
+            &mut network_db,
+            &paths.score_db,
+            &paths.root_dir,
+            &logs,
+            &ir_config,
+            200,
+            crate::ir::sync::IR_BATCH_MAX_SCORES,
+        )
+        .await
+        .unwrap();
+        assert_eq!(step.report.submitted, expected, "{:?}", step.report.messages);
+    }
+    assert_eq!(server.await.unwrap().len(), 1);
+}

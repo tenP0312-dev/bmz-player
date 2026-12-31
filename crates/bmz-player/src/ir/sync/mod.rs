@@ -246,12 +246,15 @@ pub async fn sync_pending_ir_jobs_filtered(
 
 mod batch;
 mod evidence;
+#[cfg(test)]
+mod hold_tests;
 mod outcome;
 mod payload;
 mod process;
 mod replay;
 #[cfg(test)]
 mod rian_retry_tests;
+mod send_hold;
 
 pub(crate) use batch::merge_sync_report;
 pub use batch::{

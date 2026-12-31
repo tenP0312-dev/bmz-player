@@ -28,6 +28,8 @@ pub(crate) struct IrSendingLease {
 
 pub struct NetworkDatabase {
     conn: Connection,
+    /// この間の claim で job を取らない送信先。
+    held_providers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

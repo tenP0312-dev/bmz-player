@@ -30,3 +30,4 @@ pub mod table;
 pub(crate) mod test_http;
 pub(crate) mod token_exchange;
 pub mod types;
+pub(crate) mod unqueued;

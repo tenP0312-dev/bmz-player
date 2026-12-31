@@ -73,7 +73,7 @@ pub(super) async fn submit_course_job_payload(
     let provider_key = crate::ir::provider_key::configured_provider_key(provider)
         .context("IR provider key is not set; log in again")?;
     if crate::ir::bms_ir::is_bms_ir_config(provider) {
-        let client = crate::ir::bms_ir::BmsIrClient::new(&provider.base_url)?;
+        let client = bms_ir_client(&provider.base_url)?;
         pre_send_check.check_privacy()?;
         let outcome = client
             .submit_course_score(&payload, &credentials.account_id, &credentials.access_token)
@@ -171,4 +171,13 @@ pub(super) fn normalize_integer_value_to_string(value: &mut serde_json::Value) {
     if let Some(integer) = integer {
         *value = serde_json::Value::String(integer);
     }
+}
+
+pub(super) fn bms_ir_client(base_url: &str) -> Result<crate::ir::bms_ir::BmsIrClient> {
+    // テストは、固定の接続先の代わりに手元の偽サーバーへ送る。
+    #[cfg(test)]
+    if base_url.starts_with("http://127.0.0.1:") {
+        return crate::ir::bms_ir::BmsIrClient::for_test(base_url);
+    }
+    crate::ir::bms_ir::BmsIrClient::new(base_url)
 }

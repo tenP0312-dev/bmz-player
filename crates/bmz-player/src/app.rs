@@ -774,9 +774,10 @@ fn prepare_boot_chart_options(
 /// IR スコアジョブをバックグラウンドで定期送信する。
 ///
 /// メインスレッドの DB connection とは別 connection を開く (DB は WAL)。
-/// IR が未設定なら何もしない。
+/// 送信先が無い間は待ち、起動後のログインや設定の変更は [`IrSyncWorker::follow`] で受け取る。
 struct IrSyncWorker {
     stop: tokio::sync::watch::Sender<bool>,
+    ir_config: tokio::sync::watch::Sender<crate::config::profile_config::IrConfig>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -787,6 +788,17 @@ impl IrSyncWorker {
 
     fn stop_requested(&self) -> bool {
         *self.stop.borrow()
+    }
+
+    /// 起動後のログイン・ログアウト・送信の設定を、次の送信から反映する。
+    fn follow(&self, ir: &crate::config::profile_config::IrConfig) {
+        self.ir_config.send_if_modified(|current| {
+            let modified = current != ir;
+            if modified {
+                current.clone_from(ir);
+            }
+            modified
+        });
     }
 }
 
@@ -805,11 +817,7 @@ fn spawn_ir_sync_worker(
     if crate::cli::latency_validation_enabled() {
         return None;
     }
-    let ir_config = boot.profile_config.ir.clone();
-    if !ir_config.providers.iter().any(|provider| provider.enabled && !provider.base_url.is_empty())
-    {
-        return None;
-    }
+    let (ir_config, mut config_rx) = tokio::sync::watch::channel(boot.profile_config.ir.clone());
     let profile_root = boot.profile_paths.root_dir.clone();
     let logs_dir = boot.app_paths.logs_dir.clone();
     let score_db_path = boot.profile_paths.score_db.clone();
@@ -821,6 +829,15 @@ fn spawn_ir_sync_worker(
         loop {
             if *stop_rx.borrow() {
                 return;
+            }
+            // 送信先が無い間は、ログインなどで設定が変わるまで待つ。
+            while !has_send_target(&config_rx.borrow_and_update()) {
+                tokio::select! {
+                    _ = stop_rx.changed() => return,
+                    changed = config_rx.changed() => {
+                        if changed.is_err() { return; }
+                    }
+                }
             }
             while !*select_rx.borrow() {
                 tokio::select! {
@@ -880,6 +897,10 @@ fn spawn_ir_sync_worker(
                             .map(|d| d.as_secs() as i64)
                             .unwrap_or(now);
                         let started = std::time::Instant::now();
+                        let ir_config = config_rx.borrow().clone();
+                        if !has_send_target(&ir_config) {
+                            break;
+                        }
                         let delay = match crate::ir::sync::sync_next_ir_jobs(
                             &mut network_db,
                             &score_db_path,
@@ -940,7 +961,11 @@ fn spawn_ir_sync_worker(
                 tokio::time::Instant::now() + interval.max(resume_after.unwrap_or_default());
         }
     });
-    Some(IrSyncWorker { stop, task })
+    Some(IrSyncWorker { stop, ir_config, task })
+}
+
+fn has_send_target(ir: &crate::config::profile_config::IrConfig) -> bool {
+    ir.providers.iter().any(|provider| provider.enabled && !provider.base_url.is_empty())
 }
 
 struct WinitApp {

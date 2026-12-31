@@ -215,7 +215,7 @@ pub(super) async fn submit_job_payload(
     normalize_legacy_score_seed_options(&mut payload);
     ensure_score_payload_allowed(provider, &payload)?;
     if crate::ir::bms_ir::is_bms_ir_config(provider) {
-        let client = crate::ir::bms_ir::BmsIrClient::new(&provider.base_url)?;
+        let client = bms_ir_client(&provider.base_url)?;
         let delete_state = pre_send_check.check()?;
         if delete_state != ClaimedJobDeleteState::Active {
             return Ok(Err(PreSendSkip::Deleted(delete_state)));

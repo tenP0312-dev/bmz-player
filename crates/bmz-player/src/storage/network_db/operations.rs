@@ -166,6 +166,7 @@ fn select_pending_ir_jobs(
     limit: u32,
     retry: IrJobRetryFilter,
     scope: Option<(&str, &str, IrJobKind)>,
+    exclude_held: &str,
 ) -> Result<Vec<IrScoreJobRecord>> {
     // Keep direct equality predicates for the provider/account index.
     let filter =
@@ -173,7 +174,7 @@ fn select_pending_ir_jobs(
     let claimable = claimable_ir_job_status_sql(retry);
     let mut stmt = conn.prepare(&format!(
         "{IR_JOB_SELECT}
-         WHERE {AVAILABLE_IR_JOBS} {filter} AND {claimable}
+         WHERE {AVAILABLE_IR_JOBS} {filter} AND {claimable} {exclude_held}
          ORDER BY next_attempt_at ASC, id ASC
          LIMIT ?3"
     ))?;
@@ -201,16 +202,80 @@ impl NetworkDatabase {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         configure_connection(&conn)?;
-        Ok(Self { conn })
+        Ok(Self { conn, held_providers: Vec::new() })
     }
 
     #[cfg(test)]
     pub(crate) fn from_connection(conn: Connection) -> Self {
-        Self { conn }
+        Self { conn, held_providers: Vec::new() }
     }
 
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// 次に呼ぶまで、claim でこの送信先の job を取らない。
+    pub(crate) fn hold_ir_providers(&mut self, providers: Vec<String>) {
+        self.held_providers = providers;
+    }
+
+    fn exclude_held_providers_sql(&self) -> String {
+        if self.held_providers.is_empty() {
+            return String::new();
+        }
+        let keys = self
+            .held_providers
+            .iter()
+            .map(|key| format!("'{}'", key.replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("AND provider NOT IN ({keys})")
+    }
+
+    /// まだ送り終えていない job がこの送信先にあるか。
+    pub(crate) fn has_unsent_ir_score_jobs(&self, provider: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM ir_score_jobs
+             WHERE provider = ?1 AND status IN ('pending', 'failed', 'sending'))",
+            [provider],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// ログイン切れ（401・未ログイン）で失敗して待っている job の再試行の時刻を今にする。
+    pub(crate) fn release_login_waiting_ir_score_jobs(
+        &mut self,
+        provider: &str,
+        account_id: &str,
+        now: i64,
+    ) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE ir_score_jobs
+             SET next_attempt_at = ?3
+             WHERE provider = ?1 AND account_id = ?2 AND status = 'failed'
+               AND next_attempt_at > ?3 AND next_attempt_at != ?4
+               AND (instr(last_error, 'failed: 401 Unauthorized') > 0
+                    OR instr(last_error, 'not signed in to IR provider') > 0)",
+            params![provider, account_id, now, IR_JOB_NO_AUTO_RETRY_AT],
+        )?)
+    }
+
+    /// この履歴の job が、queue か成功の台帳にあるか。
+    pub(crate) fn has_ir_score_job_for(
+        &self,
+        provider: &str,
+        account_id: &str,
+        kind: IrJobKind,
+        local_score_id: i64,
+    ) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM ir_score_jobs
+                 WHERE provider = ?1 AND account_id = ?2 AND kind = ?3 AND local_score_id = ?4)
+             OR EXISTS(SELECT 1 FROM ir_score_success_ledger
+                 WHERE provider = ?1 AND account_id = ?2 AND kind = ?3 AND local_score_id = ?4)",
+            params![provider, account_id, kind.as_str(), local_score_id],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn rival_score_cache_state(
@@ -600,7 +665,7 @@ impl NetworkDatabase {
     }
 
     pub fn pending_ir_score_jobs(&self, now: i64, limit: u32) -> Result<Vec<IrScoreJobRecord>> {
-        select_pending_ir_jobs(&self.conn, now, limit, IrJobRetryFilter::RespectBackoff, None)
+        select_pending_ir_jobs(&self.conn, now, limit, IrJobRetryFilter::RespectBackoff, None, "")
     }
 
     pub fn pending_ir_score_jobs_ignoring_backoff(
@@ -608,7 +673,7 @@ impl NetworkDatabase {
         now: i64,
         limit: u32,
     ) -> Result<Vec<IrScoreJobRecord>> {
-        select_pending_ir_jobs(&self.conn, now, limit, IrJobRetryFilter::IgnoreBackoff, None)
+        select_pending_ir_jobs(&self.conn, now, limit, IrJobRetryFilter::IgnoreBackoff, None, "")
     }
 
     /// 指定した今回のプレイに紐付く IR ジョブを返す。
@@ -645,7 +710,14 @@ impl NetworkDatabase {
         limit: u32,
         retry: IrJobRetryFilter,
     ) -> Result<Vec<IrScoreJobRecord>> {
-        select_pending_ir_jobs(&self.conn, now, limit, retry, Some((provider, account_id, kind)))
+        select_pending_ir_jobs(
+            &self.conn,
+            now,
+            limit,
+            retry,
+            Some((provider, account_id, kind)),
+            "",
+        )
     }
 
     pub fn claim_pending_ir_score_jobs(
@@ -655,7 +727,8 @@ impl NetworkDatabase {
         ignore_retry_backoff: bool,
     ) -> Result<Vec<IrScoreJobRecord>> {
         let retry = IrJobRetryFilter::from_ignore_backoff(ignore_retry_backoff);
-        self.claim_ir_jobs(now, |conn| select_pending_ir_jobs(conn, now, limit, retry, None))
+        let held = self.exclude_held_providers_sql();
+        self.claim_ir_jobs(now, |conn| select_pending_ir_jobs(conn, now, limit, retry, None, &held))
     }
 
     pub fn claim_pending_ir_score_jobs_for_kind(
@@ -667,8 +740,16 @@ impl NetworkDatabase {
         limit: u32,
         retry: IrJobRetryFilter,
     ) -> Result<Vec<IrScoreJobRecord>> {
+        let held = self.exclude_held_providers_sql();
         self.claim_ir_jobs(now, |conn| {
-            select_pending_ir_jobs(conn, now, limit, retry, Some((provider, account_id, kind)))
+            select_pending_ir_jobs(
+                conn,
+                now,
+                limit,
+                retry,
+                Some((provider, account_id, kind)),
+                &held,
+            )
         })
     }
 
@@ -712,6 +793,7 @@ impl NetworkDatabase {
         let providers = serde_json::to_string(claim.providers)?;
         let job_ids = claim.job_ids.map(serde_json::to_string).transpose()?;
         let (account_provider, account_id) = claim.account.unzip();
+        let exclude_held = self.exclude_held_providers_sql();
         let conditions = format!(
             "kind = 'score'
                AND provider IN (SELECT value FROM json_each(?3))
@@ -720,7 +802,7 @@ impl NetworkDatabase {
                AND (?7 IS NULL OR id IN (SELECT value FROM json_each(?7)))
                AND NOT (local_score_id IN (SELECT local_score_id FROM ir_deleted_local_scores))
                AND id NOT IN (SELECT job_id FROM ir_folder_held_jobs)
-               AND {claimable}"
+               AND {claimable} {exclude_held}"
         );
         self.claim_ir_jobs(now, |conn| {
             let first: Option<(String, String)> = conn

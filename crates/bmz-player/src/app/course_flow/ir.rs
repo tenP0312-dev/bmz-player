@@ -293,19 +293,19 @@ impl WinitApp {
                 );
                 continue;
             };
-            if let Err(error) = self.boot.network_db.enqueue_ir_score_job(
-                &crate::storage::network_db::NewIrScoreJob {
-                    provider: provider_key.to_string(),
-                    account_id: provider.account_id.clone(),
-                    kind: crate::storage::network_db::IrJobKind::Course,
-                    local_score_id: course_score_id,
-                    chart_sha256: first_chart,
-                    ln_policy,
-                    payload_json: payload_json.clone(),
-                    now: played_at,
-                },
-            ) {
+            let job = crate::storage::network_db::NewIrScoreJob {
+                provider: provider_key.to_string(),
+                account_id: provider.account_id.clone(),
+                kind: crate::storage::network_db::IrJobKind::Course,
+                local_score_id: course_score_id,
+                chart_sha256: first_chart,
+                ln_policy,
+                payload_json: payload_json.clone(),
+                now: played_at,
+            };
+            if let Err(error) = self.boot.network_db.enqueue_ir_score_job(&job) {
                 tracing::warn!(provider = provider.provider, provider_key, %error, "failed to enqueue IR course job");
+                crate::ir::unqueued::keep(&self.boot.profile_paths.root_dir, &job);
             }
         }
         ineligible

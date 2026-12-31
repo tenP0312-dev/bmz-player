@@ -1094,6 +1094,7 @@ fn finish_session_snapshot_result(
             network_db,
             ir_config,
             EnqueueIrJobsRequest {
+                profile_root: &profile_paths.root_dir,
                 snapshot,
                 stored: &stored,
                 played_at,
@@ -1354,6 +1355,7 @@ pub(crate) fn play_score_submission(
 }
 
 struct EnqueueIrJobsRequest<'a> {
+    profile_root: &'a std::path::Path,
     snapshot: &'a FinishSessionSnapshot,
     stored: &'a StoredPlayResult,
     played_at: i64,
@@ -1373,6 +1375,7 @@ fn enqueue_ir_jobs(
     request: EnqueueIrJobsRequest<'_>,
 ) {
     let EnqueueIrJobsRequest {
+        profile_root,
         snapshot,
         stored,
         played_at,
@@ -1492,7 +1495,7 @@ fn enqueue_ir_jobs(
             ));
             continue;
         };
-        match network_db.enqueue_ir_score_job(&NewIrScoreJob {
+        let job = NewIrScoreJob {
             provider: provider_key.to_string(),
             account_id: provider.account_id.clone(),
             kind: IrJobKind::Score,
@@ -1501,11 +1504,13 @@ fn enqueue_ir_jobs(
             ln_policy: score_key.ln_policy,
             payload_json: payload_json.clone(),
             now: played_at,
-        }) {
+        };
+        match network_db.enqueue_ir_score_job(&job) {
             Ok(_) => summary.ir_queued_jobs += 1,
             Err(error) => {
                 summary.ir_last_error = Some(error.to_string());
                 tracing::warn!(provider = provider.provider, provider_key, %error, "failed to enqueue IR score job");
+                crate::ir::unqueued::keep(profile_root, &job);
             }
         }
     }

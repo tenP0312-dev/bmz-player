@@ -191,6 +191,7 @@ pub async fn sync_ir_score_batch(
         network_db,
         score_db_path,
     )?;
+    crate::ir::unqueued::import(network_db, profile_root);
     let providers = batch_provider_keys(ir_config)
         .into_iter()
         .filter(|key| scope.account.is_none_or(|(provider, _)| provider == key))
@@ -296,6 +297,7 @@ async fn send_claimed_batch(
             if prepared.is_empty() {
                 return Ok(());
             }
+            send_hold::record_failure(profile_root, provider, &provider_key, None, &error);
             let message = format!("{error:#}");
             let class = match crate::ir::http_error::moderation_code_from_error(&error) {
                 Some(code) => IrSyncFailureClass::Moderated(code),
@@ -324,6 +326,7 @@ async fn send_claimed_batch(
             return Ok(());
         }
     };
+    let login = send_hold::fingerprint(&credentials);
     let client = BmzOfficialIrClient::new(&provider.base_url, credentials.access_token)?;
     let device_key = match crate::ir::device_key::ensure_registered_device_key(
         profile_root,
@@ -410,6 +413,7 @@ async fn send_claimed_batch(
                 break;
             }
             BatchRequestOutcome::Results { group, text } => {
+                send_hold::record_success(profile_root, &provider_key);
                 apply_batch_results(
                     network_db,
                     logs_dir,
@@ -440,6 +444,13 @@ async fn send_claimed_batch(
             }
             BatchRequestOutcome::TooLarge(group) => singles.extend(group),
             BatchRequestOutcome::Failed { group, error } => {
+                send_hold::record_failure(
+                    profile_root,
+                    provider,
+                    &provider_key,
+                    Some(login),
+                    &error,
+                );
                 let class = classify_submission_error(&error);
                 let message = format!("{error:#}");
                 let retry_after = retry_after_seconds_from_error(&error);
@@ -988,6 +999,32 @@ fn apply_batch_results(
 /// 常駐同期・結果画面の backlog の1手。まとめて送れる score job があればバッチで送り、
 /// 無ければ従来どおり1件を単曲で送る。作成直後の job は結果画面の送信に任せる。
 pub async fn sync_next_ir_jobs(
+    network_db: &mut NetworkDatabase,
+    score_db_path: &Path,
+    profile_root: &Path,
+    logs_dir: &Path,
+    ir_config: &IrConfig,
+    now: i64,
+    batch_limit: u32,
+) -> Result<IrBatchStep> {
+    crate::ir::unqueued::import(network_db, profile_root);
+    let held = send_hold::held_providers(network_db, profile_root, ir_config, now)?;
+    network_db.hold_ir_providers(held);
+    let step = sync_next_unheld_ir_jobs(
+        network_db,
+        score_db_path,
+        profile_root,
+        logs_dir,
+        ir_config,
+        now,
+        batch_limit,
+    )
+    .await;
+    network_db.hold_ir_providers(Vec::new());
+    step
+}
+
+async fn sync_next_unheld_ir_jobs(
     network_db: &mut NetworkDatabase,
     score_db_path: &Path,
     profile_root: &Path,

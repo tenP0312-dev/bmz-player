@@ -721,6 +721,33 @@ pub fn lua_main_state_timer(timer_id: i32, state: &SkinDrawState) -> Option<i32>
     skin_timer_elapsed_ms(Some(timer_id), state)
 }
 
+/// Start time of the event behind a judge, bomb, KEYON or KEYOFF timer, in the clock of that
+/// event. `None` for other timers, and when the state does not carry it.
+pub fn lua_main_state_timer_activation(timer_id: i32, state: &SkinDrawState) -> Option<i64> {
+    match timer_id {
+        46 | 446 => state.judge_started_us[0],
+        47 | 447 => state.judge_started_us[1],
+        247 | 448 => state.judge_started_us[2],
+        240..=245 => {
+            let slot = BEATORAJA_SPLIT_JUDGE_SLOTS[(timer_id - 240) as usize];
+            state.judge_lane_started_us[slot]
+        }
+        SKIN_TIMER_BMZ_JUDGE_LANE_BASE..=SKIN_TIMER_BMZ_JUDGE_LANE_LAST => {
+            state.judge_lane_started_us[(timer_id - SKIN_TIMER_BMZ_JUDGE_LANE_BASE) as usize]
+        }
+        _ => {
+            let kind = SkinKeyProperty::for_timer(timer_id)?;
+            let lane = kind.lane(timer_id, state.layout_key_mode())?.index();
+            match kind {
+                SkinKeyProperty::Bomb => state.bomb_started_us[lane],
+                SkinKeyProperty::KeyOn => state.keyon_started_us[lane],
+                SkinKeyProperty::KeyOff => state.keyoff_started_us[lane],
+                _ => None,
+            }
+        }
+    }
+}
+
 pub fn lua_main_state_event_index(event_id: i32, state: &SkinDrawState) -> i32 {
     skin_state_event_index(event_id, state)
 }

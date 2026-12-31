@@ -93,7 +93,7 @@ pub(in crate::plan) fn build_play_skin_state(
     skin: &SkinContext,
     play_elapsed_ms: i32,
 ) -> crate::skin::SkinDrawState {
-    let (bomb_ms, lane_judge) = recent_judgement_state(snapshot, skin);
+    let (bomb_ms, bomb_started_us, lane_judge) = recent_judgement_state(snapshot, skin);
     let judge_region_count = play_judge_region_count(snapshot, skin);
     let judge_region_state = crate::skin::build_judge_region_state(
         &snapshot.recent_judgements,
@@ -190,6 +190,8 @@ pub(in crate::plan) fn build_play_skin_state(
         hcn_damage_ms: snapshot.hcn_damage_ms.0,
         lane_judge,
         judge_ms: judge_region_state.judge_ms,
+        judge_started_us: judge_region_state.judge_started_us,
+        bomb_started_us,
         full_combo_ms: snapshot.full_combo_elapsed_ms,
         full_combo_2p_ms: snapshot
             .opponent
@@ -370,8 +372,9 @@ pub(in crate::plan) fn build_play_skin_state(
 fn recent_judgement_state(
     snapshot: &RenderSnapshot,
     skin: &SkinContext,
-) -> ([Option<i32>; LANE_COUNT], [Option<usize>; LANE_COUNT]) {
+) -> ([Option<i32>; LANE_COUNT], [Option<i64>; LANE_COUNT], [Option<usize>; LANE_COUNT]) {
     let mut bomb_ms = [None; LANE_COUNT];
+    let mut bomb_started_us = [None; LANE_COUNT];
     let mut lane_judge = [None; LANE_COUNT];
     let judge_timer_limit =
         skin.document().map_or(1, |document| document.judgetimer).max(0) as usize;
@@ -388,10 +391,11 @@ fn recent_judgement_state(
         lane_judge[lane_index] = judge_index;
         if judge_starts_bomb(judge_index, judge_timer_limit) {
             bomb_ms[lane_index] = Some(elapsed);
+            bomb_started_us[lane_index] = Some(judgement.time.0);
         }
     }
 
-    (bomb_ms, lane_judge)
+    (bomb_ms, bomb_started_us, lane_judge)
 }
 
 pub(super) fn build_play_skin_text(snapshot: &RenderSnapshot) -> SkinTextState<'_> {

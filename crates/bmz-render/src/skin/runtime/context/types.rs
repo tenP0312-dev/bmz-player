@@ -190,6 +190,7 @@ impl PartialEq for SkinLuaRuntimeContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JudgeRegionState {
     pub judge_ms: [Option<i32>; MAX_JUDGE_REGIONS],
+    pub judge_started_us: [Option<i64>; MAX_JUDGE_REGIONS],
     pub judge_index: [Option<usize>; MAX_JUDGE_REGIONS],
     pub judge_combo: [u32; MAX_JUDGE_REGIONS],
     pub judge_timing_sign: [Option<i8>; MAX_JUDGE_REGIONS],
@@ -217,6 +218,7 @@ pub fn build_judge_region_state(
     region_count: usize,
 ) -> JudgeRegionState {
     let mut judge_ms = [None; MAX_JUDGE_REGIONS];
+    let mut judge_started_us = [None; MAX_JUDGE_REGIONS];
     let mut judge_index = [None; MAX_JUDGE_REGIONS];
     let mut judge_combo = [0; MAX_JUDGE_REGIONS];
     let mut judge_timing_sign = [None; MAX_JUDGE_REGIONS];
@@ -231,6 +233,7 @@ pub fn build_judge_region_state(
             ((render_now_us - judgement.time.0) / 1_000).clamp(i32::MIN as i64, i32::MAX as i64)
                 as i32,
         );
+        judge_started_us[region] = Some(judgement.time.0);
         judge_index[region] = Some(judge_image_index_for_judge(judgement.judge));
         judge_combo[region] = judgement.combo;
         judge_timing_sign[region] = judgement.display_timing_sign();
@@ -239,7 +242,14 @@ pub fn build_judge_region_state(
                 Some((judgement.delta_us / 1_000).clamp(i32::MIN as i64, i32::MAX as i64) as i32);
         }
     }
-    JudgeRegionState { judge_ms, judge_index, judge_combo, judge_timing_sign, judge_timing_ms }
+    JudgeRegionState {
+        judge_ms,
+        judge_started_us,
+        judge_index,
+        judge_combo,
+        judge_timing_sign,
+        judge_timing_ms,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

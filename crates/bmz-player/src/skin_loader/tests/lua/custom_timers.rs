@@ -273,3 +273,75 @@ fn play_key_timing_is_only_readable_on_the_play_screen() {
         assert_eq!(timing(3, false), None);
     }
 }
+
+/// Arena oraja の #189 の報告の回帰。graph / slider の Lua `timer` 関数は `cycle` の起点になり、
+/// フレーム間隔より短い連続判定でも `main_state.timer(46)` は新しい開始時刻を返す。
+#[test]
+fn graph_and_slider_timer_functions_and_judge_restarts_reach_play_rendering() {
+    let root = unique_test_dir("bmz-play-object-timers");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("skin.lua");
+    fs::write(
+        &path,
+        r#"
+        local s = require('main_state')
+        local function started() return 250000 end
+        return {type=0, w=100, h=100,
+            source={{id=1, path='bar.png'}},
+            graph={{id='bar', src=1, x=0, y=0, w=100, h=10, divx=2, cycle=100,
+                value=function() return 1 end, timer=started}},
+            slider={{id='knob', src=1, x=0, y=10, w=100, h=10, divx=2, cycle=100,
+                angle=1, range=10, type=17, timer=started}},
+            text={{id='judge', size=24, value=function() return tostring(s.timer(46)) end}},
+            destination={
+                {id='bar', dst={{x=0, y=0, w=50, h=10}}},
+                {id='knob', dst={{x=0, y=20, w=50, h=10}}},
+                {id='judge', dst={{x=0, y=40, w=100, h=24}}}
+            }
+        }
+        "#,
+    )
+    .unwrap();
+    let loaded = bmz_skin::load_lua_skin_with_runtime_state(
+        &path,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &LuaLoadRuntimeState::default(),
+    )
+    .unwrap();
+    let source = bmz_render::skin::SkinDocumentTexture {
+        source_id: "1".to_string(),
+        texture: bmz_render::skin::SkinTextureId(1),
+        source_size: bmz_render::skin::SkinImageSize { width: 100.0, height: 20.0 },
+    };
+    let mut context = SkinContext::from_manifest_and_document(
+        bmz_render::skin::default_skin_manifest(),
+        loaded.document,
+        [source],
+    );
+    context.set_lua_draw_runtime(Some(Arc::new(LuaSkinDrawRuntimeAdapter::new(
+        loaded.lua_runtime.unwrap(),
+    ))));
+    // (scene ms, judge age ms, judged at µs, source column, `main_state.timer(46)`).
+    // The object timer started at 250 ms: 310 ms is the second half of the cycle, although
+    // the scene clock (310 % 100) would still show the first frame.
+    for (ms, age, judged_at, column, start) in
+        [(310, 5, 1_000, 0.5, "305000"), (326, 12, 2_000, 0.5, "314000")]
+    {
+        let mut state = SkinDrawState { elapsed_ms: ms, play_screen: true, ..Default::default() };
+        state.judge_ms[0] = Some(age);
+        state.judge_started_us[0] = Some(judged_at);
+        context.begin_frame();
+        let mut columns = Vec::new();
+        let mut texts = Vec::new();
+        for item in context.static_document_items_for_state(&state) {
+            match item {
+                SkinRenderItem::Image { uv, .. } => columns.push(uv.x),
+                SkinRenderItem::Text { text, .. } => texts.push(text),
+                _ => {}
+            }
+        }
+        assert_eq!(columns, [column, column], "scene {ms} ms");
+        assert_eq!(texts, [start], "scene {ms} ms");
+    }
+}

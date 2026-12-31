@@ -19,6 +19,7 @@ fn judge_region_state(region: usize, ms: i32, image_index: usize) -> JudgeRegion
     }
     JudgeRegionState {
         judge_ms,
+        judge_started_us: [None; MAX_JUDGE_REGIONS],
         judge_index,
         judge_combo,
         judge_timing_sign,

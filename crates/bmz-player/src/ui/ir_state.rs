@@ -350,7 +350,13 @@ impl IrLoginUiState {
             let was_primary = entry.role == IrProviderRoleConfig::Primary
                 && next.ir.primary_provider == entry.provider_key;
             // ログインしたまま送信を止めている人の入れ直しでは、送信を再開しない。
-            let keeps_off = !entry.enabled && !entry.provider_key.is_empty();
+            // CLI のログアウトは provider_key を残すので、認証情報の有無で区別する。
+            let keeps_off = !entry.enabled
+                && !entry.provider_key.is_empty()
+                && !matches!(
+                    load_credentials(&paths.root_dir, &entry.provider_key, &entry.base_url),
+                    Ok(None)
+                );
             entry.enabled = !keeps_off;
             entry.provider_key = credentials.provider.clone();
             entry.account_id = credentials.account_id.clone();
@@ -812,6 +818,24 @@ mod tests {
         assert!(completed_login(paths, "1").poll(profile, paths, text, || {}));
         assert!(!profile.ir.providers[0].enabled);
         assert_eq!(profile.ir.providers[0].account_id, "1");
+    }
+
+    #[test]
+    fn logging_in_after_a_command_line_logout_sends_scores_again() {
+        let data = ProfileTestDir::new();
+        let mut boot = data.boot();
+        let paths = &boot.profile_paths;
+        let profile = &mut boot.profile_config;
+        let text = Localizer::new(profile.ui.locale());
+        assert!(completed_login(paths, "1").poll(profile, paths, text, || {}));
+
+        // `ir logout` は provider_key を残したまま、送信を止めて認証情報を消す。
+        let previous = profile.ir.providers[0].clone();
+        profile.ir.providers[0].enabled = false;
+        commit_logout(paths, profile, &previous).unwrap().expect("stored login");
+
+        assert!(completed_login(paths, "1").poll(profile, paths, text, || {}));
+        assert!(profile.ir.providers[0].enabled);
     }
 
     #[test]

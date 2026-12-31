@@ -162,6 +162,8 @@ mod egui_empty;
 mod gpu_timing;
 #[path = "tests/mesh.rs"]
 mod mesh;
+#[path = "tests/mesh_reuse.rs"]
+mod mesh_reuse;
 #[path = "tests/overlay.rs"]
 mod overlay;
 #[path = "tests/shrink_raster.rs"]

@@ -47,17 +47,17 @@ fn mesh_vertices_are_mapped_through_the_canvas_and_incomplete_triangles_are_drop
     let mut vertices = quad(HALF, [1.0; 4], [0.0; 4]);
     // 2 つ目の三角形に NaN を混ぜる。三角形ごと落とす。
     vertices[4].uv[0] = f32::NAN;
-    encode_mesh_vertices(&mut bytes, &vertices, viewport);
+    encode_mesh_vertices(&mut bytes, 0, &vertices, viewport);
     assert_eq!(bytes.len(), 3 * MESH_VERTEX_BYTES);
     // 3 頂点で割り切れない端数も描かない。
     bytes.clear();
-    encode_mesh_vertices(&mut bytes, &quad(HALF, [1.0; 4], [0.0; 4])[..5], viewport);
+    encode_mesh_vertices(&mut bytes, 0, &quad(HALF, [1.0; 4], [0.0; 4])[..5], viewport);
     assert_eq!(bytes.len(), 3 * MESH_VERTEX_BYTES);
     // w が 0 以下の頂点（カメラの後ろ）を含む三角形も描かない。
     bytes.clear();
     let mut vertices = quad(HALF, [1.0; 4], [0.0; 4]);
     vertices[0].position[3] = 0.0;
-    encode_mesh_vertices(&mut bytes, &vertices, viewport);
+    encode_mesh_vertices(&mut bytes, 0, &vertices, viewport);
     assert_eq!(bytes.len(), 3 * MESH_VERTEX_BYTES);
 }
 

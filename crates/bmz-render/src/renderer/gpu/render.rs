@@ -186,12 +186,7 @@ impl WgpuRenderer {
         {
             self.queue.write_buffer(buffer, 0, &geometry.images);
         }
-        self.ensure_mesh_buffer(geometry.meshes.len());
-        if let Some(buffer) = &self.mesh_buffer
-            && !geometry.meshes.is_empty()
-        {
-            self.queue.write_buffer(buffer, 0, &geometry.meshes);
-        }
+        self.upload_meshes(&geometry);
         let text_instance_upload_start = Instant::now();
         self.upload_text_instances(&text_frame);
         timings.text_instance_upload_us = text_instance_upload_start.elapsed().as_micros();

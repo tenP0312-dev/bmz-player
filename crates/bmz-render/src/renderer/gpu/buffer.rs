@@ -31,9 +31,10 @@ impl WgpuRenderer {
         self.image_buffer_capacity = capacity;
     }
 
-    pub(in crate::renderer) fn ensure_mesh_buffer(&mut self, used_bytes: usize) {
+    /// buffer を作り直したら true。中身は空になる。
+    pub(in crate::renderer) fn ensure_mesh_buffer(&mut self, used_bytes: usize) -> bool {
         if used_bytes == 0 || used_bytes <= self.mesh_buffer_capacity {
-            return;
+            return false;
         }
 
         let capacity = used_bytes.next_power_of_two();
@@ -44,6 +45,25 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         }));
         self.mesh_buffer_capacity = capacity;
+        true
+    }
+
+    /// `geometry.meshes` を mesh buffer へ反映する。前回の転送から変わった範囲だけを書く。
+    ///
+    /// buffer には、同じ `geometry` の前回の内容が入っていることが前提。`geometry_scratch` は
+    /// encode のたびに必ずこれで反映し、捨てる場合は次の encode が全体を書き直す。
+    pub(in crate::renderer) fn upload_meshes(&mut self, geometry: &PlanGeometry) {
+        let recreated = self.ensure_mesh_buffer(geometry.meshes.len());
+        let Some(buffer) = &self.mesh_buffer else {
+            return;
+        };
+        if recreated {
+            self.queue.write_buffer(buffer, 0, &geometry.meshes);
+            return;
+        }
+        for range in geometry.mesh_reuse.dirty() {
+            self.queue.write_buffer(buffer, range.start as u64, &geometry.meshes[range.clone()]);
+        }
     }
 
     pub(in crate::renderer) fn offscreen_rect_batch_texture(

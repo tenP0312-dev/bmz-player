@@ -5,6 +5,9 @@
 //! BMZ_PLAN_PROFILE_FRAMES and BMZ_PLAN_PROFILE_NOTES_PER_LANE can select a
 //! longer, single-workload run for an external sampling profiler.
 //! BMZ_PLAN_PROFILE_GRAPH_SECONDS fills the note distribution graphs.
+//! BMZ_PLAN_PROFILE_READY=1 starts READY (timer 40) at the first frame; PLAY (41) is always on.
+//! BMZ_PLAN_PROFILE_LINES=BAR[,BPM,STOP] replaces the guide lines with that many lines.
+//! BMZ_PLAN_DUMP=1 prints the plan at frames 300, 1500 and 3299; a comma list picks others.
 
 use std::collections::BTreeMap;
 use std::hint::black_box;
@@ -21,7 +24,7 @@ use bmz_render::scene::AppSceneSnapshot;
 use bmz_render::skin::{SkinDocumentTexture, default_skin_manifest};
 use bmz_render::snapshot::{
     NoteVisualKind, PlayNoteGraphs, ResultEarlyLateGraphBucket, ResultJudgeGraphBucket,
-    ResultNoteGraphBucket, VisibleNote,
+    ResultNoteGraphBucket, VisibleBarLine, VisibleNote,
 };
 
 fn main() -> Result<()> {
@@ -42,7 +45,19 @@ fn main() -> Result<()> {
         })
         .transpose()?;
     ensure!(args.next().is_none(), "unexpected extra argument");
-    let dump_plans = std::env::var_os("BMZ_PLAN_DUMP").is_some();
+    let dump_frames = std::env::var("BMZ_PLAN_DUMP")
+        .ok()
+        .map(|value| match value.as_str() {
+            "1" => Ok(vec![300, 1500, 3299]),
+            value => value.split(',').map(str::parse::<i64>).collect::<Result<Vec<_>, _>>(),
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let ready = std::env::var_os("BMZ_PLAN_PROFILE_READY").is_some();
+    let lines = std::env::var("BMZ_PLAN_PROFILE_LINES")
+        .ok()
+        .map(|value| value.split(',').map(str::parse::<usize>).collect::<Result<Vec<_>, _>>())
+        .transpose()?;
     let measured_frames = std::env::var("BMZ_PLAN_PROFILE_FRAMES")
         .ok()
         .map(|value| value.parse::<usize>())
@@ -121,6 +136,8 @@ fn main() -> Result<()> {
             "conditional_destinations": destinations.iter().filter(|d| !d.op.is_empty() || !d.draw.trim().is_empty()).count(),
             "timer_destinations": destinations.iter().filter(|d| d.timer.is_some()).count(),
             "sources": decoded.sources.len(),
+            // Texture IDs can differ between runs; plan comparisons map them to these paths.
+            "textures": decoded.sources.iter().map(|s| (s.texture.0.to_string(), &s.path)).collect::<BTreeMap<_, _>>(),
             "video_sources": decoded.sources.iter().filter(|s| s.is_video).map(|s| &s.path).collect::<Vec<_>>(),
             "fonts": decoded.fonts.len(),
             "lua_runtime": decoded.lua_runtime.is_some(),
@@ -202,12 +219,31 @@ fn main() -> Result<()> {
                 });
             }
         }
+        if let Some(lines) = &lines {
+            let guide_lines = |count: usize| {
+                (0..count)
+                    .map(|index| VisibleBarLine {
+                        time: TimeUs(10_000_000 + index as i64 * 1000),
+                        y: (index as f32 + 0.5) / count as f32,
+                        alpha: 1.0,
+                        label: String::new(),
+                    })
+                    .collect()
+            };
+            snapshot.bar_lines = guide_lines(lines.first().copied().unwrap_or(0));
+            snapshot.bpm_lines = guide_lines(lines.get(1).copied().unwrap_or(0));
+            snapshot.stop_lines = guide_lines(lines.get(2).copied().unwrap_or(0));
+            snapshot.bpm_guide = true;
+        }
         let mut samples = Vec::with_capacity(measured_frames);
         let mut commands = 0;
         for frame in 0..(300 + measured_frames) as i64 {
             snapshot.time = TimeUs(10_000_000 + frame * 1000);
             snapshot.play_elapsed_time = snapshot.time;
             snapshot.operating_time_ms = (snapshot.time.0 / 1000) as i32;
+            if ready {
+                snapshot.ready_elapsed_time = Some(TimeUs(frame * 1000));
+            }
             snapshot.combo = (frame / 10) as u32;
             snapshot.ex_score = snapshot.combo * 2;
             snapshot.past_notes = snapshot.combo;
@@ -225,7 +261,7 @@ fn main() -> Result<()> {
                 samples.push(timings.plan_us as u64);
                 commands += timings.commands;
             }
-            if dump_plans && [300, 1500, 3299].contains(&frame) {
+            if dump_frames.contains(&frame) {
                 println!(
                     "{}",
                     serde_json::json!({

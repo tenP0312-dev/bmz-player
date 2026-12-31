@@ -162,7 +162,7 @@ impl WinitApp {
             .boot
             .profile_config
             .source_options_for(updated_chart.source_key_mode().unwrap_or(SourceKeyMode::K7));
-        // 成績は、選んでいる判定の記録先（プラグインモードならプラグインの記録）から読み直す。
+        // 成績は DB から読み直す。
         let mut items = std::mem::take(&mut self.select.select_items);
         self.with_select_score_db(|score_db, modes| {
             refresh_select_chart_rows_from_db(
@@ -212,9 +212,6 @@ impl WinitApp {
         verified_chart_bytes: Option<Arc<Vec<u8>>>,
     ) {
         self.prepare_chart_play_options(chart_id, &mut options);
-        if !self.attach_selected_judge_plugin(&mut options) {
-            return;
-        }
         let snapshot = self.decide_snapshot_for_chart(chart_id);
         self.begin_decide_for_chart_with_snapshot_and_bytes(
             chart_id,
@@ -225,57 +222,6 @@ impl WinitApp {
             DecideLaunch::Play,
             verified_chart_bytes,
         );
-    }
-
-    /// 設定で判定プラグインを選んでいて、単曲の手動プレイなら、読み込んで `options` に載せる。
-    ///
-    /// 読み込めない（ファイルが無い・不正・未対応の機能）ときは、理由を出してプレイを
-    /// 始めない（false）。コース・Practice・Autoplay・リプレイ・対戦では使わず、内蔵ルールで動く。
-    pub(super) fn attach_selected_judge_plugin(&mut self, options: &mut PlayStartOptions) -> bool {
-        use crate::judge_plugins::{
-            JudgeChoice, judges_dir, load_plugin_rule, resolve_judge_choice,
-        };
-        options.judge_plugin = None;
-        options.additional_plugins.clear();
-        let manual_single_play = options.course_gauge_override.is_none()
-            && options.session_mode == SessionMode::Normal
-            && !options.autoplay
-            && options.battle_target.is_none()
-            && options.replay_player.is_none();
-        if !manual_single_play {
-            return true;
-        }
-        let dir = judges_dir(&self.boot.app_paths);
-        let (name, message_id, error) =
-            match resolve_judge_choice(&self.boot.profile_config.play, &dir) {
-                JudgeChoice::Builtin(_) => {
-                    // 内蔵ルールが主ルールのときは、「採点するルール」の判定プラグインも読み込む。
-                    // 読み込めないものは枠だけ残し、その追加ルールだけ止める（プレイは始める）。
-                    options.additional_plugins = crate::judge_plugins::load_additional_plugins(
-                        &self.boot.profile_config.play,
-                        &dir,
-                    );
-                    return true;
-                }
-                JudgeChoice::Plugin(file) => match load_plugin_rule(&file) {
-                    Ok(rule) => {
-                        options.judge_plugin = Some(rule);
-                        return true;
-                    }
-                    Err(error) => (file.id, "toast-judge-plugin-error", error),
-                },
-                JudgeChoice::MissingPlugin(id) => {
-                    (id.clone(), "toast-judge-plugin-missing", format!("{id}: missing"))
-                }
-            };
-        tracing::warn!(plugin = %name, %error, "judge plugin is unavailable");
-        let mut args = FluentArgs::new();
-        args.set("error", error);
-        args.set("name", name);
-        self.show_left_overlay_toast(
-            Localizer::new(self.boot.profile_config.ui.locale()).format(message_id, &args),
-        );
-        false
     }
 
     pub(super) fn prepare_chart_play_options(&self, chart_id: i64, options: &mut PlayStartOptions) {
@@ -426,7 +372,6 @@ impl WinitApp {
         // replaces this with a count derived from the imported source chart.
         let chart_metadata = chart_metadata.or_else(|| self.play_skin_chart(chart_id));
         self.apply_pending_chart_scoring(&mut snapshot, chart_metadata.as_ref(), &options);
-        snapshot.judge_plugin_name = options.judge_plugin.as_ref().map(|rule| rule.id().into());
         // Begin chart/audio work before waiting for the Decide skin or loading
         // presentation images. The options and source copy are fixed above.
         let preparation_started_at = Instant::now();
@@ -613,7 +558,7 @@ impl WinitApp {
         let profile = &self.boot.profile_config;
         let hs_fix = hs_fix_option_from_profile(profile.play_mode_config(input).hs_fix);
         attempt.hsfix_index = Some(crate::skin_extension::hsfix_index(hs_fix));
-        let best = self.play_entry_best(options.judge_plugin.as_ref(), score_key);
+        let best = self.play_entry_best(score_key);
         attempt.best_score_options = best.as_ref().and_then(|best| best.play_options);
         let best_ex_score = best.as_ref().map(|best| best.ex_score);
         let mut runtime = lua_runtime_state_for_play(
@@ -642,19 +587,15 @@ impl WinitApp {
 
     pub(super) fn play_entry_best(
         &self,
-        plugin: Option<&Arc<bmz_gameplay::plugin_rule::PluginRule>>,
         score_key: Option<ScoreKey>,
     ) -> Option<crate::storage::score_db::BestScoreSummary> {
-        self.with_play_score_db(plugin, score_key?, |db, key| {
-            match db.best_scores_for_charts(&[key]) {
-                Ok(mut rows) => rows.pop(),
-                Err(error) => {
-                    tracing::warn!(%error, "failed to load best score for play skin");
-                    None
-                }
+        match self.boot.score_db.best_scores_for_charts(&[score_key?]) {
+            Ok(mut rows) => rows.pop(),
+            Err(error) => {
+                tracing::warn!(%error, "failed to load best score for play skin");
+                None
             }
-        })
-        .flatten()
+        }
     }
 
     pub(super) fn skin_attempt_chart(&self, chart_id: i64) -> Option<ChartListItem> {
@@ -819,19 +760,15 @@ impl WinitApp {
     fn play_skin_previous_best_ex_score_for_chart(
         &self,
         chart: &ChartListItem,
-        options: &PlayStartOptions,
         score_key: ScoreKey,
     ) -> Option<u32> {
-        self.with_play_score_db(options.judge_plugin.as_ref(), score_key, |db, key| {
-            match db.best_ex_score(key) {
-                Ok(score) => score,
-                Err(error) => {
-                    tracing::warn!(chart_id = chart.chart_id, %error, "failed to load best score for play skin");
-                    None
-                }
+        match self.boot.score_db.best_ex_score(score_key) {
+            Ok(score) => score,
+            Err(error) => {
+                tracing::warn!(chart_id = chart.chart_id, %error, "failed to load best score for play skin");
+                None
             }
-        })
-        .flatten()
+        }
     }
 
     fn play_skin_score_key_for_chart(
@@ -841,9 +778,6 @@ impl WinitApp {
     ) -> ScoreKey {
         let (ln_policy_setting, rule_mode) = self
             .play_scoring_settings(options, chart.source_key_mode().unwrap_or(SourceKeyMode::K7));
-        // 判定プラグインのプレイの記録は、プロファイルの内蔵ルールによらず区分が一定（beatoraja）。
-        let rule_mode =
-            if options.judge_plugin.is_some() { RuleMode::Beatoraja } else { rule_mode };
         let source_key_mode = options.chart_mode(chart, rule_mode).unwrap_or(SourceKeyMode::K7);
         play_skin_score_key(
             chart.sha256,
@@ -872,8 +806,6 @@ impl WinitApp {
 
     /// プレイ開始時に一度だけ、スキンへ渡すIR一覧とゴースト2 / 3の対象を決める。
     /// 一覧は選曲で取得済みのものだけを使い、プレイ中にIRへ通信しない。
-    /// 判定プラグインのプレイは記録がIRに無いので、IRの一覧・IR / ライバル / 自己ベストの
-    /// 対象は出さない（固定ランクとTARGETの写しだけ）。
     pub(in crate::app) fn play_ir_display_for_running(
         &self,
         running: &crate::audio::RunningPlaySession,
@@ -883,11 +815,9 @@ impl WinitApp {
         if self.viewer_mode {
             return PlayIrDisplay::default();
         }
-        let plugin = running.session.judge_plugin.is_some();
         let sha = running.score_key.chart_sha256;
         let ir_config = &self.boot.profile_config.ir;
-        let ir_blocked =
-            plugin || self.play_ir_kaleid_blocked(&running.session.chart.metadata.kaleid);
+        let ir_blocked = self.play_ir_kaleid_blocked(&running.session.chart.metadata.kaleid);
         let ranking = if ir_blocked {
             None
         } else {
@@ -895,7 +825,7 @@ impl WinitApp {
         };
         let total_notes = running.session.scored_total_notes;
         // 保存しないプレイでは、通常のMyBestターゲットと同じく自己ベストを使わない。
-        let best = if running.score_save_disabled || plugin { None } else { running.best_ex_score };
+        let best = if running.score_save_disabled { None } else { running.best_ex_score };
         let profile = &self.boot.profile_config.play;
         play_ir_display(&PlayIrInputs {
             ranking,
@@ -978,7 +908,7 @@ impl WinitApp {
             chart.sha256,
             filter,
             options.target,
-            self.play_skin_previous_best_ex_score_for_chart(&chart, options, key),
+            self.play_skin_previous_best_ex_score_for_chart(&chart, key),
         ) {
             options.resolved_target = Some(target);
         }

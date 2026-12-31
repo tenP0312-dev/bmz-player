@@ -198,7 +198,6 @@ impl JudgeCore {
                 time: now,
                 affects_score: true,
                 advances_score: true,
-                overrides: Default::default(),
                 pending_long_start: false,
             });
         }

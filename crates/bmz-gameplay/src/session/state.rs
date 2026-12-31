@@ -465,11 +465,6 @@ pub struct RuleComparison {
     pub session: GameSession,
     pub frame_judgements: Vec<JudgementEvent>,
     pub interrupted: bool,
-    /// 判定プラグインの読み込み・実行に失敗した理由。あれば、この追加ルールだけが止まっていて、
-    /// 主ルールのプレイは続く。成績は途中で固定され、記録には残さない。
-    pub plugin_failure: Option<String>,
-    /// 判定プラグインの追加ルールのときの、そのプラグインの id（読み込めなかったときも持つ）。
-    pub plugin_id: Option<String>,
     /// 最後まで採点できたら、このルールの記録として保存する（IR に送る判定・選曲に出す判定）。
     pub record: bool,
     /// 「採点するルール」にチェックしていない裏の採点。リザルトの比較表示には出さない。
@@ -486,33 +481,14 @@ impl RuleComparison {
         // A batched replay can reach the first late input before this
         // comparison has advanced on its own clock.
         super::frame::sync_judge_windows(&mut session, TimeUs(0));
-        let plugin_id = session.judge.plugin().map(|rule| rule.id().to_owned());
         Self {
             session,
             frame_judgements: Vec::new(),
             inputs: Vec::new(),
             interrupted: false,
-            plugin_failure: None,
-            plugin_id,
             record: false,
             hidden: false,
         }
-    }
-
-    /// 判定プラグインを読み込めなかった追加ルール。最初から止まっていて、採点しない。
-    pub fn failed(session: GameSession, plugin_id: String, reason: String) -> Self {
-        let mut comparison = Self::new(session);
-        comparison.plugin_id = Some(plugin_id);
-        comparison.stop_for_plugin_failure(reason, TimeUs(0));
-        comparison
-    }
-
-    /// プラグインの失敗でこの追加ルールだけを止める。成績はその時点で固定する。
-    pub(super) fn stop_for_plugin_failure(&mut self, reason: String, at: TimeUs) {
-        self.plugin_failure.get_or_insert(reason);
-        self.interrupted = true;
-        self.session.state = PlayState::Failed;
-        self.session.scoring_closed_at.get_or_insert(at);
     }
 }
 
@@ -564,39 +540,6 @@ impl GameSession {
             matches!(self.state, PlayState::Finished | PlayState::Failed)
                 .then(|| self.audio_clock.now())
         })
-    }
-
-    /// 判定プラグインを使う。表（判定窓・ゲージ・採点）を差し替え、出来事は判定エンジンが
-    /// プラグインへ聞く。セッションを作った直後、プレイ開始前に呼ぶ。
-    pub fn install_plugin_rule(&mut self, rule: std::sync::Arc<crate::plugin_rule::PluginRule>) {
-        let windows = rule.windows();
-        self.base_judge_windows = windows;
-        self.base_judge_window = windows.note;
-        rule.set_total_notes(self.chart.total_notes);
-        rule.set_total_judgments(total_judgments(&self.chart));
-        // RawInput を受けるプラグインへは、押下→離し→押下のチャタリングを 1 回の押下にまとめて渡す（Issue #248）。
-        self.input_system
-            .bounce_filter
-            .set_merge_release(rule.wants(bmz_judge_plugin::EventKind::RawInput));
-        self.judge.install_plugin(rule.clone());
-        self.judge.set_window_set(windows);
-        self.gauge = rule.gauge_state();
-        self.score = rule.score_state();
-    }
-
-    /// 判定プラグインが失敗したときの理由。あれば、そのプレイは止まっている。
-    pub fn plugin_failure(&self) -> Option<&str> {
-        self.judge.plugin_failure()
-    }
-
-    /// 判定プラグインが失敗したら、そのプレイを止める（結果は保存しない）。
-    pub(super) fn stop_on_plugin_failure(&mut self) {
-        if self.judge.plugin_failure().is_some()
-            && matches!(self.state, PlayState::Ready | PlayState::Playing)
-        {
-            self.state = PlayState::Failed;
-            self.manually_stopped = true;
-        }
     }
 
     /// 手動中断を、gameplay の所有スレッドで現在の状態に対して再確認してから適用する。
@@ -1082,18 +1025,6 @@ impl AutoKeysoundScheduler {
             }
         }
     }
-}
-
-/// 判定プラグインに渡す総判定数：総ノーツ数に、LN / CN / HCN の終点を足した数
-/// （始点と終点を別々に数える。地雷と free zone の内側は数えない）。
-pub fn total_judgments(chart: &PlayableChart) -> u32 {
-    let ends = chart
-        .lane_notes
-        .iter()
-        .flatten()
-        .filter(|note| note.kind == NoteKind::LongEnd && !chart.is_free_zone_inner(note.id))
-        .count() as u32;
-    chart.total_notes.saturating_add(ends)
 }
 
 pub fn compute_frame_times(session: &GameSession) -> FrameTimes {

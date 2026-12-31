@@ -5,7 +5,7 @@ use crate::storage::daily_result::DailyRule;
 fn row(lamp: Option<(ClearType, ClearType)>, gain: Option<u32>, is_new: bool) -> DailyChart {
     DailyChart {
         chart_sha256: [1; 32],
-        rule: DailyRule::Builtin("LR2oraja"),
+        rule: DailyRule("LR2oraja"),
         is_new,
         lamp,
         score_gain: gain,

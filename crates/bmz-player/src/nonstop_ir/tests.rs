@@ -170,7 +170,6 @@ fn the_criteria_are_the_same_functions_normal_ir_uses() {
         (JudgeId::Builtin(RuleMode::Beatoraja), true),
         (JudgeId::Builtin(RuleMode::Lr2Oraja), true),
         (JudgeId::Builtin(RuleMode::Dx), false),
-        (JudgeId::Plugin { id: "osu".into(), rule_revision: 1 }, false),
     ] {
         assert_eq!(judge.ir_eligible(), expected, "{judge:?}");
     }

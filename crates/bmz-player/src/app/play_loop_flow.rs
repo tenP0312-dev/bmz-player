@@ -186,20 +186,6 @@ impl WinitApp {
                 if self.apply_pending_viewer_seek(true) {
                     return;
                 }
-                // 判定プラグインが失敗したプレイは止まっている。理由を出す（保存はされない）。
-                let plugin_failure = self
-                    .play
-                    .active_play
-                    .as_ref()
-                    .and_then(|active| active.running.gameplay.session.plugin_failure.clone());
-                if let Some(error) = plugin_failure {
-                    tracing::warn!(%error, "judge plugin failed during play");
-                    let mut args = FluentArgs::new();
-                    args.set("error", error);
-                    let message = Localizer::new(self.boot.profile_config.ui.locale())
-                        .format("toast-judge-plugin-error", &args);
-                    self.show_play_toast(message);
-                }
                 let Some(active_play) = &mut self.play.active_play else { return };
                 if self
                     .play
@@ -641,18 +627,13 @@ impl WinitApp {
         if self.play.active_play.is_some() || self.viewer_mode {
             return None;
         }
-        let pending = self.play.pending_play_start.as_ref()?;
+        self.play.pending_play_start.as_ref()?;
         let preloaded = self.play.preloaded_play_session.as_ref();
-        if pending.options.judge_plugin.is_some()
-            || match preloaded {
-                Some(preloaded) => {
-                    self.play_ir_unavailable(&preloaded.preloaded.chart.metadata.kaleid)
-                }
-                None => {
-                    !crate::screens::select_ir::has_enabled_provider(&self.boot.profile_config.ir)
-                }
-            }
-        {
+        let unavailable = match preloaded {
+            Some(preloaded) => self.play_ir_unavailable(&preloaded.preloaded.chart.metadata.kaleid),
+            None => !crate::screens::select_ir::has_enabled_provider(&self.boot.profile_config.ir),
+        };
+        if unavailable {
             return None;
         }
         let sha256 = preloaded.map(|preloaded| preloaded.preloaded.score_key.chart_sha256);

@@ -26,7 +26,6 @@ fn unreachable_charge_tail_has_no_miss_deadline() {
         released_at: TimeUs(i64::MAX - 1),
         judge: Judge::Bad,
         delta: TimeUs(-1),
-        overrides: Default::default(),
     };
     assert_eq!(pending.deadline(1), Some(end));
     assert_eq!(pending.deadline(2), None);

@@ -48,7 +48,6 @@ fn keylogger_judgement(
             time: TimeUs(time_us),
             affects_score,
             advances_score: affects_score,
-            overrides: Default::default(),
             pending_long_start: false,
         }),
     }

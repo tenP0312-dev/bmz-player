@@ -56,22 +56,11 @@ pub const SEED_SCHEME_LEGACY_SHARED_V3: &str = "legacy_shared_v3";
 pub const S_RANDOM_SCHEME_LEGACY_40MS_V1: &str = SRandomScheme::LEGACY_40MS_V1;
 pub const S_RANDOM_SCHEME_LM_120HZ_V1: &str = SRandomScheme::LM_120HZ_V1;
 
-/// 判定プラグインのプレイのリプレイに残す印。再生には、同じプラグイン（`wasm_sha256` まで）が要る。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReplayJudgePlugin {
-    pub plugin_id: String,
-    pub rule_revision: u32,
-    pub wasm_sha256: String,
-    /// 使ったゲージの種類の `id`（プラグインが種類を宣言しているときだけ）。再生では同じ種類で採点する。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gauge_kind: Option<u16>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayFile {
-    /// 判定プラグインで遊んだ記録。内蔵ルールのリプレイには無い。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub judge_plugin: Option<ReplayJudgePlugin>,
+    /// 以前の版の判定プラグインで遊んだ記録の印。`parse_replay` が拒否するためだけに読む。
+    #[serde(default, skip_serializing, rename = "judge_plugin")]
+    removed_judge_plugin: Option<serde::de::IgnoredAny>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kaleid: Option<bmz_chart::kaleid::KaleidPlayEvidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -515,7 +504,7 @@ impl ReplayFile {
             &mut input_grace,
         );
         Self {
-            judge_plugin: None,
+            removed_judge_plugin: None,
             kaleid,
             branch_decisions: None,
             conditional_branches: None,
@@ -608,11 +597,6 @@ impl ReplayFile {
         self.applied_double_option = applied_double_option.to_persistent_str().to_string();
         self.gauge_type = gauge_type.as_str().to_string();
         self.h_random_threshold_ms = h_random_threshold_ms;
-        self
-    }
-
-    pub fn with_judge_plugin(mut self, judge_plugin: Option<ReplayJudgePlugin>) -> Self {
-        self.judge_plugin = judge_plugin;
         self
     }
 
@@ -990,9 +974,24 @@ pub(crate) fn load_verified_history_replay(path: &Path, hash: &str) -> Result<Re
     decode_replay(&bytes, LOCAL_TOML_LIMIT)
 }
 
+/// 判定プラグインは削除したので、その記録は内蔵ルールで再生せずに拒否する。
+#[derive(Debug)]
+pub struct RemovedJudgePluginReplay;
+
+impl std::fmt::Display for RemovedJudgePluginReplay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("replays recorded with a judge plugin are no longer supported")
+    }
+}
+
+impl std::error::Error for RemovedJudgePluginReplay {}
+
 /// Parse a replay received from local storage or a trusted IR transport.
 pub fn parse_replay(text: &str) -> Result<ReplayFile> {
     let mut replay: ReplayFile = toml::from_str(text)?;
+    if replay.removed_judge_plugin.is_some() {
+        return Err(RemovedJudgePluginReplay.into());
+    }
     if replay.version != BMZ_MODIFIERS_REPLAY_VERSION
         && replay.assist_easy_equal_damage != (replay.version == ASSIST_EASY_DAMAGE_REPLAY_VERSION)
     {
@@ -1112,77 +1111,7 @@ pub fn parse_replay(text: &str) -> Result<ReplayFile> {
 }
 
 pub fn load_replay_player(path: &Path) -> Result<ReplayPlayer> {
-    let replay = load_replay(path)?;
-    ensure_replay_judge_plugin_available(&replay)?;
-    Ok(replay.player())
-}
-
-/// 判定プラグインのプレイのリプレイを、再生に使えるか確かめる。
-///
-/// 記録した判定でないと同じ結果にならないので、プラグインが無い・版（`.wasm`）が違うときは
-/// 理由を付けて止める。プラグインが合っていても、プラグインのリプレイの再生は今は未対応。
-#[derive(Debug, PartialEq, Eq)]
-pub enum ReplayJudgePluginError {
-    Missing(String),
-    Different(String),
-    NotSupportedYet(String),
-}
-
-impl std::fmt::Display for ReplayJudgePluginError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Missing(id) => write!(
-                f,
-                "judge plugin '{id}' is required to play this replay (data/judges/{id}.wasm)"
-            ),
-            Self::Different(id) => {
-                write!(f, "judge plugin '{id}' differs from the one that recorded this replay")
-            }
-            Self::NotSupportedYet(id) => {
-                write!(f, "replaying judge plugin records is not supported yet ('{id}')")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ReplayJudgePluginError {}
-
-/// プラグインのリプレイを再生しない読み込み（Viewer・コース・動画出力など）は、
-/// 同じプラグインがあっても止める。再生できるのは、選曲のスロット再生だけ。
-pub fn ensure_replay_judge_plugin_available(replay: &ReplayFile) -> Result<()> {
-    match replay_judge_plugin_file(replay)? {
-        Some(file) => Err(ReplayJudgePluginError::NotSupportedYet(file.id).into()),
-        None => Ok(()),
-    }
-}
-
-/// リプレイを記録したプラグインのファイル。内蔵ルールのリプレイは `None`。
-/// プラグインが無い・`.wasm` の SHA-256 が違うときはエラー。
-pub fn replay_judge_plugin_file(
-    replay: &ReplayFile,
-) -> Result<Option<crate::judge_plugins::JudgePluginFile>> {
-    let Some(plugin) = &replay.judge_plugin else { return Ok(None) };
-    let dir = crate::paths::resolve_app_paths()
-        .map(|paths| crate::judge_plugins::judges_dir(&paths))
-        .unwrap_or_default();
-    Ok(Some(matching_plugin_file(plugin, &dir)?))
-}
-
-fn matching_plugin_file(
-    plugin: &ReplayJudgePlugin,
-    dir: &Path,
-) -> Result<crate::judge_plugins::JudgePluginFile, ReplayJudgePluginError> {
-    let file = crate::judge_plugins::list_plugin_files(dir)
-        .into_iter()
-        .find(|file| file.id == plugin.plugin_id)
-        .ok_or_else(|| ReplayJudgePluginError::Missing(plugin.plugin_id.clone()))?;
-    let installed = std::fs::read(&file.path)
-        .map(|bytes| crate::judge_plugins::wasm_sha256_hex(&bytes))
-        .map_err(|_| ReplayJudgePluginError::Missing(plugin.plugin_id.clone()))?;
-    if installed != plugin.wasm_sha256 {
-        return Err(ReplayJudgePluginError::Different(plugin.plugin_id.clone()));
-    }
-    Ok(file)
+    Ok(load_replay(path)?.player())
 }
 
 pub fn load_replay_player_for_chart(path: &Path, chart_sha256: [u8; 32]) -> Result<ReplayPlayer> {
@@ -1191,17 +1120,6 @@ pub fn load_replay_player_for_chart(path: &Path, chart_sha256: [u8; 32]) -> Resu
 }
 
 pub fn load_replay_for_chart(path: &Path, chart_sha256: [u8; 32]) -> Result<ReplayFile> {
-    let replay = load_replay_for_chart_allowing_plugin(path, chart_sha256)?;
-    ensure_replay_judge_plugin_available(&replay)?;
-    Ok(replay)
-}
-
-/// `load_replay_for_chart` から、プラグインの確認だけを外したもの。呼ぶ側が
-/// `replay_judge_plugin_file` で確かめ、同じプラグインで採点して再生する。
-pub fn load_replay_for_chart_allowing_plugin(
-    path: &Path,
-    chart_sha256: [u8; 32],
-) -> Result<ReplayFile> {
     let replay = load_replay(path)?;
     if replay.chart_sha256_bytes()? != chart_sha256 {
         bail!("replay chart hash does not match selected chart");
@@ -1244,22 +1162,6 @@ pub fn load_replay_for_chart_policy_and_double_option(
     double_option: DoubleOptionScoreBucket,
 ) -> Result<ReplayFile> {
     let replay = load_replay_for_chart_and_policy(path, chart_sha256, ln_policy)?;
-    check_double_option(replay, double_option)
-}
-
-/// 選曲のスロット再生用。プラグインのリプレイも読む（プラグインの確認は呼ぶ側）。
-pub fn load_slot_replay_allowing_plugin(
-    path: &Path,
-    chart_sha256: [u8; 32],
-    ln_policy: LnScorePolicy,
-    double_option: DoubleOptionScoreBucket,
-) -> Result<ReplayFile> {
-    let replay = load_replay_for_chart_allowing_plugin(path, chart_sha256)?;
-    if !replay.ln_policy.is_empty()
-        && LnScorePolicy::from_str_opt(&replay.ln_policy) != Some(ln_policy)
-    {
-        bail!("replay long note policy does not match selected chart policy");
-    }
     check_double_option(replay, double_option)
 }
 
@@ -1388,55 +1290,28 @@ fn hex_digit(byte: u8) -> Result<u8> {
 mod tests {
 
     #[test]
-    fn judge_plugin_replay_needs_the_same_plugin() {
-        let dir = tempfile::tempdir().unwrap();
-        let recorded = ReplayJudgePlugin {
-            plugin_id: "osu".into(),
-            rule_revision: 1,
-            wasm_sha256: crate::judge_plugins::wasm_sha256_hex(b"recorded"),
-            gauge_kind: None,
-        };
-        // プラグインが無い。
-        assert_eq!(
-            matching_plugin_file(&recorded, dir.path()).unwrap_err(),
-            ReplayJudgePluginError::Missing("osu".into())
-        );
-        // 別の `.wasm`（版が違う）。
-        std::fs::write(dir.path().join("osu.wasm"), b"other").unwrap();
-        assert_eq!(
-            matching_plugin_file(&recorded, dir.path()).unwrap_err(),
-            ReplayJudgePluginError::Different("osu".into())
-        );
-        // 同じ `.wasm` なら、そのファイルが返る（再生は選曲のスロット再生だけ）。
-        std::fs::write(dir.path().join("osu.wasm"), b"recorded").unwrap();
-        assert_eq!(matching_plugin_file(&recorded, dir.path()).unwrap().id, "osu");
-        assert!(
-            ReplayJudgePluginError::Missing("osu".into())
-                .to_string()
-                .contains("data/judges/osu.wasm")
-        );
-    }
-
-    #[test]
-    fn replay_mark_round_trips_and_is_absent_for_builtin_rules() {
+    fn replays_recorded_with_a_judge_plugin_are_rejected() {
         let mut replay =
             ReplayFile::new([7; 32], 100, None, ArrangeOption::Normal, None, None, Vec::new());
-        assert!(!toml::to_string(&replay).unwrap().contains("judge_plugin"));
-        replay.judge_plugin = Some(ReplayJudgePlugin {
-            plugin_id: "osu".into(),
-            rule_revision: 2,
-            wasm_sha256: "abc".into(),
-            gauge_kind: Some(12),
-        });
-        let loaded = parse_replay(&toml::to_string(&replay).unwrap()).unwrap();
-        assert_eq!(loaded.judge_plugin, replay.judge_plugin);
-        // 印があるリプレイは、プレイヤーを作る読み込みでは止まる。
+        replay.rule_mode = Some(RuleMode::Beatoraja);
+        let builtin = toml::to_string(&replay).unwrap();
+        assert!(!builtin.contains("judge_plugin"));
+        assert!(parse_replay(&builtin).is_ok());
+        let marked = format!(
+            "{builtin}\n[judge_plugin]\nplugin_id = \"osu\"\nrule_revision = 2\n\
+             wasm_sha256 = \"abc\"\ngauge_kind = 12\n"
+        );
+        assert!(parse_replay(&marked).unwrap_err().is::<RemovedJudgePluginReplay>());
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("r.toml");
-        std::fs::write(&path, toml::to_string(&replay).unwrap()).unwrap();
-        assert!(load_replay_player(&path).is_err());
-        assert!(load_replay_for_chart(&path, [7; 32]).is_err());
-        assert!(load_replay(&path).is_ok());
+        let path = dir.path().join("r.bmzreplay");
+        std::fs::write(&path, marked).unwrap();
+        for error in [
+            load_replay(&path).map(|_| ()).unwrap_err(),
+            load_replay_player(&path).map(|_| ()).unwrap_err(),
+            load_replay_for_chart(&path, [7; 32]).map(|_| ()).unwrap_err(),
+        ] {
+            assert!(error.is::<RemovedJudgePluginReplay>(), "{error}");
+        }
     }
     #[test]
     fn conditional_clock_follows_the_judge_revision() {

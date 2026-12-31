@@ -3,7 +3,6 @@ use bmz_core::ids::NoteId;
 use bmz_core::judge::{Judge, TimingSide};
 use bmz_core::lane::Lane;
 use bmz_core::time::{ChartTick, TimeUs};
-pub use bmz_judge_plugin::GaugeBasis;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum JudgeAlgorithm {
@@ -176,38 +175,6 @@ pub struct JudgementEvent {
     pub advances_score: bool,
     /// 終端まで確定しない LN / HLN の始点の押下。スコアには数えず、スキンの表示だけに使う。
     pub pending_long_start: bool,
-    /// 判定プラグインが答えで上書きした値。内蔵ルールでは常に既定（上書きなし）。
-    pub overrides: JudgementOverrides,
-}
-
-/// コンボの更新の上書き（判定プラグインの答え。`Table` は表のとおり）。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ComboOverride {
-    #[default]
-    Table,
-    Increase,
-    Keep,
-    Break,
-}
-
-/// 判定プラグインの答えによる、ゲージ・点数・コンボの上書き。
-///
-/// `None` / `Table` は「表（プロファイル）のとおり」。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct JudgementOverrides {
-    /// ゲージの増減（1/10000 = 0.01%。表の値の代わりに使う）。
-    pub gauge_delta: Option<i32>,
-    /// `gauge_delta` の読み方（絶対値・今の値への割合・残りへの割合）。
-    pub gauge_basis: GaugeBasis,
-    /// 点数の増減（1/1000 点。表の値の代わりに使う）。
-    pub score_delta: Option<i64>,
-    pub combo: ComboOverride,
-}
-
-impl JudgementOverrides {
-    pub fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 impl JudgementEvent {
@@ -230,7 +197,6 @@ impl JudgementEvent {
             affects_score: true,
             advances_score: true,
             pending_long_start: false,
-            overrides: JudgementOverrides::default(),
         }
     }
 
@@ -248,11 +214,6 @@ impl JudgementEvent {
         self.pending_long_start = pending;
         self
     }
-
-    pub fn with_overrides(mut self, overrides: JudgementOverrides) -> Self {
-        self.overrides = overrides;
-        self
-    }
 }
 
 /// Mine ノーツがプレイヤーの押下によってヒットしたイベント。
@@ -263,9 +224,6 @@ pub struct MineHitEvent {
     pub note_id: NoteId,
     pub lane: Lane,
     pub damage: f64,
-    /// 判定プラグインが Mine の答えでゲージの増減を返したとき、`damage` の代わりに使う（1/10000）。
-    pub gauge_delta: Option<i32>,
-    pub gauge_basis: GaugeBasis,
     pub sound: Option<bmz_core::ids::SoundId>,
     pub time: TimeUs,
 }
@@ -322,9 +280,6 @@ pub struct HoldGaugeEvent {
     pub increase: bool,
     /// `Some` のときは、この判定 1 つ分の増減を使う（ナントカマニアの HCN の格子の回復）。
     pub judge: Option<Judge>,
-    /// 判定プラグインの Tick が返したゲージの増減（1/10000）。`Some` のときは `increase` の表の増減の代わりに使う。
-    pub gauge_delta: Option<i32>,
-    pub gauge_basis: GaugeBasis,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -398,8 +353,6 @@ pub struct PendingLongRelease {
     pub released_at: TimeUs,
     pub judge: Judge,
     pub delta: TimeUs,
-    /// 判定プラグインの Release の答えによる上書き。保留が終わるときにイベントへ載せる。
-    pub overrides: JudgementOverrides,
 }
 
 #[derive(Debug, Clone, Copy)]

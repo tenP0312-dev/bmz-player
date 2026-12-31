@@ -100,7 +100,7 @@ impl WinitApp {
         self.show_left_overlay_toast(text.text(notice.message_key()));
     }
 
-    /// 一時録画の対象か。単曲の手動プレイ（通常・プラグイン）だけ。
+    /// 一時録画の対象か。単曲の手動プレイだけ。
     /// コース・ノンストップミックス・Arena・練習・オート・リプレイ・Viewer は対象外。
     fn handcam_recording_target(&self, snapshot: &bmz_render::snapshot::RenderSnapshot) -> bool {
         if snapshot.autoplay

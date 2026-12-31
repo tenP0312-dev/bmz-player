@@ -2,12 +2,11 @@
 //!
 //! 1日は端末の時刻で朝5時に区切る（選曲の「1日の統計」の0時区切り・手動リセットとは別）。
 //! 対象はこの端末で遊んだ記録だけで、オート・取り込んだ履歴は含めない。
-//! 内蔵ルールの `score.db` と、判定プラグインごとの DB（`judges/<id>/`）の両方を読む。
-//! 読むだけで、どの DB も変更しない。
+//! profile の `score.db` を読むだけで、変更しない。
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Result;
 use bmz_core::clear::ClearType;
@@ -15,7 +14,6 @@ use bmz_gameplay::rule::RuleMode;
 use rusqlite::{Connection, OpenFlags, params};
 
 use super::common::hex_to_hash;
-use super::judge_plugin_records::JUDGES_DIR;
 use crate::paths::ProfilePaths;
 
 /// 1日の区切り（端末の時刻の時）。
@@ -54,22 +52,11 @@ pub fn day_window(now: i64) -> Result<DayWindow> {
 
 /// 記録をどの判定で遊んだか。同じ曲でも、これが違えば別の行にする。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum DailyRule {
-    Builtin(&'static str),
-    /// 判定プラグイン。ゲージの種類ごとに記録が分かれる。
-    Plugin {
-        id: String,
-        kind: Option<u16>,
-    },
-}
+pub struct DailyRule(pub &'static str);
 
 impl DailyRule {
     pub fn label(&self) -> String {
-        match self {
-            Self::Builtin(name) => (*name).to_string(),
-            Self::Plugin { id, kind: None } => id.clone(),
-            Self::Plugin { id, kind: Some(kind) } => format!("{id} #{kind}"),
-        }
+        self.0.to_string()
     }
 }
 
@@ -157,59 +144,6 @@ pub struct DailySummary {
     pub most_played: Option<DailyMost>,
 }
 
-/// 読む DB。
-#[derive(Debug, Clone)]
-struct Source {
-    path: PathBuf,
-    /// 内蔵ルールの `score.db` は `None`。
-    plugin: Option<(String, Option<u16>)>,
-}
-
-fn sources(paths: &ProfilePaths) -> Vec<Source> {
-    let mut sources = vec![Source { path: paths.score_db.clone(), plugin: None }];
-    // プラグインで遊んでいる間の `paths.score_db` は変わらない（profile の score.db）。
-    let Ok(plugins) = std::fs::read_dir(paths.root_dir.join(JUDGES_DIR)) else {
-        return sources;
-    };
-    let mut plugin_sources = Vec::new();
-    for plugin in plugins.flatten() {
-        let Some(id) = plugin.file_name().to_str().map(str::to_string) else { continue };
-        if crate::judge_plugins::validate_plugin_id(&id).is_err() {
-            continue;
-        }
-        let Ok(files) = std::fs::read_dir(plugin.path()) else { continue };
-        for file in files.flatten() {
-            let Some(name) = file.file_name().to_str().map(str::to_string) else { continue };
-            let Some(kind) = plugin_db_kind(&name) else { continue };
-            plugin_sources.push(Source { path: file.path(), plugin: Some((id.clone(), kind)) });
-        }
-    }
-    // 種類ごとの DB を先に読み、分ける前の `score.db` に残る同じ記録を捨てる。
-    plugin_sources.sort_by(|a, b| {
-        let key = |s: &Source| {
-            let (id, kind) = s.plugin.clone().unwrap_or_default();
-            (id, kind.is_none(), kind, s.path.clone())
-        };
-        key(a).cmp(&key(b))
-    });
-    sources.extend(plugin_sources);
-    sources
-}
-
-/// プラグインの記録の DB なら、ゲージの種類を返す。`score.db`、`score.kind-<id>.db`、
-/// 版が変わって移した `score.rev<N>.db` を読み、分ける前のバックアップは読まない。
-fn plugin_db_kind(name: &str) -> Option<Option<u16>> {
-    let body = name.strip_prefix("score.")?.strip_suffix("db")?;
-    if body.starts_with("before-") {
-        return None;
-    }
-    let kind = body
-        .split('.')
-        .find_map(|part| part.strip_prefix("kind-"))
-        .and_then(|id| id.parse::<u16>().ok());
-    Some(kind)
-}
-
 fn open_read_only(path: &Path) -> Result<Connection> {
     let conn = Connection::open_with_flags(
         path,
@@ -226,10 +160,10 @@ fn columns(conn: &Connection) -> Result<HashSet<String>> {
     Ok(names)
 }
 
-fn read_plays(source: &Source, window: &DayWindow, plays: &mut Vec<Play>) -> Result<()> {
-    let conn = open_read_only(&source.path)?;
+fn read_plays(path: &Path, window: &DayWindow, plays: &mut Vec<Play>) -> Result<()> {
+    let conn = open_read_only(path)?;
     let columns = columns(&conn)?;
-    // 古いままの DB（開いていないプラグインの記録）は、無い列を「分からない」として読む。
+    // 古いままの DB は、無い列を「分からない」として読む。
     if !columns.contains("old_ex_score") || !columns.contains("source_kind") {
         return Ok(());
     }
@@ -260,7 +194,7 @@ fn read_plays(source: &Source, window: &DayWindow, plays: &mut Vec<Play>) -> Res
                 ex_score, total_notes, max_combo,
                 fast_pgreat, slow_pgreat, fast_great, slow_great, fast_good, slow_good,
                 fast_bad, slow_bad, fast_poor, slow_poor, fast_empty_poor, slow_empty_poor,
-                old_clear_type, old_ex_score, {playtime}, gauge_option
+                old_clear_type, old_ex_score, {playtime}
          FROM score_history AS h {join}
          WHERE source_kind = 'Local' AND autoplay = 0 AND played_at >= ?1 AND played_at < ?2
                {downloaded} {other_rules}"
@@ -268,24 +202,9 @@ fn read_plays(source: &Source, window: &DayWindow, plays: &mut Vec<Play>) -> Res
     let mut rows = statement.query(params![window.start_at, window.end_at])?;
     while let Some(row) = rows.next()? {
         let count = |index: usize| row.get::<_, u64>(index);
-        let rule = match &source.plugin {
-            None => DailyRule::Builtin(
-                RuleMode::from_str_opt(&row.get::<_, String>(3)?)
-                    .unwrap_or_default()
-                    .display_name(),
-            ),
-            Some((id, kind)) => {
-                // 分ける前の `score.db` の行は、残っている `gauge_option` が種類を示す。
-                let kind = kind.or_else(|| {
-                    row.get::<_, String>(25)
-                        .ok()?
-                        .strip_prefix(super::judge_plugin_records::GAUGE_KIND_OPTION_PREFIX)?
-                        .parse()
-                        .ok()
-                });
-                DailyRule::Plugin { id: id.clone(), kind }
-            }
-        };
+        let rule = DailyRule(
+            RuleMode::from_str_opt(&row.get::<_, String>(3)?).unwrap_or_default().display_name(),
+        );
         // EARLY/LATE の内訳は PGREAT を除く。空 POOR は押し損じなので割合に入れない。
         let fast = count(12)? + count(14)? + count(16)? + count(18)?;
         let slow = count(13)? + count(15)? + count(17)? + count(19)?;
@@ -326,33 +245,9 @@ fn is_cleared(clear: ClearType) -> bool {
 }
 
 /// `window` の1日を集計する。profile の `score.db` が読めなければエラー。
-/// 読めないプラグインの DB は飛ばす。
 pub fn load_daily_summary(paths: &ProfilePaths, window: &DayWindow) -> Result<DailySummary> {
     let mut plays = Vec::new();
-    let mut seen = HashSet::new();
-    for source in sources(paths) {
-        let mut read = Vec::new();
-        match read_plays(&source, window, &mut read) {
-            Ok(()) => {}
-            Err(error) if source.plugin.is_some() => {
-                tracing::warn!(%error, path = %source.path.display(), "failed to read judge plugin records for the daily result");
-                continue;
-            }
-            Err(error) => return Err(error),
-        }
-        if source.plugin.is_some() {
-            read.retain(|play| {
-                seen.insert((
-                    play.rule.clone(),
-                    play.chart_sha256,
-                    play.id,
-                    play.played_at,
-                    play.ex_score,
-                ))
-            });
-        }
-        plays.extend(read);
-    }
+    read_plays(&paths.score_db, window, &mut plays)?;
     plays.sort_by_key(|play| (play.played_at, play.id));
     Ok(summarize(window.date.clone(), &plays))
 }

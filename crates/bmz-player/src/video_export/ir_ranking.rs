@@ -22,10 +22,9 @@ pub(super) fn load(
     paths: &AppPaths,
     chart_path: &Path,
     prepared: &prepare::Prepared,
-    judge_plugin: bool,
 ) -> PlayIrDisplay {
     let locale = prepared.profile.ui.locale();
-    let (state, error, ranking) = match fetch(paths, chart_path, prepared, judge_plugin) {
+    let (state, error, ranking) = match fetch(paths, chart_path, prepared) {
         Ok(Some(ranking)) => {
             crate::stdio::stderr_line(format_args!("IR ranking: {} rows", ranking.entries.len()));
             (PlayIrState::Ready, PlayIrError::None, Some(Arc::new(ranking)))
@@ -54,17 +53,12 @@ pub(super) fn load(
     }
 }
 
-/// `Ok(None)`: this export has no IR list (no usable IR, or a judge plugin play).
+/// `Ok(None)`: this export has no IR list (no usable IR).
 fn fetch(
     paths: &AppPaths,
     chart_path: &Path,
     prepared: &prepare::Prepared,
-    judge_plugin: bool,
 ) -> Result<Option<PlayIrRanking>> {
-    if judge_plugin {
-        crate::stdio::stderr_line(format_args!("IR ranking: not used for judge plugin plays"));
-        return Ok(None);
-    }
     // Queued exports carry a profile without IR settings, so read them from disk.
     let profile_paths = crate::paths::resolve_profile_paths(paths, &prepared.profile.id)?;
     let ir = load_profile_config(&profile_paths.profile_toml)?.ir;

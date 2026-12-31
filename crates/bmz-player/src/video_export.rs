@@ -312,7 +312,7 @@ fn run_attempt(
     };
     let mut hand_camera = hand_camera::open_track(options);
     let play_ir = if options.ir_ranking {
-        ir_ranking::load(paths, &chart_path, &prepared, options.judge_plugin.is_some())
+        ir_ranking::load(paths, &chart_path, &prepared)
     } else {
         Default::default()
     };

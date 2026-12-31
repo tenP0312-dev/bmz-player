@@ -70,7 +70,7 @@ pub struct IrLocalUploadReport {
     pub skipped_course_stage: u32,
     pub skipped_folder_ir_disabled: u32,
     pub skipped_autoplay: u32,
-    /// IR に送れない判定（LR2・DX MODE・判定プラグイン・不明なルール）の履歴。
+    /// IR に送れない判定（LR2・DX MODE・不明なルール）の履歴。
     pub skipped_not_ir_eligible: u32,
     pub missing_replays: u32,
     /// 読み取り・payload作成に失敗して飛ばした履歴数。詳細は `messages`。
@@ -180,7 +180,6 @@ pub(crate) fn enqueue_local_score_jobs_with_scan(
             };
 
             // 一括登録でも、IR に送れない判定の履歴は投入しない（最後の門でも止まる）。
-            // 判定プラグインの記録は別の DB にあり、この走査には入ってこない。
             if bmz_gameplay::judge_id::IrRuleMode::from_wire_name(&row.rule_mode).is_none() {
                 report.skipped_not_ir_eligible += 1;
                 continue;

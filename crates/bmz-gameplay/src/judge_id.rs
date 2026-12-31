@@ -1,7 +1,6 @@
 //! 判定の識別子と、判定の窓口（`JudgeRule`）。
 //!
-//! 内蔵ルール（`RuleMode`）と、将来の判定プラグインを同じ形で扱うための土台。
-//! プラグインはまだゲームにつながない（Issue #67 の P3 で行う）。
+//! 内蔵ルール（`RuleMode`）を同じ形で扱うための土台。
 
 use bmz_chart::model::JudgeRankSpec;
 use bmz_core::key_mode::RuleKeyMode;
@@ -21,14 +20,12 @@ use crate::score::empty_poor_breaks_combo_for_rule_mode;
 pub enum JudgeId {
     /// BMZ に元からあるルール。
     Builtin(RuleMode),
-    /// 判定プラグイン。`rule_revision` は判定の中身が変わる更新で上げる。
-    Plugin { id: String, rule_revision: u32 },
 }
 
 impl JudgeId {
     /// IR に送ってよい判定か。BMZ に元からある beatoraja 判定と LR2oraja 判定だけ true。
     ///
-    /// プラグインの判定・DX MODE・LR2 は false。IR へ送る経路は、すべてこの値で止める。
+    /// DX MODE・LR2・ナントカマニアは false。IR へ送る経路は、すべてこの値で止める。
     pub fn ir_eligible(&self) -> bool {
         self.ir_rule_mode().is_some()
     }
@@ -42,7 +39,6 @@ impl JudgeId {
             Self::Builtin(RuleMode::NantokaMania) => {
                 Some("ナントカマニア judge scores are not sent to IR")
             }
-            Self::Plugin { .. } => Some("Judge plugin scores are not sent to IR"),
         }
     }
 
@@ -51,15 +47,13 @@ impl JudgeId {
         match self {
             Self::Builtin(RuleMode::Beatoraja) => Some(IrRuleMode(RuleMode::Beatoraja)),
             Self::Builtin(RuleMode::Lr2Oraja) => Some(IrRuleMode(RuleMode::Lr2Oraja)),
-            Self::Builtin(RuleMode::Dx | RuleMode::Lr2 | RuleMode::NantokaMania)
-            | Self::Plugin { .. } => None,
+            Self::Builtin(RuleMode::Dx | RuleMode::Lr2 | RuleMode::NantokaMania) => None,
         }
     }
 
     pub fn builtin(&self) -> Option<RuleMode> {
         match self {
             Self::Builtin(mode) => Some(*mode),
-            Self::Plugin { .. } => None,
         }
     }
 }
@@ -79,7 +73,7 @@ pub struct IrRuleMode(RuleMode);
 
 impl IrRuleMode {
     /// 保存済みの送信内容にある `rule_mode` の文字列から作る。
-    /// DX MODE・LR2・プラグイン・未知の文字列は `None`。
+    /// DX MODE・LR2・未知の文字列は `None`。
     pub fn from_wire_name(name: &str) -> Option<Self> {
         RuleMode::from_str_opt(name).and_then(|mode| JudgeId::Builtin(mode).ir_rule_mode())
     }
@@ -201,14 +195,9 @@ mod tests {
         assert!(!JudgeId::Builtin(RuleMode::NantokaMania).ir_eligible());
         assert!(IrRuleMode::from_wire_name("NantokaMania").is_none());
         assert!(!JudgeId::Builtin(RuleMode::Lr2).ir_eligible());
-        let plugin = JudgeId::Plugin { id: "osu".to_string(), rule_revision: 1 };
-        assert!(!plugin.ir_eligible());
-        assert_eq!(plugin.ir_rule_mode(), None);
-        assert_eq!(plugin.builtin(), None);
         assert!(JudgeId::Builtin(RuleMode::Beatoraja).ir_ineligible_reason().is_none());
         assert!(JudgeId::Builtin(RuleMode::Lr2Oraja).ir_ineligible_reason().is_none());
         assert!(JudgeId::Builtin(RuleMode::Dx).ir_ineligible_reason().unwrap().contains("DX"));
-        assert!(plugin.ir_ineligible_reason().unwrap().contains("plugin"));
     }
 
     #[test]

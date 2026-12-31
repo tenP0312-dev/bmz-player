@@ -1167,7 +1167,7 @@ mod tests {
         assert_eq!(play.state(), (PlayIrState::Failed, PlayIrError::Other));
         // The next stage starts with its own list, ready.
         assert_eq!(select_ir.full_ranking_status(2, other), FullRankingStatus::Ready);
-        // A play whose preload made no request (judge plugin) waits for nothing.
+        // A play whose preload made no request (blocked IR) waits for nothing.
         request_full(&mut select_ir, &root, 3, sha);
         assert_eq!(select_ir.full_ranking_status(4, sha), FullRankingStatus::NotRequested);
     }

@@ -54,7 +54,7 @@ fn total_uses_the_source_scoring_count_and_recovery_uses_the_modified_count() {
         RecordedChartModifiers { longnote_mode: 3, longnote_rate: 1.0, ..Default::default() };
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
     profile.play.rule_mode = RuleMode::Beatoraja;
-    profile.play.additional_rules = vec![RuleMode::Lr2Oraja.into()];
+    profile.play.additional_rules = vec![RuleMode::Lr2Oraja];
     let check = |chart: &PlayableChart, expected_notes, expected_total: f64| {
         let options = PlaySessionOptions {
             gauge_override: Some(GaugeType::Normal),

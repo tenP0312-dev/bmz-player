@@ -434,7 +434,6 @@ impl Fixture {
             ffmpeg_mux_args: Vec::new(),
             seed: Some(42),
             hand_camera: None,
-            judge_plugin: None,
             result: None,
             result_seconds: 5,
             result_values: None,
@@ -1291,7 +1290,6 @@ fn result_snapshot(fixture: &Fixture) -> queued::QueuedExportProfile {
         },
         workspace: None,
         hand_camera: None,
-        judge_plugin: None,
         result_values: None,
     };
     serde_json::from_slice::<queued::QueuedExport>(&serde_json::to_vec(&snapshot).unwrap())

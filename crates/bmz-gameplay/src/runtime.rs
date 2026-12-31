@@ -38,24 +38,6 @@ impl GameplayRuntime {
         {
             consider(point.time.0.saturating_add(delay));
         }
-        if let Some(deadline) = session.judge.plugin_deadline() {
-            consider(deadline.0.saturating_add(delay));
-        }
-        if let Some(tick) = session.judge.plugin_next_tick(&session.chart) {
-            consider(tick.0.saturating_add(delay));
-        }
-        for comparison in &session.comparisons {
-            let other = &comparison.session;
-            if other.scoring_closed_at.is_some() || comparison.plugin_failure.is_some() {
-                continue;
-            }
-            if let Some(deadline) = other.judge.plugin_deadline() {
-                consider(deadline.0.saturating_add(delay));
-            }
-            if let Some(tick) = other.judge.plugin_next_tick(&other.chart) {
-                consider(tick.0.saturating_add(delay));
-            }
-        }
         if let Some(time) = crate::session::conditional::next_evaluation(session) {
             consider(time.0);
         }
@@ -70,9 +52,6 @@ impl GameplayRuntime {
                         .saturating_add(1)
                         .saturating_add(delay),
                 );
-                if let Some(miss) = session.judge.plugin_miss_time(lane, note.time) {
-                    consider(miss.0.saturating_add(delay));
-                }
             }
             for long in session.judge.core.active_longs(lane) {
                 consider(

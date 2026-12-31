@@ -188,12 +188,7 @@ impl ResultStage {
             lane_scores: lanes.skin_scores(),
             score_save_enabled: values.is_some_and(|values| values.score_save_enabled),
             autoplay: session.autoplay.as_ref().is_some_and(|auto| auto.is_full()),
-            // プラグインの記録の区分は、内蔵ルールの設定によらず一定。
-            rule_mode: if options.judge_plugin.is_some() {
-                bmz_gameplay::rule::RuleMode::Beatoraja
-            } else {
-                play.score_key.rule_mode
-            },
+            rule_mode: play.score_key.rule_mode,
             summary,
         };
 

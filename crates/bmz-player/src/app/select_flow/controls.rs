@@ -787,37 +787,9 @@ impl WinitApp {
         self.select.select_ir.clear();
         self.select.details.get_mut().invalidate();
         // 同じフォルダの難易度ランプ・クリアオプション履歴は、読んだ記録先（判定ルール）のものを
-        // 譜面・フォルダごとに覚えている。判定ルールやプラグインが変わったら、別の記録の値を
+        // 譜面・フォルダごとに覚えている。判定ルールが変わったら、別の記録の値を
         // 見せないよう捨てる。
         *self.select.lr2_select_cache.get_mut() = Default::default();
-        let score_source = crate::judge_plugins::select_score_source(
-            &self.boot.app_paths,
-            &self.boot.profile_paths,
-            &self.boot.profile_config,
-        );
-        if before.judge_plugin != after.judge_plugin {
-            // 成績の読み先の DB が変わるので、フォルダの集計の作業スレッドを作り直す。
-            match SelectFolderSummaryRuntime::new(
-                self.boot.app_paths.library_db.clone(),
-                score_source.score_db.clone(),
-                self.boot.profile_paths.root_dir.clone(),
-                &self.select.folder_stack,
-                score_source.ln,
-                score_source.modes,
-            ) {
-                Ok(runtime) => self.select.select_folder_summaries = runtime,
-                Err(error) => tracing::warn!(%error, "failed to rebuild folder summaries"),
-            }
-            *self.select.plugin_view_db.borrow_mut() = None;
-            if let Some(id) =
-                after.judge_plugin.as_ref().filter(|_| before.judge_plugin != after.judge_plugin)
-            {
-                let mut args = FluentArgs::new();
-                args.set("name", id.clone());
-                let text = Localizer::new(self.boot.profile_config.ui.locale());
-                self.show_left_overlay_toast(text.format("toast-select-judge-plugin", &args));
-            }
-        }
         self.select.replay_slot_cache.replace(None);
         for item in &mut self.select.select_items {
             if let SelectItem::Chart(row) = item {
@@ -826,8 +798,8 @@ impl WinitApp {
         }
         self.select.select_folder_summaries.sync_score_context(
             &mut self.select.select_items,
-            score_source.ln,
-            score_source.modes,
+            after.fallback_ln,
+            after.modes,
         );
         self.reload_select_items();
         self.invalidate_play_preload();

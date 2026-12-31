@@ -232,25 +232,9 @@ pub(super) fn load_inputs_with_seed(
     let modes = result_modes.unwrap_or(imported.chart.metadata.key_modes);
     profile.activate_chart_modes(modes.source(), modes.input());
     profile.set_cli_play(options.play_overrides.clone());
-    // 判定プラグインのスロットは、プラグインの記録先（`judges/<id>/`）のスロットと、そのリプレイ。
-    // 記録先の DB の区分は、内蔵ルールの設定によらず Beatoraja で一定。
-    let plugin_root = options
-        .judge_plugin
-        .as_ref()
-        .map(|plugin| {
-            crate::storage::judge_plugin_records::plugin_record_dir(&profile_paths, &plugin.id)
-        })
-        .transpose()?;
-    let scores_path = match (&options.judge_plugin, &plugin_root) {
-        (Some(plugin), Some(root)) => {
-            crate::storage::judge_plugin_records::plugin_score_db_path(root, plugin.gauge_kind)
-        }
-        _ => profile_paths.score_db.clone(),
-    };
-    let record_root = plugin_root.as_deref().unwrap_or(&profile_paths.root_dir);
+    let scores_path = &profile_paths.score_db;
     let scores =
-        scores_path.exists().then(|| ScoreDatabase::open_read_only(&scores_path)).transpose()?;
-    let mut judge_plugin = None;
+        scores_path.exists().then(|| ScoreDatabase::open_read_only(scores_path)).transpose()?;
     let replay = if let Some(file) = result_replay {
         ensure!(
             options.replay_slot.is_none() && options.seed.is_none() && !options.battle,
@@ -279,35 +263,15 @@ pub(super) fn load_inputs_with_seed(
                     Default::default(),
                 ))
                 .score_bucket(),
-            if plugin_root.is_some() {
-                bmz_gameplay::rule::RuleMode::Beatoraja
-            } else {
-                profile.play.rule_mode
-            },
+            profile.play.rule_mode,
         );
         let record = scores
             .as_ref()
             .context("profile has no score database")?
             .replay_slot(key, slot - 1)?
             .context("replay slot is empty")?;
-        let replay_path = record_root.join(&record.replay_path);
-        if plugin_root.is_some() {
-            let replay = crate::storage::replay::load_slot_replay_allowing_plugin(
-                &replay_path,
-                imported.chart.identity.file_sha256,
-                record.ln_policy,
-                record.double_option,
-            )?;
-            // 記録したプラグインと同じ `.wasm`・版・ゲージの種類で採点する。合わないときは止める。
-            judge_plugin = Some(
-                crate::judge_plugins::load_replay_plugin_rule(&replay)
-                    .map_err(anyhow::Error::msg)?
-                    .context("the replay was not recorded with a judge plugin")?,
-            );
-            Some(replay)
-        } else {
-            Some(crate::storage::replay::load_replay_slot(&replay_path, &record)?)
-        }
+        let replay_path = profile_paths.root_dir.join(&record.replay_path);
+        Some(crate::storage::replay::load_replay_slot(&replay_path, &record)?)
     } else {
         None
     };
@@ -322,8 +286,7 @@ pub(super) fn load_inputs_with_seed(
     }
     // The export profile is a private copy. Keep chart loading, judgement
     // and skin queries on the same rule even for an externally opened replay.
-    // 判定プラグインのリプレイは、区分のルールが一定で、判定はプラグインが行う。
-    if let Some(file) = replay.as_ref().filter(|_| judge_plugin.is_none()) {
+    if let Some(file) = replay.as_ref() {
         if let Some(rule) = file.playback_rule() {
             profile.play.rule_mode = rule;
         }
@@ -331,8 +294,7 @@ pub(super) fn load_inputs_with_seed(
             profile.play.ln_mode_policy = setting;
         }
     }
-    let mut play_options = play_options(options, &profile, &imported.chart, replay.as_ref(), seed)?;
-    play_options.judge_plugin = judge_plugin;
+    let play_options = play_options(options, &profile, &imported.chart, replay.as_ref(), seed)?;
     let prepared_chart = prepare_play_chart(&library, imported.chart_id, &play_options, false)?;
     #[cfg(windows)]
     let sound_files = if prepared_chart.archive_resources.is_none() {
@@ -340,8 +302,6 @@ pub(super) fn load_inputs_with_seed(
     } else {
         Vec::new()
     };
-    // プラグインの記録は、内蔵ルールの `score_key`（区分）と合わないので、自己ベスト・ゴーストは使わない。
-    let scores = scores.filter(|_| plugin_root.is_none());
     let best =
         scores.as_ref().map(|db| db.best_ex_score(prepared_chart.score_key)).transpose()?.flatten();
     let ghost = scores
@@ -730,7 +690,6 @@ mod tests {
             max_size_mb: None,
             hand_camera: None,
             ir_ranking: Default::default(),
-            judge_plugin: None,
             result_values: None,
             codec: crate::cli::VideoCodec::default(),
             encoder: crate::cli::VideoEncoder::default(),

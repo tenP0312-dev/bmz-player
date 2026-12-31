@@ -160,16 +160,6 @@ impl SRandomScheme {
     }
 }
 
-/// 「採点するルール」に入れた判定プラグイン 1 つ（読み込みの結果つき）。
-///
-/// 読み込めなかったときも枠は残す。その追加ルールだけ止めて、理由をリザルトに出すため。
-#[derive(Debug, Clone)]
-pub struct AdditionalPluginSlot {
-    pub id: String,
-    /// プレイごとに読み込み直した、このプレイだけのプラグイン。失敗は画面に出す文字列。
-    pub rule: Result<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>, String>,
-}
-
 /// 読み込み中に解析した音量を、読み込みを待たせずに保存する口（Issue #302）。
 #[derive(Clone)]
 pub struct NormalizationAnalysisSaver(
@@ -197,10 +187,6 @@ pub struct PlaySessionOptions {
     /// 解析した音量の保存先。`None` は読み込みの接続でそのまま書く（失敗しても読み込みは続く）。
     pub analysis_saver: Option<NormalizationAnalysisSaver>,
     pub compare_rules: bool,
-    /// 追加ルールの判定プラグイン。`compare_rules` のときだけ使う（内蔵ルールの追加ルールの後ろ）。
-    pub additional_plugins: Vec<AdditionalPluginSlot>,
-    /// 判定プラグイン。あるときは内蔵ルールの代わりにこの規則で採点する。
-    pub judge_plugin: Option<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>,
     /// Preload workers read archive chart assets into memory. Other callers import only the
     /// chart, so the window thread never decodes an archive.
     pub read_archive_assets: bool,
@@ -625,8 +611,6 @@ impl Default for PlaySessionOptions {
         Self {
             analysis_saver: None,
             compare_rules: false,
-            additional_plugins: Vec::new(),
-            judge_plugin: None,
             read_archive_assets: false,
             ready_first_notes: false,
             load_audio_mix: None,

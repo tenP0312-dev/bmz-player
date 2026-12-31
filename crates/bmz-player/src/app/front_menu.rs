@@ -1228,8 +1228,6 @@ impl WinitApp {
         // アリーナが開いていれば閉じる（BMZ メニューの「閉じる」と同じ）。
         // モード選択では、何も接続しない・何も動かさない。
         self.close_arena_on_leaving_select();
-        // 判定プラグイン（CLI の指定）は、モード選択へ戻ると外れる。
-        self.leave_judge_plugin_mode();
         self.refresh_front_nonstop();
         self.front.show_mode_select();
         self.play_system_sound(crate::system_sound::SoundType::FolderClose);
@@ -1357,16 +1355,6 @@ impl WinitApp {
         self.start_nonstop_mix(plan, auto);
     }
 
-    /// CLI の `--judge plugin:ID` で始めたプラグインモードを抜ける。成績の読み先と選曲の一覧が変わる。
-    pub(super) fn leave_judge_plugin_mode(&mut self) {
-        if self.boot.profile_config.play.active_judge_plugin.is_none() {
-            return;
-        }
-        let before = SelectScoreContext::from_profile(&self.boot.profile_config);
-        self.boot.profile_config.play.leave_plugin_mode();
-        self.sync_changed_select_score_context(before);
-    }
-
     fn run_front_mode(&mut self, mode: FrontMode) {
         tracing::info!(?mode, "mode select item chosen");
         match mode {
@@ -1417,7 +1405,6 @@ impl WinitApp {
 
     /// 通常プレイの選曲画面へ入る。
     fn enter_normal_play_select(&mut self) {
-        self.leave_judge_plugin_mode();
         self.set_select_course_only(false);
         self.front.leave();
         // 選曲の演出はここから始める。スキンが読み込み中なら読み込み完了を待つ。
@@ -1442,7 +1429,6 @@ impl WinitApp {
 
     /// コース・段位だけを並べた選曲画面へ入る。
     fn enter_course_select(&mut self) {
-        self.leave_judge_plugin_mode();
         self.set_select_course_only(true);
         self.front.leave();
         self.request_scene_skin(SkinKind::Select);

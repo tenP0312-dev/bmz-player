@@ -63,12 +63,10 @@ impl PlayOverrides {
         );
         if self.values.contains_key("judge") {
             if capture {
-                self.values.insert("judge".into(), json!(profile.play.judge_selection()));
+                self.values.insert("judge".into(), json!(profile.play.rule_mode));
             } else {
-                profile.play.set_judge_selection(
-                    serde_json::from_value(self.values["judge"].clone())
-                        .expect("validated CLI setting"),
-                );
+                profile.play.rule_mode = serde_json::from_value(self.values["judge"].clone())
+                    .expect("validated CLI setting");
             }
         }
     }
@@ -108,13 +106,7 @@ impl PlayOverrides {
                 | "mark-note"
                 | "judge-area"
                 | "show-ln-tail-cap" => check!(bool),
-                "judge" => {
-                    let selection: JudgeSelection = serde_json::from_value(value.clone())
-                        .with_context(|| format!("invalid {key}"))?;
-                    if let JudgeSelection::Plugin(id) = selection {
-                        crate::judge_plugins::validate_plugin_id(&id)?;
-                    }
-                }
+                "judge" => check!(bmz_gameplay::rule::RuleMode),
                 "green-number" => validate_green_number(serde_json::from_value(value.clone())?)?,
                 "base-hispeed" => check!(BaseHispeedConfig),
                 "floating-policy" => check!(FloatingPolicyConfig),
@@ -126,6 +118,18 @@ impl PlayOverrides {
             }
         }
         Ok(())
+    }
+}
+
+/// CLI の `--judge` の値を解釈する（大小文字を区別しない）。`dx` は `nantoka-mania` の別名。
+fn parse_judge_rule(value: &str) -> Result<bmz_gameplay::rule::RuleMode> {
+    use bmz_gameplay::rule::RuleMode;
+    match value.to_ascii_lowercase().as_str() {
+        "beatoraja" => Ok(RuleMode::Beatoraja),
+        "lr2oraja" => Ok(RuleMode::Lr2Oraja),
+        "nantoka-mania" | "nantokamania" | "dx" => Ok(RuleMode::NantokaMania),
+        "lr2" => Ok(RuleMode::Lr2),
+        _ => bail!("invalid --judge: {value}; expected beatoraja, lr2oraja, nantoka-mania, lr2"),
     }
 }
 
@@ -420,8 +424,8 @@ pub(super) fn extract(
                 play.values.insert("floating-policy".into(), json!("Locked"));
             }
             "judge" => {
-                let selection = crate::judge_plugins::parse_judge_selection(&value)?;
-                play.values.insert(key.into(), json!(selection));
+                let rule = parse_judge_rule(&value)?;
+                play.values.insert(key.into(), json!(rule));
             }
             "guide-se"
             | "auto-scratch"
@@ -717,40 +721,23 @@ mod tests {
         assert_eq!(profile.lane.hispeed, 1.25);
     }
     #[test]
-    fn judge_override_selects_rule_or_plugin_and_restores_profile() {
+    fn judge_override_selects_a_rule_and_restores_profile() {
         use bmz_gameplay::rule::RuleMode;
         let mut profile = ProfileConfig::new_default("default", "Tester", 0);
         profile.play.rule_mode = RuleMode::Lr2Oraja;
 
-        let Command::Run(o) = parse("chart.bms --judge plugin:osu").command else { panic!() };
-        assert!(o.play_overrides.affects_replay());
-        profile.set_cli_play(o.play_overrides);
-        assert_eq!(profile.play.active_judge_plugin.as_deref(), Some("osu"));
-        assert_eq!(profile.play.rule_mode, RuleMode::Lr2Oraja);
-        profile.clear_cli_play();
-        assert_eq!(profile.play.active_judge_plugin, None);
-
         let Command::Run(o) = parse("chart.bms --judge=DX").command else { panic!() };
+        assert!(o.play_overrides.affects_replay());
         profile.set_cli_play(o.play_overrides);
         assert_eq!(profile.play.rule_mode, RuleMode::NantokaMania);
         profile.clear_cli_play();
         assert_eq!(profile.play.rule_mode, RuleMode::Lr2Oraja);
 
-        // 保存しない：CLI の判定は profile.toml に残らない。
-        let Command::Run(o) = parse("chart.bms --judge plugin:osu").command else { panic!() };
-        profile.set_cli_play(o.play_overrides);
-        let dir = TestDir::new();
-        let path = dir.path().join("profile.toml");
-        crate::config::save::save_profile_config(&path, &profile).unwrap();
-        let saved = crate::config::load::load_profile_config(&path).unwrap();
-        assert_eq!(saved.play.active_judge_plugin, None);
-
-        for args in ["chart.bms --judge osu", "chart.bms --judge plugin:../x", "chart.bms --judge"]
-        {
+        for args in ["chart.bms --judge osu", "chart.bms --judge plugin:osu", "chart.bms --judge"] {
             assert!(parse_cli_command(args.split_whitespace()).is_err(), "{args}");
         }
         let mut ipc = PlayOverrides::default();
-        ipc.values.insert("judge".into(), json!({"Plugin": "Bad Id"}));
+        ipc.values.insert("judge".into(), json!("osu"));
         assert!(ipc.validate().is_err());
     }
     #[test]

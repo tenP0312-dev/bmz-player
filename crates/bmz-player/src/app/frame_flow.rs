@@ -516,7 +516,6 @@ impl WinitApp {
                     self.jobs.updates.has_dialog()
                         || self.select.delete_score_dialog.is_some()
                         || self.jobs.song_scan.review.is_some(),
-                    self.boot.profile_config.play.active_judge_plugin.is_some(),
                     self.ir_hint_allowed() && egui.ir_hint_wanted(&self.boot.profile_config),
                 )
             });

@@ -873,7 +873,7 @@ mod tests {
     #[test]
     fn judge_row_writes_the_builtin_rule_only() {
         let (mut app, mut profile) = configs();
-        profile.play.additional_rules = vec![bmz_gameplay::rule::RuleMode::Dx.into()];
+        profile.play.additional_rules = vec![bmz_gameplay::rule::RuleMode::Dx];
         let mut apply =
             |key| apply_choice_to_config(&mut app, &mut profile, SettingsChoiceTarget::Judge, key);
         // プラグインはここでは選べない。同じ値・不正な値は何も変えない。
@@ -882,7 +882,6 @@ mod tests {
         assert_eq!(apply("beatoraja"), None);
         assert_eq!(apply("lr2oraja"), Some(ChangedConfig::Profile));
         assert_eq!(profile.play.rule_mode, bmz_gameplay::rule::RuleMode::Lr2Oraja);
-        assert_eq!(profile.play.active_judge_plugin, None);
     }
 
     #[test]

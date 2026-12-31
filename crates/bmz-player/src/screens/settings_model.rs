@@ -970,7 +970,7 @@ mod tests {
             assert_eq!(description, Localizer::new(locale).text(reason_key));
             assert!(description.contains("LR2"), "{}", locale.code());
             assert_ne!(description, normal, "{}", locale.code());
-            profile.play.additional_rules.push(RuleMode::Dx.into());
+            profile.play.additional_rules.push(RuleMode::Dx);
             let note = row.description_text(&profile);
             assert_eq!(note, Localizer::new(locale).text(note_key));
             assert!(note.contains("LR2"), "{}", locale.code());

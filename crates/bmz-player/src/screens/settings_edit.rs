@@ -166,10 +166,10 @@ mod tests {
         use bmz_gameplay::rule::RuleMode;
         let mut profile = ProfileConfig::new_default("test", "Test", 1);
         for mask in 0..(1 << RuleMode::ALL.len()) {
-            let checked: Vec<crate::config::profile_config::AdditionalRule> = RuleMode::ALL
+            let checked: Vec<RuleMode> = RuleMode::ALL
                 .into_iter()
                 .enumerate()
-                .filter_map(|(i, rule)| (mask & (1 << i) != 0).then_some(rule.into()))
+                .filter_map(|(i, rule)| (mask & (1 << i) != 0).then_some(rule))
                 .collect();
             profile.play.additional_rules.clone_from(&checked);
             let session = SettingsEditSession::capture(&profile, SettingsEntryId::RuleMode);

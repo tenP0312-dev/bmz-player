@@ -192,12 +192,9 @@ pub const SKIN_REF_BMZ_RULE_MODE: i32 = 1987;
 pub const SKIN_OPTION_BMZ_RULE_MODE_BASE: i32 = 1988;
 pub const SKIN_OPTION_BMZ_RULE_MODE_COUNT: usize = 4;
 pub const SKIN_OPTION_BMZ_RULE_MODE_LAST: i32 = 1991;
-/// BMZ extension: judge plugin name (text; empty for the built-in rules).
-pub const SKIN_TEXT_BMZ_JUDGE_PLUGIN_NAME: i32 = 1991;
-/// BMZ extension: ON only while a judge plugin is selected / was used.
-pub const SKIN_OPTION_BMZ_JUDGE_PLUGIN: i32 = 1992;
 /// BMZ extension: exact scoring rule mode option of ナントカマニア (rule mode index 4).
-/// It does not follow `SKIN_OPTION_BMZ_RULE_MODE_LAST`: 1992 is already taken.
+/// It does not follow `SKIN_OPTION_BMZ_RULE_MODE_LAST`: 1992 (and text 1991) belonged to the
+/// removed judge plugins and is not reused.
 pub const SKIN_OPTION_BMZ_RULE_MODE_NANTOKA_MANIA: i32 = 1993;
 /// BMZ LR2 conversion bridge: built-in Judge Detail selection.
 /// Keep 1997..=1999 reserved so public BMZ extensions cannot shadow generated LR2 ops.
@@ -623,7 +620,7 @@ pub const SKIN_TIMER_BMZ_LN_PRESS_JUDGE_2P: i32 = 20_741;
 
 /// BMZ skin type: title screen (before the mode select). beatoraja has no such type.
 pub const SKIN_TYPE_BMZ_TITLE: i32 = 30;
-/// BMZ skin type: mode select (normal play / course / arena / plugin / settings / exit).
+/// BMZ skin type: mode select (normal play / course / arena / settings / exit).
 pub const SKIN_TYPE_BMZ_MODE_SELECT: i32 = 31;
 /// Items the mode select skin can address (`bmz_front_item_1..8_*`). The built-in list has six.
 pub const SKIN_FRONT_ITEM_COUNT: usize = 8;

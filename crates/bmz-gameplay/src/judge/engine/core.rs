@@ -41,8 +41,6 @@ pub struct JudgeCore {
     /// Inputs and result of the last ranked window calculation. Replay and seek
     /// apply the same windows on every 1 ms tick, so most calls reuse it.
     ranked_windows: Option<(RankedWindowInputs, JudgeWindows)>,
-    /// The judge plugin of this play (empty for the built-in rules).
-    pub(super) plugin: plugin::PluginState,
 }
 
 impl JudgeCore {
@@ -71,7 +69,6 @@ impl JudgeCore {
             free_zone_scratched: HashSet::new(),
             chart_index: None,
             ranked_windows: None,
-            plugin: Default::default(),
         }
     }
 
@@ -119,12 +116,7 @@ impl JudgeCore {
         let windows = match self.ranked_windows {
             Some((cached, windows)) if cached == inputs => windows,
             _ => {
-                // The windows of a judge plugin are its table as is, without the rank.
-                let ranked = if self.plugin.rule.is_some() {
-                    base
-                } else {
-                    self.window_rates.for_rank(base, percent, rule_mode, key_mode)
-                };
+                let ranked = self.window_rates.for_rank(base, percent, rule_mode, key_mode);
                 let windows = crate::judge::window::scale_judge_windows_for_playback_rate(
                     ranked,
                     playback_rate_percent,
@@ -154,8 +146,6 @@ impl JudgeCore {
         self.judged_notes.clear();
         self.attempted_notes.clear();
         self.orphan_charge_ends.iter_mut().for_each(BTreeSet::clear);
-        self.plugin.unheld_starts.clear();
-        self.plugin.pending_edges.clear();
         self.hcn_forced_drain.clear();
         self.hln = Default::default();
         self.free_zone_scratched.clear();
@@ -219,7 +209,7 @@ impl JudgeCore {
             .map(|(_, note)| note.time);
             let orphan = self.orphan_charge_ends[lane.index()].first().map(|&(time, _)| time);
             for time in note.into_iter().chain(orphan) {
-                if let Some(at) = self.plugin.miss_due(time, windows) {
+                if let Some(at) = miss_due(time, windows) {
                     due = Some(due.map_or(at, |due: TimeUs| due.min(at)));
                 }
             }
@@ -302,19 +292,10 @@ impl JudgeCore {
                 }
 
                 let hit_time = if mine_time.is_some() { now } else { note.time };
-                let mine_gauge = plugin::mine_gauge_delta(
-                    &self.plugin.rule,
-                    &mut self.plugin.failure,
-                    lane,
-                    note.time,
-                    hit_time,
-                );
                 outcome.mine_hits.push(MineHitEvent {
                     note_id: note.id,
                     lane,
                     damage: note.damage.unwrap_or(0.0),
-                    gauge_delta: mine_gauge.map(|(delta, _)| delta),
-                    gauge_basis: mine_gauge.map(|(_, basis)| basis).unwrap_or_default(),
                     sound: note.sound,
                     time: hit_time,
                 });

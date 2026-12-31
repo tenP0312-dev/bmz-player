@@ -32,14 +32,6 @@ fn select_score_context_changes_only_for_rule_or_ln_mode() {
     let mut select_changed = profile.clone();
     select_changed.play.select_judge = crate::config::profile_config::SelectJudgeChoice::Lr2Oraja;
     assert_ne!(before, SelectScoreContext::from_profile(&select_changed));
-    let mut plugin_changed = profile.clone();
-    plugin_changed
-        .play
-        .set_judge_selection(crate::config::profile_config::JudgeSelection::Plugin("osu".into()));
-    assert_ne!(before, SelectScoreContext::from_profile(&plugin_changed));
-    plugin_changed.play.leave_plugin_mode();
-    assert_eq!(before, SelectScoreContext::from_profile(&plugin_changed));
-
     let mut ln_changed = profile;
     ln_changed.play.ln_mode_policy = LnPolicySetting::ForceCn;
     assert_ne!(before, SelectScoreContext::from_profile(&ln_changed));

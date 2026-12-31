@@ -99,7 +99,6 @@ pub(crate) fn result_snapshot(
         has_long_notes: summary.has_long_notes,
         ln_mode_index: result_long_note_mode_index(summary.long_note_mode),
         rule_mode_index: crate::skin_extension::rule_mode_index(state.rule_mode),
-        judge_plugin_name: summary.judge_plugin.as_deref().map(Into::into),
         ln_score_policy_index: state.ln_score_policy_index,
         result_gauge_graph_type: state.result_gauge_graph_type,
         result_panel: state.result_panel,

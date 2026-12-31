@@ -118,34 +118,24 @@ impl JudgeCore {
         let windows =
             long_end_window(self.window_set, self.scratch_lane_mask[input.lane.index()], delta);
         let judge = classify_normal_delta(delta, windows).unwrap_or(Judge::Poor);
-        let (judge, release_overrides) =
-            self.plugin.release_judge(chart, input.lane, &active, input.time, judge);
         let lane_state = &mut self.lanes[input.lane.index()];
         if release_margin_us > 0 && delta < 0 && matches!(judge, Judge::Bad | Judge::Poor) {
-            active.pending_release = Some(PendingLongRelease {
-                released_at: event_time,
-                judge,
-                delta: TimeUs(delta),
-                overrides: release_overrides,
-            });
+            active.pending_release =
+                Some(PendingLongRelease { released_at: event_time, judge, delta: TimeUs(delta) });
             lane_state.active_long = Some(active);
             return JudgeOutcome { consumed_input: true, ..Default::default() };
         }
         lane_state.active_long = None;
         self.judged_notes.insert(active.end.end_note_id, judge);
-        with_release_overrides(
-            finalize_long_release(
-                chart,
-                input.lane,
-                active,
-                judge,
-                TimeUs(delta),
-                TimeUs(delta),
-                0,
-                input.time,
-            ),
+        finalize_long_release(
+            chart,
+            input.lane,
             active,
-            release_overrides,
+            judge,
+            TimeUs(delta),
+            TimeUs(delta),
+            0,
+            input.time,
         )
     }
 
@@ -249,7 +239,6 @@ pub(super) fn finalize_long_release(
                 time,
                 affects_score: true,
                 advances_score: true,
-                overrides: Default::default(),
                 pending_long_start: false,
             }],
             keysounds: vec![KeySoundEvent {
@@ -270,21 +259,6 @@ pub(super) fn finalize_long_release(
             early_release_limit_us,
             &mut outcome,
         );
-    }
-    outcome
-}
-
-/// 離しの答えの上書きを、終端（採点するノーツ）の判定イベントに載せる。
-pub(super) fn with_release_overrides(
-    mut outcome: JudgeOutcome,
-    active: ActiveLongNote,
-    overrides: JudgementOverrides,
-) -> JudgeOutcome {
-    if !overrides.is_default() {
-        let id = Some(active_scored_note_id(active));
-        for event in outcome.events.iter_mut().filter(|event| event.note_id == id) {
-            event.overrides = overrides;
-        }
     }
     outcome
 }
@@ -312,7 +286,6 @@ pub(super) fn ln_final_event(
         time,
         affects_score: true,
         advances_score: true,
-        overrides: Default::default(),
         pending_long_start: false,
     }
 }

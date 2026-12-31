@@ -173,15 +173,14 @@ fn prepare_profile_action(
     let mut profile = PreparedProfile::load(paths, id)?;
     profile.config.play.session_mode = Some(SessionMode::Normal);
     profile.config.play.auto_play = false;
-    let score_source =
-        crate::judge_plugins::select_score_source(paths, &profile.paths, &profile.config);
+    let (ln, modes) = profile.config.score_modes_with_fallback();
     let folder_summaries = SelectFolderSummaryRuntime::new(
         paths.library_db.clone(),
-        score_source.score_db,
+        profile.paths.score_db.clone(),
         profile.paths.root_dir.clone(),
         &[],
-        score_source.ln,
-        score_source.modes,
+        ln,
+        modes,
     )?;
     let player_stats = match profile.score_db.player_stats() {
         Ok(stats) => player_stats_snapshot_from_stats(&stats),

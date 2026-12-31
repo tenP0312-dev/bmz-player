@@ -70,8 +70,8 @@ pub(crate) fn configure_latency_stall_test(enabled: bool) {
 mod export;
 mod help;
 pub use export::{
-    DEFAULT_VIDEO_OUTPUT, ExportJudgePlugin, ExportResultValues, FrameRate, VideoCodec,
-    VideoEncoder, VideoExportOptions,
+    DEFAULT_VIDEO_OUTPUT, ExportResultValues, FrameRate, VideoCodec, VideoEncoder,
+    VideoExportOptions,
 };
 pub(crate) use export::{
     DISCORD_FREE_MAX_SIZE_MB, DISCORD_NITRO_BASIC_MAX_SIZE_MB, check_max_size_options,

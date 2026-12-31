@@ -244,15 +244,12 @@ pub(in crate::app) struct CurrentPlayOptions {
 pub(in crate::app) struct SelectScoreContext {
     pub(in crate::app) modes: crate::config::profile_config::ScoreModes,
     pub(in crate::app) fallback_ln: LnPolicySetting,
-    /// 判定プラグインを選んでいるとき、その id（成績の読み先が変わる）。
-    pub(in crate::app) judge_plugin: Option<String>,
 }
 
 impl SelectScoreContext {
     pub(in crate::app) fn from_profile(profile: &ProfileConfig) -> Self {
-        let play = &profile.play;
         let (fallback_ln, modes) = profile.score_modes_with_fallback();
-        Self { modes, fallback_ln, judge_plugin: play.active_judge_plugin.clone() }
+        Self { modes, fallback_ln }
     }
 }
 

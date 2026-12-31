@@ -73,7 +73,7 @@ mod database_replay;
 pub(super) use database_replay::CourseStageReplay;
 mod database_stats;
 mod reconcile;
-pub(crate) use reconcile::{migrate_battle_as_bests, rebuild_bests_from_history};
+pub(crate) use reconcile::migrate_battle_as_bests;
 mod rows;
 mod write;
 

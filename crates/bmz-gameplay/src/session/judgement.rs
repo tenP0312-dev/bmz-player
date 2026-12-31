@@ -95,16 +95,7 @@ pub(super) fn apply_judge_outcome_with_display_time(
                     };
                     if let Some(gauge) = gauge {
                         let previous = gauge.current().value;
-                        if let Some(delta) = event.gauge_delta {
-                            gauge.apply_delta_basis_at(
-                                delta,
-                                event.gauge_basis,
-                                (!display_only).then_some(GaugeDeathPoint {
-                                    time: event.time,
-                                    past_notes: session.score.past_notes,
-                                }),
-                            );
-                        } else if let Some(judge) = event.judge {
+                        if let Some(judge) = event.judge {
                             gauge.apply_judge(judge, 1.0);
                         } else if event.increase {
                             gauge.apply_hcn_hold();
@@ -295,12 +286,7 @@ fn apply_untimed_judge_outcome(
             let previous_gauge = session.gauge.current().value;
             let death =
                 Some(GaugeDeathPoint { time: event.time, past_notes: session.score.past_notes });
-            match event.overrides.gauge_delta {
-                Some(delta) => {
-                    session.gauge.apply_delta_basis_at(delta, event.overrides.gauge_basis, death)
-                }
-                None => session.gauge.apply_judge_at(event.judge, 1.0, death),
-            }
+            session.gauge.apply_judge_at(event.judge, 1.0, death);
             update_gauge_increase_timer(session, previous_gauge, event.time);
             if let Some(note_id) = event.note_id {
                 session.result_judgements.insert(
@@ -337,16 +323,13 @@ fn apply_untimed_judge_outcome(
         // Mine はスコア/コンボに影響を与えず、ゲージのみ削る。譜面指定音は通常の
         // keysound scheduler へ渡し、未指定時の既定SE判定はフレーム終端へ運ぶ。
         let at = GaugeDeathPoint { time: hit.time, past_notes: session.score.past_notes };
-        match hit.gauge_delta {
-            Some(delta) => session.gauge.apply_delta_basis_at(delta, hit.gauge_basis, Some(at)),
-            None => apply_mine_hit(
-                &mut session.gauge,
-                Some(&mut session.score),
-                session.rule_mode,
-                hit.damage,
-                Some(at),
-            ),
-        }
+        apply_mine_hit(
+            &mut session.gauge,
+            Some(&mut session.score),
+            session.rule_mode,
+            hit.damage,
+            Some(at),
+        );
         if session.comparison_only {
             continue;
         }

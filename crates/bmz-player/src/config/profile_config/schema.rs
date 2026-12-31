@@ -286,12 +286,7 @@ pub struct PlayDefaultsConfig {
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "deserialize_additional_rules"
     )]
-    pub additional_rules: Vec<AdditionalRule>,
-    /// いま判定に使う判定プラグインの id。保存しない。プラグインモードの間と、
-    /// CLI の `--judge plugin:ID`（直接起動）の間だけ `Some`。`None` なら内蔵ルール
-    /// （`rule_mode`）で遊ぶ。
-    #[serde(skip)]
-    pub active_judge_plugin: Option<String>,
+    pub additional_rules: Vec<RuleMode>,
     /// IR に送る判定（元譜面のキー数ごと。`source_options` に保存し、ここは編集中の値）。
     #[serde(default, skip_serializing_if = "IrJudgeChoice::is_default")]
     pub ir_judge: IrJudgeChoice,
@@ -438,20 +433,6 @@ pub struct PlayDefaultsConfig {
     pub pre_start_e3_quick_retry: bool,
 }
 
-/// 「採点するルール」に入れる 1 つ。内蔵ルールか、判定プラグイン（id と、ゲージの種類）。
-///
-/// 設定には文字列で保存する。内蔵ルールは今までどおり `"Dx"`、プラグインは `"plugin:<id>"`
-/// （ゲージの種類を選ぶときは `"plugin:<id>:<種類のid>"`）。古い設定はそのまま読める。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AdditionalRule {
-    Builtin(RuleMode),
-    /// `gauge_kind` が `None` のときは、プラグインが宣言した既定の種類を使う。
-    Plugin {
-        id: String,
-        gauge_kind: Option<u16>,
-    },
-}
-
 fn deserialize_optional_rule_mode<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<RuleMode>, D::Error> {
@@ -459,124 +440,26 @@ fn deserialize_optional_rule_mode<'de, D: serde::Deserializer<'de>>(
 }
 
 /// 追加ルールの一覧を読む。`Dx` は `NantokaMania` に置き換わるので、同じ内蔵ルールは 1 つにする。
+/// 以前の版の判定プラグイン（`plugin:<id>`）は読み捨てる。
 fn deserialize_additional_rules<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Vec<AdditionalRule>, D::Error> {
-    let mut rules: Vec<AdditionalRule> = Vec::new();
-    for rule in Vec::<AdditionalRule>::deserialize(deserializer)? {
-        if rule.plugin_id().is_some() || !rules.contains(&rule) {
+) -> Result<Vec<RuleMode>, D::Error> {
+    let mut rules = Vec::new();
+    for value in Vec::<String>::deserialize(deserializer)? {
+        if value.starts_with("plugin:") {
+            continue;
+        }
+        let rule = RuleMode::from_str_opt(&value)
+            .ok_or_else(|| serde::de::Error::custom(format!("invalid additional rule: {value}")))?
+            .selectable();
+        if !rules.contains(&rule) {
             rules.push(rule);
         }
     }
     Ok(rules)
 }
 
-/// 判定プラグインを同時に採点に入れられる数の上限（負荷の計測で決めた。docs/rule.md）。
-pub const MAX_ADDITIONAL_PLUGIN_RULES: usize = 2;
-
-const PLUGIN_RULE_PREFIX: &str = "plugin:";
-
-impl From<RuleMode> for AdditionalRule {
-    fn from(mode: RuleMode) -> Self {
-        Self::Builtin(mode)
-    }
-}
-
-impl AdditionalRule {
-    pub fn plugin_id(&self) -> Option<&str> {
-        match self {
-            Self::Plugin { id, .. } => Some(id),
-            Self::Builtin(_) => None,
-        }
-    }
-
-    /// 設定に書く文字列。
-    pub fn to_config_string(&self) -> String {
-        match self {
-            Self::Builtin(mode) => mode.as_str().to_owned(),
-            Self::Plugin { id, gauge_kind: None } => format!("{PLUGIN_RULE_PREFIX}{id}"),
-            Self::Plugin { id, gauge_kind: Some(kind) } => {
-                format!("{PLUGIN_RULE_PREFIX}{id}:{kind}")
-            }
-        }
-    }
-
-    /// 設定の文字列を読む。読めない値は `None`。
-    pub fn from_config_string(value: &str) -> Option<Self> {
-        if let Some(rest) = value.strip_prefix(PLUGIN_RULE_PREFIX) {
-            let (id, kind) = match rest.split_once(':') {
-                Some((id, kind)) => (id, Some(kind.parse::<u16>().ok()?)),
-                None => (rest, None),
-            };
-            if id.is_empty()
-                || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            {
-                return None;
-            }
-            return Some(Self::Plugin { id: id.to_owned(), gauge_kind: kind });
-        }
-        RuleMode::from_str_opt(value).map(|mode| Self::Builtin(mode.selectable()))
-    }
-}
-
-impl Serialize for AdditionalRule {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_config_string())
-    }
-}
-
-impl<'de> Deserialize<'de> for AdditionalRule {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = String::deserialize(deserializer)?;
-        Self::from_config_string(&value)
-            .ok_or_else(|| serde::de::Error::custom(format!("invalid additional rule: {value}")))
-    }
-}
-
-/// 設定で選んだ判定。内蔵 3 ルールか、判定プラグインの id。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum JudgeSelection {
-    Builtin(RuleMode),
-    Plugin(String),
-}
-
-impl JudgeSelection {
-    /// 画面・ログ向けの名前。
-    pub fn display_name(&self) -> String {
-        match self {
-            Self::Builtin(mode) => mode.display_name().to_string(),
-            Self::Plugin(id) => id.clone(),
-        }
-    }
-}
-
 impl PlayDefaultsConfig {
-    /// 今選んでいる判定。
-    pub fn judge_selection(&self) -> JudgeSelection {
-        match &self.active_judge_plugin {
-            Some(id) => JudgeSelection::Plugin(id.clone()),
-            None => JudgeSelection::Builtin(self.rule_mode),
-        }
-    }
-
-    /// 判定を選ぶ（CLI の `--judge`）。プラグインは「最後に選んだ」には記録しない。
-    /// プラグインを選んだときは、同時採点（`additional_rules`）は使わない
-    /// （プラグインのプレイでは内蔵ルールを裏で採点しない。Issue #26）。
-    pub fn set_judge_selection(&mut self, selection: JudgeSelection) {
-        match selection {
-            JudgeSelection::Builtin(mode) => {
-                self.active_judge_plugin = None;
-                self.rule_mode = mode;
-            }
-            JudgeSelection::Plugin(id) => self.active_judge_plugin = Some(id),
-        }
-    }
-
-    /// プラグインモード（CLI の `--judge plugin:ID`）を抜ける。
-    pub fn leave_plugin_mode(&mut self) {
-        self.active_judge_plugin = None;
-    }
-
     /// 選曲画面でスコアとランプを表示する判定（解決後）。
     pub fn select_rule_mode(&self) -> RuleMode {
         self.select_judge.resolve(self.rule_mode)
@@ -584,24 +467,9 @@ impl PlayDefaultsConfig {
 
     /// 追加ルールの内蔵ルール（主ルールと同じものは除く。`RuleMode::ALL` の順）。
     pub fn additional_builtin_rules(&self) -> impl Iterator<Item = RuleMode> + '_ {
-        RuleMode::ALL.into_iter().filter(|mode| {
-            *mode != self.rule_mode
-                && self.additional_rules.contains(&AdditionalRule::Builtin(*mode))
-        })
-    }
-
-    /// 追加ルールの判定プラグイン（id と、選んだゲージの種類）。設定の順で、重複と上限を除く。
-    pub fn additional_plugin_rules(&self) -> Vec<(&str, Option<u16>)> {
-        let mut out: Vec<(&str, Option<u16>)> = Vec::new();
-        for rule in &self.additional_rules {
-            if let AdditionalRule::Plugin { id, gauge_kind } = rule
-                && out.len() < MAX_ADDITIONAL_PLUGIN_RULES
-                && !out.iter().any(|(seen, _)| seen == id)
-            {
-                out.push((id, *gauge_kind));
-            }
-        }
-        out
+        RuleMode::ALL
+            .into_iter()
+            .filter(|mode| *mode != self.rule_mode && self.additional_rules.contains(mode))
     }
 
     /// AUTO SCRATCH を切り替える。DP OPTION の BATTLE は AUTO SCRATCH 併用時に
@@ -1641,9 +1509,8 @@ pub fn can_record_hidden_rule(display: RuleMode, other: RuleMode) -> bool {
 pub struct AdditionalRules([bool; RuleMode::ALL.len()]);
 
 impl AdditionalRules {
-    /// 判定プラグインは全モード共通なので、ここには入れない。
-    pub(super) fn from_choices(rules: &[AdditionalRule]) -> Self {
-        Self(RuleMode::ALL.map(|rule| rules.contains(&AdditionalRule::Builtin(rule))))
+    pub(super) fn from_choices(rules: &[RuleMode]) -> Self {
+        Self(RuleMode::ALL.map(|rule| rules.contains(&rule)))
     }
 
     pub(crate) fn iter(self) -> impl Iterator<Item = RuleMode> {
@@ -2087,7 +1954,6 @@ impl PlayDefaultsConfig {
             hide_auto_scratch_notes,
             playback_seek_controls,
             pre_start_e3_quick_retry,
-            active_judge_plugin: _,
             ir_judge,
             select_judge,
             main_judge_plugin: _,

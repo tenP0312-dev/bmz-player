@@ -67,66 +67,15 @@ impl Lr2SelectCache {
 }
 
 impl WinitApp {
-    /// 選曲画面の成績を読む DB と区分で `f` を呼ぶ。判定プラグインを選んでいるときは、その記録先
-    /// （区分は beatoraja で一定）。内蔵ルールでは `score.db` と選んでいるルール。
+    /// 選曲画面の成績を読む DB と区分で `f` を呼ぶ。
     pub(super) fn with_select_score_db<R>(
         &self,
         f: impl FnOnce(
             &crate::storage::score_db::ScoreDatabase,
             crate::config::profile_config::ScoreModes,
         ) -> R,
-    ) -> Option<R> {
-        let source = crate::judge_plugins::select_score_source(
-            &self.boot.app_paths,
-            &self.boot.profile_paths,
-            &self.boot.profile_config,
-        );
-        if source.plugin.is_none() {
-            return Some(f(&self.boot.score_db, source.modes));
-        }
-        let mut cache = self.select.plugin_view_db.borrow_mut();
-        if cache.as_ref().is_none_or(|(path, _)| *path != source.score_db) {
-            let db = crate::storage::score_db::ScoreDatabase::open_read_only(&source.score_db)
-                .inspect_err(|error| tracing::warn!(%error, "failed to open judge plugin records"))
-                .ok()?;
-            *cache = Some((source.score_db, db));
-        }
-        cache.as_ref().map(|(_, db)| f(db, source.modes))
-    }
-
-    /// プレイ中・プレイ開始前の自己ベストやターゲットを読む DB と、その DB での鍵で `f` を呼ぶ。
-    /// 判定プラグインで遊ぶときは、そのプラグイン（と使うゲージの種類）の記録先と、区分が一定の
-    /// （beatoraja）鍵を使う。内蔵ルールの `score.db` は読まない（別のルールの成績が混ざるため）。
-    /// プラグインの記録先を開けないときは、内蔵ルールへ代わりに読まず `None` を返す。
-    pub(super) fn with_play_score_db<R>(
-        &self,
-        plugin: Option<&std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>,
-        key: crate::storage::score_db::ScoreKey,
-        f: impl FnOnce(
-            &crate::storage::score_db::ScoreDatabase,
-            crate::storage::score_db::ScoreKey,
-        ) -> R,
-    ) -> Option<R> {
-        let source = crate::judge_plugins::play_score_source(
-            &self.boot.profile_paths,
-            plugin.map(|rule| rule.as_ref()),
-            key,
-        )
-        .inspect_err(
-            |error| tracing::warn!(%error, "judge plugin records are unavailable for play"),
-        )
-        .ok()?;
-        let Some((path, key)) = source else {
-            return Some(f(&self.boot.score_db, key));
-        };
-        let mut cache = self.select.plugin_view_db.borrow_mut();
-        if cache.as_ref().is_none_or(|(cached, _)| *cached != path) {
-            let db = crate::storage::score_db::ScoreDatabase::open_read_only(&path)
-                .inspect_err(|error| tracing::warn!(%error, "failed to open judge plugin records"))
-                .ok()?;
-            *cache = Some((path, db));
-        }
-        cache.as_ref().map(|(_, db)| f(db, key))
+    ) -> R {
+        f(&self.boot.score_db, self.boot.profile_config.score_modes())
     }
 }
 
@@ -210,7 +159,7 @@ pub(super) struct DetailLoader {
     obsolete: bool,
     worker_retry: Option<Instant>,
     replay_retry: Option<(ScoreKey, Instant)>,
-    /// 読んでいる成績 DB。判定プラグインを選ぶと記録先が変わる。
+    /// 読んでいる成績 DB。profile を切り替えると変わる。
     score_db: std::path::PathBuf,
 }
 
@@ -308,19 +257,18 @@ impl WinitApp {
             ln: play.ln_mode_policy,
             rule: self.boot.profile_config.score_modes(),
         };
-        let source = crate::judge_plugins::select_score_source(
-            &self.boot.app_paths,
-            &self.boot.profile_paths,
-            &self.boot.profile_config,
-        );
-        let selection = Selection { ln: source.ln, rule: source.modes, ..selection };
+        let (ln, modes) = self.boot.profile_config.score_modes_with_fallback();
+        let selection = Selection { ln, rule: modes, ..selection };
         let revision = self.select.difficulty_table_revision;
         let mut loader = self.select.details.borrow_mut();
         let mut lr2 = self.select.lr2_select_cache.borrow_mut();
         let mut tables = self.select.difficulty_table_memberships.borrow_mut();
-        if loader.score_db != source.score_db {
+        if loader.score_db != self.boot.profile_paths.score_db {
             // 別の記録先を開き直し、前の記録先で読んだ値は見せない。
-            *loader = DetailLoader { score_db: source.score_db, ..Default::default() };
+            *loader = DetailLoader {
+                score_db: self.boot.profile_paths.score_db.clone(),
+                ..Default::default()
+            };
             *lr2 = Default::default();
             self.select.replay_slot_cache.replace(None);
         }

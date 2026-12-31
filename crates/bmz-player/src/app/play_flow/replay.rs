@@ -15,6 +15,9 @@ fn replay_error_message(error: &anyhow::Error) -> &'static str {
             "toast-replay-open-error"
         }
         _ if error.is::<ReplayTomlTooLarge>() => "toast-replay-too-large",
+        _ if error.is::<crate::storage::replay::RemovedJudgePluginReplay>() => {
+            "toast-replay-judge-plugin"
+        }
         _ if error.is::<crate::screens::play_session::UnsupportedSRandomScheme>() => {
             "toast-replay-unsupported"
         }
@@ -33,6 +36,12 @@ fn external_replay_errors_distinguish_io_corruption_and_size() {
     assert_eq!(error_key(), "toast-replay-invalid");
     let error = crate::storage::replay::decode_replay(b"abc", 2).unwrap_err();
     assert_eq!(replay_error_message(&error), "toast-replay-too-large");
+}
+
+#[test]
+fn external_replay_reports_a_removed_judge_plugin() {
+    let error = anyhow::Error::from(crate::storage::replay::RemovedJudgePluginReplay);
+    assert_eq!(replay_error_message(&error), "toast-replay-judge-plugin");
 }
 
 #[test]
@@ -128,28 +137,16 @@ impl WinitApp {
         {
             return slots;
         }
-        let source = crate::judge_plugins::select_score_source(
-            &self.boot.app_paths,
-            &self.boot.profile_paths,
-            &self.boot.profile_config,
-        );
-        if row.score_key(source.ln, source.modes) == Some(key) {
-            row.replay_slots
-        } else {
-            [false; 4]
-        }
+        let (ln, modes) = self.boot.profile_config.score_modes_with_fallback();
+        if row.score_key(ln, modes) == Some(key) { row.replay_slots } else { [false; 4] }
     }
 
     pub(super) fn selected_replay_key(&self) -> Option<ScoreKey> {
         let chart = self.selected_chart_row()?.chart.as_ref()?;
         let key_mode = chart.source_key_mode().unwrap_or(SourceKeyMode::K7);
-        let source = crate::judge_plugins::select_score_source(
-            &self.boot.app_paths,
-            &self.boot.profile_paths,
-            &self.boot.profile_config,
-        );
+        let (ln, modes) = self.boot.profile_config.score_modes_with_fallback();
         let settings = self.boot.profile_config.source_options_for(key_mode);
-        let rule = source.modes.resolve(Some(key_mode.raw()), source.ln).1;
+        let rule = modes.resolve(Some(key_mode.raw()), ln).1;
         let key_mode = chart.mode_for_rule(rule).unwrap_or(key_mode);
         Some(ScoreKey::with_options(
             chart.sha256,
@@ -166,16 +163,14 @@ impl WinitApp {
         {
             return slots;
         }
-        let slots = match self
-            .with_select_score_db(|score_db, _| score_db.replay_slots_for_chart(key))
-            .unwrap_or_else(|| Ok([None, None, None, None]))
-        {
-            Ok(slots) => slots.map(|slot| slot.is_some()),
-            Err(error) => {
-                tracing::warn!(%error,"failed to load replay slots for selected score bucket");
-                return [false; 4];
-            }
-        };
+        let slots =
+            match self.with_select_score_db(|score_db, _| score_db.replay_slots_for_chart(key)) {
+                Ok(slots) => slots.map(|slot| slot.is_some()),
+                Err(error) => {
+                    tracing::warn!(%error,"failed to load replay slots for selected score bucket");
+                    return [false; 4];
+                }
+            };
         self.select.replay_slot_cache.replace(Some((key, slots)));
         slots
     }
@@ -249,7 +244,7 @@ impl WinitApp {
                 return;
             }
         };
-        let mut options = match self.chart_replay_options(chart_id, &replay_file) {
+        let options = match self.chart_replay_options(chart_id, &replay_file) {
             Ok(options) => options,
             Err(error) => {
                 tracing::warn!(?error, "unsupported replay arrangement");
@@ -257,20 +252,6 @@ impl WinitApp {
                 return;
             }
         };
-        // 判定プラグインのリプレイは、記録したプラグインで再生する（無ければ理由を出して止める）。
-        let judge_plugin = match self.load_replay_judge_plugin(&replay_file) {
-            Ok(rule) => rule,
-            Err(message) => {
-                tracing::warn!(error = %message, "judge plugin replay unavailable");
-                let mut args = FluentArgs::new();
-                args.set("error", message);
-                self.show_left_overlay_toast(
-                    text.format("toast-judge-plugin-replay-unavailable", &args),
-                );
-                return;
-            }
-        };
-        options.judge_plugin = judge_plugin;
         self.start_chart_with_options(chart_id, options);
         if self.select.search.is_active() && self.view_state() == AppViewState::Play {
             self.set_search_mode(false);
@@ -328,15 +309,6 @@ impl WinitApp {
         }
     }
 
-    /// プラグインのリプレイを、同じプラグイン・同じ版・同じ `.wasm` で再生するために読み込む。
-    /// 内蔵ルールのリプレイは `Ok(None)`。合わないときは、画面に出す理由を返す。
-    fn load_replay_judge_plugin(
-        &self,
-        replay: &crate::storage::replay::ReplayFile,
-    ) -> Result<Option<std::sync::Arc<bmz_gameplay::plugin_rule::PluginRule>>, String> {
-        crate::judge_plugins::load_replay_plugin_rule(replay)
-    }
-
     pub(super) fn try_start_replay_for_chart(
         &mut self,
         chart_id: i64,
@@ -346,11 +318,7 @@ impl WinitApp {
         if self.arena_blocks_normal_start() {
             return true;
         }
-        let source = crate::judge_plugins::select_score_source(
-            &self.boot.app_paths,
-            &self.boot.profile_paths,
-            &self.boot.profile_config,
-        );
+        let (ln, modes) = self.boot.profile_config.score_modes_with_fallback();
         if self.arena_refuses_ordinary_play() {
             return false;
         }
@@ -368,7 +336,7 @@ impl WinitApp {
         let sha = chart.identity.file_sha256;
         let key_mode = chart.source_key_mode();
         let settings = self.boot.profile_config.source_options_for(key_mode);
-        let rule = source.modes.resolve(Some(key_mode.raw()), source.ln).1;
+        let rule = modes.resolve(Some(key_mode.raw()), ln).1;
         let key_mode =
             crate::play_key_modes::playback_source_mode(&chart, rule, Default::default());
         let key = crate::storage::score_db::ScoreKey::with_options(
@@ -377,66 +345,27 @@ impl WinitApp {
             self.select.double_option.normalize_for_key_mode(key_mode).score_bucket(),
             rule,
         );
-        // 判定プラグインを選んでいるときは、その記録先のスロット（パスは記録先が基準）。
-        let Some(slot_record) = self
-            .with_select_score_db(|score_db, _| score_db.replay_slot(key, slot).ok().flatten())
-            .flatten()
+        let Some(slot_record) =
+            self.with_select_score_db(|score_db, _| score_db.replay_slot(key, slot).ok().flatten())
         else {
             tracing::info!(slot, "no replay saved for slot");
             return false;
         };
-        let record_root = match &source.plugin {
-            Some(id) => match crate::storage::judge_plugin_records::plugin_record_dir(
-                &self.boot.profile_paths,
-                id,
-            ) {
-                Ok(root) => root,
-                Err(error) => {
-                    tracing::warn!(%error, "judge plugin record folder is unavailable");
-                    return false;
-                }
-            },
-            None => self.boot.profile_paths.root_dir.clone(),
-        };
-        let abs_path = record_root.join(&slot_record.replay_path);
-        let loaded = if source.plugin.is_some() {
-            crate::storage::replay::load_slot_replay_allowing_plugin(
-                &abs_path,
-                sha,
-                slot_record.ln_policy,
-                slot_record.double_option,
-            )
-        } else {
-            crate::storage::replay::load_replay_slot(&abs_path, &slot_record)
-        };
-        let replay_file = match loaded {
+        let abs_path = self.boot.profile_paths.root_dir.join(&slot_record.replay_path);
+        let replay_file = match crate::storage::replay::load_replay_slot(&abs_path, &slot_record) {
             Ok(file) => file,
             Err(error) => {
                 tracing::warn!(%error, path = %abs_path.display(), "replay load failed");
                 return false;
             }
         };
-        let judge_plugin = match self.load_replay_judge_plugin(&replay_file) {
-            Ok(rule) => rule,
-            Err(message) => {
-                tracing::warn!(error = %message, path = %abs_path.display(), "judge plugin replay unavailable");
-                let mut args = FluentArgs::new();
-                args.set("error", message);
-                self.show_left_overlay_toast(
-                    Localizer::new(self.boot.profile_config.ui.locale())
-                        .format("toast-judge-plugin-replay-unavailable", &args),
-                );
-                return false;
-            }
-        };
-        let mut options = match self.chart_replay_options(chart_id, &replay_file) {
+        let options = match self.chart_replay_options(chart_id, &replay_file) {
             Ok(options) => options,
             Err(error) => {
                 tracing::warn!(?error, path = %abs_path.display(), "unsupported replay arrangement");
                 return false;
             }
         };
-        options.judge_plugin = judge_plugin;
         self.start_replay_chart_with_options(chart_id, options, show_decide);
         true
     }

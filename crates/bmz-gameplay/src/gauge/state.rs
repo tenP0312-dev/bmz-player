@@ -113,7 +113,7 @@ impl SingleGaugeState {
             return;
         }
         if let Some(rule) = self.definition.units {
-            if !self.is_frozen() {
+            if self.value > 0.0 {
                 self.apply_units(rule, index, rate);
             }
             return;
@@ -121,22 +121,7 @@ impl SingleGaugeState {
         self.apply_increase(self.definition.values[index as usize] * rate);
     }
 
-    /// 0 で失敗して止まった状態か（止まったゲージは、それ以上動かない）。
-    fn is_frozen(&self) -> bool {
-        match self.definition.fail_on_floor {
-            None => self.value <= 0.0,
-            Some(fails) => fails && self.value <= 0.0,
-        }
-    }
-
-    /// 値が下限に達したときに、プレイを終わらせるゲージか。
-    pub fn closes_play_on_zero(&self) -> bool {
-        self.definition
-            .fail_on_floor
-            .unwrap_or_else(|| gauge_closes_play_on_zero(self.definition.gauge_type))
-    }
-
-    /// 増減（ゲージの % 単位）を直接適用する。判定プラグインの上書きでも使う。
+    /// 増減（ゲージの % 単位）を直接適用する。
     pub fn apply_increase(&mut self, mut inc: f32) {
         if inc < 0.0 {
             for &(threshold, scale) in self.definition.guts {
@@ -147,9 +132,8 @@ impl SingleGaugeState {
             }
         }
 
-        if !self.is_frozen() {
+        if self.value > 0.0 {
             self.value = (self.value + inc).clamp(self.definition.min, self.definition.max);
-            self.snap_to_grid();
             self.apply_death_threshold();
         }
     }
@@ -158,10 +142,7 @@ impl SingleGaugeState {
         if let Some(hp) = self.legacy_hp {
             return self.value > 0.0 && hp >= f64::from(self.definition.border);
         }
-        match self.definition.fail_on_floor {
-            Some(false) => self.value >= self.definition.border,
-            _ => self.value > 0.0 && self.value >= self.definition.border,
-        }
+        self.value > 0.0 && self.value >= self.definition.border
     }
 
     /// スキンへ出す値。`display_step` があれば、刻みの倍数へ切り捨てる（記録・判定は実際の値のまま）。
@@ -170,7 +151,7 @@ impl SingleGaugeState {
         if step <= 0.0 {
             return self.value;
         }
-        // 1/10000 の格子の誤差で、刻みちょうどの値が 1 つ下に落ちないようにする。
+        // `f32` の足し算の誤差で、刻みちょうどの値が 1 つ下に落ちないようにする。
         ((f64::from(self.value) / step + 1e-6).floor() * step) as f32
     }
 
@@ -196,7 +177,7 @@ impl SingleGaugeState {
             self.set_legacy_hp(rule, next);
             return;
         }
-        if self.is_frozen() {
+        if self.value <= 0.0 {
             return;
         }
         if self.definition.units.is_some() {
@@ -205,12 +186,11 @@ impl SingleGaugeState {
             return;
         }
         self.value = (self.value - damage as f32).clamp(self.definition.min, self.definition.max);
-        self.snap_to_grid();
         self.apply_death_threshold();
     }
 
     pub fn apply_potion(&mut self, recovery: f64) {
-        if self.is_frozen() || !recovery.is_finite() || recovery <= 0.0 {
+        if self.value <= 0.0 || !recovery.is_finite() || recovery <= 0.0 {
             return;
         }
         // LR2 judges from the exact HP, so a recovery must reach it too.
@@ -219,7 +199,6 @@ impl SingleGaugeState {
             return;
         }
         self.value = (self.value + recovery as f32).clamp(self.definition.min, self.definition.max);
-        self.snap_to_grid();
         self.snap_to_units();
     }
 
@@ -230,23 +209,8 @@ impl SingleGaugeState {
         }
     }
 
-    /// プラグインのゲージは 1/10000 の格子に揃える（`f32` の足し算の誤差で、しきい値ちょうどの値が
-    /// 下に落ちないようにする）。
-    fn snap_to_grid(&mut self) {
-        if self.definition.fail_on_floor.is_some() {
-            self.value = ((f64::from(self.value) * 100.0).round() / 100.0) as f32;
-        }
-    }
-
     fn apply_death_threshold(&mut self) {
-        let below = if self.definition.fail_on_floor.is_some() {
-            let grid = |v: f32| (f64::from(v) * 100.0).round() as i64;
-            grid(self.value) > grid(self.definition.min)
-                && grid(self.value) < grid(self.definition.death)
-        } else {
-            self.value > self.definition.min && self.value < self.definition.death
-        };
-        if below {
+        if self.value > self.definition.min && self.value < self.definition.death {
             self.value = self.definition.min;
         }
     }

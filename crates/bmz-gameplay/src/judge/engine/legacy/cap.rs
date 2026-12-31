@@ -185,7 +185,6 @@ impl LegacyPoll<'_> {
                                 time: event_time,
                                 affects_score: true,
                                 advances_score: false,
-                                overrides: Default::default(),
                                 pending_long_start: false,
                             });
                         }
@@ -206,7 +205,6 @@ impl LegacyPoll<'_> {
                 time: event_time,
                 affects_score: true,
                 advances_score: true,
-                overrides: Default::default(),
                 pending_long_start: false,
             });
             if judge != Judge::Bad || self.legacy.free_slots[lane.index()].used >= slots {

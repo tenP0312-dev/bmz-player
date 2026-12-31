@@ -7,7 +7,7 @@ use crate::select_options::{ResolvedTarget, TargetOption};
 pub(in crate::app) struct PlayIrInputs<'a> {
     /// The IR list from the Select cache, already left out when the IR must not be used.
     pub ranking: Option<std::sync::Arc<bmz_render::snapshot::PlayIrRanking>>,
-    /// The IR / rival candidates are unusable (judge plugin, blocked chart).
+    /// The IR / rival candidates are unusable (blocked chart).
     pub ir_blocked: bool,
     pub ghost_targets: [crate::config::profile_config::GhostTargetConfig; 2],
     pub effective_target: Option<&'a ResolvedTarget>,
@@ -145,7 +145,7 @@ mod play_ir_display_tests {
 
     #[test]
     fn a_blocked_ir_keeps_only_fixed_ranks() {
-        // Judge plugin plays: no IR list, no IR / rival target, no best; fixed ranks stay.
+        // A blocked IR: no IR list, no IR / rival target, no best; fixed ranks stay.
         let result = display(
             [
                 GhostTargetConfig::Option(TargetOptionConfig::IrTop),

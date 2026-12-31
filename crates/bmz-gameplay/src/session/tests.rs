@@ -446,8 +446,6 @@ mod nantoka_mania;
 mod optional_play_behaviors;
 #[path = "tests/performance.rs"]
 mod performance;
-#[path = "tests/plugin_rule.rs"]
-mod plugin_rule;
 #[path = "tests/replay_speed.rs"]
 mod replay_speed;
 #[path = "tests/result_settlement.rs"]

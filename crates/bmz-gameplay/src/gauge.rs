@@ -112,10 +112,6 @@ pub struct GaugeRuntimeDefinition {
     pub death: f32,
     pub values: [f32; 6],
     pub guts: &'static [(f32, f32)],
-    /// 判定プラグインのゲージの種類（Issue #145）が決める、失敗の扱い。`None` = 型（`gauge_type`）で決まる今までの動き。
-    /// `Some(true)` = 値が 0 以下になると失敗、`Some(false)` = 失敗しない（回復型）。`Some` のとき、値は
-    /// 1/10000 の格子に揃え、`death` 未満の判定も格子の整数で行う。
-    pub fail_on_floor: Option<bool>,
     /// 表示する値の丸めの刻み（ゲージの % 単位）。0 = 丸めない。スキンへ出す値だけに使う。
     pub display_step: f32,
     /// LR2 only: OpenLR2's double-precision gauge arithmetic.
@@ -461,7 +457,7 @@ impl GaugeState {
     pub fn current_closes_play_on_zero(&self) -> bool {
         self.current().value <= self.current().definition.min
             && self.auto_shift_mode == GaugeAutoShiftMode::Off
-            && self.current().closes_play_on_zero()
+            && gauge_closes_play_on_zero(self.current().definition.gauge_type)
     }
 
     pub fn result_gauge(&self) -> &SingleGaugeState {
@@ -499,34 +495,6 @@ impl GaugeState {
         }
         self.note_reached_zero();
         self.auto_shift_if_needed();
-    }
-
-    /// 判定プラグインの答えによる増減（1/10000 = 0.01%）を、表の値の代わりに適用する。
-    pub fn apply_delta(&mut self, delta: i32) {
-        self.apply_delta_at(delta, None);
-    }
-
-    pub(crate) fn apply_delta_at(&mut self, delta: i32, at: Option<GaugeDeathPoint>) {
-        self.update_gauges(at, |gauge| gauge.apply_increase(delta as f32 / 100.0));
-    }
-
-    /// `apply_delta` に、増減の読み方（`GaugeBasis`）を加えたもの。割合の基準は、選んでいるゲージの今の値。
-    pub fn apply_delta_basis(&mut self, delta: i32, basis: bmz_judge_plugin::GaugeBasis) {
-        self.apply_delta_basis_at(delta, basis, None);
-    }
-
-    pub(crate) fn apply_delta_basis_at(
-        &mut self,
-        delta: i32,
-        basis: bmz_judge_plugin::GaugeBasis,
-        at: Option<GaugeDeathPoint>,
-    ) {
-        let current = self.current();
-        // 1/10000 単位の整数で計算する（割合は 0 方向へ丸める）。条件は適用する時点の値で決める。
-        let value = (f64::from(current.value) * 100.0).round() as i64;
-        let max = (f64::from(current.definition.max) * 100.0).round() as i64;
-        let resolved = basis.resolve(delta, value, max);
-        self.apply_delta_at(resolved.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32, at);
     }
 
     /// Mine ノーツを踏んだときの直接ダメージ適用（beatoraja 準拠で
@@ -589,7 +557,9 @@ impl GaugeState {
             return;
         }
         let current = self.current();
-        if current.value <= current.definition.min && current.closes_play_on_zero() {
+        if current.value <= current.definition.min
+            && gauge_closes_play_on_zero(current.definition.gauge_type)
+        {
             self.reached_zero = true;
         }
     }

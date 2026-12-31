@@ -7,12 +7,11 @@ use bmz_core::judge::{Judge, TimingSide};
 use bmz_core::key_mode::RuleKeyMode;
 use bmz_core::lane::{LANE_COUNT, LEGACY_LANE_COUNT, Lane};
 use bmz_core::time::TimeUs;
-use bmz_judge_plugin::EventKind;
 
 use super::model::{
     ActiveLongNote, JudgeAlgorithm, JudgeOutcome, JudgeWindow, JudgeWindows, JudgementEvent,
-    JudgementOverrides, KeySoundEvent, KeySoundTrigger, LaneJudgeState, LongNoteEndRef,
-    MineHitEvent, PendingLongRelease, ScratchPressSuppression,
+    KeySoundEvent, KeySoundTrigger, LaneJudgeState, LongNoteEndRef, MineHitEvent,
+    PendingLongRelease, ScratchPressSuppression,
 };
 use crate::rule::RuleMode;
 
@@ -24,8 +23,6 @@ mod kaleid;
 mod legacy;
 mod long;
 mod nantoka_mania;
-mod plugin;
-mod plugin_tick;
 mod standard;
 
 pub use chart_index::ChartIndex;
@@ -243,23 +240,7 @@ impl JudgeEngine {
         auto_note: Option<NoteId>,
         play_miss_keysound: bool,
     ) -> (JudgeOutcome, Option<JudgementEvent>) {
-        if self.plugin_wants(EventKind::RawInput) {
-            return self.process_plugin_raw_input(chart, input, judge_time);
-        }
-        self.process_edge(chart, input, judge_time, auto_note, play_miss_keysound)
-    }
-
-    /// One press / release edge, after the judge plugin turned a raw input into edges.
-    fn process_edge(
-        &mut self,
-        chart: &PlayableChart,
-        input: InputEvent,
-        judge_time: TimeUs,
-        auto_note: Option<NoteId>,
-        play_miss_keysound: bool,
-    ) -> (JudgeOutcome, Option<JudgementEvent>) {
         self.core.mark_free_zone_input(chart, input);
-        self.note_plugin_key(input);
         let mut outcome = self.advance_before_hold_edge(chart, input);
         let timed_input = InputEvent { time: judge_time, ..input };
         // An LR2 AUTO edge judges its note directly, apart from the paths
@@ -459,7 +440,7 @@ impl JudgeEngine {
             let expired = if legacy.is_some() {
                 legacy_note_expired(note, legacy_exact_ms(chart, note), judge_time, windows)
             } else {
-                core.plugin.expired(judge_time, note.time, windows)
+                note_expired(judge_time, note.time, windows)
             };
             if !expired {
                 break;
@@ -467,16 +448,7 @@ impl JudgeEngine {
 
             lane_state.next_note_index = idx + 1;
             let miss_was_already_scored = core.attempted_notes.remove(&note.id);
-            let (miss_judge, miss_overrides, skip_tail) = plugin::miss_judge(
-                &core.plugin.rule,
-                &mut core.plugin.failure,
-                chart,
-                lane,
-                note.id,
-                note.time,
-                plugin::miss_event_time(&core.plugin.rule, judge_time, note.time, windows),
-            );
-            core.judged_notes.insert(note.id, miss_judge);
+            core.judged_notes.insert(note.id, Judge::Poor);
             let miss_delta = TimeUs(judge_time.0 - note.time.0);
             if !miss_was_already_scored && play_keysound {
                 outcome.keysounds.push(KeySoundEvent {
@@ -488,14 +460,13 @@ impl JudgeEngine {
             outcome.events.push(JudgementEvent {
                 note_id: Some(note.id),
                 lane,
-                judge: miss_judge,
+                judge: Judge::Poor,
                 side: TimingSide::Slow,
                 delta: miss_delta,
                 time: now,
                 affects_score: !miss_was_already_scored,
                 advances_score: true,
                 pending_long_start: false,
-                overrides: miss_overrides,
             });
             // beatoraja treats a missed CN/HCN head as two misses: both the
             // head and its paired tail become POOR immediately. If the head
@@ -504,7 +475,7 @@ impl JudgeEngine {
             if let Some(charge) = head.filter(|h| h.charge() && unjudged_tails) {
                 // ナントカマニアは、始点の見逃し 1 つだけを数える。
                 nantoka_mania::skip_charge_tail(&mut core.judged_notes, charge, now, outcome);
-            } else if let Some(charge) = head.filter(|h| h.charge() && !skip_tail) {
+            } else if let Some(charge) = head.filter(|h| h.charge()) {
                 let end_note_id = charge.pair.end_note_id;
                 core.judged_notes.insert(end_note_id, Judge::Poor);
                 outcome.events.push(JudgementEvent {
@@ -516,7 +487,6 @@ impl JudgeEngine {
                     time: now,
                     affects_score: true,
                     advances_score: true,
-                    overrides: Default::default(),
                     pending_long_start: false,
                 });
             }
@@ -551,13 +521,6 @@ impl JudgeEngine {
     ) -> JudgeOutcome {
         let is_legacy = self.rule.is_legacy();
         let mut outcome = self.core.advance_hln_in(chart, now, lane_filter.filter(|_| is_legacy));
-        if lane_filter.is_none() {
-            // The plugin's deadlines and ticks follow the play, not a seek of some lanes.
-            let deadline = self.run_plugin_deadline(chart, now, 0);
-            append_outcome(&mut outcome, deadline);
-            let ticks = self.run_plugin_ticks(chart, now);
-            append_outcome(&mut outcome, ticks);
-        }
         let is_beatoraja = self.rule_mode() == RuleMode::Beatoraja;
 
         let lanes = lane_filter
@@ -580,7 +543,7 @@ impl JudgeEngine {
                 press_window(self.core.window_set, self.core.scratch_lane_mask[lane.index()]);
             let orphan_ends = &mut self.core.orphan_charge_ends[lane.index()];
             while let Some(&(time, id)) = orphan_ends.first() {
-                if !self.core.plugin.expired(judge_time, time, windows) {
+                if !note_expired(judge_time, time, windows) {
                     break;
                 }
                 orphan_ends.pop_first();
@@ -597,7 +560,6 @@ impl JudgeEngine {
                         time: now,
                         affects_score: true,
                         advances_score: true,
-                        overrides: Default::default(),
                         pending_long_start: false,
                     });
                 }
@@ -620,19 +582,15 @@ impl JudgeEngine {
                     self.core.judged_notes.insert(judged_note_id, pending.judge);
                     append_outcome(
                         &mut outcome,
-                        with_release_overrides(
-                            finalize_long_release(
-                                chart,
-                                lane,
-                                active,
-                                pending.judge,
-                                pending.delta,
-                                pending.delta,
-                                self.early_release_mute_limit(lane),
-                                now,
-                            ),
+                        finalize_long_release(
+                            chart,
+                            lane,
                             active,
-                            pending.overrides,
+                            pending.judge,
+                            pending.delta,
+                            pending.delta,
+                            self.early_release_mute_limit(lane),
+                            now,
                         ),
                     );
                     continue;
@@ -651,20 +609,14 @@ impl JudgeEngine {
                         };
                         if passed_end && (held || !is_legacy) {
                             lane_state.active_long = None;
-                            let (end_judge, overrides) = plugin::long_end_judge(
-                                &self.core.plugin.rule,
-                                &mut self.core.plugin.failure,
-                                chart,
+                            self.core.judged_notes.insert(active.start_note_id, active.start_judge);
+                            outcome.events.push(ln_final_event(
                                 lane,
-                                &active,
-                                judge_time,
+                                active,
                                 active.start_judge,
-                            );
-                            self.core.judged_notes.insert(active.start_note_id, end_judge);
-                            outcome.events.push(
-                                ln_final_event(lane, active, end_judge, active.start_delta, now)
-                                    .with_overrides(overrides),
-                            );
+                                active.start_delta,
+                                now,
+                            ));
                             // OpenLR2 finishes an LN without playing an end sound.
                             if !is_legacy {
                                 outcome.keysounds.push(KeySoundEvent {
@@ -683,18 +635,9 @@ impl JudgeEngine {
                             self.core.window_set,
                             self.core.scratch_lane_mask[lane.index()],
                         );
-                        if self.core.plugin.expired(judge_time, active.end.end_time, windows) {
+                        if note_expired(judge_time, active.end.end_time, windows) {
                             lane_state.active_long = None;
-                            let (end_judge, overrides) = plugin::long_end_judge(
-                                &self.core.plugin.rule,
-                                &mut self.core.plugin.failure,
-                                chart,
-                                lane,
-                                &active,
-                                judge_time,
-                                Judge::Poor,
-                            );
-                            self.core.judged_notes.insert(active.end.end_note_id, end_judge);
+                            self.core.judged_notes.insert(active.end.end_note_id, Judge::Poor);
                             if play_keysound {
                                 outcome.keysounds.push(KeySoundEvent {
                                     note_id: active.end.end_note_id,
@@ -705,14 +648,13 @@ impl JudgeEngine {
                             outcome.events.push(JudgementEvent {
                                 note_id: Some(active.end.end_note_id),
                                 lane,
-                                judge: end_judge,
+                                judge: Judge::Poor,
                                 side: TimingSide::Slow,
                                 delta: TimeUs(judge_time.0 - active.end.end_time.0),
                                 time: now,
                                 affects_score: true,
                                 advances_score: true,
                                 pending_long_start: false,
-                                overrides,
                             });
                         }
                     }
@@ -965,9 +907,6 @@ impl JudgeEngine {
             // update_hln_input cancels the pending release on the pair itself.
             return JudgeOutcome { consumed_input: true, ..Default::default() };
         }
-        if self.core.plugin.rule.is_some() {
-            return self.process_plugin_press(chart, input, event_time);
-        }
         let windows =
             press_window(self.core.window_set, self.core.scratch_lane_mask[input.lane.index()]);
         let candidate = match &self.rule {
@@ -979,7 +918,7 @@ impl JudgeEngine {
         let Some(candidate) = candidate else {
             return JudgeOutcome::default();
         };
-        self.apply_press_candidate(chart, input, event_time, windows, candidate, Default::default())
+        self.apply_press_candidate(chart, input, event_time, windows, candidate)
     }
 
     /// Judges the candidate's note: the multi-BAD of the rules that have it, an
@@ -993,7 +932,6 @@ impl JudgeEngine {
         event_time: TimeUs,
         windows: JudgeWindow,
         candidate: PressCandidate,
-        answer: plugin::PressAnswer,
     ) -> JudgeOutcome {
         let note_id = candidate.note_id;
         // A regrab can restore the HCN body after its tail has already failed.
@@ -1050,7 +988,6 @@ impl JudgeEngine {
                     time: input.time,
                     affects_score: hln.is_none(),
                     advances_score: self.core.bad_judge_vanish && hln.is_none(),
-                    overrides: Default::default(),
                     pending_long_start: false,
                 });
             }
@@ -1063,12 +1000,8 @@ impl JudgeEngine {
             .then(|| LongHead::find(chart, self.core.chart_index.as_deref(), note.id))
             .flatten()
             .filter(|head| head.charge());
-        let answer = if bad_charge.is_some() {
-            plugin::PressAnswer { no_hold: true, keep_ticks: true, ..answer }
-        } else {
-            answer
-        };
-        let mut outcome = self.apply_selected_press(chart, edge, note, candidate, events, answer);
+        let mut outcome =
+            self.apply_selected_press(chart, edge, note, candidate, events, bad_charge.is_some());
         if let Some(head) = bad_charge {
             nantoka_mania::skip_charge_tail(
                 &mut self.core.judged_notes,
@@ -1101,7 +1034,8 @@ impl JudgeEngine {
         note: &NoteEvent,
         candidate: PressCandidate,
         mut events: Vec<JudgementEvent>,
-        answer: plugin::PressAnswer,
+        // The start is judged, but no hold begins and the end is not judged.
+        no_hold: bool,
     ) -> JudgeOutcome {
         let note_id = candidate.note_id;
         let side = side_from_delta(candidate.delta.0);
@@ -1109,12 +1043,7 @@ impl JudgeEngine {
             if !self.core.bad_judge_vanish && candidate.delta.0 != 0 {
                 self.core.attempted_notes.insert(note_id);
             }
-            let mut outcome =
-                empty_poor(input.lane, side, candidate.delta, input.time, note_id, events);
-            if let Some(last) = outcome.events.last_mut() {
-                last.overrides = answer.overrides;
-            }
-            return outcome;
+            return empty_poor(input.lane, side, candidate.delta, input.time, note_id, events);
         }
         let head = if note.kind == NoteKind::LongStart {
             LongHead::find(chart, self.core.chart_index.as_deref(), note.id)
@@ -1122,12 +1051,10 @@ impl JudgeEngine {
             None
         };
         let scores_on_start = head.is_none_or(LongHead::charge);
-        let note_vanishes = answer.consume.unwrap_or_else(|| {
-            candidate.judge != Judge::Bad
-                || self.core.bad_judge_vanish
-                || self.rule.is_legacy()
-                || head.is_some_and(|h| h.mode == LongNoteMode::Hln)
-        });
+        let note_vanishes = candidate.judge != Judge::Bad
+            || self.core.bad_judge_vanish
+            || self.rule.is_legacy()
+            || head.is_some_and(|h| h.mode == LongNoteMode::Hln);
         let lane_state = &mut self.core.lanes[input.lane.index()];
         lane_state.last_press_time = Some(note.time);
         if note_vanishes {
@@ -1137,11 +1064,7 @@ impl JudgeEngine {
             self.core.attempted_notes.insert(note.id);
         }
 
-        // A plugin can end a long note at its start: the start is judged, the end is not.
-        let unheld = answer.no_hold && note_vanishes && head.is_some();
-        if unheld && !answer.keep_ticks {
-            self.core.plugin.unheld_starts.insert(note.id);
-        }
+        let unheld = no_hold && note_vanishes && head.is_some();
         // The end of a LN / HLN settles the judgement of its start.
         let pending_long_start = note_vanishes && !unheld && !scores_on_start;
         if note_vanishes
@@ -1175,7 +1098,6 @@ impl JudgeEngine {
             affects_score: !pending_long_start,
             advances_score: note_vanishes && !pending_long_start,
             pending_long_start,
-            overrides: answer.overrides,
         });
 
         JudgeOutcome {
@@ -1237,7 +1159,6 @@ impl JudgeEngine {
                     self.core.scratch_lane_mask[input.lane.index()],
                     end_delta.0,
                 );
-                let mut release_overrides = JudgementOverrides::default();
                 let (judge, delta, release_delta, mute_limit) =
                     if is_legacy && active.mode == LongNoteMode::Ln {
                         legacy::ln_release_judgement(
@@ -1253,11 +1174,6 @@ impl JudgeEngine {
                     } else {
                         let end_judge =
                             classify_normal_delta(end_delta.0, end_window).unwrap_or(Judge::Poor);
-                        let (end_judge, overrides) = self
-                            .core
-                            .plugin
-                            .release_judge(chart, input.lane, &active, input.time, end_judge);
-                        release_overrides = overrides;
                         let (judge, delta) = combine_ln_judgement(active, end_judge, end_delta);
                         (judge, delta, delta, 0)
                     };
@@ -1274,7 +1190,6 @@ impl JudgeEngine {
                         released_at: event_time,
                         judge,
                         delta: end_delta,
-                        overrides: release_overrides,
                     });
                     lane_state.active_long = Some(active);
                     return JudgeOutcome { consumed_input: true, ..Default::default() };
@@ -1283,12 +1198,8 @@ impl JudgeEngine {
                     && end_delta.0 < 0
                     && matches!(judge, Judge::Bad | Judge::Poor)
                 {
-                    active.pending_release = Some(PendingLongRelease {
-                        released_at: event_time,
-                        judge,
-                        delta,
-                        overrides: release_overrides,
-                    });
+                    active.pending_release =
+                        Some(PendingLongRelease { released_at: event_time, judge, delta });
                     lane_state.active_long = Some(active);
                     return JudgeOutcome { consumed_input: true, ..Default::default() };
                 }
@@ -1308,7 +1219,7 @@ impl JudgeEngine {
                     // OpenLR2 finishes an LN without playing an end sound.
                     outcome.keysounds.retain(|sound| sound.note_id != active.end.end_note_id);
                 }
-                with_release_overrides(outcome, active, release_overrides)
+                outcome
             }
             LongNoteMode::Cn | LongNoteMode::Hcn => {
                 self.core.release_charge_end(chart, input, event_time, active, is_legacy)
@@ -1320,7 +1231,3 @@ impl JudgeEngine {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
-#[cfg(test)]
-pub(crate) mod tests_support {
-    pub(crate) use super::tests::plugin_rule::{load_wat, override_wat};
-}

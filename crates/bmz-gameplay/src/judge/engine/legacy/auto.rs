@@ -72,7 +72,7 @@ impl JudgeEngine {
         let candidate = PressCandidate { note_id, judge: Judge::PGreat, delta: TimeUs(0) };
         let windows =
             press_window(self.core.window_set, self.core.scratch_lane_mask[input.lane.index()]);
-        self.apply_press_candidate(chart, input, event_time, windows, candidate, Default::default())
+        self.apply_press_candidate(chart, input, event_time, windows, candidate)
     }
 }
 

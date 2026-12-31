@@ -566,7 +566,6 @@ mod tests {
                         ir_excluded: false,
                         other_records: Vec::new(),
                         select_rule_not_recorded: None,
-                        plugin_record: None,
                     },
                 }
             })
@@ -822,7 +821,6 @@ mod tests {
                         ir_excluded: false,
                         other_records: Vec::new(),
                         select_rule_not_recorded: None,
-                        plugin_record: None,
                     },
                 }
             })

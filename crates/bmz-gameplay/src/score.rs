@@ -5,7 +5,7 @@ use bmz_core::key_mode::RuleKeyMode;
 use bmz_core::lane::{LANE_COUNT, Lane};
 
 use crate::gauge::GaugeState;
-use crate::judge::model::{ComboOverride, JudgementEvent};
+use crate::judge::model::JudgementEvent;
 use crate::rule::RuleMode;
 
 /// Note breakdown on the current chart, including the selected LN policy.
@@ -188,13 +188,6 @@ pub struct ScoreState {
     /// beatoraja 互換 ghost。各スコア対象ノーツの判定 bucket を 1 byte で保持する。
     pub ghost: Vec<u8>,
     pub empty_poor_breaks_combo: bool,
-    /// 判定プラグインの表：コンボを切る判定（bit n = PG, GR, GD, BAD, POOR, 空 POOR の順）。
-    /// `None` なら内蔵ルールの決まり（BAD・POOR で切れる）。
-    pub combo_break_mask: Option<u8>,
-    /// 判定プラグインの表：判定ごとの点数（1/1000 点）。`None` なら使わない。
-    pub point_table: Option<[i32; 6]>,
-    /// `point_table` の合計（1/1000 点）。保存はしない。
-    pub points: i64,
     /// In-memory breakdown for a played attempt. Imported scores have no lane data.
     pub lane_scores: Option<Box<[LaneScore; LANE_COUNT]>>,
 }
@@ -260,35 +253,6 @@ impl ScoreState {
 
         let side = if event.delta.0 == 0 { TimingSide::Fast } else { event.side };
         self.increment_judge(event.judge, side);
-
-        let bucket = judge_bucket_index(event.judge);
-        if let Some(delta) = event.overrides.score_delta {
-            self.points += delta;
-        } else if let Some(table) = &self.point_table {
-            self.points += i64::from(table[bucket]);
-        }
-        match event.overrides.combo {
-            ComboOverride::Table => {}
-            ComboOverride::Increase => {
-                self.combo += 1;
-                self.max_combo = self.max_combo.max(self.combo);
-                return;
-            }
-            ComboOverride::Keep => return,
-            ComboOverride::Break => {
-                self.combo = 0;
-                return;
-            }
-        }
-        if let Some(mask) = self.combo_break_mask {
-            if mask & (1 << bucket) != 0 {
-                self.combo = 0;
-            } else if event.judge != Judge::EmptyPoor {
-                self.combo += 1;
-                self.max_combo = self.max_combo.max(self.combo);
-            }
-            return;
-        }
 
         match event.judge {
             Judge::PGreat | Judge::Great | Judge::Good => {
@@ -368,17 +332,6 @@ impl ScoreState {
             (Judge::EmptyPoor, TimingSide::Fast) => self.judges.fast_empty_poor += 1,
             (Judge::EmptyPoor, TimingSide::Slow) => self.judges.slow_empty_poor += 1,
         }
-    }
-}
-
-fn judge_bucket_index(judge: Judge) -> usize {
-    match judge {
-        Judge::PGreat => 0,
-        Judge::Great => 1,
-        Judge::Good => 2,
-        Judge::Bad => 3,
-        Judge::Poor => 4,
-        Judge::EmptyPoor => 5,
     }
 }
 

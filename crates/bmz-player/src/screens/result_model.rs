@@ -78,8 +78,6 @@ pub struct ResultSummary {
     pub ir_queued_jobs: u32,
     pub(crate) folder_ir_disabled: bool,
     pub ir_last_error: Option<String>,
-    /// 判定プラグインで遊んだプレイのプラグイン id。内蔵ルールのプレイは `None`。
-    pub judge_plugin: Option<String>,
     /// providerの受入条件で送信しなかったprovider と理由。送信ポリシーで送らなかったものは含めない。
     pub ir_ineligible: Vec<crate::screens::result_ir::ResultIrIneligibleProvider>,
     pub title: String,
@@ -250,7 +248,6 @@ impl ResultSummary {
             ir_queued_jobs: 0,
             folder_ir_disabled: false,
             ir_last_error: None,
-            judge_plugin: None,
             ir_ineligible: Vec::new(),
             title: metadata.title.clone(),
             subtitle: metadata.subtitle.clone(),

@@ -29,9 +29,9 @@ fn comparisons_follow_the_source_chart_across_key_conversion() {
     use bmz_core::key_mode::{InputKeyMode, KeyTransformation, PlayKeyModes, SourceKeyMode};
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
     profile.normalize_play_mode_configs();
-    profile.play.additional_rules = vec![RuleMode::Beatoraja.into(), RuleMode::Dx.into()];
+    profile.play.additional_rules = vec![RuleMode::Beatoraja, RuleMode::Dx];
     profile.activate_play_mode(InputKeyMode::K9);
-    profile.play.additional_rules = vec![RuleMode::Lr2Oraja.into()];
+    profile.play.additional_rules = vec![RuleMode::Lr2Oraja];
     let mut chart = chart();
     chart.metadata.key_modes = PlayKeyModes::try_new(
         SourceKeyMode::K7,
@@ -51,7 +51,7 @@ fn comparisons_follow_the_source_chart_across_key_conversion() {
 fn assist_easy_equal_damage_is_applied_to_beatoraja_comparison_only() {
     let mut profile = ProfileConfig::new_default("default", "Default", 0);
     profile.play.rule_mode = RuleMode::Lr2Oraja;
-    profile.play.additional_rules = vec![RuleMode::Beatoraja.into(), RuleMode::Dx.into()];
+    profile.play.additional_rules = vec![RuleMode::Beatoraja, RuleMode::Dx];
     profile.play.assist_easy_equal_damage = true;
     let session = build_game_session(
         Arc::new(chart()),

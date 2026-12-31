@@ -150,10 +150,6 @@ pub struct VideoExportOptions {
     /// リザルトの「動画を保存」から渡す手元の録画。CLI の引数にはなく、キューの要求から設定する。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hand_camera: Option<crate::hand_camera_recording::HandCameraExport>,
-    /// 判定プラグインのプレイのリプレイスロットを出力するときの、そのプラグイン。CLI の引数にはなく、
-    /// キューの要求から設定する。`--replay-slot` は、このプラグインの記録先（`judges/<id>/`）を読む。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub judge_plugin: Option<ExportJudgePlugin>,
     /// プレイの後にリザルト画面を足すか。未指定ならリプレイの出力だけに足す。
     pub result: Option<bool>,
     /// 足すリザルト画面の長さ（秒）。
@@ -190,14 +186,6 @@ pub struct ExportResultValues {
     pub previous_best_bp: Option<u32>,
     /// 自己ベストを出したときの配置（1P、2P、DP オプションの番号）。
     pub best_score_options: Option<[usize; 3]>,
-}
-
-/// 動画出力で、リプレイスロットの記録先と採点に使う判定プラグイン。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct ExportJudgePlugin {
-    pub id: String,
-    /// そのプレイで使ったゲージの種類（種類を宣言するプラグインだけ）。記録先の DB を決める。
-    pub gauge_kind: Option<u16>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -350,7 +338,6 @@ pub(super) fn parse(args: &[String]) -> Result<VideoExportOptions> {
         ffmpeg_mux_args: Vec::new(),
         seed: None,
         hand_camera: None,
-        judge_plugin: None,
         result: None,
         result_seconds: DEFAULT_RESULT_SECONDS,
         result_values: None,

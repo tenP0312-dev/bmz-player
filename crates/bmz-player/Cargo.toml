@@ -91,7 +91,6 @@ bmz-audio = { path = "../bmz-audio" }
 bmz-camera = { path = "../bmz-camera" }
 bmz-bmsir-arena = { path = "../bmz-bmsir-arena", optional = true }
 bmz-gameplay = { path = "../bmz-gameplay" }
-bmz-judge-plugin = { path = "../bmz-judge-plugin" }
 bmz-render = { path = "../bmz-render" }
 bmz-skin = { path = "../bmz-skin" }
 bmz-skin-assets = { path = "../bmz-skin-assets" }

@@ -3,21 +3,21 @@ use super::play::{
     TARGET_GREEN_NUMBER_MAX, TARGET_GREEN_NUMBER_MIN, format_freq, quantize_hispeed,
 };
 use super::profile_config::{
-    AdditionalRule, AssistLongNoteMode, AssistMineMode, AssistOptionConfig, AssistScrollMode,
-    BgaExpandConfig, BgaModeConfig, BottomShiftableGaugeConfig, CLASSIC_HISPEED_STEP_MIN,
-    CLASSIC_HISPEED_STEP_UNIT, ChartReplicationModeConfig, DifficultyDisplay,
-    DifficultyTableLevelDisplay, DoubleOptionConfig, FLOATING_HISPEED_STEP_MIN,
-    FLOATING_HISPEED_STEP_UNIT, FastSlowDisplayScope, GaugeAutoShiftConfig, GaugeTypeConfig,
-    GhostTargetConfig, HISPEED_CHANGE_RATIO_MAX, HISPEED_CHANGE_RATIO_MIN,
-    HISPEED_CHANGE_RATIO_UNIT, HISPEED_STEP_MAX, HISPEED_TRANSITION_MS_MAX,
-    HispeedChangeTypeConfig, HispeedConfigPreset, HispeedDirectionConfig, HsFixConfig,
-    JudgeAlgorithmConfig, KeyModeConversionConfig, LaneConfig, MOUSE_SCRATCH_DISTANCE_MAX,
-    MOUSE_SCRATCH_DISTANCE_MIN, MOUSE_SCRATCH_STOP_MS_MAX, MOUSE_SCRATCH_STOP_MS_MIN,
-    MouseCursorMode, MouseScratchMode, PLAY_EXIT_HOLD_MAX_MS, PLAY_EXIT_HOLD_MIN_MS, ProfileConfig,
-    RELEASE_BOUNCE_MS_MAX, RandomOptionConfig, ReplaySlotRule, SRandomCorrectionConfig,
-    SelectButtonAction, SelectInputModeConfig, SevenToNinePattern, SevenToNineRuleMode,
-    SevenToNineType, SongPreviewMode, TargetOptionConfig, normalize_classic_hispeed_step,
-    normalize_floating_hispeed_step, normalize_hispeed_change_ratio,
+    AssistLongNoteMode, AssistMineMode, AssistOptionConfig, AssistScrollMode, BgaExpandConfig,
+    BgaModeConfig, BottomShiftableGaugeConfig, CLASSIC_HISPEED_STEP_MIN, CLASSIC_HISPEED_STEP_UNIT,
+    ChartReplicationModeConfig, DifficultyDisplay, DifficultyTableLevelDisplay, DoubleOptionConfig,
+    FLOATING_HISPEED_STEP_MIN, FLOATING_HISPEED_STEP_UNIT, FastSlowDisplayScope,
+    GaugeAutoShiftConfig, GaugeTypeConfig, GhostTargetConfig, HISPEED_CHANGE_RATIO_MAX,
+    HISPEED_CHANGE_RATIO_MIN, HISPEED_CHANGE_RATIO_UNIT, HISPEED_STEP_MAX,
+    HISPEED_TRANSITION_MS_MAX, HispeedChangeTypeConfig, HispeedConfigPreset,
+    HispeedDirectionConfig, HsFixConfig, JudgeAlgorithmConfig, KeyModeConversionConfig, LaneConfig,
+    MOUSE_SCRATCH_DISTANCE_MAX, MOUSE_SCRATCH_DISTANCE_MIN, MOUSE_SCRATCH_STOP_MS_MAX,
+    MOUSE_SCRATCH_STOP_MS_MIN, MouseCursorMode, MouseScratchMode, PLAY_EXIT_HOLD_MAX_MS,
+    PLAY_EXIT_HOLD_MIN_MS, ProfileConfig, RELEASE_BOUNCE_MS_MAX, RandomOptionConfig,
+    ReplaySlotRule, SRandomCorrectionConfig, SelectButtonAction, SelectInputModeConfig,
+    SevenToNinePattern, SevenToNineRuleMode, SevenToNineType, SongPreviewMode, TargetOptionConfig,
+    normalize_classic_hispeed_step, normalize_floating_hispeed_step,
+    normalize_hispeed_change_ratio,
 };
 use bmz_core::{freq::FreqAudioMode, lane::KeyMode};
 use bmz_gameplay::rule::RuleMode;
@@ -220,7 +220,7 @@ impl SettingsEntryId {
             return SettingsAvailability::Available;
         }
         let play = &profile.play;
-        let lr2 = AdditionalRule::Builtin(RuleMode::Lr2);
+        let lr2 = RuleMode::Lr2;
         let primary_lr2 = play.rule_mode == RuleMode::Lr2;
         if primary_lr2 && play.additional_rules.iter().all(|rule| *rule == lr2) {
             SettingsAvailability::Unavailable {
@@ -816,7 +816,7 @@ mod tests {
         for other in [RuleMode::Beatoraja, RuleMode::Lr2Oraja, RuleMode::Dx] {
             for (primary, comparison) in [(RuleMode::Lr2, other), (other, RuleMode::Lr2)] {
                 profile.play.rule_mode = primary;
-                profile.play.additional_rules = vec![comparison.into()];
+                profile.play.additional_rules = vec![comparison];
                 profile.judge.judge_algorithm = JudgeAlgorithmConfig::Combo;
                 assert!(id.availability(&profile).is_available());
                 assert!(adjust_settings_value(&mut profile, id, 1));
@@ -824,7 +824,7 @@ mod tests {
             }
         }
         profile.play.rule_mode = RuleMode::Lr2;
-        profile.play.additional_rules = vec![RuleMode::Lr2.into()];
+        profile.play.additional_rules = vec![RuleMode::Lr2];
         assert!(!adjust_settings_value(&mut profile, id, 1));
         assert_eq!(profile.judge.judge_algorithm, JudgeAlgorithmConfig::Duration);
     }

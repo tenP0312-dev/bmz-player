@@ -202,7 +202,7 @@ fn lr2_comparison_uses_the_same_rank_before_play_during_play_and_on_result() {
         for primary in [RuleMode::Lr2, RuleMode::Beatoraja] {
             let mut profile = ProfileConfig::new_default("test", "Test", 1);
             profile.play.rule_mode = primary;
-            profile.play.additional_rules = vec![RuleMode::Lr2.into(), RuleMode::Beatoraja.into()];
+            profile.play.additional_rules = vec![RuleMode::Lr2, RuleMode::Beatoraja];
             let mut options = no_assist_options(primary);
             options.compare_rules = true;
             let chart = read_as(name, &text, &options).chart;
@@ -243,7 +243,7 @@ fn comparisons_and_judge_algorithm_follow_the_library_mode_across_an_lr2_reread(
     profile.judge.judge_algorithm = JudgeAlgorithmConfig::Lowest;
     profile.activate_chart_modes(source, InputKeyMode::K9);
     profile.play.rule_mode = RuleMode::Lr2;
-    profile.play.additional_rules = vec![RuleMode::Dx.into()];
+    profile.play.additional_rules = vec![RuleMode::Dx];
     profile.judge.judge_algorithm = JudgeAlgorithmConfig::Combo;
     for replay in [false, true] {
         let mut options = no_assist_options(RuleMode::Lr2);
@@ -280,7 +280,7 @@ fn a_five_key_random_branch_keeps_the_seven_key_lr2_comparison() {
     profile.play.additional_rules.clear();
     profile.activate_play_mode(InputKeyMode::K7);
     profile.play.rule_mode = RuleMode::Beatoraja;
-    profile.play.additional_rules = vec![RuleMode::Lr2.into()];
+    profile.play.additional_rules = vec![RuleMode::Lr2];
     let options = PlaySessionOptions {
         bms_random_choices: Some(vec![1]),
         compare_rules: true,

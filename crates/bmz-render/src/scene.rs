@@ -41,7 +41,7 @@ pub struct FrontSnapshot {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FrontScreenState {
     /// true ならスキンで描く（タイトル・モード選択でスキンが使えるとき）。
-    /// false なら背景だけを描き、アプリ側の画面（プラグイン選択やフォールバック）を重ねる。
+    /// false なら背景だけを描き、アプリ側の画面（フォールバックなど）を重ねる。
     pub skinned: bool,
     /// true ならモード選択、false ならタイトル。
     pub mode_select: bool,
@@ -200,7 +200,6 @@ mod tests {
             has_long_notes: false,
             ln_mode_index: 0,
             rule_mode_index: 0,
-            judge_plugin_name: None,
             ln_score_policy_index: Some(0),
             result_gauge_graph_type: 2,
             result_panel: 0,
@@ -310,7 +309,6 @@ mod tests {
             has_long_notes: false,
             ln_mode_index: 0,
             rule_mode_index: 0,
-            judge_plugin_name: None,
             ln_score_policy_index: Some(0),
             result_gauge_graph_type: 2,
             result_panel: 0,

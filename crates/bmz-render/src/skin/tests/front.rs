@@ -161,7 +161,7 @@ fn a_skin_of_the_other_type_draws_nothing_so_the_built_in_screen_is_used() {
         );
         assert!(plan.commands.is_empty());
     }
-    // A screen the app draws itself (the plugin select) is not skinned.
+    // A screen the app draws itself (`skinned: false`) is not skinned.
     let plan = DrawPlan::from_scene_with_skin(
         &snapshot(FrontScreenState { skinned: false, ..mode_select_screen() }),
         &front_skin(SKIN_TYPE_BMZ_MODE_SELECT),

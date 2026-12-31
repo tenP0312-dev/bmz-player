@@ -1070,27 +1070,6 @@ fn build_game_session_applies_dx_rule_mode() {
     assert_eq!(hard.definition.values, [0.16, 0.16, 0.0, -4.5, -9.0, -4.5]);
 }
 
-#[test]
-fn judge_plugin_replaces_windows_gauge_and_score_in_the_built_session() {
-    let profile = ProfileConfig::new_default("default", "Default", 1);
-    let options = PlaySessionOptions {
-        judge_plugin: Some(crate::judge_plugins::test_support::fixed_window_rule()),
-        ..Default::default()
-    };
-    let session = build_game_session(Arc::new(chart()), &profile, options);
-    assert_eq!(session.judge.plugin().map(|rule| rule.id()), Some("fixed-window"));
-    assert_eq!(session.base_judge_windows.note.pgreat_us, 20_000);
-    assert_eq!(session.judge.core.window_set.note.bad_slow_us, 150_000);
-    assert_eq!(session.gauge.gauges.len(), 1);
-    assert!(session.score.point_table.is_some());
-    assert!(session.comparisons.is_empty());
-
-    // 選んでいないときは、今までの内蔵ルールのまま。
-    let session = build_game_session(Arc::new(chart()), &profile, PlaySessionOptions::default());
-    assert!(session.judge.plugin().is_none());
-    assert!(session.score.point_table.is_none());
-}
-
 /// Issue #345：IR に送る判定・選曲画面の判定が表示する判定と違うときは、「採点するルール」に
 /// チェックしていなくても裏で採点し、同じ判定を二重に採点しない。
 #[test]
@@ -1120,7 +1099,7 @@ fn ir_and_select_judges_are_scored_behind_the_display_judge() {
     );
     // 同じ判定は 1 回だけ。チェックしてあれば比較表示にも出る。
     profile.play.select_judge = SelectJudgeChoice::Lr2Oraja;
-    profile.play.additional_rules = vec![RuleMode::Lr2Oraja.into()];
+    profile.play.additional_rules = vec![RuleMode::Lr2Oraja];
     assert_eq!(
         rules(&profile, &options),
         (vec![(RuleMode::Lr2Oraja, true, false)], true, Some(RuleMode::Lr2Oraja))

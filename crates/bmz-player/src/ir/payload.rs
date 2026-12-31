@@ -86,7 +86,7 @@ pub struct IrSubmissionContext {
     pub seed_scheme: String,
     pub bms_random_choices: Vec<i32>,
     pub bms_switch_choices: Vec<u64>,
-    /// IR に送れるルールだけを表す型。プラグイン判定と DX MODE では作れない。
+    /// IR に送れるルールだけを表す型。DX MODE などでは作れない。
     pub rule_mode: bmz_gameplay::judge_id::IrRuleMode,
     /// コース/Dan進行中の単曲結果。IRごとの互換lamp制約に使う。
     pub course_stage: bool,

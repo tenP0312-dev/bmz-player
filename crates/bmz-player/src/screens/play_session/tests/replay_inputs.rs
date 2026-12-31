@@ -20,7 +20,7 @@ fn stopping_replay_keeps_the_last_press_in_either_direction_of_an_lr2_comparison
         chart.end_time = TimeUs(2_000_000);
         let mut profile = ProfileConfig::new_default("test", "Test", 1);
         profile.play.rule_mode = primary;
-        profile.play.additional_rules = vec![comparison.into()];
+        profile.play.additional_rules = vec![comparison];
         let replay = ReplayPlayer {
             recorded_rule_mode: Some(primary),
             ..ReplayPlayer::new(vec![press(Lane::Key1, when)])
@@ -70,7 +70,7 @@ fn replay_comparison_uses_its_own_windows_and_matches_separate_playback() {
     let chart = Arc::new(chart);
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
     profile.play.rule_mode = RuleMode::Lr2Oraja;
-    profile.play.additional_rules = vec![RuleMode::Beatoraja.into(), RuleMode::Dx.into()];
+    profile.play.additional_rules = vec![RuleMode::Beatoraja, RuleMode::Dx];
     profile.play.show_replay_inputs = true;
     let mut windows =
         build_game_session(chart.clone(), &profile, Default::default()).base_judge_windows;
@@ -159,7 +159,7 @@ fn lr2_comparisons_replay_the_performed_chart_across_millisecond_boundaries() {
     let chart = Arc::new(chart);
     let setup = |primary, additional_rules: Vec<RuleMode>| {
         let mut profile = ProfileConfig::new_default("test", "Test", 1);
-        profile.play.additional_rules = additional_rules.into_iter().map(Into::into).collect();
+        profile.play.additional_rules = additional_rules.into_iter().collect();
         let replay = ReplayPlayer {
             recorded_rule_mode: Some(primary),
             input_excludes_start_margin: true,
@@ -226,7 +226,7 @@ fn replay_comparisons_keep_recorded_judge_assist_even_without_wider_key_windows(
     use bmz_gameplay::session::{AssistLevel, PlayState};
 
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
-    profile.play.additional_rules = vec![RuleMode::Lr2Oraja.into(), RuleMode::Dx.into()];
+    profile.play.additional_rules = vec![RuleMode::Lr2Oraja, RuleMode::Dx];
     // Imported customJudge can expand only the scratch windows. Eligibility
     // survives projection to keys, including for DX which ignores expansion.
     let mut play = build_game_session(
@@ -262,9 +262,9 @@ fn replay_comparisons_respect_the_recorded_primary_source_mode_and_exclusions() 
 
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
     profile.normalize_play_mode_configs();
-    profile.play.additional_rules = vec![RuleMode::Beatoraja.into(), RuleMode::Dx.into()];
+    profile.play.additional_rules = vec![RuleMode::Beatoraja, RuleMode::Dx];
     profile.activate_play_mode(InputKeyMode::K9);
-    profile.play.additional_rules = vec![RuleMode::Lr2Oraja.into()];
+    profile.play.additional_rules = vec![RuleMode::Lr2Oraja];
     let mut converted = chart();
     converted.metadata.key_modes = PlayKeyModes::try_new(
         SourceKeyMode::K7,

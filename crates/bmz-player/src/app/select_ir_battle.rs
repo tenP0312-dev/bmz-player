@@ -68,9 +68,8 @@ impl WinitApp {
 
     fn load_mybest_battle_ghost(&self) -> Option<(ScoreKey, BattleTarget)> {
         let (key, ex_score) = self.mybest_ghost_key()?;
-        // 選んでいる判定の記録先（プラグインモードならプラグインの記録）から読む。
         let record = self
-            .with_select_score_db(|score_db, _| score_db.best_battle_ghost(key))?
+            .with_select_score_db(|score_db, _| score_db.best_battle_ghost(key))
             .map_err(|error| {
                 tracing::warn!(%error, "could not read MYBEST ghost");
             })
@@ -632,13 +631,9 @@ impl WinitApp {
         let Some(chart) = row.chart.as_ref() else {
             return;
         };
-        let source = crate::judge_plugins::select_score_source(
-            &self.boot.app_paths,
-            &self.boot.profile_paths,
-            &self.boot.profile_config,
-        );
+        let (ln, modes) = self.boot.profile_config.score_modes_with_fallback();
         let key_mode = chart.source_key_mode().unwrap_or(SourceKeyMode::K7);
-        let (ln_setting, rule_mode) = source.modes.resolve(Some(key_mode.raw()), source.ln);
+        let (ln_setting, rule_mode) = modes.resolve(Some(key_mode.raw()), ln);
         let key_mode = chart.mode_for_rule(rule_mode).unwrap_or(key_mode);
         let key = crate::storage::score_db::ScoreKey::with_options(
             chart.sha256,
@@ -646,9 +641,7 @@ impl WinitApp {
             self.select.double_option.normalize_for_key_mode(key_mode).score_bucket(),
             rule_mode,
         );
-        let record = match self
-            .with_select_score_db(|score_db, _| score_db.replay_slot(key, slot))
-            .unwrap_or(Ok(None))
+        let record = match self.with_select_score_db(|score_db, _| score_db.replay_slot(key, slot))
         {
             Ok(Some(record)) => record,
             Ok(None) => {
@@ -660,22 +653,7 @@ impl WinitApp {
                 return;
             }
         };
-        let record_root = match &source.plugin {
-            Some(id) => match crate::storage::judge_plugin_records::plugin_record_dir(
-                &self.boot.profile_paths,
-                id,
-            ) {
-                Ok(root) => root,
-                Err(error) => {
-                    self.show_ir_battle_error(&format!(
-                        "judge plugin records unavailable: {error:#}"
-                    ));
-                    return;
-                }
-            },
-            None => self.boot.profile_paths.root_dir.clone(),
-        };
-        let path = record_root.join(&record.replay_path);
+        let path = self.boot.profile_paths.root_dir.join(&record.replay_path);
         self.start_local_battle_target(
             chart_id,
             &path,

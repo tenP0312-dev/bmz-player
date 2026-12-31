@@ -88,8 +88,6 @@ pub struct StorePlayResultRequest {
     /// false の場合は beatoraja の `updateScore=false` と同様に、
     /// クリアランプ・回数・profile 全体統計だけを更新する。
     pub update_score: bool,
-    /// false のときはリプレイを残さない（追加ルールの判定プラグインの成績）。
-    pub save_replay: bool,
     pub mode: StorePlayResultMode,
 }
 
@@ -205,26 +203,6 @@ pub fn store_play_result(
     result: &PlayResult,
     request: StorePlayResultRequest,
 ) -> Result<StoredPlayResult> {
-    store_play_result_with_judge_plugin(
-        score_db,
-        profile_paths,
-        replay_config,
-        result,
-        request,
-        None,
-    )
-}
-
-/// `store_play_result` に、判定プラグインの印（リプレイに残す）を足したもの。
-/// `score_db` と `profile_paths` は、そのプラグインの記録先を渡す。
-pub fn store_play_result_with_judge_plugin(
-    score_db: &mut ScoreDatabase,
-    profile_paths: &ProfilePaths,
-    replay_config: &ReplayConfig,
-    result: &PlayResult,
-    request: StorePlayResultRequest,
-    judge_plugin: Option<super::replay::ReplayJudgePlugin>,
-) -> Result<StoredPlayResult> {
     let arrange = request.arrange;
     let arrange_2p = request.arrange_2p;
     let freq_semitones = bmz_core::freq::clamp_freq_semitones(request.freq_semitones);
@@ -234,7 +212,7 @@ pub fn store_play_result_with_judge_plugin(
     let mut replay_save_failed = false;
     let mut pending = None;
 
-    let keep_replay = request.save_replay && request.update_score && !result.autoplay;
+    let keep_replay = request.update_score && !result.autoplay;
     let layout = if keep_replay && rule_mode == bmz_gameplay::rule::RuleMode::Lr2 {
         request.lr2_history_layout()
     } else {
@@ -278,7 +256,6 @@ pub fn store_play_result_with_judge_plugin(
         .with_assist_easy_equal_damage(request.assist_easy_equal_damage)
         .with_freq_semitones(freq_semitones);
         replay.freq_audio_mode = request.freq_audio_mode;
-        replay.judge_plugin = judge_plugin;
         replay.rule_mode = Some(rule_mode);
         replay.configured_judge_window_rates = request.configured_judge_window_rates;
         if let Some(modifiers) = request.bmz_chart_modifiers {

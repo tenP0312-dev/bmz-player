@@ -1100,7 +1100,6 @@ impl ProfileConfig {
             play: PlayDefaultsConfig {
                 rule_mode: RuleMode::Beatoraja,
                 additional_rules: Vec::new(),
-                active_judge_plugin: None,
                 ir_judge: IrJudgeChoice::Display,
                 select_judge: SelectJudgeChoice::Display,
                 main_judge_plugin: None,

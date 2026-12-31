@@ -139,8 +139,6 @@ impl LegacyPoll<'_> {
                 damage: note.damage.unwrap_or(0.0),
                 sound: note.sound,
                 time: event_time,
-                gauge_basis: Default::default(),
-                gauge_delta: None,
             });
         }
         Some(outcome)

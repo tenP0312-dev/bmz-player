@@ -167,7 +167,6 @@ pub(in crate::skin) fn test_skin_op(
                 state.play_screen && state.best_ex_score.is_none()
             }
         }
-        SKIN_OPTION_BMZ_JUDGE_PLUGIN => state.judge_plugin_name.is_some(),
         SKIN_OPTION_BMZ_RULE_MODE_NANTOKA_MANIA => {
             state.displayed_rule_mode_index() == crate::snapshot::NANTOKA_MANIA_RULE_MODE_INDEX
         }

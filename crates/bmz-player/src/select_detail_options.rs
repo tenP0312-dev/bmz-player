@@ -707,7 +707,7 @@ mod tests {
         assert!(!item.select_choice(&mut p, Some(InputKeyMode::K7), 2));
         assert_eq!(p.judge.judge_algorithm, JudgeAlgorithmConfig::Duration);
 
-        p.play.additional_rules.push(RuleMode::Lr2Oraja.into());
+        p.play.additional_rules.push(RuleMode::Lr2Oraja);
         let row = item.row(&p, context, &text);
         assert!(row.editable && row.effective);
         assert!(row.status.is_empty() && row.reason.is_empty());
@@ -743,7 +743,7 @@ mod tests {
         assert!(open[index].is_available());
         assert!(open_row.editable && open_row.reason.is_empty());
 
-        p.play.additional_rules.push(RuleMode::Lr2.into());
+        p.play.additional_rules.push(RuleMode::Lr2);
         let mixed = availability_signature(&p);
         let mixed_row = item.row(&p, context, &text);
         assert_ne!(open, mixed);

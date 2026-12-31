@@ -2,7 +2,7 @@
 //!
 //! セットの各曲をライブラリから読み、`bmz-nonstop` で1本の譜面へ合成し、通常のプレイと同じ
 //! `PreloadedPlaySession` → `PreparedPlaySession` の経路へ渡す。
-//! 判定プラグインは使わず（主ルールのみ）、通常の `score.db`・IR へは保存しない
+//! 主ルールだけで採点し、通常の `score.db`・IR へは保存しない
 //! （`score_save_disabled` を常に立てる）。結果の記録は `bmz_nonstop::record` が受け持つ。
 
 use std::sync::Arc;
@@ -130,7 +130,6 @@ pub fn load_nonstop_mix(
         return Err(NonstopLoadError::UnsupportedOptions(problems));
     }
     let mut options = options.clone();
-    options.judge_plugin = None;
     options.compare_rules = false;
     options.score_save_disabled = true;
     options.read_archive_assets = true;
@@ -232,7 +231,6 @@ pub fn build_nonstop_play_session(
     mut options: PlaySessionOptions,
     input_backend: Box<dyn InputBackend>,
 ) -> PreparedPlaySession {
-    options.judge_plugin = None;
     options.compare_rules = false;
     options.score_save_disabled = true;
     options.nonstop = Some(loaded.play);

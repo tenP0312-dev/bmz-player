@@ -1144,174 +1144,8 @@ fn finish_session_result_skips_storage_for_autoplay() {
 }
 
 #[test]
-fn judge_plugin_play_is_saved_only_in_its_own_records_and_not_sent_to_ir() {
-    let root = make_temp_dir("finish-judge-plugin");
-    let paths = profile_paths(&root);
-    let mut score_db = open_score_db();
-    let mut network_db = open_network_db();
-    let replay_config = ReplayConfig {
-        auto_save: true,
-        slot_rules: crate::config::profile_config::default_slot_rules(),
-    };
-    let mut replayed = session();
-    let mut session = session();
-    // ゲージの種類を宣言するプラグインで、2 つ目の種類（id 12）を選んで遊ぶ（Issue #145）。
-    let kinds_rule = crate::judge_plugins::test_support::gauge_kinds_rule("fixed-window");
-    kinds_rule.set_gauge_kind(Some(12)).unwrap();
-    session.install_plugin_rule(kinds_rule);
-    assert!(session.judge.plugin().is_some());
-    // プラグインが判定する：5ms 遅れの押下は、表の窓（PG 20ms）で PGREAT。
-    let chart = session.chart.clone();
-    let outcome = session.judge.process_input(
-        &chart,
-        bmz_core::input::InputEvent {
-            source: InputSource::Human,
-            lane: Lane::Key1,
-            kind: InputKind::Press,
-            time: TimeUs(5_000),
-            device_kind: InputDeviceKind::Keyboard,
-            scratch_direction: None,
-        },
-    );
-    assert_eq!(outcome.events.len(), 1);
-    session.replay_recorder.events.push(bmz_core::replay::ReplayEvent {
-        applied_after: None,
-        lane: Lane::Key1,
-        kind: InputKind::Press,
-        time: TimeUs(5_000),
-        device_kind: InputDeviceKind::Keyboard,
-        scratch_direction: None,
-    });
-    for event in &outcome.events {
-        session.score.apply(event);
-        session.gauge.apply_judge(event.judge, 1.0);
-    }
-    assert_eq!((session.score.judges.slow_pgreat, session.score.points), (1, 1_000));
-    // プロファイルの内蔵ルールが LR2oraja でも、プラグインの記録の区分は変わらない。
-    session.rule_mode = bmz_gameplay::rule::RuleMode::Lr2Oraja;
-    let key = score_key(&session);
-
-    // 内蔵ルールの記録なら 3 つの IR にジョブができる設定。それでもプラグインでは 0 件。
-    let finished = finish_session_result(
-        &mut score_db,
-        &mut network_db,
-        FinishSessionResultRequest {
-            ir_privacy: None,
-            profile_paths: &paths,
-            replay_config: &replay_config,
-            ir_config: &all_ir_providers(),
-            session: &session,
-            source_ln_profile: ChartLnProfile::from_chart(&session.chart),
-            chart_length_ms: None,
-            play_duration_ms: None,
-            played_at: 1_700_000_105,
-            applied_arrange: &AppliedArrange::default(),
-            target_ex_score: None,
-            score_key: key,
-            practice_mode: false,
-            finish_mode: FinishResultMode::Normal,
-        },
-    )
-    .unwrap();
-
-    // 内蔵ルールの score.db・ネットワークの DB・選曲画面の成績には何も届かない。
-    assert_eq!(score_db.recent_history(10, 0).unwrap().len(), 0);
-    assert!(score_db.best_scores_for_charts(&[key]).unwrap().is_empty());
-    assert!(network_db.pending_ir_score_jobs(1_700_000_200, 10).unwrap().is_empty());
-    assert_eq!(finished.summary.ir_queued_jobs, 0);
-    // 結果画面のバッジに使うプラグイン id。
-    assert_eq!(finished.summary.judge_plugin.as_deref(), Some("fixed-window"));
-    assert_eq!(finished.stored.score_history_id, 0);
-    assert!(finished.stored.replay_path.is_empty());
-    assert!(!finished.score_data_changed);
-    assert!(finished.saved_best_score.is_none());
-    assert!(
-        !paths.replay_dir.exists() || std::fs::read_dir(&paths.replay_dir).unwrap().count() == 0
-    );
-
-    // プラグインの記録先に、履歴・最高記録・リプレイ・印がある。
-    let plugin_dir = root.join("judges/fixed-window");
-    // 種類 12 で遊んだので、記録は種類ごとの DB（`score.kind-12.db`）に入る（Issue #158）。
-    let plugin_db = ScoreDatabase::open(&plugin_dir.join("score.kind-12.db")).unwrap();
-    assert_eq!(plugin_db.recent_history(10, 0).unwrap().len(), 1);
-    let plugin_key = key.with_rule_mode(bmz_gameplay::rule::RuleMode::Beatoraja);
-    let best = plugin_db.best_scores_for_charts(&[plugin_key]).unwrap();
-    assert_eq!(best.len(), 1);
-    assert_eq!(best[0].ex_score, 2);
-    let meta = |name: &str| -> String {
-        plugin_db
-            .conn()
-            .query_row("SELECT value FROM meta WHERE key = ?1", [name], |row| row.get(0))
-            .unwrap()
-    };
-    assert_eq!(meta("plugin_id"), "fixed-window");
-    assert_eq!(meta("rule_revision"), "1");
-    assert_eq!(meta("wasm_sha256"), "test-sha256");
-    assert_eq!(meta("abi_version"), "0");
-
-    let replays: Vec<_> = std::fs::read_dir(plugin_dir.join("replay"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    assert_eq!(replays.len(), 1);
-    let replay = crate::storage::replay::load_replay(&replays[0]).unwrap();
-    assert_eq!(
-        replay.judge_plugin,
-        Some(crate::storage::replay::ReplayJudgePlugin {
-            plugin_id: "fixed-window".into(),
-            rule_revision: 1,
-            wasm_sha256: "test-sha256".into(),
-            gauge_kind: Some(12),
-        })
-    );
-    // 成績の行にも、選んだ種類が残る。
-    let option: String = plugin_db
-        .conn()
-        .query_row("SELECT gauge_option FROM score_history", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(option, "plugin-kind:12");
-
-    // 同じプラグインで入力を再生すると、記録したときと同じ判定・点数になる。
-    let replay_rule = crate::judge_plugins::test_support::gauge_kinds_rule("fixed-window");
-    replay_rule.set_gauge_kind(replay.judge_plugin.as_ref().and_then(|p| p.gauge_kind)).unwrap();
-    replayed.install_plugin_rule(replay_rule);
-    assert_eq!(replayed.gauge.current().definition.fail_on_floor, Some(true));
-    let chart = replayed.chart.clone();
-    for input in replay.player().poll_until(TimeUs(i64::MAX / 4)) {
-        for event in replayed.judge.process_input(&chart, input).events {
-            replayed.score.apply(&event);
-        }
-    }
-    assert_eq!(
-        (replayed.score.judges.slow_pgreat, replayed.score.points),
-        (1, 1_000),
-        "replaying with the same plugin reproduces the recorded judgement"
-    );
-
-    // リザルトからのスロット保存は、プラグインの記録先のスロットへ入る（内蔵ルールの `score.db` には入らない）。
-    let mut finished = finished;
-    let saved = finished
-        .save_replay_slot(&mut score_db, &paths, 1)
-        .unwrap()
-        .expect("a plugin play can be saved to a replay slot");
-    assert!(plugin_dir.join(&saved).is_file(), "the replay lives under judges/<id>/");
-    let plugin_slots = plugin_db.replay_slots_for_chart(plugin_key).unwrap();
-    assert_eq!(
-        plugin_slots[1].as_ref().map(|slot| slot.replay_path.as_str()),
-        Some(saved.as_str())
-    );
-    assert!(score_db.replay_slots_for_chart(key).unwrap().iter().all(Option::is_none));
-    assert!(
-        finished.plugin_record.as_ref().unwrap().stored.slot_paths[1].is_some(),
-        "the saved slot is remembered for the video export"
-    );
-
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn a_builtin_rule_play_still_goes_to_score_db_and_leaves_no_plugin_records() {
-    let root = make_temp_dir("finish-builtin-no-plugin");
+fn a_builtin_rule_play_goes_to_score_db() {
+    let root = make_temp_dir("finish-builtin");
     let paths = profile_paths(&root);
     let mut score_db = open_score_db();
     let mut network_db = open_network_db();
@@ -1346,10 +1180,8 @@ fn a_builtin_rule_play_still_goes_to_score_db_and_leaves_no_plugin_records() {
     assert!(finished.score_data_changed);
     assert_eq!(score_db.recent_history(10, 0).unwrap().len(), 1);
     assert!(!root.join("judges").exists());
-    let replay =
-        crate::storage::replay::load_replay(&paths.root_dir.join(&finished.stored.replay_path))
-            .unwrap();
-    assert!(replay.judge_plugin.is_none());
+    crate::storage::replay::load_replay(&paths.root_dir.join(&finished.stored.replay_path))
+        .unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -3317,7 +3149,7 @@ fn lr2_replay_preserves_a_late_comparison_bad_outside_the_primary_input_stream()
     let chart = Arc::new(chart);
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
     profile.play.rule_mode = RuleMode::Lr2;
-    profile.play.additional_rules = vec![RuleMode::Beatoraja.into()];
+    profile.play.additional_rules = vec![RuleMode::Beatoraja];
     let options = PlaySessionOptions {
         rule_mode: RuleMode::Lr2,
         gauge_override: Some(GaugeType::Normal),
@@ -3359,7 +3191,7 @@ fn dx_replays_preserve_configured_judge_window_rates_for_lr2_comparisons() {
 
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
     profile.play.rule_mode = RuleMode::Dx;
-    profile.play.additional_rules = vec![RuleMode::Lr2.into()];
+    profile.play.additional_rules = vec![RuleMode::Lr2];
     for (rate, compare_live) in [(50, true), (50, false), (100, true)] {
         let assist = AssistOptionConfig {
             expand_judge: true,
@@ -3433,7 +3265,7 @@ fn lr2_replays_preserve_assist_easy_equal_damage_for_beatoraja_comparisons() {
 
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
     profile.play.rule_mode = RuleMode::Lr2;
-    profile.play.additional_rules = vec![RuleMode::Beatoraja.into()];
+    profile.play.additional_rules = vec![RuleMode::Beatoraja];
     let result = |session: &GameSession| {
         let result = play_result_from_session(session);
         (result.gauge_value, result.clear_type)
@@ -3829,164 +3661,6 @@ fn a_nonstop_record_is_saved_only_for_a_real_manual_play_of_a_saved_set() {
     assert!(!super::should_save_record(&plan, false, false), "a trial cut out of a set");
 }
 
-/// 押下を 1 回判定させた、判定プラグイン（ゲージの種類 12）の追加ルールのセッション。
-fn plugin_comparison_session(id: &str, press_ms: i64) -> GameSession {
-    let mut other = session();
-    let rule = crate::judge_plugins::test_support::gauge_kinds_rule(id);
-    rule.set_gauge_kind(Some(12)).unwrap();
-    other.install_plugin_rule(rule);
-    let chart = other.chart.clone();
-    let outcome = other.judge.process_input(
-        &chart,
-        bmz_core::input::InputEvent {
-            source: InputSource::Human,
-            lane: Lane::Key1,
-            kind: InputKind::Press,
-            time: TimeUs(press_ms * 1000),
-            device_kind: InputDeviceKind::Keyboard,
-            scratch_direction: None,
-        },
-    );
-    for event in &outcome.events {
-        other.score.apply(event);
-        other.gauge.apply_judge(event.judge, 1.0);
-    }
-    other
-}
-
-fn plugin_records_best(
-    paths: &ProfilePaths,
-    id: &str,
-    kind: Option<u16>,
-    key: ScoreKey,
-) -> Option<crate::storage::score_db::BestScoreSummary> {
-    let path =
-        crate::storage::judge_plugin_records::plugin_score_db_for_view(paths, id, kind).unwrap();
-    let db = ScoreDatabase::open(&path).unwrap();
-    db.best_scores_for_charts(&[key.with_rule_mode(bmz_gameplay::rule::RuleMode::Beatoraja)])
-        .unwrap()
-        .pop()
-}
-
-#[test]
-fn additional_rule_plugin_is_recorded_in_its_own_records_without_touching_the_main_ones() {
-    use bmz_gameplay::session::RuleComparison;
-    let paths = profile_paths(&make_temp_dir("additional-plugin"));
-    let mut score = open_score_db();
-    let mut network = open_network_db();
-    let make_primary = |with_plugin: bool| {
-        let mut primary = assist_easy_session(assist_easy_gauge());
-        primary.rule_mode = bmz_gameplay::rule::RuleMode::Beatoraja;
-        if with_plugin {
-            primary
-                .comparisons
-                .push(RuleComparison::new(plugin_comparison_session("fixed-window", 5)));
-        }
-        primary
-    };
-    let finished = finish_with_all_providers(
-        &mut score,
-        &mut network,
-        &paths,
-        &make_primary(true),
-        1_700_000_200,
-    );
-    // 主ルールの結果・保存・IR は、追加ルールのプラグインがあっても変わらない。
-    let mut baseline_score = open_score_db();
-    let mut baseline_network = open_network_db();
-    let baseline_paths = profile_paths(&make_temp_dir("additional-plugin-baseline"));
-    let baseline = finish_with_all_providers(
-        &mut baseline_score,
-        &mut baseline_network,
-        &baseline_paths,
-        &make_primary(false),
-        1_700_000_200,
-    );
-    assert_eq!(finished.summary.ex_score, baseline.summary.ex_score);
-    assert_eq!(finished.summary.clear_type, baseline.summary.clear_type);
-    assert_eq!(finished.summary.ir_queued_jobs, baseline.summary.ir_queued_jobs);
-    assert!(finished.summary.ir_queued_jobs > 0);
-    assert_eq!(score.recent_history(10, 0).unwrap().len(), 1);
-    assert_eq!(
-        network.pending_ir_score_jobs(1_700_000_300, 10).unwrap().len(),
-        baseline_network.pending_ir_score_jobs(1_700_000_300, 10).unwrap().len()
-    );
-    assert!(finished.summary.judge_plugin.is_none());
-    // 追加ルールのプラグインは、種類 12 の記録に 1 件だけ入り、主ルールの記録には入らない。
-    let key = score_key(&make_primary(false));
-    let best = plugin_records_best(&paths, "fixed-window", Some(12), key).unwrap();
-    assert!(best.ex_score > 0);
-    assert!(plugin_records_best(&paths, "fixed-window", Some(11), key).is_none());
-    assert!(
-        score
-            .best_scores_for_charts(&[key.with_rule_mode(bmz_gameplay::rule::RuleMode::Beatoraja)])
-            .unwrap()
-            .len()
-            == 1
-    );
-    // リプレイは残さない（主ルールの分は設定のまま）。
-    let plugin_replays =
-        crate::storage::judge_plugin_records::plugin_record_dir(&paths, "fixed-window")
-            .unwrap()
-            .join("replay");
-    assert!(!plugin_replays.exists() || std::fs::read_dir(plugin_replays).unwrap().count() == 0);
-    // 比較表示：プラグインの名前（1991/1992 の元）・ゲージの種類・自己ベスト。IR には出さない。
-    let comparison = &finished.comparisons[0];
-    assert_eq!(comparison.summary.judge_plugin.as_deref(), Some("fixed-window"));
-    assert_eq!(comparison.display_label(), "fixed-window (Strict)");
-    assert!(comparison.plugin.as_ref().unwrap().failure.is_none());
-    assert_eq!(comparison.summary.best_ex_score, Some(best.ex_score));
-    assert!(comparison.summary.previous_best_ex_score.is_none());
-    assert_eq!(comparison.summary.replay_slots, [false; 4]);
-
-    // 2 回目：比較表示の前回の自己ベストが、プラグインの記録から読める。
-    let second = finish_with_all_providers(
-        &mut score,
-        &mut network,
-        &paths,
-        &make_primary(true),
-        1_700_000_400,
-    );
-    assert_eq!(second.comparisons[0].summary.previous_best_ex_score, Some(best.ex_score));
-}
-
-#[test]
-fn additional_rule_plugin_that_failed_or_was_interrupted_is_not_recorded() {
-    use bmz_gameplay::session::RuleComparison;
-    let paths = profile_paths(&make_temp_dir("additional-plugin-unrecorded"));
-    let mut score = open_score_db();
-    let mut network = open_network_db();
-    let mut primary = assist_easy_session(assist_easy_gauge());
-    primary.rule_mode = bmz_gameplay::rule::RuleMode::Beatoraja;
-    // 実行に失敗したプラグイン（理由が残る）。
-    let mut failed = RuleComparison::new(plugin_comparison_session("failed-one", 5));
-    failed.plugin_failure = Some("failed-one: out of fuel".into());
-    // 主ルールの手動中断で打ち切られたプラグイン。
-    let mut interrupted = RuleComparison::new(plugin_comparison_session("cut-short", 5));
-    interrupted.interrupted = true;
-    // 読み込めなかったプラグイン。
-    let missing = RuleComparison::failed(session(), "gone".into(), "gone: missing".into());
-    primary.comparisons.extend([failed, interrupted, missing]);
-    let finished =
-        finish_with_all_providers(&mut score, &mut network, &paths, &primary, 1_700_000_500);
-    let key = score_key(&primary);
-    for id in ["failed-one", "cut-short"] {
-        assert!(plugin_records_best(&paths, id, Some(12), key).is_none(), "{id}");
-    }
-    assert_eq!(finished.comparisons.len(), 3);
-    let reasons: Vec<_> = finished
-        .comparisons
-        .iter()
-        .map(|c| c.plugin.as_ref().and_then(|p| p.failure.clone()))
-        .collect();
-    assert_eq!(reasons[0].as_deref(), Some("failed-one: out of fuel"));
-    assert_eq!(reasons[1], None);
-    assert_eq!(reasons[2].as_deref(), Some("gone: missing"));
-    // 主ルールは普通に保存され、IR のジョブもできる。
-    assert_eq!(score.recent_history(10, 0).unwrap().len(), 1);
-    assert!(finished.summary.ir_queued_jobs > 0);
-}
-
 mod nonstop_ir {
     use bmz_core::lane::KeyMode;
     use bmz_nonstop::plan::{MixPlan, MixTrack};
@@ -4328,7 +4002,7 @@ fn saved_replay_preserves_two_lr2_repolls_at_one_conventional_scoring_time() {
     let chart = Arc::new(chart);
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
     profile.play.rule_mode = RuleMode::Beatoraja;
-    profile.play.additional_rules = vec![RuleMode::Lr2.into()];
+    profile.play.additional_rules = vec![RuleMode::Lr2];
     let options = PlaySessionOptions {
         rule_mode: RuleMode::Beatoraja,
         gauge_override: Some(GaugeType::Normal),
@@ -4389,7 +4063,7 @@ fn saved_lr2_repoll_keeps_grace_on_the_reordered_late_edge() {
     let chart = Arc::new(chart);
     let mut profile = ProfileConfig::new_default("test", "Test", 1);
     profile.play.rule_mode = RuleMode::Lr2;
-    profile.play.additional_rules = vec![RuleMode::Beatoraja.into()];
+    profile.play.additional_rules = vec![RuleMode::Beatoraja];
     for compare_rules in [true, false] {
         let options = PlaySessionOptions {
             rule_mode: RuleMode::Lr2,

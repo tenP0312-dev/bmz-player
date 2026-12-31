@@ -140,7 +140,6 @@ fn advance_session_frame_inner<const DEVICE_INPUT: bool>(
     if DEVICE_INPUT {
         super::latency::begin_advance();
     }
-    session.stop_on_plugin_failure();
     let times = compute_frame_times(session);
     let scoring_was_open = session.scoring_closed_at.is_none();
     for comparison in &mut session.comparisons {

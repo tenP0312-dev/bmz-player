@@ -13,9 +13,6 @@ pub(crate) struct QueuedExport {
     /// リザルトの「動画を保存」から渡す手元の録画（ファイルは要求した側が持つ）。
     #[serde(default)]
     pub(crate) hand_camera: Option<crate::hand_camera_recording::HandCameraExport>,
-    /// 判定プラグインのプレイのリプレイスロットを出力するときの、そのプラグイン。
-    #[serde(default)]
-    pub(crate) judge_plugin: Option<crate::cli::ExportJudgePlugin>,
     /// リザルトの「動画を保存」で、実際のリザルトに出ていた比較の値。
     #[serde(default)]
     pub(crate) result_values: Option<crate::cli::ExportResultValues>,
@@ -70,7 +67,6 @@ pub fn queued_worker_entry(args: &[String]) -> Option<ExitCode> {
         let _logging = initialize_worker_logging(&paths)?;
         let crate::cli::Command::Export(mut options) = invocation.command else { unreachable!() };
         options.hand_camera = request.hand_camera;
-        options.judge_plugin = request.judge_plugin;
         options.result_values = request.result_values.map(Box::new);
         let workspace = request.workspace.context("video export needs a staging folder")?;
         run_with_snapshot(

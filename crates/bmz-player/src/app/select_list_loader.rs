@@ -556,16 +556,6 @@ mod tests {
         assert!(normal.iter().any(
             |item| matches!(item, SelectItem::Folder { path, .. } if path == crate::screens::select_model::COURSE_ROOT_PATH)
         ));
-
-        // プラグインモードは単曲だけ。コースの入口（COURSE フォルダ）も、表のコースも出さない。
-        let mut plugin_request = request(&boot, SelectListAction::Refresh);
-        plugin_request.profile_config.play.active_judge_plugin = Some("osu".into());
-        let plugin_root = load(&plugin_request).unwrap().prepared.unwrap().items;
-        assert!(plugin_root.iter().any(|item| matches!(item, SelectItem::Folder { .. })));
-        assert!(!plugin_root.iter().any(|item| matches!(item, SelectItem::Course(_))));
-        assert!(!plugin_root.iter().any(
-            |item| matches!(item, SelectItem::Folder { path, .. } if path == crate::screens::select_model::COURSE_ROOT_PATH)
-        ));
     }
 
     #[test]

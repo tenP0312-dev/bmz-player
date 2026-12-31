@@ -257,7 +257,7 @@ pub enum NotSent {
     /// クリア扱いが変わるアシスト（判定幅のカスタム・AUTO SCRATCH・LN や地雷の追加など）を使った。
     /// 通常の IR 送信と同じ基準（`AssistRuntime::score_update_enabled`）。
     Assist,
-    /// IR に送れない判定（DX MODE・判定プラグイン）。通常の IR 送信と同じ基準
+    /// IR に送れない判定（DX MODE など）。通常の IR 送信と同じ基準
     /// （`JudgeId::ir_eligible`）。
     JudgeNotEligible,
     /// 結果の内訳が合わない（送らない）。

@@ -195,9 +195,7 @@ impl JudgeCore {
                     lane: pair.lane,
                     time,
                     increase: body.held,
-                    gauge_basis: Default::default(),
                     judge: None,
-                    gauge_delta: None,
                 });
             }
         }
@@ -366,7 +364,6 @@ impl JudgeCore {
                     time: missed_at,
                     affects_score: true,
                     advances_score: true,
-                    overrides: Default::default(),
                     pending_long_start: false,
                 });
                 body.activated = Some(missed_at);
@@ -422,9 +419,7 @@ impl JudgeCore {
                             lane: pair.lane,
                             time: TimeUs(time),
                             increase: body.held,
-                            gauge_basis: Default::default(),
                             judge: None,
-                            gauge_delta: None,
                         });
                     }
                 }
@@ -511,7 +506,6 @@ impl JudgeCore {
                             released_at: input.time,
                             judge,
                             delta,
-                            overrides: Default::default(),
                         });
                         body.active = Some(active);
                     } else {

@@ -160,8 +160,6 @@ fn g2_a_mine_on_a_display_only_lane_counts_as_bp_under_legacy() {
             damage: 10.0,
             sound: None,
             time: TimeUs(1_000_000),
-            gauge_basis: Default::default(),
-            gauge_delta: None,
         }],
         ..JudgeOutcome::default()
     };

@@ -2,7 +2,7 @@ use super::*;
 
 fn play(chart: u8, played_at: i64) -> Play {
     Play {
-        rule: DailyRule::Builtin("beatoraja"),
+        rule: DailyRule("beatoraja"),
         chart_sha256: [chart; 32],
         ln_policy: "ForceLn".to_string(),
         double_option: "Off".to_string(),
@@ -69,19 +69,23 @@ fn rules_are_separate_rows_and_gains_stay_within_a_rule() {
     let mut beatoraja = play(1, 1);
     beatoraja.ex_score = 110;
     let mut lr2 = play(1, 2);
-    lr2.rule = DailyRule::Builtin("LR2oraja");
+    lr2.rule = DailyRule("LR2oraja");
     (lr2.old_ex, lr2.ex_score) = (Some(150), 155);
-    let mut plugin = play(1, 3);
-    plugin.rule = DailyRule::Plugin { id: "iidx".to_string(), kind: Some(2) };
-    (plugin.old_ex, plugin.ex_score) = (Some(10), 40);
+    let mut nantoka = play(1, 3);
+    nantoka.rule = DailyRule("ナントカマニア");
+    (nantoka.old_ex, nantoka.ex_score) = (Some(10), 40);
 
-    let summary = run(&[beatoraja, lr2, plugin]);
+    let summary = run(&[beatoraja, lr2, nantoka]);
 
     let rows: Vec<_> =
         summary.charts.iter().map(|c| (c.rule.label(), c.score_gain.unwrap())).collect();
     assert_eq!(
         rows,
-        [("iidx #2".to_string(), 30), ("beatoraja".to_string(), 10), ("LR2oraja".to_string(), 5)]
+        [
+            ("ナントカマニア".to_string(), 30),
+            ("beatoraja".to_string(), 10),
+            ("LR2oraja".to_string(), 5)
+        ]
     );
 }
 
@@ -151,16 +155,6 @@ fn a_day_without_plays_is_empty() {
     assert!(summary.charts.is_empty() && !summary.no_updates);
 }
 
-#[test]
-fn plugin_database_names() {
-    assert_eq!(plugin_db_kind("score.db"), Some(None));
-    assert_eq!(plugin_db_kind("score.kind-12.db"), Some(Some(12)));
-    assert_eq!(plugin_db_kind("score.rev1.db"), Some(None));
-    assert_eq!(plugin_db_kind("score.rev1.kind-3.db"), Some(Some(3)));
-    assert_eq!(plugin_db_kind("score.before-kind-split.db"), None);
-    assert_eq!(plugin_db_kind("score.db-wal"), None);
-}
-
 /// 区切りは朝5時。`TZ` を変えて確かめるので、時間帯ごとに自分を別プロセスで走らせる。
 #[cfg(unix)]
 #[test]
@@ -207,9 +201,10 @@ fn a_day_starts_at_five_in_local_time() {
     }
 }
 
-/// 実際の DB を読む。内蔵ルールとプラグインを合わせ、オートと取り込んだ記録は数えない。
+/// 実際の DB を読む。オートと取り込んだ記録は数えない。以前の版の判定プラグインの記録
+/// （`judges/`）は読まず、残したままにする。
 #[test]
-fn reads_local_plays_from_the_profile_and_plugin_databases() {
+fn reads_local_plays_from_the_profile_database_only() {
     let dir = tempfile::tempdir().unwrap();
     let paths = ProfilePaths {
         root_dir: dir.path().to_path_buf(),
@@ -252,16 +247,18 @@ fn reads_local_plays_from_the_profile_and_plugin_databases() {
     insert(&score_db, 103, "Local", 0, 1);
     insert(&score_db, 99, "Local", 0, 0);
     insert(&plugin.join("score.db"), 110, "Local", 0, 0);
+    let plugin_records = std::fs::read(plugin.join("score.db")).unwrap();
 
     let window = DayWindow { start_at: 100, end_at: 200, date: "2026-12-22".to_string() };
     let summary = load_daily_summary(&paths, &window).unwrap();
 
-    assert_eq!(summary.play_count, 2);
-    assert_eq!(summary.judges, DailyJudges { pgreat: 6, great: 14, good: 22, bad: 30, poor: 84 });
-    assert_eq!((summary.fast, summary.slow), (48, 56));
+    assert_eq!(summary.play_count, 1);
+    assert_eq!(summary.judges, DailyJudges { pgreat: 3, great: 7, good: 11, bad: 15, poor: 42 });
+    assert_eq!((summary.fast, summary.slow), (24, 28));
     // 時間を記録する前の行があるので、時間は分からない。
     assert_eq!(summary.playtime_seconds, None);
-    assert_eq!(summary.charts.len(), 2);
+    assert_eq!(summary.charts.len(), 1);
+    assert_eq!(std::fs::read(plugin.join("score.db")).unwrap(), plugin_records);
 }
 
 /// 遊んだ記録には時間が残り、IR から取り込んだ記録は「ローカルのプレイ」にならない。

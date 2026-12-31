@@ -293,19 +293,6 @@ pub(crate) fn build_game_session_reusing_chart_index(
     }
     // Compare the performed chart, including the primary's loader, start margin,
     // arrangement and branch choices. Only the judge and gauge change rules.
-    if let Some(rule) = options.judge_plugin.clone() {
-        // 判定プラグイン：内蔵ルールで組み立ててから、窓・ゲージ・採点を表で差し替える。
-        let mut session = build_rule_session(
-            chart,
-            profile,
-            options.clone(),
-            input_backend,
-            reusable_index,
-            None,
-        );
-        session.install_plugin_rule(rule);
-        return session;
-    }
     let compare = options.compare_rules
         && options.session_mode == SessionMode::Normal
         && !options.autoplay
@@ -339,7 +326,7 @@ pub(crate) fn build_game_session_reusing_chart_index(
     let ir_excluded = ir_rule != Some(primary);
     let ir_backing_rule = ir_rule.filter(|&rule| records && rule != primary);
     let select_backing_rule = Some(select).filter(|&rule| records && rule != primary);
-    if comparisons.is_empty() && (!compare || options.additional_plugins.is_empty()) {
+    if comparisons.is_empty() {
         let mut session =
             build_rule_session(chart, profile, options, input_backend, reusable_index, None);
         session.ir_excluded = ir_excluded;
@@ -367,9 +354,6 @@ pub(crate) fn build_game_session_reusing_chart_index(
             comparison.record = recorded.contains(&rule);
             comparison.hidden = index >= visible;
         }
-    }
-    for slot in &options.additional_plugins {
-        push_plugin_comparison(&mut session, profile, &options, primary, slot);
     }
     session
 }
@@ -416,42 +400,6 @@ fn push_builtin_comparison(
         Some(rule),
     );
     session.comparisons.push(bmz_gameplay::session::RuleComparison::new(secondary));
-}
-
-/// 判定プラグインの追加ルール。失敗しても枠は残し、その追加ルールだけ止める（主ルールは続く）。
-#[inline(never)]
-fn push_plugin_comparison(
-    session: &mut GameSession,
-    profile: &ProfileConfig,
-    options: &PlaySessionOptions,
-    primary: RuleMode,
-    slot: &super::AdditionalPluginSlot,
-) {
-    let mut secondary = build_rule_session(
-        session.chart.clone(),
-        profile,
-        options.clone(),
-        Box::new(NullInputBackend),
-        session.judge.chart_index(),
-        Some(primary),
-    );
-    let comparison = match &slot.rule {
-        Ok(rule) => match rule.reset() {
-            Ok(()) => {
-                secondary.install_plugin_rule(rule.clone());
-                bmz_gameplay::session::RuleComparison::new(secondary)
-            }
-            Err(error) => bmz_gameplay::session::RuleComparison::failed(
-                secondary,
-                slot.id.clone(),
-                format!("{}: {error}", slot.id),
-            ),
-        },
-        Err(error) => {
-            bmz_gameplay::session::RuleComparison::failed(secondary, slot.id.clone(), error.clone())
-        }
-    };
-    session.comparisons.push(comparison);
 }
 
 fn build_rule_session(

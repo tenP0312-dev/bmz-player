@@ -180,7 +180,6 @@ pub(super) fn empty_poor(
         time,
         affects_score: true,
         advances_score: false,
-        overrides: Default::default(),
         pending_long_start: false,
     });
     JudgeOutcome {

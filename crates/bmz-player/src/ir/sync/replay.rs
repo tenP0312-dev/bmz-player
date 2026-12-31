@@ -273,7 +273,7 @@ pub(super) fn ensure_score_payload_allowed(
     provider: &IrProviderConfig,
     payload: &IrScoreSubmission,
 ) -> Result<()> {
-    // 最後の門：IR に送れない判定（プラグイン・DX MODE・未知のルール）は、どの IR でも拒否する。
+    // 最後の門：IR に送れない判定（DX MODE・未知のルール）は、どの IR でも拒否する。
     if bmz_gameplay::judge_id::IrRuleMode::from_wire_name(&payload.rule.rule_mode).is_none() {
         bail!("score rule mode '{}' cannot be sent to IR", payload.rule.rule_mode);
     }

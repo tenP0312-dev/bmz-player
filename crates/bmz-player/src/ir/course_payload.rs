@@ -792,7 +792,6 @@ mod tests {
             folder_ir_disabled: false,
             ir_queued_jobs: 0,
             ir_last_error: None,
-            judge_plugin: None,
             ir_ineligible: Vec::new(),
             title: String::new(),
             subtitle: String::new(),

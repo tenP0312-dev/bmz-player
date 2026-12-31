@@ -744,7 +744,6 @@ impl EguiLayer {
         practice_overlay: bool,
         select_course_builder: bool,
         has_update_dialog: bool,
-        plugin_mode_badge: bool,
         ir_hint: bool,
     ) -> bool {
         ir_hint
@@ -756,7 +755,6 @@ impl EguiLayer {
                 practice_overlay,
                 select_course_builder,
                 has_update_dialog,
-                plugin_mode_badge,
                 scene,
             )
     }
@@ -1019,16 +1017,6 @@ impl EguiLayer {
             }
             if let Some(builder) = select.course_builder.as_mut() {
                 scene.course_builder = build_select_course_builder_panel(ui.ctx(), builder, text);
-            }
-            if info.scene == "Select"
-                && let Some(plugin) = profile_config.play.active_judge_plugin.as_deref()
-            {
-                let mut args = FluentArgs::new();
-                args.set("name", plugin);
-                crate::front_menu_ui::build_plugin_mode_badge(
-                    ui.ctx(),
-                    &text.format("plugin-mode-badge", &args),
-                );
             }
             if show_ir_hint {
                 open_ir_settings = ir_hint.show(ui.ctx(), text);
@@ -1325,9 +1313,6 @@ impl EguiLayer {
                             .ir
                             .as_deref_mut()
                             .filter(|_| result.play.is_none_or(|play| play.comparison().is_none())),
-                        result
-                            .play
-                            .and_then(|play| play.displayed_summary().judge_plugin.as_deref()),
                         ResultIrNotes {
                             backing: result.play.and_then(|play| play.ir_backing.as_ref()),
                             select_rule_not_recorded: result
@@ -1517,15 +1502,9 @@ pub(super) fn egui_frame_needs_full_state(
     practice_overlay: bool,
     select_course_builder: bool,
     has_update_dialog: bool,
-    plugin_mode_badge: bool,
     scene: &str,
 ) -> bool {
-    // プラグインモードの表示（`build_plugin_mode_badge`）は完全な frame でしか描かれない。
-    // idle frame は UI を何も構築しないので、選曲では完全な frame を使い続ける。
-    visible
-        || practice_overlay
-        || select_course_builder
-        || ((has_update_dialog || plugin_mode_badge) && scene == "Select")
+    visible || practice_overlay || select_course_builder || (has_update_dialog && scene == "Select")
 }
 
 /// egui のデフォルトフォントは CJK グリフを含まないため、locale の地域別字形を

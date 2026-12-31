@@ -649,12 +649,7 @@ impl WinitApp {
                 (
                     session.score_key,
                     preloaded.session_options.target,
-                    self.with_play_score_db(
-                        preloaded.session_options.judge_plugin.as_ref(),
-                        session.score_key,
-                        |db, key| db.best_ex_score(key).ok().flatten(),
-                    )
-                    .flatten(),
+                    self.boot.score_db.best_ex_score(session.score_key).ok().flatten(),
                     &session.chart,
                     crate::ir::ranking::play_total_notes(
                         &session.assist_runtime,
@@ -685,14 +680,10 @@ impl WinitApp {
             score_key.rule_mode,
         );
         // 曲を決めて読み込んでいる間（Decide / preload）だけ、プレイ用のIR一覧を全件取り始める。
-        // プレイ中は新しく要求しない。判定プラグインのプレイは一覧を出さないので取らない。
+        // プレイ中は新しく要求しない。
         if self.play.active_play.is_none()
             && !ir_blocked
-            && self
-                .play
-                .preloaded_play_session
-                .as_ref()
-                .is_some_and(|preloaded| preloaded.session_options.judge_plugin.is_none())
+            && self.play.preloaded_play_session.is_some()
         {
             self.select.select_ir.request_full_ranking(
                 &self.boot.profile_config.ir,

@@ -29,14 +29,6 @@ impl From<RuleMode> for ScoreModes {
 }
 
 impl ScoreModes {
-    /// 区分のルールだけを `rule` に揃える（LN の設定はモードごとのまま）。
-    pub(crate) fn with_rule(self, rule: RuleMode) -> Self {
-        match self {
-            Self::Single(_) => Self::Single(rule),
-            Self::ByMode(modes) => Self::ByMode(modes.map(|(ln, _)| (ln, rule))),
-        }
-    }
-
     pub fn resolve(
         self,
         mode: Option<KeyMode>,
@@ -147,16 +139,6 @@ impl ProfileConfig {
         self.editable_source_options()
     }
 
-    /// すべてのモードの成績の区分を `rule` に揃える（判定プラグインの記録を読むとき）。
-    pub(crate) fn force_score_rule(&mut self, rule: RuleMode) {
-        self.play.rule_mode = rule;
-        self.play.select_judge = SelectJudgeChoice::Display;
-        for options in self.source_options.values_mut() {
-            options.rule_mode = rule;
-            options.select_judge = SelectJudgeChoice::Display;
-        }
-    }
-
     pub(crate) fn additional_rules_for(&self, source: SourceKeyMode) -> AdditionalRules {
         self.source_options_for(source)
             .additional_rules
@@ -186,9 +168,7 @@ impl ProfileConfig {
     fn apply_source_options(&mut self, options: SourceOptions) {
         self.play.rule_mode = options.rule_mode;
         if let Some(rules) = options.additional_rules {
-            // 内蔵ルールだけがモードごと。判定プラグインは全モード共通のまま残す。
-            self.play.additional_rules.retain(|rule| matches!(rule, AdditionalRule::Plugin { .. }));
-            self.play.additional_rules.splice(0..0, rules.iter().map(AdditionalRule::Builtin));
+            self.play.additional_rules = rules.iter().collect();
         }
         self.play.ir_judge = options.ir_judge;
         self.play.select_judge = options.select_judge;
@@ -401,7 +381,7 @@ impl ProfileConfig {
     ///
     /// - 「主判定のプラグイン」を選んでいた profile は、内蔵ルールの表示へ戻り、
     ///   「IR に送る裏の判定」を全キー数の「IR に送る判定」にする（選んでいなければ「送らない」）。
-    /// - 「採点する判定プラグイン」は外す。`data/judges/` と記録は触らない。
+    /// - 「採点する判定プラグイン」は読み込み時に捨てる。`data/judges/` と記録は触らない。
     pub fn migrate_plugin_judge_settings(&mut self) {
         let ir_rule = self.play.ir_judge_rule.take();
         if self.play.main_judge_plugin.take().is_some() {
@@ -415,7 +395,6 @@ impl ProfileConfig {
                 options.ir_judge = choice;
             }
         }
-        self.play.additional_rules.retain(|rule| rule.plugin_id().is_none());
     }
 
     /// 旧既定 (LIFT有効・量0) の profile を、読込時にLIFT無効へ移行する。
@@ -474,7 +453,7 @@ mod tests {
     #[test]
     fn manual_rules_migrate_missing_slots_and_keep_explicit_empty_selections() {
         let mut profile = ProfileConfig::new_default("test", "Test", 1);
-        profile.play.additional_rules = vec![RuleMode::NantokaMania.into()];
+        profile.play.additional_rules = vec![RuleMode::NantokaMania];
         profile.normalize_play_mode_configs();
         let mut old = toml::Value::try_from(&profile).unwrap();
         for (_, slot) in old["source_options"].as_table_mut().unwrap().iter_mut() {
@@ -491,10 +470,7 @@ mod tests {
         profile.play.additional_rules.clear();
         profile.activate_play_mode(InputKeyMode::K7);
         assert_ne!(profile.additional_rules_by_mode(), before);
-        assert_eq!(
-            profile.play.additional_rules,
-            [RuleMode::NantokaMania].map(crate::config::profile_config::AdditionalRule::Builtin)
-        );
+        assert_eq!(profile.play.additional_rules, [RuleMode::NantokaMania]);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("profile.toml");
         crate::config::save::save_profile_config(&path, &profile).unwrap();
@@ -503,16 +479,11 @@ mod tests {
         assert!(saved.play.additional_rules.is_empty());
         saved.activate_play_mode(InputKeyMode::K9);
         assert_eq!(saved.play.rule_mode, RuleMode::Lr2);
-        assert_eq!(
-            saved.play.additional_rules,
-            [RuleMode::NantokaMania].map(crate::config::profile_config::AdditionalRule::Builtin)
-        );
+        assert_eq!(saved.play.additional_rules, [RuleMode::NantokaMania]);
     }
 
     #[test]
     fn saved_dx_settings_load_as_nantoka_mania_without_duplicates() {
-        use crate::config::profile_config::AdditionalRule;
-
         let mut profile = ProfileConfig::new_default("test", "Test", 1);
         profile.normalize_play_mode_configs();
         let mut saved = toml::Value::try_from(&profile).unwrap();
@@ -535,14 +506,7 @@ mod tests {
 
         assert_eq!(profile.play.rule_mode, RuleMode::NantokaMania);
         assert_eq!(profile.play.ir_judge_rule, Some(RuleMode::NantokaMania));
-        assert_eq!(
-            profile.play.additional_rules,
-            [
-                AdditionalRule::Builtin(RuleMode::NantokaMania),
-                AdditionalRule::Builtin(RuleMode::Beatoraja),
-                AdditionalRule::Plugin { id: "osu".into(), gauge_kind: None },
-            ]
-        );
+        assert_eq!(profile.play.additional_rules, [RuleMode::NantokaMania, RuleMode::Beatoraja]);
         profile.normalize_play_mode_configs();
         assert!(!profile.source_options.is_empty());
         for options in profile.source_options.values() {
@@ -563,36 +527,25 @@ mod tests {
         p.play.rule_mode = RuleMode::Lr2;
         p.activate_play_mode(InputKeyMode::K9);
         p.play.rule_mode = RuleMode::NantokaMania;
-        p.play.additional_rules = vec![RuleMode::Lr2Oraja.into()];
+        p.play.additional_rules = vec![RuleMode::Lr2Oraja];
         p.copy_mode_settings(p.active_source_mode.raw(), PLAY_MODE_CONFIG_MODES, |src, dst| {
             dst.play.additional_rules.clone_from(&src.play.additional_rules)
         });
         assert_eq!(p.play.rule_mode, RuleMode::NantokaMania);
         p.activate_play_mode(InputKeyMode::K7);
         assert_eq!(p.play.rule_mode, RuleMode::Beatoraja);
-        assert_eq!(
-            p.play.additional_rules,
-            [RuleMode::Lr2Oraja].map(crate::config::profile_config::AdditionalRule::Builtin)
-        );
-        p.play.additional_rules.push(RuleMode::NantokaMania.into());
+        assert_eq!(p.play.additional_rules, [RuleMode::Lr2Oraja]);
+        p.play.additional_rules.push(RuleMode::NantokaMania);
         p.copy_mode_settings(p.active_source_mode.raw(), PLAY_MODE_CONFIG_MODES, |src, dst| {
             dst.play.additional_rules.clone_from(&src.play.additional_rules)
         });
         p.activate_play_mode(InputKeyMode::K14);
         assert_eq!(p.play.rule_mode, RuleMode::Lr2);
-        assert_eq!(
-            p.play.additional_rules,
-            [RuleMode::Lr2Oraja, RuleMode::NantokaMania]
-                .map(crate::config::profile_config::AdditionalRule::Builtin)
-        );
+        assert_eq!(p.play.additional_rules, [RuleMode::Lr2Oraja, RuleMode::NantokaMania]);
         p.activate_play_mode(InputKeyMode::K9);
         assert_eq!(p.play.rule_mode, RuleMode::NantokaMania);
         p.play.rule_mode = RuleMode::Beatoraja;
-        assert_eq!(
-            p.play.additional_rules,
-            [RuleMode::Lr2Oraja, RuleMode::NantokaMania]
-                .map(crate::config::profile_config::AdditionalRule::Builtin)
-        );
+        assert_eq!(p.play.additional_rules, [RuleMode::Lr2Oraja, RuleMode::NantokaMania]);
     }
 
     #[test]
@@ -646,7 +599,7 @@ mod tests {
     fn migrate_existing_slots_copy_one_setting_and_round_trip_converted_modes() {
         let mut profile = ProfileConfig::new_default("test", "Test", 1);
         profile.play.rule_mode = RuleMode::Lr2Oraja;
-        profile.play.additional_rules.push(RuleMode::NantokaMania.into());
+        profile.play.additional_rules.push(RuleMode::NantokaMania);
         profile.play.target = TargetOptionConfig::RankAaa;
         profile.play.gauge_auto_shift = GaugeAutoShiftConfig::Continue;
         profile.play.bottom_shiftable_gauge = BottomShiftableGaugeConfig::Normal;
@@ -697,10 +650,7 @@ mod tests {
         assert_eq!(saved.input.lane_cover_hold_delay_ms, 217);
         assert_eq!(saved.lane.classic_hispeed_step, 0.15);
         assert_eq!(saved.play.rule_mode, RuleMode::Lr2Oraja);
-        assert_eq!(
-            saved.play.additional_rules,
-            [RuleMode::NantokaMania].map(crate::config::profile_config::AdditionalRule::Builtin)
-        );
+        assert_eq!(saved.play.additional_rules, [RuleMode::NantokaMania]);
         saved.activate_play_mode(InputKeyMode::K9);
         assert_eq!(saved.play.rule_mode, RuleMode::NantokaMania);
         assert_eq!(saved.play.ln_mode_policy, LnPolicySetting::ForceCn);
@@ -822,7 +772,6 @@ mod tests {
 #[cfg(test)]
 mod judge_setting_tests {
     use super::*;
-    use crate::config::profile_config::AdditionalRule;
 
     /// プロファイルの TOML を読み込んだときと同じ順で、古い設定を引き継ぐ。
     fn load(profile: &ProfileConfig, edit: impl FnOnce(&mut toml::Value)) -> ProfileConfig {
@@ -846,7 +795,7 @@ mod judge_setting_tests {
         old.activate_play_mode(InputKeyMode::K9);
         old.play.rule_mode = RuleMode::NantokaMania;
         old.activate_play_mode(InputKeyMode::K7);
-        old.play.additional_rules = vec![RuleMode::Lr2Oraja.into()];
+        old.play.additional_rules = vec![RuleMode::Lr2Oraja];
         old.sync_active_play_mode();
         let loaded = load(&old, |saved| {
             let play = saved["play"].as_table_mut().unwrap();
@@ -855,7 +804,11 @@ mod judge_setting_tests {
             play.insert("judge_plugin".into(), "osu".into());
             play.insert(
                 "additional_rules".into(),
-                toml::Value::Array(vec!["Lr2Oraja".into(), "plugin:osu".into()]),
+                toml::Value::Array(vec![
+                    "Lr2Oraja".into(),
+                    "plugin:osu".into(),
+                    "plugin:osu:12".into(),
+                ]),
             );
         });
         // 表示する判定は、キー数ごとの内蔵ルールのまま。
@@ -866,7 +819,7 @@ mod judge_setting_tests {
             assert_eq!(options.ir_judge, IrJudgeChoice::Lr2Oraja);
             assert_eq!(options.select_judge, SelectJudgeChoice::Display);
         }
-        assert_eq!(loaded.play.additional_rules, [AdditionalRule::Builtin(RuleMode::Lr2Oraja)]);
+        assert_eq!(loaded.play.additional_rules, [RuleMode::Lr2Oraja]);
         let written = toml::to_string(&loaded).unwrap();
         for gone in ["judge_plugin", "ir_judge_rule", "plugin:"] {
             assert!(!written.contains(gone), "{gone}: {written}");

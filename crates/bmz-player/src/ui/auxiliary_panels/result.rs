@@ -37,7 +37,6 @@ impl ResultPanelState {
         ctx: &egui::Context,
         details: ResultPanelDetails<'_>,
         ir: Option<&mut ResultIrState>,
-        judge_plugin: Option<&str>,
         ir_notes: ResultIrNotes<'_>,
         started_at: Instant,
         text: Localizer,
@@ -72,12 +71,6 @@ impl ResultPanelState {
                         tr!(text, "result-ir-title"),
                     );
                 });
-                if let Some(plugin) = judge_plugin {
-                    ui.horizontal(|ui| {
-                        ui.strong(judge_badge(plugin));
-                        ui.small(tr!(text, "result-panel-judge-plugin"));
-                    });
-                }
                 ui.separator();
                 egui::ScrollArea::both()
                     .id_salt(self.tab)
@@ -103,9 +96,6 @@ impl ResultPanelState {
                             if let ResultPanelDetails::Mix(mix, _) = &details {
                                 // ノンストップミックスは通常の IR には送らない。BMS-IR のセットは別に送る。
                                 build_nonstop_ir_content(ui, mix, text);
-                            } else if judge_plugin.is_some() {
-                                // 判定プラグインの成績は IR に送らない（Issue #26）。
-                                ui.label(tr!(text, "result-ir-judge-plugin-not-sent"));
                             } else {
                                 build_ir_notes(ui, ir_notes, text);
                                 if let Some(ir) = ir {
@@ -322,11 +312,6 @@ fn build_nonstop_ir_content(
 }
 
 const RANKING_ROWS: usize = 20;
-
-/// 判定プラグインのバッジ。例：`[osu]`。
-pub(super) fn judge_badge(plugin_id: &str) -> String {
-    format!("[{plugin_id}]")
-}
 
 fn build_play_result_content(
     ui: &mut egui::Ui,

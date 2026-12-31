@@ -536,7 +536,6 @@ pub(in crate::app) struct SelectOptionInputs<'a> {
     pub(in crate::app) arrange_2p: ArrangeOption,
     pub(in crate::app) target: &'a TargetOption,
     pub(in crate::app) gauge: GaugeTypeConfig,
-    /// 判定プラグインのゲージの名前。
     pub(in crate::app) gauge_auto_shift: GaugeAutoShiftConfig,
     pub(in crate::app) bottom_shiftable_gauge: BottomShiftableGaugeConfig,
     pub(in crate::app) double_option: DoubleOption,
@@ -694,7 +693,6 @@ pub(in crate::app) fn select_option_snapshot(inputs: SelectOptionInputs<'_>) -> 
         select_sort: sort.as_str().to_string(),
         select_ln_mode: profile.play.ln_mode_policy.display_label().to_string(),
         rule_mode_index: crate::skin_extension::rule_mode_index(profile.play.rule_mode),
-        judge_plugin_name: profile.play.active_judge_plugin.as_deref().map(Into::into),
         ln_policy_setting_index: crate::skin_extension::ln_policy_setting_index(ln_policy_setting),
         ln_score_policy_index: ln_score_policy.map(crate::skin_extension::ln_score_policy_index),
         judge_algorithm: profile.judge.judge_algorithm.beatoraja_name().to_string(),

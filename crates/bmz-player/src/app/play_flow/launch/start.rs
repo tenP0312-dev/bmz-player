@@ -268,7 +268,6 @@ impl WinitApp {
             self.play_skin_chart(chart_id).as_ref(),
             &options,
         );
-        snapshot.judge_plugin_name = options.judge_plugin.as_ref().map(|rule| rule.id().into());
         // active sessionのinstall前からref 150とFIRST_PLAYを正しいScoreKeyで
         // 評価できるよう、選曲行の集約値を今回のプレイ条件の値で置き換える。
         let prepared_chart = self.play_preload_prepared_chart(chart_id);
@@ -278,7 +277,7 @@ impl WinitApp {
         if matches!(snapshot.skin_attempt.keys, bmz_render::snapshot::SkinKeyState::Select { .. }) {
             snapshot.skin_attempt = Default::default();
         }
-        let previous_best = self.play_entry_best(options.judge_plugin.as_ref(), score_key);
+        let previous_best = self.play_entry_best(score_key);
         let previous_best_ex_score = previous_best.as_ref().map(|best| best.ex_score);
         snapshot.skin_attempt.best_score_options = previous_best.and_then(|best| best.play_options);
         snapshot.best_ex_score = previous_best_ex_score;
@@ -519,10 +518,7 @@ impl WinitApp {
             .full_ranking_status(self.play.play_preload_generation, chart_sha256);
         running.play_ir = self.play_ir_display_for_running(running);
         running.awaited_play_ir = None;
-        if self.viewer_mode
-            || running.session.judge_plugin.is_some()
-            || self.play_ir_unavailable(&running.session.chart.metadata.kaleid)
-        {
+        if self.viewer_mode || self.play_ir_unavailable(&running.session.chart.metadata.kaleid) {
             return;
         }
         let (state, error) = match full {

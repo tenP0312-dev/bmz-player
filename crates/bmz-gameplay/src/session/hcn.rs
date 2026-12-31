@@ -280,8 +280,6 @@ fn hcn_ticks(
                     lane: Lane::ALL[lane],
                     increase: timer.inclease,
                     judge: timer.inclease.then_some(Judge::PGreat),
-                    gauge_delta: None,
-                    gauge_basis: Default::default(),
                 }
             }));
             continue;
@@ -302,8 +300,6 @@ fn hcn_ticks(
             lane: Lane::ALL[lane],
             increase: held,
             judge: None,
-            gauge_delta: None,
-            gauge_basis: Default::default(),
         })
     }))
 }
@@ -472,8 +468,6 @@ pub fn apply_hcn_gauge(session: &mut GameSession, audio_now: TimeUs) -> Vec<Judg
     if session.lane_hcn_timer[..session.chart.layout_key_mode().pattern_len()]
         .iter()
         .all(Option::is_none)
-        // 判定プラグインの Tick が、200ms ごとの増減の代わりになる。
-        || session.judge.plugin_ticks_replace_hcn()
     {
         session.last_hcn_gauge_at = None;
         return events;

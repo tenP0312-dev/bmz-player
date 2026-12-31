@@ -1,9 +1,9 @@
 use super::*;
 use crate::config::play::{FREQ_SEMITONES_MAX, FREQ_SEMITONES_MIN, format_freq};
 use crate::config::profile_config::{
-    AdditionalRule, EXTRA_NOTE_MAX_DEPTH, IrJudgeChoice, KeyModeConversionConfig,
-    PLAY_EXIT_HOLD_MAX_MS, PLAY_EXIT_HOLD_MIN_MS, PlayDefaultsConfig, SRandomCorrectionConfig,
-    SelectJudgeChoice, SevenToNinePattern, SevenToNineRuleMode, SevenToNineType,
+    EXTRA_NOTE_MAX_DEPTH, IrJudgeChoice, KeyModeConversionConfig, PLAY_EXIT_HOLD_MAX_MS,
+    PLAY_EXIT_HOLD_MIN_MS, PlayDefaultsConfig, SRandomCorrectionConfig, SelectJudgeChoice,
+    SevenToNinePattern, SevenToNineRuleMode, SevenToNineType,
 };
 use crate::config::settings_registry::SettingsAvailability;
 /// 判定の見出しの先頭に出す、主ルールと採点ルール。
@@ -64,7 +64,7 @@ fn scoring_rules(ui: &mut egui::Ui, play: &mut PlayDefaultsConfig, text: Localiz
     ui.label(tr!(text, "profile-play-score-rules"))
         .info(tr!(text, "profile-play-score-rules"), "settings-info-score-rules");
     for rule in RuleMode::SELECTABLE {
-        let item = AdditionalRule::Builtin(rule);
+        let item = rule;
         let primary = play.rule_mode == rule;
         let mut checked = primary || play.additional_rules.contains(&item);
         let checkbox = egui::Checkbox::new(&mut checked, rule.display_name());
@@ -790,10 +790,10 @@ fn primary_checkbox_masks_but_never_changes_the_manual_choice() {
     assert!(play.additional_rules.is_empty());
     play.rule_mode = RuleMode::Beatoraja;
     click_dx(&mut play);
-    assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::NantokaMania)]);
+    assert_eq!(play.additional_rules, [RuleMode::NantokaMania]);
     play.rule_mode = RuleMode::NantokaMania;
     click_dx(&mut play);
-    assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::NantokaMania)]);
+    assert_eq!(play.additional_rules, [RuleMode::NantokaMania]);
     play.rule_mode = RuleMode::Beatoraja;
     click_dx(&mut play);
     assert!(play.additional_rules.is_empty());
@@ -804,7 +804,7 @@ fn scoring_rules_offer_all_four_rules_for_every_primary() {
     let ctx = egui::Context::default();
     let text = Localizer::new(AppLocale::En);
     let mut play = ProfileConfig::new_default("test", "Test", 1).play;
-    play.additional_rules.push(RuleMode::NantokaMania.into());
+    play.additional_rules.push(RuleMode::NantokaMania);
     for primary in RuleMode::SELECTABLE {
         play.rule_mode = primary;
         let output = ctx.run_ui(Default::default(), |ui| scoring_rules(ui, &mut play, text));
@@ -818,6 +818,6 @@ fn scoring_rules_offer_all_four_rules_for_every_primary() {
         for rule in RuleMode::SELECTABLE {
             assert!(visible(rule.display_name()));
         }
-        assert_eq!(play.additional_rules, [AdditionalRule::Builtin(RuleMode::NantokaMania)]);
+        assert_eq!(play.additional_rules, [RuleMode::NantokaMania]);
     }
 }

@@ -38,9 +38,7 @@ impl VideoExportTarget<'_> {
         match self {
             Self::Select(row) => row.chart.is_some(),
             Self::Result { play, chart_id, .. } => {
-                // 判定プラグインの記録は別の場所にあり、「動画を保存」から出力する。
                 chart_id.is_some()
-                    && play.summary.judge_plugin.is_none()
                     && !play.result.autoplay
                     && !play.replay_playback
                     && (play.stored.pending_replay.is_some()
@@ -133,8 +131,6 @@ struct ExportRequest {
     /// リザルトの「動画を保存」で、プレイ中に録った手元の映像。待機中も出力中も、出力が終わる
     /// （または取り消される）まで一時ファイルを持ち続け、捨てるときに消える。
     hand_camera: Option<HandCameraJob>,
-    /// 判定プラグインのプレイのスロットを出力するときの、そのプラグイン。
-    judge_plugin: Option<cli::ExportJudgePlugin>,
     /// リザルトの「動画を保存」で、実際のリザルトに出ていた比較の値。
     result_values: Option<cli::ExportResultValues>,
 }
@@ -540,7 +536,6 @@ impl VideoExportPanel {
             args,
             profile,
             hand_camera: None,
-            judge_plugin: None,
             result_values,
         };
         self.enqueue(request);
@@ -562,7 +557,6 @@ impl VideoExportPanel {
             bmz_camera::RecordingFile,
             crate::config::hand_camera::HandCameraConfig,
         )>,
-        judge_plugin: Option<cli::ExportJudgePlugin>,
         result_values: cli::ExportResultValues,
     ) -> Result<()> {
         ensure!((1..=4).contains(&replay_slot), "replay slot must be 1..4");
@@ -592,7 +586,6 @@ impl VideoExportPanel {
             args,
             profile,
             hand_camera,
-            judge_plugin,
             result_values: Some(result_values),
         });
         Ok(())
@@ -755,7 +748,6 @@ fn run_export(
 ) -> Result<ExportStatus> {
     // 手元の録画ファイルは、この関数を抜けるまで（出力が終わるまで）`request` が持つ。
     let hand_camera = request.hand_camera.as_ref().map(|job| job.spec.clone());
-    let judge_plugin = request.judge_plugin.clone();
     let result_values = request.result_values.clone();
     let ExportRequest { chart, paths, args, profile, use_default_directory, .. } = request;
     let inspect = chart.inspect;
@@ -779,7 +771,6 @@ fn run_export(
         profile,
         workspace: workspace.as_ref().map(|dir| dir.path().to_owned()),
         hand_camera,
-        judge_plugin,
         result_values,
     })?;
     payload.push(b'\n');
@@ -1287,7 +1278,6 @@ mod tests {
                 profile: request.profile,
                 workspace: None,
                 hand_camera: None,
-                judge_plugin: None,
                 result_values: None,
             })
             .unwrap();
@@ -1332,7 +1322,6 @@ mod tests {
                     ir_table_source_prefix: None,
                 },
                 hand_camera: None,
-                judge_plugin: None,
                 result_values: None,
             });
         }
@@ -1381,7 +1370,6 @@ mod tests {
             &ProfileConfig::new_default("default", "Result video test", 0),
             3,
             Some((file, Default::default())),
-            None,
             Default::default(),
         )
         .unwrap();
@@ -1411,13 +1399,11 @@ mod tests {
             &ProfileConfig::new_default("default", "Result video test", 0),
             1,
             None,
-            None,
             Default::default(),
         )
         .unwrap();
         let request = &form.pending[0];
         assert!(request.hand_camera.is_none());
-        assert!(request.judge_plugin.is_none());
         // リプレイの出力はBATTLEと併用できないため、外す。
         assert!(!request.args.iter().any(|arg| arg == cli::VIEWER_BATTLE_ARG));
         assert!(
@@ -1428,7 +1414,6 @@ mod tests {
                 &data.paths,
                 &ProfileConfig::new_default("default", "Result video test", 0),
                 5,
-                None,
                 None,
                 Default::default(),
             )
@@ -1970,7 +1955,6 @@ arrange = "mirror"
                 &data.paths,
                 profile,
                 1,
-                None,
                 None,
                 Default::default(),
             )

@@ -351,7 +351,6 @@ mod tests {
                 time: TimeUs(0),
                 affects_score: true,
                 advances_score: true,
-                overrides: Default::default(),
                 pending_long_start: false,
             });
         }
@@ -473,7 +472,6 @@ mod tests {
             time: TimeUs(0),
             affects_score: true,
             advances_score: true,
-            overrides: Default::default(),
             pending_long_start: false,
         });
         let mut gauge = GaugeState::new(NORMAL, 160.0, 1);
@@ -560,7 +558,6 @@ mod tests {
                     death: 0.0,
                     values: [0.0; 6],
                     guts: &[],
-                    fail_on_floor: None,
                     display_step: 0.0,
                     legacy: None,
                     units: None,

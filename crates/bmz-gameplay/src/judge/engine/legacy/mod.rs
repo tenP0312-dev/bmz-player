@@ -549,14 +549,7 @@ impl JudgeEngine {
             && LongHead::find(chart, self.core.chart_index.as_deref(), note.id)
                 .is_some_and(|head| head.mode != LongNoteMode::Ln)
         {
-            let hold = self.apply_press_candidate(
-                chart,
-                input,
-                event_time,
-                windows,
-                candidate,
-                Default::default(),
-            );
+            let hold = self.apply_press_candidate(chart, input, event_time, windows, candidate);
             append_outcome(outcome, hold);
             return false;
         }
@@ -573,7 +566,6 @@ impl JudgeEngine {
             time: event_time,
             affects_score: true,
             advances_score: true,
-            overrides: Default::default(),
             pending_long_start: false,
         });
         outcome.keysounds.push(KeySoundEvent {
@@ -616,7 +608,6 @@ impl LegacyPoll<'_> {
                     time: event_time,
                     affects_score: false,
                     advances_score: false,
-                    overrides: Default::default(),
                     pending_long_start: false,
                 }],
                 keysounds: vec![KeySoundEvent {

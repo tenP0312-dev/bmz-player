@@ -61,13 +61,6 @@ pub(super) fn finish_frame(session: &mut GameSession, audio_now: TimeUs) {
         for event in comparison.frame_judgements.iter().filter(|e| e.affects_score) {
             other.hit_error_ring.push_at(event.judge, event.delta.0, event.time.0);
         }
-        // 判定プラグインの失敗は、その追加ルールだけを止める。主ルールのプレイは続く。
-        if comparison.plugin_failure.is_none()
-            && let Some(reason) = comparison.session.plugin_failure().map(str::to_owned)
-        {
-            comparison.stop_for_plugin_failure(reason, audio_now);
-        }
-        let other = &mut comparison.session;
         if other.scoring_closed_at.is_some() {
             continue;
         }

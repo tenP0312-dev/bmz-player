@@ -132,7 +132,6 @@ pub(super) fn course_result_summary_for_skin(course: &CourseResultSummary) -> Re
             .entry_summaries
             .iter()
             .find_map(|summary| summary.ir_last_error.clone()),
-        judge_plugin: None,
         // コースのIRパネルは各曲ではなくコースのjobを表示する。各曲の受入条件の理由は集計しない。
         ir_ineligible: Vec::new(),
         title: course.title.clone(),
@@ -335,7 +334,6 @@ pub(super) fn debug_boot_finished_play_session() -> FinishedPlaySession {
         ir_excluded: false,
         other_records: Vec::new(),
         select_rule_not_recorded: None,
-        plugin_record: None,
     }
 }
 
@@ -426,7 +424,6 @@ pub(super) fn debug_boot_result_summary() -> ResultSummary {
         folder_ir_disabled: false,
         ir_queued_jobs: 0,
         ir_last_error: None,
-        judge_plugin: None,
         ir_ineligible: Vec::new(),
         title: "Debug Result Boot [ANOTHER]".to_string(),
         subtitle: "synthetic result".to_string(),

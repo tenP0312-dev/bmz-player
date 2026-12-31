@@ -4,7 +4,6 @@ pub mod hit_error;
 pub mod input;
 pub mod judge;
 pub mod judge_id;
-pub mod plugin_rule;
 pub mod replay;
 pub mod result;
 pub mod rule;

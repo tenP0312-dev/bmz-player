@@ -222,23 +222,12 @@ LR2 以外の 3 ルールの判定・ゲージ・スコアの結果は、`crates
 `BMZ_UPDATE_RULE_GOLDEN=1 cargo test -p bmz-gameplay rule_golden` で作り直します。
 LR2 は [legacy-openlr2-parity.md](legacy-openlr2-parity.md) の方法で OpenLR2 と比べます。
 
-## 判定プラグイン
+## 削除した判定プラグイン
 
-`data/judges/<id>.wasm`の判定プラグイン（[ABI v0](judge-plugin-abi.md)）は、CLI の `--judge plugin:<id>`
-（[cli-overrides.md](cli-overrides.md)）で直接起動するときに使います。BMZ メニュー・選曲画面の設定・
-モード選択には、プラグインの項目がありません。
+WASM の判定プラグイン（`data/judges/<id>.wasm`）は削除しました。CLI の `--judge plugin:<id>` はエラーになります。
+`data/judges/` のファイルと、`profiles/<id>/judges/` の記録・リプレイは読まず、消さず、書き換えません。
 
-- 実際に判定へ使うプラグインは、保存しない実行時の値 `active_judge_plugin` です。モード選択へ戻ると外れます。
-- 内部では `JudgeSelection`（`Builtin(RuleMode)` / `Plugin(id)`）で表します。`bmz-player` の `judge_plugins`
-  モジュールが `data/judges/` の探索（idの決まりに合わない名前は無視）と、選んだ判定の解決（`JudgeChoice`）を受け持ちます。
-- プラグインのプレイでは、内蔵ルールを裏で採点しません。判定はIRに送りません（`JudgeId::ir_eligible()`が偽）。
-  ゲージの種類は、プラグインが宣言した既定の種類です。
-- 単曲の手動プレイだけで使えます。コース・Practice・Autoplay・Viewer・対戦では内蔵ルール（`rule_mode`）で動きます。
-  選曲のスロット再生は、プラグインで記録したリプレイに限り、同じプラグインで採点して再生します
-  （[score-persistence.md](score-persistence.md#判定プラグインの記録)）。
-
-以前の版で設定したプラグインは、プロファイルを読み込むときに外します。`data/judges/` と、
-`profiles/<id>/judges/` の記録・リプレイは消しません。
+以前の版で設定したプラグインは、プロファイルを読み込むときに外し、内蔵ルールで動きます。
 
 | 以前の設定 | 読み込んだ後 |
 |---|---|
@@ -247,88 +236,8 @@ LR2 は [legacy-openlr2-parity.md](legacy-openlr2-parity.md) の方法で OpenLR
 | `play.additional_rules` の `plugin:<id>` | 外す。内蔵ルールのチェックは残す |
 | `play.judge_plugin`・`play.plugin_gauge_kinds` | 消す |
 
-### プラグインのつなぎ方
-
-`bmz-gameplay` の `PluginRule`（`plugin_rule.rs`）が `JudgeRule` を実装します。
-プロファイル（ABI の A 表）は読み込み時に 1 回だけ読み、次の表に直します。
-
-| A 表 | 使い道 |
-|---|---|
-| `windows` / `long_end_windows` | 判定窓（`JudgeWindows`）。`#RANK` の倍率は掛けません |
-| `gauge_*` | ゲージ 1 本（`GaugeState`）。`gauge_death` なら 0 で終了する型。プラグインが「ゲージの種類の一覧」を宣言していれば、選んだ種類（なければ既定）の値で作る（初期値・下限・クリアの値・失敗の決め方・表示の丸め・スキンに見せる型。[ABI](judge-plugin-abi.md#ゲージの種類の一覧issue-145)） |
-| `score_table` / `combo_break_mask` | `ScoreState` の点数（`points`）とコンボの切れ方 |
-| `early_bad_consumes` | 早い BAD でノーツを消すか |
-
-出来事（B）は、判定エンジンが `callback_mask` の立っている種類だけプラグインに聞きます。
-候補（そのレーンの、入力から `candidate_early/late_us` 以内のノーツ。古い順、最大 `candidate_max` 個）を渡し、
-返った候補の添字と判定で、既存の処理（ノーツの消費・LN の開始・イベントの記録）をそのまま進めます。
-ノーツの状態・コンボ・ゲージ・点数はホストが持ちます。
-
-今つながっているのは次の範囲です。これ以外を求めるプラグインは、読み込みで断ります
-（「プラグインでエラー」）。
-
-- 出来事は RawInput・Press・Release・Miss・LongEnd・Tick・Mine・Deadline（`callback_mask` の bit 1〜8）。ほかの出来事は表で処理します。
-  - Release：押している途中の LN / CN / HCN を離したとき、終端の判定を聞きます（候補は押している途中のノーツ 1 つ。
-    `delta_us` は離した時刻 − 終端の時刻）。保留（beatoraja の早離しの遅延、release margin）の仕組みはホストのままで、
-    答えの判定がその判定になります。
-  - Mine：地雷を踏んだとき、答えのゲージの増減（flags の bit0）があれば、ノーツの `damage` の代わりに使います。
-  - LongEnd：離されないまま終端に達したとき（LN / HLN は終端の時刻を過ぎたとき、CN / HCN は終端 + BAD の遅い側の窓を過ぎたとき）、
-    終端の判定を聞きます。聞かないときは、LN は始点の判定、CN / HCN は POOR です。候補は押している途中のノーツ 1 つ
-    （`delta_us` は終端の時刻との差。丸めは frame の設定どおり）。
-  - Deadline：答えの `next_deadline` に達したとき（`process_misses` の呼び出しで確かめます）、Deadline を呼び、答えの辺を
-    順に通常の入力として処理します。出来事の時刻は締め切りの時刻、レーンは 0 です。gameplay スレッドは、この時刻に起きます
-    （`next_wake_after`）。最後に返した締め切りだけが有効で、プラグインが Deadline を受けない（mask の bit 8 が無い）ときは無視します。
-  - Tick（bit 6）：`tick_interval_us` ごと（`tick_origin`：0 = 各 LN 系の始点から、1 = 絶対時刻の倍数。始点そのものは数えない）に、
-    始点を判定したあとの LN / CN / HCN の区間で、`tick_hold_mask` の状態（bit0 = 押している間、bit1 = 離している間）の
-    ものだけ呼びます。押しているかどうかは、その Tick の時刻の状態（物理的な押下の履歴）で決めるので、呼び出しのまとめ方で変わりません。
-    答えに判定があれば、ノーツに結びつかない判定のイベント（処理済みノーツ数は増えない）として、上書きも含めて採点します。
-    判定が無くゲージの増減だけのときは、ゲージだけを動かします（コンボ・点数の上書きは判定と一緒に返します）。
-    Tick を使うプラグインでは、HCN の 200ms ごとのゲージ増減（beatoraja 互換）は止まり、Tick が代わりになります。
-    `tick_interval_us` と Tick の bit は、片方だけでは断ります。
-  - HCN の押し直し（`hcn_repress_mode = 1` で、Press を受けるとき）：始点を判定した HCN の区間で、離したあとに押し直した入力を、
-    押している途中の HCN の候補 1 つ（状態 1）つきの Press として渡します。この入力はノーツの選び方に回りません。
-- RawInput（`callback_mask` の bit 1）：生の入力を押下・離しの辺に直します。辺は順に通常の Press / Release として処理します。
-  皿の向きつきの押下は `Analog`（`value` = 上 +1 / 下 -1）で渡します。辺の時刻は出来事の時刻以前に限ります
-  （後ろの時刻はプラグインの失敗にします）。辺の無い答えは、その入力を捨てます。
-  地雷の判定が使う「押している間」は、物理的な押下のままです（辺では変わりません）。
-  皿の向きでの押下（`scratch_mode = 1`）は、RawInput を受けるプラグインだけが使えます（止まったとみなす離しは、Deadline で返す辺で作ります）。
-- 時間は連続の µs か、fps の刻み（`time_mode = 1`）。刻みのときは、候補の `delta_us` を「入力側を `input_round`、
-  ノーツ側を `note_round` で丸めた時刻の差」にします。刻み n の時刻は n × 1 000 000 × den / num（床で µs にする）。
-  出来事の時刻と候補の `note_time_us` は丸める前の値です。判定イベントの `delta`（表示・保存）は、丸めない実時間の差です。
-- LN 始点の BAD・見逃し・見逃しの時刻・候補の並び（Issue #120、[ABI](judge-plugin-abi.md#6-次の締め切り)）：
-  - 作用 4（`ConsumeNoHold`）：始点を判定して消し、保持を始めません。終端の判定・Release・LongEnd・Tick・HCN の押し直しは、その LN には来ません。
-    始点の判定は数えるノーツ 1 つとして採点します。
-  - Miss の答えの `skip_tail`（flags bit2）：CN / HCN の始点の見逃しに、ホストが足す終端の POOR を出しません。
-  - `miss_time_mode`：見逃しにする時刻（`PluginRule::miss_time_us`）。0 = ノーツ + BAD の遅い窓 + 1（今まで）、
-    1 = 丸めた入力が窓を超える最初の時刻（frame の時間では刻みの境目）、2 = ノーツ + `miss_after_us`。
-    判定エンジンの見逃し・孤立した終端の POOR・CN / HCN の押し続けの終端・`next_miss_due`・gameplay スレッドの起床に同じ時刻を使います。
-    1 と 2 では Miss の出来事の時刻を見逃しの時刻にします。
-  - `candidate_order`：0 = 古い順（今まで）、1 = 入力に近い順（範囲の全部から選んで上限まで）。
-- Tick の位相・frame の入力の辺・ゲージの読み方（Issue #120、2/2）：
-  - `tick_phase_us`・`tick_origin = 2`：Tick の時刻 = 基準 + 位相 + 間隔 × k。2 は次の刻みの境目に切り上げます（`plugin_tick.rs` の `first_tick_after`。
-    二分探索なので、gameplay スレッドの起床（`plugin_next_tick`）と処理が同じ時刻になります）。
-  - `time_mode = 1` のとき、RawInput の答えの辺は、入力が入る刻みの終わりまで後ろの時刻にできます。ホストは待ち辺として持ち、時刻に達したときに処理します
-    （`process_misses` の中。gameplay スレッドは `plugin_deadline` でその時刻に起きます）。seek（`skip_before`）では捨てます。
-  - 答えのゲージの読み方（bit3〜4）は、`JudgementOverrides` / `HoldGaugeEvent` / `MineHitEvent` の `gauge_basis` に載せ、`GaugeState::apply_delta_basis` が適用時の値で計算します。
-  - 要求の位置 56 に総ノーツ数を載せます（`PluginRule::set_total_notes`。`install_plugin_rule` が設定）。
-- 保持しないが Tick と押し直しは続ける作用・条件つきのゲージ量（Issue #123、[ABI](judge-plugin-abi.md#5-答えbmz_event-の答え)）：
-  - 作用 5（`ConsumeUnheld`）：作用 4 と同じく保持も終端の判定も無いが、`plugin_unheld_starts` に入れないので、Tick（`plugin_tick.rs`）と
-    HCN の押し直し（`plugin_hcn_repress`）はその LN に続きます。押しているかは、Tick の時刻の物理的な押下の履歴で決めます。
-  - answer flags の bit5：しきい値（位置 52）と下の量（位置 56）を `GaugeBasis::below` に載せ、`GaugeBasis::resolve` が `GaugeState::apply_delta_basis` の中で、
-    適用時のゲージ値で整数で決めます（今のゲージ値は要求に載せません）。
-- `combo_ln_mode` は 0 だけ（LN 系の数え方は、LongEnd・Tick の答えのコンボで決めます）。
-- 答えのゲージ・点数・コンボの上書きに対応しています。Press・Release・Miss の答えにある上書きは、その判定イベント
-  （`JudgementEvent::overrides`）に載り、ゲージ（表の増減の代わり）・点数（`score_table` の代わり）・コンボ
-  （増やす / そのまま / 切る。`combo_break_mask` の代わり）に反映します。内蔵ルールは上書きを持たず、挙動は変わりません。
-- プラグインが失敗（fuel 切れ・trap・不正な答え）すると、そのプレイは止まり、結果は保存しません。
-
-プラグインのプレイは、`score.db` にも IR にも入れません（`JudgeId::Plugin` は `ir_eligible()` が偽）。
-記録は `profiles/<id>/judges/<plugin_id>/` に保存します（[score-persistence.md](score-persistence.md#判定プラグインの記録)）。
-
-結果画面（BMZ メニューのリザルトパネル）は、プラグインのプレイに判定の名前のバッジ（`[<plugin_id>]`）を出します。
-IR のタブは、IR の送信状態やランキングの代わりに「この判定のプレイは IR に送りません」と表示します。
-内蔵ルールのプレイにはバッジを出しません。バッジの元は `ResultSummary.judge_plugin`（プラグインの id）です。
-
+判定プラグインで記録したリプレイ（`[judge_plugin]` を持つもの）は、内蔵ルールでは再生せず、
+非対応のエラーで読み込みを止めます。
 ## 判定幅
 
 ### リプレイ視聴速度とPractice

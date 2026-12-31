@@ -19,6 +19,10 @@ use std::sync::Arc;
 use super::*;
 use crate::plan::{ImageSampling, MeshBlend, MeshBlendMode, MeshVertex, MeshVertices, TextureWrap};
 
+#[path = "scene_eval/cache.rs"]
+mod cache;
+use cache::{LeafList, SceneInputs};
+
 type Mat = [f32; 16];
 
 const IDENTITY: Mat = [
@@ -100,7 +104,7 @@ const CAMERA_EPSILON: f32 = 0.0001;
 const AXIS_EPSILON: f32 = 0.01;
 const DEFAULT_CAMERA: [f32; 4] = [0.0, 0.0, -1.0, 1.0];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Level {
     world: Mat,
     mul: [f32; 4],
@@ -114,7 +118,7 @@ struct Level {
 }
 
 /// `clipRectTrack` が作る hard mask。矩形は `world` の局所座標で、camera の投影を通す。
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Mask {
     world: Mat,
     rect: [f32; 4],
@@ -203,6 +207,9 @@ struct SceneScratch {
     polygon: Vec<ClipVertex>,
     cut: Vec<ClipVertex>,
     pool: Vec<Arc<MeshVertices>>,
+    /// 走査中に有効な `clipRectTrack` の積み重ね。
+    mask_stack: Vec<Mask>,
+    list: LeafList,
 }
 
 /// 頂点バッファのプールの上限。1 フレームに出す Scene の item 数と、plan が保持する世代数の積を見込む。
@@ -291,11 +298,10 @@ impl Batcher<'_> {
             polygon: std::mem::take(&mut self.polygon),
             cut: std::mem::take(&mut self.cut),
             pool: std::mem::take(&mut self.pool),
+            mask_stack: Vec::new(),
+            list: LeafList::default(),
         };
-        SCRATCH.with_borrow_mut(|slot| {
-            let texture_ids = std::mem::take(&mut slot.texture_ids);
-            *slot = SceneScratch { texture_ids, ..scratch };
-        });
+        SCRATCH.with_borrow_mut(|slot| *slot = scratch);
         items
     }
 
@@ -316,6 +322,13 @@ impl Batcher<'_> {
     fn to_screen(&self, x: f32, y: f32) -> (f32, f32) {
         let root = &self.root;
         (root[0] * x + root[4] * y + root[12], root[1] * x + root[5] * y + root[13])
+    }
+
+    /// `masks` を有効にして leaf を 1 個描く。
+    fn draw(&mut self, instance: &SceneInstance, level: &Level, masks: &[Mask]) {
+        self.masks.clear();
+        self.masks.extend_from_slice(masks);
+        self.leaf(instance, level);
     }
 
     fn leaf(&mut self, instance: &SceneInstance, level: &Level) {
@@ -573,17 +586,61 @@ pub(in crate::skin) fn scene_render_items(
             sources.get(key.as_str()).map(|source| source.texture)
         })
     }));
-    let top_left = scene.canvas.origin == SceneOrigin::TopLeft;
+    let root_level = Level {
+        world: IDENTITY,
+        mul: frame.color,
+        add: [0.0; 4],
+        hsl: [0.0; 3],
+        focal: false,
+        camera: DEFAULT_CAMERA,
+        masks: 0,
+    };
+    let inputs = SceneInputs {
+        document: &loaded.document,
+        root: root_transform(scene, frame),
+        skin_size: (skin_size.0.max(1.0), skin_size.1.max(1.0)),
+        texture_ids: &texture_ids,
+    };
+    let mut mask_stack = std::mem::take(&mut taken.mask_stack);
+    mask_stack.clear();
+    // 再利用の対象は、先に全体を標本化し、頂点を作る入力が前回と同じなら作り直さない。
+    // 大きな Scene は比較と複製の分だけ遅くなるので、走査しながら直接頂点を作る。
+    let instances: usize = scene.clips.iter().map(|clip| clip.instances.len()).sum();
+    let compare = instances <= cache::MAX_CACHED_INSTANCES && cache::should_compare(&inputs);
+    let mut unchanged = false;
+    let mut list = std::mem::take(&mut taken.list);
+    list.clear();
+    if compare {
+        walk_clip(
+            scene,
+            scene.root_clip_index,
+            tick,
+            &root_level,
+            &mut mask_stack,
+            &mut |clip, instance, _, level, masks| list.push(clip, instance, level, masks),
+        );
+        match cache::lookup(&inputs, &list) {
+            cache::Lookup::Reuse(items) => {
+                taken.texture_ids = texture_ids;
+                taken.mask_stack = mask_stack;
+                taken.list = list;
+                SCRATCH.with_borrow_mut(|slot| *slot = taken);
+                return items;
+            }
+            cache::Lookup::Unchanged => unchanged = true,
+            cache::Lookup::Changed => {}
+        }
+    }
     taken.masks.clear();
     taken.pending.clear();
     taken.runs.clear();
     let mut batcher = Batcher {
         scene,
         texture_ids: &texture_ids,
-        root: root_transform(scene, frame),
-        skin_width: skin_size.0.max(1.0),
-        skin_height: skin_size.1.max(1.0),
-        top_left,
+        root: inputs.root,
+        skin_width: inputs.skin_size.0,
+        skin_height: inputs.skin_size.1,
+        top_left: scene.canvas.origin == SceneOrigin::TopLeft,
         masks: taken.masks,
         pending: taken.pending,
         pending_key: None,
@@ -595,32 +652,54 @@ pub(in crate::skin) fn scene_render_items(
         cut: taken.cut,
         pool: taken.pool,
     };
-    let root = Level {
-        world: IDENTITY,
-        mul: frame.color,
-        add: [0.0; 4],
-        hsl: [0.0; 3],
-        focal: false,
-        camera: DEFAULT_CAMERA,
-        masks: 0,
-    };
-    evaluate_clip(scene, scene.root_clip_index, tick, &root, &mut batcher);
+    if compare {
+        for leaf in &list.leaves {
+            let Some(instance) = scene
+                .clips
+                .get(leaf.clip as usize)
+                .and_then(|clip| clip.instances.get(leaf.instance as usize))
+            else {
+                continue;
+            };
+            batcher.draw(instance, &leaf.level, list.masks_of(leaf));
+        }
+    } else {
+        walk_clip(
+            scene,
+            scene.root_clip_index,
+            tick,
+            &root_level,
+            &mut mask_stack,
+            &mut |_, _, instance, level, masks| batcher.draw(instance, level, masks),
+        );
+    }
+    let vertices = batcher.pending.len();
     let items = batcher.finish();
-    SCRATCH.with_borrow_mut(|slot| slot.texture_ids = texture_ids);
+    if compare {
+        cache::store(&inputs, &mut list, unchanged, &items, vertices);
+    }
+    SCRATCH.with_borrow_mut(|slot| {
+        slot.texture_ids = texture_ids;
+        slot.mask_stack = mask_stack;
+        slot.list = list;
+    });
     items
 }
 
-fn evaluate_clip(
+/// `clip_index` の `tick` で見える leaf を、描画の順に `sink` へ渡す。
+/// `masks` は有効な `clipRectTrack` の積み重ね（外側から順）。
+fn walk_clip(
     scene: &SceneDocument,
     clip_index: usize,
     tick: i64,
     parent: &Level,
-    batcher: &mut Batcher<'_>,
+    masks: &mut Vec<Mask>,
+    sink: &mut impl FnMut(usize, usize, &SceneInstance, &Level, &[Mask]),
 ) {
     let Some(clip) = scene.clips.get(clip_index) else {
         return;
     };
-    for instance in &clip.instances {
+    for (instance_index, instance) in clip.instances.iter().enumerate() {
         let end = instance.end.unwrap_or(clip.duration);
         if tick < instance.start || tick >= end {
             continue;
@@ -650,12 +729,12 @@ fn evaluate_clip(
             level.focal = camera.projection == SceneProjection::Focal;
             level.camera = sample_camera(camera, tick);
         }
-        let mask_depth = batcher.masks.len();
+        let mask_depth = masks.len();
         if let Some(track) = &instance.clip_rect_track
             && !track.keys.is_empty()
         {
             // 深さの上限（8）は検証で保証している。
-            batcher.masks.push(Mask {
+            masks.push(Mask {
                 world: level.world,
                 rect: sample_rect(track, tick),
                 focal: level.focal,
@@ -667,12 +746,13 @@ fn evaluate_clip(
             if let Some(child) = scene.clips.get(instance.ref_index) {
                 let tick =
                     child_tick(scene, instance, tick, child.duration, child.frames_per_second);
-                evaluate_clip(scene, instance.ref_index, tick, &level, batcher);
+                walk_clip(scene, instance.ref_index, tick, &level, masks, sink);
             }
         } else {
-            batcher.leaf(instance, &level);
+            let active = &masks[..level.masks.min(masks.len())];
+            sink(clip_index, instance_index, instance, &level, active);
         }
-        batcher.masks.truncate(mask_depth);
+        masks.truncate(mask_depth);
     }
 }
 
@@ -1591,5 +1671,167 @@ mod tests {
                 SkinRenderItem::Mesh { texture: SkinTextureId(100), .. }
             ))
         );
+    }
+
+    /// 100 tick ごとに値が決まる leaf を `leaves` 個持つ Scene。
+    /// tick 0..=200 は変化せず、300 までに `field` の track だけが変化する。
+    fn held_scene(leaves: usize, field: &str) -> Value {
+        let keys = |name: &str, held: Value, moved: Value| {
+            let to = if name == field { moved } else { held.clone() };
+            json!([{"t": 0, name_of(name): held}, {"t": 200, name_of(name): held}, {"t": 300, name_of(name): to}])
+        };
+        fn name_of(track: &str) -> &'static str {
+            match track {
+                "transform" => "value",
+                "color" => "mul",
+                _ => "rect",
+            }
+        }
+        let instances: Vec<Value> = (0..leaves)
+            .map(|i| {
+                json!({
+                    "id": format!("leaf{i}"), "ref": "t",
+                    "transformTrack": {"kind": "affine2",
+                        "keys": keys("transform", json!([10, 0, 0, 10, 0, 0]), json!([10, 0, 0, 10, 5, 0]))},
+                    "colorTrack": {"keys": keys("color", json!([1, 1, 1, 1]), json!([1, 0.5, 1, 1]))},
+                    "clipRectTrack": {"keys": keys("mask", json!([0, 0, 50, 50]), json!([0, 0, 5, 50]))}
+                })
+            })
+            .collect();
+        base(Value::Array(instances))
+    }
+
+    fn mesh_buffer(items: &[SkinRenderItem]) -> *const MeshVertices {
+        items
+            .iter()
+            .find_map(|item| match item {
+                SkinRenderItem::Mesh { vertices, .. } => Some(Arc::as_ptr(vertices)),
+                _ => None,
+            })
+            .expect("a mesh")
+    }
+
+    #[test]
+    fn unchanged_scenes_are_reused_and_any_changed_input_rebuilds_them() {
+        const SIZE: (f32, f32) = (1000.0, 500.0);
+        for field in ["transform", "color", "mask"] {
+            cache::clear();
+            let loaded = scene(held_scene(40, field));
+            let sources = sources();
+            let draw = |loaded: &LoadedScene,
+                        tick: i64,
+                        frame: &SceneObjectFrame,
+                        size: (f32, f32),
+                        sources: &HashMap<String, SkinDocumentTexture>| {
+                scene_render_items(loaded, tick, frame, size, sources)
+            };
+            // 同じ入力を 2 回見てから item を保存する。
+            drop(draw(&loaded, 0, &frame(), SIZE, &sources));
+            // 返した item を持ち続けるので、バッファが同じなら再利用されている。
+            let first = draw(&loaded, 0, &frame(), SIZE, &sources);
+            let later = draw(&loaded, 150, &frame(), SIZE, &sources);
+            assert_eq!(mesh_buffer(&first), mesh_buffer(&later), "{field}");
+            assert_eq!(first, later);
+
+            let moved = draw(&loaded, 300, &frame(), SIZE, &sources);
+            assert_ne!(mesh_buffer(&first), mesh_buffer(&moved), "{field}");
+            assert_ne!(first, moved, "{field}");
+            cache::clear();
+            assert_eq!(moved, draw(&loaded, 300, &frame(), SIZE, &sources), "{field}");
+        }
+
+        cache::clear();
+        let loaded = scene(held_scene(40, "none"));
+        let base_sources = sources();
+        let mut swapped = sources();
+        swapped.values_mut().for_each(|source| source.texture.0 += 10);
+        let moved = SceneObjectFrame { x: 11.0, ..frame() };
+        let resized = SceneObjectFrame { width: 201.0, ..frame() };
+        let turned = SceneObjectFrame { angle_deg: 1.0, ..frame() };
+        let tinted = SceneObjectFrame { color: [1.0, 1.0, 1.0, 0.5], ..frame() };
+        // 同じ内容を読み直した Scene は、別の定義として作り直す。
+        let reloaded = scene(held_scene(40, "none"));
+        let variants: [(&str, &LoadedScene, &SceneObjectFrame, (f32, f32), &HashMap<_, _>); 7] = [
+            ("position", &loaded, &moved, SIZE, &base_sources),
+            ("size", &loaded, &resized, SIZE, &base_sources),
+            ("angle", &loaded, &turned, SIZE, &base_sources),
+            ("color", &loaded, &tinted, SIZE, &base_sources),
+            ("skin size", &loaded, &frame(), (1001.0, 500.0), &base_sources),
+            ("texture", &loaded, &frame(), SIZE, &swapped),
+            ("reload", &reloaded, &frame(), SIZE, &base_sources),
+        ];
+        for (name, loaded_variant, frame_variant, size, sources) in variants {
+            cache::clear();
+            drop(scene_render_items(&loaded, 0, &frame(), SIZE, &base_sources));
+            let before = scene_render_items(&loaded, 0, &frame(), SIZE, &base_sources);
+            let after = scene_render_items(loaded_variant, 0, frame_variant, size, sources);
+            assert_ne!(mesh_buffer(&before), mesh_buffer(&after), "{name}");
+            cache::clear();
+            let fresh = scene_render_items(loaded_variant, 0, frame_variant, size, sources);
+            assert_eq!(after, fresh, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_scene_that_keeps_changing_is_drawn_directly_and_reused_once_it_settles() {
+        cache::clear();
+        // tick 200..300 は毎回値が変わり、300 以降は止まる。
+        let loaded = scene(held_scene(40, "transform"));
+        let sources = sources();
+        let draw = |tick| scene_render_items(&loaded, tick, &frame(), (1000.0, 500.0), &sources);
+        let mut held = Vec::new();
+        for tick in 201..=260 {
+            let items = draw(tick);
+            held.push(items);
+        }
+        let settled: Vec<_> = (0..u64::from(cache::SKIPPED_DRAWS) + 4).map(|_| draw(300)).collect();
+        let last = &settled[settled.len() - 1];
+        assert_eq!(mesh_buffer(last), mesh_buffer(&settled[settled.len() - 2]));
+        cache::clear();
+        assert_eq!(*last, draw(300));
+    }
+
+    #[test]
+    fn large_scenes_bypass_the_cache() {
+        cache::clear();
+        let loaded = scene(held_scene(cache::MAX_CACHED_INSTANCES + 1, "none"));
+        let sources = sources();
+        let items = scene_render_items(&loaded, 0, &frame(), (1000.0, 500.0), &sources);
+        assert!(!items.is_empty());
+        assert_eq!(cache::usage(), (0, 0));
+    }
+
+    #[test]
+    fn scene_cache_stays_bounded_and_skips_small_scenes() {
+        cache::clear();
+        let sources = sources();
+        let small = scene(held_scene(4, "none"));
+        drop(scene_render_items(&small, 0, &frame(), (1000.0, 500.0), &sources));
+        assert_eq!(cache::usage(), (0, 0));
+
+        let loaded = scene(held_scene(40, "none"));
+        for x in 0..cache::MAX_ENTRIES * 3 {
+            let frame = SceneObjectFrame { x: x as f32, ..frame() };
+            drop(scene_render_items(&loaded, 0, &frame, (1000.0, 500.0), &sources));
+        }
+        let (entries, vertices) = cache::usage();
+        assert_eq!(entries, cache::MAX_ENTRIES);
+        assert!(vertices <= cache::MAX_CACHED_VERTICES);
+
+        // 頂点の合計の上限が、entry の数より先に効く大きさ。
+        let large = scene(held_scene(cache::MAX_CACHED_INSTANCES - 8, "none"));
+        for x in 0..32 {
+            let frame = SceneObjectFrame { x: x as f32, ..frame() };
+            for _ in 0..2 {
+                drop(scene_render_items(&large, 0, &frame, (1000.0, 500.0), &sources));
+            }
+            assert!(cache::usage().1 <= cache::MAX_CACHED_VERTICES);
+        }
+
+        // 解放した Scene の entry は、次に覚えるときに捨てる。
+        drop((loaded, large));
+        let next = scene(held_scene(40, "none"));
+        drop(scene_render_items(&next, 0, &frame(), (1000.0, 500.0), &sources));
+        assert_eq!(cache::usage().0, 1);
     }
 }

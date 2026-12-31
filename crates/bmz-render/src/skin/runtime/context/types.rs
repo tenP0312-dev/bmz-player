@@ -2,6 +2,9 @@ use super::*;
 
 /// Renderer-facing interface for Lua runtime sidecars. Implementations own the
 /// VM outside `SkinDocument`; the renderer only supplies a read-only frame state.
+/// Custom timer start times in microseconds; `None` means OFF. Shared without copying.
+pub type SkinCustomTimers = Arc<BTreeMap<i32, Option<i64>>>;
+
 pub trait SkinLuaDrawRuntime: std::fmt::Debug + Send + Sync {
     fn begin_frame(&self) {}
 
@@ -18,8 +21,8 @@ pub trait SkinLuaDrawRuntime: std::fmt::Debug + Send + Sync {
         _state: &SkinDrawState,
         _enabled_options: &[i32],
         _text_values: &BTreeMap<i32, String>,
-    ) -> BTreeMap<i32, Option<i64>> {
-        BTreeMap::new()
+    ) -> SkinCustomTimers {
+        Default::default()
     }
 
     /// Queue a clicked Lua `act` (runtime callback ID). It runs at the start of
@@ -43,8 +46,8 @@ pub trait SkinLuaDrawRuntime: std::fmt::Debug + Send + Sync {
     }
 
     /// The custom timer values of the last drawn frame.
-    fn last_custom_timers(&self) -> BTreeMap<i32, Option<i64>> {
-        BTreeMap::new()
+    fn last_custom_timers(&self) -> SkinCustomTimers {
+        Default::default()
     }
 
     /// Run once, synchronously, with a read-only state shared by the enclosed

@@ -407,7 +407,9 @@ fn main_state_judge_ref(index: i32) -> Option<i32> {
 mod scene;
 pub use scene::{load_skin_scenes, parse_scene_json, validate_scene};
 
-pub use lua::{LuaRuntimeInput, LuaRuntimeStateScope, LuaSkinFileStore, LuaSkinRuntime};
+pub use lua::{
+    LuaCustomTimerValues, LuaRuntimeInput, LuaRuntimeStateScope, LuaSkinFileStore, LuaSkinRuntime,
+};
 
 pub fn load_beatoraja_json_skin(path: &Path, enabled_options: &[i32]) -> Result<SkinDocument> {
     SkinDocument::load_beatoraja_json_with_options(path, enabled_options)

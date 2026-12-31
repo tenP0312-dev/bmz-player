@@ -575,7 +575,7 @@ pub(super) fn build_lua_skin_runtime(request: LuaSkinRuntimeRequest<'_>) -> Resu
             if !(10_000..=19_999).contains(&id) {
                 continue;
             }
-            timers.values.insert(id, None);
+            timers.set(id, None);
             // The last definition for an id wins, including passive definitions.
             timers.active.remove(&id);
             custom_timer_callbacks.retain(|(existing, _)| *existing != id);

@@ -143,13 +143,15 @@ pub(super) fn apply_skin_offset_to_frame_inner(
     include_hidden_cover_offsets: bool,
     relative: bool,
 ) {
-    let mut ids = normalized_destination_offset_ids(destination);
+    let ids = normalized_destination_offset_ids(destination);
     if include_hidden_cover_offsets {
+        let mut ids: Vec<i32> = ids.collect();
         push_unique_skin_offset_id(&mut ids, 3);
         push_unique_skin_offset_id(&mut ids, 5);
+        apply_skin_offset_ids_to_frame(ids, frame, state, relative, destination.offset_center);
+    } else {
+        apply_skin_offset_ids_to_frame(ids, frame, state, relative, destination.offset_center);
     }
-
-    apply_skin_offset_ids_to_frame(&ids, frame, state, relative, destination.offset_center);
     if state.detail_options.is_some() && !relative {
         let scroll = state.detail_options_scroll.clamp(-1.0, 1.0);
         let x = (destination.bmz_detail_scroll[0] as f32 * scroll).round() as i32;
@@ -173,7 +175,7 @@ pub(super) fn apply_skin_offset_to_frame_inner(
 }
 
 pub(super) fn apply_skin_offset_ids_to_frame(
-    ids: &[i32],
+    ids: impl IntoIterator<Item = i32>,
     frame: &mut ResolvedSkinFrame,
     state: &SkinDrawState,
     relative: bool,
@@ -183,7 +185,7 @@ pub(super) fn apply_skin_offset_ids_to_frame(
         let default = if relative { 0.0 } else { 0.5 };
         Point { x: default, y: default }
     });
-    for &offset_id in ids {
+    for offset_id in ids {
         let Some(offset) = effective_skin_offset(offset_id, state) else {
             continue;
         };
@@ -203,18 +205,22 @@ pub(super) fn apply_skin_offset_ids_to_frame(
     }
 }
 
-pub(super) fn normalized_destination_offset_ids(destination: &SkinDestinationDef) -> Vec<i32> {
-    let mut ids =
-        Vec::with_capacity(destination.offsets.len() + usize::from(destination.offset != 0));
-    for &id in &destination.offsets {
-        push_unique_skin_offset_id(&mut ids, id);
-    }
-    push_unique_skin_offset_id(&mut ids, destination.offset);
-    ids
+/// The destination's offset IDs in application order, without duplicates.
+pub(super) fn normalized_destination_offset_ids(
+    destination: &SkinDestinationDef,
+) -> impl Iterator<Item = i32> + '_ {
+    let all = || destination.offsets.iter().copied().chain([destination.offset]);
+    all().enumerate().filter_map(move |(index, id)| {
+        (is_skin_offset_id(id) && !all().take(index).any(|previous| previous == id)).then_some(id)
+    })
+}
+
+fn is_skin_offset_id(id: i32) -> bool {
+    (1..=BEATORAJA_SKIN_OFFSET_MAX).contains(&id) || id == 3004
 }
 
 pub(super) fn push_unique_skin_offset_id(ids: &mut Vec<i32>, id: i32) {
-    if ((1..=BEATORAJA_SKIN_OFFSET_MAX).contains(&id) || id == 3004) && !ids.contains(&id) {
+    if is_skin_offset_id(id) && !ids.contains(&id) {
         ids.push(id);
     }
 }
@@ -292,7 +298,7 @@ pub(super) fn apply_bar_line_skin_offsets_to_frame(
     state: &SkinDrawState,
 ) {
     let ids = normalized_destination_offset_ids(destination);
-    apply_skin_offset_ids_to_frame(&ids, frame, state, false, destination.offset_center);
+    apply_skin_offset_ids_to_frame(ids, frame, state, false, destination.offset_center);
     apply_bar_line_offset_to_frame(frame, state);
 }
 

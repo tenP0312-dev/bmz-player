@@ -1,5 +1,5 @@
 use super::*;
-use crate::skin::{DynamicTimerRuntime, SkinDrawState, SkinLuaDrawRuntime};
+use crate::skin::{DynamicTimerRuntime, SkinCustomTimers, SkinDrawState, SkinLuaDrawRuntime};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -12,9 +12,9 @@ impl SkinLuaDrawRuntime for HashReader {
         _: &SkinDrawState,
         _: &[i32],
         texts: &BTreeMap<i32, String>,
-    ) -> BTreeMap<i32, Option<i64>> {
+    ) -> SkinCustomTimers {
         self.0.lock().unwrap().push((texts[&1030].clone(), texts[&1031].clone()));
-        BTreeMap::new()
+        Default::default()
     }
 
     fn evaluate_draw(

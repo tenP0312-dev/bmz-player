@@ -107,7 +107,7 @@ macro_rules! skin_document_render_core_resolve_methods {
             apply_skin_offset_to_frame(destination, &mut frame, state, is_hidden_cover_destination);
             if is_lift_cover_destination && !destination_uses_skin_offset(destination, 3) {
                 apply_skin_offset_ids_to_frame(
-                    &[3],
+                    [3],
                     &mut frame,
                     state,
                     false,

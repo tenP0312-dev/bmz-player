@@ -73,7 +73,7 @@ pub(super) struct LuaSkinDrawRuntimeAdapter {
     /// `draw` results and custom timers of the last drawn frame, for hit tests.
     last_draws: Mutex<HashMap<usize, bool>>,
     last_timer_values: Mutex<HashMap<usize, Option<i64>>>,
-    last_custom_timers: Mutex<BTreeMap<i32, Option<i64>>>,
+    last_custom_timers: Mutex<SkinCustomTimers>,
 }
 
 impl LuaSkinDrawRuntimeAdapter {
@@ -86,7 +86,7 @@ impl LuaSkinDrawRuntimeAdapter {
             effects: Mutex::new(Vec::new()),
             last_draws: Mutex::new(HashMap::new()),
             last_timer_values: Mutex::new(HashMap::new()),
-            last_custom_timers: Mutex::new(BTreeMap::new()),
+            last_custom_timers: Mutex::new(Default::default()),
         }
     }
 
@@ -316,9 +316,9 @@ impl SkinLuaDrawRuntime for LuaSkinDrawRuntimeAdapter {
         state: &SkinDrawState,
         enabled_options: &[i32],
         text_values: &BTreeMap<i32, String>,
-    ) -> BTreeMap<i32, Option<i64>> {
+    ) -> SkinCustomTimers {
         let Some(mut runtime) = self.runtime.lock().ok().and_then(|mut slot| slot.take()) else {
-            return BTreeMap::new();
+            return Default::default();
         };
         let provider = RenderLuaMainState {
             state,
@@ -350,7 +350,7 @@ impl SkinLuaDrawRuntime for LuaSkinDrawRuntimeAdapter {
         self.last_draws.lock().ok()?.get(&callback_id).copied()
     }
 
-    fn last_custom_timers(&self) -> BTreeMap<i32, Option<i64>> {
+    fn last_custom_timers(&self) -> SkinCustomTimers {
         self.last_custom_timers.lock().map(|timers| timers.clone()).unwrap_or_default()
     }
 

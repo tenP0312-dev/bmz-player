@@ -13,13 +13,13 @@ impl SkinLuaDrawRuntime for CountingRuntime {
         state: &SkinDrawState,
         _: &[i32],
         _: &BTreeMap<i32, String>,
-    ) -> BTreeMap<i32, Option<i64>> {
+    ) -> SkinCustomTimers {
         assert!(state.lua_custom_timer_us.is_empty(), "the caller's state is passed unchanged");
         let mut calls = self.0.lock().unwrap();
         calls.push("advance");
         // 2本ごとに開始時刻を変え、途中で値が変わる場合と変わらない場合を混ぜる。
         let advances = calls.iter().filter(|call| **call == "advance").count() as i64;
-        BTreeMap::from([(10_000, Some(-((advances / 2) * 1_000)))])
+        Arc::new(BTreeMap::from([(10_000, Some(-((advances / 2) * 1_000)))]))
     }
 
     fn evaluate_draw(

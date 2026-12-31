@@ -232,12 +232,24 @@ impl Drop for ResultPanelGuard<'_> {
     }
 }
 
+/// Custom timer start times shared with the renderer. Cloning does not copy the table.
+pub type LuaCustomTimerValues = Arc<BTreeMap<i32, Option<i64>>>;
+
 #[derive(Debug, Default)]
 pub(super) struct LuaCustomTimers {
-    pub(super) values: BTreeMap<i32, Option<i64>>,
+    pub(super) values: LuaCustomTimerValues,
     pub(super) active: BTreeSet<i32>,
     /// App timer starts last returned to Lua; see [`stable_app_timer_start`].
     pub(super) app_timer_starts: BTreeMap<i32, LuaAppTimerStart>,
+}
+
+impl LuaCustomTimers {
+    /// Copies the table only when a value changes while a snapshot is still shared.
+    pub(super) fn set(&mut self, id: i32, value: Option<i64>) {
+        if self.values.get(&id) != Some(&value) {
+            Arc::make_mut(&mut self.values).insert(id, value);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -503,10 +515,7 @@ impl LuaSkinRuntime {
 
     /// Update active timers once per frame, including timers with no visible destination.
     /// Values are scene-relative start times in microseconds; None means OFF.
-    pub fn advance_custom_timers(
-        &mut self,
-        state: &dyn LuaMainState,
-    ) -> BTreeMap<i32, Option<i64>> {
+    pub fn advance_custom_timers(&mut self, state: &dyn LuaMainState) -> LuaCustomTimerValues {
         if self.pending_timer_frame_start && !self.custom_timer_callbacks.is_empty() {
             let scope = self.state_scope();
             let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
@@ -553,13 +562,13 @@ impl LuaSkinRuntime {
                 }
                 .filter(|value| *value != i64::from(TIMER_OFF_VALUE) && *value != i64::MIN);
                 if let Ok(mut timers) = self.custom_timers.lock() {
-                    timers.values.insert(id, value);
+                    timers.set(id, value);
                 }
             }
         }
     }
 
-    fn custom_timer_values(&self) -> BTreeMap<i32, Option<i64>> {
+    fn custom_timer_values(&self) -> LuaCustomTimerValues {
         self.custom_timers.lock().map(|timers| timers.values.clone()).unwrap_or_default()
     }
 
@@ -572,7 +581,7 @@ impl LuaSkinRuntime {
                 "failed to bind main_state for custom timers",
             );
             if let Ok(mut timers) = self.custom_timers.lock() {
-                timers.values.insert(id, None);
+                timers.set(id, None);
             }
         }
     }
@@ -584,7 +593,7 @@ impl LuaSkinRuntime {
         &mut self,
         state: &dyn LuaMainState,
         inputs: &[LuaRuntimeInput],
-    ) -> BTreeMap<i32, Option<i64>> {
+    ) -> LuaCustomTimerValues {
         // Sampling continues when no custom event or graph is visible.
         key_density::update(&self.lua, state);
         let update_timers =
@@ -1057,7 +1066,7 @@ impl LuaRuntimeStateScope {
                                 .map_err(|_| mlua::Error::runtime("custom timer lock poisoned"))?;
                             // beatoraja ignores writes to active (function-backed) timers.
                             if !timers.active.contains(&id) {
-                                timers.values.insert(id, value);
+                                timers.set(id, value);
                             }
                             Value::Boolean(true)
                         }

@@ -70,6 +70,33 @@ fn custom_timers_share_clean_state_and_update_passive_aliases_once_per_frame() {
 }
 
 #[test]
+fn custom_timer_snapshots_are_shared_until_a_value_changes() {
+    let mut loaded = load(
+        r#"
+        local s = require('main_state')
+        return {type=5, customTimers={
+            {id=10001, timer=function() if s.option(2) then return 1000 end return 2000 end}
+        }}
+    "#,
+        LuaSkinRuntimeMode::Compat,
+    );
+    let runtime = loaded.lua_runtime.as_mut().unwrap();
+    let mut state = TestLuaMainState::default();
+    state.options.insert(2, true);
+    runtime.begin_frame();
+    let first = runtime.advance_custom_timers(&state);
+    runtime.begin_frame();
+    let unchanged = runtime.advance_custom_timers(&state);
+    assert!(std::sync::Arc::ptr_eq(&first, &unchanged));
+
+    state.options.insert(2, false);
+    runtime.begin_frame();
+    let changed = runtime.advance_custom_timers(&state);
+    assert_eq!(changed[&10001], Some(2000));
+    assert_eq!(first[&10001], Some(1000), "an earlier snapshot must not change");
+}
+
+#[test]
 fn custom_timers_use_live_observers_passive_helpers_and_microsecond_clock() {
     let mut loaded = load(
         r#"

@@ -85,6 +85,11 @@ impl EguiPainter {
         frame: &EguiFrame,
         size_in_pixels: [u32; 2],
     ) -> Vec<wgpu::CommandBuffer> {
+        // 描くものが無ければ pass を作らない。pass は前の内容を読み込んで保存するだけなので、
+        // 省いても描画先は変わらない。texture の更新と解放は別の呼び出しで行う。
+        if frame.primitives.is_empty() {
+            return Vec::new();
+        }
         let screen = ScreenDescriptor { size_in_pixels, pixels_per_point: frame.pixels_per_point };
         let staging =
             self.renderer.update_buffers(device, queue, encoder, &frame.primitives, &screen);

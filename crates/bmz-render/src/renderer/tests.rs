@@ -156,6 +156,8 @@ mod cases_04;
 mod cases_05;
 #[path = "tests/clip.rs"]
 mod clip;
+#[path = "tests/egui_empty.rs"]
+mod egui_empty;
 #[path = "tests/gpu_timing.rs"]
 mod gpu_timing;
 #[path = "tests/mesh.rs"]

@@ -1961,6 +1961,7 @@ arena-room-join = 참가
 arena-room-current = 방: { $code }
 arena-room-pending = 방 코드를 기다리는 중…
 arena-room-entry-failed = 룸에 입장하지 못했습니다. 코드와 비밀번호를 확인하세요.
+arena-room-disabled = 서버에서 Arena가 중지된 상태입니다. 잠시 후에 다시 시도해 주세요.
 arena-ready = 준비 완료
 arena-stage-reserved = 경기가 예약되었습니다
 arena-stage-filling = 플레이어 모집 중 ({ $count } / { $max })

@@ -1973,6 +1973,7 @@ arena-room-join = Join
 arena-room-current = Room: { $code }
 arena-room-pending = Waiting for the room code…
 arena-room-entry-failed = Could not enter the room. Check the code and password.
+arena-room-disabled = Arena is currently turned off on the server. Try again later.
 arena-ready = Ready
 arena-stage-reserved = Match reserved
 arena-stage-filling = Gathering players ({ $count } / { $max })

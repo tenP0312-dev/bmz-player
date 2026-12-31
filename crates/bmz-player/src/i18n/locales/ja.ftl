@@ -1961,6 +1961,7 @@ arena-room-join = 入る
 arena-room-current = ルーム: { $code }
 arena-room-pending = ルームコードを待っています…
 arena-room-entry-failed = ルームに入れませんでした。コードとパスワードを確認してください。
+arena-room-disabled = サーバーで Arena が停止しています。時間をおいて、もう一度試してください。
 arena-ready = 準備 OK
 arena-stage-reserved = 試合が決まりました
 arena-stage-filling = 参加者を集めています（{ $count } / { $max }）

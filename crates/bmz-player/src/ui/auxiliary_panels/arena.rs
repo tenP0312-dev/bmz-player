@@ -96,10 +96,10 @@ mod real {
         text: Localizer,
     ) {
         let Some(room) = &panel.room else {
-            if panel.notice.as_ref().is_some_and(|notice| {
-                matches!(notice.code.as_str(), "room_entry_failed" | "arena_disabled")
-            }) {
-                ui.label(tr!(text, "arena-room-entry-failed"));
+            if let Some(line) =
+                panel.notice.as_ref().and_then(|notice| room_entry_error_text(text, &notice.code))
+            {
+                ui.label(line);
             }
             if ui.button(tr!(text, "arena-room-create")).clicked() {
                 arena.create_room();
@@ -160,6 +160,16 @@ mod real {
                 arena.apply_room_settings();
             }
         });
+    }
+
+    /// The sentence for an `error` that left the player outside a room.
+    fn room_entry_error_text(text: Localizer, code: &str) -> Option<String> {
+        match code {
+            "room_entry_failed" => Some(tr!(text, "arena-room-entry-failed")),
+            // Creating and joining alike: nothing about the code or password.
+            "arena_disabled" => Some(tr!(text, "arena-room-disabled")),
+            _ => None,
+        }
     }
 
     fn build_match_status(
@@ -420,6 +430,25 @@ mod real {
                 tr!(text, "arena-reconnect"),
             ] {
                 assert!(drawn.contains(&expected), "{expected:?} not in {drawn:?}");
+            }
+        }
+
+        #[test]
+        fn a_stopped_arena_is_not_blamed_on_the_code_or_password() {
+            for locale in [
+                AppLocale::Ja,
+                AppLocale::En,
+                AppLocale::Ko,
+                AppLocale::ZhCn,
+                AppLocale::ZhTw,
+                AppLocale::ZhHk,
+            ] {
+                let text = Localizer::new(locale);
+                let failed = room_entry_error_text(text, "room_entry_failed").unwrap();
+                let disabled = room_entry_error_text(text, "arena_disabled").unwrap();
+                assert_ne!(failed, disabled, "{locale:?}");
+                assert!(!disabled.starts_with("arena-"), "{locale:?} {disabled}");
+                assert_eq!(room_entry_error_text(text, "invalid_live"), None);
             }
         }
 

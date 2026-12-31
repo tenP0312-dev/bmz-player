@@ -66,39 +66,38 @@ pub(in crate::skin::document_render) use skin_document_render_play_lane_public_m
 
 macro_rules! skin_document_render_play_lane_methods {
     () => {
-        fn note_group_render_items(
+        fn note_line_layout(
             &self,
-            note_y: f32,
             key_mode: LayoutKeyMode,
             state: &SkinDrawState,
-            sources: &HashMap<String, SkinDocumentTexture>,
-        ) -> Vec<SkinRenderItem> {
-            let Some(note) = self.note.as_ref() else {
-                return Vec::new();
-            };
-            self.note_line_render_items(&note.group, note_y, key_mode, state, sources)
+        ) -> Option<NoteLineLayout<'_>> {
+            let enabled_options = self.enabled_options();
+            let area = self.note_lane_area(Lane::Key1, key_mode, &enabled_options)?;
+            let canvas_h = self.h.max(1) as f32;
+            Some(NoteLineLayout {
+                images: self.image_map().into(),
+                enabled_options,
+                area,
+                judge_bottom_px: canvas_h * (1.0 - note_judge_bottom_y(area, state, canvas_h)),
+            })
         }
 
         fn note_line_render_items(
             &self,
+            layout: &NoteLineLayout<'_>,
             destinations: &[SkinDestinationDef],
             note_y: f32,
-            key_mode: LayoutKeyMode,
             state: &SkinDrawState,
             sources: &HashMap<String, SkinDocumentTexture>,
         ) -> Vec<SkinRenderItem> {
-            let images: SkinImageLookup<'_> = self.image_map().into();
-            let enabled_options = self.enabled_options();
-            let Some(area) = self.note_lane_area(Lane::Key1, key_mode, &enabled_options) else {
-                return Vec::new();
-            };
+            let NoteLineLayout { images, enabled_options, area, judge_bottom_px } = layout;
+            let (area, judge_bottom_px) = (*area, *judge_bottom_px);
             let canvas_h = self.h.max(1) as f32;
             let bottom_y = note_progress_to_y(area, note_y, state, canvas_h);
-            let judge_bottom_px = canvas_h * (1.0 - note_judge_bottom_y(area, state, canvas_h));
             let timeline_bottom_px = canvas_h * (1.0 - bottom_y);
             let mut items = Vec::new();
             for destination in destinations {
-                if !destination_ops_match(destination, &enabled_options, state)
+                if !destination_ops_match(destination, enabled_options, state)
                     || !eval_skin_draw_condition(&destination.draw, state)
                 {
                     continue;
@@ -107,7 +106,7 @@ macro_rules! skin_document_render_play_lane_methods {
                     continue;
                 };
                 let Some(mut frame) =
-                    resolve_destination_frame(destination, elapsed, &enabled_options, state)
+                    resolve_destination_frame(destination, elapsed, enabled_options, state)
                 else {
                     continue;
                 };

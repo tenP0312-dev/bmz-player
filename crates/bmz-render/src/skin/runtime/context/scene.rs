@@ -190,6 +190,30 @@ impl SkinContext {
         std::borrow::Cow::Owned(state)
     }
 
+    /// `state_with_lua_runtime` で作った `prepared` を同じフレーム内で使い回すときに、
+    /// 作り直した場合と同じ順で custom timer を更新する。
+    pub(super) fn advance_prepared_lua_state(
+        &self,
+        state: &SkinDrawState,
+        prepared: &mut std::borrow::Cow<'_, SkinDrawState>,
+    ) {
+        if self.lua_draw_runtime.is_none() {
+            return;
+        }
+        let Some(context) = prepared.lua_runtime.as_ref() else {
+            return;
+        };
+        let timers = context.runtime.advance_custom_timers(
+            state,
+            &context.enabled_options,
+            &context.text_values,
+        );
+        if timers != prepared.lua_custom_timer_us {
+            prepared.to_mut().lua_custom_timer_us = timers;
+            self.remember_click_frame(prepared);
+        }
+    }
+
     fn remember_click_frame(&self, state: &SkinDrawState) {
         if self.frame_clicks
             && let Ok(mut frame) = self.click_frame_state.lock()

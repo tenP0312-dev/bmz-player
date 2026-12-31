@@ -161,17 +161,22 @@ impl SkinContext {
         (1.0 + (width - 1.0) * pulse, 1.0 + (height - 1.0) * pulse)
     }
 
+    /// 1フレーム分の小節線・ガイド線を描くパス。準備は最初の線で一度だけ行う。
+    pub(crate) fn note_line_pass<'a>(
+        &'a self,
+        key_mode: LayoutKeyMode,
+        state: &'a SkinDrawState,
+    ) -> NoteLinePass<'a> {
+        NoteLinePass { skin: self, state, key_mode, lua_state: None, layout: None }
+    }
+
     pub fn document_bar_line_items(
         &self,
         note_y: f32,
         key_mode: LayoutKeyMode,
         state: &SkinDrawState,
     ) -> Vec<SkinRenderItem> {
-        let Some(document) = self.document.as_ref() else {
-            return Vec::new();
-        };
-        let state = self.state_with_lua_runtime(state, &SkinTextState::default());
-        document.note_group_render_items(note_y, key_mode, &state, &self.document_sources)
+        self.note_line_pass(key_mode, state).bar(note_y)
     }
 
     pub fn document_bpm_line_items(
@@ -180,14 +185,7 @@ impl SkinContext {
         key_mode: LayoutKeyMode,
         state: &SkinDrawState,
     ) -> Vec<SkinRenderItem> {
-        let Some(document) = self.document.as_ref() else {
-            return Vec::new();
-        };
-        let Some(note) = document.note.as_ref() else {
-            return Vec::new();
-        };
-        let state = self.state_with_lua_runtime(state, &SkinTextState::default());
-        document.note_line_render_items(&note.bpm, note_y, key_mode, &state, &self.document_sources)
+        self.note_line_pass(key_mode, state).bpm(note_y)
     }
 
     pub fn document_stop_line_items(
@@ -196,20 +194,7 @@ impl SkinContext {
         key_mode: LayoutKeyMode,
         state: &SkinDrawState,
     ) -> Vec<SkinRenderItem> {
-        let Some(document) = self.document.as_ref() else {
-            return Vec::new();
-        };
-        let Some(note) = document.note.as_ref() else {
-            return Vec::new();
-        };
-        let state = self.state_with_lua_runtime(state, &SkinTextState::default());
-        document.note_line_render_items(
-            &note.stop,
-            note_y,
-            key_mode,
-            &state,
-            &self.document_sources,
-        )
+        self.note_line_pass(key_mode, state).stop(note_y)
     }
 
     pub fn document_time_line_items(
@@ -218,20 +203,7 @@ impl SkinContext {
         key_mode: LayoutKeyMode,
         state: &SkinDrawState,
     ) -> Vec<SkinRenderItem> {
-        let Some(document) = self.document.as_ref() else {
-            return Vec::new();
-        };
-        let Some(note) = document.note.as_ref() else {
-            return Vec::new();
-        };
-        let state = self.state_with_lua_runtime(state, &SkinTextState::default());
-        document.note_line_render_items(
-            &note.time,
-            note_y,
-            key_mode,
-            &state,
-            &self.document_sources,
-        )
+        self.note_line_pass(key_mode, state).time(note_y)
     }
 
     pub fn document_gauge_items(&self, gauge: f32, elapsed_ms: i32) -> Option<Vec<SkinRenderItem>> {
@@ -443,5 +415,80 @@ impl SkinContext {
             width: area.width,
             height: bottom - top,
         }))
+    }
+}
+
+/// 同じ `SkinDrawState` を使う線どうしで、状態の複製・text 値・画像表を共有する。
+///
+/// Lua の custom timer の更新は線ごとに同じ順で呼び、結果はキャッシュしない。
+/// 線の `draw` コールバックも線ごとに評価する。
+pub(crate) struct NoteLinePass<'a> {
+    skin: &'a SkinContext,
+    state: &'a SkinDrawState,
+    key_mode: LayoutKeyMode,
+    lua_state: Option<std::borrow::Cow<'a, SkinDrawState>>,
+    layout: Option<Option<NoteLineLayout<'a>>>,
+}
+
+impl NoteLinePass<'_> {
+    pub(crate) fn bar(&mut self, note_y: f32) -> Vec<SkinRenderItem> {
+        let Some(document) = self.skin.document.as_ref() else {
+            return Vec::new();
+        };
+        let group = document.note.as_ref().map_or(&[][..], |note| &note.group);
+        self.items(group, note_y)
+    }
+
+    pub(crate) fn bpm(&mut self, note_y: f32) -> Vec<SkinRenderItem> {
+        let Some(note) = self.skin.document.as_ref().and_then(|document| document.note.as_ref())
+        else {
+            return Vec::new();
+        };
+        self.items(&note.bpm, note_y)
+    }
+
+    pub(crate) fn stop(&mut self, note_y: f32) -> Vec<SkinRenderItem> {
+        let Some(note) = self.skin.document.as_ref().and_then(|document| document.note.as_ref())
+        else {
+            return Vec::new();
+        };
+        self.items(&note.stop, note_y)
+    }
+
+    pub(crate) fn time(&mut self, note_y: f32) -> Vec<SkinRenderItem> {
+        let Some(note) = self.skin.document.as_ref().and_then(|document| document.note.as_ref())
+        else {
+            return Vec::new();
+        };
+        self.items(&note.time, note_y)
+    }
+
+    fn items(&mut self, destinations: &[SkinDestinationDef], note_y: f32) -> Vec<SkinRenderItem> {
+        let Some(document) = self.skin.document.as_ref() else {
+            return Vec::new();
+        };
+        let state = match &mut self.lua_state {
+            Some(state) => {
+                self.skin.advance_prepared_lua_state(self.state, state);
+                state
+            }
+            empty => empty
+                .insert(self.skin.state_with_lua_runtime(self.state, &SkinTextState::default())),
+        };
+        if document.note.is_none() {
+            return Vec::new();
+        }
+        let layout =
+            self.layout.get_or_insert_with(|| document.note_line_layout(self.key_mode, state));
+        let Some(layout) = layout else {
+            return Vec::new();
+        };
+        document.note_line_render_items(
+            layout,
+            destinations,
+            note_y,
+            state,
+            &self.skin.document_sources,
+        )
     }
 }

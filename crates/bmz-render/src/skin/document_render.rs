@@ -217,6 +217,14 @@ pub(super) fn songlist_bar_part_markers(
         .collect()
 }
 
+/// 線1本ごとに変わらない描画準備。1フレームの線すべてで共有する。
+pub(in crate::skin) struct NoteLineLayout<'a> {
+    images: SkinImageLookup<'a>,
+    enabled_options: Vec<i32>,
+    area: Rect,
+    judge_bottom_px: f32,
+}
+
 pub(super) trait SkinDocumentRenderInternal {
     fn static_render_items_with_graphs(
         &self,
@@ -627,19 +635,17 @@ pub(super) trait SkinDocumentRenderInternal {
         sources: &HashMap<String, SkinDocumentTexture>,
     ) -> Option<SkinRenderItem>;
 
-    fn note_group_render_items(
+    fn note_line_layout(
         &self,
-        note_y: f32,
         key_mode: LayoutKeyMode,
         state: &SkinDrawState,
-        sources: &HashMap<String, SkinDocumentTexture>,
-    ) -> Vec<SkinRenderItem>;
+    ) -> Option<NoteLineLayout<'_>>;
 
     fn note_line_render_items(
         &self,
+        layout: &NoteLineLayout<'_>,
         destinations: &[SkinDestinationDef],
         note_y: f32,
-        key_mode: LayoutKeyMode,
         state: &SkinDrawState,
         sources: &HashMap<String, SkinDocumentTexture>,
     ) -> Vec<SkinRenderItem>;

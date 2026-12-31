@@ -85,16 +85,16 @@ mod state_value_timing_graph;
 pub use condition::test_skin_ops;
 use condition::*;
 pub use document_render::SkinDocumentRenderExt;
-use document_render::SkinDocumentRenderInternal;
+use document_render::{NoteLineLayout, SkinDocumentRenderInternal};
 use front_state::*;
 use pm_chara::*;
-pub(crate) use runtime::PreparedNoteLayout;
 use runtime::*;
 pub use runtime::{
     DynamicTimerRuntime, JudgeRegionState, KeyLoggerFrame, MAX_JUDGE_REGIONS, SkinClickHit,
     SkinClickTarget, SkinContext, SkinDrawState, SkinLuaDrawRuntime, SkinLuaRuntimeContext,
     SkinSliderHit, build_judge_region_state, lane_judge_region,
 };
+pub(crate) use runtime::{NoteLinePass, PreparedNoteLayout};
 use select_state::*;
 pub use select_state::{full_label, target_setting_name};
 use state_value_bpm_change::*;

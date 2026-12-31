@@ -22,6 +22,8 @@ mod cases_07;
 mod kaleid;
 #[path = "play/lr2_compat.rs"]
 mod lr2_compat;
+#[path = "play/note_lines.rs"]
+mod note_lines;
 #[path = "play/play_ir.rs"]
 mod play_ir;
 #[path = "play/prepared_layout.rs"]

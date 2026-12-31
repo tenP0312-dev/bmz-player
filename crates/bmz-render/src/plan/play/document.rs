@@ -37,12 +37,13 @@ pub(super) fn push_document_playfield(
             );
         }
     }
+    let mut line_pass = skin.note_line_pass(snapshot.layout_key_mode(), skin_state);
     for bar in &snapshot.bar_lines {
         push_play_bar_line(
             commands,
             skin,
             skin_state,
-            snapshot.layout_key_mode(),
+            &mut line_pass,
             layout.board,
             snapshot.lift,
             bar,
@@ -54,7 +55,7 @@ pub(super) fn push_document_playfield(
         skin,
         skin_state,
         snapshot,
-        snapshot.layout_key_mode(),
+        &mut line_pass,
         layout.board,
         snapshot.lift,
         &snapshot.skin_offsets,

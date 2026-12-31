@@ -1,4 +1,5 @@
 use super::*;
+use crate::skin::NoteLinePass;
 use bmz_core::key_mode::LayoutKeyMode;
 
 pub(super) fn skin_lane_height_px(
@@ -75,14 +76,14 @@ pub(super) fn push_play_bar_line(
     commands: &mut Vec<DrawCommand>,
     skin: &SkinContext,
     skin_state: &crate::skin::SkinDrawState,
-    key_mode: LayoutKeyMode,
+    line_pass: &mut NoteLinePass<'_>,
     board: Rect,
     lift: f32,
     bar: &crate::snapshot::VisibleBarLine,
     skin_offsets: &SkinOffsetValues,
 ) {
     let start = commands.len();
-    let items = skin.document_bar_line_items(bar.y, key_mode, skin_state);
+    let items = line_pass.bar(bar.y);
     if items.is_empty() {
         if skin.document().is_none() {
             push_bar_line_rect_geometry(commands, board, lift, bar.y, skin_offsets);
@@ -100,15 +101,15 @@ pub(super) fn push_play_aux_lines(
     skin: &SkinContext,
     skin_state: &crate::skin::SkinDrawState,
     snapshot: &RenderSnapshot,
-    key_mode: LayoutKeyMode,
+    line_pass: &mut NoteLinePass<'_>,
     board: Rect,
     lift: f32,
     skin_offsets: &SkinOffsetValues,
 ) {
     if snapshot.practice_preview {
         for line in &snapshot.time_lines {
-            push_play_aux_line(commands, skin, skin_state, line, skin_offsets, |skin, y| {
-                skin.document_time_line_items(y, key_mode, skin_state)
+            push_play_aux_line(commands, skin, skin_state, line, skin_offsets, |y| {
+                line_pass.time(y)
             });
         }
     }
@@ -116,14 +117,14 @@ pub(super) fn push_play_aux_lines(
         snapshot.practice_preview || (snapshot.bpm_guide && !snapshot.practice_mode);
     if show_timing_guides {
         for line in &snapshot.bpm_lines {
-            push_play_aux_line(commands, skin, skin_state, line, skin_offsets, |skin, y| {
-                skin.document_bpm_line_items(y, key_mode, skin_state)
+            push_play_aux_line(commands, skin, skin_state, line, skin_offsets, |y| {
+                line_pass.bpm(y)
             });
             push_bpm_guide_label(commands, board, lift, line, Color::rgb(0.0, 0.75, 0.0));
         }
         for line in &snapshot.stop_lines {
-            push_play_aux_line(commands, skin, skin_state, line, skin_offsets, |skin, y| {
-                skin.document_stop_line_items(y, key_mode, skin_state)
+            push_play_aux_line(commands, skin, skin_state, line, skin_offsets, |y| {
+                line_pass.stop(y)
             });
             push_bpm_guide_label(commands, board, lift, line, Color::rgb(0.75, 0.75, 0.0));
         }
@@ -243,10 +244,10 @@ pub(super) fn push_play_aux_line(
     skin_state: &crate::skin::SkinDrawState,
     line: &crate::snapshot::VisibleBarLine,
     skin_offsets: &SkinOffsetValues,
-    render: impl FnOnce(&SkinContext, f32) -> Vec<crate::skin::SkinRenderItem>,
+    render: impl FnOnce(f32) -> Vec<crate::skin::SkinRenderItem>,
 ) {
     let start = commands.len();
-    let items = skin.apply_play_skin_global_offset(render(skin, line.y), skin_state);
+    let items = skin.apply_play_skin_global_offset(render(line.y), skin_state);
     append_skin_render_items(commands, &items);
     apply_bar_line_alpha_offset(&mut commands[start..], skin_offsets);
     apply_draw_command_alpha(&mut commands[start..], line.alpha);
@@ -413,12 +414,14 @@ mod tests {
 
     fn aux_line_commands(snapshot: &RenderSnapshot) -> Vec<DrawCommand> {
         let mut commands = Vec::new();
+        let skin = SkinContext::default();
+        let state = crate::skin::SkinDrawState::default();
         push_play_aux_lines(
             &mut commands,
-            &SkinContext::default(),
-            &crate::skin::SkinDrawState::default(),
+            &skin,
+            &state,
             snapshot,
-            LayoutKeyMode::K7,
+            &mut skin.note_line_pass(LayoutKeyMode::K7, &state),
             Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
             0.0,
             &SkinOffsetValues::default(),

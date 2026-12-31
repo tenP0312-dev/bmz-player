@@ -41,6 +41,12 @@ impl WinitApp {
             }
             crate::update::sparkle::pause();
         }
+        // 常駐の送信は選曲中だけ動く。再開を知らせる前に、今の IR 設定を渡す。
+        if let Some(worker) = &self.jobs.ir_sync
+            && self.jobs.profile_change.is_none()
+        {
+            worker.follow(&self.boot.profile_config.ir);
+        }
         self.jobs.maintenance_select_tx.send_if_modified(|allowed| {
             let next = self.select_maintenance_allowed();
             if *allowed == next {

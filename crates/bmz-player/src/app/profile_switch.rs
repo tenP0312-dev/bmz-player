@@ -799,4 +799,69 @@ mod tests {
             worker.stop();
         });
     }
+
+    #[test]
+    fn resident_ir_worker_follows_logins_and_send_settings_changed_after_start() {
+        use crate::storage::network_db::{IrJobKind, NetworkDatabase, NewIrScoreJob};
+
+        let data = ProfileTestDir::new();
+        let mut boot = data.boot();
+        crate::storage::migration::migrate_network_db(&boot.profile_paths.network_db).unwrap();
+        crate::storage::migration::migrate_score_db(&boot.profile_paths.score_db).unwrap();
+        let network_db_path = boot.profile_paths.network_db.clone();
+        let enqueue = |local_score_id| {
+            NetworkDatabase::open(&network_db_path)
+                .unwrap()
+                .enqueue_ir_score_job(&NewIrScoreJob {
+                    provider: "unconfigured".into(),
+                    account_id: "account".into(),
+                    kind: IrJobKind::Score,
+                    local_score_id,
+                    chart_sha256: [1; 32],
+                    ln_policy: crate::ln_policy::LnScorePolicy::ForceLn,
+                    payload_json: "{}".into(),
+                    now: 1,
+                })
+                .unwrap();
+        };
+        let job_status = || {
+            let db = NetworkDatabase::open(&network_db_path).unwrap();
+            db.ir_score_job_status_counts(None, None).unwrap()
+        };
+        enqueue(1);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let (select_tx, select_rx) = tokio::sync::watch::channel(true);
+            let (_pause_tx, pause_rx) = tokio::sync::watch::channel(false);
+            // Started before any login: there is nothing to send to yet.
+            assert!(!boot.profile_config.ir.providers.iter().any(|provider| provider.enabled));
+            let worker = spawn_ir_sync_worker(&boot, select_rx, pause_rx)
+                .expect("a later login must reach the resident worker");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(job_status().pending, 1);
+
+            let provider = &mut boot.profile_config.ir.providers[0];
+            provider.enabled = true;
+            provider.base_url = "http://127.0.0.1:1".into();
+            worker.follow(&boot.profile_config.ir);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while job_status().failed != 1 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("the worker must pick up the login");
+
+            // Sending turned off again: queued scores stay where they are.
+            select_tx.send_replace(false);
+            boot.profile_config.ir.providers[0].enabled = false;
+            worker.follow(&boot.profile_config.ir);
+            enqueue(2);
+            select_tx.send_replace(true);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let status = job_status();
+            assert_eq!((status.pending, status.failed), (1, 1));
+            worker.stop();
+        });
+    }
 }

@@ -1059,7 +1059,7 @@ BMZ メニューの「ライブラリ → 曲フォルダ」で「IR通信を無
 ### 送信queue
 
 - リザルトの確定時に、譜面の時間を`result.duration_ms`へ入れ、送信ポリシーを判定してから`network.db`の`ir_score_jobs`へjobを入れます。単曲は`kind=score`、コースは`kind=course`、リプレイは`kind=replay`です。
-- リザルト画面ですぐに送信し、残りはアプリに常駐するworkerが30秒間隔で処理します。
+- リザルト画面ですぐに送信し、残りはアプリに常駐するworkerが30秒間隔で処理します。起動後のログイン・ログアウト・送信の設定の変更は、次の送信から反映します。送信先が無い間、workerは待ちます。
 - リザルト画面は、今回のプレイのスコアを単曲のAPIで送り、ランキングを表示します。この送信はバッチにしません。
 - リザルト画面の残りの枠（1回20件から今回分を引いた件数、`IR_SYNC_BATCH_LIMIT`）と常駐worker（1回に最大20手）は、BMZ IRのscore jobを[バッチ送信](#バッチ送信)で最大50件ずつ送ります。送ったスコア1件あたり240ms（`IR_BACKGROUND_BATCH_SCORE_SPACING_MS`、1分あたり最大250件）を空けます。作成から120秒以内のjob（`IR_BATCH_FRESH_JOB_SECONDS`）はまとめて送らず、リザルト画面のランキング付きの送信に任せます。
 - バッチの対象にならないjob（コース・リプレイ・attestation、BMS-IR・rianIR、バッチAPIのないサーバー）は、これまでどおり1件ずつ、job間を3.1秒空けて送ります（`IR_SYNC_JOB_SPACING_MS`）。

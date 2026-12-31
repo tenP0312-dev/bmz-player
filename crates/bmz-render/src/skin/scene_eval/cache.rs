@@ -167,8 +167,7 @@ pub(super) fn store(
 ) {
     CACHE.with_borrow_mut(|cache| {
         let slot = cache.iter().position(|entry| entry.is_slot(inputs));
-        if vertices < MIN_CACHED_VERTICES
-            || vertices > MAX_CACHED_VERTICES
+        if !(MIN_CACHED_VERTICES..=MAX_CACHED_VERTICES).contains(&vertices)
             || list.len() > MAX_CACHED_LEAVES
         {
             if let Some(index) = slot {

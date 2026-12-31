@@ -97,63 +97,6 @@ pub(in crate::app) fn select_exit_hold_due_after(
     started_at.is_some_and(|started| now.saturating_duration_since(started) >= duration)
 }
 
-#[cfg(test)]
-mod back_key_hold_tests {
-    use super::*;
-
-    #[test]
-    fn short_release_is_a_back_and_a_full_hold_fires_once_without_a_back() {
-        let t0 = Instant::now();
-        let hold = Duration::from_millis(1000);
-        let mut h = BackKeyHold::<u8>::default();
-        h.press(2, t0);
-        assert!(!h.poll_due(t0 + Duration::from_millis(999), hold));
-        assert_eq!(h.release_is_short_press(&2), Some(true));
-        assert!(!h.is_active());
-
-        h.press(4, t0);
-        assert!(h.poll_due(t0 + hold, hold));
-        assert!(!h.poll_due(t0 + hold * 2, hold), "fires only once");
-        assert_eq!(h.progress_started_at(), None);
-        assert_eq!(h.release_is_short_press(&4), Some(false));
-    }
-
-    #[test]
-    fn a_missed_release_does_not_carry_its_start_time_into_the_next_press() {
-        let t0 = Instant::now();
-        let hold = Duration::from_millis(1000);
-        let mut h = BackKeyHold::<u8>::default();
-        h.press(2, t0);
-        // 離した事実だけが物理状態に残り、Release は届かなかった。
-        assert!(h.discard_if_released(|_| false));
-        assert!(!h.is_active());
-        // 2秒後に押し直しても、押し切り扱いにならず、そこから1秒数える。
-        let t1 = t0 + Duration::from_secs(2);
-        h.press(4, t1);
-        assert!(!h.poll_due(t1, hold));
-        assert!(!h.poll_due(t1 + Duration::from_millis(999), hold));
-        assert!(h.poll_due(t1 + hold, hold));
-        // 押している間は捨てない。
-        h.clear();
-        h.press(2, t0);
-        assert!(!h.discard_if_released(|_| true));
-        assert!(h.is_active());
-    }
-
-    #[test]
-    fn only_the_first_key_counts_and_other_releases_are_ignored() {
-        let t0 = Instant::now();
-        let mut h = BackKeyHold::<u8>::default();
-        h.press(2, t0);
-        h.press(4, t0 + Duration::from_millis(10));
-        assert_eq!(h.release_is_short_press(&4), None);
-        assert_eq!(h.progress_started_at(), Some(t0));
-        h.clear();
-        assert!(!h.is_active());
-        assert_eq!(h.release_is_short_press(&2), None);
-    }
-}
-
 /// 選曲画面で ESC を押したときの動作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum SelectEscapePress {
@@ -807,3 +750,60 @@ pub(in crate::app) fn should_toggle_select_judge_auto_adjust(
     start_held && (select_held || control.is_e2()) && control.is_ui_key(3)
 }
 use super::*;
+
+#[cfg(test)]
+mod back_key_hold_tests {
+    use super::*;
+
+    #[test]
+    fn short_release_is_a_back_and_a_full_hold_fires_once_without_a_back() {
+        let t0 = Instant::now();
+        let hold = Duration::from_millis(1000);
+        let mut h = BackKeyHold::<u8>::default();
+        h.press(2, t0);
+        assert!(!h.poll_due(t0 + Duration::from_millis(999), hold));
+        assert_eq!(h.release_is_short_press(&2), Some(true));
+        assert!(!h.is_active());
+
+        h.press(4, t0);
+        assert!(h.poll_due(t0 + hold, hold));
+        assert!(!h.poll_due(t0 + hold * 2, hold), "fires only once");
+        assert_eq!(h.progress_started_at(), None);
+        assert_eq!(h.release_is_short_press(&4), Some(false));
+    }
+
+    #[test]
+    fn a_missed_release_does_not_carry_its_start_time_into_the_next_press() {
+        let t0 = Instant::now();
+        let hold = Duration::from_millis(1000);
+        let mut h = BackKeyHold::<u8>::default();
+        h.press(2, t0);
+        // 離した事実だけが物理状態に残り、Release は届かなかった。
+        assert!(h.discard_if_released(|_| false));
+        assert!(!h.is_active());
+        // 2秒後に押し直しても、押し切り扱いにならず、そこから1秒数える。
+        let t1 = t0 + Duration::from_secs(2);
+        h.press(4, t1);
+        assert!(!h.poll_due(t1, hold));
+        assert!(!h.poll_due(t1 + Duration::from_millis(999), hold));
+        assert!(h.poll_due(t1 + hold, hold));
+        // 押している間は捨てない。
+        h.clear();
+        h.press(2, t0);
+        assert!(!h.discard_if_released(|_| true));
+        assert!(h.is_active());
+    }
+
+    #[test]
+    fn only_the_first_key_counts_and_other_releases_are_ignored() {
+        let t0 = Instant::now();
+        let mut h = BackKeyHold::<u8>::default();
+        h.press(2, t0);
+        h.press(4, t0 + Duration::from_millis(10));
+        assert_eq!(h.release_is_short_press(&4), None);
+        assert_eq!(h.progress_started_at(), Some(t0));
+        h.clear();
+        assert!(!h.is_active());
+        assert_eq!(h.release_is_short_press(&2), None);
+    }
+}

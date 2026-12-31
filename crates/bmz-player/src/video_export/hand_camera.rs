@@ -130,7 +130,7 @@ fn dim(rgba: &mut [u8], level: u8) {
     if level == 255 {
         return;
     }
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         for color in &mut pixel[..3] {
             *color = (u16::from(*color) * u16::from(level) / 255) as u8;
         }

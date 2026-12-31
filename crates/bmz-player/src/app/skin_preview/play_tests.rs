@@ -103,7 +103,10 @@ fn play_previews_render_every_bundled_slot() {
         let scene = AppSceneSnapshot::Play(snapshot);
         assert!(renderer.render_skin_preview(scene, size).unwrap().is_some());
         let (_, rgba) = renderer.read_skin_preview_rgba().unwrap().unwrap();
-        assert!(rgba.chunks_exact(4).any(|pixel| pixel[..3] != rgba[..3]), "{name} is blank");
+        assert!(
+            rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[..3] != rgba[..3]),
+            "{name} is blank"
+        );
         eprintln!(
             "{name}: load {loaded:?}, install {installed:?}, GPU {} bytes",
             renderer.skin_preview_gpu_bytes()

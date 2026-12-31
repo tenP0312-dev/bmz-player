@@ -156,7 +156,7 @@ impl Analysis {
         }
         let mut lines = Lines { rows: vec![0; height as usize], columns: vec![0; width as usize] };
         for (row, pixels) in picture.rgba.chunks_exact(width as usize * 4).enumerate() {
-            for (column, pixel) in pixels.chunks_exact(4).enumerate() {
+            for (column, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
                 if pixel[..3].iter().any(|value| *value > BLACK_LEVEL) {
                     lines.rows[row] += 1;
                     lines.columns[column] += 1;

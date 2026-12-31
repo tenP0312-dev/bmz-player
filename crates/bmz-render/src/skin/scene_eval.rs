@@ -436,7 +436,7 @@ impl Batcher<'_> {
         }
         let clip_by_quads = mask_count > 0 && clip.is_none();
         let scratch = std::mem::take(&mut self.scratch);
-        for triangle in scratch.chunks_exact(3) {
+        for triangle in scratch.as_chunks::<3>().0 {
             if clip_by_quads {
                 self.polygon.clear();
                 self.polygon.extend_from_slice(triangle);

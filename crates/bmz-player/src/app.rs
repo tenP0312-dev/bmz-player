@@ -202,6 +202,8 @@ mod front_hold;
 mod front_menu;
 mod front_menu_ir;
 mod mouse_scratch;
+#[cfg(all(test, target_os = "linux"))]
+mod scene_cpu_probe;
 mod startup_diagnostics;
 mod system_button;
 use startup_diagnostics::StartupPhase;

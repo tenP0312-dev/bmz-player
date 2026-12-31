@@ -2,7 +2,7 @@
 
 use super::match_setup_tests::{MD5, at, chart, connected, in_nomination, json, recv, sent};
 use super::*;
-use crate::protocol::{OptionSelect, Prepare, Start};
+use crate::protocol::{HelloOk, OptionSelect, Prepare, Start};
 
 /// Match `m1` with the chart decided and checked, as `option_select` finds it.
 fn at_chart(session: &mut ArenaSession) {
@@ -267,4 +267,32 @@ fn a_failed_load_forfeits_only_the_current_match() {
     );
     let messages = sent(&session.handle(at(3.0), Event::LoadFailed { match_id: "m1".into() }));
     assert_eq!(json(&messages[0]), serde_json::json!({"type":"forfeit","match_id":"m1"}));
+}
+
+#[test]
+fn a_load_that_failed_while_disconnected_is_forfeited_after_the_reconnect() {
+    let mut session = connected();
+    in_loading(&mut session);
+    session.handle(
+        at(3.0),
+        Event::PlayLoaded { match_id: "m1".into(), md5: MD5.into(), totalnotes: 10 },
+    );
+    session.handle(at(4.0), Event::SocketClosed);
+    // Back out during READY while there is no connection.
+    assert!(sent(&session.handle(at(5.0), Event::LoadFailed { match_id: "m1".into() })).is_empty());
+    session.handle(at(9.0), Event::Tick);
+    session.handle(at(9.0), Event::SocketOpened);
+    let messages = sent(&session.handle(
+        at(9.1),
+        Event::Message(ServerMessage::HelloOk(HelloOk {
+            session_id: "s2".into(),
+            server_protocol: Some(8),
+            heartbeat_seconds: None,
+            active_match_id: "m1".into(),
+            server_time: None,
+        })),
+    ));
+    assert_eq!(json(&messages[0]), serde_json::json!({"type":"forfeit","match_id":"m1"}));
+    // No `play_ready` for a chart this player left.
+    assert!(messages.iter().all(|message| json(message)["type"] != "play_ready"));
 }

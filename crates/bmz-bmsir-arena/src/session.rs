@@ -61,21 +61,30 @@ pub struct Now {
 /// Why the server refused the client. None of these are retried automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefusalKind {
-    /// `protocol_mismatch`, `unsupported_client`, `unsupported_build`,
-    /// `unsupported_client_flavor`: this build needs an update.
-    UpdateRequired,
+    /// `protocol_mismatch`: the client and the server speak different
+    /// protocol versions.
+    ProtocolMismatch,
+    /// `unsupported_client`, `unsupported_build`, `unsupported_client_flavor`:
+    /// the server's allow lists do not have this build (yet). Updating does not
+    /// necessarily help.
+    NotAllowed,
     /// `authentication_failed`: check the BMS-IR login.
     AuthenticationFailed,
     /// `client_flavor_conflict`: the match in progress does not support this client.
     FlavorConflict,
 }
 
+/// The first 7 characters of a build identifier, as shown with a refusal.
+pub fn short_build_hash(build_hash: &str) -> &str {
+    build_hash.char_indices().nth(7).map_or(build_hash, |(end, _)| &build_hash[..end])
+}
+
 pub fn refusal_kind(code: &str) -> Option<RefusalKind> {
     match code {
-        "protocol_mismatch"
-        | "unsupported_client"
-        | "unsupported_build"
-        | "unsupported_client_flavor" => Some(RefusalKind::UpdateRequired),
+        "protocol_mismatch" => Some(RefusalKind::ProtocolMismatch),
+        "unsupported_client" | "unsupported_build" | "unsupported_client_flavor" => {
+            Some(RefusalKind::NotAllowed)
+        }
         "authentication_failed" => Some(RefusalKind::AuthenticationFailed),
         "client_flavor_conflict" => Some(RefusalKind::FlavorConflict),
         _ => None,
@@ -241,6 +250,9 @@ pub struct MatchView {
     pub prepare: Option<Prepare>,
     /// This player's `play_ready` was sent.
     pub play_ready_sent: bool,
+    /// The chart could not be started or loaded. `forfeit` is said again after a
+    /// reconnect.
+    pub load_failed: bool,
     pub start_at: Option<f64>,
     /// The song's note count as `play_ready` reported it.
     pub total_notes: Option<u32>,
@@ -763,12 +775,13 @@ impl ArenaSession {
                 }))]
             }
             Event::LoadFailed { match_id } => {
-                if self.phase != Phase::Connected
-                    || self
-                        .current_match
-                        .as_ref()
-                        .is_none_or(|current| current.match_id != match_id)
-                {
+                let Some(current) =
+                    self.current_match.as_mut().filter(|current| current.match_id == match_id)
+                else {
+                    return Vec::new();
+                };
+                current.load_failed = true;
+                if self.phase != Phase::Connected {
                     return Vec::new();
                 }
                 vec![Action::Send(ClientMessage::Forfeit { match_id })]
@@ -872,11 +885,16 @@ impl ArenaSession {
     }
 
     /// What a reconnect has to say again, before `state`: the `final` the server
-    /// may not have seen, and `play_ready` while the load is waiting for the start.
+    /// may not have seen, `play_ready` while the load is waiting for the start, or
+    /// `forfeit` when that load failed.
     fn resend_after_reconnect(&self) -> Vec<Action> {
         let Some(current) = self.current_match.as_ref() else {
             return Vec::new();
         };
+        if current.load_failed {
+            let match_id = current.match_id.clone();
+            return vec![Action::Send(ClientMessage::Forfeit { match_id })];
+        }
         let mut actions = Vec::new();
         if let Some(report) = &current.pending_final {
             actions.push(Action::Send(ClientMessage::Final(report.clone())));
@@ -902,6 +920,7 @@ impl ArenaSession {
         }
         self.match_end = None;
         self.result = None;
+        self.notice = None;
         self.room = Some(RoomView::default());
         vec![Action::Send(ClientMessage::RoomEntry(entry))]
     }
@@ -1051,6 +1070,13 @@ impl ArenaSession {
             }
             ServerMessage::Error { code, message } => {
                 if let Some(kind) = refusal_kind(&code) {
+                    // Only the known code and the build: the server's text is not
+                    // logged, so no account data can end up in the log.
+                    tracing::warn!(
+                        %code,
+                        build = short_build_hash(&self.hello.build_hash),
+                        "arena server refused the client"
+                    );
                     self.phase = Phase::Refused(kind);
                     self.forget_room();
                     self.notice = Some(Notice { code, message });
@@ -1058,6 +1084,12 @@ impl ArenaSession {
                     return vec![Action::Close];
                 }
                 tracing::warn!(%code, %message, "arena server error");
+                // No room was entered: drop the pending one so it can be tried again.
+                if matches!(code.as_str(), "room_entry_failed" | "arena_disabled")
+                    && self.room.as_ref().is_some_and(|room| room.code.is_none())
+                {
+                    self.room = None;
+                }
                 self.notice = Some(Notice { code, message });
                 Vec::new()
             }
@@ -1104,6 +1136,7 @@ impl ArenaSession {
                     option: None,
                     prepare: None,
                     play_ready_sent: false,
+                    load_failed: false,
                     start_at: None,
                     total_notes: None,
                     play_started: false,
@@ -1179,6 +1212,7 @@ impl ArenaSession {
                 current.option = None;
                 current.prepare = None;
                 current.play_ready_sent = false;
+                current.load_failed = false;
                 current.start_at = None;
                 self.pending_prepare = None;
                 self.option_sent = false;
@@ -1266,6 +1300,11 @@ impl ArenaSession {
                 self.forget_match();
                 self.match_end = None;
                 self.result = Some(result);
+                // The server dropped its `ready` with the match and reads it from
+                // `state` on the select screen only: say it again.
+                if self.screen == ScreenState::Select && self.desired_ready() {
+                    self.sent_state = None;
+                }
                 self.state_message().into_iter().map(Action::Send).collect()
             }
             ServerMessage::ForfeitAccepted { match_id, reason } => {

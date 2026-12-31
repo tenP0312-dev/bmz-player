@@ -567,3 +567,22 @@ fn a_cancelled_match_while_playing_clears_the_stored_final() {
     assert!(panel.current_match.is_none());
     assert_eq!(panel.match_end, Some(MatchEnd::Cancelled("server_fault".into())));
 }
+
+/// The server resets `ready` after a match and reads it from `state` on the
+/// select screen only, so it has to be said again when the result finds the
+/// player already there.
+#[test]
+fn ready_is_said_again_when_the_result_arrives_on_the_select_screen() {
+    let mut session = connected();
+    in_playing(&mut session);
+    session.handle(at(11.0), Event::SetReady(true));
+    finish(&mut session, 12.0, values(10, 100, 0, 0, 10), false, 6);
+    session.handle(at(13.0), Event::SetScreen(ScreenState::Select));
+    let messages = recv(&mut session, result_for("m1"));
+    assert_eq!(
+        messages.iter().map(json).collect::<Vec<_>>(),
+        vec![
+            serde_json::json!({"type":"state","state":"select","arena_enabled":true,"ready":true})
+        ]
+    );
+}

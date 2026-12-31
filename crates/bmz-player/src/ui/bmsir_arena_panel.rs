@@ -14,7 +14,7 @@ pub(super) fn build_arena_section(
     text: Localizer,
 ) {
     use crate::arena::OpenError;
-    use bmz_bmsir_arena::{ConnectionStatus, DisconnectReason, RefusalKind};
+    use bmz_bmsir_arena::{ConnectionStatus, DisconnectReason};
 
     SettingsSection::new(SettingsPage::Ir, tr!(text, "arena-title"))
         .info(tr!(text, "arena-title"), "arena-help")
@@ -74,15 +74,7 @@ pub(super) fn build_arena_section(
                         true,
                     )
                 }
-                ConnectionStatus::Refused(RefusalKind::UpdateRequired) => {
-                    (tr!(text, "arena-status-refused-update"), true)
-                }
-                ConnectionStatus::Refused(RefusalKind::AuthenticationFailed) => {
-                    (tr!(text, "arena-status-refused-auth"), true)
-                }
-                ConnectionStatus::Refused(RefusalKind::FlavorConflict) => {
-                    (tr!(text, "arena-status-refused-conflict"), true)
-                }
+                ConnectionStatus::Refused(kind) => (refusal_text(text, kind), true),
                 ConnectionStatus::Replaced => (tr!(text, "arena-status-replaced"), true),
             };
             ui.horizontal_wrapped(|ui| {
@@ -93,12 +85,16 @@ pub(super) fn build_arena_section(
                     ui.label(status_text);
                 }
             });
+            let refused = matches!(panel.status, ConnectionStatus::Refused(_));
+            if refused && let Some(notice) = &panel.notice {
+                ui.label(refusal_detail(text, &notice.code, env!("BMZ_BUILD_COMMIT")));
+            }
             if matches!(panel.status, ConnectionStatus::Refused(_) | ConnectionStatus::Replaced)
                 && ui.button(tr!(text, "arena-reconnect")).clicked()
             {
                 arena.reconnect();
             }
-            if let Some(notice) = &panel.notice {
+            if !refused && let Some(notice) = &panel.notice {
                 ui.label(tr!(text, "arena-notice", "code" => notice.code.as_str()));
             }
             if panel.status == ConnectionStatus::Connected {
@@ -128,6 +124,30 @@ pub(super) fn build_arena_section(
     );
 }
 
+/// The sentence for a refusal.
+#[cfg(feature = "arena")]
+fn refusal_text(text: Localizer, kind: bmz_bmsir_arena::RefusalKind) -> String {
+    use bmz_bmsir_arena::RefusalKind;
+    match kind {
+        RefusalKind::ProtocolMismatch => tr!(text, "arena-status-refused-protocol"),
+        RefusalKind::NotAllowed => tr!(text, "arena-status-refused-not-allowed"),
+        RefusalKind::AuthenticationFailed => tr!(text, "arena-status-refused-auth"),
+        RefusalKind::FlavorConflict => tr!(text, "arena-status-refused-conflict"),
+    }
+}
+
+/// The refusal code and the short build identifier, so a screenshot is enough to
+/// find the cause. Nothing about the account belongs here.
+#[cfg(feature = "arena")]
+fn refusal_detail(text: Localizer, code: &str, build_hash: &str) -> String {
+    tr!(
+        text,
+        "arena-refusal-detail",
+        "code" => code,
+        "build" => bmz_bmsir_arena::short_build_hash(build_hash)
+    )
+}
+
 #[cfg(feature = "arena")]
 fn unix_now() -> f64 {
     std::time::SystemTime::now()
@@ -143,4 +163,42 @@ pub(super) fn build_arena_section(
     _profile_root: &std::path::Path,
     _text: Localizer,
 ) {
+}
+
+#[cfg(all(test, feature = "arena"))]
+mod tests {
+    use super::*;
+    use crate::i18n::AppLocale;
+    use bmz_bmsir_arena::RefusalKind;
+
+    const LOCALES: [AppLocale; 6] = [
+        AppLocale::Ja,
+        AppLocale::En,
+        AppLocale::Ko,
+        AppLocale::ZhCn,
+        AppLocale::ZhTw,
+        AppLocale::ZhHk,
+    ];
+
+    #[test]
+    fn every_refusal_has_its_own_sentence_and_shows_code_and_short_build() {
+        let kinds = [
+            RefusalKind::ProtocolMismatch,
+            RefusalKind::NotAllowed,
+            RefusalKind::AuthenticationFailed,
+            RefusalKind::FlavorConflict,
+        ];
+        for locale in LOCALES {
+            let text = Localizer::new(locale);
+            let sentences: std::collections::BTreeSet<_> =
+                kinds.iter().map(|kind| refusal_text(text, *kind)).collect();
+            assert_eq!(sentences.len(), kinds.len(), "{locale:?}");
+            assert!(sentences.iter().all(|line| !line.starts_with("arena-")), "{locale:?}");
+            let detail = refusal_detail(text, "unsupported_build", "0123456789abcdef");
+            assert!(detail.contains("unsupported_build"), "{locale:?} {detail}");
+            assert!(detail.contains("0123456"), "{locale:?} {detail}");
+            assert!(!detail.contains("01234567"), "{locale:?} {detail}");
+            assert!(refusal_detail(text, "unsupported_build", "abc").contains("abc"));
+        }
+    }
 }

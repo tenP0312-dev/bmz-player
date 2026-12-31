@@ -68,6 +68,11 @@ mod real {
         text: Localizer,
     ) {
         let Some(room) = &panel.room else {
+            if panel.notice.as_ref().is_some_and(|notice| {
+                matches!(notice.code.as_str(), "room_entry_failed" | "arena_disabled")
+            }) {
+                ui.label(tr!(text, "arena-room-entry-failed"));
+            }
             if ui.button(tr!(text, "arena-room-create")).clicked() {
                 arena.create_room();
             }

@@ -37,7 +37,7 @@ cargo build -p bmz-player --no-default-features --features asio,pulseaudio,pipew
 | `crates/bmz-bmsir-arena/src/connection.rs` | 専用スレッド（tokio の current-thread + tokio-tungstenite）と window スレッド側のハンドル。**スレッドを作るのは `ArenaController::spawn` の 1 か所だけ** |
 | `crates/bmz-bmsir-arena/src/lib.rs` | 接続先 URL、`hello` の組み立て |
 | `crates/bmz-player/src/arena/` | 差し込み口 `ArenaSlot`。feature ON は `real.rs`、OFF は何もしない `stub.rs`。`chart_lookup.rs`（曲 DB を読み取りで引く。feature ON のみ） |
-| `crates/bmz-player/src/ui/auxiliary_panels/arena.rs` | 選曲画面のルーム・推薦のパネル（開いて接続済みのときだけ） |
+| `crates/bmz-player/src/ui/auxiliary_panels/arena.rs` | 選曲画面のルーム・推薦のパネル（開いて接続済みのとき）と、拒否の表示 |
 | `crates/bmz-player/src/ui/bmsir_arena_panel.rs` | 「開く／閉じる」と接続状態の表示 |
 | `crates/bmz-player/src/app/integrations.rs` | 画面が変わったときだけ `ArenaSlot::set_screen` / `close_if_stale` を呼ぶ |
 
@@ -77,6 +77,7 @@ G-BATTLE の区分には手を入れていません。
 | 知らないメッセージ | 無視してログに残す |
 
 拒否されたときは、BMZ メニュー → IR の「BMS-IR Arena」に、拒否コードと BMZ のビルド識別子（コミット）の先頭 7 桁も表示します。
+選曲画面（と結果画面）の Arena パネルにも、同じ理由・拒否コード・ビルド識別子・「再接続」を開いた状態で出します。
 ログに残すのは、この 2 つだけです。プレイヤー ID、ゲームトークン、`passmd5` は画面にもログにも出しません。
 
 `state` は画面が変わったとき（選曲 / 決定 / プレイ / 結果）と `hello_ok` の直後に送ります。
@@ -108,7 +109,7 @@ G-BATTLE の区分には手を入れていません。
 [ARENA_SERVER_MESSAGES.md](ARENA_SERVER_MESSAGES.md) を正とします。
 
 ### 閉じているときの扱い
-- パネルは、開いて接続済みのときだけ出ます。閉じていれば何も描かず、何も作りません。
+- パネルは、開いて接続済みのときと、拒否されたとき（理由と「再接続」だけ）に出ます。閉じていれば何も描かず、何も作りません。
 - 選曲画面の毎フレームの確認（カーソルの譜面を渡す・`chart_check` に答える）は、`ArenaSlot::is_open` が真のときだけです。
   閉じているときは、選曲の状態にも曲 DB にも触りません（テストあり）。
 - `chart_check` に答えるスレッドは、確認が来たときだけ作る短いスレッドです（曲 DB は読み取りのみ）。

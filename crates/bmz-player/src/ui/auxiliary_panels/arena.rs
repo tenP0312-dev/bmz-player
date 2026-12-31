@@ -15,11 +15,12 @@ pub(super) use real::build_arena_select_panel;
 #[cfg(feature = "arena")]
 mod real {
     use super::*;
+    use crate::ui::bmsir_arena_panel::build_refusal;
     use bmz_bmsir_arena::session::{ArenaPanelState, MatchEnd, MatchStage};
-    use bmz_bmsir_arena::{ArenaHandle, ConnectionStatus};
+    use bmz_bmsir_arena::{ArenaHandle, ConnectionStatus, RefusalKind};
 
-    /// Select-screen Arena panel (rooms and nominations, stage B2). Shown only while
-    /// connected. It sends commands to the connection thread and reads its state; it
+    /// Select-screen Arena panel (rooms and nominations, stage B2). Shown while
+    /// connected, and after a refusal to say why. It sends commands to the connection thread and reads its state; it
     /// never starts a play and takes no key input of its own.
     pub(in crate::ui) fn build_arena_select_panel(
         ctx: &egui::Context,
@@ -33,6 +34,12 @@ mod real {
         };
         let arena = &arena;
         let panel = arena.panel();
+        if let ConnectionStatus::Refused(kind) = panel.status {
+            if build_refusal_window(ctx, kind, &panel, text) {
+                arena.reconnect();
+            }
+            return;
+        }
         if panel.status != ConnectionStatus::Connected {
             return;
         }
@@ -57,6 +64,27 @@ mod real {
             data.insert_temp(code_id, code);
             data.insert_temp(password_id, password);
         });
+    }
+
+    /// Why the server refused, in the panel's place. It opens by itself (a
+    /// collapsed window would say nothing), so it keeps its own open state.
+    /// Returns true when "reconnect" was pressed.
+    fn build_refusal_window(
+        ctx: &egui::Context,
+        kind: RefusalKind,
+        panel: &ArenaPanelState,
+        text: Localizer,
+    ) -> bool {
+        let code = panel.notice.as_ref().map(|notice| notice.code.as_str());
+        egui::Window::new(tr!(text, "arena-panel-title"))
+            .id(egui::Id::new("arena_select_refusal"))
+            .default_open(true)
+            .default_width(280.0)
+            .resizable(false)
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, 8.0))
+            .show(ctx, |ui| build_refusal(ui, text, kind, code))
+            .and_then(|window| window.inner)
+            .unwrap_or(false)
     }
 
     fn build_room_controls(
@@ -336,6 +364,73 @@ mod real {
                 line = format!("> {line}");
             }
             ui.label(line);
+        }
+    }
+
+    #[cfg(test)]
+    mod refusal_window_tests {
+        use super::*;
+        use crate::i18n::AppLocale;
+        use bmz_bmsir_arena::session::Notice;
+
+        /// Every text drawn in the last of a few frames (a new window is sized on
+        /// its first one).
+        fn drawn_text(mut draw: impl FnMut(&egui::Context)) -> String {
+            let ctx = egui::Context::default();
+            let input = || egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 720.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = String::new();
+            for _ in 0..3 {
+                let full = ctx.run_ui(input(), |ui| draw(ui.ctx()));
+                output = full.shapes.iter().map(|clipped| shape_text(&clipped.shape)).collect();
+            }
+            output
+        }
+
+        fn shape_text(shape: &egui::Shape) -> String {
+            match shape {
+                // Wrapping only adds line breaks, so compare without them.
+                egui::Shape::Text(text) => text.galley.job.text.clone(),
+                egui::Shape::Vec(shapes) => shapes.iter().map(shape_text).collect(),
+                _ => String::new(),
+            }
+        }
+
+        #[test]
+        fn a_refusal_shows_reason_code_build_and_reconnect_on_the_select_panel() {
+            let text = Localizer::new(AppLocale::Ja);
+            let panel = ArenaPanelState {
+                status: ConnectionStatus::Refused(RefusalKind::NotAllowed),
+                notice: Some(Notice { code: "unsupported_build".into(), message: "x".into() }),
+                ..ArenaPanelState::default()
+            };
+            let drawn = drawn_text(|ctx| {
+                build_refusal_window(ctx, RefusalKind::NotAllowed, &panel, text);
+            });
+            let build = bmz_bmsir_arena::short_build_hash(env!("BMZ_BUILD_COMMIT"));
+            for expected in [
+                tr!(text, "arena-status-refused-not-allowed"),
+                "unsupported_build".to_owned(),
+                build.to_owned(),
+                tr!(text, "arena-reconnect"),
+            ] {
+                assert!(drawn.contains(&expected), "{expected:?} not in {drawn:?}");
+            }
+        }
+
+        #[test]
+        fn a_closed_arena_draws_nothing() {
+            let slot = crate::arena::ArenaSlot::default();
+            let text = Localizer::new(AppLocale::Ja);
+            let drawn = drawn_text(|ctx| {
+                build_arena_select_panel(ctx, &slot, text, false);
+            });
+            assert!(drawn.is_empty(), "{drawn:?}");
         }
     }
 

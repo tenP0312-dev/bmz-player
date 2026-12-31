@@ -46,7 +46,7 @@ pub(super) fn build_arena_section(
                                 }
                                 OpenError::StartFailed => tr!(text, "arena-open-start-failed"),
                             };
-                            ui.colored_label(egui::Color32::from_rgb(0xe0, 0x8a, 0x2e), message);
+                            ui.colored_label(PROBLEM_COLOR, message);
                         }
                     }
                 });
@@ -80,17 +80,17 @@ pub(super) fn build_arena_section(
             ui.horizontal_wrapped(|ui| {
                 ui.label(tr!(text, "arena-status"));
                 if is_problem {
-                    ui.colored_label(egui::Color32::from_rgb(0xe0, 0x8a, 0x2e), status_text);
+                    ui.colored_label(PROBLEM_COLOR, status_text);
                 } else {
                     ui.label(status_text);
                 }
             });
             let refused = matches!(panel.status, ConnectionStatus::Refused(_));
             if refused && let Some(notice) = &panel.notice {
-                ui.label(refusal_detail(text, &notice.code, env!("BMZ_BUILD_COMMIT")));
+                build_refusal_detail(ui, text, &notice.code);
             }
             if matches!(panel.status, ConnectionStatus::Refused(_) | ConnectionStatus::Replaced)
-                && ui.button(tr!(text, "arena-reconnect")).clicked()
+                && reconnect_button(ui, text)
             {
                 arena.reconnect();
             }
@@ -122,6 +122,37 @@ pub(super) fn build_arena_section(
             }
         },
     );
+}
+
+/// The colour of a connection problem.
+#[cfg(feature = "arena")]
+const PROBLEM_COLOR: egui::Color32 = egui::Color32::from_rgb(0xe0, 0x8a, 0x2e);
+
+/// A refusal as the select-screen panel shows it: the reason, the code with the
+/// build, and the reconnect button. Returns true when the button was pressed.
+/// The BMZ menu draws the same parts around its status line.
+#[cfg(feature = "arena")]
+pub(super) fn build_refusal(
+    ui: &mut egui::Ui,
+    text: Localizer,
+    kind: bmz_bmsir_arena::RefusalKind,
+    code: Option<&str>,
+) -> bool {
+    ui.colored_label(PROBLEM_COLOR, refusal_text(text, kind));
+    if let Some(code) = code {
+        build_refusal_detail(ui, text, code);
+    }
+    reconnect_button(ui, text)
+}
+
+#[cfg(feature = "arena")]
+fn build_refusal_detail(ui: &mut egui::Ui, text: Localizer, code: &str) {
+    ui.label(refusal_detail(text, code, env!("BMZ_BUILD_COMMIT")));
+}
+
+#[cfg(feature = "arena")]
+fn reconnect_button(ui: &mut egui::Ui, text: Localizer) -> bool {
+    ui.button(tr!(text, "arena-reconnect")).clicked()
 }
 
 /// The sentence for a refusal.

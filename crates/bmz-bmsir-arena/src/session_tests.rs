@@ -229,10 +229,10 @@ fn state_is_sent_on_screen_changes_only_when_connected_and_changed() {
 #[test]
 fn refusals_stop_reconnecting_and_keep_the_reason() {
     let cases = [
-        ("protocol_mismatch", RefusalKind::UpdateRequired),
-        ("unsupported_client", RefusalKind::UpdateRequired),
-        ("unsupported_build", RefusalKind::UpdateRequired),
-        ("unsupported_client_flavor", RefusalKind::UpdateRequired),
+        ("protocol_mismatch", RefusalKind::ProtocolMismatch),
+        ("unsupported_client", RefusalKind::NotAllowed),
+        ("unsupported_build", RefusalKind::NotAllowed),
+        ("unsupported_client_flavor", RefusalKind::NotAllowed),
         ("authentication_failed", RefusalKind::AuthenticationFailed),
         ("client_flavor_conflict", RefusalKind::FlavorConflict),
     ];
@@ -338,4 +338,13 @@ fn arena_status_player_is_kept_until_the_connection_drops() {
     assert_eq!(session.panel().player, Some(player));
     session.handle(at(2.0), Event::SocketClosed);
     assert_eq!(session.panel().player, None);
+}
+
+#[test]
+fn the_build_identifier_is_cut_to_seven_characters() {
+    assert_eq!(short_build_hash("0123456789abcdef"), "0123456");
+    assert_eq!(short_build_hash("0123456-dirty"), "0123456");
+    assert_eq!(short_build_hash("unknown"), "unknown");
+    assert_eq!(short_build_hash("abc"), "abc");
+    assert_eq!(short_build_hash(""), "");
 }

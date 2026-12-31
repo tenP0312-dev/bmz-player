@@ -37,7 +37,7 @@ cargo build -p bmz-player --no-default-features --features asio,pulseaudio,pipew
 | `crates/bmz-bmsir-arena/src/connection.rs` | 専用スレッド（tokio の current-thread + tokio-tungstenite）と window スレッド側のハンドル。**スレッドを作るのは `ArenaController::spawn` の 1 か所だけ** |
 | `crates/bmz-bmsir-arena/src/lib.rs` | 接続先 URL、`hello` の組み立て |
 | `crates/bmz-player/src/arena/` | 差し込み口 `ArenaSlot`。feature ON は `real.rs`、OFF は何もしない `stub.rs`。`chart_lookup.rs`（曲 DB を読み取りで引く。feature ON のみ） |
-| `crates/bmz-player/src/ui/auxiliary_panels/arena.rs` | 選曲画面のルーム・推薦のパネル（開いて接続済みのときだけ） |
+| `crates/bmz-player/src/ui/auxiliary_panels/arena.rs` | 選曲画面のルーム・推薦のパネル（開いて接続済みのとき）と、拒否の表示 |
 | `crates/bmz-player/src/ui/bmsir_arena_panel.rs` | 「開く／閉じる」と接続状態の表示 |
 | `crates/bmz-player/src/app/integrations.rs` | 画面が変わったときだけ `ArenaSlot::set_screen` / `close_if_stale` を呼ぶ |
 
@@ -67,13 +67,18 @@ G-BATTLE の区分には手を入れていません。
 | `hello_ok` | 接続済みにして、`state` を送り、すぐに `ping` を送る |
 | `ping` | 5 秒ごと。`pong` の往復の中間から、サーバー時刻との差を求める |
 | 20 秒の無通信 | 切断して再接続（`hello_ok` の前も同じ） |
-| 切断 | 5 秒後に再接続。最初の切断から 30 秒を過ぎたら 30 秒おきに再接続（サーバーが試合を保つのは 30 秒） |
-| `protocol_mismatch` など版の拒否 | 再接続しない。「更新が必要」と表示 |
+| 切断 | 5 秒後に再接続。最初の切断から 30 秒を過ぎたら 30 秒おきに再接続（サーバーが試合を保つのは 30 秒）。手元に試合が残っている間は 5 秒おきのまま |
+| `protocol_mismatch` | 再接続しない。通信の版が合わないことと、最新版の確認を表示 |
+| `unsupported_client`・`unsupported_build`・`unsupported_client_flavor` | 再接続しない。この版がサーバーでまだ許可されていないことと、最新版でも出る場合は運営者へ知らせることを表示 |
 | `authentication_failed` | 再接続しない。IR 設定の確認を表示 |
 | `client_flavor_conflict` | 再接続しない。理由を表示 |
 | `replaced` | 自動では再接続しない。「再接続」ボタンで手動の再接続 |
 | そのほかの `error` | 接続を保ったまま、`code` を 1 度だけ表示してログに残す |
 | 知らないメッセージ | 無視してログに残す |
+
+拒否されたときは、BMZ メニュー → IR の「BMS-IR Arena」に、拒否コードと BMZ のビルド識別子（コミット）の先頭 7 桁も表示します。
+選曲画面（と結果画面）の Arena パネルにも、同じ理由・拒否コード・ビルド識別子・「再接続」を開いた状態で出します。
+ログに残すのは、この 2 つだけです。プレイヤー ID、ゲームトークン、`passmd5` は画面にもログにも出しません。
 
 `state` は画面が変わったとき（選曲 / 決定 / プレイ / 結果）と `hello_ok` の直後に送ります。
 練習・AUTOPLAY・リプレイ・コースは、B1 では `play` として送ります（後の段階で区別します）。
@@ -93,7 +98,7 @@ G-BATTLE の区分には手を入れていません。
    OS のスレッド一覧に `bmz-bmsir-arena` がないこと）。
 2. BMS-IR にログインしていない状態で「Arena を開く」を押すと、「BMS-IR にログインしていません」と出て、スレッドができないこと。
 3. BMS-IR にログインして「Arena を開く」を押し、サーバー側が BMZ を許可していれば「接続済み」になること。
-   許可前なら「拒否されました。このビルドは更新が必要です」になり、再接続を繰り返さないこと。
+   許可前なら「拒否されました。この版はまだサーバーで許可されていません。…」と、拒否コードとビルド識別子が出て、再接続を繰り返さないこと。
 4. 選曲 → 曲を開始 → 結果、と進んでも、プレイとスコア保存が普通に動くこと。
 5. 「Arena を閉じる」で接続が切れて「閉じています」になり、スレッドが消えること。
 
@@ -104,7 +109,7 @@ G-BATTLE の区分には手を入れていません。
 [ARENA_SERVER_MESSAGES.md](ARENA_SERVER_MESSAGES.md) を正とします。
 
 ### 閉じているときの扱い
-- パネルは、開いて接続済みのときだけ出ます。閉じていれば何も描かず、何も作りません。
+- パネルは、開いて接続済みのときと、拒否されたとき（理由と「再接続」だけ）に出ます。閉じていれば何も描かず、何も作りません。
 - 選曲画面の毎フレームの確認（カーソルの譜面を渡す・`chart_check` に答える）は、`ArenaSlot::is_open` が真のときだけです。
   閉じているときは、選曲の状態にも曲 DB にも触りません（テストあり）。
 - `chart_check` に答えるスレッドは、確認が来たときだけ作る短いスレッドです（曲 DB は読み取りのみ）。
@@ -128,6 +133,8 @@ G-BATTLE の区分には手を入れていません。
 - `match_cancelled` / `match_released` で試合の状態を消し、準備 OK を外します（ルームは残ります）。
 - 切断・`replaced`・拒否でルームと試合の状態を消します。再接続後に自動でルームへ戻る処理はありません（B3 で決めます）。
 - 試合中は新しいルームへ入れません。
+- ルームに入れなかったとき（`room_entry_failed`・`arena_disabled`）は、作成・入室の操作に戻り、パネルに理由の案内を出します。
+  `room_entry_failed` はコードとパスワードの確認を、`arena_disabled` は Arena を開き直すように案内します（文は別。サーバーがこのコードを返すのは `arena_enabled=false` のクライアントが入室しようとしたときだけで、BMZ は常に `true` を送るので通常は出ません）。
 
 ## 段階 B2-2: オプションの確定と読み込み・開始
 
@@ -220,11 +227,15 @@ Arena の 1 曲で当てはめるものは、次の 2 か所だけに置きま�
 
 - `final` は `result`（または取り消し・棄権の確定）が来るまで覚えておく。接続が切れている間に曲が終わっても、再接続して `hello_ok` の
   `active_match_id` が同じ試合なら、`final`、`play_ready`（読み込み後で開始前のとき）、`state` の順に送る（仕様 3.6）。
+  切断中に読み込みに失敗した（READY で抜けた）ときは、`play_ready` の代わりに `forfeit` を送る。
   サーバーが受け取り済みなら重複した `seq` は `invalid_final` で捨てられるだけで、試合は終わらない。
 - 切れたときに残す試合は、`start` を受けた後・プレイ中・`final` 後、および `play_ready` 送信済みの読み込み。
   それ以外はサーバーが `match_reserved` ほかの写しを送り直す。残した試合に写し（`match_reserved`、`chart`、`prepare`、`option_select`、`start`）が
   もう一度来ても、曲は始め直さない（`prepare` が来ても `app/bmsir_arena_flow.rs` が同じ試合の曲を起動しない）。
 - `hello_ok` の `active_match_id` が空、または別の試合なら、手元の試合を捨てる。
+- つながらないままでも、最初の切断から 50 秒（サーバーが切断に気づくまでの最大 20 秒 + 試合を保つ 30 秒）で手元の試合を捨てる。
+  曲の開始のふさぎと Escape 等のロックが解ける。遊んでいる曲は通常のプレイとして続き、ローカルのスコア保存も変わらない。
+  表示は、読み込み中なら「試合から外されました」、開始待ち・プレイ中なら接続が戻らなかった棄権。曲が終わって結果待ちだった場合は、結果が分からないので何も出さない。
 - ルーム：`arena_status.player.queue.room_code` を読み、サーバーにルームが残っていれば同じコードで画面に戻す。
   参加者の一覧は次の `room_status` で埋まる（再接続の直後には届かない。資料に再同期のメッセージがない）。サーバーに無ければ手元も消す。
 - `match_resume`（`countdown` / `playing`）は、残した試合の `start_at` を更新するだけ。BMZ を終了して開き直した場合は、曲に戻れない
@@ -254,7 +265,7 @@ Arena の 1 曲で当てはめるものは、次の 2 か所だけに置きま�
 
 `ready` はルームで準備 OK を押しているときだけ、`select` では常に、`result` では通常の IR 送信（Sending → Done。IR の設定が無ければ最初から）が
 終わってから `true`。ほかの場面は `false`。サーバーは `select` のときだけ `ready` を読むので、`result` の値は仕様どおりに送る分で、サーバーには効かない。
-`result` で準備 OK の要求は消さない（ルームに残っているため）。取り消し・外された・棄権の確定では消す。
+`result` で準備 OK の要求は消さない（ルームに残っているため）。サーバーは試合後に `ready` を戻すので、結果が選曲画面で届いたときは `state` をもう一度送る。取り消し・外された・棄権の確定では消す。
 
 ### 表示
 

@@ -146,8 +146,8 @@ CPU の譜面選びに参加できないクライアントだけのレート戦�
 
 | code | 意味 | BMZ の動き |
 | --- | --- | --- |
-| `protocol_mismatch` | プロトコルの版が対象外 | 自動の再接続をやめ、「更新が必要」と出す |
-| `unsupported_client` | クライアント版が許可リストにない | 同上 |
+| `protocol_mismatch` | プロトコルの版が対象外 | 自動の再接続をやめ、版が合わないことと最新版の確認を出す |
+| `unsupported_client` | クライアント版が許可リストにない | 自動の再接続をやめ、まだ許可されていないことと、最新版でも出る場合は運営者へ知らせることを出す |
 | `unsupported_build` | ビルドが許可リストにない | 同上 |
 | `unsupported_client_flavor` | `client_flavor` が知らない値 | 同上 |
 | `authentication_failed` | ID・トークンが違う、またはアカウントが使えない | 自動の再接続をやめ、IR 設定の確認を促す |

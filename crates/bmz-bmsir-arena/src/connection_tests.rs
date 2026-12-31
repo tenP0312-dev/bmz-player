@@ -217,7 +217,9 @@ async fn an_unresponsive_server_is_cut_off_and_reconnected() {
 async fn a_refusal_is_shown_and_never_retried() {
     for (code, kind) in [
         ("authentication_failed", RefusalKind::AuthenticationFailed),
-        ("unsupported_client_flavor", RefusalKind::UpdateRequired),
+        ("unsupported_client_flavor", RefusalKind::NotAllowed),
+        ("unsupported_build", RefusalKind::NotAllowed),
+        ("protocol_mismatch", RefusalKind::ProtocolMismatch),
         ("client_flavor_conflict", RefusalKind::FlavorConflict),
     ] {
         let (listener, url) = bind().await;

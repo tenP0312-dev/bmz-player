@@ -556,3 +556,21 @@ fn revealed_nominations_are_kept_for_the_panel() {
     assert_eq!(view.stage, MatchStage::Revealed);
     assert_eq!(view.revealed.unwrap().selected_player_id, Some(7));
 }
+
+#[test]
+fn a_failed_room_entry_brings_the_entry_form_back() {
+    for code in ["room_entry_failed", "arena_disabled"] {
+        let mut session = connected();
+        session.handle(
+            at(1.0),
+            Event::RoomJoin { code: "AB12CD".into(), password: Some("wrong".into()) },
+        );
+        recv(&mut session, ServerMessage::Error { code: code.into(), message: "no".into() });
+        assert_eq!(session.panel().room, None, "{code}");
+        assert_eq!(session.panel().notice.unwrap().code, code);
+        // The next try starts clean.
+        session.handle(at(2.0), Event::RoomCreate);
+        assert_eq!(session.panel().notice, None, "{code}");
+        assert_eq!(session.panel().room, Some(RoomView::default()));
+    }
+}

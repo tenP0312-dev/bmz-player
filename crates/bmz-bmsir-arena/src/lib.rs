@@ -25,7 +25,9 @@ use anyhow::{Context, Result};
 
 pub use connection::{ArenaController, ArenaHandle};
 pub use protocol::{Hello, RulesetProfile, ScreenState};
-pub use session::{ArenaPanelState, ConnectionStatus, DisconnectReason, RefusalKind};
+pub use session::{
+    ArenaPanelState, ConnectionStatus, DisconnectReason, RefusalKind, short_build_hash,
+};
 
 use protocol::{ARENA_CLIENT_VERSION, ARENA_WS_PATH, CLIENT_FLAVOR, PROTOCOL_VERSION, passmd5};
 

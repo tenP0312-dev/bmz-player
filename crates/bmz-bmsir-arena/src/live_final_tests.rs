@@ -586,3 +586,64 @@ fn ready_is_said_again_when_the_result_arrives_on_the_select_screen() {
         ]
     );
 }
+
+/// Drives the session while every reconnect fails, from `from` to `until`.
+fn stay_offline(session: &mut ArenaSession, from: u32, until: u32) {
+    for secs in from..=until {
+        session.handle(at(f64::from(secs)), Event::Tick);
+        if session.phase() == Phase::Connecting {
+            session.handle(at(f64::from(secs)), Event::SocketClosed);
+        }
+    }
+}
+
+#[test]
+fn a_match_is_dropped_once_the_server_can_no_longer_hold_it() {
+    // The app blocks every other song while a match is in view.
+    let cases = [
+        ("loading", Some(MatchEnd::Released)),
+        ("playing", Some(MatchEnd::Forfeited("disconnect_timeout".into()))),
+        // The server may have the `final`: nothing is claimed about the outcome.
+        ("finished", None),
+    ];
+    for (name, end) in cases {
+        let mut session = connected();
+        match name {
+            "loading" => in_loading(&mut session),
+            "playing" => in_playing(&mut session),
+            _ => {
+                in_playing(&mut session);
+                finish(&mut session, 10.5, values(190, 100, 3, 2, 60), false, 6);
+            }
+        }
+        session.handle(at(11.0), Event::SocketClosed);
+        // The server notices a dead connection up to 20 s later and then holds
+        // the match for 30 s: until then it may still be rejoined.
+        stay_offline(&mut session, 12, 60);
+        assert!(session.panel().current_match.is_some(), "{name}: dropped too early");
+        stay_offline(&mut session, 61, 62);
+        let panel = session.panel();
+        assert!(panel.current_match.is_none(), "{name}: still held");
+        assert!(panel.pending_prepare.is_none(), "{name}");
+        assert!(panel.start_gate.is_none(), "{name}");
+        assert_eq!(panel.match_end, end, "{name}");
+    }
+}
+
+#[test]
+fn a_held_match_keeps_the_short_retry_until_it_is_dropped() {
+    let mut session = connected();
+    in_playing(&mut session);
+    session.handle(at(11.0), Event::SocketClosed);
+    stay_offline(&mut session, 12, 46);
+    // Past the 30 s, with the match still held: the next attempt is 5 s away.
+    session.handle(at(51.0), Event::Tick);
+    session.handle(at(51.0), Event::SocketClosed);
+    assert_eq!(session.panel().retry_at_unix, Some(1_056.0));
+    // Nothing held any more: back to the slow retry.
+    stay_offline(&mut session, 52, 70);
+    session.handle(at(71.0), Event::SocketClosed);
+    stay_offline(&mut session, 72, 100);
+    let retry = session.panel().retry_at_unix.unwrap();
+    assert!(retry - 1_000.0 > 100.0, "{retry}");
+}

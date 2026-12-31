@@ -24,7 +24,8 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 pub const RECONNECT_GRACE: Duration = Duration::from_secs(30);
 /// Delay before a reconnect attempt while the grace period lasts.
 pub const RECONNECT_DELAY: Duration = Duration::from_secs(5);
-/// After the grace period nothing is left to rejoin, so retry slowly.
+/// After the grace period, with no match held, nothing is left to rejoin, so
+/// retry slowly.
 pub const RECONNECT_DELAY_AFTER_GRACE: Duration = Duration::from_secs(30);
 const MAX_PENDING_PINGS: usize = 8;
 
@@ -1365,6 +1366,7 @@ impl ArenaSession {
     fn on_tick(&mut self, now: Now) -> Vec<Action> {
         match self.phase {
             Phase::WaitingToReconnect => {
+                self.drop_expired_match(now);
                 if self.retry_at.is_some_and(|(at, _)| now.mono >= at) {
                     self.phase = Phase::Connecting;
                     self.retry_at = None;
@@ -1387,6 +1389,29 @@ impl ArenaSession {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Lets go of a match kept across a disconnect once the server cannot have
+    /// it any more: the server notices a dead connection within its idle limit
+    /// and then holds the match for the grace period. The app blocks every other
+    /// song while a match is in view, so it must not stay for ever.
+    fn drop_expired_match(&mut self, now: Now) {
+        let limit = self.timing.idle_timeout + self.timing.reconnect_grace;
+        if self.disconnected_since.is_none_or(|since| now.mono.saturating_sub(since) < limit) {
+            return;
+        }
+        let Some(current) = self.current_match.as_ref() else {
+            return;
+        };
+        self.match_end = match current.stage {
+            MatchStage::Loading => Some(MatchEnd::Released),
+            MatchStage::Countdown | MatchStage::Playing => {
+                Some(MatchEnd::Forfeited("disconnect_timeout".to_owned()))
+            }
+            // The server may have the `final`; its outcome is not known here.
+            _ => None,
+        };
+        self.forget_match();
     }
 
     fn ping(&mut self, now: Now) -> Action {
@@ -1439,11 +1464,6 @@ impl ArenaSession {
 
     fn begin_reconnect(&mut self, now: Now, reason: DisconnectReason) {
         let since = *self.disconnected_since.get_or_insert(now.mono);
-        let delay = if now.mono.saturating_sub(since) < self.timing.reconnect_grace {
-            self.timing.reconnect_delay
-        } else {
-            self.timing.reconnect_delay_after_grace
-        };
         self.phase = Phase::WaitingToReconnect;
         self.last_disconnect = Some(reason);
         self.session_id = None;
@@ -1465,6 +1485,14 @@ impl ArenaSession {
         self.forget_room();
         self.current_match = kept;
         self.pending_prepare = pending_prepare;
+        // A held match may still be rejoined: keep trying at the short delay.
+        let delay = if self.current_match.is_some()
+            || now.mono.saturating_sub(since) < self.timing.reconnect_grace
+        {
+            self.timing.reconnect_delay
+        } else {
+            self.timing.reconnect_delay_after_grace
+        };
         self.retry_at = Some((now.mono + delay, now.unix + delay.as_secs_f64()));
     }
 }

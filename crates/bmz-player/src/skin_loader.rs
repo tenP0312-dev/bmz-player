@@ -20,6 +20,7 @@ use bmz_render::skin::{
     SkinDrawState, SkinFilepathDef, SkinImageSize, SkinLuaDrawRuntime, SkinManifest, SkinTextureId,
     default_skin_manifest_for_root, lua_main_state_event_index, lua_main_state_float,
     lua_main_state_number, lua_main_state_option, lua_main_state_timer,
+    lua_main_state_timer_activation,
 };
 use bmz_skin::{
     LuaLoadRuntimeState, LuaMainState, LuaSkinRuntime, SkinLoadDependencies,

@@ -82,6 +82,7 @@ struct TestLuaMainState {
     difficulty_tables: Vec<crate::LuaDifficultyTableEntry<'static>>,
     ir_ranking: Vec<crate::LuaIrRankingEntry<'static>>,
     timers: BTreeMap<i32, i32>,
+    timer_activations: BTreeMap<i32, i64>,
     offsets: BTreeMap<i32, LuaSkinOffsetValue>,
     session_counts: (i64, i64),
     score_date: i64,
@@ -129,6 +130,10 @@ impl LuaMainState for TestLuaMainState {
 
     fn timer(&self, id: i32) -> Option<i32> {
         self.timers.get(&id).copied()
+    }
+
+    fn timer_activation(&self, id: i32) -> Option<i64> {
+        self.timer_activations.get(&id).copied()
     }
 
     fn event_index(&self, _id: i32) -> i32 {

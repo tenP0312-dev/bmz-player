@@ -329,3 +329,34 @@ fn rhythm_timer_start_follows_its_elapsed_time() {
         assert_eq!(runtime.evaluate_text(text, &state).unwrap(), expected);
     }
 }
+
+/// Judgements faster than the frame rate: the next one can already be older than the previous
+/// one was when it was last read, so the elapsed time alone never steps back.
+#[test]
+fn app_timer_starts_follow_restarts_whose_elapsed_time_does_not_step_back() {
+    for mode in [LuaSkinRuntimeMode::Auto, LuaSkinRuntimeMode::Compat] {
+        let mut loaded = load(
+            r#"
+            local s = require('main_state')
+            return {type=5, text={{id='judge', value=function() return tostring(s.timer(46)) end}}}
+            "#,
+            &LuaLoadRuntimeState { runtime_mode: mode, ..Default::default() },
+        );
+        let runtime = loaded.lua_runtime.as_mut().unwrap();
+        let text = callback(runtime, "$.text[1].value");
+        let mut state = TestLuaMainState::default();
+        let mut start = |now_us: i64, elapsed_ms: i32, judged_at_us: i64| {
+            state.now_us = now_us;
+            state.timers = [(46, elapsed_ms)].into_iter().collect();
+            state.timer_activations = [(46, judged_at_us)].into_iter().collect();
+            runtime.begin_frame();
+            runtime.evaluate_text(text, &state).unwrap()
+        };
+        assert_eq!(start(10_000_000, 5, 1_000), "9995000");
+        // A judgement at 10_004_000, first seen 12 ms later.
+        assert_eq!(start(10_016_000, 12, 2_000), "10004000");
+        // The same judgement keeps its start while the two clocks drift apart.
+        assert_eq!(start(10_050_000, 40, 2_000), "10004000");
+        assert_eq!(runtime.failure_log_count(), 0);
+    }
+}

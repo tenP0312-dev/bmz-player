@@ -256,6 +256,12 @@ fn battle_ghost_draws_judgements_and_hit_bombs_without_timing_or_miss_bombs() {
         assert_eq!(state.judge_lane_timing_sign[3], None);
         assert_eq!(state.judge_lane_timing_ms[3], None);
         assert_eq!(state.judge_lane_ms[3], Some(9));
+        // Lua tells activations apart by the judgement time, not by the elapsed time.
+        for id in [46, 241] {
+            assert!(crate::skin::lua_main_state_timer_activation(id, &state).is_some(), "{id}");
+        }
+        assert_eq!(state.judge_started_us, [Some(30_000), Some(31_000), None]);
+        assert_eq!(state.bomb_started_us[Lane::Key8.index()], bomb.map(|_| 31_000));
         assert_eq!(crate::skin::lua_main_state_number(528, &state), 3);
         assert_eq!(crate::skin::lua_main_state_number(529, &state), i64::from(i32::MIN));
         for id in [1264, 1265, 19_033, 19_043] {

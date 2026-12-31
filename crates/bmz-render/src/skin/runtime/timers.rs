@@ -617,6 +617,8 @@ impl JudgeLaneRuntime {
                     as i32
             })
         });
+        state.judge_started_us = self.region_started_us;
+        state.judge_lane_started_us = self.started_us;
         state.judge_index = self.region_judge_index;
         state.judge_combo = self.region_combo;
         state.judge_timing_sign = self.region_timing_sign;

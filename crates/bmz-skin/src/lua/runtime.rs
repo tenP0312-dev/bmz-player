@@ -257,6 +257,7 @@ pub(super) struct LuaAppTimerStart {
     reported: i64,
     raw: i64,
     elapsed_ms: i32,
+    activation: Option<i64>,
 }
 
 /// Play timers run on the chart clock while `main_state.time()` is the scene
@@ -287,7 +288,8 @@ fn is_event_app_timer(id: i32) -> bool {
     matches!(id, 46 | 47 | 247 | 446..=448) || SkinKeyProperty::for_timer(id).is_some()
 }
 
-/// Keeps the reported start within one activation. An event timer's elapsed
+/// Keeps the reported start within one activation. When the adapter names the
+/// activation, a new name is a restart. Otherwise an event timer's elapsed
 /// time only grows until it restarts. For other timers a change of the raw start
 /// beyond the jitter of the previous frame's is a restart, so slow clock drift
 /// does not add up into a false one.
@@ -296,22 +298,27 @@ pub(super) fn stable_app_timer_start(
     id: i32,
     raw: Option<i64>,
     elapsed_ms: Option<i32>,
+    activation: Option<i64>,
 ) -> Option<i64> {
     let (Some(raw), Some(elapsed_ms)) = (raw, elapsed_ms) else {
         starts.remove(&id);
         return raw;
     };
-    let start = starts.entry(id).or_insert(LuaAppTimerStart { reported: raw, raw, elapsed_ms });
-    let restarted = if is_event_app_timer(id) {
-        elapsed_ms.saturating_add(LUA_APP_TIMER_ELAPSED_JITTER_MS) < start.elapsed_ms
-    } else {
-        (raw - start.raw).abs() > LUA_APP_TIMER_START_JITTER_US
+    let start =
+        starts.entry(id).or_insert(LuaAppTimerStart { reported: raw, raw, elapsed_ms, activation });
+    let restarted = match (start.activation, activation) {
+        (Some(previous), Some(current)) => previous != current,
+        _ if is_event_app_timer(id) => {
+            elapsed_ms.saturating_add(LUA_APP_TIMER_ELAPSED_JITTER_MS) < start.elapsed_ms
+        }
+        _ => (raw - start.raw).abs() > LUA_APP_TIMER_START_JITTER_US,
     };
     if restarted {
         start.reported = raw;
     }
     start.raw = raw;
     start.elapsed_ms = elapsed_ms;
+    start.activation = activation;
     Some(start.reported)
 }
 
@@ -959,6 +966,7 @@ impl LuaRuntimeStateScope {
                                     id,
                                     state.timer_start_us(id),
                                     state.timer(id),
+                                    state.timer_activation(id),
                                 ),
                             };
                             Value::Integer(start.unwrap_or(i64::from(TIMER_OFF_VALUE)))

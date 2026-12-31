@@ -233,6 +233,10 @@ impl LuaMainState for RenderLuaMainState<'_> {
         lua_main_state_timer(id, self.state)
     }
 
+    fn timer_activation(&self, id: i32) -> Option<i64> {
+        lua_main_state_timer_activation(id, self.state)
+    }
+
     fn event_index(&self, id: i32) -> i32 {
         lua_main_state_event_index(id, self.state)
     }

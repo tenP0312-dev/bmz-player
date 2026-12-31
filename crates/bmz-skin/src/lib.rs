@@ -323,6 +323,12 @@ pub trait LuaMainState {
         self.ir_ranking(usize::MAX).into_iter().nth(index)
     }
     fn timer(&self, id: i32) -> Option<i32>;
+    /// A value that stays the same for one activation of an app timer and changes when it
+    /// restarts, such as the chart time of the judgement or key press that started it.
+    /// `None` when the adapter cannot tell, and the elapsed time is compared instead.
+    fn timer_activation(&self, _id: i32) -> Option<i64> {
+        None
+    }
     fn event_index(&self, id: i32) -> i32;
     fn gauge_type(&self) -> i32;
 

@@ -175,6 +175,11 @@ pub struct SkinDrawState {
     pub lane_judge: [Option<usize>; LANE_COUNT],
     /// 判定タイマー経過ms。index 0/1/2 = TIMER_JUDGE_1P/2P/3P (46/47/247)。Noneなら非アクティブ。
     pub judge_ms: [Option<i32>; MAX_JUDGE_REGIONS],
+    /// Chart time of the judgement that started each judge / bomb timer, so that Lua can tell
+    /// one activation from the next (see `lua_main_state_timer_activation`).
+    pub judge_started_us: [Option<i64>; MAX_JUDGE_REGIONS],
+    pub judge_lane_started_us: [Option<i64>; SKIN_BMZ_JUDGE_LANE_COUNT],
+    pub bomb_started_us: [Option<i64>; LANE_COUNT],
     /// Full combo timer elapsed ms (TIMER_FULLCOMBO_1P/2P=48/49)。Noneなら非アクティブ。
     pub full_combo_ms: Option<i32>,
     pub full_combo_2p_ms: Option<i32>,
@@ -721,6 +726,9 @@ impl Default for SkinDrawState {
             hcn_damage_ms: [None; LANE_COUNT],
             lane_judge: [None; LANE_COUNT],
             judge_ms: [None; MAX_JUDGE_REGIONS],
+            judge_started_us: [None; MAX_JUDGE_REGIONS],
+            judge_lane_started_us: [None; SKIN_BMZ_JUDGE_LANE_COUNT],
+            bomb_started_us: [None; LANE_COUNT],
             full_combo_ms: None,
             full_combo_2p_ms: None,
             music_end_ms: None,

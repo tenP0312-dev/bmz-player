@@ -379,7 +379,9 @@ fn pm_chara_character_image_clears_the_corner_pixel_color_but_the_icon_keeps_it(
             .as_ref()
             .unwrap()
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| [pixel[0], pixel[1], pixel[2], pixel[3]])
             .collect()
     };

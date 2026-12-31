@@ -212,8 +212,8 @@ pub fn apply_corner_color_key(asset: &mut RgbaImageAsset) {
     }
     let corner_start = (width * height - 1) * 4;
     let corner: [u8; 4] = asset.pixels[corner_start..corner_start + 4].try_into().unwrap();
-    for pixel in asset.pixels.chunks_exact_mut(4) {
-        if pixel == corner {
+    for pixel in asset.pixels.as_chunks_mut::<4>().0 {
+        if *pixel == corner {
             pixel[3] = 0;
         }
     }

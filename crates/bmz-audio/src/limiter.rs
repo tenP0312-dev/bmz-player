@@ -68,7 +68,7 @@ impl PeakLimiter {
 
     /// Limits interleaved stereo PCM in place.
     pub fn process_interleaved_stereo(&mut self, pcm: &mut [f32]) {
-        for frame in pcm.chunks_exact_mut(2) {
+        for frame in pcm.as_chunks_mut::<2>().0 {
             (frame[0], frame[1]) = self.process_frame(frame[0], frame[1]);
         }
     }

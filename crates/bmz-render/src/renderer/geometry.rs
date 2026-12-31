@@ -747,7 +747,7 @@ pub(super) fn encode_mesh_vertices(
     canvas_viewport: CanvasViewport,
 ) {
     let viewport = canvas_viewport.transform_rect(Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });
-    for triangle in vertices.chunks_exact(3) {
+    for triangle in vertices.as_chunks::<3>().0 {
         let finite = triangle.iter().all(|vertex| {
             vertex
                 .position

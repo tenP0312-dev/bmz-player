@@ -277,8 +277,11 @@ fn preview_renders_and_releases_without_touching_the_real_skin() {
         }
         frames.sort();
         let (_, rgba) = renderer.read_skin_preview_rgba().unwrap().unwrap();
-        assert!(rgba.chunks_exact(4).any(|pixel| pixel[..3] != rgba[..3]), "{name} is blank");
-        assert!(rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(
+            rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[..3] != rgba[..3]),
+            "{name} is blank"
+        );
+        assert!(rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
         eprintln!(
             "{name}: load {loaded:?}, install {installed:?}, draw median {:?} max {:?}, GPU {} bytes",
             frames[frames.len() / 2],
@@ -517,7 +520,10 @@ fn result_previews_render_and_leave_the_real_result_untouched() {
             }
             frames.sort();
             let (_, rgba) = renderer.read_skin_preview_rgba().unwrap().unwrap();
-            assert!(rgba.chunks_exact(4).any(|pixel| pixel[..3] != rgba[..3]), "{name} is blank");
+            assert!(
+                rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[..3] != rgba[..3]),
+                "{name} is blank"
+            );
             eprintln!(
                 "{name}: load {loaded:?}, draw median {:?} max {:?}, GPU {} bytes",
                 frames[frames.len() / 2],
@@ -582,7 +588,7 @@ fn a_result_preview_draws_deferred_sources() {
     ));
     assert!(renderer.render_skin_preview(scene, preview_size(1280, 720)).unwrap().is_some());
     let (_, rgba) = renderer.read_skin_preview_rgba().unwrap().unwrap();
-    assert!(rgba.chunks_exact(4).all(|pixel| pixel == [0, 255, 0, 255]));
+    assert!(rgba.as_chunks::<4>().0.iter().all(|pixel| *pixel == [0, 255, 0, 255]));
 }
 
 #[test]
@@ -847,7 +853,10 @@ fn select_previews_render_and_leave_the_real_select_untouched() {
                 frames.push(building.elapsed());
             }
             let (_, rgba) = renderer.read_skin_preview_rgba().unwrap().unwrap();
-            assert!(rgba.chunks_exact(4).any(|pixel| pixel[..3] != rgba[..3]), "{name} is blank");
+            assert!(
+                rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[..3] != rgba[..3]),
+                "{name} is blank"
+            );
             if let Ok(dir) = std::env::var("BMZ_PREVIEW_DUMP") {
                 image::save_buffer(
                     Path::new(&dir).join(format!("preview-{name}-{label}.png")),

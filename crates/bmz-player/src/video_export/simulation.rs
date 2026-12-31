@@ -386,7 +386,7 @@ impl Simulation {
                 }
             }
             self.limiter.process_interleaved_stereo(&mut self.pcm);
-            for (frame, pair) in (self.cursor..end).zip(self.pcm.chunks_exact_mut(2)) {
+            for (frame, pair) in (self.cursor..end).zip(self.pcm.as_chunks_mut::<2>().0) {
                 let gain = gain(frame);
                 pair.iter_mut().for_each(|sample| *sample *= gain);
             }

@@ -289,7 +289,7 @@ fn bake_window<'a>(frame: impl Into<FrameRef<'a>>, view: &HandCameraView) -> (Ve
         let start = (source_row as usize * frame.width as usize + src_x as usize) * 4;
         let line = &frame.rgba[start..start + w as usize * 4];
         if view.flip_horizontal {
-            out.extend(line.chunks_exact(4).rev().flatten());
+            out.extend(line.as_chunks::<4>().0.iter().rev().flatten());
         } else {
             out.extend_from_slice(line);
         }
@@ -681,7 +681,7 @@ mod tests {
     }
 
     fn reds(rgba: &[u8]) -> Vec<u8> {
-        rgba.chunks_exact(4).map(|p| p[0]).collect()
+        rgba.as_chunks::<4>().0.iter().map(|p| p[0]).collect()
     }
 
     #[test]

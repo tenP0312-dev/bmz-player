@@ -434,7 +434,7 @@ mod real {
         }
 
         #[test]
-        fn a_stopped_arena_is_not_blamed_on_the_code_or_password() {
+        fn arena_disabled_is_not_blamed_on_the_code_or_password() {
             for locale in [
                 AppLocale::Ja,
                 AppLocale::En,

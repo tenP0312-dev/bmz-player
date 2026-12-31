@@ -118,6 +118,9 @@ impl WinitApp {
         {
             self.renderer.request_screenshot(path.clone());
         }
+        self.renderer.set_gpu_timing_enabled(
+            profiling_select || profiling_decide || profiling_play || profiling_result,
+        );
         let render_start = Instant::now();
         let notify = self.uses_wayland_frame_callbacks();
         let window = self.window.as_deref();

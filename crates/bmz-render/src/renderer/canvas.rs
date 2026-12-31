@@ -32,6 +32,8 @@ pub struct Renderer {
     pub(super) mode_select_dynamic_timer_runtime: DynamicTimerRuntime,
     pub(super) result_dynamic_timer_runtime: DynamicTimerRuntime,
     pub(super) last_frame_timings: Option<RenderFrameTimings>,
+    /// profile ログが有効な間だけ true。
+    pub(super) gpu_timing_enabled: bool,
     /// サーフェス生成時および `set_present_mode` で参照する希望 present mode。
     pub(super) present_mode: WgpuPresentMode,
     /// サーフェス生成時および再構成時に参照するin-flight frame数の決定方法。
@@ -76,6 +78,12 @@ pub struct RenderFrameTimings {
     pub text_atlas_full_uploads: usize,
     pub text_atlas_region_uploads: usize,
     pub text_atlas_rebuilds: usize,
+    pub mesh_steps: usize,
+    /// GPU 時間を測れる状態（計測が有効で adapter が対応している）。
+    pub gpu_timing_supported: bool,
+    /// この呼び出しで届いた GPU 時間の合計と件数。数フレーム前の描画の値になる。
+    pub gpu_total_us: u64,
+    pub gpu_samples: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -104,6 +112,10 @@ pub(super) struct GpuRenderTimings {
     pub(super) text_atlas_full_uploads: usize,
     pub(super) text_atlas_region_uploads: usize,
     pub(super) text_atlas_rebuilds: usize,
+    pub(super) mesh_steps: usize,
+    pub(super) gpu_timing_supported: bool,
+    pub(super) gpu_total_us: u64,
+    pub(super) gpu_samples: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

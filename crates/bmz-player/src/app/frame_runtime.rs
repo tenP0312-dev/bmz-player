@@ -533,6 +533,10 @@ struct SceneFrameProfiler {
     text_atlas_full_uploads: u128,
     text_atlas_region_uploads: u128,
     text_atlas_rebuilds: u128,
+    mesh_steps: u128,
+    gpu_timing_supported: bool,
+    gpu_us: u128,
+    gpu_samples: u128,
     total_redraw_us: u128,
     input_us: u128,
     background_us: u128,
@@ -644,6 +648,10 @@ impl SceneFrameProfiler {
             self.text_atlas_full_uploads += timings.text_atlas_full_uploads as u128;
             self.text_atlas_region_uploads += timings.text_atlas_region_uploads as u128;
             self.text_atlas_rebuilds += timings.text_atlas_rebuilds as u128;
+            self.mesh_steps += timings.mesh_steps as u128;
+            self.gpu_timing_supported |= timings.gpu_timing_supported;
+            self.gpu_us += u128::from(timings.gpu_total_us);
+            self.gpu_samples += u128::from(timings.gpu_samples);
             push_profile_sample(&mut self.text_samples_us, timings.text_us);
             push_profile_sample(
                 &mut self.text_atlas_upload_samples_us,
@@ -701,6 +709,15 @@ impl SceneFrameProfiler {
         let rect_instances = (self.rect_instances / frames) as u64;
         let image_instances = (self.image_instances / frames) as u64;
         let text_instances = (self.text_instances / frames) as u64;
+        let mesh_steps = (self.mesh_steps / frames) as u64;
+        let gpu_timing_supported = self.gpu_timing_supported;
+        let gpu_samples = self.gpu_samples as u64;
+        // 非対応の adapter や結果がまだ無い区間は 0 ではなく "none" にする。
+        let gpu_ms = if self.gpu_samples > 0 {
+            fmt_profile_ms(self.gpu_us, self.gpu_samples).to_string()
+        } else {
+            "none".to_string()
+        };
         let video_ms = fmt_profile_ms(self.video_us, frames);
         let video_poll_ms = fmt_profile_ms(self.video_poll_us, frames);
         let video_upload_ms = fmt_profile_ms(self.video_upload_us, frames);
@@ -865,6 +882,10 @@ impl SceneFrameProfiler {
                     rect_instances,
                     image_instances,
                     text_instances,
+                    mesh_steps,
+                    gpu_timing_supported,
+                    gpu_samples,
+                    gpu_ms = %gpu_ms,
                     $message
                 );
             };

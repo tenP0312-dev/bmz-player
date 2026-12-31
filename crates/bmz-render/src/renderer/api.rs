@@ -1269,6 +1269,11 @@ impl Renderer {
         }
     }
 
+    /// profile ログ用の GPU 時間の計測。無効な間は query も readback も作らない。
+    pub fn set_gpu_timing_enabled(&mut self, enabled: bool) {
+        self.gpu_timing_enabled = enabled;
+    }
+
     pub fn render_last_plan(&mut self) -> Result<RenderSurfaceStatus> {
         self.render_last_plan_with_pre_present_notify(|| {})
     }
@@ -1297,6 +1302,7 @@ impl Renderer {
             return Ok(RenderSurfaceStatus::SkippedNoSurface);
         };
         let egui = self.pending_egui.take();
+        gpu.sync_gpu_timer(self.gpu_timing_enabled);
 
         let (status, gpu_timings) = gpu.render_plan(
             plan,
@@ -1337,6 +1343,10 @@ impl Renderer {
             text_atlas_full_uploads: gpu_timings.text_atlas_full_uploads,
             text_atlas_region_uploads: gpu_timings.text_atlas_region_uploads,
             text_atlas_rebuilds: gpu_timings.text_atlas_rebuilds,
+            mesh_steps: gpu_timings.mesh_steps,
+            gpu_timing_supported: gpu_timings.gpu_timing_supported,
+            gpu_total_us: gpu_timings.gpu_total_us,
+            gpu_samples: gpu_timings.gpu_samples,
             ..self.last_frame_timings.unwrap_or_default()
         });
         Ok(status)

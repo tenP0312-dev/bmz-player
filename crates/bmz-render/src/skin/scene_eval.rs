@@ -214,20 +214,28 @@ struct SceneScratch {
 
 /// 頂点バッファのプールの上限。1 フレームに出す Scene の item 数と、plan が保持する世代数の積を見込む。
 const MAX_POOLED_BUFFERS: usize = 512;
+/// これ以上の頂点は、バッファの中身を入れ替えて渡し、複製を避ける。小さいものは複製し、
+/// 大きな容量がプール全体へ広がらないようにする。
+const MIN_SWAPPED_VERTICES: usize = 1024;
 
 /// `vertices` を、解放済みのバッファがあればそこへ、なければ新しいバッファへ入れる。
+/// 大きいときは中身を入れ替えるので、呼び出し後の `vertices` は不定。使う前に空にする。
 fn pooled_vertices(
     pool: &mut Vec<Arc<MeshVertices>>,
-    vertices: &[MeshVertex],
+    vertices: &mut Vec<MeshVertex>,
 ) -> Arc<MeshVertices> {
     for entry in pool.iter_mut() {
         if let Some(buffer) = Arc::get_mut(entry) {
-            buffer.0.clear();
-            buffer.0.extend_from_slice(vertices);
+            if vertices.len() >= MIN_SWAPPED_VERTICES {
+                std::mem::swap(&mut buffer.0, vertices);
+            } else {
+                buffer.0.clear();
+                buffer.0.extend_from_slice(vertices);
+            }
             return Arc::clone(entry);
         }
     }
-    let buffer = Arc::new(MeshVertices(vertices.to_vec()));
+    let buffer = Arc::new(MeshVertices(vertices.clone()));
     if pool.len() < MAX_POOLED_BUFFERS {
         pool.push(Arc::clone(&buffer));
     }
@@ -272,7 +280,7 @@ impl Batcher<'_> {
         let mut items = Vec::new();
         if !self.runs.is_empty() {
             // 全 run が 1 つのバッファを共有する。確保は item の配列の 1 回だけ。
-            let vertices = pooled_vertices(&mut self.pool, &self.pending);
+            let vertices = pooled_vertices(&mut self.pool, &mut self.pending);
             items.reserve_exact(self.runs.len());
             items.extend(self.runs.drain(..).map(|run| match run {
                 Run::Mesh { key: (texture, sampling, wrap, blend), range } => {
@@ -1833,5 +1841,39 @@ mod tests {
         let next = scene(held_scene(40, "none"));
         drop(scene_render_items(&next, 0, &frame(), (1000.0, 500.0), &sources));
         assert_eq!(cache::usage().0, 1);
+    }
+
+    #[test]
+    fn reused_vertex_buffers_match_fresh_evaluation() {
+        // 入れ替える大きさと複製する大きさを混ぜ、直前の plan が item を保持する状態を再現する。
+        let large = scene(held_scene(MIN_SWAPPED_VERTICES / 6 + 1, "transform"));
+        let small = scene(held_scene(40, "transform"));
+        let sources = sources();
+        let draw = |loaded: &LoadedScene, tick| {
+            scene_render_items(loaded, tick, &frame(), (1000.0, 500.0), &sources)
+        };
+        let ticks = || (201..=240).flat_map(|tick| [(&large, tick), (&small, tick)]);
+        let fresh: Vec<_> = ticks()
+            .map(|(loaded, tick)| {
+                cache::clear();
+                SCRATCH.with_borrow_mut(|slot| *slot = SceneScratch::default());
+                draw(loaded, tick)
+            })
+            .collect();
+        cache::clear();
+        SCRATCH.with_borrow_mut(|slot| *slot = SceneScratch::default());
+        let mut held = std::collections::VecDeque::new();
+        for ((loaded, tick), expected) in ticks().zip(&fresh) {
+            let items = draw(loaded, tick);
+            assert_eq!(&items, expected, "tick {tick}");
+            held.push_back((items, expected));
+            if held.len() > 3 {
+                held.pop_front();
+            }
+            // 保持している item は、後の評価で書き換わらない。
+            assert!(held.iter().all(|(items, expected)| items == *expected));
+        }
+        let pooled = SCRATCH.with_borrow(|slot| slot.pool.len());
+        assert!(pooled <= 4, "buffers are reused: {pooled}");
     }
 }

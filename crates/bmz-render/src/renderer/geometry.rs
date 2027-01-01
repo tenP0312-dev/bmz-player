@@ -1,4 +1,5 @@
 use super::*;
+use crate::plan::MeshVertices;
 
 pub(super) const RECT_INSTANCE_FLOATS: usize = 8;
 pub(super) const RECT_INSTANCE_BYTES: usize = RECT_INSTANCE_FLOATS * std::mem::size_of::<f32>();
@@ -229,6 +230,7 @@ pub(super) struct PlanGeometry {
     pub(super) rects: Vec<u8>,
     pub(super) images: Vec<u8>,
     pub(super) meshes: Vec<u8>,
+    pub(super) mesh_reuse: MeshReuse,
     pub(super) steps: Vec<DrawStep>,
     pub(super) output_steps: Vec<DrawStep>,
 }
@@ -458,14 +460,13 @@ pub(super) fn encode_plan_geometry_into(
     let command_count = commands.len();
     geometry.rects.clear();
     geometry.images.clear();
-    geometry.meshes.clear();
     geometry.steps.clear();
     geometry.rects.reserve(command_count.saturating_mul(RECT_INSTANCE_BYTES));
     geometry.images.reserve(command_count.saturating_mul(IMAGE_INSTANCE_BYTES));
     geometry.steps.reserve(command_count);
     let rects = &mut geometry.rects;
     let images = &mut geometry.images;
-    let meshes = &mut geometry.meshes;
+    let mut meshes = geometry.mesh_reuse.begin(&mut geometry.meshes);
     let steps = &mut geometry.steps;
     let image_rotation_aspect = if surface_size.height == 0 {
         1.0
@@ -690,17 +691,9 @@ pub(super) fn encode_plan_geometry_into(
                 push_or_extend_image(steps, *texture, *blend, sampling, start..images.len());
             }
             DrawCommand::Mesh { texture, sampling, wrap, blend, vertices, range } => {
-                let start = meshes.len();
-                encode_mesh_vertices(meshes, vertices.run(range), canvas_viewport);
-                if meshes.len() > start {
-                    push_or_extend_mesh(
-                        steps,
-                        *texture,
-                        *sampling,
-                        *wrap,
-                        *blend,
-                        start..meshes.len(),
-                    );
+                let bytes = meshes.push(vertices, range, canvas_viewport);
+                if !bytes.is_empty() {
+                    push_or_extend_mesh(steps, *texture, *sampling, *wrap, *blend, bytes);
                 }
             }
             DrawCommand::Text { blend, .. } => {
@@ -739,13 +732,106 @@ pub(super) fn encode_plan_geometry_into(
     }
 }
 
-/// Appends whole triangles whose vertices are all finite. `position` is mapped through the
-/// canvas viewport; `w` stays untouched so the GPU keeps perspective-correct interpolation.
+/// 前回の encode 結果のうち、今回もそのまま使える mesh を覚える。
+///
+/// [`PlanGeometry::meshes`] は frame をまたいで持つ。同じ頂点バッファの同じ範囲を、
+/// 同じ viewport で同じ位置へ置く mesh は encode せず、GPU への転送対象にも含めない。
+/// 頂点バッファは [`Arc`] を持ち続けて識別する。持っている間は評価側の
+/// `Arc::get_mut` が失敗するので内容は書き換わらず、同じ address も再利用されない。
+#[derive(Default)]
+pub(super) struct MeshReuse {
+    segments: Vec<MeshSegment>,
+    /// 今回書き換えた byte 範囲（昇順で重ならない）。
+    dirty: Vec<Range<usize>>,
+}
+
+struct MeshSegment {
+    vertices: Arc<MeshVertices>,
+    range: Range<usize>,
+    viewport: CanvasViewport,
+    bytes: Range<usize>,
+}
+
+impl MeshReuse {
+    /// 前回の転送から書き換わった `meshes` の範囲。
+    pub(super) fn dirty(&self) -> &[Range<usize>] {
+        &self.dirty
+    }
+
+    fn begin<'a>(&'a mut self, meshes: &'a mut Vec<u8>) -> MeshWriter<'a> {
+        self.dirty.clear();
+        MeshWriter { reuse: self, meshes, len: 0, count: 0 }
+    }
+}
+
+struct MeshWriter<'a> {
+    reuse: &'a mut MeshReuse,
+    meshes: &'a mut Vec<u8>,
+    /// 今回の encode で使った byte 数と mesh の数。
+    len: usize,
+    count: usize,
+}
+
+impl MeshWriter<'_> {
+    /// mesh を次の位置へ置き、その byte 範囲を返す。
+    fn push(
+        &mut self,
+        vertices: &Arc<MeshVertices>,
+        range: &Range<usize>,
+        viewport: CanvasViewport,
+    ) -> Range<usize> {
+        let start = self.len;
+        let index = self.count;
+        self.count += 1;
+        // 書き込みは `start` より手前だけに起きているので、同じ位置の前回分は残っている。
+        if let Some(segment) = self.reuse.segments.get(index)
+            && Arc::ptr_eq(&segment.vertices, vertices)
+            && segment.range == *range
+            && segment.viewport == viewport
+            && segment.bytes.start == start
+        {
+            self.len = segment.bytes.end;
+            return segment.bytes.clone();
+        }
+        let end = encode_mesh_vertices(self.meshes, start, vertices.run(range), viewport);
+        if end > start {
+            match self.reuse.dirty.last_mut() {
+                Some(last) if last.end == start => last.end = end,
+                _ => self.reuse.dirty.push(start..end),
+            }
+        }
+        let segment = MeshSegment {
+            vertices: Arc::clone(vertices),
+            range: range.clone(),
+            viewport,
+            bytes: start..end,
+        };
+        match self.reuse.segments.get_mut(index) {
+            Some(slot) => *slot = segment,
+            None => self.reuse.segments.push(segment),
+        }
+        self.len = end;
+        start..end
+    }
+}
+
+impl Drop for MeshWriter<'_> {
+    fn drop(&mut self) {
+        self.meshes.truncate(self.len);
+        // 使わなかった前回分の頂点バッファを手放す。
+        self.reuse.segments.truncate(self.count);
+    }
+}
+
+/// Writes whole triangles whose vertices are all finite at `at`, growing `bytes` as needed, and
+/// returns the end offset. Bytes after the written range are kept. `position` is mapped through
+/// the canvas viewport; `w` stays untouched so the GPU keeps perspective-correct interpolation.
 pub(super) fn encode_mesh_vertices(
     bytes: &mut Vec<u8>,
+    mut at: usize,
     vertices: &[MeshVertex],
     canvas_viewport: CanvasViewport,
-) {
+) -> usize {
     let viewport = canvas_viewport.transform_rect(Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });
     for triangle in vertices.as_chunks::<3>().0 {
         let finite = triangle.iter().all(|vertex| {
@@ -762,7 +848,7 @@ pub(super) fn encode_mesh_vertices(
             continue;
         }
         for vertex in triangle {
-            bytes.extend_from_slice(bytemuck::bytes_of(&[
+            let encoded = [
                 viewport.x + vertex.position[0] * viewport.width,
                 viewport.y + vertex.position[1] * viewport.height,
                 0.0,
@@ -780,9 +866,20 @@ pub(super) fn encode_mesh_vertices(
                 vertex.hsl[0],
                 vertex.hsl[1],
                 vertex.hsl[2],
-            ]));
+            ];
+            let encoded: &[u8] = bytemuck::bytes_of(&encoded);
+            let end = at + encoded.len();
+            match bytes.get_mut(at..end) {
+                Some(slot) => slot.copy_from_slice(encoded),
+                None => {
+                    bytes.truncate(at);
+                    bytes.extend_from_slice(encoded);
+                }
+            }
+            at = end;
         }
     }
+    at
 }
 
 fn push_or_extend_mesh(

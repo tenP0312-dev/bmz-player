@@ -154,12 +154,7 @@ impl WgpuRenderer {
         {
             self.queue.write_buffer(buffer, 0, &geometry.images);
         }
-        self.ensure_mesh_buffer(geometry.meshes.len());
-        if let Some(buffer) = &self.mesh_buffer
-            && !geometry.meshes.is_empty()
-        {
-            self.queue.write_buffer(buffer, 0, &geometry.meshes);
-        }
+        self.upload_meshes(&geometry);
         self.upload_text_instances(&text_frame);
         self.upload_text_atlas(&text_frame);
         let mut image_bind_groups = std::mem::take(&mut self.image_bind_group_scratch);

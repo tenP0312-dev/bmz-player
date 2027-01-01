@@ -40,6 +40,15 @@ impl WgpuRenderer {
         result
     }
 
+    /// 計測の有効・無効に合わせて query と readback を作る・捨てる。
+    pub(in crate::renderer) fn sync_gpu_timer(&mut self, enabled: bool) {
+        if !enabled {
+            self.gpu_timer = None;
+        } else if self.gpu_timer.is_none() {
+            self.gpu_timer = super::timing::GpuTimer::new(&self.device, &self.queue);
+        }
+    }
+
     /// Submit the uploads of a frame that is not drawn.
     ///
     /// wgpu keeps the staging memory of `write_buffer` / `write_texture` until the
@@ -73,6 +82,13 @@ impl WgpuRenderer {
         let draw_start = Instant::now();
         let mut timings = GpuRenderTimings::default();
         self.poll_screenshot_work();
+        if let Some(timer) = &mut self.gpu_timer {
+            if let Err(error) = self.device.poll(wgpu::PollType::Poll) {
+                tracing::warn!(%error, "failed to poll GPU timing work");
+            }
+            timings.gpu_timing_supported = true;
+            (timings.gpu_total_us, timings.gpu_samples) = timer.collect();
+        }
         if let Some(status) = self.surface_blocked_status() {
             timings.draw_us = draw_start.elapsed().as_micros();
             return Ok((status, timings));
@@ -149,6 +165,7 @@ impl WgpuRenderer {
         timings.rect_steps = geometry_stats.rect_steps
             + overlay_steps.iter().filter(|step| matches!(step, DrawStep::Rects { .. })).count();
         timings.image_steps = geometry_stats.image_steps;
+        timings.mesh_steps = geometry_stats.mesh_steps;
         timings.text_steps = geometry_stats.text_steps
             + overlay_steps.iter().filter(|step| matches!(step, DrawStep::Text { .. })).count();
         timings.rect_instances = geometry.rects.len() / RECT_INSTANCE_BYTES;
@@ -169,12 +186,7 @@ impl WgpuRenderer {
         {
             self.queue.write_buffer(buffer, 0, &geometry.images);
         }
-        self.ensure_mesh_buffer(geometry.meshes.len());
-        if let Some(buffer) = &self.mesh_buffer
-            && !geometry.meshes.is_empty()
-        {
-            self.queue.write_buffer(buffer, 0, &geometry.meshes);
-        }
+        self.upload_meshes(&geometry);
         let text_instance_upload_start = Instant::now();
         self.upload_text_instances(&text_frame);
         timings.text_instance_upload_us = text_instance_upload_start.elapsed().as_micros();
@@ -298,6 +310,7 @@ impl WgpuRenderer {
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("bmz-render clear encoder"),
         });
+        let gpu_timing_slot = self.gpu_timer.as_ref().and_then(|timer| timer.begin(&mut encoder));
         self.texture_uploads.encode(&mut encoder);
         self.encode_video_conversions(&mut encoder);
         self.encode_ambient(&mut encoder);
@@ -410,6 +423,9 @@ impl WgpuRenderer {
             capture.copy_from_texture(&mut encoder, source);
             (request.clone(), capture)
         });
+        if let (Some(timer), Some(slot)) = (&self.gpu_timer, gpu_timing_slot) {
+            timer.end(&mut encoder, slot);
+        }
         let command_buffer = encoder.finish();
         timings.encode_us = encode_start.elapsed().as_micros();
         let queue_start = Instant::now();
@@ -418,6 +434,9 @@ impl WgpuRenderer {
         }
         self.queue.submit(egui_staging.into_iter().chain(std::iter::once(command_buffer)));
         self.texture_uploads.submitted();
+        if let (Some(timer), Some(slot)) = (&self.gpu_timer, gpu_timing_slot) {
+            timer.submitted(slot);
+        }
         timings.queue_us = queue_start.elapsed().as_micros();
         if let Some((request, capture)) = screenshot {
             self.enqueue_screenshot_readback(request, capture);

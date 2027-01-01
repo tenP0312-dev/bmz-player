@@ -397,6 +397,45 @@ M1 Mac・60Hz・Fifo・latency Autoでは表示オフセットの自動調整が
 Linuxの自動テストは、推定値の計算・平滑化・上限・Immediateでの0・Hz未取得、
 `GameplayClient`が描画時刻にだけ足す経路を確かめます。
 
+## Windows でプレイ画面の FPS を調べる
+
+スキンや端末による FPS の差を調べる手順です。配布版の `bmz-player.exe` はコンソールへ出力しないため、
+ログファイルを読みます（BMZ メニューの「ログ」の「ファイルに保存」を有効にしておきます。既定は有効です）。
+
+1. 比較する条件をそろえます。同じ譜面・同じ画面サイズ・同じ表示モードにし、同期モードは VSync を使わないもの、
+   目標 FPS は 0（無制限）にします。
+2. BMZ Player を終了し、PowerShell で配布フォルダへ移動して起動します。
+
+```powershell
+$env:RUST_LOG = 'info,bmz_player::play_profile=debug'
+.\bmz-player.exe
+```
+
+3. スキンごとに同じ譜面を30秒以上プレイして終了します。
+4. ログを抜き出します。通常のインストールは `%LOCALAPPDATA%\BMZ Player\logs`、
+   ポータブル配置はデータフォルダの `logs` にあります（起動時の `startup environment` の `logs_dir`）。
+
+```powershell
+Get-ChildItem "$env:LOCALAPPDATA\BMZ Player\logs\bmz-player*.log" |
+  Sort-Object LastWriteTime | Select-Object -Last 1 |
+  Select-String 'play frame profile|selected renderer adapter'
+Remove-Item Env:RUST_LOG
+```
+
+`play frame profile` は120フレームごとの平均です。主な項目は次のとおりです。
+
+| 項目 | 内容 |
+|---|---|
+| `total_redraw_ms` | 再描画1回の時間 |
+| `plan_ms` / `geometry_ms` / `upload_ms` / `encode_ms` / `queue_ms` | CPU の描画計画、頂点の組み立て、転送の準備、コマンドの記録、submit |
+| `surface_ms` / `present_ms` | 画面の取得と表示の待ち。GPU や表示の側が詰まると長くなる |
+| `gpu_ms` | GPU がフレームの描画コマンドを処理した時間。`write_buffer` / `write_texture` の転送は含まない |
+| `gpu_timing_supported` / `gpu_samples` | GPU 時間を測れるか、平均に使った件数。非対応なら `false` で `gpu_ms=none` |
+| `steps` / `mesh_steps` | 描画の区切りの数。`mesh_steps` は Skin Scene の三角形の分 |
+
+`gpu_ms` が `total_redraw_ms` に近ければ GPU の描画、CPU の項目の合計が近ければ CPU が主な制約です。
+ログの出力と GPU 時間の計測にも少し負荷があるので、FPS の値はログなしの起動でも確認してください。
+
 ## 回帰テスト
 
 SCROLLがすべて有限の正倍率なら、区間積分の逆変換でノーツ・LN・小節線等の可視候補を

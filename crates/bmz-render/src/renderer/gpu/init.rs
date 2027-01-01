@@ -86,7 +86,8 @@ impl WgpuRenderer {
         };
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("bmz-render device"),
-            required_features: wgpu::Features::empty(),
+            // profile ログの GPU 時間だけに使う。query は計測を有効にしたときに作る。
+            required_features: adapter.features() & super::timing::GPU_TIMING_FEATURES,
             required_limits,
             experimental_features: wgpu::ExperimentalFeatures::default(),
             memory_hints: wgpu::MemoryHints::default(),
@@ -283,6 +284,7 @@ impl WgpuRenderer {
             image_bind_group_cache: HashMap::new(),
             image_bind_group_scratch: Vec::new(),
             geometry_scratch: PlanGeometry::default(),
+            gpu_timer: None,
             ambient: None,
             offscreen_rect_batches: HashMap::new(),
             next_offscreen_rect_batch_texture_id: OFFSCREEN_RECT_BATCH_TEXTURE_BASE,

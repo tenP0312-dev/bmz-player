@@ -42,6 +42,8 @@ pub(super) struct WgpuRenderer {
     pub(super) image_bind_group_cache: HashMap<(TextureId, bool, TextureWrap), wgpu::BindGroup>,
     pub(super) image_bind_group_scratch: Vec<wgpu::BindGroup>,
     pub(super) geometry_scratch: PlanGeometry,
+    /// GPU 時間の計測中だけ持つ。
+    pub(super) gpu_timer: Option<super::gpu::GpuTimer>,
     pub(super) ambient: Option<AmbientResources>,
     pub(super) offscreen_rect_batches: HashMap<OffscreenRectBatchTextureKey, TextureId>,
     pub(super) next_offscreen_rect_batch_texture_id: u32,

@@ -78,7 +78,8 @@ pub(super) fn plan_play(
     let text = TextRenderer;
     let skin_manifest = skin.manifest();
     let has_document = skin.document().is_some();
-    let mut commands = Vec::with_capacity(play_command_capacity(snapshot, has_document));
+    let mut commands =
+        crate::frame_buffers::take_commands(play_command_capacity(snapshot, has_document));
     if !has_document {
         push_fallback_bga_background(&mut commands, snapshot);
     }
@@ -128,6 +129,7 @@ pub(super) fn plan_play(
         );
     let behind_notes_items = skin.apply_play_skin_global_offset(behind_notes_items, &skin_state);
     append_skin_render_items(&mut commands, &behind_notes_items);
+    crate::frame_buffers::recycle_items(behind_notes_items);
 
     if !has_document {
         push_default_playfield(&mut commands, snapshot, skin, &skin_state, layout);
@@ -138,11 +140,13 @@ pub(super) fn plan_play(
     // ノーツより前面の skin 要素（レーンカバー・枠・スコア等）をノーツの上に重ねる
     let front_notes_items = skin.apply_play_skin_global_offset(front_notes_items, &skin_state);
     append_skin_render_items(&mut commands, &front_notes_items);
+    crate::frame_buffers::recycle_items(front_notes_items);
 
     // 閉店の暗転 (`black` の a:0→255) 等、timer:3 を最前面に描画
     let failed_overlay_items =
         skin.apply_play_skin_global_offset(failed_overlay_items, &skin_state);
     append_skin_render_items(&mut commands, &failed_overlay_items);
+    crate::frame_buffers::recycle_items(failed_overlay_items);
 
     if !has_document {
         push_combo_panel(skin_manifest, &mut commands, snapshot.combo);

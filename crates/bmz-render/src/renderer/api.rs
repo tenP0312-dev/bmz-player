@@ -1160,7 +1160,9 @@ impl Renderer {
         let commands = plan.commands.len();
         self.last_plan_canvas_policy = self.canvas_policy_for_scene(&scene);
         self.last_scene = Some(scene);
-        self.last_plan = Some(plan);
+        if let Some(previous) = self.last_plan.replace(plan) {
+            crate::frame_buffers::recycle_commands(previous.commands);
+        }
 
         self.last_frame_timings =
             Some(RenderFrameTimings { plan_us, commands, ..RenderFrameTimings::default() });

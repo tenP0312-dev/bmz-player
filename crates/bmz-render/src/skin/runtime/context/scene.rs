@@ -176,9 +176,12 @@ impl SkinContext {
         let enabled_options: Arc<[i32]> = self
             .document
             .as_ref()
-            .map(|document| Arc::from(document.enabled_options()))
+            .map(|document| match self.result_render_cache.lock() {
+                Ok(mut cache) => cache.cached_planning(document).enabled_options,
+                Err(_) => Arc::from(document.enabled_options()),
+            })
             .unwrap_or_else(|| Arc::from([]));
-        let text_values = Arc::new(lua_main_state_text_values(&state, text));
+        let text_values = lua_main_state_text_values(&state, text);
         state.lua_custom_timer_us =
             runtime.advance_custom_timers(&state, &enabled_options, &text_values);
         state.lua_runtime = Some(SkinLuaRuntimeContext {

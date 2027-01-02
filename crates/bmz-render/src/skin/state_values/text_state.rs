@@ -488,7 +488,7 @@ fn lr2_option_label(id: i32, draw: &SkinDrawState, state: &SkinTextState<'_>) ->
 pub(super) fn lua_main_state_text_values(
     draw_state: &SkinDrawState,
     text_state: &SkinTextState<'_>,
-) -> BTreeMap<i32, String> {
+) -> Arc<BTreeMap<i32, String>> {
     let mut refs = vec![
         1,
         2,
@@ -573,9 +573,27 @@ pub(super) fn lua_main_state_text_values(
             );
         }
     }
-    refs.into_iter()
-        .map(|ref_id| (ref_id, skin_main_state_text(ref_id, Some(draw_state), text_state)))
-        .collect()
+    LAST_TEXT_VALUES.with(|last| {
+        let mut last = last.borrow_mut();
+        let texts: Vec<String> = refs
+            .iter()
+            .map(|&ref_id| skin_main_state_text(ref_id, Some(draw_state), text_state))
+            .collect();
+        // Most frames show the same texts, so the sorted map of the last frame still holds.
+        if last.0 != refs
+            || !refs.iter().zip(&texts).all(|(ref_id, text)| last.1.get(ref_id) == Some(text))
+        {
+            let values = refs.iter().copied().zip(texts).collect();
+            *last = (refs, Arc::new(values));
+        }
+        Arc::clone(&last.1)
+    })
+}
+
+thread_local! {
+    /// The refs and values of the last `lua_main_state_text_values` on this thread.
+    static LAST_TEXT_VALUES: std::cell::RefCell<(Vec<i32>, Arc<BTreeMap<i32, String>>)> =
+        std::cell::RefCell::default();
 }
 
 fn rule_mode_label(index: usize) -> &'static str {

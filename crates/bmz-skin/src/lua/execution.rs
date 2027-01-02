@@ -613,9 +613,17 @@ pub(super) fn build_lua_skin_runtime(request: LuaSkinRuntimeRequest<'_>) -> Resu
         },
     );
     let events = Arc::new(LuaRuntimeEvents::new(input, Some(path_context.clone()), custom_events));
+    let custom_timers = Arc::new(Mutex::new(timers));
+    let main_state_dispatcher = Arc::new(LuaMainStateDispatcher::new(
+        &lua,
+        custom_timers.clone(),
+        result_panel_bindings.clone(),
+        events.clone(),
+    )?);
     Ok(LuaSkinRuntime {
         lua,
         main_state_dispatch,
+        main_state_dispatcher,
         callbacks,
         instruction_budget,
         skin_path: input.to_path_buf(),
@@ -623,7 +631,7 @@ pub(super) fn build_lua_skin_runtime(request: LuaSkinRuntimeRequest<'_>) -> Resu
         failure_log_count: 0,
         pending_frame_start: true,
         pending_timer_frame_start: true,
-        custom_timers: Arc::new(Mutex::new(timers)),
+        custom_timers,
         custom_timer_callbacks,
         result_panel_bindings,
         events,

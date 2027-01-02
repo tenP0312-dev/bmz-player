@@ -330,6 +330,37 @@ fn build_render_snapshot_reports_gauge_skin_timer_elapsed() {
     assert_eq!(snapshot.gauge_max_elapsed_ms, Some(150));
 }
 
+/// Lua `main_state.gauge_value(type)` reads every gauge, not just the selected one.
+#[test]
+fn build_render_snapshot_carries_every_gauge_during_auto_shift() {
+    use bmz_core::clear::GaugeType;
+    use bmz_gameplay::gauge::GaugeAutoShiftMode;
+
+    let options = PlaySessionOptions {
+        gauge_override: Some(GaugeType::ExHard),
+        gauge_auto_shift: GaugeAutoShiftMode::Continue,
+        ..Default::default()
+    };
+    let profile = ProfileConfig::new_default("default", "Default", 1);
+    let mut session = build_game_session(Arc::new(chart()), &profile, options);
+    session.gauge.apply_judge(Judge::Poor, 1.0);
+    // A type that the rule does not define is not an empty gauge.
+    session.gauge.gauges.retain(|gauge| gauge.definition.gauge_type != GaugeType::Class);
+
+    let snapshot = build_render_snapshot(&session, TimeUs(0), &[], None);
+
+    assert_eq!(snapshot.gauge_type, GaugeType::ExHard as i32);
+    assert_eq!(snapshot.gauge_values[GaugeType::ExHard as usize], Some(snapshot.gauge));
+    let value = |gauge_type: GaugeType| snapshot.gauge_values[gauge_type as usize];
+    assert!(value(GaugeType::Hard).unwrap() > snapshot.gauge);
+    assert!(value(GaugeType::Normal).unwrap() < 20.0);
+    assert_eq!(value(GaugeType::Hazard), Some(0.0));
+    assert_eq!(value(GaugeType::Class), None);
+    for gauge in &session.gauge.gauges {
+        assert_eq!(value(gauge.definition.gauge_type), Some(gauge.display_value()));
+    }
+}
+
 fn battle_opponent_options() -> BattleOpponentOptions {
     BattleOpponentOptions {
         ghost: None,

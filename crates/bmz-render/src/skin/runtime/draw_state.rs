@@ -133,6 +133,8 @@ pub struct SkinDrawState {
     pub course_result: CourseResultSkinSnapshot,
     pub gauge: f32,
     pub gauge_type: i32,
+    /// Play中の全ゲージの表示用の現在値。Lua `main_state.gauge_value(type)` 用。
+    pub gauge_values: [Option<f32>; bmz_core::clear::GaugeType::COUNT],
     pub opponent_gauge: Option<f32>,
     pub has_gauge_2p: bool,
     pub opponent_gauge_type: Option<i32>,
@@ -701,6 +703,7 @@ impl Default for SkinDrawState {
             course_result: CourseResultSkinSnapshot::default(),
             gauge: 0.0,
             gauge_type: 2,
+            gauge_values: [None; bmz_core::clear::GaugeType::COUNT],
             opponent_gauge: None,
             has_gauge_2p: false,
             opponent_gauge_type: None,

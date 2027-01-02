@@ -169,6 +169,7 @@ pub(in crate::plan) fn build_play_skin_state(
         fast_slow_counts: Some(snapshot.fast_slow_counts),
         gauge: snapshot.gauge,
         gauge_type: snapshot.gauge_type,
+        gauge_values: snapshot.gauge_values,
         opponent_gauge: snapshot.opponent.as_ref().map(|opponent| opponent.gauge),
         opponent_gauge_type: snapshot.opponent.as_ref().map(|opponent| opponent.gauge_type),
         lr2_opponent: snapshot.opponent.clone(),

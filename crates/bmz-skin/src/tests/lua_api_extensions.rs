@@ -141,6 +141,50 @@ fn gauge_dependent_draw_conditions_are_not_folded_at_load() {
     assert!(!runtime.evaluate_draw(id, &TestLuaMainState { gauge: 80.0, ..Default::default() }));
 }
 
+/// BMZ extension: any gauge by `gauge_type()` number, nil when there is none.
+#[test]
+fn gauge_value_is_nil_at_load_and_live_in_runtime_callbacks() {
+    for mode in [LuaSkinRuntimeMode::Auto, LuaSkinRuntimeMode::Compat] {
+        let mut loaded = load(
+            r#"
+            local s = require('main_state')
+            local read = s.gauge_value
+            local function show(v) return (math.type(v) or type(v)) .. '=' .. tostring(v) end
+            return {type=0, name=tostring(s.gauge_value ~= nil) .. ':' .. show(read(3)), text={
+                {id='known', value=function() return show(read(3)) .. ':' .. show(read('4')) end},
+                {id='none', value=function()
+                    return show(read(2)) .. ':' .. show(read(-1)) .. ':' .. show(read(9))
+                        .. ':' .. show(read(3.5)) .. ':' .. show(read('hard')) .. ':' .. show(read())
+                end}
+            }, destination={{id='hard', draw=function() return (read(3) or 0) > 50 end,
+                dst={{x=0, y=0, w=1, h=1}}}}}
+            "#,
+            &LuaLoadRuntimeState { runtime_mode: mode, ..Default::default() },
+        );
+        assert_eq!(loaded.document.name, "true:nil=nil");
+        let runtime = loaded.lua_runtime.as_mut().expect("gauge_value needs the runtime VM");
+        let known = callback(runtime, "$.text[1].value");
+        let none = callback(runtime, "$.text[2].value");
+        let draw = callback(runtime, "$.destination[1].draw");
+
+        let play = TestLuaMainState {
+            gauge_values: BTreeMap::from([(-1, 1.0), (3, 62.5), (4, 0.0), (9, 1.0)]),
+            ..Default::default()
+        };
+        assert_eq!(runtime.evaluate_text(known, &play).as_deref(), Some("float=62.5:float=0"));
+        assert_eq!(
+            runtime.evaluate_text(none, &play).as_deref(),
+            Some("nil=nil:nil=nil:nil=nil:nil=nil:nil=nil:nil=nil")
+        );
+        assert!(runtime.evaluate_draw(draw, &play));
+
+        let other_scene = TestLuaMainState::default();
+        assert_eq!(runtime.evaluate_text(known, &other_scene).as_deref(), Some("nil=nil:nil=nil"));
+        assert!(!runtime.evaluate_draw(draw, &other_scene));
+        assert_eq!(runtime.failure_log_count(), 0);
+    }
+}
+
 #[test]
 fn kaleid_virtual_select_adds_arrows_only_in_result() {
     let mut loaded = load(

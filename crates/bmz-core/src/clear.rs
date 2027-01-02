@@ -74,6 +74,9 @@ pub enum GaugeType {
 }
 
 impl GaugeType {
+    /// Number of gauge types; discriminants are `0..COUNT`.
+    pub const COUNT: usize = Self::ExHardClass as usize + 1;
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::AssistEasy => "AssistEasy",

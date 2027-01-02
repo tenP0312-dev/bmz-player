@@ -2993,6 +2993,7 @@ beatoraja（`.local/beatoraja`の最新版）とLR2oraja Endless Dream（beatora
 | `exscore_best()` / `exscore_rival()` | number 150 / 121と同じ整数です。ロード時の依存値と推論も同じです |
 | `gauge()` | Play中の現在ゲージです。他のsceneでは0です。ロード時は0で、推論せずruntime callbackで評価します |
 | `gauge_type()` | 現在のゲージ種別です |
+| `gauge_value(type)` | 選択中以外も含む、`type`のゲージの現在値を返すBMZ拡張です。[種類を指定したゲージの現在値](#種類を指定したゲージの現在値bmz拡張)を参照します |
 | `volume_sys` / `volume_key` / `volume_bg`、`set_volume_*` | 音量の読み書きです（0.0〜1.0）。runtime callbackでは現在の設定を読み、`set_volume_*`で設定を変えます。ロード時の`set_volume_*`は設定を変えずtrueを返します |
 | `audio_play` / `audio_loop` / `audio_stop` | ロード時の推論では宣言的な音声命令へ変換し、`act` / `customEvents`内では実行時に鳴らします。音量の省略は1.0です |
 | `event_exec(id, arg1, arg2)` | custom event `1000..1999`を実行してtrueを返します。ロード時は実行しません。[Lua actとcustomEventsの実行](#lua-actとcustomeventsの実行)を参照します |
@@ -3011,7 +3012,7 @@ beatoraja（`.local/beatoraja`の最新版）とLR2oraja Endless Dream（beatora
 | `play_key_fast` / `play_key_slow` / `play_scratch_fast` / `play_scratch_slow` | Arena oraja互換の、側ごとの最後の判定がFAST / SLOWかです。[鍵盤・皿ごとのFAST / SLOW](#鍵盤皿ごとのfast--slow)を参照します |
 
 整数のプロパティ（`number`、`judge`、`exscore*`）はinteger、小数のプロパティ
-（`float_number`、`rate*`、`gauge`）はfloatで返します。`number` / `option` / `text` /
+（`float_number`、`rate*`、`gauge`、`gauge_value`）はfloatで返します。`number` / `option` / `text` /
 `float_number`の引数に小数を渡すと0方向へ切り捨てます。nilやbooleanはLuaエラーです
 （beatoraja最新版は0 / false / 空文字、EDはID 0として扱います）。未知のIDや名前は
 0 / false / 空文字 / 0.0です。
@@ -3110,7 +3111,27 @@ LWJGL版と同じく`Plus` / `-` / `*` / `/` / `.` / `Enter`の番号になり�
 - 経過時間はスキンの描画と同じプレイの時計（譜面時刻）です。ロード時はfalseで、推論せず
   runtime callbackで毎フレーム評価します。
 
-BMZ独自のAPIは`bmz.option` / `bmz.get_option`、`main_state.difficulty_tables()`、`main_state.e1_pressed()`〜`e4_pressed()`、runtime VMだけの`main_state.float`
+#### 種類を指定したゲージの現在値（BMZ拡張）
+
+`main_state.gauge_value(type)`は、選択中かどうかに関係なく、`type`のゲージの現在値を返します。
+GAS中にEX HARDの後ろへHARDの残量を重ねるような表示に使えます。
+
+- `type`は`gauge_type()`と同じ番号です。`0=ASSIST EASY`、`1=EASY`、`2=NORMAL`、`3=HARD`、
+  `4=EX HARD`、`5=HAZARD`、`6=CLASS`、`7=EX CLASS`、`8=EX HARD CLASS`です。整数を表す数値文字列も使えます。
+- 戻り値は`gauge()`と同じ単位のfloatです。Play中の`gauge_value(gauge_type())`は`gauge()`と一致します。
+- そのルールに無い種類、範囲外・小数・無効な番号、Play以外のsceneでは`nil`です。残量が0のゲージは`nil`ではなく0です。
+- GASがOFFでも値を返します。GASの設定はref `78`（`event_index(78)`）で判断してください。
+- ロード時は`nil`で、推論せずruntime callbackで毎フレーム評価します。
+
+この関数が無い旧版のBMZやbeatorajaでも動かすときは、関数の有無を先に確かめます。
+
+```lua
+local function hard_gauge()
+    return main_state.gauge_value ~= nil and main_state.gauge_value(3) or nil
+end
+```
+
+BMZ独自のAPIは`main_state.gauge_value()`、`bmz.option` / `bmz.get_option`、`main_state.difficulty_tables()`、`main_state.e1_pressed()`〜`e4_pressed()`、runtime VMだけの`main_state.float`
 （`float_number`の別名）、`total_play_counts_in_session` / `total_play_notes_in_session` /
 `score_date_sec_time`、名前付きプロパティです。
 

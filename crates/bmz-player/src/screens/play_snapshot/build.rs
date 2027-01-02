@@ -380,6 +380,7 @@ pub(crate) fn build_render_state_with_target_and_bga_frames_cached(
         fast_slow_counts: display_fast_slow_counts(session),
         gauge: session.gauge.current().display_value(),
         gauge_type: session.gauge.current().definition.gauge_type as i32,
+        gauge_values: session.gauge.display_values(),
         gauge_graph_points,
         gauge_auto_shift: session.gauge.auto_shift,
         gauge_max: session.gauge.current().definition.max,

@@ -709,6 +709,8 @@ pub struct RenderSnapshot {
     pub fast_slow_counts: FastSlowJudgeCounts,
     pub gauge: f32,
     pub gauge_type: i32,
+    /// 全ゲージの表示用の現在値。添字は `GaugeType` の番号で、ルールに無い種類は `None`。
+    pub gauge_values: [Option<f32>; bmz_core::clear::GaugeType::COUNT],
     /// Per-gauge values captured from the running play state for result gaugegraph switching.
     pub gauge_graph_points: Vec<ResultGaugeGraphPoint>,
     /// Gauge Auto Shift が有効なプレイかどうか。

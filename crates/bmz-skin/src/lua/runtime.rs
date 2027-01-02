@@ -276,6 +276,8 @@ const IR_RANKING_ENTRY_OPERATION: u8 = 52;
 /// `main_state.play_key_fast` / `play_key_slow` / `play_scratch_fast` /
 /// `play_scratch_slow` are 53..=56, in this order.
 const PLAY_KEY_TIMING_OPERATION: u8 = 53;
+/// `main_state.gauge_value(type)`.
+const GAUGE_VALUE_OPERATION: u8 = 57;
 
 /// How far an elapsed time may step back within one activation.
 const LUA_APP_TIMER_ELAPSED_JITTER_MS: i32 = 2;
@@ -1168,6 +1170,10 @@ impl LuaRuntimeStateScope {
                             &argument,
                             &second,
                         )),
+                        // nil, not 0, so that an empty gauge differs from a missing one.
+                        GAUGE_VALUE_OPERATION => lua_input_index(&argument, 8)
+                            .and_then(|gauge_type| state.gauge_value(gauge_type as i32))
+                            .map_or(Value::Nil, Value::Number),
                         _ => return Err(mlua::Error::runtime("unknown main_state operation")),
                     })
                 },
@@ -1280,6 +1286,7 @@ pub(super) fn install_runtime_main_state_dispatch(lua: &Lua) -> mlua::Result<Tab
         (21, "exscore_best"),
         (22, "exscore_rival"),
         (23, "gauge"),
+        (usize::from(GAUGE_VALUE_OPERATION), "gauge_value"),
         (24, "key_pressed"),
         (28, "audio_stop"),
         (29, "set_volume_sys"),

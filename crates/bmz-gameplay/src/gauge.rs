@@ -450,6 +450,15 @@ impl GaugeState {
         selected.or_else(|| self.gauges.first()).expect("gauge definitions must not be empty")
     }
 
+    /// 全ゲージの表示用の値。添字は `GaugeType` の番号で、ルールに無い種類は `None`。
+    pub fn display_values(&self) -> [Option<f32>; GaugeType::COUNT] {
+        let mut values = [None; GaugeType::COUNT];
+        for gauge in &self.gauges {
+            values[gauge.definition.gauge_type as usize] = Some(gauge.display_value());
+        }
+        values
+    }
+
     pub fn current_clear_type(&self) -> Option<ClearType> {
         self.current().definition.clear_type
     }

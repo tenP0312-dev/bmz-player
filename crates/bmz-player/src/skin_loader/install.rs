@@ -250,6 +250,18 @@ impl LuaMainState for RenderLuaMainState<'_> {
         if self.state.play_screen { f64::from(self.state.gauge) } else { 0.0 }
     }
 
+    fn gauge_value(&self, gauge_type: i32) -> Option<f64> {
+        if !self.state.play_screen {
+            return None;
+        }
+        // The current type always equals `gauge()`, including before the session starts.
+        if gauge_type == self.state.gauge_type {
+            return Some(self.gauge());
+        }
+        let index = usize::try_from(gauge_type).ok()?;
+        self.state.gauge_values.get(index).copied().flatten().map(f64::from)
+    }
+
     fn play_key_timing(&self, side: u8, scratch: bool) -> Option<bmz_skin::LuaPlayKeyTiming> {
         if !self.state.play_screen {
             return None;

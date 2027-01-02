@@ -189,6 +189,20 @@ pub(super) fn create_main_state_stub(
             Ok(0.0)
         })?,
     )?;
+    let probe_for_gauge_value = probe.clone();
+    table.set(
+        "gauge_value",
+        lua.create_function(move |_, _: Value| {
+            let probe = probe_for_gauge_value
+                .lock()
+                .map_err(|_| mlua::Error::runtime("main_state probe lock poisoned"))?;
+            if probe.inferring {
+                return Err(mlua::Error::runtime("gauge value requires runtime evaluation"));
+            }
+            // No gauge exists while the skin loads.
+            Ok(Value::Nil)
+        })?,
+    )?;
     // No custom event exists while the skin loads, so beatoraja runs nothing.
     // The runtime VM replaces this with the event dispatcher.
     table.set("event_exec", lua.create_function(|_, _: Variadic<Value>| Ok(true))?)?;

@@ -340,6 +340,12 @@ pub trait LuaMainState {
         0.0
     }
 
+    /// Current value of any gauge for `main_state.gauge_value(type)`, in the unit
+    /// of [`Self::gauge`]. `None` outside Play or when the rule has no such gauge.
+    fn gauge_value(&self, _gauge_type: i32) -> Option<f64> {
+        None
+    }
+
     fn time_us(&self) -> i32;
 
     /// Scene clock in microseconds without the legacy i32 clock limit.

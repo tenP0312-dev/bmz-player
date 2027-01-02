@@ -77,6 +77,7 @@ pub fn apply_placeholder_session_visuals(
     let current = gauge.current();
     snapshot.gauge = current.value;
     snapshot.gauge_type = current.definition.gauge_type as i32;
+    snapshot.gauge_values = gauge.display_values();
     snapshot.gauge_auto_shift = gauge.auto_shift;
     snapshot.gauge_max = current.definition.max;
     snapshot.gauge_border = current.definition.border;

@@ -206,6 +206,7 @@ pub(super) fn play_skin_video_draw_state(
         fast_slow_counts: Some(snapshot.fast_slow_counts),
         gauge: snapshot.gauge,
         gauge_type: snapshot.gauge_type,
+        gauge_values: snapshot.gauge_values,
         gauge_auto_shift: snapshot.gauge_auto_shift,
         gauge_max: snapshot.gauge_max,
         gauge_border: snapshot.gauge_border,

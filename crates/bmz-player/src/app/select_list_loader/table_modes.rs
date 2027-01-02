@@ -45,6 +45,7 @@ fn kaleid_owned_keys_and_difficulty_jump_respect_the_enabled_library() {
     boot.app_config.scan.use_everything = false;
     for (folder, title, diff, level, channel) in [
         (&root, "Normal", 2, 5, "11"),
+        (&root, "Easy keys", 3, 7, "11"),
         (&root, "Hyper", 3, 10, "18"),
         (&root, "Harder", 3, 11, "19"),
         (&other, "Double", 4, 12, "29"),
@@ -90,14 +91,26 @@ fn kaleid_owned_keys_and_difficulty_jump_respect_the_enabled_library() {
     assert_eq!(cycle(&request), SelectModeFilter::K5);
     request.mode = SelectModeFilter::K5;
     let path = same_folder_path(&root.to_string_lossy());
-    request.action = SelectListAction::EnterDifficulty { path: path.clone(), difficulty: 3 };
+    let enter = |mode: &str, difficulty| SelectListAction::EnterDifficulty {
+        path: path.clone(),
+        mode: mode.into(),
+        difficulty,
+    };
+    request.action = enter("7K", 3);
     request.difficulty = SelectDifficultyFilter::Normal;
     let list = load(&request).unwrap().prepared.unwrap();
     assert_eq!(list.mode_filter, SelectModeFilter::K5);
     assert_eq!(list.items[list.selected_index].display_name(), "Harder");
     assert_eq!(list.selected_index_stack.len(), 1);
-    request.action = SelectListAction::EnterDifficulty { path, difficulty: 5 };
-    assert!(load(&request).unwrap().prepared.is_none());
+    // 同じ難易度でも、選んでいた譜面と同じ鍵盤数の方へ移る（7KのHarderの方がレベルは高い）。
+    request.action = enter("5K", 3);
+    let list = load(&request).unwrap().prepared.unwrap();
+    assert_eq!(list.items[list.selected_index].display_name(), "Easy keys");
+    // 難易度が無い、または別の鍵盤数にしか無いときは、一覧を開かず今の選択を保つ。
+    for action in [enter("7K", 5), enter("7K", 2)] {
+        request.action = action;
+        assert!(load(&request).unwrap().prepared.is_none());
+    }
 
     // 同じパス・同じ有効ルートのまま、別接続からスキャンして新しい鍵盤を追加。
     std::fs::write(root.join("dp.bms"), "#PLAYER 3\n#TITLE Added\n#BPM 120\n#00129:01\n").unwrap();

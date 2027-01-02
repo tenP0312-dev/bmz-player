@@ -459,7 +459,7 @@ impl SelectSample {
         if let Some(chart) = chart
             && let Some(row) = rows.iter_mut().find(|row| row.index as usize == index)
         {
-            row.same_folder_difficulties = Some(self.same_folder_difficulties(&chart.folder_path));
+            row.same_folder_difficulties = Some(self.same_folder_difficulties(chart));
         }
         let bar_scroll_rows = (scroll_remaining.trunc() != 0.0).then(|| {
             let mut displayed =
@@ -563,13 +563,15 @@ impl SelectSample {
 
     fn same_folder_difficulties(
         &self,
-        folder: &str,
+        selected: &ChartListItem,
     ) -> [bmz_render::scene::SelectSameFolderDifficulty; 5] {
         same_folder_difficulty_slots(self.items.iter().filter_map(|item| {
             let SelectItem::Chart(row) = item else {
                 return None;
             };
-            let chart = row.chart.as_ref().filter(|chart| chart.folder_path == folder)?;
+            let chart = row.chart.as_ref().filter(|chart| {
+                chart.folder_path == selected.folder_path && chart.mode == selected.mode
+            })?;
             let clear = row
                 .best_score
                 .as_ref()

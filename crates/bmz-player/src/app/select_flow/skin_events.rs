@@ -318,8 +318,10 @@ impl WinitApp {
         if difficulty_code(&chart.difficulty_name) == difficulty {
             return;
         }
-        let folder = &chart.folder_path;
-        if let Some(index) = sibling_chart_index(&self.select.select_items, folder, difficulty) {
+        let (folder, mode) = (&chart.folder_path, &chart.mode);
+        if let Some(index) =
+            sibling_chart_index(&self.select.select_items, folder, mode, difficulty)
+        {
             let rows = select_row_scroll_rows(
                 self.select.selected_index,
                 index,
@@ -331,8 +333,8 @@ impl WinitApp {
                 self.select_scroll_duration_low(),
             );
         } else {
-            let path = same_folder_path(folder);
-            self.change_select_list(SelectListAction::EnterDifficulty { path, difficulty });
+            let (path, mode) = (same_folder_path(folder), mode.clone());
+            self.change_select_list(SelectListAction::EnterDifficulty { path, mode, difficulty });
         }
     }
 

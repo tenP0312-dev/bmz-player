@@ -316,15 +316,18 @@ pub(super) fn replay_slot_map(
 }
 
 /// BEGINNER..INSANE of the charts in `folder_path` with their best clears, for
-/// LR2's same-folder level bar. Charts without a recognized difficulty are skipped.
+/// LR2's same-folder level bar. Only charts whose own key mode is `mode` count, as in
+/// the grouped song rows. Charts without a recognized difficulty are skipped.
 pub fn same_folder_difficulties(
     library_db: &LibraryDatabase,
     score_db: &ScoreDatabase,
     folder_path: &str,
+    mode: &str,
     ln_policy_setting: LnPolicySetting,
     rule_mode: impl Into<ScoreModes> + Copy,
 ) -> Result<[SelectSameFolderDifficulty; 5]> {
-    let charts = library_db.list_charts_in_folder(folder_path)?;
+    let mut charts = library_db.list_charts_in_folder(folder_path)?;
+    charts.retain(|chart| chart.mode == mode);
     let keys: Vec<ScoreKey> =
         charts.iter().map(|c| score_key_for_chart(c, ln_policy_setting, rule_mode)).collect();
     let mut bests = score_db.best_score_map_for_charts(&keys)?;
@@ -335,6 +338,7 @@ pub fn same_folder_difficulties(
 }
 
 /// The slots of [`same_folder_difficulties`] from each chart and its best clear index.
+/// The caller passes only charts of one folder and key mode.
 pub(crate) fn same_folder_difficulty_slots<'a>(
     charts: impl IntoIterator<Item = (&'a ChartListItem, i64)>,
 ) -> [SelectSameFolderDifficulty; 5] {

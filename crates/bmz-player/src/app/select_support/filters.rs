@@ -103,9 +103,12 @@ pub(in crate::app) fn apply_select_difficulty_filter(
     });
 }
 
+/// 同じ曲（曲フォルダと譜面の元の鍵盤モードが同じ）で、難易度が `difficulty` の譜面の行番号。
+/// 複数あればレベルが高い方。別の鍵盤モードの譜面は選ばない。
 pub(in crate::app) fn sibling_chart_index(
     items: &[SelectItem],
     folder: &str,
+    mode: &str,
     difficulty: u8,
 ) -> Option<usize> {
     items
@@ -114,7 +117,8 @@ pub(in crate::app) fn sibling_chart_index(
         .filter_map(|(index, item)| {
             let SelectItem::Chart(row) = item else { return None };
             let chart = row.chart.as_ref()?;
-            (difficulty_code(&chart.difficulty_name) == difficulty
+            (chart.mode == mode
+                && difficulty_code(&chart.difficulty_name) == difficulty
                 && (chart.folder_path == folder
                     || chart.folder_path.split(['\\', '/']).eq(folder.split(['\\', '/']))))
             .then_some((index, chart.play_level.parse::<u32>().unwrap_or_default()))

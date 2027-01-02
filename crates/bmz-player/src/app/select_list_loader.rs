@@ -443,7 +443,7 @@ fn load_with_cache(
             lr2_select_cache.folder_difficulties(
                 &library_db,
                 &score_db,
-                &chart.folder_path,
+                chart,
                 request.profile_config.play.ln_mode_policy,
                 request.profile_config.score_modes(),
             );

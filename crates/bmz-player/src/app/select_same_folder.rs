@@ -7,11 +7,25 @@ use bmz_render::scene::SelectSameFolderDifficulty;
 
 use super::*;
 
+/// The folder and the chart's own key mode (before any key conversion). One folder can
+/// hold charts of several key modes, and each has its own difficulties.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SameFolderKey {
+    folder: String,
+    mode: String,
+}
+
+impl SameFolderKey {
+    fn of(chart: &ChartListItem) -> Self {
+        Self { folder: chart.folder_path.clone(), mode: chart.mode.clone() }
+    }
+}
+
 /// A list reload installs the loader's cache. Until then, saving a score updates
 /// the cached difficulty lamp and invalidates that chart's clear-option history.
 #[derive(Debug, Default)]
 pub(super) struct Lr2SelectCache {
-    same_folder: HashMap<String, CachedQuery<[SelectSameFolderDifficulty; 5]>>,
+    same_folder: HashMap<SameFolderKey, CachedQuery<[SelectSameFolderDifficulty; 5]>>,
     option_history: HashMap<i64, CachedQuery<u32>>,
 }
 
@@ -33,7 +47,7 @@ impl Lr2SelectCache {
     pub(super) fn score_saved(&mut self, chart: &ChartListItem, best: Option<&BestScoreSummary>) {
         self.option_history.remove(&chart.chart_id);
         if let Some(slots) =
-            self.same_folder.get_mut(&chart.folder_path).and_then(|cached| cached.value.as_mut())
+            self.same_folder.get_mut(&SameFolderKey::of(chart)).and_then(|c| c.value.as_mut())
             && let Some(index) = difficulty_code(&chart.difficulty_name).checked_sub(1)
             && let Some(clear) = best.and_then(|best| ClearType::from_label(&best.clear_type))
         {
@@ -46,22 +60,35 @@ impl Lr2SelectCache {
         &mut self,
         library: &LibraryDatabase,
         scores: &ScoreDatabase,
-        folder: &str,
+        chart: &ChartListItem,
+        ln_policy: LnPolicySetting,
+        rule: impl Into<crate::config::profile_config::ScoreModes> + Copy,
+    ) -> Option<[SelectSameFolderDifficulty; 5]> {
+        self.load_difficulties(library, scores, SameFolderKey::of(chart), ln_policy, rule)
+    }
+
+    fn load_difficulties(
+        &mut self,
+        library: &LibraryDatabase,
+        scores: &ScoreDatabase,
+        key: SameFolderKey,
         ln_policy: LnPolicySetting,
         rule: impl Into<crate::config::profile_config::ScoreModes> + Copy,
     ) -> Option<[SelectSameFolderDifficulty; 5]> {
         if let Some(slots) =
-            self.same_folder.get(folder).and_then(|cached| cached.cached(Instant::now()))
+            self.same_folder.get(&key).and_then(|cached| cached.cached(Instant::now()))
         {
             return slots;
         }
+        let SameFolderKey { folder, mode } = &key;
         let slots = crate::screens::select_model::same_folder_difficulties(
-            library, scores, folder, ln_policy, rule,
+            library, scores, folder, mode, ln_policy, rule,
         )
-        .inspect_err(|error| tracing::warn!(%error, folder, "failed to load same-folder charts"))
+        .inspect_err(
+            |error| tracing::warn!(%error, folder, mode, "failed to load same-folder charts"),
+        )
         .ok();
-        self.same_folder
-            .insert(folder.to_owned(), CachedQuery { value: slots, queried_at: Instant::now() });
+        self.same_folder.insert(key, CachedQuery { value: slots, queried_at: Instant::now() });
         slots
     }
 }
@@ -104,7 +131,7 @@ struct Selection {
 
 struct Request {
     selection: Selection,
-    folder: Option<String>,
+    folder: Option<SameFolderKey>,
     history: Option<ChartListItem>,
     replay: Option<ScoreKey>,
     sources: Option<MembershipSources>,
@@ -122,7 +149,7 @@ impl Request {
         let selection = self.selection;
         let mut lr2 = Lr2SelectCache::default();
         if let Some(folder) = self.folder {
-            lr2.folder_difficulties(library, scores, &folder, selection.ln, selection.rule);
+            lr2.load_difficulties(library, scores, folder, selection.ln, selection.rule);
         }
         if let Some(chart) = self.history {
             let value = crate::screens::select_model::lr2_clear_option_history(
@@ -283,7 +310,8 @@ impl WinitApp {
             }
         }
         let now = Instant::now();
-        let difficulties = chart.and_then(|c| lr2.same_folder.get(&c.folder_path)?.cached(now));
+        let difficulties =
+            chart.and_then(|c| lr2.same_folder.get(&SameFolderKey::of(c))?.cached(now));
         let history = chart.and_then(|c| lr2.option_history.get(&c.chart_id)?.cached(now));
         let memberships = tables.as_ref().and_then(|c| c.cached(&self.boot, hashes, revision));
         let replay = selection.key.filter(|key| {
@@ -301,7 +329,7 @@ impl WinitApp {
                 &self.boot,
                 Request {
                     selection,
-                    folder: chart.filter(|_| difficulties.is_none()).map(|c| c.folder_path.clone()),
+                    folder: chart.filter(|_| difficulties.is_none()).map(SameFolderKey::of),
                     history: chart.filter(|_| history.is_none()).cloned(),
                     replay,
                     sources: need_tables.then(|| MembershipSources::current(&self.boot, revision)),
@@ -348,7 +376,7 @@ mod tests {
                 &boot,
                 Request {
                     selection,
-                    folder: Some(chart.folder_path.clone()),
+                    folder: Some(SameFolderKey::of(&chart)),
                     history: Some(chart.clone()),
                     replay: selection.key,
                     sources: Some(MembershipSources::current(&boot, 0)),
@@ -373,7 +401,7 @@ mod tests {
             let result = result.unwrap();
             assert_eq!(result.slots.unwrap().1, Some([false; 4]));
             assert!(result.tables.unwrap().cached(&boot, selection.hashes, 0).is_some());
-            assert!(result.lr2.same_folder.contains_key(&chart.folder_path));
+            assert!(result.lr2.same_folder.contains_key(&SameFolderKey::of(&chart)));
             assert_eq!(result.lr2.option_history[&chart.chart_id].value, Some(0));
         }
     }
@@ -433,10 +461,15 @@ mod tests {
         let mut cache = Lr2SelectCache::default();
         let mut slots = [SelectSameFolderDifficulty::default(); 5];
         slots[2] = SelectSameFolderDifficulty { charts: 3, level: Some(10), clear_index: 1 };
-        for folder in ["song", "other"] {
+        chart.mode = "7K".into();
+        let key =
+            |folder: &str, mode: &str| SameFolderKey { folder: folder.into(), mode: mode.into() };
+        let played = key("song", "7K");
+        let untouched = [key("song", "9K"), key("song", "14K"), key("other", "7K")];
+        for key in untouched.iter().chain([&played]) {
             cache
                 .same_folder
-                .insert(folder.into(), CachedQuery { value: Some(slots), queried_at: now });
+                .insert(key.clone(), CachedQuery { value: Some(slots), queried_at: now });
         }
         for id in [chart.chart_id, 2] {
             cache.option_history.insert(id, CachedQuery { value: Some(1), queried_at: now });
@@ -446,16 +479,85 @@ mod tests {
         cache.score_saved(&chart, Some(&best));
         assert!(!cache.option_history.contains_key(&chart.chart_id));
         assert_eq!(cache.option_history[&2].value, Some(1));
-        assert_eq!(cache.same_folder["other"].value, Some(slots));
+        for key in &untouched {
+            assert_eq!(cache.same_folder[key].value, Some(slots), "{key:?}");
+        }
         slots[2].clear_index = ClearType::Hard as i64;
-        assert_eq!(cache.same_folder["song"].value, Some(slots));
+        assert_eq!(cache.same_folder[&played].value, Some(slots));
         best.clear_type = "Easy".into();
         cache.score_saved(&chart, Some(&best));
-        assert_eq!(cache.same_folder["song"].value, Some(slots));
+        assert_eq!(cache.same_folder[&played].value, Some(slots));
         chart.chart_id = 2;
         cache.score_saved(&chart, None);
         assert!(!cache.option_history.contains_key(&chart.chart_id));
-        assert_eq!(cache.same_folder["song"].value, Some(slots));
+        assert_eq!(cache.same_folder[&played].value, Some(slots));
+    }
+
+    #[test]
+    fn moving_to_another_key_mode_in_the_folder_reads_its_own_difficulties() {
+        let data = crate::bootstrap::profile_tests::ProfileTestDir::new();
+        let mut boot = data.boot();
+        let root = boot.app_paths.data_dir.join("mixed-keys");
+        std::fs::create_dir(&root).unwrap();
+        for (file, difficulty, level, channel) in [
+            ("7n.bms", 2, 7, "18"),
+            ("7h.bms", 3, 10, "18"),
+            ("7a.bms", 4, 12, "18"),
+            ("9n.pms", 2, 22, "11"),
+            ("9a.pms", 4, 46, "11"),
+        ] {
+            let text = format!(
+                "#PLAYER 1\n#TITLE {file}\n#BPM 120\n#DIFFICULTY {difficulty}\n\
+                 #PLAYLEVEL {level}\n#WAV01 a.wav\n#001{channel}:01\n"
+            );
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        boot.app_config.songs.roots = vec![PathEntry {
+            path: root.to_string_lossy().into_owned(),
+            enabled: true,
+            recursive: true,
+            disable_ir: false,
+        }];
+        boot.app_config.scan.use_everything = false;
+        crate::storage::scan::scan_song_roots(
+            &mut boot.library_db,
+            &boot.app_config.songs.roots,
+            &boot.app_config.scan,
+            1,
+            false,
+        )
+        .unwrap();
+        let charts = boot.library_db.list_charts_in_folder(&root.to_string_lossy()).unwrap();
+        let chart = |title: &str| charts.iter().find(|chart| chart.title == title).unwrap();
+        let (seven, nine) = (chart("7h.bms"), chart("9a.pms"));
+        assert_eq!((seven.mode.as_str(), nine.mode.as_str()), ("7K", "9K"));
+
+        let mut cache = Lr2SelectCache::default();
+        let slots = |cache: &mut Lr2SelectCache, chart: &ChartListItem| {
+            cache
+                .folder_difficulties(
+                    &boot.library_db,
+                    &boot.score_db,
+                    chart,
+                    LnPolicySetting::AutoLn,
+                    RuleMode::Beatoraja,
+                )
+                .unwrap()
+        };
+        let levels = |slots: [SelectSameFolderDifficulty; 5]| slots.map(|slot| slot.level);
+        let seven_levels = [None, Some(7), Some(10), Some(12), None];
+        let nine_levels = [None, Some(22), None, Some(46), None];
+        // 7K -> 9K -> 7K in one folder: neither selection shows the other's cached value.
+        for (chart, expected) in [(seven, seven_levels), (nine, nine_levels), (seven, seven_levels)]
+        {
+            assert_eq!(levels(slots(&mut cache, chart)), expected);
+        }
+
+        let mut best = best_score_with_replay(180, "");
+        best.clear_type = "Hard".into();
+        cache.score_saved(nine, Some(&best));
+        assert_eq!(slots(&mut cache, nine)[3].clear_index, ClearType::Hard as i64);
+        assert!(slots(&mut cache, seven).iter().all(|slot| slot.clear_index == 0));
     }
 
     #[test]

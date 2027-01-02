@@ -25,6 +25,7 @@ fn profile_selected_chart_queries() -> anyhow::Result<()> {
                         &boot.library_db,
                         &boot.score_db,
                         &folder,
+                        &chart.mode,
                         play.ln_mode_policy,
                         play.rule_mode,
                     )?);

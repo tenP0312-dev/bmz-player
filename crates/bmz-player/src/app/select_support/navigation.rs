@@ -3,7 +3,12 @@ use super::*;
 #[derive(Debug, Clone)]
 pub(in crate::app) enum SelectListAction {
     Enter(String),
-    EnterDifficulty { path: String, difficulty: u8 },
+    /// 同じフォルダの一覧を開き、鍵盤モードが `mode` で難易度が `difficulty` の譜面を選ぶ。
+    EnterDifficulty {
+        path: String,
+        mode: String,
+        difficulty: u8,
+    },
     CycleOwnedKeys(bool),
     Refresh,
     RefreshDownloads,
@@ -96,9 +101,9 @@ pub(in crate::app) fn prepare_select_list(
     let mut left_empty_folder = false;
     loop {
         let (items, mode_filter) = load(&stack)?;
-        if let SelectListAction::EnterDifficulty { path, difficulty } = action {
+        if let SelectListAction::EnterDifficulty { path, mode, difficulty } = action {
             let Some(folder) = parse_same_folder_path(path) else { return Ok(None) };
-            let Some(target) = sibling_chart_index(&items, folder, *difficulty) else {
+            let Some(target) = sibling_chart_index(&items, folder, mode, *difficulty) else {
                 return Ok(None);
             };
             index = target;

@@ -125,3 +125,33 @@ fn the_cursor_walks_folders_and_songs_then_starts_over() {
     let again = at(sample.loop_duration() + Duration::from_millis(1_000));
     assert_eq!(again.selected_index, 0);
 }
+
+#[test]
+fn same_folder_difficulties_skip_other_key_modes() {
+    let mut sample = sample_select();
+    let charts: Vec<_> = sample
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            SelectItem::Chart(row) => row.chart.clone(),
+            _ => None,
+        })
+        .collect();
+    let total = |sample: &SelectSample, chart: &ChartListItem| {
+        sample.same_folder_difficulties(chart).iter().map(|slot| slot.charts).sum::<u32>()
+    };
+    let selected = charts.iter().find(|chart| total(&sample, chart) == 3).unwrap();
+    let sibling = charts
+        .iter()
+        .find(|c| c.folder_path == selected.folder_path && c.chart_id != selected.chart_id)
+        .unwrap();
+    for item in &mut sample.items {
+        if let SelectItem::Chart(row) = item
+            && let Some(chart) = &mut row.chart
+            && chart.chart_id == sibling.chart_id
+        {
+            chart.mode = "9K".into();
+        }
+    }
+    assert_eq!(total(&sample, selected), 2);
+}

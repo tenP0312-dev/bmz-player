@@ -274,11 +274,17 @@ fn separate_display_moves_by_difficulty_slot_not_visual_order() {
         SelectItem::Chart(row(2, "other", "7K", "BEGINNER", 1)),
         SelectItem::Chart(row(3, "same", "7K", "NORMAL", 5)),
         SelectItem::Chart(row(4, "same", "7K", "HYPER", 8)),
+        SelectItem::Chart(row(5, "same", "9K", "HYPER", 38)),
+        SelectItem::Chart(row(6, "same", "9K", "ANOTHER", 46)),
     ];
     // HYPER in the same folder: the higher level wins and the other folder is ignored.
-    assert_eq!(sibling_chart_index(&items, "same", 3), Some(0));
-    assert_eq!(sibling_chart_index(&items, "same", 2), Some(2));
-    assert_eq!(sibling_chart_index(&items, "same", 4), None);
+    assert_eq!(sibling_chart_index(&items, "same", "7K", 3), Some(0));
+    assert_eq!(sibling_chart_index(&items, "same", "7K", 2), Some(2));
+    // Another key mode is never a target, even when only it has the difficulty.
+    assert_eq!(sibling_chart_index(&items, "same", "7K", 4), None);
+    assert_eq!(sibling_chart_index(&items, "same", "9K", 3), Some(4));
+    assert_eq!(sibling_chart_index(&items, "same", "9K", 4), Some(5));
+    assert_eq!(sibling_chart_index(&items, "same", "9K", 2), None);
 }
 
 #[test]

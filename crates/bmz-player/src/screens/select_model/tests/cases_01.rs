@@ -1564,6 +1564,7 @@ fn same_folder_difficulties_fold_charts_by_difficulty_with_best_clears() {
         &library_db,
         &score_db,
         &folder,
+        "7K",
         LnPolicySetting::AutoLn,
         RuleMode::Beatoraja,
     )
@@ -1573,6 +1574,60 @@ fn same_folder_difficulties_fold_charts_by_difficulty_with_best_clears() {
         summary,
         [(0, None, 0), (0, None, 0), (1, Some(9), 0), (2, Some(12), 5), (0, None, 0)]
     );
+}
+
+#[test]
+fn same_folder_difficulties_count_only_the_requested_key_mode() {
+    use bmz_core::{key_mode::PlayKeyModes, lane::KeyMode};
+    let (mut library_db, mut score_db) = open_in_memory_dbs();
+    let mut played = None;
+    for (mode, difficulty, level) in [
+        (KeyMode::K5, "HYPER", 8),
+        (KeyMode::K7, "NORMAL", 7),
+        (KeyMode::K7, "HYPER", 10),
+        (KeyMode::K7, "ANOTHER", 12),
+        (KeyMode::K9, "NORMAL", 22),
+        (KeyMode::K9, "HYPER", 38),
+        (KeyMode::K9, "ANOTHER", 46),
+        (KeyMode::K14, "INSANE", 13),
+    ] {
+        let mut c = chart(&format!("Song {mode:?} {difficulty}"));
+        c.metadata.key_modes = PlayKeyModes::from_import(mode);
+        c.metadata.difficulty_name = difficulty.to_string();
+        c.metadata.play_level = level.to_string();
+        let path = format!("/songs/a/{mode:?}-{difficulty}.bms");
+        library_db.upsert_chart_import(&record_for_chart(&path, &c)).unwrap();
+        if level == 46 {
+            played = Some(c.identity.file_sha256);
+        }
+    }
+    let mut score = score_for_chart(played.unwrap());
+    score.ln_policy =
+        crate::ln_policy::score_ln_policy(LnPolicySetting::AutoLn, Default::default());
+    score_db.insert_score(&score).unwrap();
+
+    let folder = library_db.list_charts_by_ids(&[1]).unwrap()[0].folder_path.clone();
+    let slots = |mode: &str| {
+        same_folder_difficulties(
+            &library_db,
+            &score_db,
+            &folder,
+            mode,
+            LnPolicySetting::AutoLn,
+            RuleMode::Beatoraja,
+        )
+        .unwrap()
+        .map(|slot| (slot.charts, slot.level, slot.clear_index))
+    };
+    let none = (0, None, 0);
+    assert_eq!(slots("5K"), [none, none, (1, Some(8), 0), none, none]);
+    assert_eq!(
+        slots("7K"),
+        [none, (1, Some(7), 0), (1, Some(10), 0), (1, Some(12), 0), none],
+        "neither the levels nor the lamp of the 9K charts leak in"
+    );
+    assert_eq!(slots("9K"), [none, (1, Some(22), 0), (1, Some(38), 0), (1, Some(46), 5), none]);
+    assert_eq!(slots("14K"), [none, none, none, none, (1, Some(13), 0)]);
 }
 
 #[test]

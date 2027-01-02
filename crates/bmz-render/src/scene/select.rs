@@ -627,7 +627,7 @@ pub struct SelectRowSnapshot {
     pub course_constraints: CourseConstraintFlags,
     /// 曲行のみ。beatoraja OPTION_MODE_* (160..164, 1160..1161) 用。
     pub chart_key_mode: Option<SourceKeyMode>,
-    /// Selected song row only: BEGINNER..INSANE of the charts in the same folder,
+    /// Selected song row only: BEGINNER..INSANE of the charts in the same folder and key mode,
     /// for LR2's level bar. None when not loaded.
     pub same_folder_difficulties: Option<[SelectSameFolderDifficulty; 5]>,
     /// Selected song row only: LR2 clear-option history bits (option 118..149).

@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod bitmap_font;
 pub mod chart_graph;
+mod frame_buffers;
 pub mod hand_camera;
 pub mod lane;
 pub mod plan;

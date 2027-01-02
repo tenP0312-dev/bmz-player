@@ -168,10 +168,10 @@ macro_rules! skin_document_render_core_static_methods {
                     planning.as_ref().map_or(enabled_options_storage.as_slice(), |planning| {
                         planning.enabled_options.as_ref()
                     });
-                let mut behind = Vec::new();
+                let mut behind = crate::frame_buffers::take_items();
                 let mut cursor_items = Vec::new();
-                let mut front = Vec::new();
-                let mut failed_overlay = Vec::new();
+                let mut front = crate::frame_buffers::take_items();
+                let mut failed_overlay = crate::frame_buffers::take_items();
                 let mut after_notes_marker = false;
                 let destinations = if planning.is_none() {
                     self.all_destinations(enabled_options)
@@ -204,10 +204,13 @@ macro_rules! skin_document_render_core_static_methods {
                         after_notes_marker = true;
                         continue;
                     }
-                    let prepared_number = prepare_lua_number_for_destination(
-                        values.get(destination.id.as_str()),
-                        state,
-                    );
+                    let value = match planning.as_ref() {
+                        Some(planning) => planning.destination_objects[index]
+                            .value
+                            .and_then(|value| self.value.get(value)),
+                        None => values.get(destination.id.as_str()),
+                    };
+                    let prepared_number = prepare_lua_number_for_destination(value, state);
                     if matches!(prepared_number, Some(None)) {
                         continue;
                     }
@@ -341,7 +344,7 @@ macro_rules! skin_document_render_core_static_methods {
                     } else {
                         None
                     };
-                    if let Some(items) = cached_items.as_deref().or(owned_items.as_deref()) {
+                    if cached_items.is_some() || owned_items.is_some() {
                         let target = destination_render_layer(
                             destination.timer,
                             after_notes_marker,
@@ -349,7 +352,11 @@ macro_rules! skin_document_render_core_static_methods {
                             &mut front,
                             &mut failed_overlay,
                         );
-                        target.extend(items.iter().cloned());
+                        if let Some(items) = cached_items.as_deref() {
+                            target.extend(items.iter().cloned());
+                        } else if let Some(items) = owned_items {
+                            target.extend(items);
+                        }
                     }
                 }
                 if let Some(cache) = cache {

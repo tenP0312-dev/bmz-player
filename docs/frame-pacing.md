@@ -38,17 +38,17 @@ Windowsで取得予約後にmonitorが切断されても、`GetMonitorInfoW`の�
 Waylandのframe callback待ちと、Windows Immediateの既存の短時間待機は維持します。
 
 Windowsのfocused Immediate・FPS制限ありの場合だけ、期限の
-`min(600us, frame_budget / 8)`前にwinitの`WaitUntil`で起床します。
+`min(700us, frame_budget / 2)`前にwinitの`WaitUntil`で起床します。
 RedrawRequested到着後、残りがこの範囲に収まる場合のみrender threadで短く待ちます。
 winit 0.30.13自体がWindowsの高精度waitable timerを使っているため、同じtimerを
-二重に追加しません。600usは実測した約0.5〜0.6msのwake p95を踏まえた上限であり、
+二重に追加しません。700usは実測した約0.5〜0.6msのwake p95に余裕を足した上限であり、
 OSによる長いpreemptionを防ぐものではありません。
 
 FIFO / Mailbox / background / Unlimited / Windows以外ではこの短時間待機を使いません。
 設定上のImmediateが別modeへfallbackした場合も、surfaceの実効modeで判断します。
 待機中にgameplay/input/audio/GPUのlockは保持せず、GameplayRuntimeのwakeは変更しません。
 追加のCPU実行時間は必要になるが、長い待機はOSへ返します。通常のperiodic frameで
-短時間待機に使う上限は1周期の1/8、120FPSでは600us、240FPSでは約521usとなります。
+短時間待機に使う上限は1周期の1/2または700usの短い方で、約714FPS以下では700us、1440FPSでは約347usとなります。
 
 これはdisplay/compositorとの位相同期を実装したものではありません。VSync、VRR、driver設定や
 present queue設定は変更しません。ImmediateのtearingやGPU stallを解消する保証もありません。

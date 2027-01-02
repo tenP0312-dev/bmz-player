@@ -254,7 +254,9 @@ impl FramePacingState {
     /// tail on the rendering thread. Never spin for FIFO, background or unlimited.
     pub(super) fn wait_plan(self, now: Instant, deadline: Instant, windows: bool) -> FrameWait {
         let guard = if windows && self.focused && self.present_mode == WgpuPresentMode::Immediate {
-            (frame_budget_or_zero(self.effective_frame_limit) / 8).min(Duration::from_micros(600))
+            // A 720 FPS period is about 1.39 ms, but Windows can deliver the
+            // timer wake more than 0.6 ms late even when rendering has headroom.
+            (frame_budget_or_zero(self.effective_frame_limit) / 2).min(Duration::from_micros(700))
         } else {
             Duration::ZERO
         };
@@ -1077,7 +1079,7 @@ mod tests {
 
     #[test]
     fn immediate_wait_has_a_bounded_tail_only_on_focused_windows() {
-        for fps in [120, 240] {
+        for fps in [120, 240, 720, 1_440] {
             let now = Instant::now();
             let deadline = now + frame_budget(fps);
             let state = FramePacingState {
@@ -1088,8 +1090,8 @@ mod tests {
                 panic!("long wait must sleep")
             };
             let tail = deadline.duration_since(wake);
-            assert!(tail <= Duration::from_micros(600));
-            assert!(tail <= frame_budget(fps) / 8);
+            assert!(tail <= Duration::from_micros(700));
+            assert!(tail <= frame_budget(fps) / 2);
             assert!(
                 matches!(state.wait_plan(wake, deadline, true), FrameWait::FinishAt(value) if value == deadline)
             );
@@ -1105,6 +1107,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn windows_immediate_wait_absorbs_a_late_wake_at_720_fps() {
+        let now = Instant::now();
+        let state =
+            FramePacingState { present_mode: WgpuPresentMode::Immediate, ..test_pacing_state(720) };
+        let deadline = now + frame_budget(720);
+        let FrameWait::SleepUntil(wake) = state.wait_plan(now, deadline, true) else {
+            panic!("must sleep before the early wake");
+        };
+
+        let redraw_arrival = wake + Duration::from_micros(650);
+        assert!(redraw_arrival < deadline);
+        assert!(
+            matches!(state.wait_plan(redraw_arrival, deadline, true), FrameWait::FinishAt(value) if value == deadline)
+        );
     }
 
     #[test]

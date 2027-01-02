@@ -80,6 +80,7 @@ pub(super) struct LuaRuntimeCallback {
 pub struct LuaSkinRuntime {
     pub(super) lua: Lua,
     pub(super) main_state_dispatch: Table,
+    pub(super) main_state_dispatcher: Arc<LuaMainStateDispatcher>,
     pub(super) callbacks: Vec<LuaRuntimeCallback>,
     pub(super) instruction_budget: LuaInstructionBudget,
     pub(super) skin_path: PathBuf,
@@ -875,9 +876,8 @@ impl LuaSkinRuntime {
         LuaRuntimeStateScope {
             lua: self.lua.clone(),
             dispatch: self.main_state_dispatch.clone(),
-            custom_timers: self.custom_timers.clone(),
+            dispatcher: self.main_state_dispatcher.clone(),
             result_panel_bindings: self.result_panel_bindings.clone(),
-            events: self.events.clone(),
         }
     }
 
@@ -898,17 +898,298 @@ impl LuaSkinRuntime {
     }
 }
 
+/// The provider of the running `with_state`, on that call's stack.
+pub(super) struct BoundMainState<'a> {
+    state: &'a dyn LuaMainState,
+}
+
+/// The Rust side of every `main_state` accessor, created once per VM.
+///
+/// A function borrowed from `Lua::scope` would tie the provider's lifetime to the
+/// function, but it leaves a userdata with a finalizer behind on every frame. The
+/// collector visits all of them in one indivisible step, which stopped the render
+/// thread for a few milliseconds every 10-20 seconds at high frame rates.
+pub(super) struct LuaMainStateDispatcher {
+    pub(super) function: Function,
+    /// Null outside `with_state`. Only set and read while the VM is locked.
+    pub(super) bound: Arc<AtomicPtr<BoundMainState<'static>>>,
+}
+
+impl LuaMainStateDispatcher {
+    pub(super) fn new(
+        lua: &Lua,
+        custom_timers: Arc<Mutex<LuaCustomTimers>>,
+        result_panel_bindings: Arc<LuaResultPanelBindings>,
+        events: Arc<LuaRuntimeEvents>,
+    ) -> mlua::Result<Self> {
+        let bound = Arc::new(AtomicPtr::new(std::ptr::null_mut::<BoundMainState<'static>>()));
+        let current = Arc::clone(&bound);
+        let function = lua.create_function(
+            move |lua, (operation, argument, second, third): (u8, Value, Value, Value)| {
+                // SAFETY: `with_state` stores a pointer to its own stack frame, holds the VM
+                // lock until it has put the previous pointer back, and does not return (or
+                // unwind) before that. This call runs under the same lock, so the pointer is
+                // either null or a provider that is still borrowed.
+                let Some(BoundMainState { state }) =
+                    (unsafe { current.load(Ordering::Acquire).as_ref() })
+                else {
+                    return Err(mlua::Error::runtime("main_state is not available here"));
+                };
+                let state = *state;
+                static NEUTRAL_INPUT: std::sync::LazyLock<bmz_skin_document::SkinLuaInput> =
+                    std::sync::LazyLock::new(Default::default);
+                let input = state.skin_input().unwrap_or(&NEUTRAL_INPUT);
+                let id = || <i32 as mlua::FromLua>::from_lua(argument.clone(), lua);
+                Ok(match operation {
+                    0 => Value::Boolean(lua_boolean_property(lua, &argument)?.is_some_and(
+                        |property| {
+                            let active = state.option(property.id);
+                            if property.id == bmz_skin_document::SKIN_OPTION_BMZ_INPUT_BASE + 1
+                                && active
+                            {
+                                result_panel_bindings.observe_e2(lua, state);
+                            }
+                            active ^ property.negated
+                        },
+                    )),
+                    1 => Value::Integer(
+                        lua_property_id(lua, &argument, PropertyFamily::Integer)?
+                            .map_or(0, |id| state.number(id)),
+                    ),
+                    2 => Value::Integer(state.exscore()),
+                    3 | 4 => Value::Number(
+                        lua_property_id(lua, &argument, PropertyFamily::Float)?
+                            .map_or(0.0, |id| state.float(id)),
+                    ),
+                    5 => Value::String(
+                        lua.create_string(
+                            lua_property_id(lua, &argument, PropertyFamily::String)?
+                                .map_or_else(String::new, |id| state.text(id)),
+                        )?,
+                    ),
+                    6 => {
+                        let id = id()?;
+                        let mut timers = custom_timers
+                            .lock()
+                            .map_err(|_| mlua::Error::runtime("custom timer lock poisoned"))?;
+                        let start = match timers.values.get(&id).copied() {
+                            Some(custom) => custom,
+                            None => stable_app_timer_start(
+                                &mut timers.app_timer_starts,
+                                id,
+                                state.timer_start_us(id),
+                                state.timer(id),
+                                state.timer_activation(id),
+                            ),
+                        };
+                        Value::Integer(start.unwrap_or(i64::from(TIMER_OFF_VALUE)))
+                    }
+                    7 => Value::Integer(i64::from(state.event_index(id()?))),
+                    8 => Value::Integer(i64::from(state.gauge_type())),
+                    9 => Value::Integer(state.time_us_i64()),
+                    10 => Value::Integer(state.judge(id()?)),
+                    11 => create_main_state_offset_table(lua, state.offset(id()?))?,
+                    12 => Value::Integer(state.total_play_counts_in_session()),
+                    13 => Value::Integer(state.total_play_notes_in_session()),
+                    14 => Value::Integer(state.score_date_sec_time()),
+                    16 => Value::Integer(i64::from(state.screen_size()[0])),
+                    17 => Value::Integer(i64::from(state.screen_size()[1])),
+                    18 => Value::Number(state.float(111)),
+                    19 => Value::Number(state.float(112)),
+                    20 => Value::Number(state.float(115)),
+                    21 => Value::Integer(state.number(150)),
+                    22 => Value::Integer(state.number(121)),
+                    23 => Value::Number(state.gauge()),
+                    24 => {
+                        Value::Boolean(lua_key_pressed(&argument, |code| state.key_pressed(code)))
+                    }
+                    25 => {
+                        // beatoraja runs custom events only; others are a no-op.
+                        events.execute(
+                            lua_to_int(&argument),
+                            lua_to_int(&second),
+                            lua_to_int(&third),
+                            state.time_us_i64(),
+                        );
+                        Value::Boolean(true)
+                    }
+                    26 | 27 => {
+                        // Only `act` / event actions reach the app, so a draw
+                        // callback never replays a sound every frame.
+                        if events.in_event()
+                            && let Some((path, volume)) =
+                                lua_audio_path_and_volume(argument, second)
+                            && let Some(path) = events.resolve_audio_path(&path)
+                        {
+                            let action = if operation == 26 {
+                                SkinAudioActionKind::Play
+                            } else {
+                                SkinAudioActionKind::Loop
+                            };
+                            events.push_effect(SkinLuaEffect::Audio(SkinAudioActionDef {
+                                action,
+                                path,
+                                // beatoraja clamps the skin volume to 0..=2.
+                                volume: volume.clamp(0.0, 2.0) as f32,
+                            }));
+                        }
+                        Value::Boolean(true)
+                    }
+                    28 => {
+                        if events.in_event()
+                            && let Value::String(path) = &argument
+                            && let Some(path) = events.resolve_audio_path(&path.to_string_lossy())
+                        {
+                            events.push_effect(SkinLuaEffect::Audio(SkinAudioActionDef {
+                                action: SkinAudioActionKind::Stop,
+                                path,
+                                volume: 1.0,
+                            }));
+                        }
+                        Value::Boolean(true)
+                    }
+                    29..=31 => {
+                        let channel = usize::from(operation - 29);
+                        let value = lua_to_float(&argument);
+                        events.set_volume(channel, value);
+                        events.push_effect(SkinLuaEffect::SetVolume {
+                            channel: [
+                                SkinVolumeChannel::System,
+                                SkinVolumeChannel::Key,
+                                SkinVolumeChannel::Bgm,
+                            ][channel],
+                            value: value as f32,
+                        });
+                        Value::Boolean(true)
+                    }
+                    // beatoraja reads the live audio config, including a
+                    // value set earlier in this frame.
+                    32..=34 => {
+                        let channel = usize::from(operation - 32);
+                        Value::Number(
+                            events.volume(channel).unwrap_or_else(|| {
+                                state.number(57 + channel as i32) as f64 / 100.0
+                            }),
+                        )
+                    }
+                    15 => {
+                        let id = id()?;
+                        if !(10_000..=19_999).contains(&id) {
+                            return Err(mlua::Error::runtime("only custom timers are writable"));
+                        }
+                        let start = <i64 as mlua::FromLua>::from_lua(second, lua)?;
+                        let value = (start != i64::from(TIMER_OFF_VALUE) && start != i64::MIN)
+                            .then_some(start);
+                        let mut timers = custom_timers
+                            .lock()
+                            .map_err(|_| mlua::Error::runtime("custom timer lock poisoned"))?;
+                        // beatoraja ignores writes to active (function-backed) timers.
+                        if !timers.active.contains(&id) {
+                            timers.set(id, value);
+                        }
+                        Value::Boolean(true)
+                    }
+                    35 => {
+                        let entries = state.difficulty_tables();
+                        let tables = lua.create_table_with_capacity(entries.len(), 0)?;
+                        for (index, entry) in entries.into_iter().enumerate() {
+                            let table = lua.create_table_with_capacity(0, 4)?;
+                            table.raw_set("symbol", entry.symbol)?;
+                            table.raw_set("level", entry.level)?;
+                            table.raw_set("name", entry.name)?;
+                            table.raw_set("source_url", entry.source_url)?;
+                            tables.raw_set(index + 1, table)?;
+                        }
+                        Value::Table(tables)
+                    }
+                    IR_RANKING_OPERATION => {
+                        // `ir_ranking(limit)`: best first. No limit returns every row.
+                        let limit = match argument {
+                            Value::Nil => usize::MAX,
+                            other => lua_to_float(&other).max(0.0) as usize,
+                        };
+                        let entries = state.ir_ranking(limit);
+                        let rows = lua.create_table_with_capacity(entries.len(), 0)?;
+                        for (index, entry) in entries.into_iter().take(limit).enumerate() {
+                            rows.raw_set(index + 1, ir_ranking_row(lua, entry)?)?;
+                        }
+                        Value::Table(rows)
+                    }
+                    IR_RANKING_COUNT_OPERATION => {
+                        Value::Integer(state.ir_ranking_len().min(i64::MAX as usize) as i64)
+                    }
+                    IR_RANKING_ENTRY_OPERATION => {
+                        // 1-based; nil outside the list. Builds one row only.
+                        let index = lua_to_float(&argument);
+                        if index >= 1.0 {
+                            match state.ir_ranking_at(index as usize - 1) {
+                                Some(entry) => Value::Table(ir_ranking_row(lua, entry)?),
+                                None => Value::Nil,
+                            }
+                        } else {
+                            Value::Nil
+                        }
+                    }
+                    36 => Value::Boolean(lua_key_pressed(&argument, |code| {
+                        crate::lua_keyboard_pressed(&input.keyboard_presses, code)
+                    })),
+                    37 => Value::Boolean(
+                        lua_input_index(&argument, 63)
+                            .is_some_and(|index| input.assigned_inputs & (1 << index) != 0),
+                    ),
+                    38..=41 => Value::Boolean(input.e_buttons[usize::from(operation - 38)]),
+                    42 | 43 => {
+                        let buttons =
+                            if operation == 42 { input.mouse_buttons } else { input.mouse_presses };
+                        Value::Boolean(
+                            lua_input_index(&argument, 4)
+                                .is_some_and(|button| buttons & (1 << button) != 0),
+                        )
+                    }
+                    44 | 45 => Value::Number(input.mouse_position[usize::from(operation - 44)]),
+                    RESULT_PANEL => {
+                        Value::String(lua.create_string(match state.result_panel() {
+                            Some(1) => "ranking",
+                            Some(2) => "graph",
+                            _ => "none",
+                        })?)
+                    }
+                    RESULT_AVAILABLE => Value::Boolean(state.option(51)),
+                    RESULT_SCOPE => Value::String(lua.create_string(
+                        if state.option(bmz_skin_document::SKIN_OPTION_BMZ_RESULT_IR_SCOPE_RIVAL) {
+                            "rival"
+                        } else {
+                            "global"
+                        },
+                    )?),
+                    RESULT_SELECT_ARROWS => Value::Boolean(
+                        state.result_panel().is_some()
+                            && (state.key_pressed(21) || state.key_pressed(22)),
+                    ),
+                    PLAY_KEY_TIMING_OPERATION..=56 => Value::Boolean(lua_play_key_timing(
+                        state,
+                        operation - PLAY_KEY_TIMING_OPERATION,
+                        &argument,
+                        &second,
+                    )),
+                    _ => return Err(mlua::Error::runtime("unknown main_state operation")),
+                })
+            },
+        )?;
+        Ok(Self { function, bound })
+    }
+}
+
 pub struct LuaRuntimeStateScope {
     lua: Lua,
     dispatch: Table,
-    custom_timers: Arc<Mutex<LuaCustomTimers>>,
+    dispatcher: Arc<LuaMainStateDispatcher>,
     result_panel_bindings: Arc<LuaResultPanelBindings>,
-    events: Arc<LuaRuntimeEvents>,
 }
 
 impl LuaRuntimeStateScope {
     /// The provider cannot escape this call. Nested providers restore the outer
-    /// dispatcher on success, error, or panic before mlua ends the borrowed scope.
+    /// dispatcher on success, error, or panic before the borrow ends.
     pub fn with_state<R>(
         &self,
         state: &dyn LuaMainState,
@@ -920,263 +1201,33 @@ impl LuaRuntimeStateScope {
         let _density = key_density::bind(&self.lua, state);
         let _key_log = key_log::bind(&self.lua, state.key_log());
         let _key_press_totals = key_log::bind(&self.lua, state.key_press_totals());
-        let neutral_input = Default::default();
-        let input = state.skin_input().unwrap_or(&neutral_input);
-        self.lua.scope(|scope| {
-            let dispatch = scope.create_function(
-                |lua, (operation, argument, second, third): (u8, Value, Value, Value)| {
-                    let id = || <i32 as mlua::FromLua>::from_lua(argument.clone(), lua);
-                    Ok(match operation {
-                        0 => Value::Boolean(lua_boolean_property(lua, &argument)?.is_some_and(
-                            |property| {
-                                let active = state.option(property.id);
-                                if property.id == bmz_skin_document::SKIN_OPTION_BMZ_INPUT_BASE + 1
-                                    && active
-                                {
-                                    self.result_panel_bindings.observe_e2(lua, state);
-                                }
-                                active ^ property.negated
-                            },
-                        )),
-                        1 => Value::Integer(
-                            lua_property_id(lua, &argument, PropertyFamily::Integer)?
-                                .map_or(0, |id| state.number(id)),
-                        ),
-                        2 => Value::Integer(state.exscore()),
-                        3 | 4 => Value::Number(
-                            lua_property_id(lua, &argument, PropertyFamily::Float)?
-                                .map_or(0.0, |id| state.float(id)),
-                        ),
-                        5 => Value::String(
-                            lua.create_string(
-                                lua_property_id(lua, &argument, PropertyFamily::String)?
-                                    .map_or_else(String::new, |id| state.text(id)),
-                            )?,
-                        ),
-                        6 => {
-                            let id = id()?;
-                            let mut timers = self
-                                .custom_timers
-                                .lock()
-                                .map_err(|_| mlua::Error::runtime("custom timer lock poisoned"))?;
-                            let start = match timers.values.get(&id).copied() {
-                                Some(custom) => custom,
-                                None => stable_app_timer_start(
-                                    &mut timers.app_timer_starts,
-                                    id,
-                                    state.timer_start_us(id),
-                                    state.timer(id),
-                                    state.timer_activation(id),
-                                ),
-                            };
-                            Value::Integer(start.unwrap_or(i64::from(TIMER_OFF_VALUE)))
-                        }
-                        7 => Value::Integer(i64::from(state.event_index(id()?))),
-                        8 => Value::Integer(i64::from(state.gauge_type())),
-                        9 => Value::Integer(state.time_us_i64()),
-                        10 => Value::Integer(state.judge(id()?)),
-                        11 => create_main_state_offset_table(lua, state.offset(id()?))?,
-                        12 => Value::Integer(state.total_play_counts_in_session()),
-                        13 => Value::Integer(state.total_play_notes_in_session()),
-                        14 => Value::Integer(state.score_date_sec_time()),
-                        16 => Value::Integer(i64::from(state.screen_size()[0])),
-                        17 => Value::Integer(i64::from(state.screen_size()[1])),
-                        18 => Value::Number(state.float(111)),
-                        19 => Value::Number(state.float(112)),
-                        20 => Value::Number(state.float(115)),
-                        21 => Value::Integer(state.number(150)),
-                        22 => Value::Integer(state.number(121)),
-                        23 => Value::Number(state.gauge()),
-                        24 => Value::Boolean(lua_key_pressed(&argument, |code| {
-                            state.key_pressed(code)
-                        })),
-                        25 => {
-                            // beatoraja runs custom events only; others are a no-op.
-                            self.events.execute(
-                                lua_to_int(&argument),
-                                lua_to_int(&second),
-                                lua_to_int(&third),
-                                state.time_us_i64(),
-                            );
-                            Value::Boolean(true)
-                        }
-                        26 | 27 => {
-                            // Only `act` / event actions reach the app, so a draw
-                            // callback never replays a sound every frame.
-                            if self.events.in_event()
-                                && let Some((path, volume)) =
-                                    lua_audio_path_and_volume(argument, second)
-                                && let Some(path) = self.events.resolve_audio_path(&path)
-                            {
-                                let action = if operation == 26 {
-                                    SkinAudioActionKind::Play
-                                } else {
-                                    SkinAudioActionKind::Loop
-                                };
-                                self.events.push_effect(SkinLuaEffect::Audio(SkinAudioActionDef {
-                                    action,
-                                    path,
-                                    // beatoraja clamps the skin volume to 0..=2.
-                                    volume: volume.clamp(0.0, 2.0) as f32,
-                                }));
-                            }
-                            Value::Boolean(true)
-                        }
-                        28 => {
-                            if self.events.in_event()
-                                && let Value::String(path) = &argument
-                                && let Some(path) =
-                                    self.events.resolve_audio_path(&path.to_string_lossy())
-                            {
-                                self.events.push_effect(SkinLuaEffect::Audio(SkinAudioActionDef {
-                                    action: SkinAudioActionKind::Stop,
-                                    path,
-                                    volume: 1.0,
-                                }));
-                            }
-                            Value::Boolean(true)
-                        }
-                        29..=31 => {
-                            let channel = usize::from(operation - 29);
-                            let value = lua_to_float(&argument);
-                            self.events.set_volume(channel, value);
-                            self.events.push_effect(SkinLuaEffect::SetVolume {
-                                channel: [
-                                    SkinVolumeChannel::System,
-                                    SkinVolumeChannel::Key,
-                                    SkinVolumeChannel::Bgm,
-                                ][channel],
-                                value: value as f32,
-                            });
-                            Value::Boolean(true)
-                        }
-                        // beatoraja reads the live audio config, including a
-                        // value set earlier in this frame.
-                        32..=34 => {
-                            let channel = usize::from(operation - 32);
-                            Value::Number(self.events.volume(channel).unwrap_or_else(|| {
-                                state.number(57 + channel as i32) as f64 / 100.0
-                            }))
-                        }
-                        15 => {
-                            let id = id()?;
-                            if !(10_000..=19_999).contains(&id) {
-                                return Err(mlua::Error::runtime(
-                                    "only custom timers are writable",
-                                ));
-                            }
-                            let start = <i64 as mlua::FromLua>::from_lua(second, lua)?;
-                            let value = (start != i64::from(TIMER_OFF_VALUE) && start != i64::MIN)
-                                .then_some(start);
-                            let mut timers = self
-                                .custom_timers
-                                .lock()
-                                .map_err(|_| mlua::Error::runtime("custom timer lock poisoned"))?;
-                            // beatoraja ignores writes to active (function-backed) timers.
-                            if !timers.active.contains(&id) {
-                                timers.set(id, value);
-                            }
-                            Value::Boolean(true)
-                        }
-                        35 => {
-                            let entries = state.difficulty_tables();
-                            let tables = lua.create_table_with_capacity(entries.len(), 0)?;
-                            for (index, entry) in entries.into_iter().enumerate() {
-                                let table = lua.create_table_with_capacity(0, 4)?;
-                                table.raw_set("symbol", entry.symbol)?;
-                                table.raw_set("level", entry.level)?;
-                                table.raw_set("name", entry.name)?;
-                                table.raw_set("source_url", entry.source_url)?;
-                                tables.raw_set(index + 1, table)?;
-                            }
-                            Value::Table(tables)
-                        }
-                        IR_RANKING_OPERATION => {
-                            // `ir_ranking(limit)`: best first. No limit returns every row.
-                            let limit = match argument {
-                                Value::Nil => usize::MAX,
-                                other => lua_to_float(&other).max(0.0) as usize,
-                            };
-                            let entries = state.ir_ranking(limit);
-                            let rows = lua.create_table_with_capacity(entries.len(), 0)?;
-                            for (index, entry) in entries.into_iter().take(limit).enumerate() {
-                                rows.raw_set(index + 1, ir_ranking_row(lua, entry)?)?;
-                            }
-                            Value::Table(rows)
-                        }
-                        IR_RANKING_COUNT_OPERATION => {
-                            Value::Integer(state.ir_ranking_len().min(i64::MAX as usize) as i64)
-                        }
-                        IR_RANKING_ENTRY_OPERATION => {
-                            // 1-based; nil outside the list. Builds one row only.
-                            let index = lua_to_float(&argument);
-                            if index >= 1.0 {
-                                match state.ir_ranking_at(index as usize - 1) {
-                                    Some(entry) => Value::Table(ir_ranking_row(lua, entry)?),
-                                    None => Value::Nil,
-                                }
-                            } else {
-                                Value::Nil
-                            }
-                        }
-                        36 => Value::Boolean(lua_key_pressed(&argument, |code| {
-                            crate::lua_keyboard_pressed(&input.keyboard_presses, code)
-                        })),
-                        37 => Value::Boolean(
-                            lua_input_index(&argument, 63)
-                                .is_some_and(|index| input.assigned_inputs & (1 << index) != 0),
-                        ),
-                        38..=41 => Value::Boolean(input.e_buttons[usize::from(operation - 38)]),
-                        42 | 43 => {
-                            let buttons = if operation == 42 {
-                                input.mouse_buttons
-                            } else {
-                                input.mouse_presses
-                            };
-                            Value::Boolean(
-                                lua_input_index(&argument, 4)
-                                    .is_some_and(|button| buttons & (1 << button) != 0),
-                            )
-                        }
-                        44 | 45 => Value::Number(input.mouse_position[usize::from(operation - 44)]),
-                        RESULT_PANEL => {
-                            Value::String(lua.create_string(match state.result_panel() {
-                                Some(1) => "ranking",
-                                Some(2) => "graph",
-                                _ => "none",
-                            })?)
-                        }
-                        RESULT_AVAILABLE => Value::Boolean(state.option(51)),
-                        RESULT_SCOPE => {
-                            Value::String(lua.create_string(
-                                if state.option(
-                                    bmz_skin_document::SKIN_OPTION_BMZ_RESULT_IR_SCOPE_RIVAL,
-                                ) {
-                                    "rival"
-                                } else {
-                                    "global"
-                                },
-                            )?)
-                        }
-                        RESULT_SELECT_ARROWS => Value::Boolean(
-                            state.result_panel().is_some()
-                                && (state.key_pressed(21) || state.key_pressed(22)),
-                        ),
-                        PLAY_KEY_TIMING_OPERATION..=56 => Value::Boolean(lua_play_key_timing(
-                            state,
-                            operation - PLAY_KEY_TIMING_OPERATION,
-                            &argument,
-                            &second,
-                        )),
-                        _ => return Err(mlua::Error::runtime("unknown main_state operation")),
-                    })
-                },
-            )?;
+        let bound = BoundMainState { state };
+        // The scope is only used for its lock: no other thread can enter the VM meanwhile.
+        self.lua.scope(|_| {
             let previous = self.dispatch.raw_get(1)?;
-            self.dispatch.raw_set(1, dispatch)?;
+            let _bound = BoundMainStateGuard::new(&self.dispatcher.bound, &bound);
+            self.dispatch.raw_set(1, &self.dispatcher.function)?;
             let _guard = RuntimeDispatchGuard { slot: &self.dispatch, previous };
             Ok(run())
         })
+    }
+}
+
+struct BoundMainStateGuard<'a> {
+    slot: &'a AtomicPtr<BoundMainState<'static>>,
+    previous: *mut BoundMainState<'static>,
+}
+
+impl<'a> BoundMainStateGuard<'a> {
+    fn new(slot: &'a AtomicPtr<BoundMainState<'static>>, bound: &'a BoundMainState<'_>) -> Self {
+        let bound = std::ptr::from_ref(bound).cast::<BoundMainState<'static>>().cast_mut();
+        Self { slot, previous: slot.swap(bound, Ordering::AcqRel) }
+    }
+}
+
+impl Drop for BoundMainStateGuard<'_> {
+    fn drop(&mut self) {
+        self.slot.store(self.previous, Ordering::Release);
     }
 }
 

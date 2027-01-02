@@ -254,6 +254,62 @@ fn custom_frame_orders_inputs_timers_events_once_and_restores_the_outer_provider
 }
 
 #[test]
+fn binding_the_state_leaves_nothing_for_the_collector_and_never_outlives_the_call() {
+    let root = unique_skin_test_dir("state-binding");
+    let path = root.join("skin.luaskin");
+    fs::write(
+        &path,
+        r#"
+        local s = require('main_state')
+        local time = s.time
+        return {type=0, value={{id='clock', value=function() return time() end}}}
+    "#,
+    )
+    .unwrap();
+    let mut loaded = load_lua_skin_value(
+        &path,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &LuaLoadRuntimeState { runtime_mode: LuaSkinRuntimeMode::Compat, ..Default::default() },
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let runtime = loaded.lua_runtime.as_mut().unwrap();
+    let clock = (0..runtime.callback_count())
+        .find(|&id| runtime.callback_path(id) == Some("$.value[1].value"))
+        .unwrap();
+    let frames = |runtime: &mut LuaSkinRuntime, range: std::ops::Range<i64>| {
+        for frame in range {
+            runtime.begin_frame();
+            let expected = Some((frame * 16_667) as f64);
+            assert_eq!(runtime.evaluate_number(clock, &RepeatState { frame }), expected);
+        }
+    };
+    frames(runtime, 1..50);
+    runtime.lua.gc_collect().unwrap();
+    runtime.lua.gc_stop();
+    let before = runtime.lua.used_memory();
+    frames(runtime, 1..5_001);
+    let growth = runtime.lua.used_memory().saturating_sub(before);
+    runtime.lua.gc_restart();
+    assert!(growth < 5_000 * 16, "5000 frames left {growth} bytes of Lua garbage");
+
+    // The provider is unbound after a panic, too.
+    let scope = runtime.state_scope();
+    let state = RepeatState { frame: 3 };
+    let unwound = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let _ = scope.with_state(&state, || panic!("in a callback"));
+    }));
+    assert!(unwound.is_err());
+    let dispatch = &runtime.main_state_dispatcher;
+    assert!(dispatch.bound.load(Ordering::Acquire).is_null());
+    assert!(dispatch.function.call::<Value>((9, Value::Nil)).is_err());
+    assert!(matches!(runtime.main_state_dispatch.raw_get::<Value>(1), Ok(Value::Nil)));
+    frames(runtime, 7..9);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn bit32_never_replaces_an_existing_global() {
     let lua = Lua::new();
     let existing = lua.create_table().unwrap();

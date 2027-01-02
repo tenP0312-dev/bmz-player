@@ -157,7 +157,7 @@ macro_rules! skin_document_render_select_render_methods {
                     planning.enabled_options.as_ref()
                 });
             if let Some(runtime) = lua_draw_runtime {
-                let text_values = Arc::new(lua_main_state_text_values(&state, &text));
+                let text_values = lua_main_state_text_values(&state, &text);
                 state.lua_custom_timer_us =
                     runtime.advance_custom_timers(&state, enabled_options, &text_values);
                 state.lua_runtime = Some(SkinLuaRuntimeContext {

@@ -1,20 +1,76 @@
 use super::*;
 
-pub(in crate::skin) fn eval_skin_draw_condition(condition: &str, state: &SkinDrawState) -> bool {
-    let condition = condition.trim();
-    if condition.is_empty() {
-        return true;
-    }
-    if let Some(property) = resolve_boolean_property_name(condition) {
-        return test_skin_op(property.id, &[], state) ^ property.negated;
+/// A draw condition split into its alternatives. Skins repeat the same condition strings on
+/// every frame, so only the state lookups are left to do per frame.
+enum SplitCondition {
+    Always,
+    Property {
+        id: i32,
+        negated: bool,
+    },
+    /// `any` of `all` of the terms.
+    Terms(Vec<Vec<Box<str>>>),
+}
+
+impl SplitCondition {
+    fn new(condition: &str) -> Self {
+        let condition = condition.trim();
+        if condition.is_empty() {
+            return Self::Always;
+        }
+        if let Some(property) = resolve_boolean_property_name(condition) {
+            return Self::Property { id: property.id, negated: property.negated };
+        }
+        Self::Terms(
+            condition
+                .split("||")
+                .flat_map(|segment| segment.split(" or "))
+                .map(|branch| {
+                    branch
+                        .split("&&")
+                        .flat_map(|segment| segment.split(" and "))
+                        .map(|term| term.trim().into())
+                        .collect()
+                })
+                .collect(),
+        )
     }
 
-    condition.split("||").flat_map(|segment| segment.split(" or ")).any(|branch| {
-        branch
-            .split("&&")
-            .flat_map(|segment| segment.split(" and "))
-            .all(|term| eval_skin_draw_term(term.trim(), state).unwrap_or(false))
-    })
+    fn eval(&self, state: &SkinDrawState) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Property { id, negated } => test_skin_op(*id, &[], state) ^ *negated,
+            Self::Terms(branches) => branches.iter().any(|terms| {
+                terms.iter().all(|term| eval_skin_draw_term(term, state).unwrap_or(false))
+            }),
+        }
+    }
+}
+
+/// Far more than one skin has; only a guard against generated condition strings.
+const MAX_SPLIT_CONDITIONS: usize = 8192;
+
+thread_local! {
+    static SPLIT_CONDITIONS: std::cell::RefCell<
+        std::collections::HashMap<Box<str>, std::rc::Rc<SplitCondition>>,
+    > = std::cell::RefCell::default();
+}
+
+pub(in crate::skin) fn eval_skin_draw_condition(condition: &str, state: &SkinDrawState) -> bool {
+    // The borrow ends before evaluation: a Lua callback may evaluate another condition.
+    let split = SPLIT_CONDITIONS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(split) = cache.get(condition) {
+            return std::rc::Rc::clone(split);
+        }
+        if cache.len() >= MAX_SPLIT_CONDITIONS {
+            cache.clear();
+        }
+        let split = std::rc::Rc::new(SplitCondition::new(condition));
+        cache.insert(condition.into(), std::rc::Rc::clone(&split));
+        split
+    });
+    split.eval(state)
 }
 
 pub(in crate::skin) fn eval_skin_draw_term(term: &str, state: &SkinDrawState) -> Option<bool> {

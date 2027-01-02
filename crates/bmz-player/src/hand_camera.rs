@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use bmz_camera::{CameraCapture, CameraFrame, CaptureStatus, CaptureTimings, Opener};
+use bmz_camera::{CameraCapture, CameraFrame, CaptureStatus, CaptureTimings, DeviceGate, Opener};
 use bmz_render::hand_camera::{HandCameraOverlay, HandCameraPart, HandCameraView, crop_window};
 use bmz_render::plan::HAND_CAMERA_TEXTURE;
 use bmz_render::snapshot::{DisplayBgaFrame, RenderSnapshot};
@@ -19,6 +19,8 @@ pub struct HandCameraRuntime {
     capture: Option<CameraCapture>,
     opener: Arc<Opener>,
     timings: CaptureTimings,
+    /// 閉じてすぐ開き直すとき、前の取得スレッドがデバイスを手放すまで次を待たせる。
+    gate: Arc<DeviceGate>,
     /// GPU に上げ済みの内容。同じなら再アップロードしない。
     uploaded: Option<UploadedFrame>,
     upload_error_logged: bool,
@@ -42,27 +44,44 @@ impl HandCameraRuntime {
     }
 
     pub fn with_opener(opener: Arc<Opener>, timings: CaptureTimings) -> Self {
-        Self { capture: None, opener, timings, uploaded: None, upload_error_logged: false }
+        Self {
+            capture: None,
+            opener,
+            timings,
+            gate: Arc::default(),
+            uploaded: None,
+            upload_error_logged: false,
+        }
     }
 
     /// 設定と「今カメラが要る画面か」に合わせて取得の開始・停止・開き直しをする。
     ///
-    /// `needed` は選曲・決定・プレイ・結果のとき true（[`camera_screen`]）。OFF・デバイス未選択・
-    /// それ以外の画面（タイトル・モード選択）では何も開かず、開いていれば閉じる。
+    /// `needed` は曲を決定してからプレイを離れるまで true（[`camera_needed`]）。OFF・デバイス未選択・
+    /// それ以外の画面では何も開かず、開いていればデバイスごと閉じる。開くのも閉じるのも取得スレッドが
+    /// 行い、ここでは待たない。取得ごとにフレームの置き場が別なので、閉じる前の映像は次に出ない。
     /// 表示の調整値が変わっても開き直さない（取得設定が変わったときだけ）。
     pub fn sync(&mut self, config: &HandCameraConfig, needed: bool) {
         if !(needed && config.wants_capture()) {
-            self.capture = None;
-            self.uploaded = None;
+            self.close();
             return;
         }
         let settings = config.capture_settings();
         if self.capture.as_ref().is_some_and(|capture| capture.settings() == &settings) {
             return;
         }
+        self.close();
+        self.capture = Some(CameraCapture::spawn(
+            settings,
+            self.timings.clone(),
+            self.opener.clone(),
+            self.gate.clone(),
+        ));
+    }
+
+    /// デバイスを閉じる。取得スレッドへ伝えるだけで、閉じ終わるのは待たない。
+    pub fn close(&mut self) {
+        self.capture = None;
         self.uploaded = None;
-        self.capture =
-            Some(CameraCapture::spawn(settings, self.timings.clone(), self.opener.clone()));
     }
 
     /// GPU への転送に失敗したとき。映像だけ消し、ログは1回だけ残す。
@@ -224,13 +243,30 @@ impl Default for HandCameraRuntime {
     }
 }
 
-/// 手元カメラを開いておく画面か。
+/// 手元カメラの開閉から見た、今の画面。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraScene {
+    /// タイトル・モード選択・選曲と、Viewer が次の曲を待つ画面。
+    Idle,
+    /// 決定画面。
+    Decide { cancelled: bool },
+    /// プレイ画面。読み込み中・練習・終了演出を含む。
+    Play,
+    /// 結果画面。`starting_play` は、やり直しかコースの次の曲を選んで閉じる演出の間だけ true。
+    Result { starting_play: bool },
+}
+
+/// 手元カメラを開いておく場面か。
 ///
-/// 選曲・決定・プレイ・結果のあいだは開いたままにする（曲ごとに開き直すと、プレイの頭で映像が出るまで
-/// 間が空くため）。タイトル・モード選択では開かない。映像をGPUへ上げて描くのはプレイ画面だけで、
-/// ほかの画面では取得するだけ。
-pub fn camera_screen(select: bool, decide: bool, play: bool, result: bool) -> bool {
-    select || decide || play || result
+/// 曲を決定したら開き始め、プレイを離れたら閉じる。決定から開くのは、デバイスを開いて最初の映像が
+/// 届くまでの間に、プレイの頭で映像が空かないようにするため。
+pub fn camera_needed(scene: CameraScene) -> bool {
+    match scene {
+        CameraScene::Idle => false,
+        CameraScene::Decide { cancelled } => !cancelled,
+        CameraScene::Play => true,
+        CameraScene::Result { starting_play } => starting_play,
+    }
 }
 
 /// GPU へ上げるテクスチャ内容。
@@ -620,43 +656,6 @@ mod tests {
         let later = Instant::now() + Duration::from_secs(2);
         assert!(runtime.apply_to_snapshot(&mut stale, &on, false, true, later).is_none());
         assert!(stale.hand_camera_part.is_none());
-    }
-
-    #[test]
-    fn camera_stays_open_from_select_to_result_and_closes_elsewhere() {
-        assert!(!camera_screen(false, false, false, false));
-        for (select, decide, play, result) in [
-            (true, false, false, false),
-            (false, true, false, false),
-            (false, false, true, false),
-            (false, false, false, true),
-        ] {
-            assert!(camera_screen(select, decide, play, result));
-        }
-    }
-
-    #[test]
-    fn camera_stays_open_while_moving_between_screens_and_closes_off_screen() {
-        let mut runtime = streaming_runtime(Duration::from_secs(5));
-        let on = config(true, "Cam");
-        runtime.sync(&on, camera_screen(true, false, false, false));
-        wait_for_frame(&runtime);
-        // 選曲 → 決定 → プレイ → 結果 → 選曲: 開き直さない（同じ取得のまま）。
-        for screen in [
-            (false, true, false, false),
-            (false, false, true, false),
-            (false, false, false, true),
-            (true, false, false, false),
-        ] {
-            runtime.sync(&on, camera_screen(screen.0, screen.1, screen.2, screen.3));
-            assert!(runtime.fresh_frame(Instant::now()).is_some());
-        }
-        // モード選択へ戻る（どの画面でもない）と閉じる。
-        runtime.sync(&on, camera_screen(false, false, false, false));
-        assert!(!runtime.is_capturing());
-        // OFFなら選曲でも開かない。
-        runtime.sync(&config(false, "Cam"), camera_screen(true, false, false, false));
-        assert!(!runtime.is_capturing());
     }
 
     #[test]

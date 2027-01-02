@@ -1,7 +1,7 @@
 //! 取得ワーカー。最新の1フレームだけを保持し、失敗時は映像だけを消して裏で開き直す。
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -79,6 +79,57 @@ pub type Opener = dyn Fn(&CaptureSettings, &CaptureTimings, &Arc<StopFlag>) -> R
     + Send
     + Sync;
 
+/// 止める指示と、譲り待ちの取得スレッドが止める指示を見る間隔。
+const STOP_POLL: Duration = Duration::from_millis(20);
+
+/// デバイスを同時に1つの取得スレッドだけが持つための順番待ち。
+///
+/// 閉じる側は取得スレッドの終わりを待たないので、すぐ開き直すと前のスレッドがまだデバイスを
+/// 持っていることがある。次のスレッドはここで、前のスレッドが手放すまで待ってから開く。
+/// 待つのは取得スレッドだけで、呼び出し側は待たない。
+#[derive(Debug, Default)]
+pub struct DeviceGate {
+    held: Mutex<bool>,
+    released: Condvar,
+}
+
+impl DeviceGate {
+    /// 空くまで待って取る。待つ間に止められたら `None`。
+    fn acquire(self: &Arc<Self>, stop: &StopFlag, warn_after: Duration) -> Option<DeviceHold> {
+        let started = Instant::now();
+        let mut warned = false;
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if stop.is_stopped() {
+                return None;
+            }
+            if !*held {
+                *held = true;
+                return Some(DeviceHold(self.clone()));
+            }
+            if !warned && started.elapsed() >= warn_after {
+                tracing::warn!("前に開いた手元カメラがまだ閉じません。閉じるまで待ちます");
+                warned = true;
+            }
+            held = self
+                .released
+                .wait_timeout(held, STOP_POLL)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+/// デバイスを持っている印。取得スレッドが終わる（panic を含む）と手放す。
+struct DeviceHold(Arc<DeviceGate>);
+
+impl Drop for DeviceHold {
+    fn drop(&mut self) {
+        *self.0.held.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        self.0.released.notify_all();
+    }
+}
+
 struct Shared {
     frame: Mutex<Option<Arc<CameraFrame>>>,
     status: AtomicU8,
@@ -95,7 +146,14 @@ pub struct CameraCapture {
 }
 
 impl CameraCapture {
-    pub fn spawn(settings: CaptureSettings, timings: CaptureTimings, opener: Arc<Opener>) -> Self {
+    /// 取得スレッドを始める。待たずに返る。`gate` を共有する前の取得がまだデバイスを持っていれば、
+    /// 取得スレッドの中で手放されるのを待ってから開く。
+    pub fn spawn(
+        settings: CaptureSettings,
+        timings: CaptureTimings,
+        opener: Arc<Opener>,
+        gate: Arc<DeviceGate>,
+    ) -> Self {
         let shared = Arc::new(Shared {
             frame: Mutex::new(None),
             status: AtomicU8::new(0),
@@ -107,7 +165,13 @@ impl CameraCapture {
                 (settings.clone(), timings.clone(), shared.clone(), stop.clone());
             std::thread::Builder::new()
                 .name("bmz-camera".into())
-                .spawn(move || worker(settings, timings, opener, shared, stop))
+                .spawn(move || {
+                    // 開いたデバイスは worker の中で閉じる。手放すのはその後になる。
+                    let Some(_hold) = gate.acquire(&stop, timings.stall_timeout) else {
+                        return;
+                    };
+                    worker(settings, timings, opener, shared, stop);
+                })
                 .map_err(|error| tracing::warn!(%error, "手元カメラの取得スレッドを起動できません"))
                 .ok()
         };
@@ -196,7 +260,7 @@ fn worker(
         failures += 1;
         let until = Instant::now() + delay;
         while !stop.is_stopped() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20).min(delay));
+            std::thread::sleep(STOP_POLL.min(delay));
         }
     }
 }
@@ -246,6 +310,10 @@ mod tests {
         }
     }
 
+    fn spawn(opener: Arc<Opener>) -> CameraCapture {
+        CameraCapture::spawn(settings(), fast(), opener, Arc::default())
+    }
+
     fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
         for _ in 0..200 {
             if condition() {
@@ -264,7 +332,7 @@ mod tests {
             counter.fetch_add(1, Ordering::Relaxed);
             Err("permission denied".to_string())
         });
-        let capture = CameraCapture::spawn(settings(), fast(), opener);
+        let capture = spawn(opener);
         assert!(wait_until(|| attempts.load(Ordering::Relaxed) >= 3));
         assert!(capture.latest_fresh(Instant::now()).is_none());
         assert_eq!(capture.status(), CaptureStatus::Connecting);
@@ -273,7 +341,7 @@ mod tests {
     #[test]
     fn stalled_frame_goes_stale() {
         let opener: Arc<Opener> = Arc::new(|_, _, _| Ok(Box::new(Burst(2))));
-        let capture = CameraCapture::spawn(settings(), fast(), opener);
+        let capture = spawn(opener);
         assert!(wait_until(|| capture.latest_fresh(Instant::now()).is_some()));
         let seq = capture.latest_fresh(Instant::now()).unwrap().seq;
         assert!(seq >= 1);
@@ -298,7 +366,7 @@ mod tests {
             counter.fetch_add(1, Ordering::Relaxed);
             Ok(Box::new(FailAfterOne(false)))
         });
-        let capture = CameraCapture::spawn(settings(), fast(), opener);
+        let capture = spawn(opener);
         assert!(wait_until(|| opens.load(Ordering::Relaxed) >= 2));
         assert!(wait_until(|| capture.latest_fresh(Instant::now()).is_some_and(|f| f.seq >= 2)));
     }
@@ -311,11 +379,70 @@ mod tests {
             counter.fetch_add(1, Ordering::Relaxed);
             Err("x".into())
         });
-        drop(CameraCapture::spawn(settings(), fast(), opener));
+        drop(spawn(opener));
         std::thread::sleep(Duration::from_millis(100));
         let settled = attempts.load(Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(attempts.load(Ordering::Relaxed), settled);
+    }
+
+    /// 閉じるのに時間がかかるデバイス。同時に開かれた数の最大を記録する。
+    struct SlowClose {
+        open: Arc<AtomicUsize>,
+    }
+    impl FrameSource for SlowClose {
+        fn next_frame(&mut self) -> Result<Option<CameraFrame>, String> {
+            std::thread::sleep(Duration::from_millis(2));
+            Ok(Some(frame()))
+        }
+    }
+    impl Drop for SlowClose {
+        fn drop(&mut self) {
+            std::thread::sleep(Duration::from_millis(500));
+            self.open.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn reopening_waits_in_the_worker_until_the_old_device_is_closed() {
+        let (open, opens, busy) =
+            (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::default());
+        let opener: Arc<Opener> = {
+            let (open, opens, busy): (_, _, Arc<AtomicUsize>) =
+                (open.clone(), opens.clone(), Arc::clone(&busy));
+            Arc::new(move |_, _, _| {
+                opens.fetch_add(1, Ordering::SeqCst);
+                if open.fetch_add(1, Ordering::SeqCst) > 0 {
+                    busy.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(Box::new(SlowClose { open: open.clone() }))
+            })
+        };
+        let gate = Arc::<DeviceGate>::default();
+        let spawn = || CameraCapture::spawn(settings(), fast(), opener.clone(), gate.clone());
+        let first = spawn();
+        assert!(wait_until(|| first.latest_fresh(Instant::now()).is_some()));
+        let started = Instant::now();
+        drop(first);
+        // 待っている間に閉じた分は、デバイスを開かずに終わる。
+        drop(spawn());
+        let last = spawn();
+        assert!(started.elapsed() < Duration::from_millis(300), "the caller must not wait");
+        assert!(last.latest_fresh(Instant::now()).is_none());
+        assert!(wait_until(|| last.latest_fresh(Instant::now()).is_some()));
+        assert_eq!(busy.load(Ordering::SeqCst), 0, "the device was opened twice at once");
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_panicking_worker_releases_the_device() {
+        let gate = Arc::<DeviceGate>::default();
+        let broken: Arc<Opener> = Arc::new(|_, _, _| panic!("injected"));
+        let first = CameraCapture::spawn(settings(), fast(), broken, gate.clone());
+        assert!(wait_until(|| first.thread.as_ref().unwrap().is_finished()));
+        let opener: Arc<Opener> = Arc::new(|_, _, _| Ok(Box::new(Burst(usize::MAX))));
+        let next = CameraCapture::spawn(settings(), fast(), opener, gate);
+        assert!(wait_until(|| next.latest_fresh(Instant::now()).is_some()));
     }
 
     #[test]

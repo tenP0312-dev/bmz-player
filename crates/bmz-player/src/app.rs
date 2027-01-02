@@ -1029,7 +1029,7 @@ struct WinitApp {
     ui: UiRuntimeState,
     /// タイトル・モード選択。`stage()` が `Some` の間は選曲より前の画面を出す。
     front: FrontMenuRuntime,
-    /// 手元カメラ。OFF・デバイス未選択・プレイ以外の画面では何も開かない。
+    /// 手元カメラ。曲を決定してからプレイを離れるまで開く。OFF・デバイス未選択では何も開かない。
     hand_camera: crate::hand_camera::HandCameraRuntime,
     /// プレイ中の手元の一時録画。結果画面を出るまで持つ。
     hand_camera_recording: crate::hand_camera_recording::HandCameraRecording,

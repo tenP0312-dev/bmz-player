@@ -5,6 +5,7 @@ impl WinitApp {
         &mut self,
         song_scan_status: Option<&str>,
     ) -> Option<SceneFrameProfileSample> {
+        self.sync_hand_camera();
         if self.scene_skin_entry_loading() {
             self.sync_select_maintenance_gate();
             // Keep the last scene image and draw egui's animated loading indicator.

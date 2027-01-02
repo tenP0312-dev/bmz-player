@@ -1,19 +1,59 @@
 use super::*;
 
+use crate::hand_camera::{CameraScene, camera_needed};
+
+impl ResultExitAction {
+    /// 結果画面を閉じたあと、必ず次のプレイへ入る操作か。鍵盤を押したまま決める操作は、
+    /// 閉じ終わるまで行き先が決まらないので含めない（プレイへ入った時点で開く）。
+    fn starts_play(&self) -> bool {
+        match self {
+            Self::Retry(_) | Self::RetryCourseSameArrange | Self::AdvanceCourse => true,
+            Self::Leave | Self::HeldLanes | Self::HeldCourseLanes | Self::FinishCourse => false,
+        }
+    }
+}
+
+/// 画面の状態を、手元カメラの開閉の区別へ直す。
+fn camera_scene(
+    view: AppViewState,
+    viewer_waiting: bool,
+    decide_cancelled: bool,
+    result_exit: Option<&ResultExitAction>,
+) -> CameraScene {
+    match view {
+        AppViewState::Title | AppViewState::ModeSelect | AppViewState::Select => CameraScene::Idle,
+        AppViewState::Decide => CameraScene::Decide { cancelled: decide_cancelled },
+        // Viewer は曲が終わると、最後のプレイ画面を出したまま次の指示を待つ。
+        AppViewState::Play if viewer_waiting => CameraScene::Idle,
+        AppViewState::Play => CameraScene::Play,
+        AppViewState::Result => CameraScene::Result {
+            starting_play: result_exit.is_some_and(ResultExitAction::starts_play),
+        },
+    }
+}
+
 impl WinitApp {
-    /// 手元カメラの開閉と、プレイ画面への表示。毎フレーム、スナップショット作成時に呼ぶ。
+    /// 手元カメラの開閉。画面と設定に合わせるだけで、デバイスを開く・閉じるのは待たない。
     ///
-    /// カメラを開くのはプレイ画面だけ。タイトル・モード選択・選曲・結果では開かない。
+    /// 描画とは別に呼ぶ。スキンの読み込み待ちで前の画面を出している間や、ウィンドウが隠れて描画が
+    /// 止まっている間も、プレイを離れたら閉じるため。
+    pub(super) fn sync_hand_camera(&mut self) {
+        let exiting = self.integrations.exit_prepared;
+        let needed = !exiting
+            && camera_needed(camera_scene(
+                self.view_state(),
+                self.viewer_waiting,
+                self.play.pending_decide.as_ref().is_some_and(|decide| decide.cancel),
+                self.result.result_exit.as_ref().map(|exit| &exit.action),
+            ));
+        self.hand_camera.sync(&self.boot.app_config.hand_camera, needed);
+    }
+
+    /// プレイ画面への手元カメラの表示と、一時録画。毎フレーム、スナップショット作成時に呼ぶ。
+    ///
     /// 描画スレッドは最新フレームを GPU へ上げるだけで、デバイスの待ちはしない。
     pub(super) fn update_hand_camera(&mut self, scene: &mut AppSceneSnapshot, play_view: bool) {
         let config = self.boot.app_config.hand_camera.clone();
-        let camera_screen = crate::hand_camera::camera_screen(
-            matches!(self.view_state(), AppViewState::Select),
-            matches!(self.view_state(), AppViewState::Decide),
-            play_view,
-            matches!(self.view_state(), AppViewState::Result),
-        );
-        self.hand_camera.sync(&config, camera_screen);
         self.update_hand_camera_recording(&config, scene, play_view);
         let AppSceneSnapshot::Play(snapshot) = scene else {
             return;
@@ -122,3 +162,7 @@ impl WinitApp {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "hand_camera_flow/tests.rs"]
+mod tests;

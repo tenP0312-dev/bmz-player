@@ -16,8 +16,8 @@ pub mod recorder;
 mod source;
 
 pub use capture::{
-    CameraCapture, CameraFrame, CaptureSettings, CaptureStatus, CaptureTimings, FrameSource,
-    Opener, StopFlag,
+    CameraCapture, CameraFrame, CaptureSettings, CaptureStatus, CaptureTimings, DeviceGate,
+    FrameSource, Opener, StopFlag,
 };
 pub use device::{CameraDevice, ResolveError, list_devices, resolve_device};
 pub use recorder::{

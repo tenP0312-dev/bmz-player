@@ -816,6 +816,7 @@ impl ApplicationHandler<AppUserEvent> for WinitApp {
             return;
         }
         self.apply_pending_viewer_seek(false);
+        self.sync_hand_camera();
         self.update_event_loop_probe_context();
         let pending_before = self.has_pending_skin_reload();
         if pending_before {
@@ -957,6 +958,7 @@ impl WinitApp {
             return;
         }
         self.integrations.exit_prepared = true;
+        self.hand_camera.close();
         self.ui.video_export.shutdown();
         #[cfg(target_os = "linux")]
         {

@@ -54,7 +54,7 @@
 2. 打开“使用手部摄像头”。
 3. 在“显示方式”中选择叠加在游玩画面上，还是显示在 BGA 框中。
 
-仅在游玩画面打开摄像头。关闭设置或未选择摄像头时，不会打开摄像头。画面不会发送。游玩中的画面会为叠加到视频而临时录制到文件（数据文件夹的 `tmp`），离开结果画面后即删除。不想录制时，请在手部摄像头设置中关闭“Record the hand camera during play”。整个屏幕的录制或直播中会包含该画面。
+仅在选定歌曲后到游玩结束期间打开摄像头。在其他画面会关闭摄像头，其指示灯也会熄灭。关闭设置或未选择摄像头时，不会打开摄像头。画面不会发送。游玩中的画面会为叠加到视频而临时录制到文件（数据文件夹的 `tmp`），离开结果画面后即删除。不想录制时，请在手部摄像头设置中关闭“Record the hand camera during play”。整个屏幕的录制或直播中会包含该画面。
 
 Choose "Save video" on the result screen (the EXPORT VIDEO key in Key Config, or the controller E4 menu) to make a video from that play's replay. If you were using the hand camera, the footage recorded during play is overlaid on the video at the same position and size as in your hand camera settings. If you do not choose it, the recorded footage is discarded. Only normal single-song plays qualify (not autoplay, replays, courses, nonstop mixes, Arena or practice). If the replay is not in a slot yet, it is saved to a free slot first (when all four slots are taken, save the play to a slot yourself first).
 
